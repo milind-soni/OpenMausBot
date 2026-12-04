@@ -106,7 +106,7 @@ describe("a saved key", () => {
     expect(render({ id: "deepseek" })).toContain("data-key-engine-missing");
     fixture.instances = [deepseek("available")];
     expect(render({ id: "deepseek" })).not.toContain("data-key-engine-missing");
-    // The Grok CLI drops XAI_API_KEY (it uses a grok.com sign-in), so its install never makes the xAI key usable.
+    // An engine that never read the xAI key (the retired Grok CLI) never makes it wait.
     const grokCli = { ...deepseek("unavailable"), instanceId: "grok", driverKind: "grokAgent", displayName: "Grok" } as InstanceInfo;
     fixture.config = { xai: { configured: true, last4: "8y8y" } };
     fixture.instances = [grokCli, { ...deepseek("available"), instanceId: "xaiApi", install: undefined }];

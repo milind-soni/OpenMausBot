@@ -101,33 +101,33 @@ describe("Settings → Engines → a Cloud's ChatGPT accounts", () => {
   });
 });
 
-describe("Settings → Engines → Grok", () => {
+describe("Settings → Engines → Grok Build", () => {
   function renderGrok(authenticated: boolean): string {
     vi.stubGlobal("window", {});
     vi.stubGlobal("navigator", { userAgent: "Linux" });
     fixture.instances = [{
-      instanceId: "grok", driverKind: "grokAgent", displayName: "Grok", cliDefault: "grok",
-      snapshot: { state: "available", authenticated, version: "grok 1.0.41" },
-      models: { default: "grok-4.7", options: [] },
-      authentication: { method: "device-code", signOut: false },
-      install: { command: { linux: "curl -fsSL https://x.ai/cli/install.sh | bash" }, signInCommand: "grok login" },
+      instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build", cliDefault: "grok-build",
+      snapshot: { state: "available", authenticated, version: "1.5.3" },
+      models: { default: "auto", options: [] },
+      authentication: { method: "device-code", signOut: true },
+      install: { docsUrl: "https://cursor.com/docs/api/sdk/typescript" },
     }];
     fixture.bots = [];
     return renderToStaticMarkup(createElement(EnginesSettings));
   }
 
-  it("signs in from Settings with a code, never ChatGPT's card", () => {
+  it("signs in from Settings with its link, never ChatGPT's card", () => {
     const html = renderGrok(false);
-    expect(html).toContain('data-device-sign-in="grok"');
-    expect(html).toContain("Sign in to Grok");
+    expect(html).toContain('data-device-sign-in="grokBuild"');
+    expect(html).toContain("Sign in to Grok Build");
     expect(html).not.toContain("ChatGPT");
   });
 
-  it("says Grok is connected once it is, in Grok's words", () => {
+  it("says Grok Build is connected once it is, in its own words", () => {
     const html = renderGrok(true);
-    expect(html).toContain("Grok connected");
+    expect(html).toContain("Grok Build connected");
     expect(html).not.toContain("ChatGPT");
-    expect(html).not.toContain("Sign in to Grok");
+    expect(html).not.toContain("Sign in to Grok Build");
   });
 });
 
