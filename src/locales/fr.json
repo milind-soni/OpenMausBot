@@ -2888,6 +2888,7 @@
   "mcp.ownBot": "Uniquement pour {bot} : ses fichiers sont dans le dossier de {bot}.",
   "mcp.offFor": "Désactivé pour {bots}, car il ne démarre pas pour eux. Il est revérifié automatiquement.",
   "botPanel.backups.title": "IA de secours",
+  "botPanel.backups.chatOnly": "Cette IA ne peut pas reprendre le travail dans le même dossier de projet, elle est donc ignorée lors du basculement.",
   "botPanel.backups.hint": "Utilisées seulement quand l'IA de {name} atteint sa limite d'utilisation ou ne peut pas commencer un message. La première d'ici qui le peut prend alors le relais, dans cette conversation seulement. Une fois la limite d'utilisation réinitialisée, la conversation revient.",
   "botPanel.backups.row": "Secours {position} : {model}",
   "botPanel.backups.remove": "Retirer {model} des IA de secours",

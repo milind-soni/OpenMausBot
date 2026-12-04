@@ -13,9 +13,9 @@ import { DATA_DIR } from "./config.ts";
 export const WORKSPACES_DIR = join(DATA_DIR, "workspaces");
 export const TASK_WORKSPACES_DIR = join(DATA_DIR, "task-workspaces");
 
-export function supportsWorkspaceFiles(driverKind: string): boolean {
-  return !["grok", "openai-compat", "minimax", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta"].includes(driverKind);
-}
+import { supportsWorkspaceFiles } from "../shared/workspace-files.ts";
+
+export { supportsWorkspaceFiles };
 
 /** Directory organization, not a shell sandbox. */
 export function ensureTaskWorkspace(botId: string, threadId: string): string {

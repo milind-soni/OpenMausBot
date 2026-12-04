@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, LifeBuoy, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
-import { backupNote, configuredModelInstances } from "@/lib/engine-rail";
+import { backupNote, backupSkippedNote, configuredModelInstances } from "@/lib/engine-rail";
 import { t } from "@/lib/i18n";
 import type { Typeahead } from "@/lib/menu-keys";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
@@ -222,6 +222,7 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
 export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Backup[]) => void }) {
   const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields);
   const chain = bot.fallback ?? [];
+  const main = state.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
   const addRef = useRef<HTMLButtonElement>(null);
   const others = (except: number | null) => new Set([bot.modelSelection, ...chain.filter((_, index) => index !== except)]
     .map((entry) => modelKey(entry.instanceId, entry.model)));
@@ -244,6 +245,7 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
           <ol aria-label={t("botPanel.backups.title")} className="flex flex-col gap-1 pl-[38px]">
             {chain.map((entry, index) => {
               const { instance, name, short } = describe(entry);
+              const skipped = instance ? backupSkippedNote(main, instance) : undefined;
               return (
                 <li key={index} data-backup={entry.instanceId} className="flex min-w-0 items-center gap-1.5">
                   <span className="w-3 shrink-0 text-[12px] tabular-nums text-ink-tertiary" aria-hidden="true">{index + 1}</span>
@@ -253,7 +255,7 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
                     exclude={others(index)}
                     onPick={(picked) => onChange(chain.map((candidate, at) => (at === index ? picked : candidate)))}
                     label={t("botPanel.backups.row", { position: index + 1, model: name })}
-                    title={instance ? `${instance.displayName} · ${name}` : name}
+                    title={[instance ? `${instance.displayName} · ${name}` : name, ...(skipped ? [skipped] : [])].join(" · ")}
                     data-panel-action="backup-change"
                     className="group flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[8px] bg-ink/[0.04] pl-2.5 pr-2 text-left text-[13px] text-ink hover:bg-ink/[0.07] aria-expanded:bg-ink/[0.08]"
                   >
@@ -261,6 +263,7 @@ export function BackupAis({ bot, onChange }: { bot: Bot; onChange: (fallback: Ba
                       ? <InstanceProviderMark instance={instance} size={14} subtle />
                       : <span className="size-3.5 shrink-0 rounded-full bg-ink/[0.08]" aria-hidden="true" />}
                     <span className="min-w-0 flex-1 truncate">{short}</span>
+                    {skipped && <span className="shrink-0 max-w-32 truncate text-[12px] text-warning" title={skipped}>{skipped}</span>}
                     {!instance && <span className="shrink-0 text-[12px] text-warning">{t("model.simple.unavailable")}</span>}
                     <ChevronDown size={12} strokeWidth={2} aria-hidden="true" className="shrink-0 text-ink-tertiary group-hover:text-ink-secondary" />
                   </BackupChooser>

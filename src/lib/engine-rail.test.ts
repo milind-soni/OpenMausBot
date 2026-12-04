@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { InstanceInfo } from "@/state/store";
-import { backupNote, configuredModelInstances, isClaudeAccount, modelsAwaitEngine, signInFamily, splitEngineRail } from "./engine-rail";
+import { backupNote, backupSkippedNote, configuredModelInstances, isClaudeAccount, modelsAwaitEngine, signInFamily, splitEngineRail } from "./engine-rail";
 
 describe("splitEngineRail", () => {
   it("groups sign-in plans, pasted provider keys and Local engines", () => {
@@ -199,5 +199,15 @@ describe("backupNote", () => {
     expect(backupNote(engine("claude-key", "claudeAgent", { access: "api" }), engine("claude-plan", "claudeAgent"))).toBeUndefined();
     expect(backupNote(engine("ollama", "openaiChat"), engine("ollama-2", "openaiChat"))).toBeUndefined();
     expect(backupNote(undefined, engine("codex-sub1", "codex"))).toBeUndefined();
+  });
+
+  it("marks a chat-only backup that the server would skip at every failover", () => {
+    const note = "This AI can't continue work in the same project folder, so it's skipped at failover.";
+    expect(backupSkippedNote(main, engine("relay", "openai-compat"))).toBe(note);
+    expect(backupNote(main, engine("relay", "openai-compat"))).toBe(note);
+    expect(backupSkippedNote(main, main)).toBeUndefined();
+    expect(backupSkippedNote(main, engine("claude", "claudeAgent"))).toBeUndefined();
+    expect(backupSkippedNote(engine("relay", "openai-compat"), engine("relay-2", "openai-compat"))).toBeUndefined();
+    expect(backupSkippedNote(undefined, engine("relay", "openai-compat"))).toBeUndefined();
   });
 });

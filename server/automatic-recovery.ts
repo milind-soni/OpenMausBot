@@ -33,7 +33,7 @@ export function withOfferedReasoning(backup: Backup, engine: (Parameters<typeof 
  * USB port, so counting it left a limited Claude bot with no backup but those two. */
 export function recoveryCapabilityError(from: Engine, to: Engine): string | undefined {
   if (supportsWorkspaceFiles(from.driverKind) !== supportsWorkspaceFiles(to.driverKind)) {
-    return "The backup cannot use the same workspace.";
+    return "This backup can't continue work in the same project folder (chat-only model).";
   }
   const tools = ["agentsMcp", "computerMcp", "composioMcp", "dataMcp", "emailMcp", "deviceMcp",
     "browserMcp", "localComputerMcp", "customMcp", "images"] as const;

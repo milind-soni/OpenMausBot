@@ -4849,6 +4849,7 @@
   "botPanel.backups.choose": "选择备用 AI",
   "botPanel.backups.sameAccount": "与主 AI 是同一个账号：共用使用上限。",
   "botPanel.backups.otherSignIn": "主 AI 的另一个登录：只在主登录登出时使用，且绝不会用到它的用量上限（提供方条款）。",
+  "botPanel.backups.chatOnly": "该 AI 无法在同一个项目文件夹中继续工作，因此故障转移时会被跳过。",
   "botPanel.appsNoneYet": "还没有",
   "botPanel.apps.intro": "打开 {name} 可以使用哪些应用。其余应用保持关闭。",
   "botPanel.apps.connectAnother": "连接其他应用",

@@ -4851,6 +4851,7 @@
   "botPanel.backups.choose": "Scegli un'IA di riserva",
   "botPanel.backups.sameAccount": "Stesso conto della AI principale: condivide il limite di utilizzo.",
   "botPanel.backups.otherSignIn": "Un altro accesso all'intelligenza artificiale principale: utilizzato solo mentre quello principale è firmato, mai al suo limite di utilizzo (termine provider).",
+  "botPanel.backups.chatOnly": "Questa IA non può continuare il lavoro nella stessa cartella di progetto, quindi viene saltata al failover.",
   "botPanel.appsNoneYet": "Ancora nessuna",
   "botPanel.apps.intro": "Attiva le app che {name} può usare. Tutto il resto resta disattivato.",
   "botPanel.apps.connectAnother": "Collega un'altra app",

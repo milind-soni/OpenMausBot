@@ -4926,6 +4926,7 @@
   "botPanel.backups.choose": "予備の AI を選ぶ",
   "botPanel.backups.sameAccount": "メインの AI と同じアカウントです。使用上限も共有します。",
   "botPanel.backups.otherSignIn": "メインの AI への別のサインインです。メインがサインアウトしている間だけ使われ、メインが使用上限に達したときには使われません（プロバイダーの規約による）。",
+  "botPanel.backups.chatOnly": "この AI は同じプロジェクトフォルダーで作業を続けられないため、フェイルオーバー時にはスキップされます。",
   "botPanel.appsNoneYet": "まだありません",
   "botPanel.apps.intro": "{name} が使用できるアプリをオンにします。それ以外はすべてオフのままです。",
   "botPanel.apps.connectAnother": "別のアプリを接続",

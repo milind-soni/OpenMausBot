@@ -21,7 +21,7 @@ describe("automatic recovery capabilities", () => {
     expect(recoveryCapabilityError(claude, { ...opencode, capabilities: { ...opencode.capabilities, browserMcp: false } })).toMatch(/tools and attachments/);
   });
   it("does not silently move work to a file-less engine", () => {
-    expect(recoveryCapabilityError(engine, { ...engine, driverKind: "openai-compat" })).toMatch(/same workspace/);
+    expect(recoveryCapabilityError(engine, { ...engine, driverKind: "openai-compat" })).toMatch(/same project folder/);
   });
 });
 

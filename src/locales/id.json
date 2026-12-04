@@ -4889,6 +4889,7 @@
   "botPanel.backups.choose": "Pilih AI cadangan",
   "botPanel.backups.sameAccount": "Akun yang sama dengan AI utama: berbagi batas penggunaan yang sama.",
   "botPanel.backups.otherSignIn": "Sesi masuk lain ke AI utama: hanya digunakan saat AI utama sudah keluar, tidak pernah saat mencapai batas penggunaan (ketentuan penyedia).",
+  "botPanel.backups.chatOnly": "AI ini tidak bisa melanjutkan pekerjaan di folder proyek yang sama, jadi dilewati saat failover.",
   "botPanel.appsNoneYet": "Belum ada",
   "botPanel.apps.intro": "Aktifkan aplikasi yang boleh digunakan {name}. Aplikasi lainnya tetap nonaktif.",
   "botPanel.apps.connectAnother": "Hubungkan aplikasi lain",

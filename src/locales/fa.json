@@ -1,5 +1,6 @@
 {
   "connectedWorkspaces.localTitle": "محیط‌های روی این کامپیوتر",
+  "botPanel.backups.chatOnly": "این هوش مصنوعی نمی‌تواند کار را در همان پوشهٔ پروژه ادامه دهد، بنابراین در زمان جابه‌جایی نادیده گرفته می‌شود.",
   "connectedWorkspaces.missing": "ناموجود",
   "connectedWorkspaces.current": "فعلی",
   "connectedWorkspaces.switch": "تغییر",

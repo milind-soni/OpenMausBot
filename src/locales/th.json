@@ -4834,6 +4834,7 @@
   "botPanel.backups.choose": "เลือก AI สำรอง",
   "botPanel.backups.sameAccount": "บัญชีเดียวกับ AI หลัก: ใช้เพดานการใช้งานร่วมกัน",
   "botPanel.backups.otherSignIn": "บัญชีอื่นที่ลงชื่อเข้าใช้ AI หลัก: ใช้เมื่อบัญชีหลักออกจากระบบเท่านั้น ไม่ใช้เมื่อถึงเพดานการใช้งาน (ตามเงื่อนไขผู้ให้บริการ)",
+  "botPanel.backups.chatOnly": "AI นี้ทำงานต่อในโฟลเดอร์โปรเจกต์เดียวกันไม่ได้ จึงถูกข้ามตอนสลับสำรอง",
   "botPanel.appsNoneYet": "ยังไม่มี",
   "botPanel.apps.intro": "เปิดแอปที่ {name} ใช้ได้ แอปอื่นทั้งหมดจะปิดไว้",
   "botPanel.apps.connectAnother": "เชื่อมต่อแอปอื่น",
