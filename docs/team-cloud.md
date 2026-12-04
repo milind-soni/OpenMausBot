@@ -238,6 +238,17 @@ process restarts without what is now blocked.
   new turns are refused in plain words once the Admin hasn't confirmed it for 15 minutes. A document this version can't read
   (a newer schema, a key it can't enforce) leaves the last good one in force and is reported; the Rules page says so. Only the
   Admin's own JSON answer, no rules or a 404 (an older Admin, or its switch off), lifts them.
+- **Role tiers** (`limits.tiers`, sent only to a Cloud whose check-in lists `"tiers"` in `supports`):
+  `{ list: [{ id, name, apps: "all" | [slug…], engines?: "all" | [driverKind…], models?: "all" | [model…] }], people:
+  { email: tierId }, default?: tierId }`. A member the list names, or every other member when `default` is set, is held to
+  their tier. Apps: they connect and use only its apps, through the team's connections and their own alike (a connection
+  card, *Connect* on their own apps, whose list then shows only what the tier allows, and every connected-apps tool of
+  their turns); code that could reach any app is refused. Models: a turn they send, one in their own chat and a routine
+  they wrote last starts only on an allowed engine and model, else it is refused before it starts. A model entry allows
+  that model and its versions (`claude-sonnet` allows `claude-sonnet-4-5`). Owners and admins are never in a tier, and a
+  turn that acts for nobody (a webhook, a team routine) meets the team's own limits only. A member named for a tier the
+  list doesn't define gets no app and no model. Known gaps: a group chat's turn and a turn that carries several people's
+  words aren't held to a model tier at its start (apps are, call by call).
 - **Constrain only.** A rule never runs anything on a member's computer and never asks anyone to approve anything. It is not a
   security boundary against the team's own admins: the Admin holds it, and an engine's own managed settings are separate.
 
@@ -407,7 +418,8 @@ ticketing system) through a **network connector**: a small program the team's IT
 network. It dials out to the Cloud, so nothing in the network is opened to the internet (server/network-connectors.ts,
 scripts/network-connector.mjs).
 
-- **Adding one.** The team's owner or an admin names it and lists its sites (`POST /api/network-connectors`
+- **Adding one.** The team's owner or an admin names it and lists its sites, in Settings → Devices → *Office network*
+  (`POST /api/network-connectors`
   `{ name, sites: ["snipeit.corp:443", "*.help.corp:443", "10.1.2.0/24:443"] }`). The answer carries a one-time code
   (30 minutes, used once) and the command: download `<cloud>/network-connector.mjs`, then
   `node network-connector.mjs --cloud <cloud> --code <code>`. It needs Node 22 or newer and nothing else, talks to the
