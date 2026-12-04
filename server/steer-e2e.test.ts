@@ -120,7 +120,7 @@ posixOnly("mid-turn steering e2e", () => {
             },
             config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
           },
-          acp: { driver: "grokAgent", environment: { FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
+          acp: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
           hermes: {
             driver: "hermesAgent",
             environment: { FAKE_ACP_MODE: "hermes-steer", FAKE_ACP_GATE_FILE: hermesGate, OPENMAUSBOT_PROBE_LOCAL_INJECT: "0" },

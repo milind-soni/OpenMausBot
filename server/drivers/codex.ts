@@ -1,7 +1,7 @@
 import { decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts";
 export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
 import { codexActionFailure } from "./codex-action-notice.ts";
-import { codexToolSurfaceArgs } from "./codex-tool-surface.ts";
+import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
@@ -11,11 +11,10 @@ import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-u
 // `turn/completed`, approvals arrive as server→client requests, resumeCursor is the codex thread id.
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { join } from "node:path"; import { homedir } from "node:os";
 import { codexConfigMcp, codexConfigRunsServer, codexMcpDisableArgs, mountedMcpServerName } from "./codex-mcp-names.ts";
 
-import { stripWorkspaceCredentialEnv } from "../config.ts";
+import { stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
 import { laterStartup, openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { chatgptAccountDirectory, chatgptAccountHome, chatgptAccountSignsInByDevice } from "./codex-account-home.ts";
 import { serverVersion } from "../environment.ts";
@@ -48,8 +47,8 @@ import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS }
 import { appendNative } from "./native.ts";
 import { answersAlone, permissionLaunchCwd, shellRequest } from "./permission-command.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
-import { codexDeveloperInstructions, codexSandboxNote, syncCodexInstructions } from "./codex-instructions.ts";
-import { volatileContextNote, withContextNote } from "./prompt-split.ts";
+import { codexDeveloperInstructions, codexSandboxNote, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
+import { rosterContextNote, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
 import { codexAccountEmail, codexHome } from "./codex-identity.ts";
@@ -61,7 +60,7 @@ import { keyRejected, noteKeyAccepted, noteKeyRejected } from "../key-rejections
 import { classifyResumeFailure, mayReplay, recoveryPromptFor, sessionRebuildNotice } from "../resume-recovery.ts";
 import { extractMcpImages, isOwnScreenTool, ownScreenMounts } from "../mcp-tool-images.ts"; import { codexImageInputs, withoutInlineImages } from "./codex-images.ts";
 import { parseProtocolAskQuestions, questionChoices } from "../../shared/ask-question.ts";
-import { codexQuestionReply, openAsyncQuestion, type CodexAsk } from "./codex-questions.ts";
+import { codexQuestionReply, openAsyncQuestion, type CodexAsk } from "./codex-questions.ts"; import { planChanges } from "./plan-checklist.ts";
 import { codexReleaseUpdate, codexUpdateCommand } from "./codex-update.ts";
 export { codexUpdateCommand };
 import { customApprovalParams, namedApprovalParams, permissionProfileUnsupported, withResolvedSandbox, type CodexApprovalParams } from "./codex-approval-config.ts"; import { CodexConnection, codexConfigDigest, codexContractDiff, codexIdentityInputs, codexOwnLogin, codexSpawnContract, codexWarmSessions, type CodexIdentityInputs } from "./codex-warm.ts"; import { codexCompactSession } from "./codex-compact.ts"; import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts"; import { COMPUTER_PROXY_TIMEOUT_MS } from "../harness-budget.ts";
@@ -226,7 +225,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         NPM_CONFIG_LOGLEVEL: "error",
       };
       // A leaked API key silently flips Codex's own ChatGPT login to pay-as-you-go.
-      delete env.OPENAI_API_KEY;
+      stripCredentialEnv(env, ["OPENAI_API_KEY"]);
       stripWorkspaceCredentialEnv(env);
       delete env.OPENMAUSBOT_CHATGPT_TOKEN;
       delete env.OPENMAUSBOT_CODEX_API_KEY;
@@ -434,7 +433,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const env = childEnv();
         const launchedLogin = chatgptTurn ? storedCodexLogin(env) : null; if (ownLogin) keepChatsOutOfCodexHistory(env, instanceId);
         if (authBridge) Object.assign(env, authBridge.env); else if (planToken) env.OPENMAUSBOT_CHATGPT_TOKEN = planToken;
-        const appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint) : config.managed ? managedCodexArgs(config.managed) : codexSelectedProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(),
+        const appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint) : config.managed ? managedCodexArgs(config.managed) : codexSelectedProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(), ...CODEX_PLAN_TOOL_ARGS,
           // Native shell snapshots can restore variables the shell policy removed.
           ...(turn.toolScope === undefined && !authBridge ? [] : ["-c", "features.shell_snapshot=false"]),
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
@@ -859,7 +858,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
 
       const seenReviews = new Set<string>();
-      let reviewWarning = false;
+      let reviewWarning = false; const changedPlan = planChanges("step");
       let teamToolsNoticed = false;
       let rolloutAt: RolloutMark | null = null; // where the native rollout ended when this turn began: a refused call's only trace
       let timedOutReview = false;
@@ -1040,6 +1039,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 }
               }
             } else if (item.type === "reasoning" || item.type === "contextCompaction") {
+              if (item.type === "contextCompaction" && codexThreadId) noteCodexCompaction(threadId, codexThreadId);
               emit(item.type === "reasoning" ? { ...base(threadId, turnId), type: "item.updated", itemType: "reasoning", tokens: null } : { ...base(threadId, turnId), type: "context.compacted" });
             }
             break;
@@ -1077,6 +1077,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             }
             break;
           }
+          case "turn/plan/updated": { const plan = changedPlan(p.plan), itemId = `plan-${newId()}`; if (plan) for (const event of [{ type: "item.started", title: "update_plan", input: toolDetailPreview(plan) }, { type: "item.completed", ok: true }] as const) emit({ ...base(threadId, turnId), itemType: "tool", itemId, ...event }); break; }
           case "turn/completed": {
             if (reviewWarning && !timedOutReview) reviewNotice("warning");
             const t = p.turn ?? {};
@@ -1314,15 +1315,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           startedModel = started?.model ?? null;
         }
         if (!codexThreadId) throw new Error("Codex did not return a native thread id");
-        const { deliverVolatile, hadVolatile, commitVolatile, resetSession } = await syncCodexInstructions(threadId, codexThreadId, instructionsFor(approvalParams),
-          promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()));
+        const { deliverVolatile, hadVolatile, deliverRoster, hadRoster, commitVolatile, resetSession } = await syncCodexInstructions(threadId, codexThreadId, instructionsFor(approvalParams),
+          promptSplit ? turn.systemVolatile ?? "" : "", resumedNativeThread, request, Boolean(turn.mentionTurn), Boolean(turn.recoveryText?.trim()), { roster: promptSplit ? turn.systemRoster ?? "" : "", configUpdated: !reused });
         if (resetSession) { droppedSession = "instruction-overflow"; return relaunch("instruction_overflow", "Codex did not shut down while moving this conversation to a fresh session", "rpc_error"); }
-        if (deliverVolatile) {
-          promptText = withContextNote(
-            volatileContextNote(promptSplit ? turn.systemVolatile ?? "" : "", hadVolatile),
-            promptText,
-          );
-        }
+        if (deliverVolatile) promptText = withContextNote(volatileContextNote(promptSplit ? turn.systemVolatile ?? "" : "", hadVolatile), promptText);
+        if (deliverRoster) promptText = withContextNote(rosterContextNote(promptSplit ? turn.systemRoster ?? "" : "", hadRoster), promptText);
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: codexThreadId, model: startedModel ?? turn.model ?? null, ...(rebuiltFromReplay || busySession ? { rebuilt: true } : {}) });
         if (busySession || rebuiltFromReplay) emit({ ...base(threadId, turnId), type: "runtime.notice", message: sessionRebuildNotice("Codex", busySession, droppedSession) });
         const turnInput = [

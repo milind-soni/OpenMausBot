@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import { modelOptionLabel } from "./model-label";
 import { filterCustomModels, partitionCustomModels, suggestedModels } from "./custom-models";
 import { engineDisplayName, isCustomOnly, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail } from "./engine-rail";
-import { favoriteKey, favoriteModels } from "./favorite-models";
+import { favoriteKey, favoriteModels, favoritesFirst, splitFavorites } from "./favorite-models";
 import { localModelDetail } from "./local-model";
 import { displayModelLabel, shortModelLabel } from "./model-friendly";
 import { choiceIsSelected, modelChoices, takesTypedModels, type ModelChoice } from "./model-choices";
@@ -63,9 +63,16 @@ export interface MenuCurrent {
   blocked?: boolean;
 }
 
+export interface MenuFavorite {
+  instance: InstanceInfo;
+  row: MenuModelRow;
+}
+
 export interface SimpleMenu {
   current: MenuCurrent | null;
   follow: boolean;
+  /** Starred models from every provider, newest first, shown above the provider groups. */
+  favorites: MenuFavorite[];
   groups: MenuGroup[];
   search: boolean;
   query: string;
@@ -96,7 +103,7 @@ export function providerName(instance: InstanceInfo): string {
 export function variantSuffix(instance: InstanceInfo | undefined, model: string, variant?: string): string {
   const option = instance?.models.options.find((candidate) => candidate.id === model);
   if (!instance || !option || variant === undefined) return "";
-  const listed = modelChoices(instance, [option]).some((choice) => choiceIsSelected(choice, { instanceId: instance.instanceId, model, variant }));
+  const listed = modelChoices(instance, [option]).some((choice) => choice.variant === variant);
   const label = listed ? option.variants?.find((candidate) => candidate.id === variant)?.label : undefined;
   return label ? ` · ${label}` : "";
 }
@@ -168,8 +175,9 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
   const { subscription, api, custom } = splitEngineRail(listed);
   const ordered = [...subscription, ...api, ...custom];
   const current = ordered.find((instance) => instance.instanceId === selection.instanceId);
+  const pinned: MenuFavorite[] = [];
 
-  function groupBody(instance: InstanceInfo, provider: string): MenuGroupBody | null {
+  function groupBody(instance: InstanceInfo, provider: string, label: string): MenuGroupBody | null {
     if (instance.policy) return query ? null : { kind: "policy", organization: instance.policy.organizationName, ...(instance.policy.team ? { team: true } : {}) };
     if (needsCli(instance)) return query ? null : { kind: "setUp" };
     const { signedOut, own, all } = models.get(instance.instanceId)!;
@@ -191,17 +199,26 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
       };
     };
     const mixed = own.length > 0 && own.length < all.length;
+    if (!query) {
+      for (const option of splitFavorites(all, instance.instanceId).favorites) {
+        if (currentSelection && choiceIsSelected(option, currentSelection)) continue;
+        if (botSelection && choiceIsSelected(option, botSelection)) continue;
+        const built = row(option);
+        if (built.blocked) continue;
+        const rowWithProvider = built.route || listed.length < 2 ? built : { ...built, route: label };
+        pinned.push({ instance, row: rowWithProvider });
+      }
+    }
     if (query) {
-      const rows = filterCustomModels(all, query).map(row);
+      const rows = favoritesFirst(filterCustomModels(all, query), instance.instanceId).map(row);
       return rows.length === 0 ? null
         : { kind: "models", rows, total: all.length, toggle: null, localFrom: localFrom(rows, mixed), signInForOwn: false, probing: false };
     }
     const others = all.filter((option) => (!currentSelection || !choiceIsSelected(option, currentSelection))
       && (!botSelection || !choiceIsSelected(option, botSelection)));
-    const starred = favoriteModels();
-    const favorites = others.filter((option) => starred.has(favoriteKey(instance.instanceId, option.id)));
+    const { favorites, rest: unstarred } = splitFavorites(others, instance.instanceId);
     const limit = currentSelection === undefined ? GROUP_SUGGESTIONS : CURRENT_GROUP_SUGGESTIONS;
-    const suggested = [...favorites, ...suggestedModels(others.filter((option) => !favorites.includes(option)), instance.models.default, undefined, Math.max(0, limit - favorites.length))];
+    const suggested = [...favorites, ...suggestedModels(unstarred, instance.models.default, undefined, Math.max(0, limit - favorites.length))];
     const rest = others.filter((option) => !suggested.includes(option));
     const open = expanded.has(instance.instanceId) || rest.length === 1;
     const rows = (open ? [...suggested, ...rest] : suggested).map(row);
@@ -216,13 +233,17 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
 
   const groups = (current ? [current, ...ordered.filter((instance) => instance !== current)] : ordered).flatMap((instance): MenuGroup[] => {
     const named = heading(instance, listed);
-    const body = groupBody(instance, named.provider);
+    const body = groupBody(instance, named.provider, named.label);
     return body ? [{ instance, ...named, body }] : [];
   });
+  const rank = new Map([...favoriteModels()].reverse().map((key, index) => [key, index]));
+  const favorites = query ? [] : pinned.sort((a, b) =>
+    (rank.get(favoriteKey(a.instance.instanceId, a.row.option.id)) ?? 0) - (rank.get(favoriteKey(b.instance.instanceId, b.row.option.id)) ?? 0));
 
   return {
     current: query ? null : currentRow(input),
     follow: !query && bot.follows === false,
+    favorites,
     groups,
     search,
     query,

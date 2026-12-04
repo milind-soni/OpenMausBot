@@ -120,8 +120,8 @@ shows it again to everyone.
 
 **Text** is plain text: either one string (English), or one per language with English among them:
 `{ "en": "Hello", "de": "Hallo", "pt-br": "Olá" }`. The app shows the person's language, else its language without the
-region, else English. Languages: `en`, `de`, `es`, `fr`, `hi`, `ja`, `pt-br`, `zh`, `zh-tw`, `uk`, `vi`, `tr`, `pl`, `ru`,
-`it`, `ko`. Nothing is read as markup: `<b>` shows as `<b>`, and there is no bold or link inside the body. Control
+region, else English. Languages: `en`, `de`, `es`, `fr`, `hi`, `id`, `ja`, `pt-br`, `zh`, `zh-tw`, `uk`, `vi`, `tr`, `pl`,
+`ru`, `it`, `ko`, `th`, `fa`. Nothing is read as markup: `<b>` shows as `<b>`, and there is no bold or link inside the body. Control
 characters and characters that reorder or hide text are refused.
 
 **An action** is exactly one of:
@@ -130,7 +130,7 @@ characters and characters that reorder or hide text are refused.
   nothing added to the address. Put any campaign parameters in the address yourself.
 - `{ "open": "<place>" }`: opens one of the app's own places: `api_keys` (Settings → API keys), `ai_engines` (Settings →
   AI engines), `connected_apps` (Connected apps), `new_bot` (makes a new bot, as the sidebar's New bot does) or `my_cloud`
-  (Settings → MausBot Cloud). `api_keys`, `ai_engines` and `new_bot` change a place's settings, so a card with one of them
+  (Settings → Plan & billing, or Your account without a plan). `api_keys`, `ai_engines` and `new_bot` change a place's settings, so a card with one of them
   is not shown to someone who cannot (a Team Cloud's members).
 
 Anything else makes the card invalid.

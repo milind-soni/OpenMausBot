@@ -38,6 +38,7 @@ vi.mock("../keys/KeysPage", () => ({ KeysPage: marker("keys") }));
 vi.mock("../AutomaticRecoverySettings", () => ({ AutomaticRecoverySettings: marker("backup-model") }));
 vi.mock("../DecisionModelSettings", () => ({ DecisionModelSettings: marker("routing") }));
 vi.mock("../ImageGenerationSettings", () => ({ ImageGenerationSettings: marker("images") }));
+vi.mock("../VideoGenerationSettings", () => ({ VideoGenerationSettings: marker("videos") }));
 vi.mock("../CustomDomainSettings", () => ({ CustomDomainSettings: () => null }));
 vi.mock("../WindowPlaceTitle", () => ({ useWindowPlace: () => null, windowPlaceName: () => "This computer" }));
 

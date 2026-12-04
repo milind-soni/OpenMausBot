@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { useOnCall } from "@/lib/call";
 import { track } from "@/lib/analytics";
 import type { Bot, Group } from "@/state/store";
@@ -18,7 +19,7 @@ export function GroupCallButton({ group, members, placement, fill, ink }: { grou
       fill={fill}
       ink={ink}
       targetId={group.id}
-      targetName={group.name}
+      targetName={groupDisplayName(group)}
       voices={members.map((member) => member.voice)}
       setupBotId={members.find((member) => !member.voice)?.id ?? members[0]?.id}
       requireExplicitVoices
@@ -36,5 +37,5 @@ export function RoomHeaderCallButton({ group, members }: { group: Group; members
 export function GroupCallOverlay({ group, members }: { group: Group; members: Bot[] }) {
   const active = useOnCall() === group.id;
   if (!active) return null;
-  return <GroupCall group={group} members={members} />;
+  return <GroupCall key={group.threadId ?? "turns"} group={group} members={members} />;
 }

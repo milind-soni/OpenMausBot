@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { skillCalls, skillCommandTurnText } from "../../shared/skill-command.ts";
 import { isSkillSwitchAction, type SkillRequestCardData, type SkillShareRecord } from "../../shared/skill-request.ts";
 import { allowsTool } from "../../shared/tool-scope.ts";
-import { narrowestAudience, intersectAudience } from "../bot-visibility.ts";
+import { audienceWithin, narrowestAudience, intersectAudience } from "../bot-visibility.ts";
 import { audienceOf, type DepartmentBot } from "../department-access.ts";
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import { appendDecision } from "../decision-log.ts";
@@ -17,7 +17,8 @@ import { isNativeSkillEnabled } from "../native-skill-choices.ts";
 import { nativeSkillListing, nativeSkills, projectSkillListing, projectSkills, projectSkillsPrompt, readNativeSkillFile, type NativeSkill } from "../native-skills.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { readSectionContext } from "../section-context.ts";
-import { librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, skillsLibraryEnabled } from "../skill-library.ts";
+import { LEARN_SOURCE_PREFIX } from "../skill-learn.ts";
+import { librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled } from "../skill-library.ts";
 import { findWorkflowSkill, skillBurgerEnabled, workflowSkillsPrompt } from "../skill-burger/store.ts";
 import { librarySkillFiles, ownSkillFiles, type StoredSkillFiles } from "../skill-side-files.ts";
 import {
@@ -31,7 +32,8 @@ import {
   updateSharedLearnedSkill,
   type ShareBot,
 } from "../skill-share.ts";
-import { enabledSkillFiles, listSkills, readSkillFile, resolveBotSkills, skillsSystemPrompt, type SkillListing } from "../skills.ts";
+import { enabledSkillFiles, listSkills, readSkillFile, resolveBotSkills, type SkillListing } from "../skills.ts";
+import { skillsSystemPrompt } from "../skills-index.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { claudeUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
 import { typedWords } from "../typed-sends.ts";
@@ -45,8 +47,9 @@ type ReceiptArgs = {
   shared?: SkillShareRecord;
   staged: {
     id: string;
-    action: "create" | "update";
+    action: "create" | "update" | "rename";
     name: string;
+    from?: string;
     gist: string;
     source: string;
     files: Array<{ path: string; content: string }>;
@@ -306,6 +309,63 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     return { name: change.name, summary: `Shared skill ${change.name} updated.`, shared: summaryLine(updated.share) };
   }
 
+  function applySharedRename(
+    from: BotRecord,
+    threadId: string,
+    change: { name: string; to: string; baseRevision: string | undefined },
+    direct: DirectApply,
+  ): { name: string; from: string; summary: string } | { error: string } {
+    if (!direct) return { error: "this conversation cannot rename a shared team skill" };
+    const bots = shareBotsNow();
+    const self = bots.find((bot) => bot.id === from.id);
+    const entry = readSkillLibraryIndex()[change.name];
+    if (!self || !entry || !self.assignedSkills?.includes(change.name)) return { error: `no shared skill named "${change.name}"` };
+    if (!entry.source.startsWith(LEARN_SOURCE_PREFIX)) return { error: `skill "${change.name}" was imported — it cannot be renamed from here` };
+    if (entry.reviewState !== "approved") return { error: `the library's "${change.name}" is switched off` };
+    const audience = sourceAudience(self, threadId);
+    const wider = bots.filter((other) => other.id !== self.id
+      && (other.assignedSkills?.includes(change.name) === true || (entry.everyBot === true && !librarySkillOptOuts(other.id).has(change.name)))
+      && !audienceWithin(other.visibility, audience));
+    if (wider.length) {
+      return { error: `skill "${change.name}" is also on for ${wider.map((other) => other.name).join(", ")}, which more people can see than can see this conversation — it is not renamed from here` };
+    }
+    const read = change.baseRevision?.trim().toLowerCase() ?? "";
+    if (read.length < SHARED_REVISION_CHARS || !entry.sha256.startsWith(read)) {
+      return { error: `skill "${change.name}" changed since it was read — read it again first` };
+    }
+    if (readLibrarySkillFile(change.name) === null) return { error: "stored SKILL.md changed after review — restore or remove it before proposing a rename" };
+    const renamed = renameLibrarySkill({
+      from: change.name,
+      to: change.to,
+      expectSha256: entry.sha256,
+      bots: store.bots,
+      patchAssigned,
+    });
+    if ("stale" in renamed) return { error: `skill "${change.name}" changed since it was read — read it again first` };
+    if ("error" in renamed) return renamed;
+    const preview = readLibrarySkillFile(change.to) ?? "";
+    const gist = redactSecretsInText(change.to).replace(/\s+/g, " ").trim().slice(0, 240);
+    const receipt = deps.appendSkillRequestCard({
+      botId: from.id,
+      threadId,
+      applied: true,
+      staged: {
+        id: randomUUID(),
+        action: "rename",
+        name: change.to,
+        from: change.name,
+        gist,
+        source: entry.source,
+        files: [{ path: "SKILL.md", content: preview }],
+        sha256: renamed.sha256,
+        warnings: renamed.warnings,
+      },
+    });
+    appendDecision(DATA_DIR, { threadId, requestId: receipt.requestId, botId: from.id, botName: from.name,
+      tool: "stage_skill", summary: receipt.summary, decision: "auto-approved", source: direct });
+    return { name: change.to, from: change.name, summary: `Renamed skill ${change.name} to ${change.to}.` };
+  }
+
   return {
     listBotSkills,
     readBotSkillFile,
@@ -430,6 +490,14 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       return [201, { state: "applied", name: updated.name, action: "update", summary: updated.summary, shared: updated.shared }];
     },
 
+    harnessRename(from: BotRecord, threadId: string, name: string, to: string, baseRevision: unknown, direct: DirectApply | null):
+      [status: number, body: Record<string, unknown>] {
+      if (!direct) return [422, { state: "failed", error: "this conversation cannot rename a shared team skill" }];
+      const renamed = applySharedRename(from, threadId, { name, to, baseRevision: typeof baseRevision === "string" ? baseRevision : undefined }, direct);
+      if ("error" in renamed) return [422, { state: "failed", error: renamed.error }];
+      return [201, { state: "applied", name: renamed.name, action: "rename", summary: renamed.summary }];
+    },
+
     harnessListing(botId: string, skills: SkillListing[]): Array<SkillListing & { revision?: string }> {
       if (mode() === "off") return skills;
       return skills.map((skill) => !skill.editable && editable(botId, skill.name)
@@ -479,6 +547,36 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       });
       if ("stale" in undone) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
       if ("error" in undone) return { claimed: true, state: "invalid", error: undone.error, status: 409 };
+      if (message.card) store.patchMessage(threadId, message.id, { card: { ...message.card, undone: true } });
+      return { claimed: true, state: "undone" };
+    },
+
+    undoRename(botId: string, threadId: string, message: Message, request: SkillRequestCardData & { action: "rename" }): UndoResult {
+      if (!request.from) return { claimed: true, state: "invalid", error: "This change can't be undone here.", status: 409 };
+      const entry = readSkillLibraryIndex()[request.name];
+      if (!entry || entry.sha256 !== request.sha256 || readLibrarySkillFile(request.name) === null) {
+        return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
+      }
+      const bots = shareBotsNow();
+      const self = bots.find((bot) => bot.id === botId);
+      if (!self) return { claimed: true, state: "invalid", error: `no shared skill named "${request.name}"`, status: 409 };
+      // The forward rename refuses a wider audience, so its undo must too: neither may move a skill other people see.
+      const audience = sourceAudience(self, threadId);
+      const wider = bots.filter((other) => other.id !== self.id
+        && (other.assignedSkills?.includes(request.name) === true || (entry.everyBot === true && !librarySkillOptOuts(other.id).has(request.name)))
+        && !audienceWithin(other.visibility, audience));
+      if (wider.length) {
+        return { claimed: true, state: "invalid", status: 409, error: `skill "${request.name}" is also on for ${wider.map((other) => other.name).join(", ")}, which more people can see than can see this conversation — it is not renamed from here` };
+      }
+      const renamed = renameLibrarySkill({
+        from: request.name,
+        to: request.from,
+        expectSha256: request.sha256,
+        bots: store.bots,
+        patchAssigned,
+      });
+      if ("stale" in renamed) return { claimed: true, state: "invalid", error: UNDO_STALE, status: 409, stale: true };
+      if ("error" in renamed) return { claimed: true, state: "invalid", error: renamed.error, status: 409 };
       if (message.card) store.patchMessage(threadId, message.id, { card: { ...message.card, undone: true } });
       return { claimed: true, state: "undone" };
     },

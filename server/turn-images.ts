@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { dirname, extname, resolve } from "node:path";
+import { basename, dirname, extname, resolve } from "node:path";
 
 import { fromMarkdown } from "mdast-util-from-markdown";
 
@@ -116,6 +116,13 @@ const ownedImage = (path: string, attachmentsDir: string): TurnImageInput | null
   ownedAttachment(path, attachmentsDir, OWNED_IMAGE_NAME, MIME_BY_EXTENSION, IMAGE_MAX_BYTES);
 const ownedVideo = (path: string, attachmentsDir: string): TurnVideoInput | null =>
   ownedAttachment(path, attachmentsDir, OWNED_VIDEO_NAME, VIDEO_MIME_BY_EXTENSION, FILE_MAX_BYTES);
+
+/** The stored image at `path` when `inConversation` says the bot's conversation carries it, else null: a bot reads the
+ * images attached in its own conversation without the store, which every conversation shares, opening to it. */
+export function conversationImage(path: string, inConversation: (name: string) => boolean, attachmentsDir = ATTACHMENTS_DIR): string | null {
+  const image = ownedImage(path, attachmentsDir);
+  return image && inConversation(basename(image.path)) ? image.path : null;
+}
 
 /**
  * Added beside a replayed message's image file reference: the image itself rides on the current turn, so without this the model

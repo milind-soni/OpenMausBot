@@ -3,7 +3,7 @@
 // swaps in markup already made: no highlighter load or tokenizing on the scroll.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -21,13 +21,30 @@ class FarObserver {
   unobserve(target: Element) { this.watched.delete(target); }
 }
 const idle: ((deadline?: { timeRemaining: () => number }) => void)[] = [];
-const { CodeBlock } = await import("./CodeBlock");
+const { CodeBlock, colourWhenIdle } = await import("./CodeBlock");
 
 let host: HTMLDivElement;
 let root: Root;
 const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
 const runIdle = async (left = 50) => { const next = idle.shift(); expect(next, "an idle period was asked for").toBeDefined(); await act(async () => { next!({ timeRemaining: () => left }); }); await settle(); };
 
+// The themes and grammars are real dynamic imports, which Vitest's module runner resolves over a varying number of
+// event-loop turns; once they are loaded, a colouring finishes within `settle`. The warm-up waits for the colouring
+// itself, not for a poll with vi.waitFor's one-second deadline, which a slow enough runner could miss.
+beforeAll(async () => {
+  const coloured = new Promise<void>((done) => {
+    shiki.codeToHtml.mockImplementationOnce(async (code: string) => {
+      done();
+      return `<pre class="shiki">${code}</pre>`;
+    });
+  });
+  vi.stubGlobal("requestIdleCallback", (callback: (deadline?: { timeRemaining: () => number }) => void) => { callback({ timeRemaining: () => 50 }); return 0; });
+  colourWhenIdle("python:warm", "warm = 0", "python");
+  await coloured;
+  // The queue empties after the colouring is cached, before the first test asks for an idle period of its own.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", FarObserver);
   vi.stubGlobal("requestIdleCallback", (callback: (deadline?: { timeRemaining: () => number }) => void) => { idle.push(callback); return idle.length; });

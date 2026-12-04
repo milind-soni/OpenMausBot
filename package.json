@@ -1,7 +1,7 @@
 {
   "name": "openmausbot",
   "private": true,
-  "version": "0.1.192",
+  "version": "0.1.194",
   "description": "A local-first chat app for running a team of AI agents.",
   "homepage": "https://github.com/milind-soni/OpenMausBot",
   "repository": {
@@ -25,6 +25,8 @@
     "prepare": "node scripts/install-git-hooks.mjs",
     "lint": "oxlint --deny-warnings .",
     "check:contrast": "node scripts/check-skin-contrast.mjs",
+    "check:layers": "node scripts/check-layer-imports.mjs",
+    "dev:doctor": "node scripts/doctor.mjs",
     "i18n:check": "node scripts/generate-locale.mjs --check",
     "dev": "vite",
     "docs:dev": "pnpm --filter @openmausbot/docs dev",
@@ -100,6 +102,7 @@
     "@codemirror/lang-sql": "6.10.0",
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
+    "@cursor/sdk": "1.5.3",
     "@duckdb/node-api": "1.5.6-r.1",
     "@fishaudio/agent-client": "1.0.0",
     "@fontsource-variable/geist": "^5.3.0",

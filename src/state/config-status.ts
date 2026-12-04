@@ -1,11 +1,14 @@
 // What GET /api/config tells the app about the server and its settings (re-exported by store.tsx).
 import type { EffortLevel, LiveSettings } from "../../shared/wire";
 import type { ImageComplexity, ImageProvider } from "../../shared/image-generation";
+import type { MediaConnection } from "../../shared/media-connections";
+import type { VideoProvider } from "../../shared/video-generation";
 import type { FishSynthesis, FishTtsModel } from "../../shared/fish-voice";
 import type { ToolGroup } from "../../shared/tool-groups";
 import type { VoicePlaybackRate } from "../../shared/voice-playback";
 import type { OnboardingStatus } from "@/lib/onboarding";
 import type { ModelSelection } from "./store";
+import type { BotSandboxStatus } from "../../shared/bot-sandbox";
 
 /** A saved credential: whether it is set and, for admins, its last four characters. The key itself never comes back. */
 export interface SavedKey { configured: boolean; last4?: string }
@@ -25,6 +28,7 @@ export interface ConfigStatus {
   workspaceBanner?: import("@/lib/place-banner").BannerSummary | null;
   xai?: SavedKey;
   mistral?: SavedKey;
+  minimax?: SavedKey;
   cerebras?: SavedKey;
   groq?: SavedKey;
   greenference?: SavedKey;
@@ -56,6 +60,9 @@ export interface ConfigStatus {
     features: string[];
     license?: { expiresAt: string; expiresInDays: number; graceEndsAt?: string };
   };
+  /** The bots' sandbox on a self-hosted server (Settings, Updates): sent only by the published server image or with
+   * OMB_BOT_BOX=required; absent from the desktop app, a Cloud and older servers. */
+  botSandbox?: BotSandboxStatus;
   /** a fleet agent exists on this server (Settings → Workspaces) */
   fleet?: { available: boolean };
   budgets?: { monthlyUsd?: number; warnAtPercent?: number };
@@ -165,6 +172,8 @@ export interface ConfigStatus {
     primary?: ImageSlotStatus;
     fallback?: ImageSlotStatus | null;
     ready?: boolean;
+    /** No base chosen: each image's model is picked for it (Automatic). */
+    auto?: boolean;
     maxPerTurn?: number;
     complexity?: ImageComplexity;
     customUrl?: string;
@@ -174,7 +183,11 @@ export interface ConfigStatus {
     customKeyConfigured?: boolean;
     geminiConfigured?: boolean;
     openrouterConfigured?: boolean;
+    /** Which provider connections have a key: a media provider with none saved for itself uses its connection's. */
+    connections?: Record<MediaConnection, boolean>;
   };
+  /** Clips bots make with generate_video: ready-or-not and the limits, never the key. */
+  videoGen?: { provider: VideoProvider; model: string; ready: boolean; auto?: boolean; maxPerTurn: number; dailyUsd: number; connections?: Record<MediaConnection, boolean> };
   /** who's using the app — collected in onboarding, shown in the sidebar */
   profile?: { name: string; email: string; aboutMe?: string; avatarUrl?: string };
   /** Rules every bot follows, ahead of its department's context and its own instructions; sent to admins only. */
@@ -199,6 +212,9 @@ export interface ConfigStatus {
   /** This server is an OMB Cloud home: it offers no "this computer" and no
    * Local VM (server/cloud-home.ts). Absent everywhere else. */
   cloudHome?: boolean;
+  /** A server of one person's own that can lend a routine their computer, when they tick it on the routine. Absent
+   * everywhere else. */
+  routineLending?: boolean;
   /** A Team Cloud: the team this server is the home of, and the Plan page (MausBot Cloud) where its people and plan
    * are managed. Absent everywhere else. */
   team?: { id: string; name: string; cloudPage?: string };

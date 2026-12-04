@@ -2196,7 +2196,7 @@ describe("agents-proxy MCP surface", () => {
     };
     try {
       const listed = await callTool("skills_list", {});
-      expect(listed.result.content[0].text).toContain("invoice-reminders (enabled, imported, not in your prompt: search to read it)");
+      expect(listed.result.content[0].text).toContain("invoice-reminders (enabled, imported: read-only, not in your prompt: search to read it)");
       const found = (await callTool("skills_list", { query: "chase unpaid invoices and expenses" })).result.content[0].text as string;
       expect(found).toContain(`- invoice-reminders: Chases unpaid invoices. Read ${JSON.stringify(invoiceFile)}.`);
       expect(found).toContain("- learned-expense: PRIVATE LEARNED INSTRUCTIONS");
@@ -2213,13 +2213,13 @@ describe("agents-proxy MCP surface", () => {
     const manage = list.result.tools.find((t: { name: string }) => t.name === "skill_manage");
     expect(JSON.stringify(manage.inputSchema)).not.toMatch(/"(oneOf|anyOf|allOf|const|format)":/);
     expect(manage.inputSchema.required).toEqual(["action"]);
-    expect(manage.inputSchema.properties.action.enum).toEqual(["create", "update", "import", "enable", "disable", "delete", "teammates"]);
+    expect(manage.inputSchema.properties.action.enum).toEqual(["create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates"]);
 
     const listed = await callTool("skills_list", {});
     expect(listed.result.content[0].text).toContain("file-expense");
-    expect(listed.result.content[0].text).toContain("file-expense (disabled, imported)");
-    expect(listed.result.content[0].text).toContain("learned-expense (enabled, learned/editable)");
-    expect(listed.result.content[0].text).toContain("team-cut (enabled, learned/editable, shared with your team, revision 0123456789ab)");
+    expect(listed.result.content[0].text).toContain("file-expense (disabled, imported: read-only)");
+    expect(listed.result.content[0].text).toContain("learned-expense (enabled, learned: yours to patch)");
+    expect(listed.result.content[0].text).toContain("team-cut (enabled, learned: yours to patch, shared with your team, revision 0123456789ab)");
     expect(listed.result.content[0].text).toContain("pending-skill");
     expect(listed.result.content[0].text).not.toContain("UNREVIEWED");
     expect(listed.result.content[0].text).not.toContain("PRIVATE LEARNED");
@@ -2282,6 +2282,21 @@ describe("agents-proxy MCP surface", () => {
     expect(missingTarget.result.content[0].text).toContain("needs skill_name");
     expect(lastSkillStageBody).toBeNull();
 
+    const patched = await callTool("skill_manage", { action: "patch", skill_name: "learned-expense", old_string: "Receipts.", new_string: "Receipts, always." });
+    expect(lastSkillStageBody).toEqual({ fromBotId: "bot-asker", fromThreadId: "thread-asker-routine", action: "patch", skill_name: "learned-expense", skill_md: "",
+      old_string: "Receipts.", new_string: "Receipts, always." });
+    expect(patched.result.content[0].text).toContain("updating skill");
+
+    lastSkillStageBody = null;
+    const patchWithoutPassage = await callTool("skill_manage", { action: "patch", skill_name: "learned-expense", new_string: "x" });
+    expect(patchWithoutPassage.result.isError).toBe(true);
+    expect(patchWithoutPassage.result.content[0].text).toContain("needs old_string");
+    expect(lastSkillStageBody).toBeNull();
+
+    await callTool("skill_manage", { action: "create", skill_md: "---\nname: recaps\ndescription: Use when writing meeting recaps.\n---\n", source: "conversation", person_rules: true });
+    expect(lastSkillStageBody).toMatchObject({ action: "create", person_rules: true });
+
+    lastSkillStageBody = null;
     const missingSkillMd = await callTool("skill_manage", { action: "create", source: "conversation" });
     expect(missingSkillMd.result.isError).toBe(true);
     expect(missingSkillMd.result.content[0].text).toContain("needs skill_md");
@@ -2601,7 +2616,7 @@ describe("tool bridge", () => {
   /** The main child's switches: a Chief with skills and shared computers. */
   const CHIEF = { OMB_SKILL_AUTHORING_ENABLED: "1", OMB_SHARED_COMPUTERS_ENABLED: "1", OMB_CHIEF_OF_STAFF: "1", OMB_COMPUTER_SELECTION: "1" };
   const CHIEF_ONLY = ["create_bot", "list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
-  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update"];
+  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update", "skill_manage"];
   let chief: Rpc;
   let plain: Rpc;
   let off: Rpc;
@@ -2645,9 +2660,11 @@ describe("tool bridge", () => {
     const unbridged = new Map((await listed(rpc)).map((tool) => [tool.name, tool]));
     for (const proxy of [chief, plain]) {
       const tools = await listed(proxy);
-      expect(tools.map((tool) => tool.name)).toEqual([...HOT, "find_tool", "use_tool"]);
+      // skill_manage only where skill authoring is on, as the Chief's is here
+      const hot = HOT.filter((tool) => proxy === chief || tool !== "skill_manage");
+      expect(tools.map((tool) => tool.name)).toEqual([...hot, "find_tool", "use_tool"]);
       // unchanged schemas: each hot tool is what the unbridged turn lists
-      for (const tool of tools.slice(0, HOT.length)) expect(JSON.stringify(tool), tool.name).toBe(JSON.stringify(unbridged.get(tool.name)));
+      for (const tool of tools.slice(0, hot.length)) expect(JSON.stringify(tool), tool.name).toBe(JSON.stringify(unbridged.get(tool.name)));
     }
     // A role changes only what sits behind use_tool, and what find_tool says exists.
     const describes = async (proxy: Rpc) => (await listed(proxy)).find((tool) => tool.name === "find_tool").description as string;
