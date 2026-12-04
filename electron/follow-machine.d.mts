@@ -1,6 +1,5 @@
 interface Session {
   botId: string;
-  /** The home server origin the follower page loads from. */
   home: string;
 }
 
@@ -31,7 +30,6 @@ export type FollowEvent =
 
 export interface FollowTransition {
   state: FollowState;
-  /** The bot whose session this event ended to make room for another, else null. */
   leaving: string | null;
 }
 

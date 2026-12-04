@@ -1,5 +1,3 @@
-// Pure: callers see a refused event as `next.state === prev`. Cursor samples and key state stay out; later code turns them into events.
-
 export const OFF = Object.freeze({ kind: "off" });
 
 const session = (state) => ({ botId: state.botId, home: state.home });

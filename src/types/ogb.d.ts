@@ -142,7 +142,6 @@ const __APP_VERSION__: string;
     deviceId?: string;
   }
 
-  /** The follower window's bridge (electron/follow-preload.cjs). Absent everywhere else. */
   interface FollowBridge {
     onState(callback: (state: import("../../electron/follow-machine.mjs").FollowState) => void): () => void;
     openChat(): void;

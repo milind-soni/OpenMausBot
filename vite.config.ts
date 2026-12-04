@@ -20,7 +20,6 @@ const page = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 
 const ENTRY_PAGES = ["/rail", "/follow"];
 
-/** The window's own small pages load /rail and /follow: rail.html and follow.html, in development as from the server. */
 function entryPages(): Plugin {
   const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
     const route = ENTRY_PAGES.find((page) => req.url === page || req.url?.startsWith(`${page}?`));

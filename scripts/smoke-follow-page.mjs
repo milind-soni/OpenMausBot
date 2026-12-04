@@ -1,4 +1,4 @@
-// Test-only: loads a follow page in a transparent window and reports what a live check needs. Run with
+// Run with
 // env -u ELECTRON_RUN_AS_NODE node_modules/electron/dist/Electron.app/Contents/MacOS/Electron scripts/smoke-follow-page.mjs --url <url> --out <png>
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

@@ -12,7 +12,6 @@ const EVENTS = {
   recordStart: { type: "recordStart" }, recordStop: { type: "recordStop" }, error: { type: "error" },
 };
 
-// event -> from kind -> expected next kind; every pair not listed must be refused.
 const TABLE = {
   stop: { "flying-out": "flying-home", following: "flying-home", pointing: "flying-home", sending: "flying-home", replying: "flying-home", "needs-you": "flying-home", recording: "flying-home" },
   arrived: { "flying-out": "following", "flying-home": "off" },

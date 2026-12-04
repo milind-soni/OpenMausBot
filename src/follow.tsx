@@ -10,7 +10,6 @@ import "./styles.css";
 
 type FollowedBot = BotAvatarProps["bot"] & { id: string };
 
-// A refused or failed fetch (a signed-out My Cloud session) renders nothing: this window must never show a sign-in form.
 async function loadBot(botId: string): Promise<FollowedBot | null> {
   try {
     const response = await fetch("/api/bots?messages=0");
@@ -25,7 +24,6 @@ async function loadBot(botId: string): Promise<FollowedBot | null> {
   }
 }
 
-// Only the follower window's preload gives this page a `follow` bridge; anywhere else this address is the app.
 if (window.follow) {
   settleInterfaceMode();
   applySkinChoice(readSkinChoice());
