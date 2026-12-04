@@ -5,7 +5,7 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { fitToolListToShare, type ListedTool } from "./tool-list-budget.ts";
+import { fitToolListToShare, unfitNote, type ListedTool } from "./tool-list-budget.ts";
 
 export const TOOL_LIST_SHARE_ENV = "OMB_TOOL_LIST_SHARE";
 export const TOOL_LIST_RECORD_ENV = "OMB_TOOL_LIST_RECORD";
@@ -55,7 +55,7 @@ export function toolsForSessionShare(tools: readonly unknown[], env: Record<stri
   if (path) recordToolList(path, tools);
   if (share === undefined) return [...tools];
   const fitted = fitToolListToShare(tools, share);
-  if (!fitted.fits) log?.(`tool list is ${fitted.bytes} bytes at its shortest, ${fitted.bytes - share} over its ${share}-byte share of the session's tool budget`);
+  if (!fitted.fits) log?.(unfitNote(fitted, share));
   return fitted.tools;
 }
 
