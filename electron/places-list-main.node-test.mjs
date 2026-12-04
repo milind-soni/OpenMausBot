@@ -87,7 +87,7 @@ test("the page's channels take a place's key and nothing else for one", async ()
 test("the rail stands aside only while this computer's page lists every circle it has", async () => {
   const f = setup();
   assert.equal(f.together.railCovered(), false, "nothing is listed before the places are read");
-  await f.look();
+  assert.equal((await f.look()).railAside, true, "and the page is told, so its place switcher goes with it");
   assert.equal(f.together.railCovered(), true);
   f.shown = null;
   assert.equal(f.together.railCovered(), true, "a page loading leaves the rail as it was");
@@ -96,6 +96,7 @@ test("the rail stands aside only while this computer's page lists every circle i
   f.shown = "computer";
   f.circles = [computer, cloud, server, { id: "team", name: "Design Studio", kind: "team", opens: true }];
   assert.equal(f.together.railCovered(), false, "a team's Cloud is on the rail alone");
+  assert.equal("railAside" in f.together.state("computer"), false);
   f.circles = [computer, cloud, server, { id: "x", name: "Other", kind: "cloud", opens: true, account: "acct-b" }];
   assert.equal(f.together.railCovered(), false, "so is another account's place");
   f.circles = [computer, cloud, server];

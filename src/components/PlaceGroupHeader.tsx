@@ -3,10 +3,10 @@
 // is not answering, which opens what fixes it where something does.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, MoreHorizontal, Plus } from "lucide-react";
-import type { RailPlace } from "../../electron/cloud-rail.mjs";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { PlaceHealthLine } from "@/lib/place-list";
+import type { RailPlace } from "@/lib/places";
 import { readPlaceOnRail } from "@/lib/places-together";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { PlaceMenu } from "./PlacesRail";

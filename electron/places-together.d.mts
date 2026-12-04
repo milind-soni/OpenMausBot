@@ -87,6 +87,8 @@ export interface PlacesTogetherState {
    * computer first, then My Cloud (the same rows as `other`), then each server that proved it is theirs alone. Absent
    * otherwise, and from older apps: `other` alone stands then. */
   places?: OwnPlace[];
+  /** With `places`: the window's rail of places stands aside, since the list holds every place it had. */
+  railAside?: true;
   /** While the switch is on: where the person put bots in the one list, kept for their account through restarts and the
    * switch going off. A bot with no entry is where its own place keeps it (home) or in its place's department (other). */
   arranged?: ArrangedBot[];

@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ArrangedBot, BotHome, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "../../electron/places-together.mjs";
 
 export type { ArrangedBot, BotHome, OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState };
+type PlacesTogetherBridge = NonNullable<NonNullable<Window["ogb"]>["placesTogether"]>;
 
 /** A bot's key in a list that holds both places: ids are unique only within one. */
 export const placedKey = (home: BotHome, id: string): string => `${home}:${id}`;
@@ -170,15 +171,19 @@ export function readNewBotChoice(): Promise<NewBotChoice | null> {
   return bridge()?.newBotChoice?.().catch(() => null) ?? Promise.resolve(null);
 }
 
-/** Makes the new bot in the other place: main opens it, and that place makes the bot. `place`: the key of the server
- * to make it on, when it is one. */
-export function newBotInOtherPlace(place?: string): void {
-  const page = bridge();
-  void (ownServer(place) ? page?.newBot?.(place) : page?.newBot?.())?.catch(() => {});
+/** Makes the new bot in the other place: main opens it, and that place makes the bot. */
+export function newBotInOtherPlace(): void {
+  void bridge()?.newBot?.().catch(() => {});
+}
+
+/** Makes a new bot on a server of the person's own, by its place's key: the window opens it, and it makes the bot.
+ * Rejects, or answers false, when it did not open. */
+export function newBotOnOwnPlace(place: string): Promise<boolean> {
+  return bridge()?.newBot?.(place) ?? Promise.resolve(false);
 }
 
 /** A listed place as the window's rail knows it, for its menu; null when main has no such circle. */
-export function readPlaceOnRail(place: string): Promise<import("../../electron/cloud-rail.mjs").RailPlace | null> {
+export function readPlaceOnRail(place: string): Promise<Awaited<ReturnType<NonNullable<PlacesTogetherBridge["placeOnRail"]>>>> {
   return bridge()?.placeOnRail?.(place).catch(() => null) ?? Promise.resolve(null);
 }
 

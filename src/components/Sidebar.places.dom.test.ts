@@ -55,7 +55,6 @@ const page = {
   onChanged: vi.fn(() => () => {}),
   arrange: vi.fn(async (entries: unknown[]) => entries),
 };
-const rail = { state: vi.fn(async () => ({ available: false, hidden: false })), onState: vi.fn(() => () => {}) };
 const tree = (bots: Bot[], icons = false) => createElement(BotEditorStore, {
   value: { state: { ...initialState, connected: true, bots, sections: ["Finance"], selectedId: bots[0]!.id, hydrated: true as const }, dispatch,
     flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} },
@@ -67,7 +66,7 @@ async function render(bots = OWN, icons = false) {
 }
 async function shows(state: PlacesTogetherState, bots = OWN) {
   answer = async () => state;
-  window.ogb = { placesTogether: page, rail } as never;
+  window.ogb = { placesTogether: page } as never;
   await render(bots);
 }
 const q = (selector: string) => host.querySelector<HTMLElement>(selector);
@@ -85,7 +84,7 @@ async function search(words: string) {
   });
 }
 async function htmlOf(state: PlacesTogetherState | null): Promise<string> {
-  if (state) { answer = async () => state; window.ogb = { placesTogether: page, rail } as never; } else delete (window as { ogb?: unknown }).ogb;
+  if (state) { answer = async () => state; window.ogb = { placesTogether: page } as never; } else delete (window as { ogb?: unknown }).ogb;
   await render();
   // React's generated ids count up across roots, and a working bot's avatar is mid-motion; everything else is compared as drawn.
   const html = host.innerHTML.replace(/r[0-9a-z]{1,3}(?=[-"#)])/g, "r#").replace(/ transform="[^"]*"/g, "");
@@ -100,7 +99,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", () => new Promise(() => {}));
   dispatch.mockReset();
-  for (const fn of [...Object.values(page), ...Object.values(rail)]) fn.mockClear();
+  for (const fn of Object.values(page)) fn.mockClear();
   localStorage.clear(); sessionStorage.clear();
   setLocale("en");
   mode.advanced = false;
@@ -188,6 +187,21 @@ describe("all places", () => {
     expect(page.open).toHaveBeenCalledWith("atlas");
   });
 
+  it("never drags another place's row, nor takes a drop on one", async () => {
+    mode.advanced = true;
+    await shows(said([computer, cloud(), mini()]));
+    expect(q('[data-sidebar-bot-row="git"]')?.closest('[draggable="true"]'), "this computer's own rows move as ever").not.toBeNull();
+    for (const id of [`${MINI}:forge`, "cloud:atlas"]) expect(q(`[data-sidebar-bot-row="${id}"]`)?.closest('[draggable="true"]')).toBeNull();
+    expect(page.arrange).not.toHaveBeenCalled();
+  });
+
+  it("says so when a server did not open for a new bot", async () => {
+    await shows(said([computer, mini()]));
+    page.newBot.mockResolvedValueOnce(false);
+    await click(q(`[data-place-header="${MINI}"] [data-place-new-bot]`));
+    expect(dispatch).toHaveBeenCalledWith({ type: "error", message: "Mac mini didn't open. Try again in a moment." });
+  });
+
   it("makes a new bot in the place whose ＋ was chosen", async () => {
     await shows(said([computer, cloud(), mini()]));
     await click(q(`[data-place-header="${MINI}"] [data-place-new-bot]`));
@@ -210,10 +224,17 @@ describe("all places", () => {
   });
 
   it("hides the place switcher once main took the rail away for the list", async () => {
-    window.ogb = { placesTogether: page, rail, workspaces: { state: async () => ({ local: true, name: "This computer" }), places: async () => ({ places: [], add: {} }), menu: async () => {}, onChanged: () => () => {} } } as never;
+    mode.advanced = true;
+    window.ogb = { placesTogether: page, workspaces: { state: async () => ({ local: true, name: "This computer" }), places: async () => ({ places: [], add: {} }), menu: async () => {}, onChanged: () => () => {} } } as never;
     answer = async () => said([computer, cloud()]);
     await render();
     expect(q("[data-place-filter]")).not.toBeNull();
+    expect(q("[data-workspace-switcher]"), "a rail that still stands, or that the person hid, leaves the switcher").not.toBeNull();
+    await act(async () => root.unmount());
+    resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
+    root = createRoot(host);
+    answer = async () => said([computer, cloud()], { railAside: true });
+    await render();
     expect(q("[data-workspace-switcher]")).toBeNull();
   });
 });
@@ -237,9 +258,12 @@ describe("one place chosen in the pill", () => {
   });
 
   it("is this computer's list as it is with one place", async () => {
+    mode.advanced = true;
     await shows(said([computer, cloud()]));
+    expect(q('[data-place-group="computer"] ~ * [data-sidebar-bot-row="mausbot"], [data-place-group="computer"] ~ [data-sidebar-bot-row="mausbot"]'), "all places: its MausBot is a row under its header").not.toBeNull();
     await choose("computer");
     expect(q("[data-place-header]")).toBeNull();
+    expect(q('[data-place-filter-row] ~ * [data-sidebar-bot-row="mausbot"]'), "its MausBot is where it always was, above the list").toBeNull();
     expect(rows().filter((id) => id !== "mausbot")).toEqual(["git", "ledger"]);
     expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[15px]");
   });
@@ -323,7 +347,7 @@ describe("the avatars-only sidebar", () => {
   it("has no pill or headers: every place's bots, a line between places", async () => {
     mode.advanced = true;
     answer = async () => said([computer, cloud(), mini()]);
-    window.ogb = { placesTogether: page, rail } as never;
+    window.ogb = { placesTogether: page } as never;
     await render(OWN, true);
     expect(q("[data-place-filter], [data-place-header]")).toBeNull();
     expect(rows()).toEqual(expect.arrayContaining(["git", "cloud:atlas", `${MINI}:forge`]));

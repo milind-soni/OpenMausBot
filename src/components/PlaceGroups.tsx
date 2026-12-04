@@ -9,9 +9,9 @@ import { t } from "@/lib/i18n";
 import { layPlaceGroup } from "@/lib/one-list";
 import { listedPlaces, placeHealth, placeName, usePlaceFilter, type PlaceHealthLine } from "@/lib/place-list";
 import type { PlacedBot } from "@/lib/place-rows";
-import { newBotInOtherPlace, openOwnPlace, usePlacesTogetherPart, type OwnPlace } from "@/lib/places-together";
+import { newBotInOtherPlace, newBotOnOwnPlace, openOwnPlace, usePlacesTogetherPart, type OwnPlace, type PlacesTogetherState } from "@/lib/places-together";
+import { ipcErrorText } from "@/lib/cloud-send";
 import { askServerSetup } from "@/lib/server-setup-request";
-import { useChromeRail } from "@/lib/chrome-rail";
 import type { Action, Bot } from "@/state/store";
 import { PlaceFilter } from "./PlaceFilter";
 import { PlaceGroupHeader } from "./PlaceGroupHeader";
@@ -41,19 +41,22 @@ export interface PlaceList {
   icons: boolean;
   /** Main took the window's rail away because this list holds every place it had: the place switcher goes with it. */
   coversRail: boolean;
+  /** This page's own MausBot is drawn where it is with one place: this computer alone is chosen, or there are no headers. */
+  chiefAsBefore: boolean;
   collapsed(id: string): boolean;
   toggle?(id: string): void;
 }
 
 const groupId = (key: string) => `place:${key}`;
 const openMyCloud = () => window.ogb?.cloudSendPage?.openMyCloud;
+const railAside = (state: PlacesTogetherState | null): boolean => state?.railAside === true;
 
 /** The list of places for this page, or null while the sidebar lists its own place alone: main lists fewer than two.
  * `placed`: every other place's rows, search applied; `ownCount`: this page's own bots that the sidebar shows. */
 export function usePlaceList(placed: readonly PlacedBot[], ownCount: number, query: string, icons: boolean,
   sections: { interactive: boolean; collapsed(id: string): boolean; toggle(id: string): void }): PlaceList | null {
   const listed = usePlacesTogetherPart(listedPlaces);
-  const kept = usePlaceFilter(listed), rail = useChromeRail();
+  const kept = usePlaceFilter(listed), coversRail = usePlacesTogetherPart(railAside);
   if (!listed.length) return null;
   const searching = Boolean(query), now = Date.now();
   const places = listed.map((own): ListedPlace => {
@@ -63,8 +66,9 @@ export function usePlaceList(placed: readonly PlacedBot[], ownCount: number, que
   const here = places.find((place) => place.own.here)!;
   const filter = searching || icons ? null : kept;
   const grouped = !filter && !icons;
-  return { places, here, filter, grouped, searching, icons, coversRail: rail?.available === false,
+  return { places, here, filter, grouped, searching, icons, coversRail,
     ownShown: filter ? filter === here.own.key : searching ? ownCount > 0 : icons || !sections.collapsed(groupId(here.own.key)),
+    chiefAsBefore: !grouped && (filter ? filter === here.own.key : true),
     collapsed: (id) => !icons && sections.collapsed(id), toggle: sections.interactive ? sections.toggle : undefined };
 }
 
@@ -77,30 +81,38 @@ function act(place: ListedPlace, dispatch: Dispatch<Action>): (() => void) | und
   return open ? () => { void open().catch(() => {}); } : undefined;
 }
 
+/** A new bot on a server of the person's own: the window goes there, or the person is told it did not open. */
+function makeOn(place: ListedPlace, dispatch: Dispatch<Action>) {
+  const failed = (cause?: unknown) => dispatch({ type: "error", message: (cause === undefined ? null : ipcErrorText(cause)) ?? t("livesOn.failed", { place: place.name }) });
+  void newBotOnOwnPlace(place.own.key).then((opened) => { if (!opened) failed(); }, failed);
+}
+
 function header(list: PlaceList, place: ListedPlace, simple: boolean, dispatch: Dispatch<Action>, first: boolean) {
   const id = groupId(place.own.key), { own } = place;
   const makes = own.here || (own.newBot && (own.state === "ready" || (own.kind === "my-cloud" && own.state !== "signed-out" && own.state !== "offline")));
   return <PlaceGroupHeader place={own.key} name={place.name} health={place.health} count={place.count} simple={simple} first={first}
     collapsed={list.collapsed(id)} onToggle={list.toggle && !list.searching ? () => list.toggle!(id) : undefined} onAct={act(place, dispatch)}
-    onNewBot={!makes || list.searching ? undefined : own.here ? () => dispatch({ type: "newBot" }) : () => newBotInOtherPlace(own.key)} />;
+    onNewBot={!makes || list.searching ? undefined : own.here ? () => dispatch({ type: "newBot" }) : own.kind === "my-cloud" ? newBotInOtherPlace : () => makeOn(place, dispatch)} />;
 }
 
 /** Above this page's own list: the pill, then this computer's header while places have headers. `children`: this
- * page's own MausBot row, where the sidebar draws it as a row (never Simple's tile, which stays where it is). */
+ * page's own MausBot as a row under that header, where the sidebar draws it in the list (never Simple's tile, which
+ * stays where it is). With this computer alone chosen, the sidebar draws it where it always did. */
 export function PlaceListTop({ list, simple, dispatch, children }: { list: PlaceList; simple: boolean; dispatch: Dispatch<Action>; children?: ReactNode }) {
   const { here } = list;
   const shown = list.grouped && (!list.searching || here.count > 0);
   return <>
     {!list.searching && !list.icons && <PlaceFilter chosen={list.filter} places={list.places.map((place) => ({ key: place.own.key, name: place.name, health: place.health, count: place.count }))} />}
     {shown && <div data-place-group={here.own.key} className="flex flex-col">{header(list, here, simple, dispatch, true)}</div>}
-    {list.ownShown && children}
+    {list.grouped && list.ownShown && children}
   </>;
 }
 
 /** After this page's own list: each other place's bots, and the way to add a place. `row` and `Item`: the sidebar's own
  * row, so a bot of another place is drawn exactly as one of this place. */
 export function PlaceGroups({ list, simple, dispatch, row, Item }: { list: PlaceList; simple: boolean; dispatch: Dispatch<Action>; row: (bot: Bot) => BotRowProps; Item: ComponentType<BotRowProps> }) {
-  const draw = (bot: Bot) => <Item key={bot.id} {...row(bot)} />;
+  // Another place's rows keep their place: nothing here is dragged, and nothing is dropped on them.
+  const draw = (bot: Bot) => { const { botDrag: _drag, botDrop: _drop, botDragging: _dragging, ...props } = row(bot); return <Item key={bot.id} {...props} />; };
   const others = list.places.filter((place) => !place.own.here && (list.filter ? place.own.key === list.filter : !list.searching || place.bots.length > 0));
   return <>
     {others.map((place) => {

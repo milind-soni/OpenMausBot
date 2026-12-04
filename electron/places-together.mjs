@@ -484,7 +484,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       places.push({ key: "cloud", kind: "my-cloud", name: null, environmentId: null, state: state === "signin" ? "signed-out" : state === "loading" ? "reconnecting" : state, lastSeenAt: kept.get("cloud")?.seenAt ?? null,
         ...(placeOff("cloud") ? { bots: [], sections: [], newBot: false, off: true } : { bots, sections, newBot }), ...(cloudHome ? { home: true } : {}) });
     }
-    return { ...base, places: [...places, ...servers] };
+    return { ...base, places: [...places, ...servers], ...(railCovered() ? { railAside: true } : {}) };
   }
 
   /** The rail's circle for a listed place: This computer's is the one on screen, My Cloud's main names, a server's is
@@ -492,6 +492,18 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
   function circleOf(key, all) {
     const id = key === "computer" ? all.find((circle) => circle.kind === "computer" && circle.active)?.id : key === "cloud" ? cloudCircle() : own?.place(key)?.id;
     return (id && all.find((circle) => circle.id === id && !circle.account)) || null;
+  }
+
+  function railCovered() {
+    const place = shown();
+    if (place === null) return covered;
+    covered = false;
+    if (place !== "computer" || !circles) return false;
+    let all, keys;
+    try { keys = listedKeys(); all = keys.length ? circles() : []; } catch { return false; }
+    const mine = new Set(keys.map((key) => circleOf(key, all)?.id).filter(Boolean));
+    covered = all.length > 0 && mine.size === keys.length && all.every((circle) => mine.has(circle.id));
+    return covered;
   }
 
   /** The keys of the places this computer's page lists now, as `withPlaces` gives them; none unless there are two. */
@@ -562,17 +574,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     /** Whether the window's rail stands aside: this computer's page is on screen with two or more places listed, and
      * every circle of the rail is one of them, so nothing is reachable from the rail alone. A team's Cloud, another
      * account, a Cloud being made or a second workspace keeps the rail. While a page loads, as it was. */
-    railCovered() {
-      const place = shown();
-      if (place === null) return covered;
-      covered = false;
-      if (place !== "computer" || !circles) return false;
-      let all, keys;
-      try { keys = listedKeys(); all = keys.length ? circles() : []; } catch { return false; }
-      const mine = new Set(keys.map((key) => circleOf(key, all)?.id).filter(Boolean));
-      covered = all.length > 0 && mine.size === keys.length && all.every((circle) => mine.has(circle.id));
-      return covered;
-    },
+    railCovered,
     /** Whether this computer's page lists the place whose circle has that id: its header's menu there may then change
      * what the circle's own menu changes (its name, its colour, its removal). */
     listsCircle(id) {

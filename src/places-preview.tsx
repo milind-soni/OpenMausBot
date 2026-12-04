@@ -8,8 +8,8 @@
 //  &icons=1 (the avatars-only sidebar) &open=filter|menu|search|namemenu (opens that once the page is up) &q=<words> (with open=search)
 import { StrictMode, useReducer } from "react";
 import { createRoot } from "react-dom/client";
-import type { RailPlace, RailState } from "../electron/cloud-rail.mjs";
-import type { OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "../electron/places-together.mjs";
+import type { RailPlace, RailState } from "@/lib/places";
+import type { OwnPlace, OwnPlaceRow, OwnPlaceState, PlaceBotRow, PlacesTogetherState } from "@/lib/places-together";
 import { BotAvatar } from "@/components/Avatar";
 import { PlacesRail } from "@/components/PlacesRail";
 import { Sidebar } from "@/components/Sidebar";
@@ -70,6 +70,7 @@ const RAIL_ID: Record<string, string> = { computer: "local", cloud: "home", [MIN
 const listed = flag ? places.filter((place) => !place.off) : [];
 /** Main's rule: the rail steps aside while the list holds every circle it has. */
 const covered = listed.length >= 2 && circles.every((circle) => listed.some((place) => RAIL_ID[place.key] === circle.id));
+if (covered) together = { ...together, railAside: true };
 const rail: RailState = { places: circles, add: { cloud: true, link: true, address: false } };
 const log = (what: string, ...values: unknown[]) => { console.info(`[places-preview] ${what}`, ...values); (window as unknown as { asked?: string[] }).asked = [...((window as unknown as { asked?: string[] }).asked ?? []), [what, ...values].join(" ")]; };
 
