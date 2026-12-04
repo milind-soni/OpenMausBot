@@ -676,6 +676,19 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     ]);
   });
 
+  it("shows its own task list as a checklist in the step's detail", async () => {
+    await create(undefined, {
+      FAKE_CLAUDE_TOOL_CALLS: JSON.stringify([{ name: "TodoWrite", input: { todos: [
+        { content: "Read the brief", status: "completed", activeForm: "Reading the brief" },
+        { content: "Draft the reply", status: "in_progress", activeForm: "Drafting the reply" },
+      ] } }]),
+    });
+    await instance.adapter.sendTurn({ threadId: "t-todo", text: "plan it" });
+    await recorder.until((e) => e.type === "turn.completed");
+    expect(recorder.events.find((e) => e.type === "item.started" && e.itemType === "tool"))
+      .toMatchObject({ title: "TodoWrite", input: "- [x] Read the brief\n- [~] Draft the reply" });
+  });
+
   const screenCalls = () => {
     const image = (data: string) => [{ type: "image", source: { type: "base64", media_type: "image/png", data } }];
     return JSON.stringify([
