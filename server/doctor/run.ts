@@ -9,6 +9,7 @@ import { acquireDataDirLease, type DataDirLeaseHolder } from "../data-dir-lease.
 import { DoctorBackup } from "./backup.ts";
 import { dataFormatCheck } from "./checks/data-format.ts";
 import { engineRunsCheck } from "./checks/engine-runs.ts";
+import { envUrlsCheck } from "./checks/env-urls.ts";
 import { foldersCheck } from "./checks/folders.ts";
 import { leaseCheck } from "./checks/lease.ts";
 import { messagesDbCheck } from "./checks/messages-db.ts";
@@ -21,7 +22,7 @@ import type { CheckResult, DoctorCheck, DoctorContext, DoctorReport, Finding } f
 
 /** In this order: the registry looks at temp files before they are moved aside, since one may be its only whole copy. */
 export function defaultChecks(): DoctorCheck[] {
-  return [dataFormatCheck(), leaseCheck(), foldersCheck(), registryCheck(), tempFilesCheck(), engineRunsCheck(), messagesDbCheck(), secretModesCheck(), settingsFileCheck()];
+  return [dataFormatCheck(), leaseCheck(), foldersCheck(), registryCheck(), tempFilesCheck(), engineRunsCheck(), messagesDbCheck(), secretModesCheck(), settingsFileCheck(), envUrlsCheck()];
 }
 
 export interface RunDoctorOptions {
