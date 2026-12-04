@@ -14,6 +14,7 @@ import { cleanCloudListName, CLOUD_SWATCHES, cloudSetupProgress, cloudState, old
 import { machineSetup } from "./cloud-home.mjs";
 import { listedLook, placeLook, railPaint, SIGNED_IN } from "./place-look.mjs";
 import { withAccounts } from "./rail-accounts.mjs";
+import { placeReach } from "./place-reach.mjs";
 
 const PENDING = "pending:";
 /** A circle for a workspace of this computer's own (a profile, clean-workspace.mjs), by the profile's id. */
@@ -32,7 +33,7 @@ const machineProgress = machine => {
 
 /** One saved place as a circle: what it is, its colour (and who may change it from the rail) and how it is doing, from
  * the session's word for it. */
-function circle(entry, { activeId, mine, state, offers, waiting }) {
+function circle(entry, { activeId, mine, state, offers, waiting, reach }) {
   const connected = state?.status === "connected" ? state : null;
   const listed = connected?.clouds?.find(cloud => cloud.origin === entry.origin) ?? null;
   const kind = entry.origin === mine || entry.home || entry.cloud ? "cloud" : entry.team ? "team" : "server";
@@ -45,7 +46,15 @@ function circle(entry, { activeId, mine, state, offers, waiting }) {
   return { id: entry.id, name: entry.name, color, kind, opens: true, ...(paint ? { paint } : {}), ...(entry.id === activeId ? { active: true } : {}),
     ...(progress !== null ? { progress } : {}), ...(problem || waiting(entry.id) ? { attention: true } : {}), ...(listed?.managed === false ? serverState(listed, connected?.latestVersion ?? null) : {}),
     ...(kind === "cloud" && cloudState(listed) === "ended" ? { ended: true } : {}), ...(listed?.removable && kind === "cloud" ? { removable: true, cloudId: listed.id } : {}), ...(kind === "server" ? { removable: true, forget: true, renames: true } : {}),
-    ...(kind === "server" && offers(entry) ? { makeHome: true } : {}) };
+    ...(kind === "server" && offers(entry) ? { makeHome: true } : {}), ...(kind === "server" && !listed ? byHand(entry, reach(entry.id)) : {}) };
+}
+
+/** A server saved by hand, as this computer's own checks last found it (none until Devices asked): why it can't be used,
+ * and faded while it can't be reached at all. The code only; the address stays in main. */
+function byHand(entry, status) {
+  const code = status ? placeReach({ origin: entry.origin, status }) : null;
+  if (!code) return {};
+  return { reach: code, ...(code !== "needs-update" && code !== "access-removed" ? { offline: true } : {}) };
 }
 
 /** My Cloud's saved place that the verified session's list no longer has (its owner removed it from their list, or the Admin
@@ -67,12 +76,13 @@ const unlisted = (entry, { clouds, home, mine }) => Array.isArray(clouds) && (en
  * device, each with its places as they were kept: grouped by account after these (withAccounts). `profiles`: the workspaces
  * of this computer's own it may open (local-profiles.mjs; `active`: the one on screen, `settling`: it opens once that bot
  * finishes): first once My Cloud is home, as This computer was, else right after This computer. `computerSettling`: This
- * computer opens once that bot finishes. `together`: "This computer and My Cloud together" where it is offered (null
+ * computer opens once that bot finishes. `reach(id)`: a server saved by hand, as this computer's checks last found it
+ * (server-status.mjs; null before Devices asked). `together`: "This computer and My Cloud together" where it is offered (null
  * elsewhere): whether it is on, and the workspace of this computer's own that joins while My Cloud is home (`profile`);
  * This computer's circle (or that workspace's) and My Cloud's then offer Show bots together in their menu.
- * @param {{ saved: { environments: any[], activeId: string }, home?: string | null, mine?: string | null, state?: any, offers?: (entry: any) => boolean, waiting?: (id: string) => boolean, accounts?: any[], profiles?: Array<{ id: string, name?: string | null, color?: string | null, swatch?: string | null, active?: boolean, settling?: string }>, computerSettling?: string | null, together?: { on: boolean, profile?: string | null } | null }} input
+ * @param {{ saved: { environments: any[], activeId: string }, home?: string | null, mine?: string | null, state?: any, offers?: (entry: any) => boolean, waiting?: (id: string) => boolean, reach?: (id: string) => any, accounts?: any[], profiles?: Array<{ id: string, name?: string | null, color?: string | null, swatch?: string | null, active?: boolean, settling?: string }>, computerSettling?: string | null, together?: { on: boolean, profile?: string | null } | null }} input
  */
-export function railPlaces({ saved, home = null, mine = null, state = null, offers = () => false, waiting = () => false, accounts = [], profiles = [], computerSettling = null, together = null }) {
+export function railPlaces({ saved, home = null, mine = null, state = null, offers = () => false, waiting = () => false, reach = () => null, accounts = [], profiles = [], computerSettling = null, together = null }) {
   const connected = state?.status === "connected" ? state : null;
   const clouds = Array.isArray(connected?.clouds) ? connected.clouds : [];
   const order = entry => { const at = clouds.findIndex(cloud => cloud.origin === entry.origin); return at === -1 ? clouds.length : at; };
@@ -80,7 +90,7 @@ export function railPlaces({ saved, home = null, mine = null, state = null, offe
   const remote = saved.environments.filter(entry => entry.kind !== "local" && entry.origin && !(connected && unlisted(entry, { clouds: connected.clouds, home, mine })))
     .map((entry, index) => ({ entry, index }))
     .sort((a, b) => rank(a.entry) - rank(b.entry) || order(a.entry) - order(b.entry) || a.index - b.index)
-    .map(({ entry }) => ({ ...circle(entry, { activeId: saved.activeId, mine, state: connected, offers, waiting }), ...(together && mine && entry.origin === mine ? { together: together.on } : {}) }));
+    .map(({ entry }) => ({ ...circle(entry, { activeId: saved.activeId, mine, state: connected, offers, waiting, reach }), ...(together && mine && entry.origin === mine ? { together: together.on } : {}) }));
   const making = otherOwnClouds(clouds).filter(cloud => !cloud.origin && ["checkout", "setting_up"].includes(cloud.status))
     .map(cloud => ({ id: `${PENDING}${cloud.id}`, name: cloud.name, color: swatchColor(cloud.color), kind: "cloud", opens: true, progress: cloudSetupProgress(cloud) ?? 0,
       ...(cloud.status === "checkout" ? { waiting: true } : {}), cloudId: cloud.id }));

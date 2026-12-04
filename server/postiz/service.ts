@@ -22,7 +22,7 @@ export interface PostizDeps {
   mcpConfigBusy: { get(): boolean; set(busy: boolean): void };
   mcpPolicyRefusal(name: string, server: object): string | undefined;
   appCatalog?: { serverChanged(name: string): void; forgetServer(name: string): void };
-  team: { team: unknown; scopes: { scope(kind: "mcp", id: string): "team" | "person" }; forgetServer(name: string): void };
+  team: { team: unknown; scopes: { scope(kind: "mcp", id: string): "team" | "person"; recorded(kind: "mcp", id: string): boolean; set(kind: "mcp", id: string, scope: "team"): void }; forgetServer(name: string): void };
   /** Plain http to this computer's own Postiz: the desktop only, never a Cloud. */
   loopback: boolean;
   probe?: typeof probeMcpServer;
@@ -79,6 +79,7 @@ export function createPostiz(deps: PostizDeps) {
       const before = entry();
       if (next) servers[POSTIZ_SERVER] = next; else delete servers[POSTIZ_SERVER];
       deps.persistMcpServers(servers);
+      if (next && before === undefined && deps.team.team && !deps.team.scopes.recorded("mcp", POSTIZ_SERVER)) deps.team.scopes.set("mcp", POSTIZ_SERVER, "team");
       // A sign-in belongs to one address.
       if (!next || before?.url !== next.url) deps.mcpOAuth.forget(POSTIZ_SERVER);
       deps.appCatalog?.forgetServer(POSTIZ_SERVER);

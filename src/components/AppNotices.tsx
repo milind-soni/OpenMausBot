@@ -26,7 +26,8 @@ import { useAdvancedBackDue, useNewLookDue } from "@/lib/new-look";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { promotionsEnabled } from "@/lib/feature-flags";
 import { useSimpleModePromptSeen } from "@/lib/simple-mode-prompt";
-import { reportWhatsNew, togetherSlideDue, WHATS_NEW_SOURCES, whatsNewAudience, whatsNewCarousel, whatsNewView, type WhatsNewAction, type WhatsNewSlide } from "@/lib/whats-new";
+import { askServerSetup } from "@/lib/server-setup-request";
+import { reportWhatsNew, serverSetupHere, togetherSlideDue, WHATS_NEW_SOURCES, whatsNewAudience, whatsNewCarousel, whatsNewView, type WhatsNewAction, type WhatsNewSlide } from "@/lib/whats-new";
 import { cloudSignInDue, onboardingCloudOffered, welcomeFinishedThisLaunch, type WelcomeViewer } from "@/lib/onboarding";
 import { launchDialogShown, markLaunchDialog } from "@/lib/launch-dialogs";
 import { useUpdaterState } from "@/lib/updater";
@@ -129,6 +130,7 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const [grokOpen, setGrokOpen] = useState(false);
   const [grokLanded, setGrokLanded] = useState(false);
   const [modelgoShown, setModelgoShown] = useState(false);
+  const [modelgoSlideSeen, setModelgoSlideSeen] = useState(false);
   const [cloudOfferShown, setCloudOfferShown] = useState(false);
   const [cloudOfferIdle, setCloudOfferIdle] = useState(false);
   // On screen now: counted seen as it showed, it stays up until it is closed.
@@ -178,12 +180,14 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   const stage = introStage(record, now());
   const trialDue = cloudTrialNotice(plan);
   const branded = brandStatus().source === "file", team = Boolean(config?.team);
-  // What's new, once per person on every page but a branded build's. Its plan slides: This computer's page of a desktop that
-  // sells MausBot Cloud, never one an organization runs. Its last slide is the notice of the bots together, for whom that
-  // notice is due and was never drawn; closed before that slide, the corner notice shows it on a later launch.
+  // What's new, once per person on every page but a branded build's and another place's page in the desktop's window (it
+  // would count as seen for this desktop, whose own page has slides that page lacks). Its plan slides: This computer's page
+  // of a desktop that sells MausBot Cloud, never one an organization runs. Its last slide is the notice of the bots
+  // together, for whom that notice is due and was never drawn; closed before that slide, the corner notice shows it on a
+  // later launch.
   const whatsNewSeen = noticeSeen(record, WHATS_NEW_NOTICE) || Boolean(desktopState?.seen.includes(WHATS_NEW_NOTICE));
   const togetherSlide = togetherSlideDue({ here: local && !remote && !branded, due: togetherDue, drawn: togetherDrawn, kept: togetherSlideKept });
-  const whatsNewHere = !branded && !whatsNewSeen;
+  const whatsNewHere = !branded && !whatsNewSeen && (local || !window.ogb);
   const plansDue = !whatsNewHere || !bridge || !desktop || organization === true ? false : !desktopState || organization === null ? null : desktopState.cloud;
   const whatsNewFor = plansDue === false ? null : whatsNewAudience(account);
   // The MausBot Cloud popup: once per desktop, on this computer's page, to someone with no Cloud plan (cloud-offer-popup.ts).
@@ -222,11 +226,15 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
   // Owed while it has a slide for this person (or may, while that is read): the Teams popup and the sponsor's card it took
   // in wait for it, and count as seen with it.
   // A Cloud this person has: this page is one, or this desktop's sign-in has a plan of its own or a team's.
-  const hasCloud = viewer?.cloudHome === true || whatsNewFor === "own" || whatsNewFor === "team";
   const whatsNewTeam = organization === true || (!promotions && teams.kind === "start") ? null : teams;
-  const whatsNewState = !whatsNewHere ? "none" : togetherSlide === null ? "loading" : whatsNewCarousel({ plans, team: whatsNewTeam, teamSold,
-    cloud: hasCloud, apps: { place: config?.cloudHome === true ? "cloud" : "computer", install: local && !remote && Boolean(window.ogb?.appInstall) },
-    staging: account?.staging === true, together: togetherSlide });
+  // The sponsor's card, once more on its own: once per person (on a Team Cloud, its Owner and Admins), where ModelGo may be
+  // offered and is not set up yet, while promotional messages are on. What's new carries it as a slide by the same rules.
+  const modelgoSeen = noticeSeen(record, MODELGO_CARD_NOTICE) || Boolean(desktopState?.seen.includes(MODELGO_CARD_NOTICE));
+  const modelgoSetUp = Boolean(config?.modelgo?.configured) || modelgoEngineReady;
+  const modelgoHere = promotions && sponsorsHere && !modelgoSeen && !modelgoSetUp && modelgoOfferable(config?.managedPolicy);
+  const whatsNewState = !whatsNewHere ? "none" : togetherSlide === null || (modelgoHere && !config) ? "loading" : whatsNewCarousel({ plans, team: whatsNewTeam,
+    teamSold, server: serverSetupHere(local && !remote), modelgo: modelgoHere, addKey: viewer?.canSave !== false, staging: account?.staging === true,
+    together: togetherSlide });
   const whatsNew = typeof whatsNewState === "object" ? whatsNewState : null;
   const whatsNewOwed = whatsNewState !== "none";
   const whatsNewBlocked = useOtherDialogOpen(whatsNewOwed, true) || liveCall;
@@ -303,12 +311,8 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     : picked === "wait" || !viewer || organization === null || moving === null || firstChat === null || mausBotFirst || liveCall || (desktop && !desktopState) ? null : true;
   const remembering = { desktop, liveIds: new Set(remoteCards.map(card => card.id)), save: (hintsSeen: string[]) => void api("/api/config", { method: "PUT", body: JSON.stringify({ onboarding: { hintsSeen } }) })
     .then(config => dispatch({ type: "configStatus", config })).catch(() => {}) };
-  // The sponsor's card, once more on its own: once per person (on a Team Cloud, its Owner and Admins), where ModelGo may be
-  // offered and is not set up yet, while promotional messages are on. Never in the launch a welcome or MausBot's card took,
-  // before a first reply, during a live call or a move; it waits until this place's settings are read.
-  const modelgoSeen = noticeSeen(record, MODELGO_CARD_NOTICE) || Boolean(desktopState?.seen.includes(MODELGO_CARD_NOTICE));
-  const modelgoSetUp = Boolean(config?.modelgo?.configured) || modelgoEngineReady;
-  const modelgoHere = promotions && sponsorsHere && !modelgoSeen && !modelgoSetUp && modelgoOfferable(config?.managedPolicy);
+  // The sponsor's card: never in the launch a welcome or MausBot's card took, before a first reply, during a live call or a
+  // move; it waits until this place's settings are read.
   const modelgoNow = !modelgoHere || moving || afterWelcome === true ? false
     : !config || !viewer || organization === null || (desktop && !desktopState) || afterWelcome === null || mausBotFirst || moving === null || liveCall ? null : true;
   // Never in the launch a welcome or MausBot's card took, before a first reply, over another dialog or a card asking the
@@ -459,11 +463,14 @@ export function AppNotices({ quiet = false, viewer = null, now = Date.now }: { q
     const report = (action: WhatsNewAction, slide: WhatsNewSlide) => {
       // Shown here, the notice of the bots together is done: kept in this carousel, and never in the corner after.
       if (action === "seen" && slide === "together" && !togetherSlideKept) { setTogetherSlideKept(true); void togetherSlideShown(); }
+      if (action === "seen" && slide === "modelgo" && !modelgoSlideSeen) setModelgoSlideSeen(true);
       reportWhatsNew(action, slide, whatsNew);
     };
-    const done = () => { close(); rememberNoticeSeen(WHATS_NEW_NOTICE, record, writer, WHATS_NEW_COVERS); };
+    // The sponsor's slide on screen stands for its corner card; closed before it, the card still comes on a later launch.
+    const done = () => { close(); rememberNoticeSeen(WHATS_NEW_NOTICE, record, writer, [...WHATS_NEW_COVERS, ...(modelgoSlideSeen ? [MODELGO_CARD_NOTICE] : [])]); };
     return <WhatsNewPopup view={whatsNew} report={report} onDone={done} onBuy={slide => dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES[slide] })}
-      onOpenApps={() => dispatch({ type: "showPublishedApps" })} />;
+      onSetUpServer={() => { askServerSetup(); dispatch({ type: "toggleAppSettings", open: true, section: "devices" }); }}
+      onAddKey={() => dispatch(openKeySettings("modelgo"))} />;
   }
 
   if (notice === UPDATES_CONSENT_NOTICE && consent.state) {
