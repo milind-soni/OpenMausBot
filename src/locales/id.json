@@ -6654,7 +6654,7 @@
   "engineSetup.claude.connected": "Claude terhubung. Model Anda sedang dimuat ulang.",
   "engineSetup.claude.connectedAccount": "Claude terhubung",
   "engines.ownSignIn.note": "Di tim ini, proses masuk dengan langganan Claude bersifat pribadi: hanya percakapan dan rutinitas Anda sendiri yang menggunakannya. Untuk membagikan Claude kepada semua orang, admin menghubungkan kunci API Claude.",
-  "engines.ownSignIn.signedIn": "Masuk dengan akun Claude Anda sendiri",
+  "engines.ownSignIn.signedIn": "Sudah masuk dengan akun Claude Anda sendiri",
   "engineSetup.claude.invalidChallenge": "Claude Code tidak memberikan tautan masuk Anthropic yang valid. Batalkan dan coba lagi.",
   "remote.signInAccess.title": "Siapa yang dapat masuk dengan email",
   "remote.signInAccess.subtitle": "Orang dalam daftar ini masuk di /pair dengan kode sekali pakai yang dikirim ke email mereka. “Akses penuh” mencakup semua yang dapat dilakukan pemilik; “Obrolan dan persetujuan” untuk orang yang hanya berbicara dengan bot.",
