@@ -96,7 +96,8 @@ const sessionSchema = z.object({
   /** Opened with a link made for this home network address: while any such session lives, this computer answers there. */
   homeAddress: z.string().max(64).optional().catch(undefined),
   /** Who the link that opened it was made for when sharing this computer: the person's own computer or browser, or
-   * someone else. Security: a `guest` session never holds admin, and while one lives this server is not one person's. */
+   * someone else. Security: a `guest` session never holds admin, and while one lives this server is no single-owner
+   * home (own-home.ts `guests`). */
   audience: z.enum(["own", "guest"]).optional().catch(undefined),
   /** The same device paired again (it presented its previous session's cookie): that session ended for this one. */
   pairedAgainAt: z.number().optional(),
