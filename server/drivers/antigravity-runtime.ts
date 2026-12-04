@@ -5,10 +5,11 @@
 //   - apps/server/src/provider/AntigravityInstallation.ts:57, 311-345, 922-966,
 //     985-999 (a CLI needs no harness sibling, the hourly look at the channel,
 //     and keeping an installed CLI that is newer than the channel's).
-// Every account runs the CLI this app installs from Google's channel, unless its CLI path names a program of its own.
+// Every account runs the CLI this app installs from Google's channel, unless its CLI path names a program of its own;
+// with no copy of this app's installed, it runs the CLI the person installed themselves, when that is 1.5.1 or later.
 // The Classic runtime (`agy_acp_server`, 1.4.3) serves only editors on Google's allowlist: it is never installed or
 // started, its name means the CLI, and a computer that has it moves to the CLI through the engine updater. A saved `agy`
-// path is never started.
+// path runs that program only when it is Google's CLI 1.5.0 or later.
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
@@ -27,10 +28,12 @@ import { parseVersionTriple, versionAtLeast } from "./acp/version-probe.ts";
 import {
   activeAntigravityCli,
   installAntigravityCli,
+  type AntigravityInstallStep,
   isAntigravityCliName,
   pruneAntigravityCliReleases,
 } from "./antigravity-cli-install.ts";
 import { antigravityCliTarget, latestAntigravityCliRelease, type AntigravityCliReleaseAsset } from "./antigravity-cli-release.ts";
+import { compiledProgramOutsideApp, foundAntigravityCliNames } from "./antigravity-found-cli.ts";
 
 /** Windows refuses to rename or delete a held file with EPERM/EBUSY/EACCES, not "in use" (a just-stopped runtime, an antivirus scan). */
 export function transientWindowsFileError(error: unknown): boolean {
@@ -78,9 +81,16 @@ export interface AntigravityRuntime {
 export class AntigravitySetupError extends Error {
   readonly status = 409;
 
-  constructor(message: string) {
+  /** Nothing is installed that could run: the card's install is the next step, not a failure to show. */
+  readonly missing: boolean;
+  /** The person's own CLI found here, too old to run. */
+  readonly old: { path: string; version: string } | undefined;
+
+  constructor(message: string, missing = false, old?: { path: string; version: string }) {
     super(message);
     this.name = "AntigravitySetupError";
+    this.missing = missing;
+    this.old = old;
   }
 }
 
@@ -100,6 +110,7 @@ export interface AntigravityInstallOptions {
 }
 
 const installs = new Map<string, Promise<AntigravityRuntime>>();
+const installSteps = new Map<string, AntigravityInstallStep>();
 
 function runtimeRoot(baseDir = DATA_DIR): string {
   return join(antigravityRuntimesRoot(baseDir), `${process.platform}-${process.arch}`);
@@ -168,22 +179,31 @@ function versionProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return probe;
 }
 
-/** The version a custom `antigravity` executable reports, when it is 1.5.0 or newer: only those serve ACP themselves. */
-async function nativeCliVersion(executablePath: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+/** The version a program reports to `--version`, whatever release it names. */
+async function reportedCliVersion(executablePath: string, env: NodeJS.ProcessEnv): Promise<string | null> {
   const info = await stat(executablePath);
   const stamp = `${info.size}:${info.mtimeMs}`;
   const known = cliVersions.get(executablePath);
   if (known?.stamp === stamp) return known.version;
   // Security: the probe runs outside the bot box, so the program-trust rule decides whether it may run at all.
   const options = outsideBoxOptions(executablePath, { env: versionProbeEnv(env), timeout: CLI_VERSION_PROBE_MS, killSignal: "SIGKILL" as const, maxBuffer: 64 * 1024, windowsHide: true, encoding: "utf8" as const });
-  const output = await new Promise<string>((done) => {
-    execFile(executablePath, ["--version"], options, (error, stdout, stderr) => done(error ? "" : `${stdout}\n${stderr}`));
+  const output = await new Promise<string | null>((done) => {
+    execFile(executablePath, ["--version"], options, (error, stdout, stderr) => done(error ? null : `${stdout}\n${stderr}`));
   });
-  const triple = parseVersionTriple(output);
-  const version = triple && versionAtLeast(triple, [1, 5, 0]) ? triple.join(".") : null;
+  // A probe that failed or ran out of time (a first start of a large CLI) is asked again next time.
+  if (output === null) return null;
+  const version = parseVersionTriple(output)?.join(".") ?? null;
   if (cliVersions.size >= 32) cliVersions.delete(cliVersions.keys().next().value!);
   cliVersions.set(executablePath, { stamp, version });
   return version;
+}
+
+const servesAcp = (version: string | null): version is string => version !== null && versionAtLeast(parseVersionTriple(version)!, [1, 5, 0]);
+
+/** The version a custom `antigravity` executable reports, when it is 1.5.0 or newer: only those serve ACP themselves. */
+async function nativeCliVersion(executablePath: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+  const version = await reportedCliVersion(executablePath, env);
+  return servesAcp(version) ? version : null;
 }
 
 async function externalRuntime(candidate: string, source: "override" | "path", env?: NodeJS.ProcessEnv): Promise<AntigravityRuntime | null> {
@@ -195,6 +215,33 @@ async function externalRuntime(candidate: string, source: "override" | "path", e
   if (env === undefined || !isAntigravityCliName(executablePath)) return null;
   const version = await nativeCliVersion(executablePath, env);
   return version === null ? null : { executablePath, harnessPath: null, source, version };
+}
+
+/** The Antigravity CLI the person installed on this machine themselves, found on PATH: the first compiled program under
+ * its name that reports a version, preferring one that serves ACP (1.5.0 or later). A program the server may not run
+ * outside the bot box is passed over. */
+export async function foundAntigravityCli(env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath() }): Promise<AntigravityRuntime | null> {
+  let older: AntigravityRuntime | null = null;
+  for (const name of foundAntigravityCliNames()) {
+    for (const candidate of pathCandidates(name, env)) {
+      const found = await ownCliAt(candidate, env, "path");
+      if (found && servesAcp(found.version)) return found;
+      older ??= found;
+    }
+  }
+  return older;
+}
+
+/** The person's own Antigravity CLI at `path`, with the version it reports; null for anything else there. */
+async function ownCliAt(path: string, env: NodeJS.ProcessEnv, source: "path" | "override"): Promise<AntigravityRuntime | null> {
+  if (!(await executableFile(path)) || !(await compiledProgramOutsideApp(path))) return null;
+  const version = await reportedCliVersion(path, env).catch(() => null);
+  return version === null ? null : { executablePath: path, harnessPath: null, source, version };
+}
+
+/** Whether the person's own Antigravity CLI here can run this app's accounts. */
+export function foundCliServes(found: AntigravityRuntime | null): found is AntigravityRuntime {
+  return found !== null && antigravityServesThisApp(found.version);
 }
 
 /** Whether the engine's CLI path asks for the native CLI this app installs: the bare name, as the CLI itself is named. */
@@ -210,6 +257,11 @@ export function isAntigravityPinnedAlias(cli: string | undefined): boolean {
 }
 
 const LEGACY_AGY = /(?:^|[\\/])agy(?:\.(?:cmd|bat|exe|ps1))?$/iu;
+
+/** Whether a CLI path names Google's CLI by its `agy` name, which resolves as Antigravity does rather than as typed. */
+export function isAntigravityAgyPath(cli: string | undefined): boolean {
+  return LEGACY_AGY.test(cli?.trim() ?? "");
+}
 
 /** Whether an instance with this CLI path runs the native CLI, or would once installed, told from files alone: unlike
  * resolving it, this starts no program. */
@@ -252,8 +304,9 @@ function servedHere(runtime: AntigravityRuntime): AntigravityRuntime {
   return runtime;
 }
 
-/** Legacy `agy` commands (saved absolute paths, Windows shims) and the retired Classic runtime's name run the CLI this app
- * installs; a custom path runs that program, checked again by the version it reports when it starts. */
+/** A saved `agy` path runs that program when it is Google's CLI 1.5.0 or later; otherwise, like Windows shims and the
+ * retired Classic runtime's name, it runs what an account with no path runs. A custom path runs that program, checked
+ * again by the version it reports when it starts. */
 export async function resolveAntigravityRuntime(
   binaryPath?: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -261,6 +314,10 @@ export async function resolveAntigravityRuntime(
 ): Promise<AntigravityRuntime> {
   const override = binaryPath?.trim();
   const legacyCli = override !== undefined && LEGACY_AGY.test(override);
+  if (legacyCli && /[\\/]/u.test(override)) {
+    const own = await ownCliAt(resolve(override), env, "override");
+    if (own && servesAcp(own.version)) return servedHere(own);
+  }
   if (override && override !== "agy" && !isAntigravityNativeAlias(override) && !isAntigravityPinnedAlias(override)) {
     for (const candidate of pathCandidates(override, env)) {
       const found = await externalRuntime(candidate, "override", env);
@@ -272,10 +329,16 @@ export async function resolveAntigravityRuntime(
   }
   const installedCli = await activeAntigravityCli(runtimeRoot(baseDir));
   if (installedCli) return servedHere(installedCli);
+  const found = await foundAntigravityCli(env);
+  if (found && servesAcp(found.version)) return servedHere(found);
+  if (found) {
+    throw new AntigravitySetupError(`The Antigravity CLI at ${found.executablePath} is ${found.version}; ${ANTIGRAVITY_MIN_VERSION.join(".")} or later is needed. Install it here, or update that one.`,
+      true, { path: found.executablePath, version: found.version! });
+  }
   if (!antigravityManagedInstallAvailable()) {
     throw new AntigravitySetupError(`Google does not publish the Antigravity CLI for ${process.platform}-${process.arch}. Set a custom executable path.`);
   }
-  throw new AntigravitySetupError(CLI_NOT_INSTALLED);
+  throw new AntigravitySetupError(CLI_NOT_INSTALLED, true);
 }
 
 /** Google's Antigravity CLI from its update channel, or this app's newer copy of it. Any failure is thrown: nothing
@@ -292,7 +355,9 @@ async function installOnce(options: AntigravityInstallOptions): Promise<Antigrav
     await options.validate?.(active, active.version);
     return active;
   }
-  const installed = await installAntigravityCli(release, { root, fetchImpl: options.fetchImpl, validate: options.validate, retry: retryOnWindowsFileLock });
+  const installed = await installAntigravityCli(release, {
+    root, fetchImpl: options.fetchImpl, validate: options.validate, retry: retryOnWindowsFileLock, progress: (step) => installSteps.set(root, step),
+  });
   await pruneAntigravityCliReleases(root, runningFrom).catch(() => []);
   return installed;
 }
@@ -308,9 +373,14 @@ export function installAntigravityRuntime(options: AntigravityInstallOptions = {
   const key = runtimeRoot(options.baseDir);
   const existing = installs.get(key);
   if (existing) return existing;
-  const running = installOnce(options).finally(() => installs.delete(key));
+  const running = installOnce(options).finally(() => { installs.delete(key); installSteps.delete(key); });
   installs.set(key, running);
   return running;
+}
+
+/** Where the install running on this computer now is, once it has begun downloading. */
+export function antigravityInstallStep(baseDir?: string): AntigravityInstallStep | undefined {
+  return installSteps.get(runtimeRoot(baseDir));
 }
 
 /** An install is running on this computer now. */
