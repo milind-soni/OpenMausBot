@@ -6,7 +6,7 @@ contacts. Nothing else is sent.
 
 | Switch | On by default | What it sends | Turning it off stops |
 | --- | --- | --- | --- |
-| **Share usage data and fetch website icons** | Yes, and asked on the first welcome screen | Anonymous product events from the app's pages (the Events table below), the daily snapshot of what is set up, and the desktop app's launch stages, to PostHog; @devs bug reports and their status questions, to MausBot Cloud; requests for website icons the app does not ship, to `logos.composio.dev` and Google's favicon service | All of that. The engines' own telemetry is turned off too (below) |
+| **Share usage data and fetch website icons** | Yes, and asked on the first welcome screen | Anonymous product events from the app's pages (the Events table below), the daily snapshot of what is set up, and the desktop app's launch stages, to PostHog; @devs bug reports and their status questions, to MausBot Cloud; requests for website icons the app does not ship, to `logos.composio.dev` and Google's favicon service | All of that. Gemini CLI, Qwen Code and Kimi CLI are told to turn their own telemetry off too (below) |
 | **Daily check-in** | Yes, in Settings only | One `app_active` event a day: a random install id, the app version, the operating system and the kind of app | The check-in, and its id is deleted |
 
 ## Share usage data and fetch website icons
@@ -22,12 +22,11 @@ contacts. Nothing else is sent.
   Notion, Linear, Jira, Figma, Stripe and some thirty more) ship inside the app and never need the network, and the AI
   providers' marks always did. Any other app's logo (`logos.composio.dev`) or site icon (`www.google.com/s2/favicons`)
   is fetched only while the switch is on; with it off, the app shows the app's initial on a tile in its colour.
-- **The engines' own telemetry.** With the switch off, every engine process MausBot starts gets the opt-outs its CLI
-  documents: `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` (Claude Code; the first also stops Claude Code's
-  feature-flag fetch), `GEMINI_TELEMETRY_ENABLED=false` (Gemini CLI), `QWEN_TELEMETRY_ENABLED=false` and
-  `QWEN_USAGE_STATISTICS_ENABLED=false` (Qwen Code), `KIMI_DISABLE_TELEMETRY=1` (Kimi CLI). Codex has no such variable,
-  and Gemini CLI's usage statistics can be turned off only in its own settings file. A process already running keeps
-  what it started with until it restarts.
+- **Some engines' own telemetry.** With the switch off, the engine processes MausBot starts get the opt-outs their CLIs
+  document: `GEMINI_TELEMETRY_ENABLED=false` (Gemini CLI), `QWEN_TELEMETRY_ENABLED=false` and
+  `QWEN_USAGE_STATISTICS_ENABLED=false` (Qwen Code), `KIMI_DISABLE_TELEMETRY=1` (Kimi CLI). Gemini CLI's usage statistics
+  can be turned off only in its own settings file. A process already running keeps what it started with until it
+  restarts. Claude Code and Codex are not covered (see Engines' own telemetry).
 
 ### Where the switch is kept
 
@@ -114,6 +113,10 @@ person's own GitHub CLI, when MausBot runs it for them, runs with `GH_TELEMETRY=
 This switch covers MausBot's own analytics. An engine you connect may send telemetry of its own. The Grok Build engine
 runs Cursor's `@cursor/sdk`, which sends basic usage events to Cursor with your Grok Build key: a run started and finished, how long it took to answer, the engine's start, errors, and a pull request
 opened from a run, with the SDK version and your operating system. It also checks Cursor's feature flags (Statsig).
+
+Claude Code's own telemetry and error reporting are governed by Claude Code's settings, not by MausBot's switch: Claude
+Code's variable for them also turns off its feature flags, which some of its features need, MCP ones among them.
+Codex has no variable for its analytics; its own configuration turns them off.
 
 ## Never sent
 
