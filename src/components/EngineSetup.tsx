@@ -20,6 +20,7 @@ import { keyEntry, keyForInstance, type KeyId } from "./keys/key-catalog";
 import { openKeySettings } from "./keys/key-focus";
 import { KeyRow, SavedKeyLine } from "./keys/KeyRow";
 import { OllamaStatusLine } from "./OllamaStatusLine";
+import { PaidPlanNotice } from "./PaidPlanNotice";
 import { keyOnlyEngine } from "../../shared/engine-sign-in";
 
 export function needsSignIn(instance: InstanceInfo | undefined): boolean {
@@ -28,7 +29,7 @@ export function needsSignIn(instance: InstanceInfo | undefined): boolean {
 
 export function offersSignIn(instance: InstanceInfo | undefined): boolean {
   return Boolean(instance && needsSignIn(instance) && instance.install
-    && !instance.snapshot.authenticationUnavailableReason && !apiKeySetup(instance));
+    && !instance.snapshot.authenticationUnavailableReason && !instance.snapshot.paidPlanRequired && !apiKeySetup(instance));
 }
 
 export function needsCli(instance: InstanceInfo | undefined): boolean {
@@ -742,12 +743,13 @@ export function EngineSetup({
     return <ApiKeyEngineSetup instance={instance} className={className} unframed={unframed} />;
   }
 
-  if (!install || instance.snapshot.authenticationUnavailableReason || instance.serverKind === "ollama") {
+  if (!install || instance.snapshot.authenticationUnavailableReason || instance.snapshot.paidPlanRequired || instance.serverKind === "ollama") {
     return (
       <div className={cn(!unframed && "rounded-xl border border-hairline/40 bg-control/30 p-3", className)}>
         <div className="text-[13px] font-semibold text-ink">{t("engineSetup.notReady", { name: engineDisplayName(instance) })}</div>
         {instance.snapshot.ollama
           ? <div className="mt-1 flex flex-col items-start gap-2"><OllamaStatusLine status={instance.snapshot.ollama} /><CheckEnginesAgain /></div>
+          : instance.snapshot.paidPlanRequired ? <PaidPlanNotice method={instance.snapshot.paidPlanRequired} />
           : <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">
               {instance.snapshot.authenticationUnavailableReason ?? instance.snapshot.reason ?? t("engineSetup.noReason")}
             </p>}

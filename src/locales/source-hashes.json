@@ -47552,7 +47552,11 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "engineSetup.grokBuild.paidPlan": "8139011a30a39a2cdb8a81ab69a97e25616068532d926276131a99ce59b02c5d",
+      "engineSetup.grokBuild.paidPlanKey": "361a6a46933871884ba7b32221bd4d87c005688c3d41f8206a465d3d8da33b0b",
+      "engineSetup.grokBuild.seePlans": "343e116c51e95d37360cfc2977fa628d269e0cda793161417f232f8015221270",
+      "chat.notice.grokBuildPaidPlan": "8139011a30a39a2cdb8a81ab69a97e25616068532d926276131a99ce59b02c5d"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

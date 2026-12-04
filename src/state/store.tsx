@@ -431,6 +431,8 @@ export interface InstanceInfo extends InstanceEndpointInfo {
     /** Ready only through OpenCode's free no-login models: a backup, never "an AI already works". */
     freeFallback?: boolean;
     authenticationUnavailableReason?: string;
+    /** Signed in to an account whose plan cannot run this engine here (Grok Build on a Free account). */
+    paidPlanRequired?: "login" | "api-key";
     account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
     version?: string | null;
     update?: { title: string; message: string; command?: string; serverInstall?: false };
