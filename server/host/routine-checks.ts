@@ -28,6 +28,8 @@ const PENDING_MS = 3 * 60 * MINUTE;
 /** A read that keeps failing is tried again after 15 minutes doubled each time, at most 2 hours. */
 const READ_RETRY_MS = 15 * MINUTE;
 const READ_RETRY_MAX_MS = 2 * 60 * MINUTE;
+/** A connection still pending this long after one was started here is taken for an abandoned sign-in. */
+export const SIGN_IN_OPEN_MS = 30 * MINUTE;
 export const CHECKS_FILE = "routine-checks.json";
 
 const at = z.number().finite().nonnegative();
@@ -100,6 +102,8 @@ export interface RoutineChecksDeps {
   sorted?(routineId: string, count: number): void;
   /** Counts each connection started or removed here, or seen to have changed. */
   connectionChanges?(): number;
+  /** When this process last started a connection of its own; null when it has not. */
+  connectionStartedAt?(): number | null;
 }
 
 const ACTIVE = new Set(["queued", "running", "waiting"]);
@@ -396,15 +400,18 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     else if (run.deliver !== "brief") commit(key);
   }
 
-  /** "connected" when a mail or calendar app it checks, that its bot may read, is connected or being connected. Not known
-   * (no lookup yet, or a connection changed since) counts as connected, so the home wakes and its next check finds out. */
+  /** "connected" when a mail or calendar app it checks, that its bot may read, is connected, or pending within SIGN_IN_OPEN_MS
+   * of a connection started here. Not known (no lookup yet, or a connection changed since) counts as connected, so the home
+   * wakes and its next check finds out. */
   function sleepReads(routine: Routine): SleepReads {
     const checks = routine.checks ?? [];
     const apps = [...(checks.includes("calendar") ? ["googlecalendar" as const] : []), ...(checks.includes("mail") ? ["gmail" as const, "outlook" as const] : [])]
       .filter((app) => deps.mayRead(routine.botId, app));
     if (!apps.length) return checks.includes("runs") ? "local" : "nothing";
     if (!lookedUp || lookedUp.changes !== changes()) return "connected";
-    return apps.some((app) => Boolean(lookedUp!.apps[app])) ? "connected" : "unconnected";
+    const started = deps.connectionStartedAt?.() ?? null;
+    const signingIn = started !== null && now() - started < SIGN_IN_OPEN_MS;
+    return apps.some((app) => lookedUp!.apps[app] === true || (signingIn && lookedUp!.apps[app] === "pending")) ? "connected" : "unconnected";
   }
 
   return {

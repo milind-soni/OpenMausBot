@@ -24,7 +24,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
   const runs: RoutineRun[] = [];
   const reports: CheckReport[] = [];
   const connected: Partial<Record<ReadApp, boolean | "pending">> = options.connected ?? { gmail: true, googlecalendar: true };
-  const lookup = { fails: false, changes: 0, unset: false };
+  const lookup: { fails: boolean; changes: number; unset: boolean; startedAt: number | null } = { fails: false, changes: 0, unset: false, startedAt: null };
   const reads: ConnectedReads = {
     connected: async () => { if (lookup.fails) throw new Error("the connected-apps service did not answer"); return lookup.unset ? null : connected; },
     session: () => ({
@@ -49,7 +49,7 @@ function setup(options: { fenced?: boolean; may?: (app: ReadApp) => boolean; con
   const checks = createRoutineChecks({
     dataDir: dir, reads, now: () => now, mayRead: (_bot, app) => options.may?.(app) ?? true, fenced: () => options.fenced ?? true,
     timeZone: () => "UTC", runs: () => runs, dismissedFrom: () => [], report: (report) => { reports.push(report); },
-    sorted: (routineId, count) => sorted.push([routineId, count]), connectionChanges: () => lookup.changes,
+    sorted: (routineId, count) => sorted.push([routineId, count]), connectionChanges: () => lookup.changes, connectionStartedAt: () => lookup.startedAt,
     ...(options.helpersAnswer === false ? { inbox: { ready: () => true, triage: async () => null } } : {}),
   });
   const routine = (extra: Partial<Routine> = {}): Routine => ({
@@ -313,11 +313,20 @@ describe("sleepReads: what a routine's checks can find after a sleeping Cloud's 
     expect(calendar.checks.sleepReads(calendar.routine({ checks: ["mail", "runs"] }))).toBe("unconnected");
   });
 
-  it("counts an app still being connected as connected, though the check does not read it yet", async () => {
+  it("counts an app still being connected as connected for 30 minutes after a sign-in started here, though the check does not read it", async () => {
     const s = setup({ connected: { gmail: "pending" } });
+    s.lookup.startedAt = s.now() - 10 * MINUTE;
     expect(await s.checks.check(s.routine({ checks: ["mail"] }), { manual: false })).toEqual({});
     expect(s.calls).toEqual([]);
     expect(s.checks.sleepReads(s.routine())).toBe("connected");
+    s.advance(30 * MINUTE);
+    expect(s.checks.sleepReads(s.routine())).toBe("unconnected");
+  });
+
+  it("counts a pending app as unconnected when no sign-in was started in this process, as after a restart", async () => {
+    const s = setup({ connected: { gmail: "pending" } });
+    await s.checks.check(s.routine(), { manual: false });
+    expect(s.checks.sleepReads(s.routine())).toBe("unconnected");
   });
 
   it("is local or nothing when its bot may read no app it checks, and local for a routine that checks only runs", async () => {

@@ -59,6 +59,7 @@ export interface ProactiveDeps {
     connectedServices(cfg: AppConfig): Promise<Record<string, { connected: boolean; pending?: boolean; accounts?: ReadonlyArray<{ id: string; status: string }> }>>;
     relayMcp(cfg: AppConfig, payload: never, transportSessionId?: string, beforeSend?: () => void, signal?: AbortSignal): Promise<{ status: number; bytes: Uint8Array; transportSessionId?: string }>;
     connectionChanges?(): number;
+    connectionStartedAt?(): number | null;
   };
   registry: { get(instanceId: string): { driverKind: string; adapter: ProviderAdapter } | null | undefined };
   dataDir: string;
@@ -170,6 +171,7 @@ export function createProactive(deps: ProactiveDeps) {
     },
     ...(inbox ? { inbox } : {}),
     ...(composio.connectionChanges ? { connectionChanges: composio.connectionChanges } : {}),
+    ...(composio.connectionStartedAt ? { connectionStartedAt: composio.connectionStartedAt } : {}),
     sorted: (routineId, count) => {
       if (deps.routines()?.listRoutines().find((routine) => routine.id === routineId)?.botId === owner()?.id) deps.counted?.("sorted", count);
     },

@@ -18,7 +18,7 @@ afterEach(() => {
 
 type Services = Record<string, { connected: boolean; pending?: boolean; accounts?: Array<{ id: string; status: string }> }>;
 
-function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number } = {}) {
+function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number; connectionStartedAt?: () => number | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-proactive-"));
   dirs.push(dir);
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -35,7 +35,7 @@ function setup(options: { team?: boolean; driver?: string; configured?: () => bo
   let routines: RoutineManager | null = null;
   const make = () => createProactive({
     store, cfg: {} as AppConfig, dataDir: dir, team: options.team ?? false, routines: () => routines,
-    composio: { configured: options.configured ?? (() => true), connectedServices: options.connectedServices ?? (async () => options.services ?? { gmail: { connected: true }, googlecalendar: { connected: true } }), relayMcp: relay, ...(options.connectionChanges ? { connectionChanges: options.connectionChanges } : {}) },
+    composio: { configured: options.configured ?? (() => true), connectedServices: options.connectedServices ?? (async () => options.services ?? { gmail: { connected: true }, googlecalendar: { connected: true } }), relayMcp: relay, ...(options.connectionChanges ? { connectionChanges: options.connectionChanges } : {}), ...(options.connectionStartedAt ? { connectionStartedAt: options.connectionStartedAt } : {}) },
     registry: { get: () => ({ driverKind: options.driver ?? "claudeAgent", adapter: {} as never }) },
     mainThread: (botId) => store.bot(botId)?.threadId, threadBusy: () => false, notify: () => {}, engineName: () => "Claude", needsYou: () => [],
     hostTimeZone: () => "UTC", decide: () => {}, stale: () => false, release: () => {}, owned: () => {},
@@ -192,15 +192,25 @@ describe("a sleeping Cloud's wake for the watch", () => {
     await s.proactive.checks.check(watch, { manual: false });
     expect(s.proactive.checks.sleepReads!(watch)).toBe("unconnected");
     dueWithin(UNSEEN_CHECK_WAKE_MS);
-    services = { gmail: { connected: false, pending: true } };
+    services = { gmail: { connected: true } };
     changes += 1;
     dueWithin(CHECK_WAKE_MS);
     await s.proactive.checks.check(watch, { manual: false });
     expect(s.proactive.checks.sleepReads!(watch)).toBe("connected");
-    services = { gmail: { connected: true } };
-    await s.proactive.checks.check(watch, { manual: false });
-    expect(s.proactive.checks.sleepReads!(watch)).toBe("connected");
     dueWithin(CHECK_WAKE_MS);
+  });
+
+  it("counts a pending sign-in as connected only within 30 minutes of starting it here", async () => {
+    const pendingSince = async (startedAt: number | null) => {
+      const s = setup({ services: { gmail: { connected: false, pending: true } }, connectionStartedAt: () => (startedAt === null ? null : Date.now() - startedAt) });
+      const watch = s.proactive.ensureWatch()!;
+      await s.proactive.checks.check(watch, { manual: false });
+      const before = Date.now(), due = s.routines().nextDueAt()!;
+      return Math.round((due - before) / 60_000);
+    };
+    expect(await pendingSince(10 * 60_000)).toBe(60);
+    expect(await pendingSince(40 * 60_000)).toBe(6 * 60);
+    expect(await pendingSince(null)).toBe(6 * 60);
   });
 
   it("is never dropped for an install whose connected apps were not set up when it last looked", async () => {
