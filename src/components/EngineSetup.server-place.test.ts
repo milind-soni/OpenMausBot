@@ -95,3 +95,22 @@ it("keeps this computer's own sign-in as it was: no place line, and the page ope
   expect(host.querySelector("[data-sign-in-place]")).toBeNull();
   expect(host.querySelector("[data-copy-sign-in-link]")).toBeNull();
 });
+
+it("tells a server's page, before Google's sign-in starts, where it is kept and what to paste back from the CLI's page", async () => {
+  render(createElement(EngineSetup, { instance: antigravity({ state: "available", authenticated: false, nativeCli: true, version: "1.5.20" }) }));
+  await vi.waitFor(() => expect(host.querySelector("[data-sign-in-place]")?.textContent).toBe("You'll sign in in this browser. The sign-in is saved on croissant.home.arpa."));
+  expect(host.textContent).toContain("Then paste the code it shows");
+  expect(host.textContent).not.toContain("won’t load");
+});
+
+it("offers Google's link to open or copy on a server's page once the sign-in has one, with when it expires", async () => {
+  const fetched = vi.fn(async () => json({ auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=s", kind: "pasted-code", expiresAt: new Date(Date.now() + 600_000).toISOString() } }));
+  const { opened } = render(createElement(EngineSetup, { instance: antigravity({ state: "available", authenticated: false, nativeCli: true, version: "1.5.20" }) }), { fetched });
+  await vi.waitFor(() => expect(host.querySelector("[data-sign-in-place]")).not.toBeNull());
+  [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Sign in with Google"))!.click();
+  await vi.waitFor(() => expect(host.querySelector("[data-code-paste]")).not.toBeNull());
+  expect(opened).not.toHaveBeenCalled();
+  expect(host.querySelector("[data-copy-sign-in-link]")).not.toBeNull();
+  expect([...host.querySelectorAll("button")].some((button) => button.textContent?.includes("Open Google sign-in"))).toBe(true);
+  expect(host.textContent).toMatch(/Sign-in expires at /u);
+});

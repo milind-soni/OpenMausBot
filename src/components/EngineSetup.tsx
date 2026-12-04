@@ -483,7 +483,8 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
   return (
     <div className="mt-3 space-y-2">
       <SignInPlaceNote />
-      {pasteFirst && !flow?.pastedCode && <p className="text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.cloudPasteHint")}</p>}
+      {pasteFirst && !flow && <p className="text-[12px] leading-relaxed text-ink-secondary">{t(instance.snapshot.nativeCli ? "engineSetup.pasteCodeHint" : "engineSetup.cloudPasteHint")}</p>}
+      {pasteFirst && flow && !flow.pastedCode && <p className="text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.cloudPasteHint")}</p>}
       <button
         type="button"
         disabled={waiting}

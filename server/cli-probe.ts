@@ -14,10 +14,13 @@ export async function testCliBinary(cli: string, driver: (typeof BUILT_IN_DRIVER
     if (antigravity.isAntigravityNativeAlias(cli) || antigravity.isAntigravityPinnedAlias(cli) || antigravity.isAntigravityAgyPath(cli)) {
       try {
         const runtime = await antigravity.resolveAntigravityRuntime(cli, cliProbeEnvironment());
-        return { ok: true, ...(runtime.version ? { version: runtime.version } : {}) };
+        return { ok: true, ...(runtime.version ? { version: runtime.version } : {}), message: runtime.source === "managed"
+          ? "Runs the Google Antigravity CLI installed here." : `Runs the Antigravity CLI at ${runtime.executablePath}.` };
       } catch (error) {
         // Nothing installed yet is no reason to refuse the path: the card installs the CLI it names.
-        if (error instanceof antigravity.AntigravitySetupError && error.missing) return { ok: true };
+        if (error instanceof antigravity.AntigravitySetupError && error.missing) {
+          return { ok: true, message: error.old ? error.message : "Nothing is installed yet: the card installs Google's Antigravity CLI here." };
+        }
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
     }

@@ -187,9 +187,11 @@ async function reportedCliVersion(executablePath: string, env: NodeJS.ProcessEnv
   if (known?.stamp === stamp) return known.version;
   // Security: the probe runs outside the bot box, so the program-trust rule decides whether it may run at all.
   const options = outsideBoxOptions(executablePath, { env: versionProbeEnv(env), timeout: CLI_VERSION_PROBE_MS, killSignal: "SIGKILL" as const, maxBuffer: 64 * 1024, windowsHide: true, encoding: "utf8" as const });
-  const output = await new Promise<string>((done) => {
-    execFile(executablePath, ["--version"], options, (error, stdout, stderr) => done(error ? "" : `${stdout}\n${stderr}`));
+  const output = await new Promise<string | null>((done) => {
+    execFile(executablePath, ["--version"], options, (error, stdout, stderr) => done(error ? null : `${stdout}\n${stderr}`));
   });
+  // A probe that failed or ran out of time (a first start of a large CLI) is asked again next time.
+  if (output === null) return null;
   const version = parseVersionTriple(output)?.join(".") ?? null;
   if (cliVersions.size >= 32) cliVersions.delete(cliVersions.keys().next().value!);
   cliVersions.set(executablePath, { stamp, version });

@@ -91,6 +91,15 @@ describe.skipIf(WINDOWS)("the Antigravity CLI the person installed themselves", 
     await expect(resolveAntigravityRuntime(undefined, { PATH: allowlisted.directory }, folder())).rejects.toThrow(/serves only editors on Google's allowlist/u);
   });
 
+  it("asks a CLI again whose version it could not read, as a first start that ran out of time", async () => {
+    compiled.any = true;
+    const directory = folder(), tried = join(directory, "tried"), path = join(directory, "agy");
+    writeFileSync(path, `#!/bin/sh\nif [ ! -f ${JSON.stringify(tried)} ]; then /usr/bin/touch ${JSON.stringify(tried)}; exit 1; fi\necho 1.5.9\n`);
+    chmodSync(path, 0o755);
+    await expect(foundAntigravityCli({ PATH: directory })).resolves.toBeNull();
+    await expect(foundAntigravityCli({ PATH: directory })).resolves.toMatchObject({ executablePath: path, version: "1.5.9" });
+  });
+
   it("never starts a script under its name, the editor's launcher", async () => {
     const launcher = program("agy", "1.5.9");
     await expect(resolveAntigravityRuntime(undefined, { PATH: launcher.directory }, folder())).rejects.toThrow(/^The Google Antigravity CLI is not installed yet\. Install it here\.$/u);
