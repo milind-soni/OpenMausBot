@@ -157,3 +157,20 @@ it("starts the words a later start restored before a message sent while the engi
   expect(await said()).toEqual(["Queued before the restart", "Sent while the engines are read"]);
   expect((await server.control("wait", "--bot", starter.id, "--task", starter.threadId, "--timeout", "30")).status).toBe("settled");
 }, 60_000);
+
+it("refuses to start when the control-plane database is unreachable", async () => {
+  const port = await freePortBlock([0, 1]);
+  const home = freshHome();
+  const child = spawn(process.execPath, ["--experimental-strip-types", join(ROOT, "server/index.ts")], {
+    cwd: ROOT,
+    env: Object.assign(verificationServerEnvironment(process.env, home, port), { DATABASE_URL: "postgres://127.0.0.1:1/openmaus" }),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.push(child);
+  let output = "";
+  child.stdout!.on("data", (chunk) => { output += chunk; });
+  child.stderr!.on("data", (chunk) => { output += chunk; });
+  await waitForExit(child);
+  expect(child.exitCode).not.toBe(0);
+  expect(output).toContain("control-plane-lifecycle: failed to initialise the control-plane database");
+});

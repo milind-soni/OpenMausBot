@@ -3,6 +3,8 @@ import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
 import { startFailureText } from "./start-failure-text.ts";
 import { reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
 import { createGmailDrafts } from "./host/gmail-drafts.ts";
+import { startControlPlaneLifecycle } from "./control-plane-lifecycle.ts";
+import { resolveStoreConfig } from "./runtime/store.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, realpathSync, rmSync } from "node:fs";
@@ -774,6 +776,10 @@ delete process.env.OMB_CLI_OWNER_STDIN;
 let desktopMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 let companionMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefined;
 const FALLBACK_PUBLIC_URL = process.env.OMB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null; const tailnetShare = createTailnetShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), log: (line) => console.log(line) });
+const controlPlane = await startControlPlaneLifecycle(resolveStoreConfig()).catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
 const cfg = loadConfig();
 const hostedModels = hostedModelPolicy(DATA_DIR);
 const providerConfigs = () => hostedModels ? hostedModels.configs() : instanceConfigs(cfg);
@@ -15144,7 +15150,7 @@ const gracefulShutdown = createGracefulShutdown({
     () => closeMessageSearch(),
   ],
   // Release only after the concurrent cleanup jobs settle, right before exit, so no new server overlaps a still-mutating old one.
-  exit: (code) => {
+  exit: async (code) => {
     let finished = false;
     const finish = (exitCode: number) => {
       if (finished) return;
@@ -15160,6 +15166,12 @@ const gracefulShutdown = createGracefulShutdown({
       markEngineRunClean(); releaseDataDirLeaseAtExit(); // before the lease: the next server must not sweep this run
       process.exit(restartRequested && exitCode === 0 ? RESTART_EXIT_CODE : exitCode);
     };
+    // Close the control-plane lifecycle (fence config saves, drain in-flight merges, close DB).
+    // Timeout-bounded internally (default 5000ms) so exit is never blocked.
+    await controlPlane.close(() => undefined, {
+      drainProfileClear: CLOUD_TEAM ? () => teamHost.drainServerProfileClear() : undefined,
+    });
+
     // Streamed text and lines queued after the cleanup flush reach disk before exit; the deadline already elapsed, so the wait is short.
     void bus.flushWithin(1_000).then((done) => {
       if (!done) console.error("bus: the canonical event log did not finish writing at exit; the newest thread history may be incomplete.");
