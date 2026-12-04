@@ -257,6 +257,20 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
     nameOf,
     via,
     ownAppsNeedKey,
+    ownAppsPossible: () => Boolean(team) && ownAppsPossible(),
+    /** Whose an app connected from Settings is: the team's where an admin chose that or the team already holds it,
+     * otherwise each person's own, recorded as it is first connected. Null when the team's apps can't be read: either
+     * guess would hand one person's account to everyone or hide the team's. */
+    async settingsScope(asked: string): Promise<"team" | "person" | null> {
+      const slug = canonicalToolkitSlug(asked);
+      if (!team || !ownAppsPossible() || !APP_SLUG.test(slug)) return "team";
+      if (scopes.recorded("app", slug)) return scopes.scope("app", slug);
+      const held = await deps.composio.verifiedConnectedServiceSlugs(deps.cfg()).then((slugs) => slugs.map(canonicalToolkitSlug), () => null);
+      if (!held) return null;
+      if (held.includes(slug)) return "team";
+      claimNew("app", slug);
+      return scopes.scope("app", slug);
+    },
     /** Off a Team Cloud, always; on one, the person this turn acts for is its owner or an admin, as Settings requires. */
     actsForAdmin(threadId: string, generation?: string): boolean {
       if (!team) return true;

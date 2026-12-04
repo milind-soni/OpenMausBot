@@ -419,6 +419,39 @@ it("leaves an app the team already connected, or an admin chose for the team, th
   expect(saved.team.apps).toMatchObject({ notion: "team" });
 }, hostTimeout(120_000));
 
+it("makes an app an admin connects in Settings their own, with its status and removal theirs too, and leaves the team's apps the team's", async () => {
+  broker.account(teamUser, "asana", "team@acme.test");
+  const installations = broker.installationIds().length;
+  const started = await team.as(admin, "POST", "/api/connectors/jira/authorize", {});
+  expect(started.status, JSON.stringify(started.body)).toBe(200);
+  expect(started.body.url).toMatch(/^https:\/\/backend\.composio\.dev\/link\//);
+  expect((await personScopes()).apps).toContain("jira");
+  // His own installation, never the team's.
+  expect(broker.installationIds().length).toBe(installations + 1);
+  const benUser = broker.userFor(broker.installationIds().at(-1)!);
+  expect(benUser).not.toBe(teamUser);
+  broker.account(benUser, "jira", "ben@acme.test");
+
+  const status = await team.as(admin, "GET", "/api/connectors?services=jira,asana");
+  expect(status.body).toMatchObject({ ownApps: true, services: { jira: { connected: true, own: true }, asana: { connected: true } } });
+  expect(status.body.services.asana.own).toBeUndefined();
+  expect((await team.as(admin, "GET", "/api/connectors/connected")).body.services.jira).toMatchObject({ connected: true, own: true });
+  // Only his own user has a Jira account, and Olive, another admin, hasn't connected hers.
+  expect(broker.harness.composio.accounts.filter((account) => account.toolkit.slug === "jira").map((account) => account.user_id)).toEqual([benUser]);
+  expect((await team.as(owner, "GET", "/api/connectors/connected")).body.services.jira).toBeUndefined();
+  expect((await team.as(owner, "GET", "/api/connectors?services=jira")).body.services.jira).toMatchObject({ connected: false, own: true });
+
+  // Asana is the team's already: Connect adds to the team's, and nobody's own installation is made.
+  const teams = await team.as(admin, "POST", "/api/connectors/asana/authorize", { alias: "sales" });
+  expect(teams.status, JSON.stringify(teams.body)).toBe(200);
+  expect(broker.installationIds().length).toBe(installations + 1);
+  expect((await personScopes()).apps).not.toContain("asana");
+
+  // Disconnect is his own too (the team's answers with what it removed), and the team's Asana stays.
+  expect((await team.as(admin, "DELETE", "/api/connectors/jira")).body).toEqual({ ok: true });
+  expect(broker.harness.composio.accounts.some((account) => account.toolkit.slug === "asana" && account.user_id === teamUser)).toBe(true);
+}, hostTimeout(60_000));
+
 it("makes a server added now each person's once it asks for a sign-in, and leaves the ones before it alone", async () => {
   const provider = await startFakeOAuth();
   const server = await startFakeHttpMcp({ tools: [{ name: "read_minutes" }], acceptBearer: provider.isValid, wwwAuthenticate: provider.challenge });

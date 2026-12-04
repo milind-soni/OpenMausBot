@@ -345,7 +345,12 @@ calls the routes below as them).
   test first finds that it wants a sign-in. A server that needs no credential, one that carries a key in the team's
   configuration, a command, and every server that was there before stay the team's. An Admin's choice with the route
   below always stands: what they chose for the whole team (`team` in `team-connection-scopes.json`) is never made
-  `person` unasked. Connecting an app from Settings → Apps is still the team's connection.
+  `person` unasked. In Settings → Apps an Admin's first connection of an app asks *Just me* (the default) or *Everyone
+  at Acme*, and records that choice with the route below. Any other Connect there (`POST /api/connectors/:slug/authorize`)
+  follows the same rule as a card: an app the team holds or an Admin chose for the team connects for the team, and any
+  other becomes `person` and connects as the Admin's own; when the team's connected apps can't be read it answers 503
+  rather than guess. For a `person` app, Settings reads, connects and disconnects the signed-in Admin's own connection,
+  marked *Only you* (`own: true`, and `ownApps: true` on the answer where a connection can be theirs).
 
 - **Who gets a member's own connection.** Only a turn that acts for them (server/host/acting-person.ts), read from the
   harness's records, and only in a chat that is theirs alone, where nobody else reads what their connection brings back.
