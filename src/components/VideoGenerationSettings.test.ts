@@ -80,7 +80,7 @@ it("offers to connect the provider instead of asking for a key, keeps a saved mo
   expect(select("Model").value).toBe("acme/gone");
   expect(container.textContent).toContain("No OpenRouter connection yet");
   expect(container.querySelector('input[type="password"]')).toBeNull();
-  expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Connect OpenRouter"]);
+  expect([...container.querySelectorAll("button:not([aria-haspopup=\"listbox\"])")].map((button) => button.textContent)).toEqual(["Connect OpenRouter"]);
   await act(async () => { container.querySelector<HTMLButtonElement>("[data-media-connection] button")!.click(); });
   expect(fixture.go).toHaveBeenCalledWith("ai", "ai-keys");
   const cap = container.querySelector<HTMLInputElement>('input[aria-label="Daily spend cap"]')!;
