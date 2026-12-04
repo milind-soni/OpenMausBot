@@ -12531,6 +12531,7 @@
   "devicesPage.network.line.magicdns": "このコンピューターに Tailscale 上の名前が付くよう、Tailscale の管理ページで MagicDNS をオンにしてから、「もう一度確認」を選んでください。",
   "devicesPage.network.line.setUpChecks": "「設定する」を選ぶと、このコンピューターで Tailscale を確認し、ここでオンにします。",
   "devicesPage.otherPlaces.title": "他の Cloud やコンピューターとペアリングしたスマホ",
+  "officeNetwork.title": "オフィスネットワーク",
   "devicesPage.otherPlaces.line": "開いて、そのスマホを確認・追加",
   "servers.pairAgainOther": "このリンクの接続先は {name} ではなく {found} です。",
   "devices.reach.privateNetwork": "プライベートネットワークで",

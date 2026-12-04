@@ -12188,6 +12188,7 @@
   "devicesPage.network.line.magicdns": "เปิด MagicDNS ในหน้าผู้ดูแลระบบของ Tailscale แล้วเลือกตรวจสอบอีกครั้ง เพื่อให้คอมพิวเตอร์เครื่องนี้มีชื่อของตัวเอง",
   "devicesPage.network.line.setUpChecks": "การตั้งค่าจะตรวจหา Tailscale บนคอมพิวเตอร์เครื่องนี้และเปิดใช้งานที่นี่",
   "devicesPage.otherPlaces.title": "โทรศัพท์ที่จับคู่กับคลาวด์และคอมพิวเตอร์เครื่องอื่นของคุณ",
+  "officeNetwork.title": "เครือข่ายสำนักงาน",
   "devicesPage.otherPlaces.line": "เปิดเพื่อดูหรือเพิ่มโทรศัพท์ของอุปกรณ์นั้น",
   "servers.pairAgainOther": "ลิงก์นี้เชื่อมต่อกับ {found} ไม่ใช่ {name}",
   "devices.reach.privateNetwork": "บนเครือข่ายส่วนตัวของคุณ",
