@@ -15,7 +15,7 @@
 |---|---|---|---|
 | F1 | MCP server listing needs the desktop capability | Medium | `features/mcp-listing-auth.md` |
 | F2 | Codex inline-table secrets stay out of argv | Medium | `features/codex-inline-secrets.md` |
-| F3 | Script CSP on the app page | Medium | `features/page-csp.md` |
+| ~~F3~~ | Script CSP on the app page: **dropped**, breaks `srcdoc` app frames (see MEMORY.md) | Medium | `features/page-csp.md` |
 | F4a | Dependency upgrades: dompurify, katex | Medium | `features/dependency-upgrades.md` |
 | F4b | tar 7 → 8 with call-site migration | High | `features/dependency-upgrades.md` |
 | F5 | Composio broker rate limit keyed on IP only | Low | `features/broker-rate-limit.md` |
@@ -31,5 +31,5 @@
 - Compose `X-Forwarded-Proto` trust when exposed without an HTTPS host; broker socket chmod after listen.
 
 ## Build order
-F4a (deps, independent, lowest risk) → F4b → F1 → F2 → F3 (needs F4's dompurify) → F5 → F6 → F7 → PR.
+F4a (deps, independent, lowest risk) → F4b → F1 → F2 → F5 → F6 → F7 → PR.
 Each: implement → tests mapped to acceptance criteria → affected suites → fixture or local check → docs → commit → push.

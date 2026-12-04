@@ -22,3 +22,7 @@ The local page gets the full `window.ogb` desktop bridge. Its CSP is only `frame
 1. `/` and `/rail` responses carry the new CSP.
 2. Built app loads in Electron with no CSP violations in the console while opening a chat, rendering markdown, code and a mermaid diagram.
 3. An injected inline `<script>` would be blocked (covered by the header test).
+
+## Outcome (2026-12-04): dropped from this PR
+- App frames (`src/components/app/app-frame-host.ts`) and thumbnails (`LocalAppThumb.tsx`) load with `srcdoc`. A `srcdoc` document inherits its parent's CSP; checked in Electron 43: with `script-src 'self'` on the page, a sandboxed `srcdoc` frame's inline script no longer runs.
+- Prerequisite for a page CSP: serve app documents from token URLs (opaque-origin sandbox kept), then add the header.

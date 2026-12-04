@@ -37,3 +37,9 @@
 - Docker Hub registry API: `node@sha256:01d566e8…` is an OCI image index with `linux/amd64` and `linux/arm64/v8` (the connector ships both). Same digest as `relay/Dockerfile`.
 - Not run: an image build (Docker daemon not running here); CI's connector image job will build it.
 - Not changed (outside scope, lower risk: non-root, no Docker socket): root `Dockerfile` and `deploy/podman/Containerfile` also use unpinned Node tags.
+
+### F3 Page CSP (dropped)
+- Electron 43 check: page with `script-src 'self'` + sandboxed `srcdoc` iframe with an inline script → the frame's script does not run; without the header it does. App frames use `srcdoc`, so the header would stop bot apps.
+
+### F7 Known risks
+- Docs only (`SECURITY.md`). Each entry checked against the code: `electron-builder.yml` signing note, `server/drivers/claude.ts` (`--mcp-config` temp file, `hookTokenFile`), `requestSource` in `server/request-auth.ts`.
