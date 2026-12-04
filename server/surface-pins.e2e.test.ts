@@ -506,6 +506,14 @@ describe("surface pin provenance against the real server", () => {
       const { messages } = await apiOk("GET", `/api/threads/${task.threadId}/messages?limit=30`);
       return String(messages.filter((message: any) => message.kind !== "digest").at(-1)?.tool?.name ?? "");
     };
+    // Stop interrupts Claude Code: what it had already streamed may still land after the error, but the turn never
+    // finishes its reply.
+    const endedOn = async (error: string) => {
+      const rows = (await apiOk("GET", `/api/threads/${task.threadId}/messages?limit=30`)).messages.filter((message: any) => message.kind !== "digest");
+      const failed = rows.findLastIndex((message: any) => message.tool?.name === error);
+      expect(failed).toBeGreaterThan(-1);
+      expect(rows.slice(failed).some((message: any) => message.role === "bot" && message.kind === "text" && message.text?.startsWith("reply to:"))).toBe(false);
+    };
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Open Chrome on the cloud computer.", threadId: task.threadId });
     const sent = await dump();
@@ -517,7 +525,7 @@ describe("surface pin provenance against the real server", () => {
     writeFileSync(finishFile, "finish");
     await until(() => lastRow(), row => row.startsWith("error:"));
     await idle(bot.id, task.threadId);
-    expect(await lastRow()).toBe("error: Cloud desktops can't start right now. It isn't anything you did. This conversation is back on Auto. Send your message again.");
+    await endedOn("error: Cloud desktops can't start right now. It isn't anything you did. This conversation is back on Auto. Send your message again.");
     const cleared = savedTask(bot.id, task.threadId)!;
     expect(cleared.surface).toBeUndefined();
     expect(cleared.surfaceSource).toBeUndefined();
@@ -534,7 +542,7 @@ describe("surface pin provenance against the real server", () => {
     await apiOk("POST", `/api/bots/${bot.id}/messages`, { text: "Use the cloud computer.", threadId: task.threadId });
     await until(() => lastRow(), row => row.startsWith("error:"));
     await idle(bot.id, task.threadId);
-    expect(await lastRow()).toBe("error: Cloud desktops can't start right now. It isn't anything you did. Clear this conversation's place in the composer to continue.");
+    await endedOn("error: Cloud desktops can't start right now. It isn't anything you did. Clear this conversation's place in the composer to continue.");
     expect(savedTask(bot.id, task.threadId)).toMatchObject({ surface: "cloud", surfaceSource: "user" });
     boatDown = false;
     await apiOk("DELETE", `/api/bots/${bot.id}`);
@@ -547,10 +555,6 @@ describe("surface pin provenance against the real server", () => {
     // An Ask thread, as a Slack relay's guarded send expects.
     const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, { approvalMode: "ask" });
     await apiOk("PUT", "/api/config", { box: { token: "box_fixture" } });
-    const lastRow = async () => {
-      const { messages } = await apiOk("GET", `/api/threads/${task.threadId}/messages?limit=30`);
-      return String(messages.filter((message: any) => message.kind !== "digest").at(-1)?.tool?.name ?? "");
-    };
     resetTurn();
     await apiOk("POST", `/api/bots/${bot.id}/messages/guarded`, {
       threadId: task.threadId, sendId: randomUUID(), text: "Check the dashboard on the cloud computer.", expectedActiveLeafId: null,
@@ -562,7 +566,9 @@ describe("surface pin provenance against the real server", () => {
     expect(await selected.json()).toMatchObject({ status: "pending", surface: "cloud" });
     boatDown = true;
     writeFileSync(finishFile, "finish");
-    await until(() => lastRow(), row => row.startsWith("error:"));
+    // Stop interrupts Claude Code, so what it had streamed may still land after the error.
+    await until(async () => (await apiOk("GET", `/api/threads/${task.threadId}/messages?limit=30`)).messages
+      .some((message: any) => String(message.tool?.name ?? "").startsWith("error:")), (found) => found);
     await idle(bot.id, task.threadId);
     expect(savedTask(bot.id, task.threadId)).not.toHaveProperty("askedAt");
     boatDown = false;
