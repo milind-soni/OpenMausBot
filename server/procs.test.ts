@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { hostTimeout } from "./testing/host-timeout.ts";
-import { describeEngineCliReason, formatEngineCliReason } from "../shared/engine-cli-reason.ts";
+import { formatEngineCliReason } from "../shared/engine-cli-reason.ts";
 import {
   assertSafeCliArgv,
   cliVersionReader,
