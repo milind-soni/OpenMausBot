@@ -1,5 +1,5 @@
 import { groupDisplayName } from "@/lib/group-name";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { ChevronRight, Pause, Plus, Search } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -69,7 +69,7 @@ export function DefaultResponderSelect({ group, members }: { group: Group; membe
 function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEntry) => string | undefined) {
   const contextWarnings = roomContextWarnings(group, members);
   const speakersElsewhere = new Set(roomSpeakerIds(group).filter((id) => id !== group.busyBotId));
-  return members.map((b) => {
+  const faces = members.map((b) => {
     const busy = group.busyBotId === b.id;
     const queueTitle = busy ? undefined : roomMemberQueueTitle(group, members, b, placeOf);
     const contextWarning = contextWarnings.find((warning) => warning.bot.id === b.id);
@@ -78,7 +78,8 @@ function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEn
     const task = b.tasks?.find((candidate) => candidate.threadId === group.threadId);
     const effective = busy ? effectivePlace(b, task) : "off";
     const showPlace = busy && effective !== "off" && effective !== "auto";
-    return (
+    const marked = busy || busyElsewhere || Boolean(queueTitle) || held || Boolean(contextWarning);
+    return { marked, face: (
       <span
         key={b.id}
         data-held={held || undefined}
@@ -123,11 +124,28 @@ function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEn
           )
         )}
       </span>
-    );
+    ) };
   });
+  // Faces with something to say (working, queued, held, near its context limit) come first, so a capped row shows them before the rest.
+  return [...faces.filter((entry) => entry.marked), ...faces.filter((entry) => !entry.marked)].map((entry) => entry.face);
 }
 
 const SIMPLE_FACES = 3;
+const FULL_FACES = 6;
+
+function CappedFaces({ faces, limit, className }: { faces: ReactNode[]; limit: number; className: string }) {
+  const more = faces.length - limit;
+  return (
+    <span className={cn("flex items-center", className)}>
+      {faces.slice(0, limit)}
+      {more > 0 && (
+        <span className="relative flex h-6 min-w-6 items-center justify-center rounded-full border border-app bg-raised px-1 text-[11px] font-medium tabular-nums text-ink-secondary">
+          +{more}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export function RoomHeader({
   group,
@@ -170,7 +188,6 @@ export function RoomHeader({
     ? t("room.members.ariaOne")
     : t("room.members.ariaMany", { count: members.length });
   if (simple) {
-    const more = members.length - SIMPLE_FACES;
     return (
       <div {...headerDragProps} className="@container/roomhead px-5 py-3 pl-14 md:pl-5">
         <div data-roomhead-row className="flex items-center justify-between gap-3">
@@ -203,14 +220,7 @@ export function RoomHeader({
               style={headerNoDragStyle}
               className="flex items-center rounded-full py-0.5 pl-1 pr-1.5 hover:bg-raised/60"
             >
-              <span className="flex items-center -space-x-1.5">
-                {faces.slice(0, SIMPLE_FACES)}
-                {more > 0 && (
-                  <span className="relative flex h-6 min-w-6 items-center justify-center rounded-full border border-app bg-raised px-1 text-[11px] font-medium tabular-nums text-ink-secondary">
-                    +{more}
-                  </span>
-                )}
-              </span>
+              <CappedFaces faces={faces} limit={SIMPLE_FACES} className="-space-x-1.5" />
             </button>
           </div>
         </div>
@@ -266,7 +276,7 @@ export function RoomHeader({
           {!remoteClient && !group.dm && <RoomWorkingFolderChip group={group} onToggle={onToggleFolder} />}
           {!remoteClient && !group.dm && <DefaultResponderSelect group={group} members={members} />}
           {group.dm || remoteClient ? (
-            faces
+            <CappedFaces faces={faces} limit={FULL_FACES} className="gap-1.5" />
           ) : (
             <button
               ref={membersTriggerRef}
@@ -276,7 +286,7 @@ export function RoomHeader({
               aria-label={membersLabel}
               className="flex items-center gap-1.5 rounded-full py-0.5 pl-1 pr-1.5 hover:bg-raised/60"
             >
-              {faces}
+              <CappedFaces faces={faces} limit={FULL_FACES} className="gap-1.5" />
               <span className="flex size-[18px] items-center justify-center rounded-full border border-dashed border-hairline/70 text-ink-secondary">
                 <Plus size={11} />
               </span>
