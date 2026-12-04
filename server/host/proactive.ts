@@ -56,7 +56,7 @@ export interface ProactiveDeps {
   cfg: AppConfig;
   composio: {
     configured(cfg: AppConfig): boolean;
-    connectedServices(cfg: AppConfig): Promise<Record<string, { connected: boolean; accounts?: ReadonlyArray<{ id: string; status: string }> }>>;
+    connectedServices(cfg: AppConfig): Promise<Record<string, { connected: boolean; pending?: boolean; accounts?: ReadonlyArray<{ id: string; status: string }> }>>;
     relayMcp(cfg: AppConfig, payload: never, transportSessionId?: string, beforeSend?: () => void, signal?: AbortSignal): Promise<{ status: number; bytes: Uint8Array; transportSessionId?: string }>;
     connectionChanges?(): number;
   };
@@ -97,7 +97,7 @@ export function createProactive(deps: ProactiveDeps) {
     connected: async () => {
       if (!composio.configured(cfg)) return null;
       const services = await composio.connectedServices(cfg);
-      return Object.fromEntries(READ_APPS.map((app) => [app, services[app]?.connected === true])) as Record<ReadApp, boolean>;
+      return Object.fromEntries(READ_APPS.map((app) => [app, services[app]?.connected === true || (services[app]?.pending === true && "pending")])) as Record<ReadApp, boolean | "pending">;
     },
     // Several accounts of one app: read the newest active one, as Composio refuses a read that names none. A bot limited
     // to some accounts reads one of those, named even when it is the app's only one; with none of them active the read
@@ -178,7 +178,7 @@ export function createProactive(deps: ProactiveDeps) {
   const readsNothing = (routine: Routine): boolean => deps.team || (routine.deliver === "brief" && routine.botId !== owner()?.id);
   const routineChecks: RoutineChecks = {
     check: (routine, context) => (readsNothing(routine) ? Promise.resolve({}) : checks.check(routine, context)),
-    readsAsleep: (routine) => !readsNothing(routine) && checks.readsAsleep(routine),
+    sleepReads: (routine) => (readsNothing(routine) ? "nothing" : checks.sleepReads(routine)),
     release: checks.release,
     settled: (run) => {
       checks.settled(run);

@@ -13,8 +13,14 @@ const dueTimes = <R extends Due>(routines: readonly R[], runs: readonly Run[], n
   [...routines.filter((routine) => routine.enabled).map((routine) => routine.checks ? checksDue(routine) : routine.nextRunAt),
     ...runs.filter((run) => startsLater(run, now)).map((run) => run.retryAt)].filter((at): at is number => typeof at === "number");
 
-/** The longest a sleeping Cloud home leaves its routines' checks unread. */
+/** The longest a sleeping Cloud home leaves its routines' checks unread while they read a connected app. */
 export const CHECK_WAKE_MS = 60 * 60_000;
+/** The longest it leaves them unread when no app they may read was connected at the last look: a connection made where this
+ * home cannot see it (another device, the connected-apps service's own page) is found by the next check. */
+export const UNSEEN_CHECK_WAKE_MS = 6 * 60 * 60_000;
+/** What a routine's checks can find after a sleep. "connected": an app they read is connected. "unconnected": apps they may
+ * read, none connected at the last look. "local": only this home's own runs. "nothing": never anything here. */
+export type SleepReads = "connected" | "unconnected" | "local" | "nothing";
 /** On the desktop, plain checks run whenever the computer is awake and never keep it awake. */
 const meetingsDue = (routine: Due) => routine.wakeAt;
 const ENDED = new Set(["completed", "failed", "missed"]);
@@ -22,14 +28,21 @@ const ENDED = new Set(["completed", "failed", "missed"]);
  * run ended since its last check. */
 const runsToRead = (routine: Due, runs: readonly Ended[]) => Boolean(routine.checks?.includes("runs")) && runs.some((run) =>
   run.routineId !== routine.id && ENDED.has(run.status) && (run.finishedAt ?? 0) > (routine.checkedAt ?? routine.createdAt ?? 0));
-/** A Cloud home also wakes an hour after the last check, never before the routine's next check, while something its checks
- * read can change in the meantime (`readsAsleep`, `runsToRead`). A check that ran without a checked time (trouble, or a run
- * it queued) counts from now, so it can never hold the home awake. */
-const cloudChecksDue = <R extends Due>(now: number, runs: readonly Ended[], readsAsleep: (routine: R) => boolean) => (routine: R) => {
-  if (routine.nextRunAt == null || !routine.checks?.length || !(readsAsleep(routine) || runsToRead(routine, runs))) return routine.wakeAt;
-  const hourly = (routine.checkedAt ?? now) + CHECK_WAKE_MS;
-  const retried = hourly <= now && routine.nextRunAt > now;
-  return Math.min(routine.wakeAt ?? Infinity, Math.max(retried ? now + CHECK_WAKE_MS : hourly, routine.nextRunAt));
+const checkEvery = (reads: SleepReads, runsWaiting: boolean): number | null => {
+  if (reads === "nothing") return null;
+  if (reads === "connected" || runsWaiting) return CHECK_WAKE_MS;
+  return reads === "unconnected" ? UNSEEN_CHECK_WAKE_MS : null;
+};
+/** A Cloud home also wakes a while after the last check (`checkEvery`), never before the routine's next check. A check that
+ * ran without a checked time (trouble, or a run it queued) counts from now, so it can never hold the home awake. */
+const cloudChecksDue = <R extends Due>(now: number, runs: readonly Ended[], sleepReads: (routine: R) => SleepReads) => (routine: R) => {
+  if (routine.nextRunAt == null || !routine.checks?.length) return routine.wakeAt;
+  const reads = sleepReads(routine);
+  const every = checkEvery(reads, reads !== "nothing" && runsToRead(routine, runs));
+  if (every === null) return routine.wakeAt;
+  const after = (routine.checkedAt ?? now) + every;
+  const retried = after <= now && routine.nextRunAt > now;
+  return Math.min(routine.wakeAt ?? Infinity, Math.max(retried ? now + every : after, routine.nextRunAt));
 };
 
 /** Hold the desktop awake: a run that started (or waits on a person), or one due within the horizon. */
@@ -44,8 +57,8 @@ export function wakeHoldOf(routines: readonly Due[], runs: readonly Run[], now: 
 export const activeRunsOf = (runs: readonly Run[], now: number) => runs.some((run) => run.status === "running" || (run.status === "queued" && !startsLater(run, now)));
 
 /** The earliest time a run is due; null when none. */
-export function nextDueOf<R extends Due>(routines: readonly R[], runs: readonly Ended[], now: number, readsAsleep: (routine: R) => boolean = () => true): number | null {
-  const due = dueTimes(routines, runs, now, cloudChecksDue(now, runs, readsAsleep));
+export function nextDueOf<R extends Due>(routines: readonly R[], runs: readonly Ended[], now: number, sleepReads: (routine: R) => SleepReads = () => "connected"): number | null {
+  const due = dueTimes(routines, runs, now, cloudChecksDue(now, runs, sleepReads));
   return due.length ? Math.min(...due) : null;
 }
 

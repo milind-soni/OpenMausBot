@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHECK_WAKE_MS, nextDueOf, schedulerDueOf, wakeHoldOf } from "./routine-due.ts";
+import { CHECK_WAKE_MS, nextDueOf, schedulerDueOf, UNSEEN_CHECK_WAKE_MS, wakeHoldOf, type SleepReads } from "./routine-due.ts";
 
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 9, 24, 9, 0);
@@ -44,39 +44,47 @@ describe("nextDueOf: a Cloud home wakes for its checks at least hourly", () => {
   });
 });
 
-describe("nextDueOf: only while something its checks read can change asleep", () => {
+describe("nextDueOf: how often a sleeping Cloud wakes for what its checks can find", () => {
   type Ended = Parameters<typeof nextDueOf>[1][number];
   const ended = (fields: Partial<Ended>) => ({ status: "completed", routineId: "other", finishedAt: NOW - 5 * MINUTE, ...fields }) as Ended;
-  const nothing = () => false;
+  const reads = (answer: SleepReads) => () => answer;
   const owned = (fields: Record<string, unknown> = {}) => watch({ id: "watch", createdAt: NOW - 24 * CHECK_WAKE_MS, checkedAt: NOW - 20 * MINUTE, ...fields });
 
-  it("with nothing to read, only a meeting prep wakes the home, on time", () => {
-    expect(nextDueOf([owned()], [], NOW, nothing)).toBeNull();
-    expect(nextDueOf([owned({ checkedAt: undefined })], [], NOW, nothing)).toBeNull();
-    expect(nextDueOf([owned({ wakeAt: NOW + 25 * MINUTE })], [], NOW, nothing)).toBe(NOW + 25 * MINUTE);
-    expect(nextDueOf([owned({ wakeAt: NOW + 3 * 60 * MINUTE })], [], NOW, nothing)).toBe(NOW + 3 * 60 * MINUTE);
+  it("with a connected app, hourly as before", () => {
+    expect(nextDueOf([owned()], [], NOW, reads("connected"))).toBe(NOW + 40 * MINUTE);
   });
 
-  it("with mail or calendar to read, hourly as before", () => {
-    expect(nextDueOf([owned()], [], NOW, () => true)).toBe(NOW + 40 * MINUTE);
-    expect(nextDueOf([owned({ checks: ["calendar"] })], [], NOW, (routine) => routine.checks?.includes("calendar") === true)).toBe(NOW + 40 * MINUTE);
+  it("with no app connected at the last look, six hours after the last check, so a connection this home never saw is found", () => {
+    expect(nextDueOf([owned()], [], NOW, reads("unconnected"))).toBe(NOW - 20 * MINUTE + UNSEEN_CHECK_WAKE_MS);
+    expect(nextDueOf([owned({ checkedAt: undefined })], [], NOW, reads("unconnected"))).toBe(NOW + UNSEEN_CHECK_WAKE_MS);
+    expect(nextDueOf([owned({ checkedAt: NOW - 7 * CHECK_WAKE_MS, nextRunAt: NOW - 5 * MINUTE })], [], NOW, reads("unconnected"))).toBe(NOW - 5 * MINUTE);
   });
 
-  it("a runs check wakes once for another routine's run that ended since its last check, and never for its own or an older one", () => {
+  it("a meeting prep still wakes the home on time", () => {
+    expect(nextDueOf([owned({ wakeAt: NOW + 25 * MINUTE })], [], NOW, reads("unconnected"))).toBe(NOW + 25 * MINUTE);
+    expect(nextDueOf([owned({ wakeAt: NOW + 25 * MINUTE })], [], NOW, reads("nothing"))).toBe(NOW + 25 * MINUTE);
+  });
+
+  it("with only its own runs to read, only for another routine's run that ended since its last check, once", () => {
     const runsOnly = owned({ checks: ["runs"] });
-    expect(nextDueOf([runsOnly], [ended({})], NOW, nothing)).toBe(NOW + 40 * MINUTE);
-    expect(nextDueOf([runsOnly], [ended({ status: "missed" })], NOW, nothing)).toBe(NOW + 40 * MINUTE);
-    expect(nextDueOf([runsOnly], [ended({ routineId: "watch" })], NOW, nothing)).toBeNull();
-    expect(nextDueOf([runsOnly], [ended({ finishedAt: NOW - 30 * MINUTE })], NOW, nothing)).toBeNull();
-    expect(nextDueOf([runsOnly], [ended({ status: "running", finishedAt: undefined })], NOW, nothing)).toBeNull();
-    expect(nextDueOf([owned({ checks: ["runs"], checkedAt: NOW })], [ended({})], NOW, nothing)).toBeNull();
-    expect(nextDueOf([owned({ checks: ["calendar", "mail"] })], [ended({})], NOW, nothing)).toBeNull();
+    expect(nextDueOf([runsOnly], [], NOW, reads("local"))).toBeNull();
+    expect(nextDueOf([runsOnly], [ended({})], NOW, reads("local"))).toBe(NOW + 40 * MINUTE);
+    expect(nextDueOf([runsOnly], [ended({ status: "missed" })], NOW, reads("local"))).toBe(NOW + 40 * MINUTE);
+    expect(nextDueOf([runsOnly], [ended({ routineId: "watch" })], NOW, reads("local"))).toBeNull();
+    expect(nextDueOf([runsOnly], [ended({ finishedAt: NOW - 30 * MINUTE })], NOW, reads("local"))).toBeNull();
+    expect(nextDueOf([runsOnly], [ended({ status: "running", finishedAt: undefined })], NOW, reads("local"))).toBeNull();
+    expect(nextDueOf([owned({ checks: ["runs"], checkedAt: NOW })], [ended({})], NOW, reads("local"))).toBeNull();
+    expect(nextDueOf([owned()], [ended({})], NOW, reads("unconnected"))).toBe(NOW + 40 * MINUTE);
+  });
+
+  it("never for checks that read nothing here, a team's or another bot's brief, runs included", () => {
+    expect(nextDueOf([owned()], [ended({})], NOW, reads("nothing"))).toBeNull();
   });
 
   it("leaves scheduled routines and queued retries as they were", () => {
-    const scheduled = { id: "daily", enabled: true, nextRunAt: NOW + 7 * CHECK_WAKE_MS };
-    expect(nextDueOf([owned(), scheduled], [], NOW, nothing)).toBe(NOW + 7 * CHECK_WAKE_MS);
-    expect(nextDueOf([owned()], [{ status: "queued", retryAt: NOW + 2 * CHECK_WAKE_MS }], NOW, nothing)).toBe(NOW + 2 * CHECK_WAKE_MS);
+    const scheduled = { id: "daily", enabled: true, nextRunAt: NOW + 3 * CHECK_WAKE_MS };
+    expect(nextDueOf([owned(), scheduled], [], NOW, reads("unconnected"))).toBe(NOW + 3 * CHECK_WAKE_MS);
+    expect(nextDueOf([owned()], [{ status: "queued", retryAt: NOW + 2 * CHECK_WAKE_MS }], NOW, reads("nothing"))).toBe(NOW + 2 * CHECK_WAKE_MS);
   });
 });
 

@@ -12,6 +12,7 @@ import { SourceError, type CalendarEvent, type ConnectedReads, type EmailHeader,
 import type { Routine, RoutineCheckResult, RoutineChecks, RoutineRun } from "../routines.ts";
 import type { RoutineCheck } from "../../shared/routines.ts";
 import type { CheckHold } from "../routine-check-pacing.ts";
+import type { SleepReads } from "../routine-due.ts";
 import {
   clashes, emailSince, fingerprint, keepNewest, LOOKAHEAD_MS, mergeMeetings, nextMeetingDue, planMail, planMeetings, pruneMeetings, type MeetingRecord,
 } from "./check-plan.ts";
@@ -129,7 +130,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   forget(routineId: string): void;
   /** The person's own Gmail address, once a check has read it. */
   address(): string | undefined;
-  readsAsleep(routine: Routine): boolean;
+  sleepReads(routine: Routine): SleepReads;
 } {
   const file = join(deps.dataDir, CHECKS_FILE);
   const now = deps.now ?? Date.now;
@@ -145,7 +146,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   const handed = new Map<string, { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> }>();
   const changes = (): number => deps.connectionChanges?.() ?? 0;
   /** The connected apps as the last lookup found them, and the connection changes counted before it began. */
-  let lookedUp: { apps: Partial<Record<ReadApp, boolean>>; changes: number } | undefined;
+  let lookedUp: { apps: Partial<Record<ReadApp, boolean | "pending">>; changes: number } | undefined;
 
   const save = (): void => {
     try {
@@ -395,19 +396,19 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     else if (run.deliver !== "brief") commit(key);
   }
 
-  /** A mail or calendar app it checks is connected and its bot may read it. Connected but not known (no lookup yet, or a
-   * connection changed since) counts as yes, so the home wakes and its next check finds out. */
-  function readsAsleep(routine: Routine): boolean {
+  /** "connected" when a mail or calendar app it checks, that its bot may read, is connected or being connected. Not known
+   * (no lookup yet, or a connection changed since) counts as connected, so the home wakes and its next check finds out. */
+  function sleepReads(routine: Routine): SleepReads {
     const checks = routine.checks ?? [];
     const apps = [...(checks.includes("calendar") ? ["googlecalendar" as const] : []), ...(checks.includes("mail") ? ["gmail" as const, "outlook" as const] : [])]
       .filter((app) => deps.mayRead(routine.botId, app));
-    if (!apps.length) return false;
-    if (!lookedUp || lookedUp.changes !== changes()) return true;
-    return apps.some((app) => lookedUp!.apps[app] === true);
+    if (!apps.length) return checks.includes("runs") ? "local" : "nothing";
+    if (!lookedUp || lookedUp.changes !== changes()) return "connected";
+    return apps.some((app) => Boolean(lookedUp!.apps[app])) ? "connected" : "unconnected";
   }
 
   return {
-    check, release, settled, commit, readsAsleep,
+    check, release, settled, commit, sleepReads,
     mayDraft(key, threadId, to) {
       const pending = ownerOf(key)?.[1];
       const target = pending?.replies.find((reply) => reply.threadId === threadId);
