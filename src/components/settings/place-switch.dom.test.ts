@@ -52,7 +52,7 @@ it("says what Make … my home does and how to go back, and starts the move with
   vi.stubGlobal("ogb", { workspaces: { makeHome, places: async () => ({ places: [] }) } });
   flushSync(() => root.render(createElement(MakeHomeLine, { id: "croissant", name: "croissant.home.arpa" })));
   expect(host.textContent).toContain("Moves this computer's bots, chats, memory and routines to croissant.home.arpa");
-  expect(host.textContent).toContain("This computer then leaves the list of places. To go back, remove croissant.home.arpa here.");
+  expect(host.textContent).toContain("This computer leaves the list of places. To go back, remove croissant.home.arpa here.");
   host.querySelector<HTMLButtonElement>("[data-make-home-start]")!.click();
   await vi.waitFor(() => expect(makeHome).toHaveBeenCalledWith("croissant"));
 });

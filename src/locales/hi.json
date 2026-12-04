@@ -4154,5 +4154,8 @@
   "serverError.auth.lacksScope": "निषिद्ध: इस सत्र में {scope} स्कोप नहीं है",
   "shortcuts.focus-composer": "चैट इनपुट पर फ़ोकस करें",
   "servers.makeHomeAfter": "इसके बाद यह कंप्यूटर जगहों की सूची से हट जाता है। वापस जाने के लिए, यहाँ से {name} हटाएँ।",
-  "settings.place.switch": "जगह बदलें"
+  "settings.place.switch": "जगह बदलें",
+  "rail.makeHome": "{name} को मेरा घर बनाएँ",
+  "rail.makeHomeSub": "इस कंप्यूटर के बॉट, चैट, मेमोरी और रूटीन {name} पर ले जाता है, और फिर यह कंप्यूटर उसके लिए काम करता है।",
+  "rail.makeHomeFailed": "आपके बॉट अभी जाना शुरू नहीं कर पाए। थोड़ी देर में फिर कोशिश करें।"
 }

@@ -8088,5 +8088,8 @@
   "serverError.auth.lacksScope": "금지됨: 이 세션에는 {scope} 범위가 없어요",
   "shortcuts.focus-composer": "채팅 입력란으로 이동",
   "servers.makeHomeAfter": "그러면 이 컴퓨터는 장소 목록에서 빠져요. 되돌리려면 여기에서 {name}을(를) 삭제하세요.",
-  "settings.place.switch": "장소 전환"
+  "settings.place.switch": "장소 전환",
+  "rail.makeHome": "{name}을(를) 내 홈으로 만들기",
+  "rail.makeHomeSub": "이 컴퓨터의 봇, 채팅, 메모리, 루틴을 {name}(으)로 옮기고, 이 컴퓨터는 그곳을 위해 일해요.",
+  "rail.makeHomeFailed": "봇 이동이 시작되지 않았어요. 잠시 후 다시 시도하세요."
 }

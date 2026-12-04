@@ -6877,5 +6877,8 @@
   "serverError.auth.lacksScope": "prohibido: a esta sesión le falta el ámbito {scope}",
   "shortcuts.focus-composer": "Enfocar la entrada del chat",
   "servers.makeHomeAfter": "Este ordenador sale entonces de la lista de lugares. Para volver, quita {name} de aquí.",
-  "settings.place.switch": "Cambiar de lugar"
+  "settings.place.switch": "Cambiar de lugar",
+  "rail.makeHome": "Hacer de {name} mi casa",
+  "rail.makeHomeSub": "Mueve los bots, chats, memoria y rutinas de este ordenador a {name}, y este ordenador pasa a trabajar para él.",
+  "rail.makeHomeFailed": "Tus bots no empezaron a moverse. Vuelve a intentarlo en un momento."
 }

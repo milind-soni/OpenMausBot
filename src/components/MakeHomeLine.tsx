@@ -31,14 +31,12 @@ export function MakeHomeLine({ id, name }: { id: string; name: string }) {
     });
   };
   return (
-    <div data-make-home={id} className="ms-11 mt-2 flex flex-col gap-1.5">
-      <div className="flex items-start gap-3">
-        <p className="min-w-0 flex-1 text-[12px] leading-4 text-ink-secondary">{t("rail.makeHomeSub", { name })} {t("servers.makeHomeAfter", { name })}</p>
-        <button type="button" className="ui-button shrink-0" data-make-home-start="" disabled={moving} aria-busy={moving || undefined} onClick={move}>
-          {moving ? <Loader2 size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <House size={13} aria-hidden="true" />}
-          {t("rail.makeHome", { name })}
-        </button>
-      </div>
+    <div data-make-home={id} className="ms-11 mt-2 flex flex-col items-start gap-2">
+      <p className="text-[12px] leading-4 text-ink-secondary">{t("rail.makeHomeSub", { name })} {t("servers.makeHomeAfter", { name })}</p>
+      <button type="button" className="ui-button" data-make-home-start="" disabled={moving} aria-busy={moving || undefined} onClick={move}>
+        {moving ? <Loader2 size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <House size={13} aria-hidden="true" />}
+        {t("rail.makeHome", { name })}
+      </button>
       {said && <p role="alert" className="text-[12px] leading-4 text-danger">{said}</p>}
     </div>
   );

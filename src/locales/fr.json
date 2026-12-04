@@ -4296,5 +4296,8 @@
   "serverError.auth.lacksScope": "interdit : cette session n’a pas la portée {scope}",
   "shortcuts.focus-composer": "Aller à la zone de saisie du chat",
   "servers.makeHomeAfter": "Cet ordinateur quitte alors la liste des lieux. Pour revenir en arrière, retirez {name} ici.",
-  "settings.place.switch": "Changer de lieu"
+  "settings.place.switch": "Changer de lieu",
+  "rail.makeHome": "Faire de {name} ma maison",
+  "rail.makeHomeSub": "Déplace les bots, discussions, mémoire et routines de cet ordinateur vers {name}, et cet ordinateur travaille ensuite pour lui.",
+  "rail.makeHomeFailed": "Vos bots n'ont pas commencé à déménager. Réessayez dans un instant."
 }

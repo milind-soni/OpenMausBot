@@ -6369,5 +6369,8 @@
   "serverError.auth.lacksScope": "yasak: bu oturumda {scope} kapsamı yok",
   "shortcuts.focus-composer": "Sohbet girişine odaklan",
   "servers.makeHomeAfter": "Bu bilgisayar sonra yerler listesinden çıkar. Geri dönmek için {name} öğesini buradan kaldırın.",
-  "settings.place.switch": "Yer değiştir"
+  "settings.place.switch": "Yer değiştir",
+  "rail.makeHome": "{name} benim evim olsun",
+  "rail.makeHomeSub": "Bu bilgisayarın botlarını, sohbetlerini, belleğini ve rutinlerini {name} üzerine taşır; bu bilgisayar sonra onun için çalışır.",
+  "rail.makeHomeFailed": "Botlarınız taşınmaya başlamadı. Birazdan tekrar deneyin."
 }

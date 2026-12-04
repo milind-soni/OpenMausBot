@@ -4721,5 +4721,8 @@
   "pair.deviceOs.linux": "Linux",
   "shortcuts.focus-composer": "Chat-Eingabe fokussieren",
   "servers.makeHomeAfter": "Dieser Computer verschwindet dann aus der Liste der Orte. Um zurückzukehren, entferne {name} hier.",
-  "settings.place.switch": "Ort wechseln"
+  "settings.place.switch": "Ort wechseln",
+  "rail.makeHome": "{name} zu meinem Zuhause machen",
+  "rail.makeHomeSub": "Verschiebt die Bots, Chats, Erinnerungen und Routinen dieses Computers auf {name}; dieser Computer arbeitet dann für ihn.",
+  "rail.makeHomeFailed": "Deine Bots haben nicht angefangen umzuziehen. Versuche es gleich noch einmal."
 }

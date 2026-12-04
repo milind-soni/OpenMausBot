@@ -6549,5 +6549,8 @@
   "serverError.auth.lacksScope": "bị cấm: phiên này thiếu phạm vi {scope}",
   "shortcuts.focus-composer": "Chuyển đến ô nhập trò chuyện",
   "servers.makeHomeAfter": "Sau đó máy tính này rời khỏi danh sách địa điểm. Để quay lại, hãy xoá {name} tại đây.",
-  "settings.place.switch": "Chuyển địa điểm"
+  "settings.place.switch": "Chuyển địa điểm",
+  "rail.makeHome": "Đặt {name} làm nhà của tôi",
+  "rail.makeHomeSub": "Chuyển bot, cuộc trò chuyện, bộ nhớ và thói quen của máy tính này sang {name}, rồi máy tính này làm việc cho nó.",
+  "rail.makeHomeFailed": "Bot của bạn chưa bắt đầu chuyển. Hãy thử lại sau giây lát."
 }
