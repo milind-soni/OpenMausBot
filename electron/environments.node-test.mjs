@@ -513,20 +513,20 @@ test("a server set up over ssh keeps its ssh details, and a bad one loses them o
   assert.equal(withSsh(added, { id: "x", origin: "http://127.0.0.1:1", name: "", ssh }, () => "made"), added);
 });
 
-test("an ssh server keeps the hash naming its machine, and the same machine and folder by another name is one entry", () => {
+test("an ssh server keeps the hash naming its install, and the same install and folder by another name is one entry", () => {
   const { parseEnvironments, withSsh } = env;
-  const machine = "0123456789abcdef0123456789abcdef";
-  const ssh = { target: "box", remotePort: 8799, localPort: 47001, folder: ".openmausbot-server", machine };
+  const install = "0123456789abcdef0123456789abcdef";
+  const ssh = { target: "box", remotePort: 8799, localPort: 47001, folder: ".openmausbot-server", install };
   const parsed = parseEnvironments({ version: 2, environments: [
     { id: "a", kind: "remote", name: "Box", origin: "http://127.0.0.1:47001", ssh },
-    { id: "b", kind: "remote", name: "Odd", origin: "http://127.0.0.1:47002", ssh: { ...ssh, localPort: 47002, machine: "not a hash; rm -rf ~" } },
+    { id: "b", kind: "remote", name: "Odd", origin: "http://127.0.0.1:47002", ssh: { ...ssh, localPort: 47002, install: "not a hash; rm -rf ~" } },
   ] });
   assert.deepEqual(parsed.environments.map((e) => e.ssh), [ssh, { target: "box", remotePort: 8799, localPort: 47002, folder: ".openmausbot-server" }]);
   const state = { environments: [parsed.environments[0]], activeId: "local" };
-  // The same machine reached as maus@10.0.0.5 with a tunnel of its own is still the one entry.
+  // The same install reached as maus@10.0.0.5 with a tunnel of its own is still the one entry.
   const again = withSsh(state, { id: "new", origin: "http://127.0.0.1:47009", name: "", ssh: { ...ssh, target: "maus@10.0.0.5", localPort: 47009 } }, () => "made");
   assert.deepEqual(again.environments.map((e) => [e.id, e.ssh.target, e.origin]), [["a", "maus@10.0.0.5", "http://127.0.0.1:47009"]]);
-  // Another folder on that machine is another install.
+  // Another folder (another install) is another entry.
   const other = withSsh(state, { id: "new", origin: "http://127.0.0.1:47009", name: "", ssh: { ...ssh, localPort: 47009, folder: "srv2" } }, () => "made");
   assert.deepEqual(other.environments.map((e) => e.id), ["a", "new"]);
 });

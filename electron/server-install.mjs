@@ -2,7 +2,7 @@
 // server in their home folder, keep it running as their user, open a tunnel to it and pair this app through that tunnel.
 // Each step is safe to run again, so running the whole thing again repairs or updates what is there.
 import {
-  compareVersions, DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installScript, machineKey, parseLine, preflightScript, preflightVerdict, redact,
+  compareVersions, DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installKey, installScript, parseLine, preflightScript, preflightVerdict, redact,
   serviceLayout, sshProblem, sshTarget, startScript, uninstallScript, validFolder, validPort, validVersion,
 } from "./server-install-plan.mjs";
 
@@ -91,13 +91,16 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
     } catch { return false; }
   }
 
-  /** `machine`: machineKey of the facts. The same machine, user and folder reached by another name (an ssh config alias,
-   * then user@address) is the entry already saved: one row, one tunnel, one sign-in. */
-  async function pair({ id, target, sshPort, remotePort, folder, name, machine }) {
+  /** `install`: installKey of the install's id there. The same install reached by another name (an ssh config alias,
+   * then user@address) is the entry already saved: one row, one tunnel, one sign-in. An entry saved with another install's
+   * key is another server, whatever its target; one saved before installs had ids is found by its target. */
+  async function pair({ id, target, sshPort, remotePort, folder, name, install }) {
     const here = environments().filter((entry) => entry.ssh && (entry.ssh.folder ?? DEFAULT_INSTALL_FOLDER) === folder);
-    const existing = (machine ? here.find((entry) => entry.ssh.machine === machine) : null) ?? here.find((entry) => entry.ssh.target === target);
+    const existing = install
+      ? here.find((entry) => entry.ssh.install === install) ?? here.find((entry) => !entry.ssh.install && entry.ssh.target === target)
+      : here.find((entry) => entry.ssh.target === target);
     const localPort = existing?.ssh?.localPort ?? await freePort();
-    const ssh = { target, ...(sshPort ? { sshPort } : {}), remotePort, localPort, folder, ...(machine ? { machine } : {}) };
+    const ssh = { target, ...(sshPort ? { sshPort } : {}), remotePort, localPort, folder, ...(install ? { install } : {}) };
     const entryId = existing?.id ?? id;
     tunnels.ensure(entryId, ssh);
     if (!(await tunnels.ready(entryId, 25_000))) {
@@ -135,18 +138,19 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
     emit({ type: "begin", target, name });
     await script(target, "printf '@@done\\n'\n", { sshPort, step: "connect", signal });
     emit({ type: "step", step: "check" });
-    const facts = await script(target, preflightScript({ folder, port }), { sshPort, step: "check", signal, connected: true });
+    const facts = await script(target, preflightScript({ folder, port, version: validVersion(version) ? version : null }), { sshPort, step: "check", signal, connected: true });
     emit({ type: "facts", machine: { user: /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/.test(facts.user ?? "") ? facts.user : null, os: facts.os, arch: facts.arch, diskMb: Number(facts.disk_mb) || null, node: facts.node, docker: facts.docker === "yes", installed: facts.installed === "none" ? null : facts.installed } });
     const verdict = preflightVerdict(facts);
     if (!verdict.ok) throw new Stop(`machine-${verdict.blocker}`);
     for (const note of verdict.notes) emit({ type: "note", note });
     emit({ type: "step", step: "install" });
     // A newer MausBot there (set up from a newer app) is kept, never put back to this app's version: repaired as it is.
-    const kept = validVersion(facts.installed) && compareVersions(facts.installed, version) === 1 ? facts.installed : null;
+    const there = validVersion(facts.installed) ? facts.installed : null;
+    const kept = there && compareVersions(there, version) === 1 ? there : null;
     if (kept) { emit({ type: "note", note: "kept" }); emit({ type: "detail", detail: "kept" }); }
     // A server that answers on the port but isn't this install's (the desktop app on that Mac, one started by hand) is
     // left alone: the install takes the next free port.
-    const installed = await script(target, installScript({ folder, version: kept ?? version, platform: verdict.platform, port }), { sshPort, step: "install", signal, connected: true });
+    const installed = await script(target, installScript({ folder, version: kept ?? version, floor: there, platform: verdict.platform, port }), { sshPort, step: "install", signal, connected: true });
     const remotePort = Number(installed.port);
     if (!validPort(remotePort)) throw new Stop("port");
     emit({ type: "step", step: "start" });
@@ -156,7 +160,7 @@ export function createServerInstall({ client, tunnels, environments, save, fetch
       if (started.linger === "yes") view = { ...view, notes: view.notes.filter((note) => note !== "linger") };
     }
     emit({ type: "step", step: "pair" });
-    return pair({ id: newId(), target, sshPort, remotePort, folder, name, machine: machineKey(facts) });
+    return pair({ id: newId(), target, sshPort, remotePort, folder, name, install: installKey({ install_id: installed.install_id, user: facts.user }) });
   }
 
   return {

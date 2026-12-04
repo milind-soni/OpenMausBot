@@ -74,6 +74,9 @@ try {
 
   const ROOT = "/home/maus/.openmausbot-server";
   const versionsThere = () => docker("exec", "-u", "maus", NAME, "ls", `${ROOT}/app`).trim().split("\n").filter(Boolean).sort((a, b) => compareVersions(a, b));
+  const installId = () => docker("exec", "-u", "maus", NAME, "cat", `${ROOT}/install-id`).trim();
+  const firstId = installId();
+  assert.match(firstId, /^[0-9a-f]{32}$/);
   for (const [index, next] of ladder.slice(1).entries()) {
     console.log(`1b. update ${index + 1}: ${ladder[index]} to ${next}`);
     install = installer(next);
@@ -86,7 +89,9 @@ try {
   }
   assert.equal(docker("exec", "-u", "maus", NAME, "sh", "-c", `ls -A ${ROOT}; test -e ~/.npm && echo has-npm-cache || true`).split("\n").some((line) => line === "npm-cache" || line === "has-npm-cache"), false);
 
-  console.log("1c. the same machine typed as user@address is the entry already saved");
+  assert.equal(installId(), firstId, "the install's id is kept across updates");
+
+  console.log("1c. the same install typed as user@address is the entry already saved");
   appendFileSync(join(home, ".ssh", "config"), ["", "Host 127.0.0.1", ...readFileSync(join(home, ".ssh", "config"), "utf8").split("\n").filter((line) => /^\s+(IdentityFile|IdentitiesOnly|IdentityAgent|UserKnownHostsFile)/.test(line)), ""].join("\n"));
   const sshPort = Number(/^\s+Port (\d+)/m.exec(readFileSync(join(home, ".ssh", "config"), "utf8"))[1]);
   const byAddress = createServerInstall({
@@ -97,7 +102,7 @@ try {
   while (byAddress.view().status === "running") await sleep(500);
   assert.equal(byAddress.view().status, "done", JSON.stringify(byAddress.view().failure));
   assert.deepEqual([saved[0].id, saved[0].origin, saved[0].ssh.target], ["e2e-id", origin, "maus@127.0.0.1"]);
-  assert.match(saved[0].ssh.machine ?? "", /^[0-9a-f]{32}$/);
+  assert.match(saved[0].ssh.install ?? "", /^[0-9a-f]{32}$/);
   assert.equal(tunnels.view()["e2e-other"], undefined, "no second tunnel");
 
   console.log("2. again: repairs in place, same entry and port");
@@ -168,6 +173,18 @@ try {
   while (cut.view().status === "running") await sleep(250);
   console.log(`   ${JSON.stringify(cut.view().failure)}`);
   assert.deepEqual([cut.view().failure?.step, cut.view().failure?.code], ["install", "ssh-dropped"]);
+
+  console.log("4e. another setup still running there: this one waits, then says so; once that one is gone, it goes ahead");
+  docker("exec", "-u", "maus", NAME, "sh", "-c", `mkdir ${ROOT}/.lock && { nohup sleep 300 >/dev/null 2>&1 & echo $! >${ROOT}/.lock/pid; }`);
+  install = installer(version);
+  view = await run({ target: "e2e-box" });
+  assert.deepEqual([view.failure?.step, view.failure?.code], ["install", "busy"]);
+  const holder = docker("exec", "-u", "maus", NAME, "cat", `${ROOT}/.lock/pid`).trim();
+  assert.match(holder, /^\d+$/);
+  docker("exec", "-u", "maus", NAME, "kill", holder);
+  view = await run({ target: "e2e-box" });
+  assert.equal(view.status, "done", JSON.stringify(view.failure));
+  assert.equal(docker("exec", "-u", "maus", NAME, "sh", "-c", `test -e ${ROOT}/.lock && echo held || echo free`).trim(), "free");
 
   console.log("5. uninstall keeps the data");
   const removed = await install.uninstall("e2e-id");

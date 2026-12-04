@@ -31,6 +31,8 @@ const FAILURES: Record<string, readonly [LocaleKey, LocaleKey]> = {
   "ssh-unreachable": ["serverSetup.fail.unreachable", "serverSetup.next.unreachable"],
   "ssh-other": ["serverSetup.fail.ssh", "serverSetup.next.ssh"],
   "ssh-dropped": ["serverSetup.fail.dropped", "serverSetup.next.dropped"],
+  busy: ["serverSetup.fail.busy", "serverSetup.next.busy"],
+  newerMissing: ["serverSetup.fail.newerMissing", "serverSetup.next.newerMissing"],
   "machine-os": ["serverSetup.fail.os", "serverSetup.next.byHand"],
   "machine-arch": ["serverSetup.fail.arch", "serverSetup.next.byHand"],
   "machine-musl": ["serverSetup.fail.musl", "serverSetup.next.byHand"],

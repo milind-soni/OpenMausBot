@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SETUP_DEFAULTS } from "../shared/server-setup.ts";
 import {
-  compareVersions, DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installScript, machineKey, NODE_PIN, nodePlatform, offeredHost, parseFacts, parseLine, parseSshG, preflightScript, preflightVerdict, redact, serviceLayout,
+  compareVersions, DEFAULT_INSTALL_FOLDER, DEFAULT_REMOTE_PORT, installKey, installScript, NODE_PIN, nodePlatform, offeredHost, parseFacts, parseLine, parseSshG, preflightScript, preflightVerdict, redact, serviceLayout,
   shellQuote, sshConfigHosts, sshConfigIncludes, sshProblem, sshTarget, startScript, uninstallScript, userLaunchdPlist, userSystemdUnit, validFolder,
 } from "./server-install-plan.mjs";
 
@@ -150,66 +150,190 @@ test("the renderer's Advanced defaults are the install's", () => {
   assert.deepEqual(SETUP_DEFAULTS, { folder: DEFAULT_INSTALL_FOLDER, port: DEFAULT_REMOTE_PORT });
 });
 
-/** A home with an install folder whose Node.js and npm are stand-ins: npm "installs" a version by writing its files
- * and leaves a cache where npm_config_cache points. */
+/** A home with an install folder whose Node.js is this one and whose npm is a stand-in: it "installs" a version by
+ * writing its files and leaves a cache where npm_config_cache points. In the home: `npm-published` lists the versions
+ * npm has (any, when absent; the newest last), `npmfail` makes installs fail, `npmslow` makes them take a few seconds. */
 function fakeInstallHome() {
   const home = mkdtempSync(join(tmpdir(), "omb-install-"));
   const root = join(home, DEFAULT_INSTALL_FOLDER);
   const bin = join(root, "node", NODE_PIN.version, "bin");
+  mkdirSync(join(root, "app"), { recursive: true });
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "node"), "#!/bin/sh\necho 8799\n");
+  writeFileSync(join(bin, "node"), `#!/bin/sh\nexec ${shellQuote(process.execPath)} "$@"\n`);
   writeFileSync(join(bin, "npm"), [
     "#!/bin/sh",
     "printf '%s\\n' \"${npm_config_cache:-unset}\" >>\"$HOME/npm-cache-seen\"",
+    "L=\"$HOME/npm-published\"",
     "case \"$1\" in",
-    "  view) case \"$2\" in openmausbot@*) echo \"${2#openmausbot@}\";; *) echo 0.1.9;; esac;;",
-    "  install) D=\"$3/node_modules/openmausbot\"; mkdir -p \"$D/dist-server\" \"$npm_config_cache\"; echo x >\"$D/dist-server/openmausbot.js\"; head -c 200000 /dev/zero >\"$npm_config_cache/blob\";;",
+    "  view) case \"$2\" in",
+    "    openmausbot@*) V=${2#openmausbot@}; if [ ! -f \"$L\" ] || grep -qx \"$V\" \"$L\"; then echo \"$V\"; fi;;",
+    "    *) if [ -f \"$L\" ]; then tail -n 1 \"$L\"; else echo 0.1.9; fi;;",
+    "  esac;;",
+    "  install)",
+    "    [ -f \"$HOME/npmfail\" ] && { echo 'npm ERR! network' >&2; exit 1; }",
+    "    [ -f \"$HOME/npmslow\" ] && sleep 3",
+    "    D=\"$3/node_modules/openmausbot\"; mkdir -p \"$D/dist-server\" \"$npm_config_cache\"; echo x >\"$D/dist-server/openmausbot.js\"",
+    "    printf '{\\n  \"version\": \"%s\"\\n}\\n' \"${4#openmausbot@}\" >\"$D/package.json\"; head -c 200000 /dev/zero >\"$npm_config_cache/blob\";;",
     "esac",
   ].join("\n") + "\n");
   chmodSync(join(bin, "node"), 0o755);
   chmodSync(join(bin, "npm"), 0o755);
-  const install = (version) => execFileSync("sh", ["-s"], { input: installScript({ version, platform: "linux-x64" }), env: { HOME: home, PATH: process.env.PATH }, encoding: "utf8" });
-  return { home, root, install };
+  writeFileSync(join(root, "port"), "8799\n");
+  const env = { HOME: home, PATH: process.env.PATH };
+  const run = (text) => {
+    try { return { code: 0, out: execFileSync("sh", ["-s"], { input: text, env, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }) }; } catch (error) { return { code: error.status, out: String(error.stdout) }; }
+  };
+  const install = (version, options = {}) => run(installScript({ version, platform: "linux-x64", ...options }));
+  /** An app folder as an install leaves it. */
+  const version = (name) => {
+    mkdirSync(join(root, "app", name, "node_modules", "openmausbot", "dist-server"), { recursive: true });
+    writeFileSync(join(root, "app", name, "node_modules", "openmausbot", "dist-server", "openmausbot.js"), "x");
+  };
+  const apps = () => readdirSync(join(root, "app")).sort();
+  const link = (name) => { try { return readlinkSync(join(root, name)); } catch { return null; } };
+  return { home, root, env, run, install, version, apps, link, done: () => rmSync(home, { recursive: true, force: true }) };
 }
 
 test("updates keep only the version running and the one before it, and the install's npm cache goes", posix, () => {
-  const { home, root, install } = fakeInstallHome();
+  const box = fakeInstallHome();
+  const { home, root, install } = box;
   try {
-    // Left by an install from before old versions were removed, and a folder that isn't a version at all.
-    for (const old of ["0.1.180", "0.1.181", "0.1.182.partial", "notes"]) mkdirSync(join(root, "app", old), { recursive: true });
-    for (const version of ["0.1.190", "0.1.191", "0.1.192", "0.1.193"]) assert.match(install(version), /@@done$/m);
-    assert.deepEqual(readdirSync(join(root, "app")).sort(), ["0.1.192", "0.1.193", "notes"]);
-    assert.equal(readlinkSync(join(root, "current")), "app/0.1.193");
-    assert.equal(readlinkSync(join(root, "previous")), "app/0.1.192");
+    // Left by an install from before old versions were removed, and folders that aren't strictly a version.
+    for (const old of ["0.1.180", "0.1.181", "0.1.182.partial", "notes", "0", "1..2", "1.2", "1.2.3.4"]) mkdirSync(join(root, "app", old), { recursive: true });
+    for (const version of ["0.1.190", "0.1.191", "0.1.192", "0.1.193"]) assert.match(install(version).out, /@@done$/m);
+    assert.deepEqual(box.apps(), ["0", "0.1.192", "0.1.193", "1..2", "1.2", "1.2.3.4", "notes"]);
+    assert.equal(box.link("current"), "app/0.1.193");
+    assert.equal(box.link("previous"), "app/0.1.192");
     assert.equal(existsSync(join(root, "npm-cache")), false, "the cache the install used is gone");
     assert.deepEqual([...new Set(readFileSync(join(home, "npm-cache-seen"), "utf8").trim().split("\n"))], [join(root, "npm-cache")], "never the person's own ~/.npm");
     // Again on the same version: nothing it needs goes.
     install("0.1.193");
-    assert.deepEqual(readdirSync(join(root, "app")).sort(), ["0.1.192", "0.1.193", "notes"]);
+    assert.deepEqual(box.apps(), ["0", "0.1.192", "0.1.193", "1..2", "1.2", "1.2.3.4", "notes"]);
     // A version that previous points at stays even when current moved back to it (a rollback).
     rmSync(join(root, "current"));
     symlinkSync("app/0.1.192", join(root, "current"));
     install("0.1.194");
-    assert.deepEqual(readdirSync(join(root, "app")).sort(), ["0.1.192", "0.1.194", "notes"]);
-  } finally { rmSync(home, { recursive: true, force: true }); }
+    assert.deepEqual(box.apps().filter((name) => name.startsWith("0.1.")), ["0.1.192", "0.1.194"]);
+  } finally { box.done(); }
 });
 
-test("the preflight counts old versions as room the install frees, never the ones in use", posix, () => {
-  const { home, root } = fakeInstallHome();
+test("removing old versions fails closed: links written another way, copies and links outside are never pruned through", posix, async (t) => {
+  const cases = [
+    // `current` spelled another way and npm failing: the running version must survive the room-making prune.
+    ["current -> ./app/1.0.0, npm fails", (box) => { box.version("1.0.0"); symlinkSync("./app/1.0.0", join(box.root, "current")); writeFileSync(join(box.home, "npmfail"), ""); }, { code: 1, apps: ["1.0.0", "2.0.0.partial"], current: "./app/1.0.0" }],
+    ["current -> app/1.0.0/, npm fails", (box) => { box.version("1.0.0"); symlinkSync("app/1.0.0/", join(box.root, "current")); writeFileSync(join(box.home, "npmfail"), ""); }, { code: 1, apps: ["1.0.0", "2.0.0.partial"], current: "app/1.0.0/" }],
+    ["current -> ./app/1.0.0, npm works", (box) => { box.version("1.0.0"); box.version("0.9.0"); symlinkSync("./app/1.0.0", join(box.root, "current")); }, { code: 0, apps: ["1.0.0", "2.0.0"], current: "app/2.0.0", previous: "app/1.0.0" }],
+    // A real folder copied over the link: never written into, nothing pruned, and the run says why.
+    ["current is a copied folder", (box) => { box.version("1.0.0"); box.version("0.9.0"); mkdirSync(join(box.root, "current")); }, { code: 1, apps: ["0.9.0", "1.0.0"], fail: /@@fail folder .*current isn't a link/ }],
+    ["previous is a copied folder", (box) => { box.version("1.0.0"); box.version("0.9.0"); symlinkSync("app/1.0.0", join(box.root, "current")); mkdirSync(join(box.root, "previous")); }, { code: 1, apps: ["0.9.0", "1.0.0"], fail: /@@fail folder .*previous isn't a link/ }],
+    // A link inside app/ that leads elsewhere is never followed into.
+    ["app/0.5.0 links outside", (box) => { box.version("1.0.0"); symlinkSync("app/1.0.0", join(box.root, "current")); mkdirSync(join(box.home, "outside")); writeFileSync(join(box.home, "outside", "precious"), "x"); symlinkSync(join(box.home, "outside"), join(box.root, "app", "0.5.0")); }, { code: 0, apps: ["0.5.0", "1.0.0", "2.0.0"], current: "app/2.0.0", previous: "app/1.0.0", outside: true }],
+    ["previous dangles", (box) => { box.version("1.0.0"); box.version("0.8.0"); symlinkSync("app/1.0.0", join(box.root, "current")); symlinkSync("app/0.7.0", join(box.root, "previous")); }, { code: 0, apps: ["1.0.0", "2.0.0"], current: "app/2.0.0", previous: "app/1.0.0" }],
+  ];
+  for (const [name, arrange, expected] of cases) {
+    await t.test(name, () => {
+      const box = fakeInstallHome();
+      try {
+        arrange(box);
+        const { code, out } = box.install("2.0.0");
+        assert.equal(code, expected.code, out);
+        assert.deepEqual(box.apps(), expected.apps);
+        if (expected.current) assert.equal(box.link("current"), expected.current);
+        if (expected.previous) assert.equal(box.link("previous"), expected.previous);
+        if (expected.fail) assert.match(out, expected.fail);
+        if (expected.outside) assert.equal(readFileSync(join(box.home, "outside", "precious"), "utf8"), "x");
+        assert.equal(existsSync(join(box.root, ".lock")), false, "the lock goes with the run");
+      } finally { box.done(); }
+    });
+  }
+});
+
+test("the install writes its own id once and keeps it across updates and repairs; uninstall removes it", posix, () => {
+  const box = fakeInstallHome();
   try {
-    for (const version of ["0.1.180", "0.1.181", "0.1.192", "0.1.193"]) {
-      mkdirSync(join(root, "app", version), { recursive: true });
-      writeFileSync(join(root, "app", version, "blob"), Buffer.alloc(3 * 1024 * 1024, 1));
+    const id = (out) => /^@@fact install_id=(.*)$/m.exec(out)?.[1];
+    const first = id(box.install("0.1.190").out);
+    assert.match(first, /^[0-9a-f]{32}$/);
+    assert.equal(id(box.install("0.1.191").out), first);
+    assert.equal(id(box.install("0.1.191").out), first);
+    assert.equal(parseFacts(box.run(preflightScript({ port: 64_999 })).out).install_id, first, "the check reports it too");
+    const other = fakeInstallHome();
+    try { assert.notEqual(id(other.install("0.1.190").out), first, "another install, another id"); } finally { other.done(); }
+    box.run(uninstallScript({}));
+    assert.equal(existsSync(join(box.root, "install-id")), false);
+  } finally { box.done(); }
+});
+
+test("one setup at a time: a live lock makes the next wait and stop with busy, a stale one is taken over", posix, async () => {
+  const box = fakeInstallHome();
+  try {
+    mkdirSync(join(box.root, ".lock"));
+    writeFileSync(join(box.root, ".lock", "pid"), `${process.pid}\n`);
+    const busy = box.install("0.1.190", { lockWaitSeconds: 1 });
+    assert.equal(busy.code, 1);
+    assert.match(busy.out, /^@@fail busy /m);
+    assert.deepEqual(box.apps(), [], "nothing touched");
+    assert.ok(existsSync(join(box.root, ".lock")), "someone else's lock stays");
+    writeFileSync(join(box.root, ".lock", "pid"), "999999\n");
+    assert.equal(box.install("0.1.190", { lockWaitSeconds: 1 }).code, 0, "its process is gone: stale");
+    assert.equal(existsSync(join(box.root, ".lock")), false);
+
+    // A run still going (its ssh connection dropped, say) and Try again at once: the second doesn't touch the first's work.
+    writeFileSync(join(box.home, "npmslow"), "");
+    const first = spawn("sh", ["-s"], { env: box.env, stdio: ["pipe", "pipe", "pipe"] });
+    let firstOut = "";
+    first.stdout.on("data", (chunk) => { firstOut += chunk; });
+    const firstDone = new Promise((resolve) => first.once("close", resolve));
+    first.stdin.end(installScript({ version: "0.1.191", platform: "linux-x64" }));
+    while (!firstOut.includes("@@step package")) await new Promise((resolve) => setTimeout(resolve, 50));
+    const second = box.install("0.1.191", { lockWaitSeconds: 1 });
+    assert.match(second.out, /^@@fail busy /m);
+    assert.equal(await firstDone, 0, firstOut);
+    assert.deepEqual(box.apps(), ["0.1.190", "0.1.191"]);
+    assert.equal(box.link("current"), "app/0.1.191");
+  } finally { box.done(); }
+});
+
+test("never older than the version there: an app version not on npm falls back no lower than it", posix, () => {
+  const box = fakeInstallHome();
+  try {
+    writeFileSync(join(box.home, "npm-published"), "0.1.190\n0.1.195\n");
+    box.version("0.1.200");
+    symlinkSync("app/0.1.200", join(box.root, "current"));
+    // This app's 0.1.201 isn't on npm and npm's newest (0.1.195) is older than 0.1.200: 0.1.200 is repaired as it is.
+    const kept = box.install("0.1.201", { floor: "0.1.200" });
+    assert.equal(kept.code, 0, kept.out);
+    assert.match(kept.out, /^@@fact version=0\.1\.200$/m);
+    assert.equal(box.link("current"), "app/0.1.200");
+    // The version there is gone from disk and isn't on npm: stop, never install 0.1.195 over it.
+    rmSync(join(box.root, "app", "0.1.200"), { recursive: true });
+    const missing = box.install("0.1.200", { floor: "0.1.200" });
+    assert.match(missing.out, /^@@fail newerMissing /m);
+    assert.deepEqual(box.apps(), []);
+    // With nothing there to keep, the newest on npm is fine.
+    rmSync(join(box.root, "current"));
+    assert.match(box.install("0.1.201").out, /^@@fact version=0\.1\.195$/m);
+  } finally { box.done(); }
+});
+
+test("the preflight reads a pre-release as it is, and counts old versions as room the install frees", posix, () => {
+  const box = fakeInstallHome();
+  try {
+    for (const version of ["0.1.180", "0.1.181", "0.1.192", "3.0.0-beta.1", "0.1.199"]) {
+      box.version(version);
+      writeFileSync(join(box.root, "app", version, "blob"), Buffer.alloc(3 * 1024 * 1024, 1));
     }
-    symlinkSync("app/0.1.193", join(root, "current"));
-    symlinkSync("app/0.1.192", join(root, "previous"));
-    const facts = parseFacts(execFileSync("sh", ["-s"], { input: preflightScript({ port: 64_999 }), env: { HOME: home, PATH: process.env.PATH }, encoding: "utf8" }));
+    writeFileSync(join(box.root, "app", "3.0.0-beta.1", "node_modules", "openmausbot", "package.json"), '{\n  "name": "openmausbot",\n  "version": "3.0.0-beta.1"\n}\n');
+    symlinkSync("app/3.0.0-beta.1", join(box.root, "current"));
+    symlinkSync("app/0.1.192", join(box.root, "previous"));
+    // 0.1.199 is the version this app installs: already there, so kept, not room.
+    const facts = parseFacts(box.run(preflightScript({ port: 64_999, version: "0.1.199" })).out);
+    assert.equal(facts.installed, "3.0.0-beta.1");
     assert.ok(Number(facts.reclaim_mb) >= 5 && Number(facts.reclaim_mb) < 9, `two old versions, about 6 MB: ${facts.reclaim_mb}`);
-    assert.equal(facts.installed, "none");
     assert.equal(facts.exec, "yes");
-    assert.equal(existsSync(join(root, ".exec-check")), false, "the check leaves nothing behind");
-    assert.deepEqual(readdirSync(join(root, "app")).sort(), ["0.1.180", "0.1.181", "0.1.192", "0.1.193"], "the preflight removes nothing");
-  } finally { rmSync(home, { recursive: true, force: true }); }
+    assert.equal(existsSync(join(box.root, ".exec-check")), false, "the check leaves nothing behind");
+    assert.deepEqual(box.apps(), ["0.1.180", "0.1.181", "0.1.192", "0.1.199", "3.0.0-beta.1"], "the preflight removes nothing");
+  } finally { box.done(); }
 });
 
 test("the verdict: room old versions take counts as free, and a home that can't run programs is refused", () => {
@@ -226,6 +350,8 @@ test("downloads give up on a stalled connection and try again, with the download
   assert.match(script, /curl -fsSL --connect-timeout 20 --speed-limit 51200 --speed-time 30 --max-time 900 --retry 3 /);
   assert.match(script, /wget -q -T 30 -t 4 /);
   assert.match(script, /\|\| fail download /);
+  assert.throws(() => installScript({ version: "0.1.193", platform: "linux-x64", floor: "1.0.0'; id" }), /floor/);
+  assert.match(installScript({ version: "3.0.0-beta.1", platform: "linux-x64" }), /^VERSION='3\.0\.0-beta\.1'$/m);
 });
 
 test("semver order", () => {
@@ -233,6 +359,7 @@ test("semver order", () => {
   assert.equal(compareVersions("0.1.193", "0.1.193"), 0);
   assert.equal(compareVersions("0.1.9", "0.2.0"), -1);
   assert.equal(compareVersions("1.0.0-beta.1", "1.0.0"), -1);
+  assert.equal(compareVersions("3.0.0-beta.1", "0.1.193"), 1);
   assert.equal(compareVersions("1.0.0-alpha.10", "1.0.0-alpha.2"), 1);
   assert.equal(compareVersions("1.0.0-alpha", "1.0.0-beta"), -1);
   assert.equal(compareVersions("1.0.0-1", "1.0.0-alpha"), -1);
@@ -240,18 +367,16 @@ test("semver order", () => {
   for (const bad of ["", "none", "1.2", "v1.2.3", undefined]) assert.equal(compareVersions(bad, "1.2.3"), null, String(bad));
 });
 
-test("a machine is known by its id or host key and the user, never by the name that reached it", () => {
-  const facts = { machine_id: "4c4c4544004d3510804bb4c04f4e3732", host_key: "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl", user: "maus" };
-  const key = machineKey(facts);
+test("an install is known by the id it wrote there and the user, never by the machine's own id or keys", () => {
+  const facts = { install_id: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", user: "maus" };
+  const key = installKey(facts);
   assert.match(key, /^[0-9a-f]{32}$/);
-  assert.equal(machineKey({ ...facts }), key);
-  assert.notEqual(machineKey({ ...facts, user: "other" }), key, "another user there is another install");
-  assert.notEqual(machineKey({ ...facts, hostname: "clone-2" }), machineKey({ ...facts, hostname: "clone-1" }), "clones of one image that kept its id and keys stay apart");
-  assert.equal(machineKey({ ...facts, hostname: "Box" }), machineKey({ ...facts, hostname: "box" }));
-  assert.match(machineKey({ ...facts, machine_id: "" }), /^[0-9a-f]{32}$/, "the host key alone will do");
-  assert.equal(machineKey({ user: "maus", machine_id: "", host_key: "" }), null);
-  assert.equal(machineKey({ ...facts, user: "" }), null);
-  assert.equal(machineKey({ user: "maus", machine_id: "$(id)", host_key: "a b" }), null);
+  assert.equal(installKey({ ...facts, machine_id: "4c4c4544004d3510804bb4c04f4e3732", hostname: "ubuntu" }), key);
+  assert.notEqual(installKey({ ...facts, user: "other" }), key, "another user there is another install");
+  assert.notEqual(installKey({ ...facts, install_id: "1f1e2d3c4b5a69788796a5b4c3d2e1f0" }), key, "a template clone has its own id");
+  assert.equal(installKey({ user: "maus", install_id: "" }), null);
+  assert.equal(installKey({ ...facts, user: "" }), null);
+  assert.equal(installKey({ user: "maus", install_id: "$(id)" }), null);
 });
 
 test("ssh's own words when the far end hangs up", () => {
