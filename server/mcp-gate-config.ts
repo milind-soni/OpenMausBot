@@ -132,8 +132,6 @@ export interface StdioServerOptions {
   directory?: { name: string; toolScope?: ToolScope };
   configEnvName?: string;
   apps?: AppMount;
-  /** The conversation and server name a remote proxy belongs to, so the proxy reads the current Authorization per
-   * request (issue #4196): the app rewrites the file each turn, and the engine's open session picks the new token up. */
   auth?: { threadId: string; botId?: string; name: string; owner?: string; current?: () => boolean; dataDir?: string; mounts?: Set<string> };
 }
 

@@ -174,8 +174,6 @@ describe("scoped remote MCP subprocess", () => {
   });
 
   it("presents the app's renewed authorization in a session that stays open", async () => {
-    // Issue #4196: the provider rotated its token while the conversation's proxy stayed up; the next call must use
-    // the current sign-in, not the one captured when the session started.
     let token = "renewed-token-a";
     fixture = await remoteFixture("http", { token: () => token });
     const auth = { threadId: "fixture-thread", botId: "fixture-bot", name: "notes" };
