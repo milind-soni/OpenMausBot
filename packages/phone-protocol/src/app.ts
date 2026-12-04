@@ -132,6 +132,9 @@ export interface AppPayload {
   height?: number;
   /** Draw the host's border and background (MCP prefersBorder; bot HTML: true). */
   border: boolean;
+  /** Bot HTML shown in the reply itself: no card or header, the reply's width, the page's own height, on the chat's
+   * background. A client that does not know it shows the card. */
+  fit?: true;
   /** Origins the frame may reach, after the host's filter, for the info popover. */
   network: AppNetwork;
   mcp?: AppMcpRef;

@@ -110,6 +110,43 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("a page in the reply (fit)", () => {
+  beforeEach(() => {
+    fetchMock.mockImplementation(async (path) => /\/app(\?|$)/.test(path) ? json(200, htmlDoc()) : json(202, { ok: true }));
+  });
+
+  it("has no card, header or toolbar, only an Open button, and an older payload without fit keeps the card", () => {
+    const markup = renderToStaticMarkup(view(row(htmlPayload({ fit: true, height: undefined }))));
+    expect(markup).toContain("data-app-fit");
+    expect(markup).not.toContain("Page made by Pepper");
+    expect(markup).not.toContain("rounded-2xl bg-composer");
+    expect(markup).toContain("height:160px");
+    expect(renderToStaticMarkup(view(row(htmlPayload())))).toContain("Page made by Pepper");
+  });
+
+  it("grows to the page's own height past the card's cap, opens again at it, and paints on the chat's background", async () => {
+    document.documentElement.style.setProperty("--color-app", "#121212");
+    document.documentElement.style.setProperty("--color-composer", "#1f1f1f");
+    try {
+      await mount(row(htmlPayload({ fit: true, height: undefined })));
+      expect(find("[data-page-tools]")).toBeNull();
+      await handshake();
+      const init = toView.find((message) => message.id === "init");
+      expect(init.result.hostContext.styles.variables["--color-background-primary"]).toBe("#121212");
+      expect(init.result.hostContext.containerDimensions.maxHeight).toBe(20_000);
+      await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 1400 } });
+      expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("1400px");
+      expect(frame().style.height).toBe("1400px");
+      act(() => root.unmount());
+      root = createRoot(host);
+      expect(renderToStaticMarkup(view(row(htmlPayload({ fit: true, height: undefined }))))).toContain("height:1400px");
+    } finally {
+      document.documentElement.style.removeProperty("--color-app");
+      document.documentElement.style.removeProperty("--color-composer");
+    }
+  });
+});
+
 describe("the row before its frame runs", () => {
   it("draws its chrome to markup: title, who made it, info and Reload, and a box at its height", () => {
     const markup = renderToStaticMarkup(view(row(htmlPayload())));

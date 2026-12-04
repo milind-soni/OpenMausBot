@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import { Maximize2, X } from "lucide-react";
 import type { Message } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
@@ -23,6 +24,11 @@ const WIDTH = "max-w-[760px]";
 const CARD_WIDTH = "max-w-[560px]";
 const CARD_TITLE = "truncate px-5 pt-5 text-[17px] font-semibold leading-6 text-ink";
 const CARD_TITLE_HEIGHT = 44;
+/** A page in the reply grows to its own height; this only stops one that grows with its frame. */
+const FIT_MAX_HEIGHT = 20_000;
+/** Where a page in the reply opens when neither the bot's checked height nor a measured one is known: it only grows. */
+const FIT_START_HEIGHT = 160;
+const FIT_OPEN = "absolute end-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-composer/90 text-ink-secondary ring-1 ring-composer-ring opacity-0 transition-opacity duration-150 hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus group-hover/fit:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none";
 const DOC_REUSE_MS = 60_000;
 
 const heights = new Map<string, number>();
@@ -112,10 +118,11 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const page = payload.source === "html";
   const version = usePageVersion(payload);
   const rev = page ? version.rev : payload.rev ?? 0;
-  const bordered = payload.border !== false;
+  const fit = page && payload.fit === true && !room;
+  const bordered = payload.border !== false && !fit;
   const docKey = payload.doc ? `${message.id}:${payload.doc}:${rev}` : "";
   const [height, setHeight] = useState(() => heights.get(`${message.id}:${rev}`) ?? heights.get(`${message.id}:${rev - 1}`) ?? payload.height
-    ?? (page ? PAGE_HEIGHT.start : APP_FRAME_LIMITS.defaultHeight));
+    ?? (fit ? FIT_START_HEIGHT : page ? PAGE_HEIGHT.start : APP_FRAME_LIMITS.defaultHeight));
   const [infoOpen, setInfoOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -134,7 +141,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   // A page is a compact card where it has somewhere to open: the chat's page pane, or over the window in a room.
   const paneSlot = useContext(PagePaneContext);
   const pane = page && !room ? paneSlot : null;
-  const compact = Boolean(pane) || (page && Boolean(room));
+  const compact = !fit && (Boolean(pane) || (page && Boolean(room)));
   const paneOpen = Boolean(pane && fullScreen);
   const row = useRef<HTMLDivElement | null>(null);
   const mounted = useRef(true);
@@ -317,7 +324,8 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
           {...(compact ? { onHeading } : {})}
           onProblem={setProblem}
           onTeardownRequested={onTeardownRequested}
-          {...(page ? { maxHeight: PAGE_HEIGHT.cap } : {})}
+          {...(page ? { maxHeight: fit ? FIT_MAX_HEIGHT : PAGE_HEIGHT.cap } : {})}
+          {...(fit ? { fit: true } : {})}
           {...(canCite ? { onSelection: setSelection } : {})}
           {...onDraft}
         />
@@ -379,6 +387,22 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
           {info}
           {payload.done && <AppDone done={payload.done} bordered />}
           {strip && <AppStrip text={strip.text} action={strip.action} bordered />}
+        </div>
+      ) : fit ? (
+        <div data-app-fit className="group/fit relative w-full">
+          {info}
+          {reopen}
+          {body}
+          {current && !point.pointing && (
+            <button type="button" data-page-open onClick={tools.fullScreen.toggle} aria-pressed={fullScreen}
+              aria-label={t(pane ? (fullScreen ? "chat.preview.closePage" : "chat.preview.openPage") : (fullScreen ? "chat.preview.exitFullScreen" : "chat.preview.fullScreen"))}
+              title={t(pane ? (fullScreen ? "chat.preview.closePage" : "chat.preview.openPage") : (fullScreen ? "chat.preview.exitFullScreen" : "chat.preview.fullScreen"))}
+              className={FIT_OPEN}>
+              {fullScreen ? <X aria-hidden="true" size={14} /> : <Maximize2 aria-hidden="true" size={13} />}
+            </button>
+          )}
+          {payload.done && <AppDone done={payload.done} bordered={false} />}
+          {strip && <AppStrip text={strip.text} action={strip.action} bordered={false} />}
         </div>
       ) : (
         <div className={cn(bordered ? APP_SURFACE : "w-full")}>

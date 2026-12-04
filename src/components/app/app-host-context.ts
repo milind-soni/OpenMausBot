@@ -75,13 +75,19 @@ const VARIABLES: ReadonlyArray<readonly [string, string]> = [
   ["--shadow-lg", "0 12px 32px rgb(0 0 0 / 0.16)"],
 ];
 
+/** A page that sits in the reply paints on the chat's own ground, not on a card. */
+const ON_CHAT: ReadonlyArray<readonly [string, string]> = [["--color-background-primary", "var(--color-app)"]];
+
 const TOKEN = /var\((--[\w-]+)\)/g;
 
 /** A variable whose token this document does not define is left out, so the View's own default applies. */
-export function appStyleVariables(root: Element | null = typeof document === "undefined" ? null : document.documentElement): Record<string, string> {
+export function appStyleVariables(
+  root: Element | null = typeof document === "undefined" ? null : document.documentElement,
+  table: ReadonlyArray<readonly [string, string]> = VARIABLES,
+): Record<string, string> {
   const style = root && typeof getComputedStyle === "function" ? getComputedStyle(root) : null;
   const out: Record<string, string> = {};
-  for (const [name, css] of VARIABLES) {
+  for (const [name, css] of table) {
     let missing = false;
     const value = css.replace(TOKEN, (_whole, token: string) => {
       const resolved = style?.getPropertyValue(token).trim() ?? "";
@@ -107,15 +113,16 @@ export function appPlatform(): "desktop" | "web" {
   return typeof window !== "undefined" && window.ogb ? "desktop" : "web";
 }
 
-export function appThemeContext(scheme: ColorScheme = readColorScheme()): Pick<AppHostContext, "theme" | "styles"> {
-  return { theme: scheme, styles: { variables: appStyleVariables() } };
+export function appThemeContext(scheme: ColorScheme = readColorScheme(), onChat = false): Pick<AppHostContext, "theme" | "styles"> {
+  const variables = appStyleVariables();
+  return { theme: scheme, styles: { variables: onChat ? { ...variables, ...appStyleVariables(undefined, ON_CHAT) } : variables } };
 }
 
-export function appHostContext(args: { width: number; maxHeight: number }): AppHostContext {
+export function appHostContext(args: { width: number; maxHeight: number; onChat?: boolean }): AppHostContext {
   let timeZone: string | undefined;
   try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { timeZone = undefined; }
   return {
-    ...appThemeContext(),
+    ...appThemeContext(undefined, args.onChat),
     displayMode: "inline",
     availableDisplayModes: ["inline"],
     containerDimensions: { width: Math.round(args.width), maxHeight: Math.round(args.maxHeight) },

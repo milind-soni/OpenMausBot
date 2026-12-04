@@ -34,6 +34,8 @@ export interface AppFrameProps {
   fill?: boolean;
   /** The tallest the frame grows to its content, under the window's own limit. */
   maxHeight?: number;
+  /** The page sits in the reply: it grows to maxHeight whatever the window's size, on the chat's background. */
+  fit?: boolean;
   /** Text the person selected in the page, in window coordinates, or null once it is gone. */
   onSelection?(selection: AppSelection | null): void;
   /** Whether the page, as rendered, opens with a heading of its own; null while it is still drawing itself. */
@@ -52,20 +54,20 @@ export function AppFrame(props: AppFrameProps) {
   // Callbacks change every render; the frame lives across renders.
   const latest = useRef({ ...props, flushBotPatches });
   latest.current = { ...props, flushBotPatches };
-  const { doc, botId, threadId, fill } = props;
+  const { doc, botId, threadId, fill, fit } = props;
 
   useLayoutEffect(() => {
     const container = box.current;
     if (!container) return;
     const messageId = doc.messageId;
-    const cap = () => Math.min(appMaxHeight(), latest.current.maxHeight ?? Infinity);
+    const cap = () => Math.min(fit ? Infinity : appMaxHeight(), latest.current.maxHeight ?? Infinity);
     let maxHeight = cap();
     const host = mountAppFrame({
       container,
       doc,
       title: latest.current.title,
       height: latest.current.height,
-      hostContext: appHostContext({ width: container.clientWidth || 600, maxHeight }),
+      hostContext: appHostContext({ width: container.clientWidth || 600, maxHeight, ...(fit ? { onChat: true } : {}) }),
       hostVersion: appVersion(),
       ...(import.meta.env?.DEV ? { log: (params: unknown) => console.info("[app]", params) } : {}),
       ...(fill ? { fill: true } : {}),
@@ -100,7 +102,7 @@ export function AppFrame(props: AppFrameProps) {
     });
     latest.current.handle.current = { teardown: () => host.teardown(), iframe: host.iframe };
 
-    const skin = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => host.contextChanged(appThemeContext()));
+    const skin = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => host.contextChanged(appThemeContext(undefined, fit)));
     skin?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin"] });
     let width = Math.round(container.clientWidth);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -129,7 +131,7 @@ export function AppFrame(props: AppFrameProps) {
       host.retire();
     };
     // A new document is a new frame; nothing else remounts it.
-  }, [doc, botId, threadId, fill]);
+  }, [doc, botId, threadId, fill, fit]);
 
   return <div ref={box} data-app-frame-box className={fill ? "h-full w-full" : "w-full"} />;
 }
