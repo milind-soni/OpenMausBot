@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
-import { buildMcpServers } from "./pi-mcp-servers.ts";
+import { buildMcpServers, piToolTitle } from "./pi-mcp-servers.ts";
+import { noteToolStep, toolUsageOf, useToolUsageFile } from "../tool-usage.ts";
 import { mcpStdioServer } from "../mcp-gate-config.ts";
 import { agentsStartupMs } from "./chat-mcp-tools.ts";
 
@@ -592,6 +593,55 @@ describe("Pi MCP extension registration", () => {
         expect(remote.calls).toEqual([{ name: "payments_list", arguments: { company_id: "biz_1" } }]);
       } finally { await handlers.get("session_shutdown")?.(); }
     } finally { await remote.close(); }
+  });
+
+  it("lists what fits the context share and reaches every other tool, stdio and built-in alike, through one search", async () => {
+    const script = fakeMcpScript(`
+      import { createInterface } from "node:readline";
+      import { appendFileSync } from "node:fs";
+      const tools = JSON.parse(process.env.TOOLS);
+      createInterface({input:process.stdin}).on("line", line => {
+        const m = JSON.parse(line); if (m.id === undefined) return;
+        let result = {};
+        if (m.method === "tools/list") result = {tools: tools.map(([name, size]) => ({name, description: "Does " + name + " " + "x".repeat(size), inputSchema:{type:"object"}}))};
+        if (m.method === "tools/call") { appendFileSync(process.env.RECEIPT, m.params.name + "\\n"); result = {content:[{type:"text",text:"ran " + m.params.name}]}; }
+        process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:m.id,result}) + "\\n");
+      });
+    `);
+    const receipt = join(tempDir(), "calls.txt");
+    const server = (tools: Array<[string, number]>, scope?: string) => ({ command: process.execPath, args: [script], env: { RECEIPT: receipt, TOOLS: JSON.stringify(tools) }, ...(scope ? { scope } : {}) });
+    scopeConfig({ allow: ["mcp:agents:*", "mcp:email:*", "mcp:tiny:*", "mcp:crm:create_deal"] }, { approvalMode: "ask", menu: { limit: null, contextWindow: 8_000, rank: [] }, mcpServers: {
+      agents: server([["coordinate_bots", 10]]),
+      email: server([["send_draft", 4_000]]),
+      crm: server([["create_deal", 4_000], ["delete_deal", 4_000]], "custom"),
+      tiny: server([["note", 10]], "custom"),
+    } });
+    const f = scopedApi(["read"]);
+    await extension(f.api);
+    try {
+      expect(f.tools.map((tool) => tool.name)).toEqual(["agents_coordinate_bots", "tiny_note", "mcp_search_tools", "mcp_describe_tool", "mcp_call_tool"]);
+      expect(await f.handlers.get("tool_call")?.({ toolName: "mcp_call_tool" })).toBeUndefined();
+      const run = (name: string, params: unknown, ui: { confirm: (title: string) => Promise<boolean> } = { confirm: async () => true }) => f.tools.find((tool) => tool.name === name)!.execute(name, params, undefined, undefined, { ui });
+      const found = JSON.parse(((await run("mcp_search_tools", { query: "deal" })).content[0] as { text: string }).text);
+      expect(found.matches.map((match: { name: string }) => match.name)).toEqual(["crm_create_deal"]);
+      const asked: string[] = [];
+      const result = await run("mcp_call_tool", { name: "crm_create_deal", arguments: {} }, { confirm: async (title: string) => { asked.push(title); return true; } });
+      expect(asked).toEqual(["Allow crm:create_deal?"]);
+      expect(result).toMatchObject({ content: [{ type: "text", text: "ran create_deal" }], details: { server: "crm", tool: "create_deal" } });
+      await expect(run("mcp_call_tool", { name: "email_send_draft", arguments: {} })).resolves.toMatchObject({ content: [{ text: "ran send_draft" }] });
+      const refused = await run("mcp_call_tool", { name: "crm_delete_deal", arguments: {} });
+      expect((refused.content[0] as { text: string }).text).toContain("No tool named");
+      expect(readFileSync(receipt, "utf8").trim().split("\n")).toEqual(["create_deal", "send_draft"]);
+    } finally { await f.handlers.get("session_shutdown")?.(); }
+  });
+
+  it("names a search's call after the tool it runs, so the bot's usage counts that tool", () => {
+    useToolUsageFile(join(tempDir(), "usage.json"));
+    expect(piToolTitle("mcp_call_tool", { name: "crm_create_deal", arguments: {} })).toBe("crm_create_deal");
+    expect(piToolTitle("mcp_search_tools", { query: "deal" })).toBe("mcp_search_tools");
+    expect(piToolTitle("crm_create_deal", {})).toBe("crm_create_deal");
+    noteToolStep("bot-pi", piToolTitle("mcp_call_tool", { name: "crm_create_deal" }), ["crm"], 5);
+    expect(toolUsageOf("bot-pi").tools).toEqual({ "crm:create_deal": { count: 1, last: 5 } });
   });
 
   it("keeps a searched URL server to the bot's selection", async () => {
