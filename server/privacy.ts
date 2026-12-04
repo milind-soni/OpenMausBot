@@ -21,20 +21,17 @@ export function carriedOptOut(privacy: PrivacyConfig | undefined, env: NodeJS.Pr
   return env.OMB_USAGE_DATA_OPTED_OUT === "1" && privacy?.usageData === undefined ? { privacy: { ...privacy, usageData: false } } : null;
 }
 
-/** "Share usage data and fetch website icons": @devs feedback and the engines' own telemetry follow it. */
+/** "Share usage data and fetch website icons": @devs feedback and some engines' own telemetry follow it. */
 export const usageDataOn = (env: NodeJS.ProcessEnv = process.env): boolean => currentPrivacy(env).usageData;
 
 /**
  * The opt-outs the engines' CLIs document, set on an engine's process while usage data is off. Only names that stop
- * telemetry and nothing else: Claude Code's CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC also stops its updates and
- * release notes, so it is not here. Claude Code 2.x: DISABLE_TELEMETRY, DISABLE_ERROR_REPORTING (any value opts out;
- * DISABLE_TELEMETRY also skips its feature-flag fetch). Gemini CLI: GEMINI_TELEMETRY_ENABLED (its usage statistics have
- * no variable). Qwen Code 0.29: QWEN_TELEMETRY_ENABLED, QWEN_USAGE_STATISTICS_ENABLED. Kimi CLI: KIMI_DISABLE_TELEMETRY.
- * Codex reads no variable for its analytics.
+ * telemetry and nothing else. Gemini CLI: GEMINI_TELEMETRY_ENABLED (its usage statistics have no variable). Qwen Code
+ * 0.29: QWEN_TELEMETRY_ENABLED, QWEN_USAGE_STATISTICS_ENABLED. Kimi CLI: KIMI_DISABLE_TELEMETRY. Not Claude Code: its
+ * DISABLE_TELEMETRY also turns off its feature flags, which some of its features need, so Claude Code's own settings
+ * govern its telemetry. Codex reads no variable for its analytics.
  */
 export const ENGINE_TELEMETRY_OPT_OUT: Readonly<Record<string, string>> = Object.freeze({
-  DISABLE_TELEMETRY: "1",
-  DISABLE_ERROR_REPORTING: "1",
   GEMINI_TELEMETRY_ENABLED: "false",
   QWEN_TELEMETRY_ENABLED: "false",
   QWEN_USAGE_STATISTICS_ENABLED: "false",
