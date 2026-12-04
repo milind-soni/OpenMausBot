@@ -17,3 +17,14 @@
 - Linux (WSL, Node 24.18.1, throwaway clone): 15 files, 290 passed, 4 skipped, including the symlink and extraction tests Windows skips.
 - Compatibility: an archive written by tar 7.5.22 (`portable`, nested dirs, 300 KB binary, Unicode names) lists and extracts strictly with tar 8, byte-identical.
 - `tsc -p tsconfig.server.json`: clean.
+
+### F1 MCP listing auth
+- `request-auth.test.ts`: `/api/mcp/servers` added to the tokenless-403 / desktop-token-allowed cases; `/api/bots/:id/mcp-servers` and sign-in status stay loopback-readable.
+- New e2e (`request-auth.e2e.test.ts`): real server in packaged-desktop mode, MCP server saved with `--api-key` in args. Tokenless GET → 403 and no key in the body; desktop token → 200 with the key.
+- The e2e fails with the fix reverted (`expected 200 to be 403`), so it reproduces the bug.
+- Windows and Linux: request-auth, mcp-servers route, mcp-registry, mcp-bot-rules suites pass.
+
+### F2 Codex inline secrets
+- New tests in `codex-background-text.test.ts`: inline `http_headers` (incl. `,` and `{}` inside a string), inline provider table with `experimental_bearer_token`, non-string header and malformed inline table dropped. All 3 failed before the fix.
+- Changed expectation: an inline provider table now becomes one `-c` per key instead of the raw table, which is the intended fix; added the `model_providers = { mygw = {...} }` root shape.
+- Windows: 4 `codex.test.ts` tests fail with and without the change (pre-existing on Windows). Linux: codex, codex-background-text, codex-catalog, request-auth: 487 passed.
