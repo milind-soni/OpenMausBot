@@ -174,6 +174,17 @@ describe("threads waiting on a teammate", () => {
   });
 });
 
+describe("the main thread's mark", () => {
+  const mark = (title: string) => renderToStaticMarkup(createElement(SidebarThreadRow, {
+    task: { threadId: "main", title }, ownerId: "scout", current: false, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en", main: true,
+  })).match(/<span role="img" data-main-thread-mark=""[^>]*>.*?<\/span>/)?.[0] ?? "";
+  it("is just the star when the thread's title already says Main", () => {
+    expect(mark("Main")).toContain('aria-label="Main thread"');
+    expect(mark("Main")).not.toContain(">Main<");
+    expect(mark("Plans")).toContain(">Main<");
+  });
+});
+
 describe("threads a bot opened", () => {
   const openedBy = { botId: "scout", name: "Scout", at: 5 };
   const render = (task: ThreadRowProps["task"]) => renderToStaticMarkup(createElement(SidebarThreadRow, {

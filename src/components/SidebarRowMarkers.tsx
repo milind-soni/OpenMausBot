@@ -58,11 +58,11 @@ export function RowStatusText({ working = false, failed = false, unread }: { wor
 }
 
 /** The bot's main thread ("Set as main thread"): one mark for every list of its threads. It never shrinks, so a long
- * title is cut short before it. */
-export function MainThreadMark({ className }: { className?: string }) {
+ * title is cut short before it. `bare` keeps only the star, for a thread whose own title already says Main. */
+export function MainThreadMark({ className, bare = false }: { className?: string; bare?: boolean }) {
   const label = t("sidebar.bot.simple.mainThread");
   return <span role="img" data-main-thread-mark="" aria-label={label} title={label}
     className={cn("flex shrink-0 items-center gap-1 text-[12px] font-medium leading-4 text-ink-secondary", className)}>
-    <Star size={14} aria-hidden="true" className="fill-current" />{t("sidebar.threads.main")}
+    <Star size={14} aria-hidden="true" className="fill-current" />{!bare && t("sidebar.threads.main")}
   </span>;
 }
