@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useStoreActions, useStoreSelector } from "@/state/store-select";
+import { useStoreActions } from "@/state/store-select";
 import { ArrowUp, Check, Copy, LoaderCircle } from "lucide-react";
-import { claudeSignInLink } from "@/components/ClaudeSignIn";
+import { claudeSignInLink, useClaudeSignInWay } from "@/components/ClaudeSignIn";
 import { chatgptPlanLink, deviceSignInProvider, type DeviceSignInStatus } from "@/components/DeviceSignIn";
 import { engineReady } from "@/components/EngineLibrary";
 import { needsSignIn } from "@/components/EngineSetup";
@@ -11,7 +11,7 @@ import { connectAiStep, useConnectAiPlace, useConnectAiSteps } from "@/lib/conne
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { plainSignIn } from "@/lib/onboarding";
-import { claudeSignInOffered, watchTerminalSignIn, claudeSignInWay, claudeWayFor, type ClaudeSignInWay } from "@/lib/claude-sign-in";
+import { claudeSignInOffered, watchTerminalSignIn, claudeWayFor, type ClaudeSignInWay } from "@/lib/claude-sign-in";
 import { engineSignedIn } from "@/lib/product-events";
 import { api, ApiError, type InstanceInfo } from "@/state/store";
 import { deviceSignInLink, isDeviceSignInCode } from "../../../shared/device-sign-in";
@@ -50,7 +50,7 @@ function claudeTerminal(instance: InstanceInfo | undefined, way: ClaudeSignInWay
  * message takes over. `place` names the first-run flow for usage analytics. */
 export function useSignInPill(instance: InstanceInfo | undefined, place: ConnectAiPlace | null = null) {
   const { refreshInstances, refreshModels } = useStoreActions();
-  const way = useStoreSelector((state) => claudeSignInWay(state.claudeSignIn));
+  const way = useClaudeSignInWay();
   const terminal = claudeTerminal(instance, way);
   const signedIn = instance?.snapshot.authenticated === true;
   const [slot, setSlot] = useState<Slot>({ kind: "start" });
