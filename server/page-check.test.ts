@@ -16,6 +16,14 @@ describe("a page check", () => {
     expect(checked.indexOf("window.__ombCheck")).toBeLessThan(checked.indexOf("boom()"));
   });
 
+  it("gives the page the stock skin's variables, on the chat's ground", () => {
+    const { srcdoc } = botHtmlDocument({ messageId: "check", rev: 0, html: "<p>x</p>" });
+    expect(withRecorder(srcdoc, "dark")).toContain("--color-text-info:#7fc0ff;");
+    expect(withRecorder(srcdoc, "dark")).toContain("--color-background-primary:#121212;");
+    expect(withRecorder(srcdoc, "light")).toContain("--color-background-primary:#fcfcfc;");
+    expect(withRecorder(srcdoc, "light")).toContain("background:#fcfcfc");
+  });
+
   it("refuses a page that loops or logs an error, with the reason, and passes a quiet one", () => {
     expect(pageCheckRefusal(passed)).toBeNull();
     expect(pageCheckRefusal({ ...passed, loops: true })).toMatch(/follows the frame/);
@@ -49,6 +57,9 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
     expect(check.contentHeight).toBeLessThan(400);
     expect(check.loops).toBe(false);
     expect(pageCheckRefusal(check)).toBeNull();
+    const phone = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc(CHART), width: 390, theme: "light" });
+    expect(phone.loops).toBe(false);
+    expect(phone.contentHeight).toBeLessThan(400);
   }, 120_000);
 
   it("hears a script error and a height that follows the frame", async () => {

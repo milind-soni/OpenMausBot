@@ -1,11 +1,12 @@
 // A bot's page drawn once in a headless Chrome of its own, the way it will sit in the reply, before anyone sees it:
 // a picture, the height its content takes, what it wrote to the console, and whether its height follows the frame.
 // Ported from T3 Code (MIT), apps/server/src/htmlRender/HtmlRender.ts `preview` at aadf2c57, on OMB's own Chrome.
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { CSP_META_PREFIX } from "../shared/app-frame/document.ts";
+import { APP_ON_CHAT_VARIABLES, APP_THEME_VARIABLES, resolveThemeVariables, STOCK_SKIN_TOKENS } from "../shared/app-frame/theme-variables.ts";
 import { CdpConnection } from "./browser/cdp/connection.ts";
 import { sandboxDisabled } from "./browser/chrome/host-setup.ts";
 import { FIRST_START_MS, launchChrome } from "./browser/chrome/launch.ts";
@@ -33,23 +34,30 @@ export interface PageCheck {
   cut: boolean;
 }
 
-/** The chat's ground in the stock skins, behind a page that leaves its own background clear. */
-const GROUND = { dark: "#121212", light: "#f5f1eb" } as const;
-
 /** Runs first in the checked copy only: OMB's driver never turns on the Runtime domain, so the page reports its own
  * console and errors into a global the check reads back. */
-const RECORDER = `<script>(function(){var l=window.__ombCheck=[];function s(v){try{return typeof v==="string"?v:v instanceof Error?String(v.stack||v):JSON.stringify(v)}catch(e){return String(v)}}["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){l.push({level:k==="warn"?"warning":k,text:Array.prototype.map.call(arguments,s).join(" ").slice(0,500)});return o.apply(console,arguments)}});addEventListener("error",function(e){l.push({level:"error",text:(e.message||"Error")+(e.filename?" at "+e.filename.split("/").pop()+":"+e.lineno:"")})});addEventListener("unhandledrejection",function(e){l.push({level:"error",text:"Unhandled rejection: "+s(e.reason)})});document.addEventListener("securitypolicyviolation",function(e){l.push({level:"error",text:"Blocked by the page sandbox: "+e.blockedURI})})})();</script>`;
+const RECORDER = `<script>(function(){var l=window.__ombCheck=[];function s(v){try{return typeof v==="string"?v:v instanceof Error?String(v.stack||v):JSON.stringify(v)}catch(e){return String(v)}}["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){l.push({level:k==="warn"?"warning":k,text:Array.prototype.map.call(arguments,s).join(" ").slice(0,500)});return o.apply(console,arguments)}});addEventListener("error",function(e){l.push({level:"error",text:(e.message||"Error")+(e.lineno?" (line "+e.lineno+")":"")})});addEventListener("unhandledrejection",function(e){l.push({level:"error",text:"Unhandled rejection: "+s(e.reason)})});document.addEventListener("securitypolicyviolation",function(e){l.push({level:"error",text:"Blocked by the page sandbox: "+e.blockedURI})})})();</script>`;
 
-/** After the CSP meta and before anything of the page's, so it sees the page's first error; the theme the person has,
- * on the chat's ground, as the reply's host context would give it. */
+/** After the CSP meta and before anything of the page's, so it sees the page's first error; the stock skin's variables,
+ * on the chat's ground, as the reply's host context would give them. */
 export function withRecorder(srcdoc: string, theme: "light" | "dark" = "dark"): string {
   const meta = srcdoc.startsWith(CSP_META_PREFIX) ? srcdoc.indexOf("\">", CSP_META_PREFIX.length) + 2 : 0;
-  const skin = `<style>:root:root{color-scheme:${theme};--color-background-primary:${GROUND[theme]}}:where(html){background:${GROUND[theme]}}</style>`;
+  const tokens: Record<string, string> = STOCK_SKIN_TOKENS[theme];
+  const lookup = (token: string) => tokens[token] ?? "";
+  const variables = { ...resolveThemeVariables(lookup, APP_THEME_VARIABLES), ...resolveThemeVariables(lookup, APP_ON_CHAT_VARIABLES) };
+  const declarations = Object.entries(variables).map(([name, value]) => `${name}:${value}`).join(";");
+  const skin = `<style>:root:root{color-scheme:${theme};${declarations}}:where(html){background:${tokens["--color-app"]}}</style>`;
   return srcdoc.slice(0, meta) + RECORDER + skin + srcdoc.slice(meta);
 }
 
-export function pageCheckChrome(dataDir: string): string | null {
-  const host = chromeHost({ dataDir });
+/** The bots' browser's named Chrome, else the installed Google Chrome, else the one agent-browser unpacked. A Windows
+ * environment without ProgramFiles (a service, a sealed test server) looks on the system drive. */
+export function pageCheckChrome(dataDir: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const named = env.OMB_CHROME_PATH?.trim();
+  if (named && existsSync(named)) return named;
+  const drive = /^[A-Za-z]:/.exec(env.SYSTEMROOT ?? env.SystemRoot ?? "")?.[0];
+  const programs = process.platform === "win32" && !env.ProgramFiles && drive ? { ProgramFiles: `${drive}\\Program Files`, "ProgramFiles(x86)": `${drive}\\Program Files (x86)` } : {};
+  const host = chromeHost({ dataDir, env: { ...env, ...programs } });
   return installedGoogleChrome(host) ?? agentBrowserChrome(host);
 }
 
@@ -81,7 +89,7 @@ export async function checkPage(input: {
     const { sessionId } = await connection.root.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
     const page = connection.session(sessionId)!;
     await page.send("Page.enable");
-    const metrics = (height: number) => page.send("Emulation.setDeviceMetricsOverride", { width: input.width, height, deviceScaleFactor: 1, mobile: input.width < 500 });
+    const metrics = (height: number) => page.send("Emulation.setDeviceMetricsOverride", { width: input.width, height, deviceScaleFactor: 1, mobile: false });
     await metrics(80);
     const loaded = page.waitFor("Page.loadEventFired", { timeoutMs: LOAD_TIMEOUT_MS });
     await page.send("Page.navigate", { url: `data:text/html;charset=utf-8;base64,${Buffer.from(withRecorder(input.srcdoc, input.theme)).toString("base64")}` });
