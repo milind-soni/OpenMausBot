@@ -160,10 +160,15 @@ describe("CI concurrency", () => {
     const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
     const checkout = release.jobs.ci.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/checkout@"));
     const sparse = (checkout.with["sparse-checkout"] as string).split("\n").map((line) => line.trim()).filter(Boolean);
-    const imports = [...readFileSync(new URL("./release-ci.mjs", import.meta.url), "utf8").matchAll(/^import .* from "\.\/([^"]+)";$/gm)]
-      .map((match) => `scripts/${match[1]}`);
+    // Every local module the gate loads, followed through the modules it imports in turn.
+    const loaded = new Set<string>(["release-ci.mjs"]);
+    for (const file of loaded) {
+      for (const match of readFileSync(new URL(`./${file}`, import.meta.url), "utf8").matchAll(/^import .* from "\.\/([^"]+)";$/gm)) loaded.add(match[1]);
+    }
+    const imports = [...loaded].map((file) => `scripts/${file}`);
     expect(imports).toContain("scripts/ci-scope.mjs");
-    expect(sparse.sort()).toEqual(["scripts/release-ci.mjs", ...imports].sort());
+    expect(imports).toContain("scripts/ci-import-graph.mjs");
+    expect(sparse.sort()).toEqual(imports.sort());
   });
 
   it("builds the Windows Defender check's installer exactly as the release's Windows job does", () => {
