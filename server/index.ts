@@ -6680,8 +6680,10 @@ bus.subscribe((event: RuntimeEvent) => {
           settleTrackedRequest(event.threadId);
         };
         const tokens = event.usage ?? lastReported;
+        const settledTask = store.taskByThread(bot.id, event.threadId);
+        const selection = directTurnBots.get(event.threadId)?.modelSelection ?? settledTask?.modelSelection ?? bot.modelSelection;
         const routedModel = quickFallback.routedModel(event.threadId);
-        const contextModel = routedModel ?? store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
+        const contextModel = routedModel ?? selection.model;
         store.addTaskUsage(bot.id, event.threadId, {
           input: tokens?.input,
           output: tokens?.output,
@@ -6689,10 +6691,8 @@ bus.subscribe((event: RuntimeEvent) => {
           costUsd: event.cost ?? null,
           context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel) },
         });
-        const settledTask = store.taskByThread(bot.id, event.threadId);
-        const selection = settledTask?.modelSelection ?? bot.modelSelection;
         // A provider that omitted a context measurement must not reuse a stale reading from another model or a pre-compaction session.
-        const measuredSelection = directTurnBots.get(event.threadId)?.modelSelection ?? selection;
+        const measuredSelection = selection;
         store.patchTask(bot.id, event.threadId, { lastContextModel: Number.isFinite(lastContext?.tokens) && (lastContext?.tokens ?? 0) > 0
           ? `${measuredSelection.instanceId}:${routedModel ?? measuredSelection.model}` : undefined });
         const promptBytes = turnPromptBytes.get(event.threadId);
@@ -9488,7 +9488,7 @@ async function runClaimedGroupMemberTurn(
   const roomMedia = roomTurnMedia({ messages: store.activePath(threadId), latestUser, cardContinuation, continuationTexts: [orchestration?.turnInstructions, orchestration?.turnNote, orchestration?.turnRestartNote], burstIds: new Set(operation?.queuedQueueIds ?? []), replayRequestMedia: requestMediaReplay }); const roomHasInitialMedia = roomMedia.hasMedia, routedBot = botForInitialMedia(bot, roomHasInitialMedia);
   // The same resolver as the readiness re-check below, or a Chief's delegated level makes every such turn retry and settle busy.
   const preparedApprovalMode = roomTurnApprovalMode(routedBot, threadId, orchestration);
-  const preparedSelection = { ...bot.modelSelection }, preparedComposio = bot.composio;
+  const preparedSelection = { ...bot.modelSelection }, preparedImageSelection = bot.imageModelSelection === undefined ? undefined : { ...bot.imageModelSelection }, preparedComposio = bot.composio;
   const ownInstance = registry.get(bot.modelSelection.instanceId), roomTakeover = roomLimits.atStart(routedBot, preparedApprovalMode);
   const turnSelection: ModelSelection = roomTakeover?.to ?? routedBot.modelSelection, instance = registry.get(turnSelection.instanceId);
   const userName = userNameFor(threadId);
@@ -9651,7 +9651,7 @@ async function runClaimedGroupMemberTurn(
   if (!readyGroup || !stillOwnsThread || !readyGroup.memberIds.includes(readyBot.id)) return false;
   const setupChanged =
     registry.get(readyBot.modelSelection.instanceId) !== ownInstance || registry.get(turnSelection.instanceId) !== instance ||
-    roomTurnApprovalMode(botForInitialMedia(readyBot, roomHasInitialMedia), threadId, orchestration) !== preparedApprovalMode || JSON.stringify(readyBot.imageModelSelection) !== JSON.stringify(bot.imageModelSelection) ||
+    roomTurnApprovalMode(botForInitialMedia(readyBot, roomHasInitialMedia), threadId, orchestration) !== preparedApprovalMode || JSON.stringify(readyBot.imageModelSelection) !== JSON.stringify(preparedImageSelection) ||
     readyBot.modelSelection.instanceId !== preparedSelection.instanceId ||
     readyBot.modelSelection.model !== preparedSelection.model ||
     readyBot.modelSelection.effort !== preparedSelection.effort ||
@@ -9944,7 +9944,7 @@ async function runClaimedGroupMemberTurn(
       : orchestration.turnNote ? `\n\n${orchestration.turnNote.trim()}\n\nIts words are the request above.`
       : "");
   const resolvedCoordinationImages = extractContinuationImages(coordinationReminder, usesNativeImageInput), liveRosterBlock = !orchestration?.liveRoster || orchestration.resumed ? "" : `\n\n${orchestration.liveRoster}`;
-  const { images: turnImages, videos: turnVideos } = usesNativeImageInput ? await turnMedia([...burstLines, resolvedLatestImages, resolvedContinuationImages, resolvedCoordinationImages], instance.adapter.capabilities) : { images: [], videos: [] };
+  const { images: turnImages, videos: turnVideos } = usesNativeImageInput ? await turnMedia([...burstLines, resolvedLatestImages, resolvedContinuationImages, resolvedCoordinationImages, ...(roomContextHasCoordination && orchestration?.turnInstructions ? [extractContinuationImages(orchestration.turnInstructions, usesNativeImageInput)] : [])], instance.adapter.capabilities) : { images: [], videos: [] };
   const heldReplay = heldReplayFor(group.id, threadId, bot.id, userName, roomContext);
   const roomTail = `\n\n(Reply to the conversation above as ${bot.name}.)${learnBlock}${heldReplay.block}${resolvedContinuationImages.text ? `\n\n${resolvedContinuationImages.text}` : ""}${resolvedCoordinationImages.text}${liveRosterBlock}${finalTurnBlock(spoken)}`;
   const text = roomContext + roomTail;

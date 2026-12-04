@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, KeyRound, Loader2, RefreshCw } from "lucide-react";
 import { currentTaskBot, type Action, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store"; import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { isNewChatThread } from "@/state/new-chat";
 import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
@@ -51,7 +52,7 @@ function routeSelection(bot: Bot, route: PickerRoute): ModelSelection {
 function routeAction(route: PickerRoute, input: { botId: string; threadId?: string; selection?: ModelSelection; updateBotDefault?: boolean; resetApprovalToAsk?: boolean }): Action {
   if (route === "text") return { type: "setModel", ...input, selection: input.selection! };
   if (input.threadId && !input.updateBotDefault) return { type: "updateTask", botId: input.botId, threadId: input.threadId, patch: { imageModelSelection: input.selection ?? null } };
-  return { type: "updateBot", botId: input.botId, patch: { imageModelSelection: input.selection, threadId: input.threadId } };
+  return { type: "updateBot", botId: input.botId, patch: { imageModelSelection: input.selection ?? null, threadId: input.threadId } };
 }
 
 export function effortLabel(level: EffortLevel): string {
@@ -227,7 +228,7 @@ export function ModelPicker({
   size?: "sm" | "md"; quiet?: boolean; /** The header's pill folds to its mark while a side panel narrows the chat. */ folded?: boolean;
   route?: PickerRoute;
 }) {
-  const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
+  const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, newChat: s.newChat, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
   const [open, setOpen] = useState(false);
   const { bot, dispatch } = useAiSwitch({ bot: shown, threadId: route === "image" ? undefined : threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu() : setOpen(false)) });
   const locked = lockedWhileBusy(state, bot, contained, threadId);
@@ -446,8 +447,11 @@ export function ModelPicker({
   };
 
   const profile = (state.profile?.id === bot.id ? state.profile : undefined) ?? bot;
+  const heldImage = state.newChat?.botId === bot.id
+    ? [...state.newChat.held].reverse().flatMap((held) => held.type === "updateTask" && held.patch.imageModelSelection !== undefined ? [held.patch.imageModelSelection] : [])[0]
+    : undefined;
   const follows = route === "image"
-    ? (threadId ? profile.tasks?.find((task) => task.threadId === threadId)?.imageModelSelection : profile.imageModelSelection) === undefined
+    ? isNewChatThread(threadId) ? heldImage === undefined || heldImage === null : profile.tasks?.find((task) => task.threadId === threadId)?.imageModelSelection === undefined
     : threadId ? profile.tasks?.find((task) => task.threadId === threadId)?.followsBotModel : undefined;
   const botRouteSelection = route === "image" ? profile.imageModelSelection ?? profile.modelSelection : profile.modelSelection;
   const botModelInstance = state.instances.find((instance) => instance.instanceId === botRouteSelection.instanceId);
@@ -674,7 +678,7 @@ export function ModelPicker({
     instances,
     listed: pickerInstances,
     selection,
-    bot: { name: profile.name, selection: profile.modelSelection, follows },
+    bot: { name: profile.name, selection: botRouteSelection, follows },
     query,
     expanded,
     probing,

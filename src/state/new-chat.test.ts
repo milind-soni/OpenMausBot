@@ -243,6 +243,17 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(taskPatchBodies.at(-1)).toMatchObject({ imageModelSelection: picked });
   });
 
+  it("restores the bot's image default when a blank chat clears its image route", async () => {
+    const imageDefault = { instanceId: "vision", model: "image-default" };
+    flushSync(() => dispatch({ type: "botPatched", bot: { ...pepper(), imageModelSelection: imageDefault } }));
+    openBlank();
+    const picked = { instanceId: "vision", model: "image-picked" };
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { imageModelSelection: picked } }));
+    expect(newChatBot(pepper(), state.newChat).imageModelSelection).toEqual(picked);
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { imageModelSelection: null } }));
+    expect(newChatBot(pepper(), state.newChat).imageModelSelection).toEqual(imageDefault);
+  });
+
   it("keeps the conversation the person moved to while the first send was making one, and still sends into the new one", async () => {
     let answer!: () => void;
     createAnswer = new Promise((resolve) => { answer = () => resolve(json({ bot: { ...bot("made", ["a", "made"]), messages: [] } }, 201)); });

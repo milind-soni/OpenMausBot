@@ -41,7 +41,7 @@ export function newChatBot(bot: Bot, open: NewChat | null | undefined): Bot {
     if (held.type === "setModel") shown = { ...shown, modelSelection: held.selection };
     else {
       const { modelSelection, imageModelSelection, approvalMode, autoApprove } = held.patch;
-      shown = { ...shown, ...(modelSelection ? { modelSelection } : {}), ...(imageModelSelection === undefined ? {} : { imageModelSelection: imageModelSelection ?? undefined }), ...(approvalMode ? { approvalMode } : {}), ...(autoApprove === undefined ? {} : { autoApprove }) };
+      shown = { ...shown, ...(modelSelection ? { modelSelection } : {}), ...(imageModelSelection === undefined ? {} : { imageModelSelection: imageModelSelection ?? bot.imageModelSelection }), ...(approvalMode ? { approvalMode } : {}), ...(autoApprove === undefined ? {} : { autoApprove }) };
     }
   }
   return shown;

@@ -23,7 +23,7 @@ export function modelAcceptsImageInput(target: ProviderInstance, model: string):
   if (target.adapter.capabilities.nativeImageInput !== true) return false;
   const listed = target.models.options.find((option) => option.id === model)
     ?? target.models.options.find((option) => option.id === `${model}:latest`);
-  return listed?.local?.vision !== false;
+  return listed !== undefined && listed.local?.vision !== false;
 }
 
 const hasMedia = (resolved: { images: readonly unknown[]; videos: readonly unknown[] }) => resolved.images.length > 0 || resolved.videos.length > 0;

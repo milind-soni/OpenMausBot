@@ -419,7 +419,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
             body.requireAvailableModel === true, false, true);
           if (!checked.ok) return json(res, checked.status, refusalBody(checked));
           const profile = store.bot(current.id)!;
-          const inherited = profile.imageModelSelection ?? profile.modelSelection;
+          const inherited = profile.imageModelSelection ?? patch.modelSelection ?? current.modelSelection;
           patch.imageModelSelection = sameModelSelection(checked.selection, inherited) ? undefined : checked.selection;
         }
       }

@@ -1666,10 +1666,14 @@ export class Store {
       let dirty = false;
       const selected = ids.get(bot.modelSelection.instanceId);
       if (selected) { bot.modelSelection = { ...bot.modelSelection, instanceId: selected }; dirty = true; } const startsOn = bot.newThreadModel && ids.get(bot.newThreadModel.instanceId); if (startsOn) { bot.newThreadModel = { ...bot.newThreadModel!, instanceId: startsOn }; dirty = true; }
+      const botImage = bot.imageModelSelection && ids.get(bot.imageModelSelection.instanceId);
+      if (bot.imageModelSelection && botImage) { bot.imageModelSelection = { ...bot.imageModelSelection, instanceId: botImage }; dirty = true; }
       if (touches(bot.resumeCursors)) { bot.resumeCursors = rename(bot.resumeCursors); dirty = true; }
       for (const task of bot.tasks ?? []) {
         const taskSelected = task.modelSelection && ids.get(task.modelSelection.instanceId);
         if (task.modelSelection && taskSelected) { task.modelSelection = { ...task.modelSelection, instanceId: taskSelected }; dirty = true; }
+        const taskImage = task.imageModelSelection && ids.get(task.imageModelSelection.instanceId);
+        if (task.imageModelSelection && taskImage) { task.imageModelSelection = { ...task.imageModelSelection, instanceId: taskImage }; dirty = true; }
         if (touches(task.resumeCursors)) { task.resumeCursors = rename(task.resumeCursors); dirty = true; }
         if (task.handedMessages && touches(task.handedMessages)) { task.handedMessages = rename(task.handedMessages); dirty = true; }
         const last = task.lastInstanceId && ids.get(task.lastInstanceId);
@@ -1711,6 +1715,7 @@ export class Store {
         const kept = bot.fallback.filter(candidate => !retired(candidate));
         patch.fallback = kept.length ? kept : undefined;
       }
+      if (retired(bot.imageModelSelection)) patch.imageModelSelection = undefined;
       if (touches(bot.resumeCursors)) patch.resumeCursors = without(bot.resumeCursors); if (retired(bot.newThreadModel)) patch.newThreadModel = undefined;
       const computer = patch.computer ?? bot.computer;
       const cloudAfterMove = (pin: TaskRecord["surface"], pinSource: TaskRecord["surfaceSource"]): Pick<ComputerEngineMove, "cloud" | "noComputer"> => {
@@ -1731,6 +1736,7 @@ export class Store {
           });
         }
         const moved = task.modelSelection ? retired(task.modelSelection) : botMoved;
+        if (retired(task.imageModelSelection)) taskPatch.imageModelSelection = undefined;
         if (moved) {
           if (!botMoved && computer === undefined && task.surface === undefined && keepsCloud) {
             taskPatch.surface = "cloud";

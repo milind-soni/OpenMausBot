@@ -1692,6 +1692,24 @@ describe("VPS alias announcements", () => {
   });
 });
 
+describe("image route announcements", () => {
+  it.each(["botPatched", "taskSwitched", "botPatchedSwitch"] as const)("clears the image route when a complete frame omits it via %s", (kind) => {
+    const bot: Bot = {
+      id: "image-bot", threadId: "image-thread", name: "Ziggy", title: "", description: "",
+      notifications: true, color: "green", unread: false,
+      modelSelection: { instanceId: "codex", model: "default" },
+      imageModelSelection: { instanceId: "vision", model: "image" },
+      messages: [{ id: "message", role: "user", kind: "text", at: 1, text: "Keep this conversation" }],
+    };
+    const { imageModelSelection: _image, ...announcement } = bot;
+    const next = reducer({ ...initialState, bots: [bot] }, {
+      type: kind === "taskSwitched" ? "taskSwitched" : "botPatched",
+      bot: { ...announcement, threadId: kind === "botPatchedSwitch" ? "replacement-thread" : bot.threadId, messages: bot.messages },
+    });
+    expect(next.bots[0]?.imageModelSelection).toBeUndefined();
+  });
+});
+
 describe("tool selection announcements", () => {
   it.each(["botPatched", "taskSwitched", "botPatchedSwitch"] as const)("clears the saved restriction when the server returns to all tools via %s", kind => {
     const bot: Bot = { id: "scoped", threadId: "old", name: "Scope fixture", title: "", description: "",
