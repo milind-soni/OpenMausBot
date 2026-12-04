@@ -2300,5 +2300,6 @@
   "settings.vault.connect.secrets.paste": "توکن دسترسی را جای‌گذاری کن",
   "settings.vault.connect.onePassword.keptHere": "کلید به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شود. هر زمان خواستی آن را حذف کن، از اینجا یا در 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "کلید API و گذرواژهٔ اصلی به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شوند. هر زمان خواستی اتصال را قطع کن.",
-  "settings.vault.connect.secrets.keptHere": "توکن دسترسی به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شود. هر زمان خواستی آن را حذف کن، از اینجا یا در Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "توکن دسترسی به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شود. هر زمان خواستی آن را حذف کن، از اینجا یا در Bitwarden.",
+  "officeNetwork.title": "شبکه دفتر"
 }

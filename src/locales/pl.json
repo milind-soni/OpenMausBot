@@ -7837,5 +7837,6 @@
   "settings.vault.connect.secrets.paste": "Wklej token dostępu",
   "settings.vault.connect.onePassword.keptHere": "Klucz jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Klucz API i hasło główne są przechowywane w postaci zaszyfrowanej na tym komputerze. Rozłącz w dowolnej chwili.",
-  "settings.vault.connect.secrets.keptHere": "Token dostępu jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Token dostępu jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w Bitwarden.",
+  "officeNetwork.title": "Sieć biurowa"
 }
