@@ -3,6 +3,16 @@ import { tmpdir, userInfo } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+const writes = vi.hoisted(() => ({ refused: false }));
+vi.mock("./wrapper.ts", async (original) => {
+  const actual = await original<typeof import("./wrapper.ts")>();
+  const writeLauncher: typeof actual.writeLauncher = (...args) => {
+    if (writes.refused) throw new Error("no space left on device");
+    actual.writeLauncher(...args);
+  };
+  return { ...actual, writeLauncher };
+});
+
 import { removeTempDir } from "../../testing/cleanup.ts";
 import type { ChromeIdentity } from "./identity.ts";
 import { chromeForTestingExecutable, chromeForTestingPin, type installChromeForTesting } from "./install.ts";
@@ -446,5 +456,25 @@ describe("the Chrome launcher", () => {
     expect(blocked.env()).toEqual({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch, AGENT_BROWSER_HIDE_SCROLLBARS: "0" });
     expect(readFileSync(machine.batch, "utf8")).toContain(`"--user-agent=${identity("155").userAgent}"`);
     await blocked.ready(headless(machine.batch));
+  });
+
+  it("starts no browser while the Windows batch file it fell back to cannot be written, and writes it on a later try", async () => {
+    const machine = windows();
+    await machine.start().prepare();
+    const chrome = machine.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
+    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
+    await chrome.ready(headless(machine.windowless));
+    rmSync(machine.windowless);
+    writes.refused = true;
+    try {
+      await expect(chrome.ready(headless(machine.windowless))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
+      expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.batch });
+      await expect(chrome.ready(headless(machine.batch))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
+      expect(existsSync(machine.batch)).toBe(false);
+    } finally {
+      writes.refused = false;
+    }
+    await chrome.ready(headless(machine.batch));
+    expect(readFileSync(machine.batch, "utf8")).toContain(`"--user-agent=${identity("155").userAgent}"`);
   });
 });
