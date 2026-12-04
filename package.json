@@ -125,7 +125,7 @@
     "imapflow": "2.10.0",
     "jmespath": "0.16.0",
     "jose": "6.2.10",
-    "katex": "^0.16.47",
+    "katex": "^0.18.11",
     "lucide-react": "^0.539.0",
     "mailparser": "3.14.1",
     "mdast-util-from-markdown": "^2.0.3",
