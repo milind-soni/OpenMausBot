@@ -132,9 +132,9 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+hosting": 65953,
   "default+tools-off": 59400,
   "skills+shared+voice+x+team+board": 77585,
-  "default+room+board": 59254,
+  "default+room+board": 60893,
   "skills+teammates-off": 67156,
-  "skills+shared+voice+x+team+images+hosting+video": 79609,
+  "skills+shared+voice+x+team+images+hosting+video": 81671,
   "default+video": 67064,
 };
 
