@@ -73,11 +73,10 @@ const covered = listed.length >= 2 && circles.every((circle) => listed.some((pla
 const rail: RailState = { places: circles, add: { cloud: true, link: true, address: false } };
 const log = (what: string, ...values: unknown[]) => { console.info(`[places-preview] ${what}`, ...values); (window as unknown as { asked?: string[] }).asked = [...((window as unknown as { asked?: string[] }).asked ?? []), [what, ...values].join(" ")]; };
 
-let changed = () => {};
 Object.assign(window, { ogb: {
   platform: "darwin",
   placesTogether: {
-    state: async () => together, set: async (on: boolean) => (together = { ...together, on }), onChanged: (listener: () => void) => { changed = listener; return () => {}; },
+    state: async () => together, set: async (on: boolean) => (together = { ...together, on }), onChanged: () => () => {},
     open: async (botId: string, key?: string) => { log("open", key ?? "cloud", botId); return true; },
     openInPlace: async (botId: string) => { log("openInPlace", botId); return { ok: false }; },
     newBotChoice: async () => null, newBot: async (key?: string) => { log("newBot", key ?? "cloud"); return true; }, onNewBot: () => () => {},
@@ -88,7 +87,6 @@ Object.assign(window, { ogb: {
     together: async (on: boolean) => on, recolor: async () => "saved", rename: async () => true, onChanged: () => () => {} },
   rail: { expand: async () => {}, onSkin: () => () => {}, state: async () => ({ available: !covered, hidden: false }), onState: () => () => {}, setHidden: async (hidden: boolean) => ({ available: !covered, hidden }) },
 } });
-void changed;
 
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
@@ -124,9 +122,9 @@ window.setTimeout(() => {
   if (opened === "filter") click("[data-place-filter]");
   if (opened === "menu") click(`[data-place-header="${params.get("of") ?? MINI}"] [data-place-menu-button]`);
   if (opened === "search") {
-    click('[aria-label="Search"]');
+    if (!document.querySelector("aside input[aria-label]")) click('aside button[aria-label="Search bots and messages"]');
     window.setTimeout(() => {
-      const field = document.querySelector<HTMLInputElement>('input[aria-label="Search"]');
+      const field = document.querySelector<HTMLInputElement>("aside input[aria-label]");
       if (!field) return;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, params.get("q") ?? "");
       field.dispatchEvent(new Event("input", { bubbles: true }));

@@ -1,7 +1,7 @@
 // A place's header in the sidebar's list of every place (src/lib/place-list.ts): its dot and name, a fold, a ＋ that
 // makes a bot there and a ⋯ that opens the menu its circle on the window's rail has; under it, one line while the place
 // is not answering, which opens what fixes it where something does.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import type { RailPlace } from "../../electron/cloud-rail.mjs";
 import { cn } from "@/lib/cn";
@@ -44,7 +44,7 @@ export interface PlaceGroupHeaderProps {
 export function PlaceGroupHeader({ place, name, health, count, collapsed, onToggle, simple, onNewBot, onAct, first }: PlaceGroupHeaderProps) {
   const [circle, setCircle] = useState<RailPlace | null>(null);
   const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
-  const root = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), sheet = useRef<HTMLDivElement>(null);
   const read = () => readPlaceOnRail(place).then((next) => { setCircle(next); return next; });
   useEffect(() => {
     let alive = true;
@@ -57,9 +57,16 @@ export function PlaceGroupHeader({ place, name, health, count, collapsed, onTogg
     const rect = opener.current?.getBoundingClientRect();
     if (!rect) return;
     // The menu is the circle's own, which hangs to the right of an 8px gap: its left edge is the header's ⋯, kept on screen.
-    setMenu({ left: Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8)) - 8, top: Math.min(rect.bottom + 4, Math.max(8, window.innerHeight - 280)) });
+    setMenu({ left: Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8)) - 8, top: rect.bottom + 4 });
     void read();
   };
+  // A header near the window's foot: its menu moves up until all of it shows.
+  useLayoutEffect(() => {
+    const drawn = sheet.current?.firstElementChild?.getBoundingClientRect();
+    if (!menu || !drawn) return;
+    const top = Math.max(8, Math.min(menu.top, window.innerHeight - drawn.height - 8));
+    if (top !== menu.top) setMenu({ ...menu, top });
+  }, [menu, circle]);
   const Chevron = collapsed ? ChevronRight : ChevronDown;
   const title = health.line ? `${name}: ${health.line}` : name;
   const label = <>
@@ -87,7 +94,7 @@ export function PlaceGroupHeader({ place, name, health, count, collapsed, onTogg
         ? <button type="button" data-place-health="" onClick={onAct} className={cn(line, "mx-2 mb-1 rounded-[6px] py-0.5 text-start hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus", simple ? "ps-3" : "ps-4")}>{health.line}</button>
         : <p role="status" data-place-health="" className={cn(line, "mx-2 mb-1 py-0.5", simple ? "ps-3" : "ps-4")}>{health.line}</p>)}
       {menu && offers(circle) && <div data-place-menu={place} className="fixed z-50 size-0" style={{ left: menu.left, top: menu.top }}>
-        <div className="absolute left-0 top-0 size-0"><PlaceMenu place={circle} top={0} onClose={close} /></div>
+        <div ref={sheet} className="absolute left-0 top-0 size-0"><PlaceMenu place={circle} top={0} onClose={close} /></div>
       </div>}
     </div>
   );
