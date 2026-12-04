@@ -1435,6 +1435,7 @@
   "cloudAccount.teamPeopleAsk": "Ask a team admin to invite people to {team}.",
   "cloudAccount.teamPeopleInvite": "Invite people",
   "cloudAccount.teamPeopleSeats": "Add seats",
+  "cloudAccount.teamAdminOpen": "Open Team admin",
   "cloudAccount.onCloudNoneHome": "Your plan is managed on your Plan page.",
   "cloudAccount.onCloudSignIn": "This computer needs to sign in to MausBot Cloud again: choose Sign in again. Your plan is not affected.",
   "cloudAccount.signOut": "Sign out of MausBot Cloud",
