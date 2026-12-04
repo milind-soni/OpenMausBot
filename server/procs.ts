@@ -31,6 +31,7 @@ import { shortageCode } from "./process-shortage.ts";
 import { inconclusiveMark } from "./harness/probe-hold.ts";
 import { unboxedGitCredential } from "./github/git-credential.ts";
 import { formatEngineCliReason } from "../shared/engine-cli-reason.ts";
+export { formatEngineCliReason };
 
 export function resolveCli(cli: string, args: string[] = [], env?: NodeJS.ProcessEnv): ResolvedSpawn {
   return resolveCliSpawn(cli, args, env);

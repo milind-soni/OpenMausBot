@@ -10,8 +10,7 @@ import { join } from "node:path";
 import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
 import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { augmentedPath } from "../env-path.ts";
-import { describeSpawnFailure, execCliBoxed, killCliTree, spawnCli } from "../procs.ts";
-import { formatEngineCliReason } from "../../shared/engine-cli-reason.ts";
+import { describeSpawnFailure, execCliBoxed, formatEngineCliReason, killCliTree, spawnCli } from "../procs.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
 import {
   deletePromptSplitReceipt,
