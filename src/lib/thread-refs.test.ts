@@ -259,17 +259,35 @@ describe("canonical thread links", () => {
   });
 
   it("protects balanced-paren, titled, and angle-bracket link destinations", () => {
-    const forms = [
-      "[see #Release notes](https://example.test/a_(b))",
-      "[see #Release notes](https://example.test/a_(b_(c))_(d))",
-      "[see #Release notes](https://example.test/a \"Official\")",
-      "[see #Release notes](https://example.test/a (Official))",
-      "[see #Release notes](<https://example.test/a b>)",
+    const forms: Array<[string, ReturnType<typeof splitThreadRefsForDisplay>]> = [
+      ["[see #Release notes](https://example.test/a_(b))", [{ text: "see #Release notes", href: "https://example.test/a_(b)" }]],
+      ["[see #Release notes](https://example.test/a_(b_(c))_(d))", [{ text: "see #Release notes", href: "https://example.test/a_(b_(c))_(d)" }]],
+      ["[see #Release notes](https://example.test/a \"Official\")", [{ text: "see #Release notes", href: "https://example.test/a" }]],
+      ["[see #Release notes](https://example.test/a (Official))", [{ text: "see #Release notes", href: "https://example.test/a" }]],
+      ["[see #Release notes](<https://example.test/a b>)", [{ text: "[see #Release notes](<https://example.test/a b>)" }]],
     ];
-    for (const form of forms) {
+    for (const [form, display] of forms) {
       expect(serializeThreadRefs(form, threads)).toBe(form);
-      expect(splitThreadRefsForDisplay(form, threads)).toEqual([{ text: form }]);
+      expect(splitThreadRefsForDisplay(form, threads)).toEqual(display);
     }
+  });
+
+  it("shows a web link's label and keeps its address, with escaped brackets read back", () => {
+    expect(splitThreadRefsForDisplay("Read the [project \\[v2\\] brief](https://example.com/brief%28draft%29) today", threads)).toEqual([
+      { text: "Read the " },
+      { text: "project [v2] brief", href: "https://example.com/brief%28draft%29" },
+      { text: " today" },
+    ]);
+  });
+
+  it.each([
+    "[click](javascript:alert(1))",
+    "[mail](mailto:someone@example.com)",
+    "[file](file:///etc/passwd)",
+    "[](https://example.com)",
+    "[relative](/brief)",
+  ])("keeps a link that is not an http or https address with a label as raw text: %s", (form) => {
+    expect(splitThreadRefsForDisplay(form, threads)).toEqual([{ text: form }]);
   });
 
   it("treats an unterminated inline link as a plain run instead of hanging", () => {

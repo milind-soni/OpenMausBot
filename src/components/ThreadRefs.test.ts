@@ -91,6 +91,19 @@ describe("ThreadRefText", () => {
     expect(inProvider(createElement(ThreadRefText, { text: "see [Gone](openmausbot://thread/dead?bot=scout)" })))
       .toBe("see [Gone](openmausbot://thread/dead?bot=scout)");
   });
+
+  it("shows a sent web link as its label, opening the address in a new window", () => {
+    const markup = inProvider(createElement(ThreadRefText, { text: "read the [project brief](https://example.com/brief) first" }));
+    expect(markup).toContain("read the ");
+    expect(markup).toContain('<a href="https://example.com/brief" target="_blank" rel="noreferrer" dir="auto" title="https://example.com/brief"');
+    expect(markup).toContain(">project brief</a>");
+    expect(markup).toContain(" first");
+    expect(markup).not.toContain("[project brief]");
+  });
+
+  it("keeps a sent javascript: link as plain text", () => {
+    expect(inProvider(createElement(ThreadRefText, { text: "[click](javascript:alert(1))" }))).toBe("[click](javascript:alert(1))");
+  });
 });
 
 describe("ThreadLink", () => {
