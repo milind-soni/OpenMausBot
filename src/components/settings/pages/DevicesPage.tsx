@@ -6,6 +6,7 @@ import { t } from "@/lib/i18n";
 import { olderAppPhones, showTunnelRetiredNotice } from "@/lib/phone-link";
 import { revealPhonePairing, takePairOnOpen } from "@/lib/phone-pairing";
 import { phoneRemovePath } from "@/lib/phones";
+import { onServerSetupAsked, takeServerSetup } from "@/lib/server-setup-request";
 import { useDevices } from "@/lib/use-devices";
 import type { CompanionState } from "@/lib/companion-types";
 import { api } from "@/state/api";
@@ -135,6 +136,11 @@ export function DevicesPage() {
     if (takePairOnOpen()) { pairAsked.current = true; startAdding("phone", PHONES_ADD); }
     else revealPhonePairing(document.querySelector<HTMLElement>("[data-settings-block=phones]"));
   }, [focus, pairReady, startAdding]);
+  useEffect(() => {
+    const open = () => { if (takeServerSetup()) startAdding("server", "[data-add-device]"); };
+    open();
+    return onServerSetupAsked(open);
+  }, [startAdding]);
   // Another section asked for while Add is open: back to the list first, so the section is there to scroll to. The
   // section pair-on-open itself asked for keeps the Add it opened.
   const lastAnchor = useRef(anchor);
