@@ -11,10 +11,6 @@ export interface CopyLoginLinkFeedback {
   trigger: (getUrl: () => string | Promise<string>) => void;
 }
 
-/**
- * Keeps copy feedback alive across UI transitions (e.g. initial sign-in button -> waiting panel)
- * when lifted into the parent sign-in component.
- */
 export function useCopyLoginLinkFeedback(): CopyLoginLinkFeedback {
   const [status, setStatus] = useState<CopyFeedback>("idle");
   const timer = useRef<number | null>(null);
