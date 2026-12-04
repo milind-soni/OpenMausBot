@@ -759,7 +759,7 @@ export function EngineSetup({
 
   return (
     <div className={cn(!unframed && "rounded-xl border border-hairline/40 bg-control/30 p-3", className)}>
-      {inAccount ? <p className="text-[12px] leading-relaxed text-ink-secondary">{description}</p> : (
+      {inAccount ? <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">{description}</p> : (
         <div className="flex items-start gap-2.5">
           <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-inset text-ink-secondary">
             {signInOnly ? <LogIn size={14} /> : <Download size={14} />}
