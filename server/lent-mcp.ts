@@ -149,6 +149,8 @@ export interface LentMcpDeps {
   notice(turn: Turn): string | null;
   /** The same, for a call the bot made: where the person can allow it on a card, the card goes up too. */
   refusal(turn: Turn): string | null;
+  /** Settles what those read for this turn without holding the event loop, just before they are asked. */
+  ready?(turn: Turn): Promise<void>;
   /** This turn's bearer for LENT_MCP_PATH, minted only while it runs. */
   mint(turn: Turn): string;
   active(turn: Turn): boolean;
@@ -217,6 +219,7 @@ export function createLentMcp(deps: LentMcpDeps) {
     const mine = bot ? servers(bot) : {};
     const server = Object.hasOwn(mine, name) ? mine[name] : undefined;
     if (!server) return refuse(`${name} isn't one of your MCP servers on another computer now.`);
+    await deps.ready?.(turn);
     const principal = deps.principal(turn);
     if (!principal) return refuse((method === "tools/call" ? deps.refusal(turn) : deps.notice(turn)) ?? `This conversation can't use ${server.runsOn.label}.`);
     const state = lentState(deps.computers, principal, server);

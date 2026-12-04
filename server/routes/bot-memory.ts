@@ -37,6 +37,8 @@ export interface BotMemoryRouteDeps {
   /** Cloud home only. A review may come only from one of the owner's own devices (`owner`). */
   lendingReview?: {
     needed(botId: string): { token: string; changed: string[] } | null;
+    /** Settles what `needed` reads without holding the event loop, just before it is asked. */
+    ready?(botId: string): Promise<void>;
     accept(botId: string, token: string): boolean;
     owner(auth: RequestAuth): boolean;
   };
@@ -117,6 +119,7 @@ export function createBotMemoryRoutes(deps: BotMemoryRouteDeps): RouteHandler {
       try {
         const overview = memoryOverview(m[1]);
         // `text` and `truncated` stay one release for clients of the old whole-file shape.
+        await deps.lendingReview?.ready?.(m[1]);
         const review = deps.lendingReview?.needed(m[1]);
         return json(res, 200, { ...overview, text: readMemoryDoc(m[1], MEMORY_INDEX).text, truncated: overview.index.truncated,
           ...(review ? { lendingReview: review } : {}) });

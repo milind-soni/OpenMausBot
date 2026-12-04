@@ -23,6 +23,9 @@ const ROOT_ENTRY_CAP = 5_000;
  * read is used but never remembered: the next look reads again, until the clock has moved well past the stamp. A stamp
  * ahead of this clock is never remembered either. */
 const RACY_STAMP_MS = 2_000;
+/** Each conversation's folder holds about seven listings: a cap below that times the conversations empties the cache before
+ * a snapshot ends, and every snapshot reads every folder again. */
+const CACHE_CAP = 1_000_000;
 const settled = (stat: { mtimeNs: bigint; ctimeNs: bigint }, now: number) =>
   (stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs) / 1_000_000n < BigInt(Math.floor(now) - RACY_STAMP_MS);
 
@@ -32,18 +35,18 @@ function describe(file: string): string | undefined {
   let stat;
   try { stat = lstatSync(file, { bigint: true, throwIfNoEntry: false }); } catch { return undefined; }
   if (!stat) return undefined;
-  if (stat.isSymbolicLink()) {
-    try { return `link:${readlinkSync(file)}`; } catch { return "link:"; }
-  }
-  if (!stat.isFile()) return `other:${stat.mode}`;
+  const link = stat.isSymbolicLink();
+  if (!link && !stat.isFile()) return `other:${stat.mode}`;
   const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   const cached = contentCache.get(file);
   if (cached?.key === key) return cached.hash;
   const keep = settled(stat, Date.now());
   let hash: string;
-  try { hash = `file:${createHash("sha256").update(readFileSync(file)).digest("hex")}`; } catch { hash = "file:unreadable"; }
+  // A link's text is set when it is made and never edited in place.
+  if (link) { try { hash = `link:${readlinkSync(file)}`; } catch { return "link:"; } }
+  else { try { hash = `file:${createHash("sha256").update(readFileSync(file)).digest("hex")}`; } catch { hash = "file:unreadable"; } }
   if (!keep) { contentCache.delete(file); return hash; }
-  if (contentCache.size > 50_000) contentCache.clear();
+  if (contentCache.size > CACHE_CAP) contentCache.clear();
   contentCache.set(file, { key, hash });
   return hash;
 }
@@ -83,7 +86,7 @@ function listing(dir: string, cap: number, through = false): Listing | undefined
   }
   const listed = { key, names, overflow };
   if (!keep) { listingCache.delete(cacheKey); return listed; }
-  if (listingCache.size > 50_000) listingCache.clear();
+  if (listingCache.size > CACHE_CAP) listingCache.clear();
   listingCache.set(cacheKey, listed);
   return listed;
 }
@@ -193,10 +196,30 @@ export interface LendingBot {
   tasks: readonly { threadId: string; cwd?: string | null }[];
 }
 
-export function botMemoryFiles(bot: LendingBot | undefined, dirs: { workspace: (botId: string) => string; taskWorkspaces: string; skillLinks?: (botId: string) => HarnessSkillLinks }): Record<string, string> {
-  if (!bot) return {};
+/** What one snapshot of a bot's memory reads, as plain data a worker thread can take; null for a bot that is gone. */
+export type MemoryInputs = {
+  workspace: string;
+  workingFolders: string[];
+  alsoAbove: string[];
+  skillLinks?: { own: [string, string][]; imported: [string, string][] };
+} | null;
+
+export function botMemoryInputs(bot: LendingBot | undefined, dirs: { workspace: (botId: string) => string; taskWorkspaces: string; skillLinks?: (botId: string) => HarnessSkillLinks }): MemoryInputs {
+  if (!bot) return null;
   const folders = bot.tasks.flatMap((task) => typeof task.cwd === "string" ? [task.cwd] : []);
-  return memoryFiles(dirs.workspace(bot.id), [...new Set([...(bot.cwd ? [bot.cwd] : []), ...folders])], [join(dirs.taskWorkspaces, bot.id)], dirs.skillLinks?.(bot.id));
+  const workspace = dirs.workspace(bot.id), workingFolders = [...new Set([...(bot.cwd ? [bot.cwd] : []), ...folders])];
+  const links = dirs.skillLinks?.(bot.id);
+  return { workspace, workingFolders, alsoAbove: [join(dirs.taskWorkspaces, bot.id)], ...(links ? { skillLinks: { own: [...links.own], imported: [...links.imported] } } : {}) };
+}
+
+export function memoryFilesOf(inputs: MemoryInputs): Record<string, string> {
+  if (!inputs) return {};
+  const links = inputs.skillLinks && { own: new Map(inputs.skillLinks.own), imported: new Map(inputs.skillLinks.imported) };
+  return memoryFiles(inputs.workspace, inputs.workingFolders, inputs.alsoAbove, links);
+}
+
+export function botMemoryFiles(bot: LendingBot | undefined, dirs: Parameters<typeof botMemoryInputs>[1]): Record<string, string> {
+  return memoryFilesOf(botMemoryInputs(bot, dirs));
 }
 
 export function fingerprintOf(files: Record<string, string>): string {
@@ -208,6 +231,9 @@ export function fingerprintOf(files: Record<string, string>): string {
 function digests(files: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(files).map(([name, described]) => [name, createHash("sha256").update(described).digest("hex").slice(0, 24)]));
 }
+
+export type MemorySnapshot = { files: Record<string, string>; hash: string };
+export const snapshotOf = (files: Record<string, string>): MemorySnapshot => ({ files: digests(files), hash: fingerprintOf(files) });
 
 /** A skill in a bot's own or a conversation's folder. Its going away plants nothing: the harness takes back a link it no
  * longer wants this way, a thread's folder goes with the thread, and older records list the harness's own links. */
@@ -232,16 +258,26 @@ const recordsFile = z.object({
 }).strict();
 type Record_ = z.infer<typeof record>;
 
-export interface LendingMemoryDeps {
+export type LendingMemoryDeps = {
   file: string;
-  files: (botId: string) => Record<string, string>;
   knownBots: () => readonly string[];
   log?: (line: string) => void;
   /** A bot just became locked: the owner hears about it, with a way to allow it, instead of finding out when something fails. */
   onLocked?: (botId: string) => void;
-}
+} & (
+  | { files: (botId: string) => Record<string, string>; inputs?: never; scan?: never }
+  /** `scan`: the same snapshot taken off this thread (lending-memory-worker.ts), for the calls that may wait for it. */
+  | { inputs: (botId: string) => MemoryInputs; scan?: (inputs: MemoryInputs) => Promise<MemorySnapshot>; files?: never }
+);
 
-export function createLendingMemory({ file, files: snapshot, knownBots, log = () => {}, onLocked }: LendingMemoryDeps) {
+/** One step of a call: what it answers once given each snapshot it asks for, `cached` when one taken this tick will do.
+ * `optional`: the call is done without it rather than read it on the calling thread. */
+type Ask = { cached: boolean; optional?: true };
+type Step<R> = Generator<Ask, R, MemorySnapshot>;
+
+export function createLendingMemory(deps: LendingMemoryDeps) {
+  const { file, knownBots, log = () => {}, onLocked } = deps;
+  const read = (botId: string) => deps.files ? deps.files(botId) : memoryFilesOf(deps.inputs(botId));
   let bots: { [botId: string]: Record_ } = {};
   // Fail closed: a damaged, linked or oversized record flags every bot that existed when it was found.
   let unknownFlagged = new Set<string>();
@@ -276,76 +312,164 @@ export function createLendingMemory({ file, files: snapshot, knownBots, log = ()
     const known = unknownFlagged.delete(botId);
     if (known || JSON.stringify(next) !== before) save();
   };
-  const memo = new Map<string, { files: Record<string, string>; hash: string }>();
-  const fresh = (botId: string) => {
-    const files = snapshot(botId);
-    const snap = { files: digests(files), hash: fingerprintOf(files) };
-    if (!memo.size) setImmediate(() => memo.clear());
+  let readHere = 0;
+  const memo = new Map<string, MemorySnapshot>();
+  /** Bots whose latest snapshot this tick is the one prime() read for the checks that follow it. */
+  const primed = new Set<string>();
+  const remember = (botId: string, snap: MemorySnapshot) => {
+    if (!memo.size) setImmediate(() => { memo.clear(); primed.clear(); });
     memo.set(botId, snap);
+    primed.delete(botId);
     return snap;
   };
+  const fresh = (botId: string) => { readHere++; return remember(botId, snapshotOf(read(botId))); };
   const now = (botId: string, cached = false) => (cached && memo.get(botId)) || fresh(botId);
-  const first = (botId: string, current: { files: Record<string, string>; hash: string }, pending: boolean): Record_ =>
+  const first = (botId: string, current: MemorySnapshot, pending: boolean): Record_ =>
     ({ trusted: current.hash, files: current.files, ...(unknownFlagged.has(botId) ? { flagged: true as const } : {}), ...(pending ? { pending: true as const } : {}) });
   const needs = (botId: string) => bots[botId]?.flagged === true || (!bots[botId] && unknownFlagged.has(botId));
   /** What was trusted is still what's there, whichever way either side was fingerprinted. */
-  const unchanged = (current: Record_, snap: { files: Record<string, string>; hash: string }) =>
+  const unchanged = (current: Record_, snap: MemorySnapshot) =>
     snap.hash === current.trusted || (current.files !== undefined && changedFiles(current.files, snap.files).length === 0);
+
+  function* noteForeignTurn(botId: string): Step<void> {
+    load();
+    const current = bots[botId];
+    if (!current) { set(botId, first(botId, yield { cached: false }, true)); return; }
+    if (current.flagged || current.pending) { if (!current.pending) set(botId, { ...current, pending: true }); return; }
+    const snap = yield { cached: false };
+    set(botId, { trusted: snap.hash, files: snap.files, pending: true });
+  }
+  function* reconcile(botId: string, foreignRunning: boolean, cached: boolean): Step<{ changedBySomeoneElse: boolean }> {
+    load();
+    const current = bots[botId];
+    // A locked bot stays locked whatever is there now: the snapshot prime() just read stands for the one this would read.
+    if (current?.flagged && primed.has(botId)) return { changedBySomeoneElse: true };
+    // Clearing "pending" ends a judgement: never on a reused snapshot.
+    const snap = yield { cached: cached && !(current?.pending && !foreignRunning) };
+    if (!current) { const created = first(botId, snap, foreignRunning); set(botId, created); return { changedBySomeoneElse: created.flagged === true }; }
+    if (current.flagged) return { changedBySomeoneElse: true };
+    if (current.pending && !unchanged(current, snap)) {
+      log(`lending: memory of bot ${botId} changed while a conversation the owner did not write was running; its turns cannot use the lent Mac until the owner reviews it`);
+      set(botId, { ...current, flagged: true });
+      if (onLocked) queueMicrotask(() => onLocked(botId));
+      return { changedBySomeoneElse: true };
+    }
+    if (snap.hash !== current.trusted || (current.pending && !foreignRunning)) {
+      set(botId, { trusted: snap.hash, files: snap.files, ...(current.pending && foreignRunning ? { pending: true as const } : {}) });
+    }
+    return { changedBySomeoneElse: false };
+  }
+  function* reviewInfo(botId: string): Step<{ needed: boolean; token: string; changed: string[] }> {
+    load();
+    const snap = yield { cached: true };
+    return { needed: needs(botId), token: snap.hash, changed: changedFiles(bots[botId]?.files, snap.files) };
+  }
+  function* review(botId: string, foreignRunning: boolean, token: string): Step<{ ok: boolean }> {
+    load();
+    const snap = yield { cached: false };
+    if (token !== snap.hash) return { ok: false };
+    set(botId, { trusted: snap.hash, files: snap.files, ...(foreignRunning ? { pending: true as const } : {}) });
+    return { ok: true };
+  }
+  function* trustedWrite<T>(botId: string, write: () => T): Step<T> {
+    load();
+    const current = bots[botId];
+    const before = yield { cached: false };
+    const result = write();
+    const after = yield { cached: false };
+    if (!current) set(botId, first(botId, after, false));
+    else if (!current.flagged && unchanged(current, before)) set(botId, { ...current, trusted: after.hash, files: after.files });
+    return result;
+  }
+
+  // Every call on a bot takes effect in the order it was made. One that waits for its snapshots holds back the bot's later
+  // calls; a call that answers at once first finishes those still waiting, reading their snapshots here.
+  // A call made from inside one still running (a write it makes for the owner) answers in the middle of it, as it always did.
+  const waiting = new Map<string, { start: () => void; finish: () => void; running: () => boolean }[]>();
+  const settle = (botId: string) => { for (let queue = waiting.get(botId); queue?.length && !queue[0]!.running();) queue[0]!.finish(); };
+  const at = <R>(botId: string, step: Step<R>): R => {
+    settle(botId);
+    let next = step.next();
+    while (!next.done) next = step.next(now(botId, next.value.cached));
+    return next.value;
+  };
+  const later = <R>(botId: string, step: Step<R>): Promise<R> => new Promise<R>((resolve, reject) => {
+    const scan = deps.scan;
+    let started = false, ended = false, running = false, ticket = 0;
+    const queue = waiting.get(botId) ?? [];
+    waiting.set(botId, queue);
+    const end = () => {
+      ended = true;
+      queue.shift();
+      if (!queue.length) { waiting.delete(botId); return; }
+      const following = queue[0]!;
+      queueMicrotask(() => following.start());
+    };
+    const run = (resume: () => IteratorResult<Ask, R>, here: boolean) => {
+      started = true;
+      running = true;
+      ticket++;
+      let next: IteratorResult<Ask, R> | undefined, failure: { error: unknown } | undefined;
+      try {
+        next = resume();
+        while (!next.done) {
+          const memoed = next.value.cached ? memo.get(botId) : undefined;
+          if (!memoed && (here || !scan) && next.value.optional) { next = step.return(undefined as R); continue; }
+          if (memoed || here || !scan) { next = step.next(memoed ?? fresh(botId)); continue; }
+          const mine = ticket, inputs = deps.inputs!(botId), optional = next.value.optional;
+          const resumeWith = (resume: () => IteratorResult<Ask, R>) => { if (!ended && mine === ticket) run(resume, false); };
+          // A scan that fails is read here instead: never taken as nothing having changed.
+          scan(inputs).then((snap) => resumeWith(() => step.next(remember(botId, snap))), (error: Error) => {
+            log(`lending: a memory snapshot could not be read in its worker (${error.message})${optional ? "" : "; reading it on the server's thread"}`);
+            resumeWith(optional ? () => step.return(undefined as R) : () => step.next(fresh(botId)));
+          });
+          return;
+        }
+      } catch (error) {
+        failure = { error };
+      } finally {
+        running = false;
+      }
+      end();
+      if (failure || !next?.done) reject(failure?.error);
+      else resolve(next.value);
+    };
+    queue.push({
+      start: () => { if (!started && !ended) run(() => step.next(), false); },
+      finish: () => { if (!ended) run(started ? () => step.next(fresh(botId)) : () => step.next(), true); },
+      running: () => running,
+    });
+    if (queue.length === 1) queue[0]!.start();
+  });
+
   return {
-    noteForeignTurn(botId: string) {
-      load();
-      const current = bots[botId];
-      if (!current) { set(botId, first(botId, now(botId), true)); return; }
-      if (current.flagged || current.pending) { if (!current.pending) set(botId, { ...current, pending: true }); return; }
-      const snap = now(botId);
-      set(botId, { trusted: snap.hash, files: snap.files, pending: true });
-    },
+    noteForeignTurn(botId: string): void { at(botId, noteForeignTurn(botId)); },
+    /** The same, its snapshot read off this thread when a `scan` is given: settled before a turn it notes may act. */
+    noteForeignTurnLater(botId: string): Promise<void> { return later(botId, noteForeignTurn(botId)); },
     reconcile(botId: string, foreignRunning: boolean, opts: { cached?: boolean } = {}): { changedBySomeoneElse: boolean } {
-      load();
-      const current = bots[botId];
-      // Clearing "pending" ends a judgement: never on a reused snapshot.
-      const snap = now(botId, opts.cached === true && !(current?.pending && !foreignRunning));
-      if (!current) { const created = first(botId, snap, foreignRunning); set(botId, created); return { changedBySomeoneElse: created.flagged === true }; }
-      if (current.flagged) return { changedBySomeoneElse: true };
-      if (current.pending && !unchanged(current, snap)) {
-        log(`lending: memory of bot ${botId} changed while a conversation the owner did not write was running; its turns cannot use the lent Mac until the owner reviews it`);
-        set(botId, { ...current, flagged: true });
-        if (onLocked) queueMicrotask(() => onLocked(botId));
-        return { changedBySomeoneElse: true };
-      }
-      if (snap.hash !== current.trusted || (current.pending && !foreignRunning)) {
-        set(botId, { trusted: snap.hash, files: snap.files, ...(current.pending && foreignRunning ? { pending: true as const } : {}) });
-      }
-      return { changedBySomeoneElse: false };
+      return at(botId, reconcile(botId, foreignRunning, opts.cached === true));
     },
-    reviewInfo(botId: string): { needed: boolean; token: string; changed: string[] } {
-      load();
-      const snap = now(botId, true);
-      return { needed: needs(botId), token: snap.hash, changed: changedFiles(bots[botId]?.files, snap.files) };
+    reconcileLater(botId: string, foreignRunning: boolean): Promise<{ changedBySomeoneElse: boolean }> {
+      return later(botId, reconcile(botId, foreignRunning, false));
     },
-    needsReview(botId: string): boolean { load(); return needs(botId); },
-    review(botId: string, foreignRunning: boolean, token: string): { ok: boolean } {
-      load();
-      const snap = now(botId);
-      if (token !== snap.hash) return { ok: false };
-      set(botId, { trusted: snap.hash, files: snap.files, ...(foreignRunning ? { pending: true as const } : {}) });
-      return { ok: true };
+    /** Waits for this bot's calls, then takes a snapshot off this thread that a cached reconcile in the same tick reuses. */
+    prime(botId: string): Promise<void> {
+      return later(botId, (function* (): Step<void> { yield { cached: false, optional: true }; primed.add(botId); })());
     },
-    trustedWrite<T>(botId: string, write: () => T): T {
-      load();
-      const current = bots[botId];
-      const before = now(botId);
-      const result = write();
-      const after = now(botId);
-      if (!current) set(botId, first(botId, after, false));
-      else if (!current.flagged && unchanged(current, before)) set(botId, { ...current, trusted: after.hash, files: after.files });
-      return result;
-    },
+    reviewInfo(botId: string): { needed: boolean; token: string; changed: string[] } { return at(botId, reviewInfo(botId)); },
+    needsReview(botId: string): boolean { settle(botId); load(); return needs(botId); },
+    review(botId: string, foreignRunning: boolean, token: string): { ok: boolean } { return at(botId, review(botId, foreignRunning, token)); },
+    trustedWrite<T>(botId: string, write: () => T): T { return at(botId, trustedWrite(botId, write)); },
+    /** The same, the write made once the snapshot before it is read off this thread. */
+    trustedWriteLater<T>(botId: string, write: () => T): Promise<T> { return later(botId, trustedWrite(botId, write)); },
     forget(botId: string) {
+      settle(botId);
       load();
       memo.delete(botId);
       const known = unknownFlagged.delete(botId);
       if (bots[botId]) { const next = { ...bots }; delete next[botId]; bots = next; save(); } else if (known) save();
     },
+    /** Snapshots read on the calling thread so far. */
+    readHere: () => readHere,
   };
 }
