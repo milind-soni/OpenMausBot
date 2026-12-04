@@ -18,14 +18,17 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const workers = Number(process.env.OMB_VITEST_WORKERS) || 1;
 const page = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 
-/** The window's rail of places loads /rail: rail.html, its own small page, in development as from the server. */
-function railPage(): Plugin {
+const ENTRY_PAGES = ["/rail", "/follow"];
+
+/** The window's own small pages load /rail and /follow: rail.html and follow.html, in development as from the server. */
+function entryPages(): Plugin {
   const rewrite: Connect.NextHandleFunction = (req, _res, next) => {
-    if (req.url === "/rail" || req.url?.startsWith("/rail?")) req.url = `/rail.html${req.url.slice("/rail".length)}`;
+    const route = ENTRY_PAGES.find((page) => req.url === page || req.url?.startsWith(`${page}?`));
+    if (route) req.url = `${route}.html${req.url!.slice(route.length)}`;
     next();
   };
   return {
-    name: "rail-page",
+    name: "entry-pages",
     configureServer: (server) => void server.middlewares.use(rewrite),
     configurePreviewServer: (server) => void server.middlewares.use(rewrite),
   };
@@ -45,10 +48,10 @@ const include = [
 ];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), railPage()],
+  plugins: [react(), tailwindcss(), entryPages()],
   build: {
     rollupOptions: {
-      input: { index: page("./index.html"), rail: page("./rail.html") },
+      input: { index: page("./index.html"), rail: page("./rail.html"), follow: page("./follow.html") },
       output: {
         manualChunks(id) {
           if (/[\\/]src[\\/]locales[\\/]en\.json$/.test(id)) return "locale-en";
