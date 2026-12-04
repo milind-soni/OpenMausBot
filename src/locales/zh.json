@@ -12562,7 +12562,7 @@
   "livesOn.newBotOn": "新建机器人到…",
   "livesOn.newBotOnTitle": "新建机器人到",
   "livesOn.where": "你所在的位置",
-  "livesOn.cloud": "这台电脑关机时也能继续工作",
+  "livesOn.cloud": "即使这台电脑关机也能运行",
   "livesOn.server": "你自己的服务器",
   "livesOn.old": "需要下一次更新才能这样做",
   "livesOn.offline": "现在无法连接",

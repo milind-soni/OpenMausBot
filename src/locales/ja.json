@@ -13044,7 +13044,7 @@
   "livesOn.newBotOn": "新しいボットの場所…",
   "livesOn.newBotOnTitle": "新しいボットの場所",
   "livesOn.where": "今いる場所",
-  "livesOn.cloud": "このコンピューターがオフでも動き続けます",
+  "livesOn.cloud": "このコンピューターの電源が切れていても動作します",
   "livesOn.server": "自分のサーバー",
   "livesOn.old": "これには次回の更新が必要です",
   "livesOn.offline": "今は接続できません",
