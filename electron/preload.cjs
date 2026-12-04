@@ -885,6 +885,9 @@ const bridge = {
   // A bot's notification, shown by main so its click outlives this page; older apps have no such key and the page shows its own.
   desktopNotifications: {
     show: (note) => ipcRenderer.invoke("desktop-notifications:show", note),
+    status: () => ipcRenderer.invoke("desktop-notifications:status"),
+    test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
+    openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),
     onOpen: (cb) => {
       notificationOpenListeners.add(cb);
       if (pendingNotificationOpen) {
