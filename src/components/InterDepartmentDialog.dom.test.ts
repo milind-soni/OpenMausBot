@@ -97,7 +97,7 @@ it("shows the stricter rule the admin portal asks for, says so, and offers only 
   await open({ reach: "open", enabled: false, mode: "all" }, "chiefs");
   expect(radio("chiefs").getAttribute("aria-checked")).toBe("true");
   expect([radio("open").disabled, radio("chiefs").disabled, radio("closed").disabled]).toEqual([true, false, false]);
-  expect(document.querySelector("[data-department-floor]")?.textContent).toBe("Your team's admin portal turns off choices looser than Only through Chiefs.");
+  expect(document.querySelector("[data-department-floor]")?.textContent).toBe("Your organization's admin portal turns off choices looser than Only through Chiefs.");
   await act(async () => radio("closed").click());
   expect(save).toHaveBeenCalledWith({ reach: "closed", enabled: false, mode: "all" });
 });

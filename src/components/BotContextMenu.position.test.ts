@@ -131,12 +131,14 @@ describe("bot actions menu viewport placement", () => {
     expect(html).not.toContain("shadow-2xl");
   });
 
-  it("offers no Chief of Staff crown on a team, where each person's MausBot is their Chief", () => {
+  it("offers the Chief of Staff crown to a team admin but not a member; off a team it stays", () => {
     fixture.advanced = true;
-    setTeamPeople({ people: [{ email: "ada@acme.test", name: "Ada", role: "admin", you: true }], me: { email: "ada@acme.test", name: "Ada", role: "admin", you: true }, admin: true, needsYou: [] });
-    const html = render();
-    expect(html).not.toContain(t("sidebar.bot.makeChief"));
-    expect(html).toContain(t("sidebar.bot.pin"));
+    const ada = { email: "ada@acme.test", name: "Ada", role: "admin" as const, you: true as const };
+    setTeamPeople({ people: [ada], me: ada, admin: true, needsYou: [] });
+    expect(render()).toContain(t("sidebar.bot.makeChief"));
+    const member = { ...ada, role: "member" as const };
+    setTeamPeople({ people: [member], me: member, admin: false, needsYou: [] });
+    expect(render()).not.toContain(t("sidebar.bot.makeChief"));
     setTeamPeople(null);
     fixture.effects = [];
     expect(render()).toContain(t("sidebar.bot.makeChief"));

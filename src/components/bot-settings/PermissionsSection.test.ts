@@ -130,11 +130,15 @@ describe("on a team", () => {
   const chief: Bot = { ...base, chiefOfStaff: true, managedSections: ["Sales"] };
   afterEach(() => setTeamPeople(null));
 
-  it("offers no Chief of Staff card and no departments to be in charge of; off a team both stay", () => {
+  it("offers the Chief of Staff card and departments to a team admin; a member sees neither; off a team both stay", () => {
     render(chief);
     expect(host.textContent).toContain(t("permissions.chief.title"));
     expect(host.textContent).toContain(t("botAccess.teams.title"));
     setTeamPeople({ people: [], me: null, admin: true, needsYou: [] });
+    render(chief);
+    expect(host.textContent).toContain(t("permissions.chief.title"));
+    expect(host.textContent).toContain(t("botAccess.teams.title"));
+    setTeamPeople({ people: [], me: null, admin: false, needsYou: [] });
     render(chief);
     expect(host.textContent).not.toContain(t("permissions.chief.title"));
     expect(host.textContent).not.toContain(t("botAccess.teams.title"));
