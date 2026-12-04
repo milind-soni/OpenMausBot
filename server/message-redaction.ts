@@ -1,7 +1,8 @@
-import { redactParams, redactSecretsInText } from "./redact.ts";
+import { redactParams, redactSecrets, redactSecretsInText } from "./redact.ts";
 import { scrubbedSkillRequest } from "./skill-request-card.ts";
 import type { ProfileRequestChanges } from "../shared/profile-request.ts";
 import type { OptionCardData, WireMessage } from "../shared/wire.ts";
+import type { SubagentRecord } from "../shared/subagents.ts";
 
 /** Bot-authored text is scrubbed of secrets before it is stored (the transcript replays into every rebuild); what the user typed stays as typed. */
 export function redactBotAuthored<T extends Omit<WireMessage, "id" | "at"> & { at?: number }>(message: T): T {
@@ -13,6 +14,7 @@ export function redactBotAuthored<T extends Omit<WireMessage, "id" | "at"> & { a
     ...(out.dataResult.sql === undefined ? {} : { sql: redactSecretsInText(out.dataResult.sql) }),
   };
   if (typeof out.text === "string") out.text = redactSecretsInText(out.text);
+  if (out.subagent) out.subagent = redactSecrets(out.subagent) as SubagentRecord;
   if (out.textParams) out.textParams = redactParams(out.textParams);
   if (out.compaction) out.compaction = { ...out.compaction, summary: redactSecretsInText(out.compaction.summary) };
   if (out.tool?.name) {

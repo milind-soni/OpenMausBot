@@ -674,8 +674,8 @@ const MessagesList = memo(function MessagesList({
               if (!showToolCalls && !m.comm && !m.threadRef && !m.relay && !m.handoffRefused && !m.checkBack && !m.dataResult) return null;
               return <ActivityChip message={m} place={place} />;
             }
-            case "digest":
-              return showToolCalls ? <DigestChip message={m} /> : null;
+            case "digest": case "subagent":
+              return showToolCalls && m.kind === "digest" ? <DigestChip message={m} /> : null;
             case "compaction":
               return <CompactionChip message={m} onNewChat={m.id === lookups.newChatHintId && canReact ? () => dispatch({ type: "newTask", botId }) : undefined} />;
             case "screen":

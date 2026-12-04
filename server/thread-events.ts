@@ -197,6 +197,12 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
       return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean";
     case "content.delta":
       return (value.streamKind === "assistant_text" || value.streamKind === "reasoning_text") && typeof value.delta === "string";
+    case "subagent.started":
+      return typeof value.agentId === "string" && typeof value.parentItemId === "string" && typeof value.description === "string" && stringOrMissing(value.subagentType) && stringOrMissing(value.model) && stringOrMissing(value.prompt);
+    case "subagent.updated":
+      return typeof value.agentId === "string" && stringOrMissing(value.model);
+    case "subagent.completed":
+      return typeof value.agentId === "string" && (value.status === "done" || value.status === "failed") && stringOrMissing(value.output);
     case "request.opened":
       return (
         (value.requestType === "permission" || value.requestType === "question") &&

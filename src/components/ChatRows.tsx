@@ -13,6 +13,7 @@ import { RefusedHandoffChip } from "./RefusedHandoffChip";
 import { TeammateChip } from "./TeammateChip";
 import { ThreadChip } from "./ThreadChip";
 import { ToolActivity } from "./ToolActivity";
+import { PeerMessagesContext } from "./PeerExchange";
 
 export interface ChatRows {
   botId: string; threadId: string; botName: string; botColor: Bot["color"]; voiceId?: string;
@@ -41,12 +42,14 @@ export function useChatRows(): ChatRows {
 
 export const ActivityChip = memo(function ActivityChip({ message, place = "auto" }: { message: Message; place?: EffectivePlace }) {
   const { bots, dispatch, threadId } = useChatRows(), liveTools = use(LiveToolsContext);
+  const transcript = use(PeerMessagesContext);
   const tool = message.tool;
   if (!tool) return null;
   if (message.threadRef) return <ThreadChip message={message} threadId={threadId} />; if (message.relay) return <TeammateChip message={message} />; if (message.handoffRefused) return <RefusedHandoffChip message={message} />; if (message.checkBack) return <CheckBackLine line={message.checkBack} />;
   const comm = message.comm;
   if (comm) return <RoomHandoffChip message={message} comm={comm} bots={bots} dispatch={dispatch} threadId={threadId} />;
-  return <ToolActivity tool={tool} live={liveTools.has(message.id)} place={toolPlace(tool.name, place)} source={{ threadId, messageId: message.id }} />;
+  const subagents = transcript.filter((candidate) => candidate.kind === "subagent" && candidate.turnId === message.turnId && candidate.subagent?.parentItemId === tool.itemId).map((candidate) => candidate.subagent!);
+  return <ToolActivity tool={tool} live={liveTools.has(message.id)} place={toolPlace(tool.name, place)} source={{ threadId, messageId: message.id }} subagents={subagents} />;
 });
 
 const RoomHandoffChip = ({ message, comm, bots, dispatch, threadId }: { message: Message; comm: NonNullable<Message["comm"]>; bots: readonly Bot[]; dispatch: Dispatch<Action>; threadId: string }) => { const store = useStoreRef(); return <HandoffChip message={message} bots={bots} threadId={threadId} title={t("chat.openConversationWith", { name: comm.withName })} onClick={() => openRoomThread(dispatch, comm, store.state().groups)} />; };

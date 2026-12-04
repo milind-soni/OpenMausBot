@@ -827,7 +827,7 @@ export const BotListItem = memo(function BotListItem(props: BotRowProps) {
           ) : (
             <span className={cn("flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px]", waiting ? simpleRow ? "text-warning" : "font-semibold text-warning" : "text-ink-secondary")}>
               {working ? (
-                <SidebarWorkingStep bot={bot} last={last} />
+                <SidebarWorkingStep bot={bot} last={last} subagentMessages={visible} />
               ) : (
                 <FadeLine>{waiting ? waitingHandoffPreview(visible) ?? t("sidebar.preview.waiting") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued && !failed ? t("task.queued") : failed ? lastLine(bot, visible, instances, advanced) : placed ? placedLine(bot, advanced) : botPreview(bot, visible, instances, advanced)}</FadeLine>
               )}

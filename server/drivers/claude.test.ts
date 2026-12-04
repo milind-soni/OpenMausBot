@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR, type AppConfig } from "../config.ts";
-import { TurnAuthenticationRefusedError, type ProviderInstance, type SendTurnInput } from "../contracts.ts";
+import { TurnAuthenticationRefusedError, type ProviderInstance, type RuntimeEvent, type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS, BACKGROUND_SETTINGS, backgroundCallArgs } from "./claude-background.ts";
@@ -650,6 +650,47 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const settled = recorder.events.filter((e: any) => e.type === "item.completed" && e.itemType === "assistant_text");
     expect(settled).toHaveLength(1);
     expect((settled[0] as any).text).toBe("hello from fake claude");
+  });
+
+  it("routes parallel subagents into independent redacted events, not the parent's reply or tools", async () => {
+    await create("subagents");
+    await instance.adapter.sendTurn({ threadId: "t-subagents", text: "inspect and plan" });
+    await recorder.until((event) => event.type === "turn.completed");
+
+    const started = recorder.events.filter((event) => event.type === "subagent.started");
+    expect(started).toMatchObject([
+      { agentId: "task-explore", parentItemId: "task-explore", description: "Inspect the code", subagentType: "Explore" },
+      { agentId: "task-plan", parentItemId: "task-plan", description: "Plan the change", subagentType: "Plan" },
+    ]);
+    const updated = recorder.events.filter((event) => event.type === "subagent.updated");
+    expect(updated).toEqual(expect.arrayContaining([
+      expect.objectContaining({ agentId: "task-explore", model: "haiku", usage: { input: 12, output: 5, cachedInput: 2 } }),
+      expect.objectContaining({ agentId: "task-plan", model: "plan-model", usage: { input: 24, output: 6, cachedInput: 4 } }),
+    ]));
+    expect(updated.some((event) => event.agentId === "task-plan" && !event.entries && !event.model && !event.usage)).toBe(true);
+    expect(recorder.events.filter((event) => event.type === "subagent.completed")).toMatchObject([
+      { agentId: "task-plan", status: "failed", output: "CHILD_TWO_FAILURE" },
+      { agentId: "task-explore", status: "done", output: "CHILD_ONE_REPORT" },
+    ]);
+
+    const parentTools = recorder.events.filter((event): event is Extract<RuntimeEvent, { type: "item.started" }> => event.type === "item.started" && event.itemType === "tool");
+    expect(parentTools.map((event) => event.title)).toEqual(["Agent", "Task"]);
+    const parentToolResults = recorder.events.filter((event): event is Extract<RuntimeEvent, { type: "item.completed" }> => event.type === "item.completed" && event.itemType === "tool");
+    expect(parentToolResults.map((event) => event.itemId)).toEqual(["task-plan", "task-explore"]);
+    const parentText = recorder.events.filter((event) =>
+      (event.type === "content.delta" && event.streamKind === "assistant_text") || (event.type === "item.completed" && event.itemType === "assistant_text"));
+    expect(parentText.every((event) => !/CHILD_(?:ONE|TWO)/.test(JSON.stringify(event)))).toBe(true);
+    expect(recorder.events.filter((event) => event.type === "thread.token-usage.updated")).toMatchObject([{ input: 12, output: 5, cachedInput: 2 }]);
+    expect(JSON.stringify(recorder.events)).not.toContain("sk-ant-abcdefghijklmnop");
+  });
+
+  it("fails a subagent still running when the parent turn settles", async () => {
+    await create("subagent-unfinished");
+    await instance.adapter.sendTurn({ threadId: "t-subagent-unfinished", text: "stop now" });
+    await recorder.until((event) => event.type === "turn.completed");
+    const types = recorder.events.map((event) => event.type);
+    expect(types.indexOf("subagent.completed")).toBeLessThan(types.indexOf("turn.completed"));
+    expect(recorder.events.find((event) => event.type === "subagent.completed")).toMatchObject({ agentId: "task-unfinished", status: "failed" });
   });
 
   it("passes on a running tool's heartbeat as tool activity, so a long tool is not taken for a stall", async () => {
