@@ -5145,4 +5145,192 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
     const result = await h.manager.reconcileRoutineRequestReceipts([]);
     expect(result).toBe(0);
   });
+
+  it("concurrent forget(A) and forget(B) do not splice wrong index", async () => {
+    const h = harness();
+    let resolveFirst: () => void;
+    let resolveSecond: () => void;
+    const firstGate = new Promise<void>((resolve) => { resolveFirst = resolve; });
+    const secondGate = new Promise<void>((resolve) => { resolveSecond = resolve; });
+    const writeLog: string[] = [];
+    let callCount = 0;
+    h.options.writeDocument = async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        writeLog.push("first-write-start");
+        await firstGate;
+        writeLog.push("first-write-end");
+      } else {
+        writeLog.push("second-write-start");
+        await secondGate;
+        writeLog.push("second-write-end");
+      }
+    };
+
+    const routine = h.manager.create({
+      name: "Concurrent forget", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const requestA = {
+      requestId: "forget-a", messageId: "msg-a", botId: "maus-1",
+      threadId: "thread-1", action: "update" as const,
+      fingerprintVersion: 1 as const, fingerprint: "a".repeat(64),
+    };
+    const requestB = {
+      requestId: "forget-b", messageId: "msg-b", botId: "maus-1",
+      threadId: "thread-1", action: "update" as const,
+      fingerprintVersion: 1 as const, fingerprint: "b".repeat(64),
+    };
+    h.manager.update(routine.id, { name: "After A" }, requestA);
+    h.manager.update(routine.id, { name: "After B" }, requestB);
+
+    expect(h.manager.routineRequestReceipt("forget-a")).not.toBeNull();
+    expect(h.manager.routineRequestReceipt("forget-b")).not.toBeNull();
+
+    const forgetAPromise = h.manager.forgetRoutineRequestReceipt(requestA);
+    const forgetBPromise = h.manager.forgetRoutineRequestReceipt(requestB);
+
+    await vi.waitFor(() => expect(writeLog).toContain("first-write-start"));
+    // First writer has committed (receipt A removed from memory), second writer has not yet written
+    expect(h.manager.routineRequestReceipt("forget-a")).toBeNull();
+    expect(h.manager.routineRequestReceipt("forget-b")).not.toBeNull();
+
+    // First writer succeeds
+    resolveFirst!();
+    await expect(forgetAPromise).resolves.toBe(true);
+
+    await vi.waitFor(() => expect(writeLog).toContain("second-write-start"));
+    // Second writer commits
+    resolveSecond!();
+    await expect(forgetBPromise).resolves.toBe(true);
+
+    // Both receipts are gone
+    expect(h.manager.routineRequestReceipt("forget-a")).toBeNull();
+    expect(h.manager.routineRequestReceipt("forget-b")).toBeNull();
+  });
+
+  it("concurrent forget(A) commits, forget(B) fails, A forgotten, B restored, retry B succeeds", async () => {
+    const h = harness();
+    let resolveFirst: () => void;
+    let resolveSecond: () => void;
+    const firstGate = new Promise<void>((resolve) => { resolveFirst = resolve; });
+    const secondGate = new Promise<void>((resolve) => { resolveSecond = resolve; });
+    const writeLog: string[] = [];
+    let callCount = 0;
+    h.options.writeDocument = async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        writeLog.push("first-write-start");
+        await firstGate;
+        writeLog.push("first-write-end");
+      } else {
+        writeLog.push("second-write-start");
+        await secondGate;
+        writeLog.push("second-write-end");
+        throw new Error("second writer disk full");
+      }
+    };
+
+    const routine = h.manager.create({
+      name: "Concurrent forget fail", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const requestA = {
+      requestId: "forget-a-commit", messageId: "msg-a", botId: "maus-1",
+      threadId: "thread-1", action: "update" as const,
+      fingerprintVersion: 1 as const, fingerprint: "c".repeat(64),
+    };
+    const requestB = {
+      requestId: "forget-b-fail", messageId: "msg-b", botId: "maus-1",
+      threadId: "thread-1", action: "update" as const,
+      fingerprintVersion: 1 as const, fingerprint: "d".repeat(64),
+    };
+    h.manager.update(routine.id, { name: "After A" }, requestA);
+    h.manager.update(routine.id, { name: "After B" }, requestB);
+
+    expect(h.manager.routineRequestReceipt("forget-a-commit")).not.toBeNull();
+    expect(h.manager.routineRequestReceipt("forget-b-fail")).not.toBeNull();
+
+    const forgetAPromise = h.manager.forgetRoutineRequestReceipt(requestA);
+    const forgetBPromise = h.manager.forgetRoutineRequestReceipt(requestB);
+
+    await vi.waitFor(() => expect(writeLog).toContain("first-write-start"));
+    // First writer (forget A) has committed (receipt A removed from memory), second writer (forget B) has not yet written
+    expect(h.manager.routineRequestReceipt("forget-a-commit")).toBeNull();
+    expect(h.manager.routineRequestReceipt("forget-b-fail")).not.toBeNull();
+
+    // First writer succeeds
+    resolveFirst!();
+    await expect(forgetAPromise).resolves.toBe(true);
+
+    await vi.waitFor(() => expect(writeLog).toContain("second-write-start"));
+    // Second writer (forget B) has committed (receipt B removed from memory)
+    expect(h.manager.routineRequestReceipt("forget-a-commit")).toBeNull();
+    expect(h.manager.routineRequestReceipt("forget-b-fail")).toBeNull();
+
+    // Second writer fails - receipt B should be restored, A stays forgotten
+    resolveSecond!();
+    await expect(forgetBPromise).rejects.toThrow("second writer disk full");
+    expect(h.manager.routineRequestReceipt("forget-a-commit")).toBeNull();
+    expect(h.manager.routineRequestReceipt("forget-b-fail")).not.toBeNull();
+
+    // Retry forget(B) succeeds
+    h.options.writeDocument = async () => {};
+    await expect(h.manager.forgetRoutineRequestReceipt(requestB)).resolves.toBe(true);
+    expect(h.manager.routineRequestReceipt("forget-b-fail")).toBeNull();
+  });
+
+  it("concurrent reconcile + forget do not interleave count/selection", async () => {
+    const h = harness();
+    let resolveFirst: () => void;
+    const firstGate = new Promise<void>((resolve) => { resolveFirst = resolve; });
+    const writeLog: string[] = [];
+    h.options.writeDocument = async () => {
+      writeLog.push("write-start");
+      await firstGate;
+      writeLog.push("write-end");
+    };
+
+    const routine = h.manager.create({
+      name: "Concurrent reconcile", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const requestA = {
+      requestId: "reconcile-a", messageId: "msg-a", botId: "maus-1",
+      threadId: "thread-1", action: "update" as const,
+      fingerprintVersion: 1 as const, fingerprint: "e".repeat(64),
+    };
+    const requestB = {
+      requestId: "reconcile-b", messageId: "msg-b", botId: "maus-1",
+      threadId: "thread-1", action: "update" as const,
+      fingerprintVersion: 1 as const, fingerprint: "f".repeat(64),
+    };
+    h.manager.update(routine.id, { name: "After A" }, requestA);
+    h.manager.update(routine.id, { name: "After B" }, requestB);
+
+    expect(h.manager.routineRequestReceipt("reconcile-a")).not.toBeNull();
+    expect(h.manager.routineRequestReceipt("reconcile-b")).not.toBeNull();
+
+    // Reconcile with only requestA reachable, concurrently forget requestB
+    const reconcilePromise = h.manager.reconcileRoutineRequestReceipts([
+      { requestId: "reconcile-a", messageId: "msg-a", botId: "maus-1", threadId: "thread-1" },
+    ]);
+    const forgetBPromise = h.manager.forgetRoutineRequestReceipt(requestB);
+
+    await vi.waitFor(() => expect(writeLog).toContain("write-start"));
+    // First writer (reconcile) committed: removed B from memory
+    expect(h.manager.routineRequestReceipt("reconcile-a")).not.toBeNull();
+    expect(h.manager.routineRequestReceipt("reconcile-b")).toBeNull();
+
+    resolveFirst!();
+    await expect(reconcilePromise).resolves.toBe(1);
+
+    // forget(B) runs in the serialized queue after reconcile completes.
+    // Since B was already removed by reconcile, forget(B) is a no-op and returns false.
+    await expect(forgetBPromise).resolves.toBe(false);
+
+    // Only A remains
+    expect(h.manager.routineRequestReceipt("reconcile-a")).not.toBeNull();
+    expect(h.manager.routineRequestReceipt("reconcile-b")).toBeNull();
+  });
 });

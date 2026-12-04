@@ -496,13 +496,14 @@ export class RoutineManager {
 
   /** Unsettled receipts are never count-evicted: an open card keeps its exactly-once recovery for its whole life. */
   async forgetRoutineRequestReceipt(request: RoutineRequestCommit): Promise<boolean> {
-    const receipt = this.matchingRoutineRequestReceipt(request);
-    if (!receipt) return false;
-    const index = this.routineRequestReceipts.indexOf(receipt);
-    await this.commitReceipts(() => {
+    return this.serializedReceiptMutation(() => {
+      const receipt = this.matchingRoutineRequestReceipt(request);
+      if (!receipt) return { result: false as const, before: null };
+      const index = this.routineRequestReceipts.indexOf(receipt);
+      const before = this.routineRequestReceipts.map((r) => ({ ...r }));
       this.routineRequestReceipts.splice(index, 1);
+      return { result: true as const, before };
     });
-    return true;
   }
 
   forgetRoutineRequestReceiptsForThread(threadId: string): number {
@@ -516,14 +517,15 @@ export class RoutineManager {
   }
 
   async reconcileRoutineRequestReceipts(reachable: readonly RoutineRequestOwner[]): Promise<number> {
-    const keys = new Set(reachable.map(routineRequestOwnerKey));
-    const kept = this.routineRequestReceipts.filter((receipt) => keys.has(routineRequestOwnerKey(receipt)));
-    const removed = this.routineRequestReceipts.length - kept.length;
-    if (removed === 0) return 0;
-    await this.commitReceipts(() => {
+    return this.serializedReceiptMutation(() => {
+      const keys = new Set(reachable.map(routineRequestOwnerKey));
+      const kept = this.routineRequestReceipts.filter((receipt) => keys.has(routineRequestOwnerKey(receipt)));
+      const removed = this.routineRequestReceipts.length - kept.length;
+      if (removed === 0) return { result: 0 as const, before: null };
+      const before = this.routineRequestReceipts.map((r) => ({ ...r }));
       this.routineRequestReceipts = kept;
+      return { result: removed as number, before };
     });
-    return removed;
   }
 
   isActiveThread(threadId: string): boolean {
@@ -1557,17 +1559,21 @@ export class RoutineManager {
     }
   }
 
-  /** Async durable commit for receipt-only mutations through the serialized queue. Snapshots
-   *  routineRequestReceipts before the mutation and restores them if saveDurable fails. */
-  private async commitReceipts(mutate: () => void): Promise<void> {
-    const before = this.routineRequestReceipts.map((receipt) => ({ ...receipt }));
+  /** Generalized serialized receipt mutation: the callback receives nothing and must return
+   *  `{ result: T, before: RoutineRequestReceipt[] | null }` with the public return value and the
+   *  pre-mutation snapshot (null when no write is needed). The snapshot is taken inside
+   *  the serialized callback, immediately before the mutation, so concurrent calls never
+   *  interleave their selection and mutation. */
+  private async serializedReceiptMutation<T>(fn: () => { result: T; before: RoutineRequestReceipt[] | null }): Promise<T> {
     return this.serialized(async () => {
-      mutate();
+      const { result, before } = fn();
+      if (before === null) return result;
       try { await this.saveDurable(); }
       catch (error) {
         this.routineRequestReceipts = before;
         throw error;
       }
+      return result;
     });
   }
 
