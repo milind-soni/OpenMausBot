@@ -4,6 +4,7 @@ import { DEPARTMENT_REACHES, departmentSectionKey, normalizeDepartmentPeople, ty
 import type { WireBot } from "../../shared/wire.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { readDepartmentCoordination, readDepartmentMeta, writeDepartmentCoordination, writeDepartmentDefaults, writeDepartmentMembers } from "../section-context.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { TeamComputers } from "../team-computers.ts";
@@ -44,7 +45,7 @@ const defaultsBodySchema = z.object({
     effort: z.enum(["low", "medium", "high", "max", "xhigh"]).optional(),
   }).strict().nullable().optional(),
   approvalMode: z.enum(["ask", "auto"]).nullable().optional(),
-  mcpServers: z.array(z.string().min(1).max(80)).max(50).nullable().optional(),
+  mcpServers: z.array(z.string().min(1).max(80)).max(MAX_MCP_SERVERS_TOTAL).nullable().optional(),
   soul: z.string().max(12_000).nullable().optional(),
 }).strict();
 
