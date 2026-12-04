@@ -1806,7 +1806,7 @@ describe("RoutineManager", () => {
     expect(new RoutineManager(h.options).listRoutines().map((routine) => routine.name).sort()).toEqual(["Added later", "Valid interval"]);
   });
 
-  it("persists confirmation receipts with the scheduler mutation and removes them after settlement", () => {
+  it("persists confirmation receipts with the scheduler mutation and removes them after settlement", async () => {
     const h = harness();
     const routine = h.manager.create({
       name: "Before",
@@ -1842,8 +1842,8 @@ describe("RoutineManager", () => {
     })).toThrow(/does not match/);
     expect(reloaded.listRoutines()[0]!.name).toBe("After");
 
-    expect(reloaded.reconcileRoutineRequestReceipts([request])).toBe(0);
-    expect(reloaded.forgetRoutineRequestReceipt(request)).toBe(true);
+    await expect(reloaded.reconcileRoutineRequestReceipts([request])).resolves.toBe(0);
+    await expect(reloaded.forgetRoutineRequestReceipt(request)).resolves.toBe(true);
     expect(new RoutineManager(h.options).routineRequestReceipt(request.requestId)).toBeNull();
   });
 
@@ -5000,5 +5000,149 @@ describe("event serialization (S4b1b)", () => {
     // Now tick starts it
     await h.manager.tick();
     expect(h.started).toHaveLength(1);
+  });
+});
+
+describe("routine request receipt durability (S4b2a-groupA)", () => {
+  it("forgetRoutineRequestReceipt returns true and removes receipt only after the write resolves", async () => {
+    const h = harness();
+    let resolveWrite: () => void;
+    const writeGate = new Promise<void>((resolve) => { resolveWrite = resolve; });
+    const log: string[] = [];
+    h.options.writeDocument = async () => {
+      log.push("write-start");
+      await writeGate;
+      log.push("write-end");
+    };
+
+    const routine = h.manager.create({
+      name: "Receipt test", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const request = {
+      requestId: "request-receipt-async",
+      messageId: "message-async",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "f".repeat(64),
+    };
+    h.manager.update(routine.id, { name: "After" }, request);
+
+    const forgetPromise = h.manager.forgetRoutineRequestReceipt(request);
+    await vi.waitFor(() => expect(log).toContain("write-start"));
+    // The mutation runs before the write, so the receipt is already removed from memory
+    expect(h.manager.routineRequestReceipt(request.requestId)).toBeNull();
+    expect(log).not.toContain("write-end");
+
+    resolveWrite!();
+    await expect(forgetPromise).resolves.toBe(true);
+    expect(log).toContain("write-end");
+  });
+
+  it("forgetRoutineRequestReceipt restores receipt and rejects on a failing writeDocument", async () => {
+    const h = harness();
+    h.options.writeDocument = async () => { throw new Error("disk full"); };
+
+    const routine = h.manager.create({
+      name: "Receipt fail test", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const request = {
+      requestId: "request-receipt-fail",
+      messageId: "message-fail",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "g".repeat(64),
+    };
+    h.manager.update(routine.id, { name: "After" }, request);
+
+    await expect(h.manager.forgetRoutineRequestReceipt(request)).rejects.toThrow("disk full");
+    // Receipt is restored after the write fails
+    expect(h.manager.routineRequestReceipt(request.requestId)).not.toBeNull();
+  });
+
+  it("reconcileRoutineRequestReceipts returns removed count and removes receipts only after the write resolves", async () => {
+    const h = harness();
+    let resolveWrite: () => void;
+    const writeGate = new Promise<void>((resolve) => { resolveWrite = resolve; });
+    const log: string[] = [];
+    h.options.writeDocument = async () => {
+      log.push("write-start");
+      await writeGate;
+      log.push("write-end");
+    };
+
+    const routine = h.manager.create({
+      name: "Reconcile test", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const request = {
+      requestId: "request-reconcile-async",
+      messageId: "message-reconcile",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "h".repeat(64),
+    };
+    h.manager.update(routine.id, { name: "After" }, request);
+
+    const reconcilePromise = h.manager.reconcileRoutineRequestReceipts([]);
+    await vi.waitFor(() => expect(log).toContain("write-start"));
+    // The mutation runs before the write, so the receipt is already removed from memory
+    expect(h.manager.routineRequestReceipt(request.requestId)).toBeNull();
+    expect(log).not.toContain("write-end");
+
+    resolveWrite!();
+    await expect(reconcilePromise).resolves.toBe(1);
+    expect(log).toContain("write-end");
+  });
+
+  it("reconcileRoutineRequestReceipts restores receipts and rejects on a failing writeDocument", async () => {
+    const h = harness();
+    h.options.writeDocument = async () => { throw new Error("disk full"); };
+
+    const routine = h.manager.create({
+      name: "Reconcile fail test", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
+    const request = {
+      requestId: "request-reconcile-fail",
+      messageId: "message-reconcile-fail",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "i".repeat(64),
+    };
+    h.manager.update(routine.id, { name: "After" }, request);
+
+    await expect(h.manager.reconcileRoutineRequestReceipts([])).rejects.toThrow("disk full");
+    // Receipt is restored after the write fails
+    expect(h.manager.routineRequestReceipt(request.requestId)).not.toBeNull();
+  });
+
+  it("forgetRoutineRequestReceipt returns false when no matching receipt exists (no write)", async () => {
+    const h = harness();
+    const result = await h.manager.forgetRoutineRequestReceipt({
+      requestId: "nonexistent",
+      messageId: "msg",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "create" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "x".repeat(64),
+    });
+    expect(result).toBe(false);
+  });
+
+  it("reconcileRoutineRequestReceipts returns 0 when no receipts match (no write)", async () => {
+    const h = harness();
+    const result = await h.manager.reconcileRoutineRequestReceipts([]);
+    expect(result).toBe(0);
   });
 });

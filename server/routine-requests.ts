@@ -1036,7 +1036,7 @@ export class RoutineRequestService {
     if (!automatic) return proposal;
     let result: ResolveRoutineRequestResult;
     try {
-      result = this.resolve({ botId, threadId, requestId, behavior: "allow" });
+      result = await this.resolve({ botId, threadId, requestId, behavior: "allow" });
     } catch (error) {
       result = { claimed: true, state: "invalid", error: error instanceof Error ? error.message : String(error), status: error instanceof RoutineRequestError ? error.status : 400 };
     }
@@ -1197,12 +1197,12 @@ export class RoutineRequestService {
   }
 
   /** Claims a card even after it settled: a duplicate click must never fall through to a provider that did not create the request id. */
-  resolve(args: {
+  async resolve(args: {
     botId: string;
     threadId: string;
     requestId: string;
     behavior: string | undefined;
-  }): ResolveRoutineRequestResult {
+  }): Promise<ResolveRoutineRequestResult> {
     const message = this.store
       .messagesFor(args.threadId)
       .find((candidate) => candidate.card?.requestId === args.requestId && candidate.card.routineRequest);
@@ -1220,7 +1220,7 @@ export class RoutineRequestService {
     const parsedPayload = routineRequestCardDataSchema.safeParse(rawPayload);
     if (!parsedPayload.success) {
       if (card.answered) return { claimed: true, state: "already_settled", behavior: card.answered };
-      const recovered = this.settleCommittedReceipt(args, message.id, card);
+      const recovered = await this.settleCommittedReceipt(args, message.id, card);
       if (recovered) return recovered;
       // Deny stays possible when an old payload fails today's schema; otherwise the card owns the composer forever.
       if (args.behavior === "deny") {
@@ -1235,7 +1235,7 @@ export class RoutineRequestService {
     }
     const payload: RoutineRequestCardData = parsedPayload.data;
     if (payload.requestId !== args.requestId) {
-      const recovered = this.settleCommittedReceipt(args, message.id, card);
+      const recovered = await this.settleCommittedReceipt(args, message.id, card);
       if (recovered) return recovered;
       if (args.behavior === "deny") {
         this.store.patchMessage(args.threadId, message.id, { card: { ...card, answered: "deny", held: undefined } });
@@ -1244,7 +1244,7 @@ export class RoutineRequestService {
       return { claimed: true, state: "invalid", error: "This routine request id does not match its confirmation card", status: 400 };
     }
     if (payload.botId !== args.botId || payload.threadId !== args.threadId) {
-      const recovered = this.settleCommittedReceipt(args, message.id, card);
+      const recovered = await this.settleCommittedReceipt(args, message.id, card);
       if (recovered) return recovered;
       if (args.behavior === "deny") {
         this.store.patchMessage(args.threadId, message.id, { card: { ...card, answered: "deny", held: undefined } });
@@ -1253,7 +1253,7 @@ export class RoutineRequestService {
       return { claimed: true, state: "invalid", error: "This routine request belongs to another conversation", status: 403 };
     }
     if (card.answered) {
-      this.forgetSettledReceipt(payload, message.id);
+      await this.forgetSettledReceipt(payload, message.id);
       return { claimed: true, state: "already_settled", behavior: card.answered };
     }
 
@@ -1271,7 +1271,7 @@ export class RoutineRequestService {
         ) {
           throw new RoutineRequestError("This routine request does not match its durable commit receipt", 409);
         }
-        return this.settleApplied(
+        return await this.settleApplied(
           args.threadId,
           message.id,
           card,
@@ -1298,7 +1298,7 @@ export class RoutineRequestService {
         if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
       }
       const resultId = this.apply(payload, message.id, fingerprint);
-      return this.settleApplied(args.threadId, message.id, card, payload, resultId);
+      return await this.settleApplied(args.threadId, message.id, card, payload, resultId);
     } catch (error) {
       const status = error instanceof RoutineRequestError ? error.status : 400;
       const detail = error instanceof Error ? error.message : String(error);
@@ -1315,14 +1315,14 @@ export class RoutineRequestService {
     }
   }
 
-  private settleApplied(
+  private async settleApplied(
     threadId: string,
     messageId: string,
     card: RoutineRequestOptionCard,
     payload: RoutineRequestCardData,
     resultId: string,
     appliedAt = this.now(),
-  ): ResolveRoutineRequestResult {
+  ): Promise<ResolveRoutineRequestResult> {
     const applied: RoutineRequestCardData = {
       ...payload,
       appliedAt,
@@ -1332,19 +1332,19 @@ export class RoutineRequestService {
       card: { ...card, answered: "allow", held: undefined, routineRequest: applied },
     });
     if (!settled) throw new RoutineRequestError("This routine confirmation card is no longer available", 409);
-    this.forgetSettledReceipt(payload, messageId);
+    await this.forgetSettledReceipt(payload, messageId);
     return { claimed: true, state: "applied", action: payload.operation.action, resultId };
   }
 
-  private forgetSettledReceipt(payload: RoutineRequestCardData, messageId: string): void {
-    this.forgetReceipt(requestCommit(payload, messageId));
+  private async forgetSettledReceipt(payload: RoutineRequestCardData, messageId: string): Promise<void> {
+    await this.forgetReceipt(requestCommit(payload, messageId));
   }
 
-  private settleCommittedReceipt(
+  private async settleCommittedReceipt(
     args: { botId: string; threadId: string; requestId: string },
     messageId: string,
     card: RoutineRequestOptionCard,
-  ): ResolveRoutineRequestResult | null {
+  ): Promise<ResolveRoutineRequestResult | null> {
     const receipt = this.routines.routineRequestReceipt(args.requestId);
     if (!receipt) return null;
     if (receipt.botId !== args.botId || receipt.threadId !== args.threadId || receipt.messageId !== messageId) {
@@ -1366,7 +1366,7 @@ export class RoutineRequestService {
         status: 409,
       };
     }
-    this.forgetReceipt(receipt);
+    await this.forgetReceipt(receipt);
     return {
       claimed: true,
       state: "applied",
@@ -1375,11 +1375,8 @@ export class RoutineRequestService {
     };
   }
 
-  private forgetReceipt(request: RoutineRequestCommit): void {
-    try {
-      this.routines.forgetRoutineRequestReceipt(request);
-    } catch {
-    }
+  private async forgetReceipt(request: RoutineRequestCommit): Promise<void> {
+    await this.routines.forgetRoutineRequestReceipt(request);
   }
 
   private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string): string {

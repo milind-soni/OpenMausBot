@@ -495,11 +495,11 @@ export class RoutineManager {
   }
 
   /** Unsettled receipts are never count-evicted: an open card keeps its exactly-once recovery for its whole life. */
-  forgetRoutineRequestReceipt(request: RoutineRequestCommit): boolean {
+  async forgetRoutineRequestReceipt(request: RoutineRequestCommit): Promise<boolean> {
     const receipt = this.matchingRoutineRequestReceipt(request);
     if (!receipt) return false;
     const index = this.routineRequestReceipts.indexOf(receipt);
-    this.commitMutation(() => {
+    await this.commitReceipts(() => {
       this.routineRequestReceipts.splice(index, 1);
     });
     return true;
@@ -515,12 +515,12 @@ export class RoutineManager {
     return removed;
   }
 
-  reconcileRoutineRequestReceipts(reachable: readonly RoutineRequestOwner[]): number {
+  async reconcileRoutineRequestReceipts(reachable: readonly RoutineRequestOwner[]): Promise<number> {
     const keys = new Set(reachable.map(routineRequestOwnerKey));
     const kept = this.routineRequestReceipts.filter((receipt) => keys.has(routineRequestOwnerKey(receipt)));
     const removed = this.routineRequestReceipts.length - kept.length;
     if (removed === 0) return 0;
-    this.commitMutation(() => {
+    await this.commitReceipts(() => {
       this.routineRequestReceipts = kept;
     });
     return removed;
@@ -1555,6 +1555,20 @@ export class RoutineManager {
       catch (cleanupError) { console.error("routine: could not discard uncommitted results thread", cleanupError); }
       throw error;
     }
+  }
+
+  /** Async durable commit for receipt-only mutations through the serialized queue. Snapshots
+   *  routineRequestReceipts before the mutation and restores them if saveDurable fails. */
+  private async commitReceipts(mutate: () => void): Promise<void> {
+    const before = this.routineRequestReceipts.map((receipt) => ({ ...receipt }));
+    return this.serialized(async () => {
+      mutate();
+      try { await this.saveDurable(); }
+      catch (error) {
+        this.routineRequestReceipts = before;
+        throw error;
+      }
+    });
   }
 
   /** Lands at the end of the running save batch (server/save-batch.ts); what a caller rolls back on failure uses save. */ private saveLater() { saveSoon(this, () => this.save()); }
