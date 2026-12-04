@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { cloudHomeConfiguration } from "../server/cloud-home.ts";
 import { cloudHomeChildEnvironments } from "../server/cloud-home-start.ts";
+import { DATA_FORMAT } from "../server/data-format.ts";
 
 // The published images: the self-hosted server (the default target) and the
 // Cloud home. A pull downloads every layer whose digest changed, and a layer's
@@ -271,6 +272,25 @@ describe("container images", () => {
     for (const build of [server, home]) expect(build.with!["build-args"]).toContain("CHROMIUM_CACHE_TAG=${{ steps.keys.outputs.chromium }}");
     expect(home.with!["build-args"]).toContain("CLOUD_HOME_ENGINES=${{ steps.keys.outputs.engines }}");
     expect(home.with!["build-args"]).toContain("ENGINES_CACHE_TAG=${{ steps.keys.outputs.engines_tag }}");
+  });
+
+  it.skipIf(process.platform === "win32")("labels both published images with the data formats this commit reads and writes, outside the layers", () => {
+    const steps = workflow.jobs.publish.steps as { id?: string; run?: string; with?: Record<string, string> }[];
+    const format = steps.findIndex(step => step.id === "data-format");
+    const metas = ["meta", "home-meta"].map(id => steps.findIndex(step => step.id === id));
+    for (const meta of metas) {
+      expect(meta).toBeGreaterThan(format);
+      expect(steps[meta]!.with!.labels).toBe("${{ steps.data-format.outputs.labels }}");
+    }
+    expect(format).toBeGreaterThanOrEqual(0);
+    expect(dockerfile).not.toContain("org.openmausbot.data-format");
+    const root = mkdtempSync(join(tmpdir(), "omb-data-format-labels-"));
+    temporaryDirectories.push(root);
+    const output = join(root, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-e", "-c", steps[format]!.run!], { cwd: join(import.meta.dirname, ".."), env: { PATH: process.env.PATH, GITHUB_OUTPUT: output }, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(output, "utf8")).toBe(`labels<<EOF\norg.openmausbot.data-format.reads=${DATA_FORMAT.reads}\norg.openmausbot.data-format.writes=${DATA_FORMAT.writes}\nEOF\n`);
   });
 
   it("keys the browser and engine layers on the versions they install, so a release rebuilds them", () => {
