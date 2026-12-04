@@ -21,7 +21,14 @@ let known: PlacesTogetherState | null = null;
 let answered = false;
 let watching = 0, unsubscribe: (() => void) | null = null;
 const listeners = new Set<() => void>();
-const publish = (next: PlacesTogetherState | null) => { known = next ?? null; answered = true; for (const listener of listeners) listener(); };
+/** Each own server's name as main last gave it, kept while a bot of it may still be open here after main stops listing it. */
+const serverNames = new Map<string, string>();
+const publish = (next: PlacesTogetherState | null) => {
+  known = next ?? null;
+  answered = true;
+  for (const place of next?.places ?? []) if (place.name && /^s[0-9a-f]{8}$/.test(place.key)) serverNames.set(place.key, place.name);
+  for (const listener of listeners) listener();
+};
 const read = () => { void bridge()?.state().then(publish, () => publish(null)); };
 
 function subscribe(listener: () => void): () => void {
@@ -132,11 +139,12 @@ export function openOtherPlaceBot(id: string, key?: string): void {
  * last listed it; null for My Cloud, which every page words itself, and for a place main does not list. */
 export function ownServerName(idOrKey: string | null | undefined): string | null {
   const key = /^(s[0-9a-f]{8})(?::|$)/.exec(idOrKey ?? "")?.[1];
-  return (key && known?.places?.find((place) => place.key === key)?.name) || null;
+  return (key && serverNames.get(key)) || null;
 }
 
 export function resetPlacesTogetherForTest(): void {
   known = null;
+  serverNames.clear();
   answered = false;
   watching = 0;
   unsubscribe = null;

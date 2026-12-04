@@ -229,11 +229,13 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
     /** A server's session goes the moment its place is no longer listed as the person's own, is another server, is one
      * this window is signed out of, or is behind a tunnel that is not up. Then any sign-out still owed is sent. */
     reconcile() {
-      for (const key of new Set([...held.keys(), ...minting.keys()])) {
+      const gone = [...new Set([...held.keys(), ...minting.keys()])].filter((key) => {
         const place = reachable(key), had = held.get(key);
-        if (!place || place.state === "signed-out" || (had && !sameServer(place, had))) void closeServer(key);
-      }
-      return owed.length ? settleOwed() : Promise.resolve();
+        return !place || place.state === "signed-out" || (had && !sameServer(place, had));
+      });
+      // The session leaves this computer's server now; what is asked of the server it was made at follows.
+      const before = owed;
+      return Promise.all(gone.map(closeServer)).then(() => (before.length ? settleOwed() : undefined));
     },
     /** Whether a session is open now (tests and the log). */
     open: (place = CLOUD) => (place === CLOUD ? session !== null : held.has(place)),
