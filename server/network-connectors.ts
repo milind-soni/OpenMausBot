@@ -26,8 +26,6 @@ const CODE_MS = 30 * 60_000;
 const PING_MS = 10_000;
 /** A bot's connection waits this long for its connector to come back (a Cloud that just woke) before it is refused. */
 const LINK_WAIT_MS = 10_000;
-/** Wrong codes: past this many in the window, every enrolment is refused until it passes. */
-const ENROL_FAILURES = 10, ENROL_WINDOW_MS = 10 * 60_000;
 
 const connectorSchema = z.object({
   id: z.string().regex(/^nc_[\w-]{12}$/),
@@ -64,7 +62,6 @@ export class NetworkConnectorStore {
   readonly #file: string;
   readonly #now: () => number;
   #data: z.infer<typeof fileSchema>;
-  #failures: number[] = [];
 
   constructor(file: string, now: () => number = Date.now) {
     this.#file = file;
@@ -100,15 +97,12 @@ export class NetworkConnectorStore {
     return code;
   }
 
-  /** Trades a one-time code for the connector's secret; null for a wrong, used or expired code, or while too many wrong
-   * codes were tried. */
+  /** Trades a one-time code (160 random bits) for the connector's secret; null for a wrong, used or expired code. */
   enrol(code: string): { connector: NetworkConnector; secret: string } | null {
     const now = this.#now();
-    this.#failures = this.#failures.filter((at) => now - at < ENROL_WINDOW_MS);
-    if (this.#failures.length >= ENROL_FAILURES) return null;
     const connector = /^ncc_[\w-]{20,60}$/.test(code)
       ? this.#data.connectors.find((entry) => entry.code !== null && sameHash(entry.code.hash, code)) : undefined;
-    if (!connector || connector.code!.expiresAt < now) { this.#failures.push(now); return null; }
+    if (!connector || connector.code!.expiresAt < now) return null;
     const secret = randomBytes(32).toString("base64url");
     const enrolled = { ...connector, secretHash: hash(secret).toString("hex"), code: null, enrolledAt: now };
     this.#replace(enrolled);
@@ -215,7 +209,8 @@ export class NetworkLinks {
 
   /** The connector an admin listed this site under, whatever its state; null for a site none lists. */
   route(target: { host: string; port: number }): NetworkRoute | null {
-    const connector = this.#connectors().find((entry) => entry.secretHash !== null && entry.sites.some((raw) => {
+    // Enrolled or not: a site an admin listed is the team's own from that moment, so it never goes out to the internet.
+    const connector = this.#connectors().find((entry) => entry.sites.some((raw) => {
       const site: NetworkSite | null = parseNetworkSite(raw);
       return site !== null && siteMatches(site, target);
     }));
@@ -253,10 +248,11 @@ let current: NetworkLinks | null = null;
 export function setNetworkLinks(links: NetworkLinks | null): void { current = links; }
 export const networkRoute = (target: { host: string; port: number }): NetworkRoute | null => current?.route(target) ?? null;
 
-/** One line for a bot's instructions naming the team's own sites it can reach, and through which connector. */
-export function networkSitesPrompt(connectors: readonly NetworkConnector[], status: (id: string) => NetworkLinksStatus): string {
+/** One line for a bot's instructions naming the team's own sites it can reach, and through which connector. It never
+ * says whether a connector is online, so a link coming and going leaves every bot's instructions as they were. */
+export function networkSitesPrompt(connectors: readonly NetworkConnector[]): string {
   const enrolled = connectors.filter((connector) => connector.secretHash !== null);
   if (!enrolled.length) return "";
-  const parts = enrolled.map((connector) => `${connector.sites.join(", ")} (through "${connector.name}", ${status(connector.id).online ? "online" : "offline now"})`);
+  const parts = enrolled.map((connector) => `${connector.sites.join(", ")} (through "${connector.name}")`);
   return `\n\nYour shell reaches these sites inside the team's own network, by name, with curl or any HTTP client: ${parts.join("; ")}. Nothing else in that network is reachable, and a site whose connector is offline answers 503: say so rather than trying another way.`;
 }

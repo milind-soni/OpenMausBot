@@ -22,24 +22,25 @@ const CONNECT_MS = 10_000, PING_MS = 20_000, SILENT_MS = 60_000, ASLEEP_MS = 150
 const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
 const stop = (line) => { console.error(line); process.exit(1); };
 
-/** Whether `target` may be connected under the config's `allow` list; a range is checked against what the name
- * resolves to inside this network. */
+/** Where `target` may be connected under the config's `allow` list: its own host for a listed name or address, the
+ * checked address for a name inside a listed range, or null. */
 export async function allowed(allow, target, resolve = async (host) => (await lookup(host, { all: true })).map((entry) => entry.address)) {
   const sites = allow.map(parseNetworkSite).filter(Boolean);
-  if (sites.some((site) => siteMatches(site, target))) return true;
+  if (sites.some((site) => siteMatches(site, target))) return target.host;
   const ranges = sites.filter((site) => site.host.includes("/") && site.port === target.port);
-  if (!ranges.length || isIP(target.host)) return false;
+  if (!ranges.length || isIP(target.host)) return null;
   const addresses = await resolve(target.host).catch(() => []);
-  return addresses.length > 0 && addresses.every((address) => ranges.some((site) => siteMatches(site, { host: address, port: target.port })));
+  return addresses.length > 0 && addresses.every((address) => ranges.some((site) => siteMatches(site, { host: address, port: target.port }))) ? addresses[0] : null;
 }
 
 /** Connects one stream the Cloud opened, if the config allows it. */
 export async function acceptTarget(allow, target, connectTo = connect) {
   const host = typeof target.host === "string" ? target.host : "", port = Number(target.port);
   if (target.chrome || !host || !Number.isInteger(port) || port < 1 || port > 65_535) return { refused: "unsupported" };
-  if (!(await allowed(allow, { host, port }))) { log(`refused ${host}:${port}: not in this connector's allow list`); return { refused: "not-allowed" }; }
+  const to = await allowed(allow, { host, port });
+  if (!to) { log(`refused ${host}:${port}: not in this connector's allow list`); return { refused: "not-allowed" }; }
   return new Promise((done) => {
-    const socket = connectTo({ host, port });
+    const socket = connectTo({ host: to, port });
     const timer = setTimeout(() => { socket.destroy(); done({ failed: "timeout" }); }, CONNECT_MS);
     socket.once("connect", () => { clearTimeout(timer); log(`open ${host}:${port}`); done({ socket }); });
     socket.once("error", (error) => { clearTimeout(timer); log(`failed ${host}:${port}: ${error.code ?? error.message}`); done({ failed: error.code === "ECONNREFUSED" ? "refused" : "unreachable" }); });
@@ -94,7 +95,7 @@ export async function main(argv = process.argv.slice(2)) {
   try { config = JSON.parse(readFileSync(file, "utf8")); } catch {}
   if (values.code) {
     const cloud = (values.cloud ?? config?.cloud ?? "").replace(/\/+$/, "");
-    if (!/^https?:\/\//.test(cloud)) stop("Give your Cloud's address: --cloud https://…");
+    if (!cloud.startsWith("https://") && !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(cloud)) stop("Give your Cloud's https address: --cloud https://…");
     const enrolled = await enrol(cloud, values.code);
     config = { cloud, id: enrolled.id, secret: enrolled.secret, name: enrolled.name, allow: enrolled.sites };
     writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });

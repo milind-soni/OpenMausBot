@@ -97,7 +97,7 @@ export function createNetworkConnectorRoutes(deps: NetworkConnectorRouteDeps) {
     if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the team's owner or an admin manages network connectors." });
     if (path === "/api/network-connectors" && method === "GET") return json(res, 200, { connectors: deps.store.list().map((connector) => view(connector.id)) });
     if (path === "/api/network-connectors" && method === "POST") {
-      const body = JSON.parse((await readBody(req, 16_000)) || "{}") as { name?: unknown; sites?: unknown };
+      const body = ((await readBody(req, 16_000)) ?? {}) as { name?: unknown; sites?: unknown };
       const name = typeof body.name === "string" ? body.name.trim().slice(0, 60) : "";
       if (!name) return json(res, 400, { error: "Name the connector, as its place: \"Head office\"." });
       const sites = readSites(Array.isArray(body.sites) ? body.sites : []);

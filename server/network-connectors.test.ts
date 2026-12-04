@@ -30,7 +30,7 @@ it("keeps a one-time code and the secret only as hashes, in a file only this ser
   expect(new NetworkConnectorStore(file).verify(connector.id, enrolled.secret)).not.toBeNull();
 });
 
-it("takes a code once, never after it expires, and stops taking any after too many wrong ones", () => {
+it("takes a code once and never after it expires, however many wrong ones were tried", () => {
   let now = 1_000_000;
   const { store } = fresh(() => now);
   const first = store.create("Head office", ["snipeit.corp:443"], "owner@acme.test");
@@ -40,10 +40,8 @@ it("takes a code once, never after it expires, and stops taking any after too ma
   now += 31 * 60_000;
   expect(store.enrol(late.code)).toBeNull();
   const good = store.create("Branch", ["branch.corp:443"], "owner@acme.test");
-  for (let i = 0; i < 10; i++) store.enrol(`ncc_${"a".repeat(27)}${i}`);
-  expect(store.enrol(good.code), "locked while too many wrong codes were tried").toBeNull();
-  now += 11 * 60_000;
-  expect(store.enrol(store.renew(good.connector.id)!)).not.toBeNull();
+  for (let i = 0; i < 50; i++) expect(store.enrol(`ncc_${"a".repeat(27)}${i}`)).toBeNull();
+  expect(store.enrol(good.code), "junk codes never lock anyone out").not.toBeNull();
 });
 
 it("a new code for a connector ends its old secret, and removing one forgets it", () => {
@@ -71,10 +69,11 @@ it("routes only an enrolled connector's listed sites, and tells bots which sites
   expect(links.route({ host: "snipeit.corp", port: 443 })?.name).toBe("Head office");
   expect(links.route({ host: "desk.help.corp", port: 443 })?.name).toBe("Head office");
   expect(links.route({ host: "snipeit.corp", port: 80 })).toBeNull();
-  expect(links.route({ host: "wms.corp", port: 443 }), "not enrolled yet").toBeNull();
+  expect(links.route({ host: "wms.corp", port: 443 })?.name, "listed but not enrolled yet: still the team's, never the internet's").toBe("Warehouse");
   expect(links.route({ host: "github.com", port: 443 })).toBeNull();
-  expect(networkSitesPrompt(store.list(), (id) => links.status(id))).toContain('snipeit.corp:443, *.help.corp:443 (through "Head office", offline now)');
-  expect(networkSitesPrompt([pending.connector], (id) => links.status(id))).toBe("");
+  expect(networkSitesPrompt(store.list())).toContain('snipeit.corp:443, *.help.corp:443 (through "Head office")');
+  expect(networkSitesPrompt(store.list()), "no link state in the instructions").not.toMatch(/offline now|, online\)/);
+  expect(networkSitesPrompt([pending.connector])).toBe("");
   links.close();
 });
 
@@ -88,7 +87,7 @@ it("lets only the team's owner or an admin list, add and remove connectors, and 
       req: {} as never, res: {} as never, url: new URL(`https://x${path}`), path, method,
       auth: { kind: "session", scopes: admin ? ["admin", "client"] : ["client"] } as never,
       json: ((_res: unknown, status: number, value: unknown) => { answer = { status, body: value }; }) as never,
-      readBody: (async () => JSON.stringify(body)) as never,
+      readBody: (async () => body) as never,
     } satisfies RouteContext;
     const passed = await routes(ctx);
     return passed === PASS ? "pass" : answer!;

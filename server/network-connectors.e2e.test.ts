@@ -25,7 +25,7 @@ const resolved: string[] = [];
 let program: ChildProcess | null = null, output = "";
 
 function run(args: string[], cwd: string): ChildProcess {
-  const child = spawn(process.execPath, [join(cwd, "network-connector.mjs"), ...args], { cwd, env: { PATH: process.env.PATH ?? "" } });
+  const child = spawn(process.execPath, [join(cwd, "network-connector.mjs"), ...args], { cwd, env: { PATH: process.env.PATH ?? "", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
   child.stdout!.on("data", (chunk) => { output += chunk; });
   child.stderr!.on("data", (chunk) => { output += chunk; });
   return child;
