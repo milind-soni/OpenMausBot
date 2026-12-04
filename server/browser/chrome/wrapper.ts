@@ -115,12 +115,17 @@ function boxedLaunch(box: LauncherBox, chrome: string): string[] {
 
 export function writeLauncher(path: string, settings: LauncherSettings, platform: NodeJS.Platform = process.platform): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  if (platform === "win32" && isWindowsLauncher(basename(path))) {
-    writeFileAtomic(join(dirname(path), WINDOWS_LAUNCHER_ARGUMENTS), windowsLauncherArguments(settings), { mode: 0o600 });
+  const [, argumentsFile] = launcherFiles(path, platform);
+  if (argumentsFile) {
+    writeFileAtomic(argumentsFile, windowsLauncherArguments(settings), { mode: 0o600 });
     return;
   }
   writeFileAtomic(path, launcherScript(settings, platform), { mode: 0o700 });
   if (platform !== "win32") chmodSync(path, 0o700);
+}
+
+export function launcherFiles(path: string, platform: NodeJS.Platform = process.platform): string[] {
+  return platform === "win32" && isWindowsLauncher(basename(path)) ? [path, join(dirname(path), WINDOWS_LAUNCHER_ARGUMENTS)] : [path];
 }
 
 type Run = (file: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv) => Promise<string>;

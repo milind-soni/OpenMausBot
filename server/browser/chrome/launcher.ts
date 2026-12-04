@@ -14,7 +14,7 @@ import { needsNoSandbox, type ChromeIdentity } from "./identity.ts";
 import { installChromeForTesting, type ChromeForTestingPin, type DownloadProgress } from "./install.ts";
 import { chromeHost, installedGoogleChrome, resolveChromePlan, type ChromeEngine, type ChromeHost, type ChromePlan, type FoundChrome } from "./resolve.ts";
 import { IdentitySidecars } from "./sidecar.ts";
-import { browserLanguage, browserTimeZone, buildWindowsLauncher, languageList, launcherPath, primaryScreen, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
+import { browserLanguage, browserTimeZone, buildWindowsLauncher, languageList, launcherFiles, launcherPath, primaryScreen, windowsLauncherPath, writeLauncher, type LauncherBox, type LauncherSettings, type Screen } from "./wrapper.ts";
 import { BROWSER_CGROUP_ENV, browserCgroupDir } from "../memory-cgroup.ts";
 
 type Ready = { kind: "ready"; chrome: FoundChrome; identity: ChromeIdentity; product: string; fingerprint: string; launcher?: LauncherSettings };
@@ -263,7 +263,7 @@ export class ChromeLauncher implements BrowserLaunch {
   }
 
   private launcherMissing(state: State): boolean {
-    return state.kind === "ready" && state.launcher !== undefined && !existsSync(this.path);
+    return state.kind === "ready" && state.launcher !== undefined && !launcherFiles(this.path, this.options.platform).every((file) => existsSync(file));
   }
 
   private fingerprintOr(state: Ready): string {
