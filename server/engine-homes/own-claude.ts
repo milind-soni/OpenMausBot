@@ -56,6 +56,12 @@ export function ownClaudeAccount(instanceId: string): OwnClaudeAccount | undefin
   return accounts.get(instanceId);
 }
 
+/** Whether turns on this account run on one person's own subscription. Its limits and sign-outs are then that person's,
+ * so none may become a hold, a note or a reset time in anyone else's conversation. */
+export function runsOnOwnSubscription(instanceId: string | undefined): boolean {
+  return Boolean(instanceId && accounts.has(instanceId));
+}
+
 /** The id a person's own sign-in flow goes by: never another person's or the account's own. */
 export const ownFlowId = (instanceId: string, person: string) => `${instanceId}.own-${person}`;
 
