@@ -100,6 +100,35 @@ describe("BoxRunner.wrap", () => {
     const runner = new BoxRunner({ bwrap: "/usr/bin/bwrap", bridge, setup: { ...setup, mutate: new Set(["env-all" as const]) }, denyEnv: new Set() });
     expect(runner.wrap({ command: "x", args: [], env: { OMB_CLOUD_BOOTSTRAP_SECRET: "s", EMPTY: undefined } }).env).toMatchObject({ OMB_CLOUD_BOOTSTRAP_SECRET: "s" });
   });
+
+  it("sets ELECTRON_RUN_AS_NODE only for the Node bridge under Electron, and asks box-bridge to strip it for non-Node commands", () => {
+    const electronBridge = { socat: null, bridgeScript: "/app/dist-server/bot-box/box-bridge.js", node: process.execPath };
+    const noElectronRunner = new BoxRunner({ bwrap: "/usr/bin/bwrap", bridge: electronBridge, setup, denyEnv: new Set() });
+    const prev = (process.versions as Record<string, string | undefined>).electron;
+    try {
+      delete (process.versions as Record<string, string | undefined>).electron;
+      const nonElectron = noElectronRunner.wrap({ command: "/usr/local/bin/claude", args: ["-p"], env: { PATH: "/usr/bin" } });
+      expect(nonElectron.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+      expect(nonElectron.args).not.toContain("--clear-run-as-node");
+
+      Object.defineProperty(process.versions, "electron", { value: "43.0.0", configurable: true });
+      const engineWrapped = noElectronRunner.wrap({ command: "/usr/local/bin/claude", args: ["-p"], env: { PATH: "/usr/bin" } });
+      expect(engineWrapped.env.ELECTRON_RUN_AS_NODE).toBe("1");
+      expect(engineWrapped.args).toContain("--clear-run-as-node");
+
+      const probeWrapped = noElectronRunner.wrap({ command: process.execPath, args: ["/app/box-probe.js"], env: { PATH: "/usr/bin", ELECTRON_RUN_AS_NODE: "1" } });
+      expect(probeWrapped.env.ELECTRON_RUN_AS_NODE).toBe("1");
+      expect(probeWrapped.args).not.toContain("--clear-run-as-node");
+
+      const socatRunner = new BoxRunner({ bwrap: "/usr/bin/bwrap", bridge: { ...bridge, node: process.execPath }, setup, denyEnv: new Set() });
+      const socatWrapped = socatRunner.wrap({ command: "/usr/local/bin/claude", args: ["-p"], env: { PATH: "/usr/bin" } });
+      expect(socatWrapped.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+      expect(socatWrapped.args).not.toContain("--clear-run-as-node");
+    } finally {
+      if (prev === undefined) delete (process.versions as Record<string, string | undefined>).electron;
+      else Object.defineProperty(process.versions, "electron", { value: prev, configurable: true });
+    }
+  });
 });
 
 describe("the box's hardening (T0c)", () => {

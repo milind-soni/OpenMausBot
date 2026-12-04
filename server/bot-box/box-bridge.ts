@@ -9,20 +9,22 @@ import { dialRelay } from "./relay.ts";
 
 export interface BridgeSpec { port: number; socket: string }
 
-export function parseBridgeArgs(argv: readonly string[]): { bridges: BridgeSpec[]; relay?: string; command: string[] } {
+export function parseBridgeArgs(argv: readonly string[]): { bridges: BridgeSpec[]; relay?: string; clearRunAsNode?: boolean; command: string[] } {
   const bridges: BridgeSpec[] = [];
   let relay: string | undefined;
+  let clearRunAsNode = false;
   let index = 0;
   for (; index < argv.length; index++) {
     const arg = argv[index]!;
     if (arg === "--") { index++; break; }
+    if (arg === "--clear-run-as-node") { clearRunAsNode = true; continue; }
     const relayMatch = /^--relay=(.+)$/.exec(arg);
     if (relayMatch) { relay = relayMatch[1]!; continue; }
     const match = /^--bridge=(\d{1,5})=(.+)$/.exec(arg);
     if (!match) throw new Error(`box-bridge: unexpected argument ${arg}`);
     bridges.push({ port: Number(match[1]), socket: match[2]! });
   }
-  return { bridges, ...(relay ? { relay } : {}), command: argv.slice(index) };
+  return { bridges, ...(relay ? { relay } : {}), ...(clearRunAsNode ? { clearRunAsNode: true } : {}), command: argv.slice(index) };
 }
 
 /** Listens on 127.0.0.1:port and pipes each connection to the socket; resolves once listening. */
@@ -42,12 +44,15 @@ export function openBridge(spec: BridgeSpec): Promise<Server> {
 }
 
 export async function runBridged(argv: readonly string[]): Promise<number> {
-  const { bridges, relay, command } = parseBridgeArgs(argv);
+  const { bridges, relay, clearRunAsNode, command } = parseBridgeArgs(argv);
   if (!command.length) throw new Error("box-bridge: no command after --");
   const servers = await Promise.all(bridges.map(openBridge));
   for (const server of servers) server.unref();
   if (relay) dialRelay(relay);
-  const child = spawn(command[0]!, command.slice(1), { stdio: "inherit" });
+  const spawnOptions = clearRunAsNode
+    ? { stdio: "inherit" as const, env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "ELECTRON_RUN_AS_NODE")) }
+    : { stdio: "inherit" as const };
+  const child = spawn(command[0]!, command.slice(1), spawnOptions);
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => { try { child.kill(signal); } catch {} });
   return new Promise((resolve) => {
     child.once("error", () => resolve(127));
