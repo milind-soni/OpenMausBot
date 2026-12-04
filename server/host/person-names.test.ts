@@ -100,4 +100,9 @@ describe("the name an admin gives a pairing code", () => {
     seedFromPairing(names, client, "Jessica");
     expect(names.of(client)).toBe("Jessica Alba");
   });
+
+  it("logs and does not throw when saving the seeded name fails", () => {
+    const failing = { ...createPersonNames(dataDir()), save() { throw new Error("disk full"); } };
+    expect(() => seedFromPairing(failing, client, "Jessica")).not.toThrow();
+  });
 });

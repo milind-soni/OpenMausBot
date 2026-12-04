@@ -35,7 +35,12 @@ export interface PersonNames {
 export function seedFromPairing(names: PersonNames, session: Pick<SessionRecord, "id" | "email" | "scopes">, label: string): void {
   if (session.email || session.scopes.includes("admin") || names.of(session)) return;
   const name = cleanDisplayName(label);
-  if (name) names.save(session, name);
+  if (!name) return;
+  try {
+    names.save(session, name);
+  } catch (error) {
+    console.warn("could not save the pairing label as the person's name", error);
+  }
 }
 
 export function createPersonNames(dataDir: string): PersonNames {

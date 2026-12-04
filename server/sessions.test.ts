@@ -883,4 +883,12 @@ describe("a member's own phone on a Team Cloud", () => {
     clock = registry.authenticate(later.token)!.expiresAt;
     expect(registry.memberPhones(), "an ended phone is not listed").toEqual([]);
   });
+
+  it("sends an empty pairingLabel to onSessionIssued for script tokens", () => {
+    const heard: string[] = [];
+    registry.onSessionIssued((session) => heard.push(session.pairingLabel));
+    const { code } = registry.openPairing({ label: "Nightly CI", scopes: ["client"], tokenTtlMs: HOUR });
+    expect(registry.exchange({ code, label: "CI runner", source: "ci" }).ok).toBe(true);
+    expect(heard).toEqual([""]);
+  });
 });
