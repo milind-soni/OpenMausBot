@@ -563,6 +563,9 @@ const bridge = {
   environments: {
     state: () => ipcRenderer.invoke("environments:state"),
     switch: (id) => ipcRenderer.invoke("environments:switch", id),
+    // The ＋'s New bot on…: that saved place opens and makes the bot itself, only from the person's click.
+    newBotThere: (id) => navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("environments:new-bot-there", String(id)) : Promise.reject(new Error("Choose where the new bot lives.")),
     addFromLink: (link, name) => ipcRenderer.invoke("environments:add-from-link", link, name),
     create: (name, dataDir) => ipcRenderer.invoke("environments:create", name, dataDir),
     pickDir: () => ipcRenderer.invoke("environments:pick-dir"),

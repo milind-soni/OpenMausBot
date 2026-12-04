@@ -106,7 +106,7 @@ import { cloudPageSenderAllowed, cloudPlanDisk, cloudUnreachableText, createClou
 import { installCloudFiles } from "./cloud-sync-main.mjs";
 import { createCloudEntry } from "./cloud-entry.mjs"; import { installTeamJoin } from "./team-join-main.mjs";
 import { createLendingTarget } from "./lending-target.mjs"; import { createOpenAtLogin, installOpenAtLogin } from "./open-at-login.mjs";
-import { cleanWorkspaceDir, createCleanWorkspace, profilesDir } from "./clean-workspace.mjs"; import { createLocalProfiles, createProfileRegistry } from "./local-profiles.mjs"; import { createPlaceSwitch } from "./place-switch.mjs"; import { installOneHome } from "./one-home-main.mjs"; import { handSaved, installOwnHome } from "./own-home-main.mjs"; import { reopenSavedServer, reopenSavedServerAtLaunch, serverOpens } from "./saved-server.mjs"; import { installTwoPlacesMain } from "./two-places-main.mjs";
+import { cleanWorkspaceDir, createCleanWorkspace, profilesDir } from "./clean-workspace.mjs"; import { createLocalProfiles, createProfileRegistry } from "./local-profiles.mjs"; import { createPlaceSwitch } from "./place-switch.mjs"; import { installOneHome } from "./one-home-main.mjs"; import { handSaved, installOwnHome } from "./own-home-main.mjs"; import { createNewBotThere, installNewBotThere } from "./new-bot-there.mjs"; import { reopenSavedServer, reopenSavedServerAtLaunch, serverOpens } from "./saved-server.mjs"; import { installTwoPlacesMain } from "./two-places-main.mjs";
 import { askForMicrophone, openPrivacySettings } from "./privacy-settings.mjs";
 import { createHomeWindow, installHomeWindowIpc, HOME_SCREEN_PATH } from "./home-window.mjs"; import { createLocalSignInRepair } from "./local-sign-in-repair.mjs";
 import { createTeamProfileSeeds } from "./team-profile-seed.mjs";
@@ -2038,11 +2038,11 @@ function createWindow({ deferNavigation = false } = {}) {
     });
     void workspaceMenuAction(() => switchEnvironment(LOCAL_ID));
   });
-  win.webContents.on("did-navigate", (_event, url) => { homeWindow.navigated(url); placesTogether.navigated(homeOfUrl(url)); if (settingsFile.flipped()) refreshApplicationMenu(); });
+  win.webContents.on("did-navigate", (_event, url) => { homeWindow.navigated(url); placesTogether.navigated(homeOfUrl(url)); newBotThere.navigated(url, rendererOrigin()); if (settingsFile.flipped()) refreshApplicationMenu(); });
   // Not did-finish-load: Electron still reports the main frame as loading then.
   win.webContents.on("did-stop-loading", () => {
     deliverPackageInstall(win);
-    deliverChatLink(win); desktopNotifications.arrived(); placesTogether.arrived(); togetherBackground.settled();
+    deliverChatLink(win); desktopNotifications.arrived(); placesTogether.arrived(); togetherBackground.settled(); newBotThere.arrived();
   });
   win.webContents.on("did-finish-load", () => void serverLending.offer(win));
 
@@ -2645,7 +2645,7 @@ ipcMain.handle("environments:state", localWorkspaceOnly("environments:state", (e
   activeId: environmentsState.activeId,
   environments: environmentsState.environments,
 })));
-ipcMain.handle("environments:switch", localWorkspaceOnly("environments:switch", (_event, id) => switchEnvironment(typeof id === "string" ? id : LOCAL_ID)));
+ipcMain.handle("environments:switch", localWorkspaceOnly("environments:switch", (_event, id) => switchEnvironment(typeof id === "string" ? id : LOCAL_ID))); const newBotThere = createNewBotThere({ open: id => workspaceMenuAction(() => switchEnvironment(id)), shown: () => { const page = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null; return page && !page.isLoadingMainFrame() ? page.getURL() : null; }, waking: url => homeOfUrl(url) === "waking", send: channel => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel); } }); installNewBotThere({ ipcMain, guard: localWorkspaceOnly, saved: () => environmentsState.environments, cloudOrigin: () => myCloud(), there: newBotThere, t: nativeT });
 ipcMain.handle("environments:create", localWorkspaceOnly("environments:create", (_event, name, dataDir) => createLocalEnvironment(
   typeof name === "string" ? name : "",
   typeof dataDir === "string" ? dataDir : undefined,
