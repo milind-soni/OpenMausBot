@@ -782,12 +782,12 @@ export function createBotLink(deps: BotLinkDeps) {
     },
     setOnline,
     /** What that place's version reads, as its last exchange said. One that turns out to read more than its last hello
-     * was made for is told again, in full. */
+     * was made for is told again, in full; so is one that reads a place strictly after all, which dropped that hello. */
     setLevel(peer: string, level: number): void {
       if (!state?.peers[peer]) return;
       const one = linkOf(peer);
       one.level = level;
-      if (one.told !== undefined && level > one.told) hello(peer);
+      if (one.told !== undefined && (level > one.told || (one.told >= 3 && level < 3))) hello(peer);
     },
     /** How this place moves a file's bytes to a place it asks, while it has a way: the first link's, or `peer`'s own. */
     setTransfer(next: FileTransfer | null, peer = ""): void { if (next) transfers.set(peer, next); else transfers.delete(peer); },

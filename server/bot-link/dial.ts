@@ -137,7 +137,7 @@ export function createDialer({ link, peer: only, target: targetOf, sleeps = true
   };
   if (only === undefined) link.setTransfer(transfer); else link.setTransfer(transfer, only);
   // Another place's traffic never cuts this one's held exchange short.
-  const stopListening = link.onOutgoing((changed?: string) => { if (only === undefined || changed === undefined || changed === only) held?.abort(); });
+  const stopListening = link.onOutgoing((changed?: string) => { const mine = only ?? link.cloudPeer?.(); if (changed === undefined || !mine || changed === mine) held?.abort(); });
   /** The wake had its time or its tries without an answer. */
   const wakeOver = () => wake && (now() >= wakeUntil || wakeTries >= WAKE_TRIES);
   const endWake = (peer: string | null) => { if (!wake) return; wake = false; if (peer) link.setWaking(peer, false); };

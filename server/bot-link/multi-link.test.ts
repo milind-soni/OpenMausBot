@@ -193,6 +193,15 @@ describe("one place holds several links", () => {
     expect(cloud.taken.some((frame) => frame.t === "handoff" && frame.to === "builder")).toBe(false);
     expect(server.taken.some((frame) => frame.t === "handoff" && frame.to === "analyst")).toBe(false);
 
+    // Traffic for the server never cuts the Cloud's held exchange short: the Cloud's session goes on, with no new hello.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const hellos = () => cloud.taken.filter((frame) => frame.t === "hello").length, before = hellos();
+    await computer.handOff("writer", call(["Builder"], "Build it again"));
+    await until(() => computer.results.length === 3, "the server's second result is back");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(hellos()).toBe(before);
+    expect(computer.link.online(keyOf("cloud"))).toBe(true);
+
     const state = (await computer.fetch("GET", STATE_PATH)).body;
     // What a version that knows one link reads is the Cloud's alone.
     expect(state).toMatchObject({ on: true, role: "dialer", origin: cloudOrigin, peer: cloud.self, running: true, needsPairing: false });
