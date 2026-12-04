@@ -1,3 +1,6 @@
+import { readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { botHtmlDocument } from "../shared/app-frame/document.ts";
@@ -45,6 +48,29 @@ describe("a page check", () => {
     expect(await checkBotPage({ path: "site" }, { chrome: () => "chrome.exe", run })).toMatchObject({ ok: false, status: 400 });
     expect(run).not.toHaveBeenCalled();
   });
+
+  it("runs one check at a time, and a failed one does not hold up the next", async () => {
+    let running = 0;
+    let most = 0;
+    const run = vi.fn(async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      running -= 1;
+      if (run.mock.calls.length === 1) throw new Error("Chrome crashed");
+      return passed;
+    });
+    const results = await Promise.all([1, 2, 3].map(() => checkBotPage({ html: CHART }, { chrome: () => "chrome.exe", run })));
+    expect(most).toBe(1);
+    expect(results.map((result) => result.ok)).toEqual([false, true, true]);
+  });
+
+  it("removes its profile folder when Chrome does not start", async () => {
+    const left = () => readdirSync(tmpdir()).filter((name) => name.startsWith("omb-page-check-")).length;
+    const before = left();
+    await expect(checkPage({ executablePath: join(tmpdir(), "no-such-chrome.exe"), srcdoc: "<p>x</p>", width: 728, theme: "dark" })).rejects.toThrow();
+    expect(left()).toBe(before);
+  });
 });
 
 describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
@@ -65,6 +91,9 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
   it("hears a script error and a height that follows the frame", async () => {
     const broken = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc("<p>x</p><script>draw()</script>"), width: 390, theme: "light" });
     expect(broken.console.some((line) => line.level === "error" && /draw/.test(line.text))).toBe(true);
+    const chatty = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc("<script>for (let i = 0; i < 500; i++) console.log(i); draw()</script>"), width: 390, theme: "dark" });
+    expect(chatty.console.filter((line) => line.level === "log")).toHaveLength(40);
+    expect(pageCheckRefusal(chatty)).toMatch(/draw/);
     const growing = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc("<style>html,body{height:100%}.box{height:calc(100% + 40px)}</style><div class=box>grows</div>"), width: 728, theme: "dark" });
     expect(growing.loops).toBe(true);
   }, 120_000);

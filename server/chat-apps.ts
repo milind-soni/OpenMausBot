@@ -703,6 +703,9 @@ export type PageCheckResult =
   | { ok: true; check: PageCheck; refusal: string | null }
   | { ok: false; status: 400 | 503; error: string };
 
+/** Each check runs its own Chrome, so checks wait their turn: one Chrome at a time however many bots ask. */
+let checking: Promise<unknown> = Promise.resolve();
+
 export async function checkBotPage(
   input: Record<string, unknown>,
   deps: { chrome(): string | null; run: typeof checkPage },
@@ -721,7 +724,9 @@ export async function checkBotPage(
   const theme = input.appearance === "light" ? "light" : "dark";
   const { srcdoc } = botHtmlDocument({ messageId: "check", rev: 0, html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}) });
   try {
-    const check = await deps.run({ executablePath, srcdoc, width, theme });
+    const turn = checking.then(() => deps.run({ executablePath, srcdoc, width, theme }));
+    checking = turn.catch(() => {});
+    const check = await turn;
     return { ok: true, check, refusal: pageCheckRefusal(check) };
   } catch (error) {
     return { ok: false, status: 503, error: `check: the page could not be drawn (${error instanceof Error ? error.message : String(error)}). Show it without check.` };
