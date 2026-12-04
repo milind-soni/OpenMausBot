@@ -2,12 +2,12 @@
 // sidebar and bot panel over fake bridges, with no server behind them: This computer, My Cloud and a Mac mini saved by hand.
 // ?mode=simple|advanced &skin=midnight|daylight &places=1|3 (1: This computer alone) &mini=online|offline|reconnecting|signedout|old|none
 //  &together=on|off (Show bots together) &page=computer|cloud (My Cloud's own page) &offer=0 (no Make … my home)
-//  &open=newbot|newbot-on|change (opened once the page is up) &select=<bot id> &panel=0 &width=<px>
+//  &open=newbot|newbot-on|change|confirm (opened once the page is up) &select=<bot id> &panel=0 &width=<px>
 import { StrictMode, useEffect, useReducer } from "react";
 import { createRoot } from "react-dom/client";
-import type { RailPlace, RailState } from "../electron/cloud-rail.mjs";
-import type { PlacesTogetherState } from "../electron/places-together.mjs";
-import type { ServerStatus } from "../electron/server-status.mjs";
+import type { RailPlace, RailState } from "@/lib/places";
+import type { PlacesTogetherState } from "@/lib/places-together";
+import type { SavedServerStatus as ServerStatus } from "@/lib/saved-servers";
 import { PlacesRail } from "@/components/PlacesRail";
 import { Sidebar } from "@/components/Sidebar";
 import { BotSettingsDialog } from "@/components/BotSettingsDialog";
@@ -130,6 +130,7 @@ const opened = params.get("open");
 window.setTimeout(() => {
   if (opened === "newbot" || opened === "newbot-on") click('[aria-label="New or share"]');
   if (opened === "newbot-on") window.setTimeout(() => click("[data-new-bot-on]"), 250);
-  if (opened === "change") click("[data-lives-on-change]");
+  if (opened === "change" || opened === "confirm") click("[data-lives-on-change]");
+  if (opened === "confirm") window.setTimeout(() => click("[data-lives-on-row=to-cloud]"), 250);
   window.setTimeout(() => { document.documentElement.dataset.ready = "1"; }, 700);
 }, 1300);

@@ -231,3 +231,26 @@ it("a bot that moved to My Cloud lives there, with nothing to change here", asyn
   expect(q("[data-lives-on]")!.textContent).toBe("Lives on My Cloud");
   expect(q("[data-lives-on-change]")).toBeNull();
 });
+
+it("arrow keys stay in the place list, never on the rows it hides", async () => {
+  // The ＋ menu walks its rows from its own onKeyDown, as Sidebar's does.
+  const outer = vi.fn();
+  await fresh();
+  await act(async () => root.render(createElement("div", { role: "menu", onKeyDown: outer }, createElement(NewBotItems, { itemClass: "item", advanced: false, onClose, onNewBot, onChoosing }))));
+  await settle();
+  await choose();
+  const event = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  await act(async () => { document.activeElement!.dispatchEvent(event); });
+  expect(document.activeElement?.getAttribute("data-new-bot-place")).toBe("cloud");
+  expect(outer).not.toHaveBeenCalled();
+});
+
+it("Escape closes Change and leaves the panel open", async () => {
+  await renderLine();
+  await act(async () => q("[data-lives-on-change]")!.click());
+  await settle();
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await act(async () => { q("[data-lives-on-change]")!.dispatchEvent(event); });
+  expect(event.defaultPrevented).toBe(true);
+  expect(q("[data-lives-on-menu]")).toBeNull();
+});

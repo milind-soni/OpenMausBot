@@ -10,10 +10,9 @@ import { botMoves, homeOf, livingPlaces, unreachable, type LivingPlace, type Liv
 import { makeHome } from "@/lib/places";
 import { aiLabel, newBotDifference, newBotInOtherPlace, readNewBotChoice, usePlacesTogether, type NewBotChoice } from "@/lib/places-together";
 import { isPlacedBot } from "@/lib/place-rows";
-import type { SavedServer } from "@/lib/saved-servers";
+import type { SavedServer, SavedServerStatus as ServerStatus } from "@/lib/saved-servers";
 import type { Bot, InstanceInfo } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
-import type { ServerStatus } from "../../electron/server-status.mjs";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { engineReady, providerName } from "./EngineLibrary";
 import { MENU_HEADING, MENU_ITEM_SEPARATOR, MENU_SHEET, SIMPLE_MENU_META } from "./menu-recipe";

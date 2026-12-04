@@ -2,16 +2,15 @@
 // whether a new bot can be made in each from here and how, and the moves that exist for one bot. Only facts the page
 // really has: this computer's page reads its saved places and their state, My Cloud's page knows only the other place
 // of the two together, and any other place's page knows none (one place, and nothing changes there).
-import type { ServerState, ServerStatus } from "../../electron/server-status.mjs";
 import type { PlacesTogetherState } from "./places-together";
-import { byHand, type SavedServer } from "./saved-servers";
+import { byHand, type SavedServer, type SavedServerStatus as ServerStatus } from "./saved-servers";
 
 export type LivingPlaceKind = "this-computer" | "my-cloud" | "own-server";
 
 /** Why a place can't take a new bot from here right now: a server's state as main checks it, one on a release from before
  * a page could be asked to make a bot (`old`), or the other of the two places together out of reach or asking for its
  * next update. */
-export type PlaceBlock = Exclude<ServerState, "connected"> | "old" | "offline";
+export type PlaceBlock = Exclude<ServerStatus["state"], "connected"> | "old" | "offline";
 
 /** How a new bot is made there: on this page; by the other place of the two together (main opens it, it makes the bot);
  * or by the window opening that saved place, which then makes the bot. */

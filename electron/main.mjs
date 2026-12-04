@@ -2042,7 +2042,7 @@ function createWindow({ deferNavigation = false } = {}) {
   // Not did-finish-load: Electron still reports the main frame as loading then.
   win.webContents.on("did-stop-loading", () => {
     deliverPackageInstall(win);
-    deliverChatLink(win); desktopNotifications.arrived(); placesTogether.arrived(); newBotThere.arrived(); togetherBackground.settled();
+    deliverChatLink(win); desktopNotifications.arrived(); placesTogether.arrived(); togetherBackground.settled(); newBotThere.arrived();
   });
   win.webContents.on("did-finish-load", () => void serverLending.offer(win));
 
