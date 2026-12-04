@@ -284,6 +284,7 @@ describe("CI outputs", () => {
       "server/cloud-team-slack.e2e.test.ts",
       "server/cloud-team-published-apps.e2e.test.ts",
       "server/cloud-team-requests.e2e.test.ts",
+      "server/cloud-team-room-audience.e2e.test.ts",
       "server/cloud-team-routines.e2e.test.ts",
       "server/cloud-team-setup-request.e2e.test.ts",
       "server/cloud-team-skills-all-bots.e2e.test.ts",
