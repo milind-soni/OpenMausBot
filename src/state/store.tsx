@@ -103,6 +103,7 @@ export interface OptionCardData extends Pick<WireOptionCard, "fixedOptions" | "l
   undone?: boolean;
   routineRequest?: RoutineRequestCardData;
   skillRequest?: SkillRequestCardData;
+  skillBatch?: import("../../shared/skill-request").SkillBatchCardData;
   outboundRequest?: { tool: string; app: string | null; calls?: Array<{ app: string | null; label: string }> };
   teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string; forget?: true };
   profileRequest?: ProfileRequestCardData;
@@ -684,7 +685,7 @@ export type Action =
   | { type: "threadActive"; threadId: string; activeLeafId: string }
   | { type: "loadOlderMessages"; threadId: string } | { type: "trimHeldMessages"; threadId: string; keepFromId?: string }
   | { type: "olderMessages"; threadId: string; generation: number; before?: string; messages: Message[]; hasMore: boolean }
-  | { type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
+  | { type: "answerCard"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string; skillDecisions?: Record<string, "allow" | "deny">; reviewedSha256ByStage?: Record<string, string> }
   | { type: "answerCardFailed"; botId: string; messageId: string; answer: string; threadId?: string; groupId?: string }
   | { type: "dismissCard"; botId: string; messageId: string; threadId?: string; groupId?: string }
   | {
@@ -694,6 +695,8 @@ export type Action =
       behavior: "allow" | "deny" | "answer";
       message?: string;
       reviewedSha256?: string;
+      skillDecisions?: Record<string, "allow" | "deny">;
+      reviewedSha256ByStage?: Record<string, string>;
       alwaysAllow?: { botId: string; key: string };
       always?: boolean;
       rememberCommand?: boolean;
@@ -2412,6 +2415,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 behavior: action.behavior,
                 message: action.message,
                 reviewedSha256: action.reviewedSha256,
+                skillDecisions: action.skillDecisions,
+                reviewedSha256ByStage: action.reviewedSha256ByStage,
                 always: action.always,
                 rememberCommand: action.rememberCommand,
               }),
@@ -2446,7 +2451,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           void waitForExecutionSettings(executionBotsBeforeAction, action.threadId)
             .then(() => {
               if (card?.requestId && host) {
-                const response = card.skillRequest
+                const response = card.skillBatch
+                  ? { behavior: action.answer === "Deny" ? "deny" as const : "allow" as const }
+                  : card.skillRequest
                   ? { behavior: skillRequestBehavior(action.answer) }
                   : answerResponse(card, action.answer);
                 return api(`/api/threads/${action.threadId ?? host.threadId}/respond`, {
@@ -2457,6 +2464,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                     reviewedSha256: response.behavior === "allow" && card.skillRequest
                       ? reviewedSkillSha256(card.skillRequest)
                       : undefined,
+                    skillDecisions: action.skillDecisions,
+                    reviewedSha256ByStage: action.reviewedSha256ByStage,
                   }),
                 });
               }

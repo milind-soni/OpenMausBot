@@ -697,6 +697,8 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   mcpRequest?: McpChangeRequest;
   /** A durable learned-skill proposal. */
   skillRequest?: SkillRequestCardData;
+  /** A learned-skill set reviewed together, with a decision per item. */
+  skillBatch?: import("./skill-request.ts").SkillBatchCardData;
   /** A provider's structured question set. */
   questionRequest?: QuestionRequestCardData;
   /** The options are the whole answer: clients offer no free-text reply. */

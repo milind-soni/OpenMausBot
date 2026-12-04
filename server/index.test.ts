@@ -12457,6 +12457,41 @@ describe("harness HTTP API", () => {
     }
   });
 
+  it("applies a learned skill batch through the real internal route without duplicating installed skills", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      const token = await mintTestCapability(BASE, bot.id, bot.threadId, { skillAuthoring: true });
+      const skills = ["batch-route-one", "batch-route-two", "batch-route-three"].map((name) => ({
+        action: "create", source: "conversation",
+        skill_md: `---\nname: ${name}\ndescription: Tests ${name}.\n---\n\n# ${name}\n\nUse the reviewed ${name} steps.\n`,
+      }));
+      const post = () => fetch(`${BASE}/api/internal/skills/stage`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ fromBotId: bot.id, fromThreadId: bot.threadId, action: "batch", skills }),
+      });
+      const response = await post();
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ state: "applied", results: [
+        { name: "batch-route-one", status: "applied" },
+        { name: "batch-route-two", status: "applied" },
+        { name: "batch-route-three", status: "applied" },
+      ] });
+      const installed = (await api("GET", `/api/bots/${bot.id}/skills`)).body.skills;
+      expect(installed.filter((skill: { name: string }) => skill.name.startsWith("batch-route-")).map((skill: { name: string }) => skill.name).sort())
+        .toEqual(["batch-route-one", "batch-route-three", "batch-route-two"]);
+      for (const item of skills) {
+        const name = /name: ([^\n]+)/.exec(item.skill_md)![1]!;
+        expect((await api("GET", `/api/bots/${bot.id}/skills/${name}`)).body.text).toBe(item.skill_md);
+      }
+      expect((await post()).status).toBe(422);
+      expect((await api("GET", `/api/bots/${bot.id}/skills`)).body.skills.filter((skill: { name: string }) => skill.name.startsWith("batch-route-"))).toHaveLength(3);
+    } finally {
+      await api("POST", `/api/bots/${bot.id}/interrupt`);
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
   it("turns a bot's own skill on, off or deletes it at once, with a receipt the person can undo", async () => {
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {

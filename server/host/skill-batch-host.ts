@@ -1,0 +1,149 @@
+import { appendDecision } from "../decision-log.ts";
+import type { DirectApply } from "../direct-apply.ts";
+import { resolveSkillBatch, skillBatchSummary, stageSkillBatch } from "../skill-batch.ts";
+import { skillWriteRequest } from "../skill-patch.ts";
+import { applySkillWriteWithReceipt, rejectStagedSkillWrite } from "../skills.ts";
+import type { BotRecord, Message, Store } from "../store.ts";
+import type { OptionCardData } from "../../shared/wire.ts";
+import type { SkillBatchCardData } from "../../shared/skill-request.ts";
+
+type BatchArgs = {
+  botId: string;
+  botName?: string;
+  threadId: string;
+  requestId: string;
+  behavior: "allow" | "deny" | "answer";
+  decisions?: Record<string, "allow" | "deny">;
+  reviewedSha256ByStage?: Record<string, string>;
+};
+
+export function createSkillBatchHost(deps: {
+  store: Store;
+  dataDir: string;
+  editable(botId: string, name: string): boolean;
+  read(bot: BotRecord, name: string): string | null;
+  noteSkillChange(botId: string, threadId: string): void;
+  answerCardNode(threadId: string, messageId: string, text: string): boolean;
+}) {
+  const { store } = deps;
+  function batchCard(card: OptionCardData, batch: SkillBatchCardData): OptionCardData {
+    const summary = skillBatchSummary(batch);
+    const count = (status: SkillBatchCardData["items"][number]["status"]) => batch.items.filter((item) => item.status === status).length;
+    const answered = summary.complete ? summary.outcome === "allowed-once" ? "allow" : "deny" : undefined;
+    return {
+      ...card,
+      title: `Skill batch: ${count("applied")} applied, ${count("rejected")} rejected, ${count("failed")} failed`,
+      options: summary.complete ? [] : card.options,
+      ...(answered ? { answered, dismissed: answered === "deny" } : {}),
+      skillBatch: batch,
+    };
+  }
+
+  function persistBatch(threadId: string, messageId: string, batch: SkillBatchCardData): void {
+    const current = store.messagesFor(threadId).find((message) => message.id === messageId)?.card;
+    if (!current || !store.patchMessage(threadId, messageId, { card: batchCard(current, batch) })) {
+      throw new Error("the learned-skill approval card is no longer available");
+    }
+  }
+
+  function resumeRequest(threadId: string, requestId: string): boolean {
+    const message = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId);
+    const card = message?.card;
+    if (!message || !card) return false;
+    if (card.skillBatch) {
+      const batch = card.skillBatch;
+      if (batch.resumed || batch.items.some((item) => item.status === "pending")) return false;
+      persistBatch(threadId, message.id, batch);
+      if (!deps.answerCardNode(threadId, message.id, skillBatchSummary(batch).text)) return false;
+      const latest = store.messagesFor(threadId).find((candidate) => candidate.id === message.id)?.card;
+      if (!latest?.skillBatch) return false;
+      store.patchMessage(threadId, message.id, { card: { ...latest, skillBatch: { ...latest.skillBatch, resumed: true } } });
+      return true;
+    }
+    const request = card.skillRequest;
+    if (!request || request.allBots || request.teammates || (request.action !== "create" && request.action !== "update") || request.resumed || (!card.answered && !card.dismissed)) return false;
+    const outcome = card.answered === "allow" ? "approved and applied" : "rejected";
+    const text = `Skill "${request.name}" was ${outcome}. Continue the original request without repeating this write; verify any applied skill is enabled and its SKILL.md matches the approved content.`;
+    if (!deps.answerCardNode(threadId, message.id, text)) return false;
+    const latest = store.messagesFor(threadId).find((candidate) => candidate.id === message.id)?.card;
+    if (!latest?.skillRequest) return false;
+    store.patchMessage(threadId, message.id, { card: { ...latest, skillRequest: { ...latest.skillRequest, resumed: true } } });
+    return true;
+  }
+
+  async function stage(options: {
+    from: BotRecord;
+    threadId: string;
+    value: unknown;
+    direct: DirectApply | null;
+    importBody(item: Record<string, unknown>): Promise<Record<string, unknown> | { importError: string }>;
+    personRules(): readonly string[];
+    applyDirect: Parameters<typeof stageSkillBatch>[0]["applyDirect"];
+  }): Promise<{ status: number; body: Record<string, unknown> }> {
+    const { from, threadId } = options;
+    return stageSkillBatch({
+      botId: from.id,
+      threadId,
+      value: options.value,
+      direct: options.direct,
+      prepare: async (item) => options.importBody(skillWriteRequest(item, (name) => deps.read(from, name), options.personRules)),
+      editable: (name) => deps.editable(from.id, name),
+      applyDirect: options.applyDirect,
+      appendCard: (batch) => {
+        const title = `Apply ${batch.items.length} skill changes?`;
+        const subtitle = `${batch.items.length} learned skills. Review each item; approved skills apply individually and rejected ones stay untouched.`;
+        store.appendMessage(threadId, {
+          role: "bot",
+          kind: "options",
+          from: { botId: from.id, name: from.name, color: from.color },
+          card: { title, subtitle, options: ["Apply", "Deny"], requestId: batch.batchId, tool: "stage_skill", skillBatch: batch },
+        });
+        deps.noteSkillChange(from.id, threadId);
+        appendDecision(deps.dataDir, {
+          threadId, requestId: batch.batchId, botId: from.id, botName: from.name,
+          tool: "stage_skill", summary: subtitle, decision: "card-shown", source: "skill",
+        });
+        return { requestId: batch.batchId, summary: title };
+      },
+    });
+  }
+
+  function resolve(args: BatchArgs, message: Message, card: OptionCardData): { claimed: true; status: number; error: string } | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true; settlementPending?: true; message?: string } {
+    const current = card.skillBatch;
+    if (!current || current.botId !== args.botId || current.batchId !== args.requestId) return { claimed: true, status: 403, error: "this skill batch belongs to a different bot or request" };
+    if (card.answered || card.dismissed) return { claimed: true, outcome: card.answered === "allow" ? "allowed-once" : "rejected", alreadySettled: true };
+    if (args.behavior === "answer") return { claimed: true, status: 400, error: "a skill batch needs allow or deny decisions" };
+    const resolved = resolveSkillBatch(current, args, {
+      apply: (botId, stagedId, options) => {
+        const applied = applySkillWriteWithReceipt(botId, { id: stagedId, sha256: options.expectedSha256, referencesSha256: options.expectedReferencesSha256 ?? undefined },
+          (skill) => options.onApplied?.(skill));
+        return "error" in applied ? applied : applied.settlementPending
+          ? { ...applied.result, settlementPending: true, ...(applied.message ? { message: applied.message } : {}) }
+          : applied.result;
+      },
+      reject: rejectStagedSkillWrite,
+      commit: (batch) => persistBatch(args.threadId, message.id, batch),
+    });
+    if ("error" in resolved) return { claimed: true, status: resolved.status, error: resolved.error };
+    const summary = skillBatchSummary(resolved.batch);
+    try {
+      persistBatch(args.threadId, message.id, resolved.batch);
+    } catch {
+      return { claimed: true, outcome: summary.outcome, settlementPending: true,
+        message: resolved.message ?? "Skill changes applied. Recording their outcomes could not finish; retry the decision without recreating the batch." };
+    }
+    appendDecision(deps.dataDir, {
+      threadId: args.threadId,
+      requestId: args.requestId,
+      botId: args.botId,
+      botName: args.botName,
+      tool: card.tool,
+      summary: card.subtitle,
+      decision: summary.outcome === "allowed-once" ? "user-approved" : "user-denied",
+      source: "user",
+    });
+    return { claimed: true, outcome: summary.outcome };
+  }
+
+  return { stage, resolve, resumeRequest };
+}
