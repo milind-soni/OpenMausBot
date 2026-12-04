@@ -40,8 +40,11 @@ export function looksLikeEmailedCode(value: string): boolean {
   return code.length > 0 && (code.length < 8 || /^\d{1,8}$/.test(code));
 }
 
+/** How this viewer signs Claude in. The desktop app showing another place's page never offers the terminal, whatever
+ * the server said: this computer's terminal would sign in this computer, not that place. */
 export function useClaudeSignInWay(): ClaudeSignInWay {
-  return useStoreSelector((state) => claudeSignInWay(state.claudeSignIn));
+  const way = useStoreSelector((state) => claudeSignInWay(state.claudeSignIn));
+  return useRemoteSignInPlace() ? "in-app" : way;
 }
 
 function ended(phase: "expired" | "failed", message?: string): DeviceSignInStatus {
