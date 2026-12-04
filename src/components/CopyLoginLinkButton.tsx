@@ -6,18 +6,16 @@ import { t } from "@/lib/i18n";
 
 export const COPY_LOGIN_LINK_RESET_MS = 2200;
 
-export function CopyLoginLinkButton({
-  getUrl,
-  disabled = false,
-  busy = false,
-  className,
-}: {
-  /** Returns the raw OAuth authorization URL (starting the local callback listener if needed), or "" if nothing to copy. */
-  getUrl: () => string | Promise<string>;
-  disabled?: boolean;
-  busy?: boolean;
-  className?: string;
-}) {
+export interface CopyLoginLinkFeedback {
+  status: CopyFeedback;
+  trigger: (getUrl: () => string | Promise<string>) => void;
+}
+
+/**
+ * Keeps copy feedback alive across UI transitions (e.g. initial sign-in button -> waiting panel)
+ * when lifted into the parent sign-in component.
+ */
+export function useCopyLoginLinkFeedback(): CopyLoginLinkFeedback {
   const [status, setStatus] = useState<CopyFeedback>("idle");
   const timer = useRef<number | null>(null);
   const live = useRef(true);
@@ -30,8 +28,7 @@ export function CopyLoginLinkButton({
     };
   }, []);
 
-  const handleClick = () => {
-    if (disabled || busy) return;
+  const trigger = (getUrl: () => string | Promise<string>) => {
     setStatus("idle");
     if (timer.current !== null) {
       window.clearTimeout(timer.current);
@@ -45,6 +42,32 @@ export function CopyLoginLinkButton({
         if (live.current) setStatus("idle");
       }, COPY_LOGIN_LINK_RESET_MS);
     });
+  };
+
+  return { status, trigger };
+}
+
+export function CopyLoginLinkButton({
+  getUrl,
+  disabled = false,
+  busy = false,
+  feedback,
+  className,
+}: {
+  /** Returns the raw OAuth authorization URL (starting the local callback listener if needed), or "" if nothing to copy. */
+  getUrl: () => string | Promise<string>;
+  disabled?: boolean;
+  busy?: boolean;
+  feedback?: CopyLoginLinkFeedback;
+  className?: string;
+}) {
+  const localFeedback = useCopyLoginLinkFeedback();
+  const activeFeedback = feedback ?? localFeedback;
+  const { status } = activeFeedback;
+
+  const handleClick = () => {
+    if (disabled || busy) return;
+    activeFeedback.trigger(getUrl);
   };
 
   const label = t(status === "copied" ? "engineSetup.loginLinkCopied" : status === "failed" ? "common.copyFailed" : "engineSetup.copyLoginLink");

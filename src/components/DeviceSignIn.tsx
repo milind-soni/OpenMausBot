@@ -10,7 +10,7 @@ import { engineSignedIn } from "@/lib/product-events";
 import type { LocaleKey } from "@/locales";
 import { deviceSignInHasCode, deviceSignInLink, isDeviceSignInCode, type DeviceSignInProvider } from "../../shared/device-sign-in";
 import { signInOutcome, type SignInOutcome } from "../../shared/sign-in-outcome";
-import { CopyLoginLinkButton } from "./CopyLoginLinkButton";
+import { CopyLoginLinkButton, useCopyLoginLinkFeedback, type CopyLoginLinkFeedback } from "./CopyLoginLinkButton";
 import { CodexMark } from "./ProviderIcons";
 
 export interface DeviceSignInStatus {
@@ -114,7 +114,7 @@ export function chatgptPlanLink(value: string | null): string | null {
 
 const chatgptButton = "flex w-full items-center justify-center gap-2 rounded-lg border border-black/20 bg-white px-3 py-2 text-[13px] font-semibold text-black hover:opacity-85 disabled:opacity-50";
 
-export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex" }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider }) {
+export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex", linkCopy }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider; linkCopy?: CopyLoginLinkFeedback }) {
   const { state: codeCopy, copy: copyCode } = useCopyFeedback(auth.userCode ?? "");
   const copy = DEVICE_SIGN_IN_COPY[provider];
   const link = browserPkce ? chatgptPlanLink(auth.authorizationUrl) : deviceSignInLink(provider, auth.authorizationUrl, auth.userCode);
@@ -159,7 +159,7 @@ export function DeviceSignInProgress({ auth, browserPkce = false, provider = "co
           {browserPkce && <CodexMark size={16} className="fill-current" />}
           {t(browserPkce ? "engineSetup.chatgpt.start" : copy.open)} <ExternalLink size={13} />
         </a>
-        <CopyLoginLinkButton getUrl={() => link} />
+        <CopyLoginLinkButton getUrl={() => link} feedback={linkCopy} />
       </div>
       <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
         <Loader2 size={12} className="animate-spin" /> {t("engineSetup.device.waiting")}
@@ -276,6 +276,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
     void start();
   }, [autoStart]);
 
+  const linkCopy = useCopyLoginLinkFeedback();
   const startLabel = busy ? t(browserPkce ? "engineSetup.chatgpt.starting" : "engineSetup.device.starting")
     : auth || error ? t("engineSetup.device.tryAgain")
     : t(browserPkce ? "engineSetup.chatgpt.start" : copy.start);
@@ -283,7 +284,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
   return (
     <div className="mt-3 space-y-2" data-device-sign-in={provider} data-chatgpt-plan-sign-in={browserPkce || undefined}>
       {!browserPkce && auth?.phase !== "succeeded" && <SignInPlaceNote />}
-      {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} />}
+      {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} linkCopy={linkCopy} />}
       {auth?.phase === "waiting" ? (
         <button type="button" disabled={busy} onClick={() => void cancel()} className="w-full rounded-lg bg-control px-3 py-2 text-[12px] font-medium text-ink disabled:opacity-50">
           {busy ? t("engineSetup.device.cancelling") : t("engineSetup.device.cancel")}
@@ -295,7 +296,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
             {startLabel}
           </button>
           {(browserPkce || provider === "cursor") && (
-            <CopyLoginLinkButton getUrl={() => start(false)} disabled={busy} busy={busy} />
+            <CopyLoginLinkButton getUrl={() => start(false)} disabled={busy} busy={busy} feedback={linkCopy} />
           )}
         </div>
       )}
