@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { soulFile, soulHash } from "./bot-folder.ts";
 import { flushProfileHistory, readHistory, recordProfileChange } from "./profile-versions.ts";
 import { DATA_DIR } from "./config.ts";
+import { mcpAuthFile, mcpTurnLive, writeMcpAuthorization } from "./mcp-auth-files.ts";
+import { mcpStdioServer } from "./mcp-gate-config.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -33,6 +35,49 @@ const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-
 describe("Store", () => {
   beforeEach(() => {
     rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  it.each(["task", "group-task", "group", "bot"] as const)("keeps %s when credential cleanup fails and deletes it on retry", (kind) => {
+    const store = new Store(selection), bot = store.createBot({ name: "Scout" }), other = store.createBot({ name: "Other" });
+    const group = store.createGroup("Team", [bot.id, other.id]);
+    const task = kind === "task" ? store.createTask(bot.id)! : kind === "group-task" ? store.createGroupTask(group.id)! : null;
+    const thread = task?.threadId ?? (kind === "group" ? group.threadId : bot.threadId);
+    const file = mcpAuthFile(DATA_DIR, kind === "bot" ? bot.id : other.id, thread, "docs");
+    mkdirSync(file, { recursive: true });
+    const remove = () => kind === "task" ? store.deleteTask(bot.id, thread) : kind === "group-task" ? store.deleteGroupTask(group.id, thread) : kind === "group" ? store.deleteGroup(group.id) : store.deleteBot(bot.id);
+    expect(remove).toThrow();
+    expect(kind === "bot" ? store.bot(bot.id) : kind === "group" ? store.group(group.id) : kind === "task" ? store.taskByThread(bot.id, thread) : store.groupTaskByThread(group.id, thread)).toBeTruthy();
+    rmSync(file, { recursive: true });
+    writeMcpAuthorization(file, "Bearer test");
+    expect(remove()).toBeTruthy();
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("does not recreate a deleted conversation's credential from a delayed turn", () => {
+    const store = new Store(selection), bot = store.createBot(), task = store.createTask(bot.id)!;
+    const file = mcpAuthFile(DATA_DIR, bot.id, task.threadId, "docs");
+    const auth = { threadId: task.threadId, botId: bot.id, name: "docs", current: () => mcpTurnLive(store, bot.id, task.threadId) };
+    const server = { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer test" } };
+    mcpStdioServer(server, { auth });
+    expect(existsSync(file)).toBe(true);
+    store.deleteTask(bot.id, task.threadId);
+    mcpStdioServer(server, { auth });
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("keeps other bots' room credentials when a bot is deleted and rejects its delayed write", () => {
+    const store = new Store(selection), bot = store.createBot({ name: "Scout" }), other = store.createBot({ name: "Other" });
+    const group = store.createGroup("Team", [bot.id, other.id]), thread = group.threadId;
+    const gone = mcpAuthFile(DATA_DIR, bot.id, thread, "docs"), kept = mcpAuthFile(DATA_DIR, other.id, thread, "docs");
+    const server = { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer test" } };
+    const auth = { threadId: thread, botId: bot.id, name: "docs", current: () => mcpTurnLive(store, bot.id, thread, group.id) };
+    mcpStdioServer(server, { auth });
+    writeMcpAuthorization(kept, "Bearer other");
+    store.deleteBot(bot.id);
+    mcpStdioServer(server, { auth });
+    expect(existsSync(gone)).toBe(false);
+    expect(readFileSync(kept, "utf8")).toBe("Bearer other");
+    expect(mcpTurnLive(store, other.id, thread, group.id)).toBe(true);
   });
 
   it("retains tool selection across restarts and distinguishes clearing from no tools", () => {

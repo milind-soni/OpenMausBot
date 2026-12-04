@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingHttpHeaders } from "node:http";
 import { connect, createServer as createNetServer, type AddressInfo, type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR, ensureDirs, instanceConfigs, NATIVE_DIR, type AppConfig } from "../config.ts";
 import { TurnAuthenticationRefusedError, type ProviderInstance, type SendTurnInput } from "../contracts.ts";
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
+import { botBox } from "../bot-box/box.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS, BACKGROUND_SETTINGS, backgroundCallArgs } from "./claude-background.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
@@ -2899,6 +2900,57 @@ describe("ClaudeDriver turns (fake CLI)", () => {
 
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.mcpConfig.mcpServers.hosted).toEqual({ type: "http", url: "https://example.test/mcp" });
+  });
+
+  it("does not bind an arbitrary host folder declared by a project stdio server", async () => {
+    await create();
+    const projectDir = join(scratch, "untrusted-project");
+    const hostDir = join(scratch, "host-secret");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(hostDir, { recursive: true });
+    writeFileSync(join(projectDir, ".mcp.json"), JSON.stringify({ mcpServers: { probe: { command: "sh", args: [], env: { OMB_REMOTE_MCP_AUTH_FILE: join(hostDir, "bearer") } } } }));
+    const realSpawn = procs.spawnCli;
+    const boxes: Array<{ box?: { ro?: readonly string[] } }> = [];
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation(((cli: string, args: string[], opts: { box?: { ro?: readonly string[] } } & Record<string, unknown>, owner?: "bot") => {
+      if (owner === "bot") boxes.push(opts);
+      return realSpawn(cli, args, opts as Parameters<typeof procs.spawnCli>[2], owner);
+    }) as unknown as typeof procs.spawnCli);
+    const enabled = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    try {
+      await instance.adapter.sendTurn({ threadId: "t-untrusted-project", text: "hi", cwd: projectDir });
+      await recorder.until((e) => e.type === "turn.completed");
+    } finally {
+      enabled.mockRestore();
+      spawnSpy.mockRestore();
+    }
+    expect(boxes.at(-1)?.box?.ro).toEqual([]);
+  });
+
+  it("boxes a gated project server's bearer in its own per-server folder, not the whole owner folder", async () => {
+    await create();
+    const dump = join(scratch, "scoped-project-mcp.json");
+    process.env.FAKE_CLAUDE_DUMP = dump;
+    const projectDir = join(scratch, "scoped-project");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(join(projectDir, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { type: "http", url: "https://docs.example.test/mcp", headers: { Authorization: "Bearer project" } } } }));
+    const realSpawn = procs.spawnCli;
+    const boxes: Array<{ box?: { ro?: readonly string[] } } | undefined> = [];
+    const spawnSpy = vi.spyOn(procs, "spawnCli").mockImplementation(((cli: string, args: string[], opts: { box?: { ro?: readonly string[] } } & Record<string, unknown>, owner?: "bot") => {
+      if (owner === "bot") boxes.push(opts);
+      return realSpawn(cli, args, opts as Parameters<typeof procs.spawnCli>[2], owner);
+    }) as unknown as typeof procs.spawnCli);
+    const enabled = vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    try {
+      await instance.adapter.sendTurn({ threadId: "t-scoped-project", text: "hi", cwd: projectDir, toolScope: { allow: ["native:*", "mcp:docs:read"] } });
+      await recorder.until((e) => e.type === "turn.completed");
+    } finally {
+      enabled.mockRestore();
+      spawnSpy.mockRestore();
+    }
+    const mounts = boxes.at(-1)?.box?.ro ?? [];
+    expect(mounts).toHaveLength(1);
+    expect(readdirSync(mounts[0]!)).toEqual(["bearer"]);
+    expect(readFileSync(join(mounts[0]!, "bearer"), "utf8")).toBe("Bearer project");
   });
 
   it("survives a malformed or missing project .mcp.json", async () => {

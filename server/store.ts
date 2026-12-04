@@ -10,7 +10,7 @@ import { ensureSections, readSections, changeEmptySection, reorderSectionNames }
 import type { TeamComputers } from "./team-computers.ts";
 import { removeBotFolder, soulFile, soulHash, writeSoulMirror } from "./bot-folder.ts"; import { ACTIVITY_BUSY, RoomActivities } from "./room-activities.ts";
 import type { BotProfilePatch } from "./bot-profile.ts";
-import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts";
+import { DATA_DIR, EVENTS_DIR, NATIVE_DIR, loadBrowserProfileIdAliases } from "./config.ts"; import { forgetMcpBotAuthorization, forgetMcpThreadAuthorization } from "./mcp-auth-files.ts";
 import * as mdb from "./message-db.ts";
 import { forgetBotMemoryJournal, journalFile } from "./memory-journal.ts";
 import { runCommand, type Command } from "./commands.ts";
@@ -72,7 +72,6 @@ export type GroupWirePrivateKeys = "installedPackage";
 export type GroupWireProjection = Omit<GroupRecord, GroupWirePrivateKeys> & Pick<WireGroup, "usage"> & { working: boolean };
 export type GroupWireProjectionIsExact = AssertExact<WireGroup, GroupWireProjection> & AssertSameKeys<WireGroup, GroupWireProjection>;
 export const groupWireProjectionIsExact: GroupWireProjectionIsExact = true;
-
 // Unicode counts a lone digit, skin tone or regional indicator as an emoji component, not an emoji.
 const projectEmojiPattern = new RegExp("^(?!\\p{Emoji_Component}$)(?:\\p{RGI_Emoji}|[\\p{Emoji}--\\p{Emoji_Component}])$", "v");
 export function isProjectEmoji(value: unknown): value is string {
@@ -871,7 +870,7 @@ export class Store {
   deleteGroup(id: string): boolean {
     const group = this.group(id);
     if (!group) return false;
-    const remaining = this.groups.filter((g) => g.id !== id); this.threadsGoing([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]);
+    const remaining = this.groups.filter((g) => g.id !== id); const threads = new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]); for (const thread of threads) forgetMcpThreadAuthorization(DATA_DIR, thread); this.threadsGoing([...threads]);
     saveRegistryFor("groups.json", group.dm ? "the chat deletion" : "the room deletion", () => this.registry.deleteOwner({ kind: "group", id }, () => this.saveGroups(remaining)));
     this.groups = remaining;
     for (const threadId of new Set([group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)])) {
@@ -1022,7 +1021,7 @@ export class Store {
     const missing = unique.filter((id) => !present.has(id));
     if (deleted.length >= group.tasks.length) return null;
     if (!deleted.length) return { group, deleted, missing };
-    const doomed = new Set(deleted); this.threadsGoing(deleted);
+    const doomed = new Set(deleted); for (const thread of deleted) forgetMcpThreadAuthorization(DATA_DIR, thread); this.threadsGoing(deleted);
     mdb.deleteThreads(deleted, () => this.commitGroupChange(group, "the thread deletion", () => {
       group.tasks = group.tasks!.filter((task) => !doomed.has(task.threadId));
       if (doomed.has(group.threadId)) mirrorActiveGroupTask(group, group.tasks[0]!);
@@ -1413,6 +1412,7 @@ export class Store {
       ] } };
       nextBots = nextBots.map((candidate) => candidate.id === chief.id ? { ...candidate, lastTeamSetupReceipt } : candidate);
     }
+    forgetMcpBotAuthorization(DATA_DIR, id); for (const thread of new Set([bot.threadId, ...(bot.tasks ?? []).map((task) => task.threadId)])) forgetMcpThreadAuthorization(DATA_DIR, thread);
     // Persist removal before deleting data: a failed save must leave the bot recoverable.
     this.registry.deleteOwner({ kind: "bot", id }, () => this.saveBots(nextBots));
     this.bots = nextBots;
@@ -2222,7 +2222,7 @@ export class Store {
     const deleted = unique.filter((id) => present.has(id));
     const missing = unique.filter((id) => !present.has(id));
     if (!deleted.length) return { bot, deleted, missing };
-    const doomed = new Set(deleted); this.threadsGoing(deleted);
+    const doomed = new Set(deleted); for (const thread of deleted) forgetMcpThreadAuthorization(DATA_DIR, thread); this.threadsGoing(deleted);
     mdb.deleteThreads(deleted, () => this.commitBotChange(bot, "the thread deletion", () => {
       const kept = bot.tasks!.filter((t) => !doomed.has(t.threadId));
       const visible = nextOpenThread(kept) ?? buildTask(bot);

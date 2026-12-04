@@ -13,7 +13,7 @@ import { audienceMember, type Audience } from "../audience.ts";
 import type { CloudTeam, TeamRole } from "../cloud-team.ts";
 import type * as Composio from "../composio.ts";
 import type { AppConfig } from "../config.ts";
-import type { McpServerSpec } from "../contracts.ts";
+import type { CustomMcpAuthorization, McpServerSpec } from "../contracts.ts";
 import { advertisedGrants } from "../connector-advertisement.ts";
 import { appSandboxAllowed, serviceSlugFor } from "../connector-verdict.ts";
 import { type McpOAuthManager, type McpRefreshOutcome, type McpSignInPhase, withMcpSignIn, withoutPendingSignIn } from "../mcp-oauth.ts";
@@ -362,6 +362,31 @@ export function createTeamConnectionsHost(deps: TeamConnectionsHostDeps) {
         if (own) out[name] = own;
       }
       return out;
+    },
+
+    customAuthFor(threadId: string, generation: string, oauthServers: Record<string, McpServerSpec>, mounted: Record<string, McpServerSpec>): CustomMcpAuthorization | undefined {
+      if (!Object.keys(oauthServers).length) return undefined;
+      const personal = personMcp(), person = personal.length ? turnPerson(threadId, generation) : null;
+      return {
+        ownerFor: (name) => (person && personal.includes(name) ? person : "local"),
+        current: (name) => {
+          const original = oauthServers[name], now = mounted[name];
+          if (!original || !("url" in original) || !now || !("url" in now) || now.url !== original.url) return true;
+          const header = Object.entries(now.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1];
+          if (person && personal.includes(name)) {
+            const key = people.key(person, name, original.url);
+            if (key && now.headers[key.header] === key.value) return true;
+            return header?.startsWith("Bearer ") ? people.oauth(person).isTokenCurrent(name, original.url, header.slice("Bearer ".length).trim()) : false;
+          }
+          const configured = parseStoredMcpServer(name, deps.cfg().mcpServers?.[name]);
+          if (configured.ok && isRemoteMcpServer(configured.server)) {
+            const saved = Object.entries(configured.server.headers).find(([key]) => key.toLowerCase() === "authorization")?.[1];
+            if (saved === header) return true;
+          }
+          if (!header?.startsWith("Bearer ")) return false;
+          return deps.mcpOAuth.isTokenCurrent(name, original.url, header.slice("Bearer ".length).trim());
+        },
+      };
     },
 
     /** The bot's servers with no conversation in view (the setup preview, approval keys, chat apps): the team's only. */

@@ -6,6 +6,7 @@ import type { RuntimeEvent } from "../contracts.ts";
 import { engineHomes } from "../engine-homes/engine-homes.ts";
 import { audienceHome } from "../engine-homes/layout.ts";
 import * as procs from "../procs.ts";
+import { mcpAuthServerDir } from "../mcp-gate-config.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import {
@@ -177,6 +178,26 @@ describe.skipIf(process.platform === "win32")("Muse Code's process", () => {
       await instance.dispose();
     }
     expect(engine!.exitCode !== null || engine!.signalCode !== null).toBe(true);
+  }, 20_000);
+
+  it("binds only this conversation's Authorization folder for its remote MCP servers", async () => {
+    const { cli } = fakeMuse();
+    const spawned = vi.spyOn(procs, "spawnCli");
+    const instance = await MuseCodeDriver.create({ instanceId: "museCode", displayName: "Muse Code", enabled: true,
+      environment: {}, config: MuseCodeDriver.decodeConfig({ cli }) });
+    try {
+      const completed = new Promise<RuntimeEvent>((resolve) => instance.adapter.onEvent((event) => {
+        if (event.type === "turn.completed") resolve(event);
+      }));
+      await instance.adapter.sendTurn({ threadId: "t-auth", botId: "bot-auth", text: "hi", cwd: root,
+        integrations: { custom: { notes: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer disposable" } } } } });
+      expect(await completed).toMatchObject({ ok: true });
+      const bot = spawned.mock.calls.findIndex((call) => call[3] === "bot");
+      expect(bot).toBeGreaterThanOrEqual(0);
+      expect((spawned.mock.calls[bot]![2] as { box?: { ro?: readonly string[] } }).box?.ro).toEqual([mcpAuthServerDir("t-auth", "bot-auth", "local", "notes")]);
+    } finally {
+      await instance.dispose();
+    }
   }, 20_000);
 
   describe("Stop", () => {

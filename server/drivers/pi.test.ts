@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
+import { mcpAuthServerDir } from "../mcp-gate-config.ts";
+import * as procs from "../procs.ts";
 import type { ProviderInstance, RuntimeEvent } from "../contracts.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { publishedMessages, replyProblems } from "../harness/text-items.testkit.ts";
@@ -417,6 +419,25 @@ describe("PiDriver turns (fake CLI)", () => {
   afterEach(async () => {
     recorder?.stop();
     await instance?.dispose();
+  });
+
+  it("binds only the selected remote server's credential folder", async () => {
+    const boxes: Array<readonly string[] | undefined> = [];
+    const realSpawn = procs.spawnCli;
+    const spy = vi.spyOn(procs, "spawnCli").mockImplementation(((cli: string, args: string[], opts: Parameters<typeof procs.spawnCli>[2], owner?: "bot") => {
+      if (owner === "bot") boxes.push(typeof opts.box === "object" ? opts.box.ro : undefined);
+      return realSpawn(cli, args, opts, owner);
+    }) as typeof procs.spawnCli);
+    try {
+      await create();
+      await instance.adapter.sendTurn({ threadId: "pi-auth", botId: "pi-auth-bot", text: "hi", integrations: { custom: {
+        notes: { type: "http", url: "https://example.test/notes", headers: { Authorization: "Bearer fixture" } },
+      } } });
+      await recorder.until((e) => e.type === "turn.completed");
+      expect(boxes.at(-1)).toEqual([mcpAuthServerDir("pi-auth", "pi-auth-bot", "local", "notes")]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("normalizes a full turn into the canonical event sequence", async () => {

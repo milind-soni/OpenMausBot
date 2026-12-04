@@ -21,8 +21,10 @@ import {
   McpHttpError,
   McpRpcError,
   REMOTE_MCP_CONFIG_ENV,
+  REMOTE_MCP_AUTH_FILE_ENV,
   RemoteMcpClient,
   plainHttpProxyFetch,
+  readAuthorizationFile,
   remoteMcpSpec,
 } from "./mcp-http.ts";
 import { APP_ONLY_REFUSAL, AppObserver, REMOTE_MCP_APPS_ENV, UI_EXTENSION, modelVisible, parseAppMount } from "./mcp-app-observer.ts";
@@ -64,7 +66,7 @@ class Refusal extends Error {
   }
 }
 
-const SETTINGS = ["OMB_REMOTE_MCP_SERVER", "OMB_REMOTE_MCP_DIRECTORY", REMOTE_MCP_APPS_ENV];
+const SETTINGS = ["OMB_REMOTE_MCP_SERVER", "OMB_REMOTE_MCP_DIRECTORY", REMOTE_MCP_APPS_ENV, REMOTE_MCP_AUTH_FILE_ENV];
 /** Codex hands every MCP child one shared environment, so a mount names its own record; settings leave this env once read. */
 function privateSettings(): Record<string, string | undefined> {
   if (process.argv.length === 2) {
@@ -170,6 +172,7 @@ const viaProxy = plainHttpProxyFetch(process.env);
 const client = new RemoteMcpClient(spec, {
   maxBytes: MAX_REMOTE_MCP_BYTES,
   ...(viaProxy ? { fetch: viaProxy } : {}),
+  ...(settings[REMOTE_MCP_AUTH_FILE_ENV] ? { authorization: () => readAuthorizationFile(settings[REMOTE_MCP_AUTH_FILE_ENV]) } : {}),
   onNotification: (message) => {
     if (directory && message.method === "notifications/tools/list_changed") {
       generation += 1;

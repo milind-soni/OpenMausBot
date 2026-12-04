@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import type { Audience } from "../audience.ts";
 import type { AppConfig } from "../config.ts";
 import type { McpServerSpec } from "../contracts.ts";
 import { McpOAuthManager } from "../mcp-oauth.ts";
+import { mcpAuthFile, writeMcpAuthorization } from "../mcp-auth-files.ts";
 import { personKey } from "../person-key.ts";
 import { excludedWorkspaceAuthPath } from "../workspace-backup-policy.ts";
 import { appsFromCreator } from "../inherited-apps.ts";
@@ -68,7 +69,7 @@ function setup(options: { team?: boolean; requester?: Record<string, string>; se
     brokerUrl: () => ADA_ACCESS.url,
     composio: composio as never,
   });
-  return { host, dataDir, minted, composio };
+  return { host, dataDir, minted, composio, cfg };
 }
 
 /** Ada has her own installation, and her own key for the mail server; Gmail and mail are each person's. With `cleo`, Cleo
@@ -368,6 +369,60 @@ describe("MCP servers each person connects", () => {
     adaConnected(admin.host, admin.dataDir);
     expect((await admin.host.turnMcp(BOT, "ada-chat", "g")).mail, "Ben writing in Ada's chat").toBeUndefined();
     expect(host.engineMcp(BOT).mail, "with no conversation in view: the team's only").toBeUndefined();
+  });
+
+  it("guards a member's OAuth bearer but leaves their saved key alone", async () => {
+    const { host, dataDir } = setup({ requester: { "ada-chat": ADA } });
+    adaConnected(host, dataDir);
+    const key = await host.turnMcp(BOT, "ada-chat", "g");
+    const keyAuth = host.customAuthFor("ada-chat", "g", key, key)!;
+    expect(keyAuth.ownerFor("mail")).toBe(ADA);
+    expect(keyAuth.current("mail"), "a saved key is not an OAuth token").toBe(true);
+    const oauth = host.people.oauth(ADA);
+    oauth.adopt("mail", "https://mail.example/mcp", { url: "https://mail.example/mcp", state: "signed-in", tokens: { access: "ada-access" } });
+    const signed = await host.turnMcp(BOT, "ada-chat", "g");
+    const auth = host.customAuthFor("ada-chat", "g", signed, signed)!;
+    expect(auth.current("mail")).toBe(true);
+    await oauth.signOut("mail", "https://mail.example/mcp");
+    expect(auth.current("mail")).toBe(false);
+  });
+
+  it("keeps a person's connections when bearer cleanup fails and clears them on retry", async () => {
+    const { host, dataDir } = setup();
+    adaConnected(host, dataDir);
+    const file = mcpAuthFile(dataDir, "bot", "thread", "mail", ADA);
+    mkdirSync(file, { recursive: true });
+    await expect(host.forgetPerson(ADA)).rejects.toThrow();
+    expect(host.people.key(ADA, "mail", "https://mail.example/mcp")?.value).toBe("Bearer ada-own-mail-key");
+    expect(readFileSync(join(dataDir, "people-connections", "apps.json"), "utf8")).toContain(ADA);
+    rmSync(file, { recursive: true });
+    writeMcpAuthorization(file, "Bearer ada-own-mail-key");
+    await host.forgetPerson(ADA);
+    expect(host.people.key(ADA, "mail", "https://mail.example/mcp")).toBeNull();
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("rejects a deleted personal key with a non-Bearer authorization scheme", async () => {
+    const { host, dataDir } = setup();
+    adaConnected(host, dataDir);
+    host.people.putKey(ADA, "ada@acme.test", "mail", { url: "https://mail.example/mcp", header: "Authorization", value: "Basic disposable" });
+    const servers = await host.turnMcp(BOT, "ada-chat", "g");
+    const auth = host.customAuthFor("ada-chat", "g", servers, servers)!;
+    expect(auth.current("mail")).toBe(true);
+    host.people.deleteKey(ADA, "mail");
+    expect(auth.current("mail")).toBe(false);
+  });
+
+  it("rejects a deleted team key with a non-Bearer authorization scheme", async () => {
+    const { host, cfg } = setup({ servers: { mail: { type: "http", url: "https://mail.example/mcp", headers: { Authorization: "Basic disposable" }, enabled: true } } });
+    const servers = await host.turnMcp(BOT, "ada-chat", "g");
+    const auth = host.customAuthFor("ada-chat", "g", servers, servers)!;
+    expect(auth.current("mail")).toBe(true);
+    const configured = cfg.mcpServers as Record<string, { headers: Record<string, string> }>;
+    configured.mail.headers = { Authorization: "Basic rotated" };
+    expect(auth.current("mail"), "the snapshot's key no longer matches the configured one").toBe(false);
+    delete configured.mail;
+    expect(auth.current("mail")).toBe(false);
   });
 
   it("pins a member's key to the server's address: re-pointed, it is not sent", async () => {
