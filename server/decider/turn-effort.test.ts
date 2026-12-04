@@ -4,7 +4,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { createDecider, deciderAccount } from "./index.ts";
 import type { Decider } from "./index.ts";
 import {
-  autoEffortEligible, decideTurnEffort, priorTurnUsedTools, resolveTurnEffort, turnEffortLevels, turnEffortMessage, TURN_EFFORT_TIMEOUT_MS,
+  autoEffortEligible, decideTurnEffort, effortAsVariant, priorTurnUsedTools, resolveTurnEffort, turnEffortLevels, turnEffortMessage, TURN_EFFORT_TIMEOUT_MS,
 } from "./turn-effort.ts";
 
 const levels = ["low", "medium", "high"] as const;
@@ -119,5 +119,22 @@ describe("automatic turn effort", () => {
     const decider = mockDecider();
     expect(await resolveTurnEffort(config, decider, { model: "m" }, instance(), { text: "plan the migration", attachments: 1, priorTurnUsedTools: false })).toBe("high");
     expect(await resolveTurnEffort(config, decider, { model: "m", effort: "low" }, instance(), { text: "hi", attachments: 0, priorTurnUsedTools: false })).toBeUndefined();
+  });
+});
+
+describe("effortAsVariant", () => {
+  const devin = {
+    models: { default: "swe-2-1-medium", options: [{ id: "swe-2-1-medium", label: "SWE 2.1", variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }] },
+    adapter: { capabilities: { modelVariants: true } },
+  } as unknown as ProviderInstance;
+
+  it("bridges a decided effort into a variant the model advertises", () => {
+    expect(effortAsVariant("swe-2-1-medium", "high", devin)).toBe("high");
+  });
+
+  it("refuses engines without model variants and models without the effort variant", () => {
+    expect(effortAsVariant("swe-2-1-medium", "high", { models: devin.models, adapter: { capabilities: {} } } as unknown as ProviderInstance)).toBeUndefined();
+    expect(effortAsVariant("unknown-model", "high", devin)).toBeUndefined();
+    expect(effortAsVariant("swe-2-1-medium", undefined, devin)).toBeUndefined();
   });
 });

@@ -66,6 +66,13 @@ export function turnEffortLevels(config: AppConfig, selection: Pick<ModelSelecti
   return deciderReady(config, "turnEffort") && autoEffortEligible(selection, levels) ? levels : undefined;
 }
 
+/** Variant-driven ACP engines (Devin's `thought_level`) carry reasoning effort as the variant config option, so a decided effort only reaches the wire as a variant the model advertises. */
+export function effortAsVariant(model: string | undefined, effort: EffortLevel | undefined, instance: EffortInstance): string | undefined {
+  if (effort === undefined || instance.adapter.capabilities.modelVariants !== true) return undefined;
+  const option = model ? instance.models.options.find((candidate) => candidate.id === model) : undefined;
+  return option?.variants?.some((variant) => variant.id === effort) ? effort : undefined;
+}
+
 /** undefined keeps today's behaviour: no effort flag, so a timeout, an error or an uncertain answer never changes the turn. */
 export async function resolveTurnEffort(
   config: AppConfig,
