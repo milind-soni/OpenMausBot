@@ -30,7 +30,11 @@ export interface AppTileActions {
   changeBots(slug: string): void;
   disconnect(target: { slug: string; label: string; account: ConnectorAccount }): void;
   openBotApps(botId: string): void;
+  /** On a Team Cloud, who a first connection is for. */
+  chooseWhom(whom: ConnectWhom): void;
 }
+
+export type ConnectWhom = "me" | "team";
 
 export interface AppTileProps {
   card: ToolkitCard;
@@ -47,6 +51,8 @@ export interface AppTileProps {
   /** The bots that may use only some of this app's tools. */
   limited: readonly Bot[];
   canChangeBots: boolean;
+  /** On a Team Cloud where it can be theirs: who this app's first connection is for, and the team's name. */
+  whom: { team: string; choice: ConnectWhom } | null;
   actions: AppTileActions;
 }
 
@@ -73,16 +79,18 @@ export function useTileActions(actions: AppTileActions): AppTileActions {
     changeBots: (slug) => latest.current.changeBots(slug),
     disconnect: (target) => latest.current.disconnect(target),
     openBotApps: (botId) => latest.current.openBotApps(botId),
+    chooseWhom: (whom) => latest.current.chooseWhom(whom),
   }), []);
 }
 
 /** One app in the Apps panel. Props only and no hooks: it is rendered again only when something it shows changed. */
-export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy, configured, inventoryPhase, mode, policy, usedBy, limited, canChangeBots, actions }: AppTileProps) {
+export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy, configured, inventoryPhase, mode, policy, usedBy, limited, canChangeBots, whom, actions }: AppTileProps) {
   const { failed, pending, accounts, included, connected } = tileStanding(card, serviceStatus);
   const pendingAuthorization = pending && !failed ? pendingUrl : undefined;
   const authorizationUrl = reusableConnectionUrl(pendingAuthorization);
   const reconnect = pending ? undefined : accountToReconnect(serviceStatus);
   const addingAccount = aliasDraft !== null && !included;
+  const choosingWhom = addingAccount && whom !== null && !connected && accounts.length === 0;
   const unavailableReason = policy?.apps && !policy.apps.allowAll && !policy.apps.allowlist.includes(card.slug) ? t("policy.managedBy", { organization: policy.organizationName })
     : managedConnectorUnavailableReason(mode, card.slug) ? t("connectors.selfHostOnlyReason") : null;
   const usedByLabel = t("apps.usedBy", { names: usedBy.map((candidate) => candidate.name).join(", ") });
@@ -109,6 +117,9 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
             <span className="truncate text-[14px] font-semibold leading-5 text-ink">{card.label}</span>
             {connected && !pending && (
               <Check size={13} strokeWidth={2.5} className="shrink-0 text-success" aria-label={t("apps.connected")} />
+            )}
+            {serviceStatus?.own && connected && (
+              <span data-app-own={card.slug} className="shrink-0 text-[12px] leading-5 text-ink-secondary">{t("apps.onlyYou")}</span>
             )}
             {usedBy.length > 0 && (
               <span
@@ -260,6 +271,27 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
             </div>
           );
         })()}
+        {choosingWhom && (
+          <div data-connect-whom={card.slug} className="mt-2">
+            <div role="radiogroup" aria-label={card.label} className="inline-flex rounded-full bg-inset p-0.5">
+              {(["me", "team"] as const).map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  role="radio"
+                  aria-checked={whom.choice === choice}
+                  onClick={() => actions.chooseWhom(choice)}
+                  className={cn("rounded-full px-3 text-[12px] font-medium leading-6", whom.choice === choice ? "bg-raised text-ink shadow-sm" : "text-ink-secondary hover:text-ink")}
+                >
+                  {choice === "me" ? t("apps.whom.me") : t("apps.whom.team", { team: whom.team })}
+                </button>
+              ))}
+            </div>
+            <div className="mt-1 text-[12px] leading-5 text-ink-secondary">
+              {whom.choice === "me" ? t("apps.whom.meHint") : t("apps.whom.teamHint", { team: whom.team })}
+            </div>
+          </div>
+        )}
         {addingAccount && (
           <form
             className="mt-2 flex items-center gap-2"
