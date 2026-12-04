@@ -135,3 +135,9 @@ Open Bot Avatar 0.3.0, with the changes its vendored README lists,
 https://github.com/DominikScholz/open-bot-avatar, Copyright (c) 2026 Dominik
 Scholz, used under the MIT License
 (packages/phone-protocol/src/open-bot-avatar/LICENSE).
+
+The Grok Build engine (server/drivers/grok-build/) runs Cursor's @cursor/sdk,
+https://www.npmjs.com/package/@cursor/sdk, Copyright Anysphere, Inc. It is
+proprietary software, not open source, used under Cursor's Terms of Service,
+https://cursor.com/terms-of-service. The desktop app ships it unmodified with
+its platform package; it is not covered by this project's license.

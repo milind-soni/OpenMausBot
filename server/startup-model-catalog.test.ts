@@ -322,15 +322,15 @@ describe("startup model catalogs", () => {
 
   it("an ACP engine serves a saved catalog and lets the turn wait for the refresh", async () => {
     seedBots();
-    writeStartupModelCache("cursor", CACHED, STALE);
+    writeStartupModelCache("acp-engine", CACHED, STALE);
     const gate = deferredCatalog();
     const spawn = vi.spyOn(procs, "spawnCli").mockImplementation(() => {
       throw new Error("spawned");
     });
     const driver = createAcpDriver(acpSupport(() => gate.promise));
     const creating = driver.create({
-      instanceId: "cursor",
-      displayName: "Cursor",
+      instanceId: "acp-engine",
+      displayName: "ACP engine",
       environment: {},
       enabled: true,
       config: driver.defaultConfig(),
@@ -350,13 +350,13 @@ describe("startup model catalogs", () => {
 
   it("an ACP engine that opts in runs a turn the saved catalog serves without waiting for the refresh", async () => {
     seedBots();
-    writeStartupModelCache("cursor", CACHED, STALE);
+    writeStartupModelCache("acp-engine", CACHED, STALE);
     const gate = deferredCatalog();
     const spawn = vi.spyOn(procs, "spawnCli").mockImplementation(() => {
       throw new Error("spawned");
     });
     const driver = createAcpDriver({ ...acpSupport(() => gate.promise), modelListStandsIn: true });
-    const instance = await driver.create({ instanceId: "cursor", displayName: "Cursor", environment: {}, enabled: true, config: driver.defaultConfig() });
+    const instance = await driver.create({ instanceId: "acp-engine", displayName: "ACP engine", environment: {}, enabled: true, config: driver.defaultConfig() });
     for (const model of ["cached-model", undefined]) {
       await expect(instance.adapter.sendTurn({ threadId: `thread-${model ?? "default"}`, text: "hello", model, cwd: DATA_DIR })).rejects.toThrow("spawned");
     }

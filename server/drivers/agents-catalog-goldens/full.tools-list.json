@@ -2448,11 +2448,18 @@
     },
     {
       "name": "propose_team_memory",
-      "description": "Save a shared fact or decision for your team. It applies immediately, with an Undo for the person; on a pending result end this turn and do not claim it is remembered.",
+      "description": "Save a team fact or decision, or forget a wrong one. It applies at once with an Undo for the person; if pending, end this turn and do not claim it is done.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "save",
+              "forget"
+            ]
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -2526,6 +2533,7 @@
               "create",
               "update",
               "patch",
+              "rename",
               "import",
               "enable",
               "disable",
@@ -2536,6 +2544,10 @@
           "skill_name": {
             "type": "string",
             "description": "Every action but create and import: the exact name from skills_list."
+          },
+          "new_name": {
+            "type": "string",
+            "description": "rename: the new name (a-z, 0-9, hyphens)."
           },
           "skill_md": {
             "type": "string",
@@ -2581,7 +2593,7 @@
           },
           "base_revision": {
             "type": "string",
-            "description": "To update a skill shared with your team: its revision from skills_list."
+            "description": "To update or rename a shared skill: its revision from skills_list."
           },
           "source": {
             "type": "string",

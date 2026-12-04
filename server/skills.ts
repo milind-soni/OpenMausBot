@@ -79,7 +79,7 @@ export interface SkillManifest {
   [name: string]: SkillManifestEntry;
 }
 
-const skillManifestEntrySchema = z.object({
+export const skillManifestEntrySchema = z.object({
   description: z.string(),
   enabled: z.boolean(),
   source: z.string(),
@@ -316,7 +316,7 @@ function removeOwnedNativeLink(
   return "preserved";
 }
 
-function writeManifest(botId: string, manifest: SkillManifest): void {
+export function writeManifest(botId: string, manifest: SkillManifest): void {
   mkdirSync(skillStateDir(botId), { recursive: true, mode: 0o700 });
   writeFileAtomic(manifestPath(botId), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
 }

@@ -322,8 +322,9 @@ The rest of this page explains each part in detail.
 
 Runs fully on a server:
 
-- every engine CLI (Claude, Codex, Grok, custom ACP engines — install and
-  log them in **on the server**)
+- every engine CLI (Claude, Codex, custom ACP engines — install and
+  log them in **on the server**), and Grok Build, which needs no install and
+  signs in through its link
 - chats, rooms, bot-to-bot coordination, routines (they keep running with
   every laptop on the planet closed — this is the point)
 - connected apps / custom MCP servers, webhooks, Company Brain
@@ -1551,7 +1552,7 @@ unless its status still says signed out.
 
 A saved default model (Settings, `openmausbot setup`, or the New Bot
 defaults) always wins. Without one, new bots get the first engine that can
-run, in this order: a Claude account, a ChatGPT plan, Gemini, Grok, then the
+run, in this order: a Claude account, a ChatGPT plan, Gemini, Grok (Grok Build or an xAI key), then the
 rest in the order of `instances`; OpenCode running only Zen's free no-login
 models comes last.
 

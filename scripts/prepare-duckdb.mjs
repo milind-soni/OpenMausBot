@@ -1,7 +1,9 @@
 // Stage the Data engine's native modules outside ASAR, one tree per platform
 // and CPU (dist-native/duckdb/<platform>-<arch>/node_modules/): DuckDB, resvg,
-// and the 1Password SDK, which reads its WebAssembly core from beside itself so
-// cannot be bundled either. Each tree holds exactly the pinned DuckDB version: a
+// the 1Password SDK, which reads its WebAssembly core from beside itself so
+// cannot be bundled either, and Grok Build's `@cursor/sdk`, which loads its
+// chunks, its platform package (sandbox helper, ripgrep, tree-sitter) and zod
+// from beside itself. Each tree holds exactly the pinned DuckDB version: a
 // binding and its libduckdb must come from the same release. Each single-arch
 // mac app keeps only its slice of the universal libduckdb.dylib and re-signs it.
 import { execFile } from "node:child_process";
@@ -28,6 +30,40 @@ export function pinnedOnePasswordVersion(root) {
     throw new Error(`package.json must pin ${ONEPASSWORD_SCOPE}/sdk to an exact x.y.z version; found ${pin ?? "nothing"}`);
   }
   return pin;
+}
+
+/** Grok Build's engine: the SDK, its platform package, and the zod it requires. */
+export const CURSOR_SCOPE = "@cursor";
+
+/** The exact x.y.z package.json pins, or null for a checkout without Grok Build. */
+export function pinnedCursorSdkVersion(root) {
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const pin = manifest.dependencies?.[`${CURSOR_SCOPE}/sdk`];
+  if (pin === undefined) return null;
+  if (!/^\d+\.\d+\.\d+$/.test(pin)) throw new Error(`package.json must pin ${CURSOR_SCOPE}/sdk to an exact x.y.z version; found ${pin}`);
+  return pin;
+}
+
+export function cursorPlatformPackage(platform, arch) {
+  return `sdk-${platform}-${arch}`;
+}
+
+function cursorBinaries(platform) {
+  const exe = platform === "win32" ? ".exe" : "";
+  return [`bin/cursorsandbox${exe}`, `bin/rg${exe}`, "vendor/tree-sitter/binding.node", "vendor/tree-sitter-bash/binding.node"];
+}
+
+/** A staged tree holds the pinned SDK, this platform's binaries for it, and zod. */
+export function verifyCursorSdkTree(directory, platform, arch, version) {
+  const scope = join(directory, "node_modules", CURSOR_SCOPE);
+  for (const name of ["sdk", cursorPlatformPackage(platform, arch)]) {
+    requireRegularFile(join(scope, name, "package.json"));
+    const found = packageVersion(join(scope, name));
+    if (found !== version) throw new Error(`${CURSOR_SCOPE}/${name} in ${directory} is ${found}; package.json pins ${version}`);
+  }
+  requireRegularFile(join(scope, "sdk", "dist", "cjs", "index.js"));
+  for (const file of cursorBinaries(platform)) requireRegularFile(join(scope, cursorPlatformPackage(platform, arch), file));
+  requireRegularFile(join(directory, "node_modules", "zod", "package.json"));
 }
 
 export function platformPackage(platform, arch) {
@@ -132,7 +168,8 @@ function requireRegularFile(file) {
 
 /** A staged or packaged tree is complete, pinned, and holds only this
  *  platform's and arch's native code. */
-export async function verifyDuckdbTree(directory, platform, arch, version, resvgVersion = null, onePasswordVersion = null) {
+export async function verifyDuckdbTree(directory, platform, arch, version, resvgVersion = null, onePasswordVersion = null, cursorSdkVersion = null) {
+  if (cursorSdkVersion) verifyCursorSdkTree(directory, platform, arch, cursorSdkVersion);
   const scope = join(directory, "node_modules", SCOPE);
   const native = platformPackage(platform, arch);
   for (const name of [...DUCKDB_PACKAGES, native]) {
@@ -199,6 +236,7 @@ export async function stageDuckdb({
   const version = pinnedDuckdbVersion(root);
   const resvgVersion = pinnedResvgVersion(root);
   const onePasswordVersion = pinnedOnePasswordVersion(root);
+  const cursorSdkVersion = pinnedCursorSdkVersion(root);
   const staged = [];
   for (const { platform, arch } of targets) {
     const destination = join(stage, `${platform}-${arch}`);
@@ -235,6 +273,23 @@ export async function stageDuckdb({
       if (!source) throw new Error(`${ONEPASSWORD_SCOPE}/${name} is not installed; run pnpm install`);
       cpSync(source, join(onePasswordScope, name), { recursive: true, dereference: true });
     }
+    if (cursorSdkVersion) {
+      const cursorScope = join(destination, "node_modules", CURSOR_SCOPE);
+      mkdirSync(cursorScope, { recursive: true });
+      for (const name of ["sdk", cursorPlatformPackage(platform, arch)]) {
+        let source = installedPackage(nodeModules, name, CURSOR_SCOPE, ["sdk"]);
+        if (!source) {
+          if (name === "sdk") throw new Error(`${CURSOR_SCOPE}/sdk is not installed; run pnpm install`);
+          source = await pack(name, cursorSdkVersion, cache, CURSOR_SCOPE);
+        }
+        const found = packageVersion(source);
+        if (found !== cursorSdkVersion) throw new Error(`${CURSOR_SCOPE}/${name} at ${source} is ${found}; package.json pins ${cursorSdkVersion}`);
+        cpSync(source, join(cursorScope, name), { recursive: true, dereference: true });
+      }
+      const zod = installedPackage(nodeModules, "zod", "", ["zod"]);
+      if (!zod) throw new Error("zod is not installed; run pnpm install");
+      cpSync(zod, join(destination, "node_modules", "zod"), { recursive: true, dereference: true });
+    }
     if (platform === "darwin") {
       const native = join(scope, platformPackage(platform, arch));
       for (const file of ["duckdb.node", LIBRARY_FILE.darwin]) {
@@ -247,7 +302,7 @@ export async function stageDuckdb({
       // resvg ships one single-arch binary per package; only the signature is ours to add.
       if (sign) await run("/usr/bin/codesign", ["--force", "--sign", "-", join(resvgScope, resvgNative.name, resvgNative.binary)]);
     }
-    await verifyDuckdbTree(destination, platform, arch, version, resvgVersion, onePasswordVersion);
+    await verifyDuckdbTree(destination, platform, arch, version, resvgVersion, onePasswordVersion, cursorSdkVersion);
     staged.push(destination);
     log?.(`Staged DuckDB ${version} for ${platform}-${arch} at ${destination}`);
   }
