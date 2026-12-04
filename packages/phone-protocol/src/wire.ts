@@ -157,6 +157,8 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   /** The thread's own model when a person picked one in it, else its bot's.
    * Always the effective one on the wire. */
   modelSelection?: ModelSelection;
+  /** A turn whose initial input already contains images or video may use this instead of modelSelection. */
+  imageModelSelection?: ModelSelection;
   /** true: the thread runs on its bot's model and moves with it; false: a
    * person picked this thread's model. Derived at projection, never stored. */
   followsBotModel?: boolean;
@@ -301,6 +303,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   unread: boolean;
   /** The bot's model: every thread without a model of its own runs on it and moves with it. Navigating tasks never changes this value. */
   modelSelection: ModelSelection;
+  /** Inherited by threads without their own image model. Text-only turns still use modelSelection. */
+  imageModelSelection?: ModelSelection;
   /** A new thread starts on this, not modelSelection: its owner's latest pick in a thread, until they pick the bot's model. */ newThreadModel?: ModelSelection;
   /** where the bot works ("Works on"). Unset = auto. */
   computer?: Surface | "off";

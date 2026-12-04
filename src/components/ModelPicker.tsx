@@ -3,7 +3,7 @@ import { modelLabel, modelProvider } from "@/lib/model-label";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, KeyRound, Loader2, RefreshCw } from "lucide-react";
-import { currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store"; import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { currentTaskBot, type Action, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store"; import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
@@ -42,6 +42,16 @@ import { Select } from "./Select";
 
 const COMPACT_MODEL_COUNT = 5;
 
+type PickerRoute = "text" | "image";
+
+function routeSelection(bot: Bot, route: PickerRoute): ModelSelection {
+  return route === "image" ? bot.imageModelSelection ?? bot.modelSelection : bot.modelSelection;
+}
+
+function routeAction(route: PickerRoute, input: { botId: string; threadId?: string; selection?: ModelSelection; updateBotDefault?: boolean; resetApprovalToAsk?: boolean }): Action {
+  return route === "image" ? { type: "setImageModel", ...input } : { type: "setModel", ...input, selection: input.selection! };
+}
+
 export function effortLabel(level: EffortLevel): string {
   return t(`model.effort.${level}` as Parameters<typeof t>[0]);
 }
@@ -56,18 +66,20 @@ export function EffortRow({
   className,
   label,
   compact = false,
+  route = "text",
 }: {
   bot: Bot;
   threadId?: string;
   className?: string;
   label?: ReactNode;
   compact?: boolean;
+  route?: PickerRoute;
 }) {
   const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields), dispatch = useStoreDispatch();
-  const selection = bot.modelSelection;
+  const selection = routeSelection(bot, route);
   const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
   if (instance?.capabilities?.modelVariants) {
-    return <ModelVariantRow bot={bot} threadId={threadId} className={className} label={label} compact={compact} quiet={compact} />;
+    return <ModelVariantRow bot={bot} threadId={threadId} className={className} label={label} compact={compact} quiet={compact} route={route} />;
   }
   const levels = offeredEffortLevels(instance, selection.model);
   if (!levels?.length) return null;
@@ -76,8 +88,8 @@ export function EffortRow({
     <label className={cn("flex items-center justify-between gap-3", className)}>
       {label}
       <Select size="sm" variant="quiet" className="max-w-[65%]" aria-label={t("model.effort.label")} value={selection.effort ?? ""}
-        onChange={(event) => dispatch({ type: "setModel", botId: bot.id, threadId,
-          selection: { ...selection, effort: levels.find((level) => level === event.target.value) } })}>
+        onChange={(event) => dispatch(routeAction(route, { botId: bot.id, threadId,
+          selection: { ...selection, effort: levels.find((level) => level === event.target.value) } }))}>
         <option value="">{t("model.effort.default")}</option>
         {levels.map((level) => <option key={level} value={level}>{effortLabel(level)}</option>)}
       </Select>
@@ -98,7 +110,7 @@ export function EffortRow({
                 ? t("model.effort.noLevel")
                 : t("model.effort.ask", { level: effortLabel(level) })
             }
-            onClick={() => dispatch({ type: "setModel", botId: bot.id, threadId, selection: { ...selection, effort: level } })}
+            onClick={() => dispatch(routeAction(route, { botId: bot.id, threadId, selection: { ...selection, effort: level } }))}
             className={cn(
               "rounded-full border px-2.5 py-1 text-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70",
               selection.effort === level
@@ -114,7 +126,7 @@ export function EffortRow({
   );
 }
 
-export function ModelVariantRow({ bot, threadId, className, label, compact = false, wide = false, quiet = false }: {
+export function ModelVariantRow({ bot, threadId, className, label, compact = false, wide = false, quiet = false, route = "text" }: {
   bot: Bot;
   threadId?: string;
   className?: string;
@@ -122,9 +134,10 @@ export function ModelVariantRow({ bot, threadId, className, label, compact = fal
   compact?: boolean;
   wide?: boolean;
   quiet?: boolean;
+  route?: PickerRoute;
 }) {
   const state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions }), sameFields), dispatch = useStoreDispatch();
-  const selection = bot.modelSelection;
+  const selection = routeSelection(bot, route);
   const choices = variantChoices(state, selection, threadId ?? bot.threadId);
   if (!choices) return null;
   const { instance, reported, options } = choices;
@@ -133,7 +146,7 @@ export function ModelVariantRow({ bot, threadId, className, label, compact = fal
   const current = reported?.currentValue;
   const choose = (variant?: string) => {
     const { effort: _effort, variant: _variant, ...model } = selection;
-    dispatch({ type: "setModel", botId: bot.id, threadId, selection: { ...model, ...(variant !== undefined ? { variant } : {}) } });
+    dispatch(routeAction(route, { botId: bot.id, threadId, selection: { ...model, ...(variant !== undefined ? { variant } : {}) } }));
   };
   if (compact) return (
     <div className={className}>
@@ -202,6 +215,7 @@ export function ModelPicker({
   contained = false,
   label,
   size = "md", quiet = false, folded = false,
+  route = "text",
 }: {
   bot: Bot;
   threadId?: string;
@@ -209,10 +223,11 @@ export function ModelPicker({
   contained?: boolean;
   label?: ReactNode;
   size?: "sm" | "md"; quiet?: boolean; /** The header's pill folds to its mark while a side panel narrows the chat. */ folded?: boolean;
+  route?: PickerRoute;
 }) {
   const { dispatch: storeDispatch, refreshInstances, refreshModels: refreshInstanceModels } = useStoreActions(), state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions, profile: s.bots.find((candidate) => candidate.id === shown.id) }), sameFields);
   const [open, setOpen] = useState(false);
-  const { bot, dispatch } = useAiSwitch({ bot: shown, threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu() : setOpen(false)) });
+  const { bot, dispatch } = useAiSwitch({ bot: shown, threadId: route === "image" ? undefined : threadId, contained, dispatch: storeDispatch, setOpen: (next) => (next ? openMenu() : setOpen(false)) });
   const locked = lockedWhileBusy(state, bot, contained, threadId);
   const motion = useMenuMotion(open && !locked);
   const [railId, setRailId] = useState<string | null>(null);
@@ -280,7 +295,7 @@ export function ModelPicker({
     target?.scrollIntoView?.({ block: "nearest" });
   }, [open, placement]);
 
-  const selection = bot.modelSelection;
+  const selection = routeSelection(bot, route);
   const refocusAfterPick = useRefocusAfterPick(menuRef, open, selection, query);
   const instances = withTypedModels(state.instances, selection, query);
   const active = instances.find((instance) => instance.instanceId === selection.instanceId);
@@ -429,12 +444,20 @@ export function ModelPicker({
   };
 
   const profile = (state.profile?.id === bot.id ? state.profile : undefined) ?? bot;
-  const follows = threadId ? profile.tasks?.find((task) => task.threadId === threadId)?.followsBotModel : undefined;
-  const botModelInstance = state.instances.find((instance) => instance.instanceId === profile.modelSelection.instanceId);
-  const botModelName = botModelInstance ? `${engineDisplayName(botModelInstance)} · ${modelLabel(botModelInstance, profile.modelSelection.model)}${variantSuffix(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant)}` : profile.modelSelection.model;
+  const follows = route === "image"
+    ? (threadId ? profile.tasks?.find((task) => task.threadId === threadId)?.imageModelSelection : profile.imageModelSelection) === undefined
+    : threadId ? profile.tasks?.find((task) => task.threadId === threadId)?.followsBotModel : undefined;
+  const botRouteSelection = route === "image" ? profile.imageModelSelection ?? profile.modelSelection : profile.modelSelection;
+  const botModelInstance = state.instances.find((instance) => instance.instanceId === botRouteSelection.instanceId);
+  const botModelName = botModelInstance ? `${engineDisplayName(botModelInstance)} · ${modelLabel(botModelInstance, botRouteSelection.model)}${variantSuffix(botModelInstance, botRouteSelection.model, botRouteSelection.variant)}` : botRouteSelection.model;
 
   const pickBotModel = () => {
     if (bot.busy) return;
+    if (route === "image") {
+      close(true);
+      if (!follows) dispatch(routeAction(route, { botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: !threadId }));
+      return;
+    }
     if (follows !== false) {
       close(true);
       return;
@@ -457,7 +480,7 @@ export function ModelPicker({
     if (variant !== undefined) nextSelection.variant = variant;
     const updateBotDefault = !threadId;
     const targets = [currentTaskBot(profile, threadId ?? bot.threadId), ...(updateBotDefault ? [profile] : [])];
-    if (targets.some((target) => modelSwitchNeedsAsk(approvalModeFor(target),
+    if (route === "text" && targets.some((target) => modelSwitchNeedsAsk(approvalModeFor(target),
       state.instances.find((candidate) => candidate.instanceId === target.modelSelection.instanceId)?.driverKind,
       instance.driverKind))) {
       setPendingSwitch({ botId: bot.id, threadId: threadId ?? bot.threadId,
@@ -465,13 +488,12 @@ export function ModelPicker({
       close(false);
       return;
     }
-    dispatch({
-      type: "setModel",
+    dispatch(routeAction(route, {
       botId: bot.id,
       threadId: threadId ?? bot.threadId,
       updateBotDefault,
       selection: nextSelection,
-    });
+    }));
     // A model with reasoning levels keeps the menu open, so its level can be set next without opening it again;
     // picking a variant row already sets that level.
     if (variant !== undefined || contained || !offersReasoning(state, instance, nextSelection, threadId ?? bot.threadId)) close(true);
@@ -480,7 +502,7 @@ export function ModelPicker({
 
   const resetVariant = contained && selection.variant !== undefined ? () => {
     const { variant: _variant, ...nextSelection } = selection;
-    dispatch({ type: "setModel", botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: !threadId, selection: nextSelection });
+    dispatch(routeAction(route, { botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: !threadId, selection: nextSelection }));
     close(true);
   } : undefined;
 
@@ -519,20 +541,20 @@ export function ModelPicker({
   const levels = offeredEffortLevels(active, selection.model);
   const writeEffort = (effort: EffortLevel | undefined) => {
     const { effort: _effort, ...model } = selection;
-    dispatch({ type: "setModel", botId: bot.id, threadId, selection: effort ? { ...model, effort } : model });
+    dispatch(routeAction(route, { botId: bot.id, threadId, selection: effort ? { ...model, effort } : model }));
   };
   const thinking: SimpleThinking | null = contained ? null
     : variantChoices(state, selection, threadId ?? bot.threadId) ? {
       variants: (
-        <ModelVariantRow compact quiet bot={shown} threadId={threadId} className="px-2 py-1"
+        <ModelVariantRow compact quiet bot={shown} threadId={threadId} className="px-2 py-1" route={route}
           label={<span className="shrink-0 text-[12px] font-medium leading-4 text-ink-tertiary">{t("botSettings.simple.thinking")}</span>} />
       ),
     }
     : levels.length > 0 && !shown.busy ? { levels, current: selection.effort, onPick: writeEffort, onReset: () => writeEffort(undefined) }
     : null;
 
-  const botModelSelection = follows !== undefined && profile.modelSelection.instanceId === railInstance?.instanceId
-    ? profile.modelSelection : undefined;
+  const botModelSelection = follows !== undefined && botRouteSelection.instanceId === railInstance?.instanceId
+    ? botRouteSelection : undefined;
   const renderRow = (option: ModelChoice) => (
     <ModelRow
       key={option.id}
@@ -848,6 +870,7 @@ export function ModelPicker({
                   compact
                   bot={shown}
                   threadId={threadId}
+                  route={route}
                   className="shrink-0 border-t-[0.5px] border-ink/10 px-3.5 py-[5px]"
                   label={<span className="text-[13px] leading-[18px] text-ink">{active?.capabilities?.modelVariants ? t("model.simple.reasoning") : t("model.section.effort")}</span>}
                 />
@@ -928,7 +951,7 @@ export function ModelPicker({
           menu={simpleMenu}
           query={query}
           bot={profile}
-          botModel={{ label: modelName(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant), title: botModelName }}
+          botModel={{ label: modelName(botModelInstance, botRouteSelection.model, botRouteSelection.variant), title: botModelName }}
           thinking={thinking}
           idPrefix={menuId}
           onQuery={setQuery}
@@ -978,9 +1001,9 @@ export function ModelPicker({
           if (!pendingSwitch || bot.busy || pendingSwitch.botId !== bot.id || pendingSwitch.threadId !== (threadId ?? bot.threadId)) {
             setPendingSwitch(null); return;
           }
-          dispatch({ type: "setModel", botId: pendingSwitch.botId, threadId: pendingSwitch.threadId,
+          dispatch(routeAction(route, { botId: pendingSwitch.botId, threadId: pendingSwitch.threadId,
             selection: pendingSwitch.selection, updateBotDefault: pendingSwitch.updateBotDefault,
-            resetApprovalToAsk: true });
+            resetApprovalToAsk: true }));
           setPendingSwitch(null);
         }}
       />

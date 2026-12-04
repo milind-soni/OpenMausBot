@@ -3525,6 +3525,8 @@
   "model.blurb.fastest": "Quickest and cheapest. Simple tasks.",
   "model.blurb.light": "Quick and light.",
   "model.simple.model": "Model",
+  "model.simple.imageModel": "Default image-input model",
+  "model.simple.threadImageModel": "Thread image-input model",
   "model.simple.manage": "Manage AI accounts",
   "model.simple.needsSetup": "{name} needs to be set up before you can use it.",
   "model.simple.setUp": "Set up",

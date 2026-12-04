@@ -4,7 +4,7 @@ import type { Action, AppState, Bot } from "./store";
 
 /** A blank new chat with one bot: shown in place of its open conversation and made into one by the first send. */
 export type NewChat = { session: number; botId: string; projectId?: string; held: HeldAction[] };
-type HeldAction = Extract<Action, { type: "setModel" } | { type: "updateTask" }>;
+type HeldAction = Extract<Action, { type: "setModel" } | { type: "setImageModel" } | { type: "updateTask" }>;
 /** Makes the conversation a bot's blank chat stands for, as its first send would, and answers with its thread. */
 export type MakeNewChatAction = { type: "makeNewChat"; botId: string; threadId: string; onMade: (threadId: string) => void; onError?: () => void };
 
@@ -23,7 +23,7 @@ export function reduceNewChat(state: AppState, action: Action): [state: AppState
     return [open.projectId === action.projectId ? state : { ...state, newChat: { ...open, projectId: action.projectId } }, false];
   }
   if ("threadId" in action && isNewChatThread(action.threadId)) {
-    const held = open && action.threadId === newChatThreadId(open.botId) && (action.type === "setModel" || action.type === "updateTask");
+    const held = open && action.threadId === newChatThreadId(open.botId) && (action.type === "setModel" || action.type === "setImageModel" || action.type === "updateTask");
     return [held ? { ...state, newChat: { ...open, held: [...open.held, action] } } : state, true];
   }
   if (open && LEAVING.has(action.type) && (action.type !== "taskSwitched" || action.bot.id === open.botId)) return [{ ...state, newChat: null }, false];
@@ -39,6 +39,7 @@ export function newChatBot(bot: Bot, open: NewChat | null | undefined): Bot {
   };
   for (const held of open.held) {
     if (held.type === "setModel") shown = { ...shown, modelSelection: held.selection };
+    else if (held.type === "setImageModel") shown = { ...shown, imageModelSelection: held.selection };
     else {
       const { modelSelection, approvalMode, autoApprove } = held.patch;
       shown = { ...shown, ...(modelSelection ? { modelSelection } : {}), ...(approvalMode ? { approvalMode } : {}), ...(autoApprove === undefined ? {} : { autoApprove }) };
