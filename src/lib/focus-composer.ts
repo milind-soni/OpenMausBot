@@ -16,16 +16,33 @@ function isVisible(element: HTMLElement): boolean {
   return element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
 }
 
-export function focusComposerFromShortcut(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.repeat || imeComposing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
-  if (event.key.toLowerCase() !== "i" || readFocusComposerKey() !== (event.shiftKey ? "shift-i" : "i")) return;
-
+function shortcutTarget(event: KeyboardEvent): Element | null {
   const origin = event.composedPath()[0];
-  const target = origin instanceof Element ? origin : document.activeElement;
-  const editable = target?.closest("[contenteditable]");
-  if (target?.closest(EDITABLE) || (editable && editable.getAttribute("contenteditable") !== "false")) return;
-  if (target?.closest(OVERLAY) || Array.from(document.querySelectorAll<HTMLElement>(OVERLAY)).some(isVisible)) return;
+  return origin instanceof Element ? origin : document.activeElement;
+}
 
+/** The configured focus-composer key, pressed outside text input and with no picker or dialog open. */
+export function isFocusComposerShortcut(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.repeat || imeComposing(event) || event.altKey || event.ctrlKey || event.metaKey) return false;
+  if (event.key.toLowerCase() !== "i" || readFocusComposerKey() !== (event.shiftKey ? "shift-i" : "i")) return false;
+
+  const target = shortcutTarget(event);
+  const editable = target?.closest("[contenteditable]");
+  if (target?.closest(EDITABLE) || (editable && editable.getAttribute("contenteditable") !== "false")) return false;
+  return !target?.closest(OVERLAY) && !Array.from(document.querySelectorAll<HTMLElement>(OVERLAY)).some(isVisible);
+}
+
+/** Focuses the main chat's composer (not a thread panel's); used after the shortcut brings chat back. */
+export function focusChatComposer(): boolean {
+  const composer = Array.from(document.querySelectorAll<HTMLTextAreaElement>(`[data-look="app"] ${CHAT} ${COMPOSER}`))
+    .find((field) => !field.closest(THREAD_PANEL) && isVisible(field));
+  composer?.focus();
+  return Boolean(composer) && document.activeElement === composer;
+}
+
+export function focusComposerFromShortcut(event: KeyboardEvent): void {
+  if (!isFocusComposerShortcut(event)) return;
+  const target = shortcutTarget(event);
   const panel = target?.closest(THREAD_PANEL);
   const composers = panel
     ? panel.querySelectorAll<HTMLTextAreaElement>(COMPOSER)

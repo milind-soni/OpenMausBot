@@ -24,7 +24,7 @@ const { StoreContext } = await import("./state/store");
 const { default: App } = await import("./App");
 
 const dispatch = vi.fn((action: Action) => {
-  if (action.type === "toggleShortcuts" || action.type === "toggleAppSettings") state = reducer(state, action);
+  if (["toggleShortcuts", "toggleAppSettings", "showChat", "showFiles"].includes(action.type)) state = reducer(state, action);
 });
 const store = () => ({ state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} });
 
@@ -103,6 +103,27 @@ it("returns to the same draft and selection from the sidebar after Escape", asyn
   flushSync(() => textarea.dispatchEvent(new Event("input", { bubbles: true })));
   rerender();
   expect(textarea.value).toBe("draft message continued");
+});
+
+it("returns from the Files view to the current chat, keeping its draft, and focuses the composer", async () => {
+  const textarea = composer();
+  await vi.waitFor(() => expect(document.activeElement).toBe(textarea));
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "files draft");
+  flushSync(() => textarea.dispatchEvent(new Event("input", { bubbles: true })));
+  press(textarea, "Escape");
+
+  dispatch({ type: "showFiles" });
+  rerender();
+  expect(composer()).toBeNull();
+  leaveFocus(sidebarButton(), "i", { shiftKey: true });
+  expect(dispatch).not.toHaveBeenCalledWith({ type: "showChat" });
+
+  expect(press(sidebarButton(), "i").defaultPrevented).toBe(true);
+  expect(dispatch).toHaveBeenCalledWith({ type: "showChat" });
+  rerender();
+  await vi.waitFor(() => expect(document.activeElement).toBe(composer()));
+  expect(state.selectedId).toBe(bot.id);
+  expect(composer().value).toBe("files draft");
 });
 
 it("leaves editable fields and contenteditable descendants alone", () => {

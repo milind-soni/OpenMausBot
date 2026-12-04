@@ -3,7 +3,7 @@ import { ChevronLeft, Loader2, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
 import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { focusComposerFromShortcut } from "@/lib/focus-composer";
+import { focusChatComposer, focusComposerFromShortcut, isFocusComposerShortcut } from "@/lib/focus-composer";
 import { useWelcomeViewer } from "@/components/onboarding/welcome-viewer";
 import {
   LazyAppNotices, LazyConversationShareDialogs, LazyFirstConversationTour, LazyGuidedTour,
@@ -174,6 +174,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }, [state.cloudAdd]);
   const [localVmWorkspaceBotId, setLocalVmWorkspaceBotId] = useState<string | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const focusAfterChat = useRef(false);
   const previousViewRef = useRef(state.activeView);
   const freshPending = useRef(new Set<string>());
   const calendarOriginRef = useRef<"chat" | "team-map" | "web-panel">("chat");
@@ -252,7 +253,14 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) {
-        if (state.activeView === "chat" && !state.appSettingsOpen && !paletteOpen && !drawerOpen) focusComposerFromShortcut(e);
+        if (state.appSettingsOpen || paletteOpen || drawerOpen) return;
+        if (state.activeView === "chat") focusComposerFromShortcut(e);
+        else if (state.selectedId && isFocusComposerShortcut(e)) {
+          // From Files and the other views: back to the current chat (its draft is kept), then into its composer.
+          e.preventDefault();
+          focusAfterChat.current = true;
+          dispatch({ type: "showChat" });
+        }
         return;
       }
       const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
@@ -301,6 +309,12 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [state.bots, state.selectedId, state.activeView, state.shortcutsOpen, state.appSettingsOpen, paletteOpen, drawerOpen, chatBot, showThreads, dispatch]);
+
+  useEffect(() => {
+    if (state.activeView !== "chat" || !focusAfterChat.current) return;
+    focusAfterChat.current = false;
+    if (!focusChatComposer()) requestAnimationFrame(() => focusChatComposer());
+  }, [state.activeView]);
 
   useThreadCycleKeys();
   useReadShownChatOnFocus();
