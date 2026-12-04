@@ -34,14 +34,9 @@ import {
   readReferenceFiles, referenceLimitError, referencePathError, REFERENCES_ADVICE, skillReferencesSha256, STAGED_SKILL_FILE_MAX_BYTES,
 } from "./skill-storage.ts";
 import { workspaceDir } from "./workspace.ts";
-import {
-  formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, type ParsedSkill,
-} from "../shared/skill-md.ts";
+import { isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, type ParsedSkill } from "../shared/skill-md.ts";
 
-export {
-  DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX,
-  type ParsedSkill, type SkillScanWarningCode,
-} from "../shared/skill-md.ts";
+export { DESCRIPTION_MAX, formatSkillScanWarning, isSkillName, parseSkillMd, scanSkillText, scanSkillTextWarnings, SKILL_FILE_MAX_BYTES, SKILL_NAME_MAX, type ParsedSkill, type SkillScanWarningCode } from "../shared/skill-md.ts";
 export { STAGED_SKILL_FILE_MAX_BYTES } from "./skill-storage.ts";
 
 export const INDEX_MAX_SKILLS = 100;
@@ -752,12 +747,7 @@ function preparedSkillFiles(skillMd: string): PreparedSkillFiles | { error: stri
   if (Buffer.byteLength(skillMd, "utf8") > SKILL_FILE_MAX_BYTES) return { error: `SKILL.md is larger than ${SKILL_FILE_MAX_BYTES / 1024}KB` };
   const parsed = parseSkillMd(skillMd);
   if ("error" in parsed) return parsed;
-  return {
-    files: [{ path: "SKILL.md", content: skillMd }],
-    parsed,
-    warnings: scanSkillText(skillMd).map((code) => formatSkillScanWarning(code)),
-    skippedFiles: [],
-  };
+  return { files: [{ path: "SKILL.md", content: skillMd }], parsed, warnings: scanSkillTextWarnings(skillMd), skippedFiles: [] };
 }
 
 export function preparedLearnedSkill(
@@ -780,7 +770,7 @@ export function preparedLearnedSkill(
     files: [prepared.files[0]!, ...references],
     warnings: [
       ...prepared.warnings,
-      ...references.flatMap((file) => scanSkillText(file.content).map((code) => formatSkillScanWarning(code, file.path))),
+      ...references.flatMap((file) => scanSkillTextWarnings(file.content, file.path)),
     ],
   };
 }

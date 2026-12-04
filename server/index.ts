@@ -375,10 +375,9 @@ import {
   applySkillWriteWithReceipt,
   getStagedSkillWrite,
   installOrgSkill,
-  formatSkillScanWarning,
   installSkill,
   parseSkillMd,
-  scanSkillText,
+  scanSkillText, scanSkillTextWarnings,
   listSkills,
   listStagedSkillWrites,
   readSkillFile, removeSkill,
@@ -14439,7 +14438,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if ("error" in parsed) return json(res, 422, { error: parsed.error });
         const extra = skill.files.length - 1, skippedWarnings = extra > 0 ? [`${extra} supporting file${extra === 1 ? "" : "s"} left out — a skill added while making a bot keeps only SKILL.md; import it from the bot's Skills afterwards for the whole folder`] : [];
         const template = botSkillTemplateSchema.safeParse({ name: parsed.name, description: parsed.description, source: skill.source, text,
-          enabled: false, warnings: [...scanSkillText(text).map((code) => formatSkillScanWarning(code)), ...skippedWarnings] });
+          enabled: false, warnings: [...scanSkillTextWarnings(text), ...skippedWarnings] });
         if (!template.success) return json(res, 422, { error: template.error.message });
         skills.push(template.data);
       }
