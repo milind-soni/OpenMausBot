@@ -74,14 +74,16 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-/** One install on one machine, whatever name reached it: a hash of the machine's id (or its ssh host key, when it has
- * none) and the remote user. Null when the checks learned neither. The folder is compared beside it. */
+/** One install on one machine, whatever name reached it: a hash of the machine's id and ssh host key (either will do),
+ * its host name and the remote user. Null when the checks learned neither id nor key. The folder is compared beside it.
+ * The host name keeps apart machines cloned from one image that kept its id and host keys. */
 export function machineKey(facts) {
   const id = /^[0-9A-Fa-f-]{16,64}$/.test(facts?.machine_id ?? "") ? facts.machine_id.toLowerCase() : "";
   const hostKey = /^[A-Za-z0-9+/=]{16,1024}$/.test(facts?.host_key ?? "") ? facts.host_key : "";
+  const name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/.test(facts?.hostname ?? "") ? facts.hostname.toLowerCase() : "";
   const user = USER.test(facts?.user ?? "") ? facts.user : "";
   if ((!id && !hostKey) || !user) return null;
-  return createHash("sha256").update(`${id}\n${hostKey}\n${user}`).digest("hex").slice(0, 32);
+  return createHash("sha256").update(`${id}\n${hostKey}\n${name}\n${user}`).digest("hex").slice(0, 32);
 }
 
 export function validPort(port) {
@@ -163,7 +165,8 @@ const PRUNE_FUNCTIONS = [
   "prune() { olds \"${1:-}\" | while IFS= read -r d; do rm -rf \"$d\"; done; rm -rf \"$ROOT/npm-cache\"; }",
 ];
 
-/** Reads the machine without changing it. Prints one `@@fact key=value` per line. */
+/** Reads the machine without changing it, beyond making the install folder and a test file there it removes at once.
+ * Prints one `@@fact key=value` per line. */
 export function preflightScript({ folder = DEFAULT_INSTALL_FOLDER, port = DEFAULT_REMOTE_PORT } = {}) {
   if (!validPort(port)) throw new Error("port");
   return [
@@ -187,6 +190,7 @@ export function preflightScript({ folder = DEFAULT_INSTALL_FOLDER, port = DEFAUL
     "M=$(cat /etc/machine-id 2>/dev/null); [ -n \"$M\" ] || M=$(cat /var/lib/dbus/machine-id 2>/dev/null)",
     `[ -n "$M" ] || M=$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/ {print $4}')`,
     "fact machine_id \"$M\"",
+    "fact hostname \"$(uname -n 2>/dev/null)\"",
     "for K in /etc/ssh/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ecdsa_key.pub /etc/ssh/ssh_host_rsa_key.pub; do if [ -r \"$K\" ]; then fact host_key \"$(cut -d' ' -f2 \"$K\")\"; break; fi; done",
     "if have node; then fact node \"$(node --version 2>/dev/null)\"; else fact node none; fi",
     "if have docker; then fact docker yes; else fact docker no; fi",

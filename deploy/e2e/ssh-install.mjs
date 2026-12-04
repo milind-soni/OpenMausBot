@@ -154,6 +154,21 @@ try {
   assert.equal((await (await fetch(`${saved[0].origin}/api/health`)).json()).version, newest);
   assert.deepEqual(versionsThere(), keptThere);
 
+  console.log("4d. the ssh connection is cut partway through the install: it says the connection dropped");
+  // The install step stands still on the machine (a sleep in place of npm) while its ssh sessions are killed there.
+  const slow = { ...client, run: (target, text, options) => client.run(target, /npm install/.test(text) ? "printf '@@step package\\n'; sleep 120\n" : text, options) };
+  const cut = createServerInstall({
+    client: slow, tunnels, version, deviceLabel: "e2e laptop", freePort: () => freeLoopbackPort(), newId: () => "e2e-id",
+    environments: () => saved, save: (entry) => entry.id, fetch, sessionFetch: fetch,
+  });
+  cut.start({ target: "e2e-box" });
+  for (let i = 0; i < 120 && cut.view().detail !== "package"; i++) await sleep(250);
+  assert.equal(cut.view().detail, "package");
+  docker("exec", NAME, "sh", "-c", "pkill -f '^sshd: maus' || true");
+  while (cut.view().status === "running") await sleep(250);
+  console.log(`   ${JSON.stringify(cut.view().failure)}`);
+  assert.deepEqual([cut.view().failure?.step, cut.view().failure?.code], ["install", "ssh-dropped"]);
+
   console.log("5. uninstall keeps the data");
   const removed = await install.uninstall("e2e-id");
   assert.deepEqual(removed, { ok: true });

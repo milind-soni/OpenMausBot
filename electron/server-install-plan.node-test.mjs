@@ -246,6 +246,8 @@ test("a machine is known by its id or host key and the user, never by the name t
   assert.match(key, /^[0-9a-f]{32}$/);
   assert.equal(machineKey({ ...facts }), key);
   assert.notEqual(machineKey({ ...facts, user: "other" }), key, "another user there is another install");
+  assert.notEqual(machineKey({ ...facts, hostname: "clone-2" }), machineKey({ ...facts, hostname: "clone-1" }), "clones of one image that kept its id and keys stay apart");
+  assert.equal(machineKey({ ...facts, hostname: "Box" }), machineKey({ ...facts, hostname: "box" }));
   assert.match(machineKey({ ...facts, machine_id: "" }), /^[0-9a-f]{32}$/, "the host key alone will do");
   assert.equal(machineKey({ user: "maus", machine_id: "", host_key: "" }), null);
   assert.equal(machineKey({ ...facts, user: "" }), null);
