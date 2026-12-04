@@ -6,7 +6,7 @@ import { validateAntigravityRuntime } from "./drivers/antigravity-acp.ts";
 import { ANTIGRAVITY_CLI_FIRST } from "./drivers/antigravity-cli-install.ts";
 import { antigravityCliTarget } from "./drivers/antigravity-cli-release.ts";
 import {
-  antigravityCliUpdate, antigravityManagedInstallAvailable, antigravityNothingInstalled, installAntigravityRuntime,
+  antigravityCliUpdate, antigravityManagedInstallAvailable, antigravityNothingInstalled, foundAntigravityCli, foundCliServes, installAntigravityRuntime,
   isAntigravityNativeAlias, type AntigravityInstallOptions,
 } from "./drivers/antigravity-runtime.ts";
 import { antigravityRuntimesRoot } from "./engine-roots.ts";
@@ -31,7 +31,8 @@ export function antigravityInUse(
 
 /** Google's Antigravity CLI, updated from its channel; a computer with the retired Classic runtime gets the CLI in its
  * place. On a computer with no Antigravity runtime at all, the CLI is installed when the server is opted in
- * (OMB_ANTIGRAVITY_NATIVE_CLI=1) or Antigravity is in use here; otherwise nothing is downloaded until the card's install. */
+ * (OMB_ANTIGRAVITY_NATIVE_CLI=1) or Antigravity is in use here, unless the person installed the CLI here themselves;
+ * otherwise nothing is downloaded until the card's install. */
 export function antigravityManagedRuntime(
   options: Pick<AntigravityInstallOptions, "baseDir" | "fetchImpl" | "cliRelease" | "validate"> & {
     latest?: NonNullable<Parameters<typeof antigravityCliUpdate>[0]>["latest"];
@@ -41,12 +42,15 @@ export function antigravityManagedRuntime(
     cliFirst?: boolean;
     /** An install starts or ends: the cards read the engine again. */
     changed?: () => void;
+    /** The person installed the CLI here themselves; given in tests. */
+    foundCli?: () => Promise<boolean>;
   } = {},
 ): ManagedRuntime {
   const firstInstall = async (): Promise<boolean> =>
     antigravityCliTarget(process.platform, process.arch) !== null
     && ((options.cliFirst ?? ANTIGRAVITY_CLI_FIRST) || options.wanted?.() === true)
-    && await antigravityNothingInstalled(options.baseDir);
+    && await antigravityNothingInstalled(options.baseDir)
+    && !(await (options.foundCli ?? (async () => foundCliServes(await foundAntigravityCli())))());
   return {
     older: async (skip = []) => {
       if (!skip.includes("native") && await firstInstall()) return { version: "none", channel: "native", first: true };

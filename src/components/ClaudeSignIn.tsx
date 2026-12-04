@@ -4,6 +4,7 @@ import { ExternalLink, Loader2, LogIn } from "lucide-react";
 import { api, ApiError } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
+import { CopySignInLink, opensLinkLater, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import { signInInterrupted, type DeviceSignInStatus } from "./DeviceSignIn";
 
@@ -54,6 +55,7 @@ export function ClaudeSignIn({ instanceId, own = false, autoStart = false, onDon
   const started = useRef(false);
   const base = `/api/instances/${encodeURIComponent(instanceId)}/${own ? "own-auth" : "auth"}`;
   const link = claudeSignInLink(auth?.authorizationUrl);
+  const remotePlace = useRemoteSignInPlace();
 
   const succeeded = async () => {
     setAuth({ phase: "succeeded", flowId: null, authorizationUrl: null, expiresAt: null });
@@ -83,7 +85,7 @@ export function ClaudeSignIn({ instanceId, own = false, autoStart = false, onDon
       if (next.phase === "succeeded") return await succeeded();
       setAuth(next);
       const opened = claudeSignInLink(next.authorizationUrl);
-      if (opened) await openExternalLink(opened).catch(() => {});
+      if (opened && opensLinkLater()) await openExternalLink(opened).catch(() => {});
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t("engineSetup.device.failed"));
     } finally {
@@ -150,13 +152,17 @@ export function ClaudeSignIn({ instanceId, own = false, autoStart = false, onDon
     const emailedCode = looksLikeEmailedCode(code);
     return (
       <form data-claude-sign-in className="mt-3 space-y-3 rounded-xl border border-hairline/50 bg-app p-3" onSubmit={(event) => { event.preventDefault(); void finish(); }}>
+        <SignInPlaceNote />
         <div className="space-y-1.5">
-          <p className="text-[12px] font-medium text-ink">{t("accounts.claude.step1")}</p>
-          <a href={link} target="_blank" rel="noopener noreferrer" onClick={(event) => {
-            if (window.ogb?.openExternal) { event.preventDefault(); void openExternalLink(link); }
-          }} className="flex w-fit items-center gap-1.5 rounded-lg bg-control px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-raised-hover">
-            {t("accounts.claude.openAgain")} <ExternalLink size={12} />
-          </a>
+          <p className="text-[12px] font-medium text-ink">{t(remotePlace ? "accounts.claude.step1Open" : "accounts.claude.step1")}</p>
+          <div className="flex flex-wrap items-center gap-1">
+            <a href={link} target="_blank" rel="noopener noreferrer" onClick={(event) => {
+              if (window.ogb?.openExternal) { event.preventDefault(); void openExternalLink(link); }
+            }} className="flex w-fit items-center gap-1.5 rounded-lg bg-control px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-raised-hover">
+              {t("accounts.claude.openAgain")} <ExternalLink size={12} />
+            </a>
+            {remotePlace && <CopySignInLink link={link} />}
+          </div>
         </div>
         <div className="space-y-1.5">
           <label className="block text-[12px] font-medium text-ink" htmlFor={`claude-code-${instanceId}`}>{t("accounts.claude.step2")}</label>
@@ -195,6 +201,7 @@ export function ClaudeSignIn({ instanceId, own = false, autoStart = false, onDon
   return (
     <div className="mt-3 space-y-2" data-claude-sign-in>
       {outcome && <p role="status" className="text-[12px] text-ink-secondary">{outcome}</p>}
+      {!outcome && <SignInPlaceNote />}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"

@@ -49,6 +49,12 @@ describe("planUpdateAll", () => {
     expect(plan.withApp).toBe(false);
   });
 
+  it("points a server this app set up over ssh at its row's Update, never at an npm command", () => {
+    const garage = device({ id: "place:garage", name: "Garage box", kind: "server", route: "ssh", routes: ["ssh"], sources: [{ type: "place", id: "garage" }] });
+    const plan = planUpdateAll({ devices: [here, garage], servers: [{ id: "garage", plan: { updates: false, why: "by-hand", command: "npm install -g openmausbot@0.1.175" } }], app: null });
+    expect(plan.skipped).toEqual([{ deviceId: "place:garage", name: "Garage box", text: "Use Update on its row" }]);
+  });
+
   it("lists a phone only while it runs an older app, and leaves out machines with no known version", () => {
     const plan = planUpdateAll({ devices: [here, oldPhone, phone, lent, ssh, signedIn], servers: [], app: null, olderPhones: ["p1"] });
     expect(plan.updating).toEqual([]);
