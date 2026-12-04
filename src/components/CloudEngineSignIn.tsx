@@ -19,7 +19,7 @@ import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from 
 import { openKeySettings } from "./keys/key-focus";
 
 type Choice = "claude" | "codex" | "opencode" | "grok";
-type ChoiceKind = "claudeAgent" | "codex" | "opencodeGo" | "grokAgent";
+type ChoiceKind = "claudeAgent" | "codex" | "opencodeGo" | "grokBuild";
 
 export function cloudEngine(instances: readonly InstanceInfo[], driverKind: ChoiceKind): InstanceInfo | undefined {
   return instances.find((instance) => instance.driverKind === driverKind && instance.access !== "custom" && !instance.readOnly);
@@ -45,8 +45,8 @@ export function useCloudEngineChoices() {
     ...(cloudEngine(instances, "opencodeGo")
       ? [{ id: "opencode" as const, driverKind: "opencodeGo" as const, label: t("cloudSignIn.opencode"), hint: t("cloudSignIn.opencodeHint") }]
       : []),
-    ...(cloudEngine(instances, "grokAgent")?.snapshot.state === "available"
-      ? [{ id: "grok" as const, driverKind: "grokAgent" as const, label: t("cloudSignIn.grok"), hint: t("cloudSignIn.grokHint") }]
+    ...(cloudEngine(instances, "grokBuild")?.snapshot.state === "available"
+      ? [{ id: "grok" as const, driverKind: "grokBuild" as const, label: t("cloudSignIn.grokBuild"), hint: t("cloudSignIn.grokBuildHint") }]
       : []),
   ];
   const live = useEngineLiveCheck(choices.flatMap((choice) => cloudEngine(instances, choice.driverKind) ?? []));

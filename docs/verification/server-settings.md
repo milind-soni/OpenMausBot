@@ -6,7 +6,7 @@ domain, or configuration to verify these controls.
 ## Automated checks
 
 ```sh
-pnpm exec vitest run server/custom-domain.test.ts server/provider-auth-sessions.test.ts server/drivers/codex-device-auth.test.ts server/drivers/acp/grok-device-auth.test.ts server/grok-sign-in-api.test.ts server/request-auth.test.ts server/config.test.ts src/components/DeviceSignIn.test.ts src/components/CustomDomainSettings.test.ts src/components/EngineSetup.test.ts src/components/EnginesSettings.test.ts
+pnpm exec vitest run server/custom-domain.test.ts server/provider-auth-sessions.test.ts server/drivers/codex-device-auth.test.ts server/drivers/grok-build/grok-build.test.ts server/request-auth.test.ts server/config.test.ts src/components/DeviceSignIn.test.ts src/components/CustomDomainSettings.test.ts src/components/EngineSetup.test.ts src/components/EnginesSettings.test.ts
 pnpm typecheck
 pnpm build
 pnpm build:server
@@ -52,7 +52,7 @@ not prove a customer's real DNS, certificate, or reverse proxy is configured.
    provider registry and refresh the preview. Never substitute the real Codex
    executable. The fixture requires an explicit opt-in and makes no network
    requests.
-5. Settings → Engines → Connect ChatGPT should display `TEST-12345`, the
+5. Settings → AI → Providers → Connect ChatGPT should display `TEST-12345`, the
    official link, expiry, and Cancel. **Do not enter the fake code at OpenAI.**
    Cancel and restart, then switch Settings sections and return; Connect should
    recover the same active flow without spawning a second login.

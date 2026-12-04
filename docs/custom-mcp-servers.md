@@ -414,7 +414,7 @@ limit, or half of it or more.
 
 ### Which engines reach which servers
 
-| Server | Claude Code bots | Codex bots | ACP bots (Cursor, Grok, Kimi, …) | API-model bots |
+| Server | Claude Code bots | Codex bots | ACP bots (Grok Build, Kimi, Gemini, …) | API-model bots |
 | --- | --- | --- | --- | --- |
 | Command (stdio) | yes, through the result gate | yes | yes | yes |
 | URL, Streamable HTTP | yes | yes | yes | yes |

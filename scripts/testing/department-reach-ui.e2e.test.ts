@@ -245,7 +245,7 @@ async function openApp(token: string, session = "r0") {
     expect(await app.evaluate<string>(`${opener}.textContent.trim()`)).toBe("Coordination · Not at all");
     await app.evaluate(`${opener}.click(); true`);
     await app.until(`${DIALOG}?.querySelector('[data-department-floor]')`);
-    expect(await app.evaluate<string>(`${DIALOG}.querySelector('[data-department-floor]').textContent`)).toBe("Your team's admin portal turns off choices looser than Not at all.");
+    expect(await app.evaluate<string>(`${DIALOG}.querySelector('[data-department-floor]').textContent`)).toBe("Your admin portal turns off choices looser than Not at all.");
     expect(await app.evaluate<string[]>(`${RADIOS}.map((radio) => radio.dataset.departmentReach + (radio.getAttribute('aria-checked') === 'true' ? '*' : '') + (radio.disabled ? '(off)' : ''))`))
       .toEqual(["open(off)", "chiefs(off)", "closed*"]);
     await app.pictures("05-departments-dialog-floor");
