@@ -420,7 +420,7 @@ describe("the Chrome launcher", () => {
     expect(next.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: machine.windowless });
   });
 
-  it("keeps the Windows batch file where the launcher cannot be built, and for a server whose bot started a browser first", async () => {
+  it("keeps the Windows batch file where the launcher cannot be built, and builds the launcher for a bot that starts a browser before the server prepared one", async () => {
     const blocked = windows();
     const refused = blocked.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
     await refused.prepare();
@@ -429,11 +429,18 @@ describe("the Chrome launcher", () => {
     expect(blocked.lines).toContainEqual(expect.stringContaining("blocked by policy"));
     const early = windows();
     const chrome = early.start();
-    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: early.batch });
-    await chrome.ready(headless(chrome.path));
-    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: early.batch });
-    expect(readFileSync(early.batch, "utf8")).toContain(early.exe);
-    expect(existsSync(early.windowless), "built for the server's next start").toBe(true);
+    expect(chrome.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: early.windowless });
+    expect(existsSync(early.windowless)).toBe(false);
+    await chrome.ready(headless(early.windowless));
+    expect(existsSync(early.windowless)).toBe(true);
+    expect(existsSync(early.batch)).toBe(false);
+    const earlyAndBlocked = windows();
+    const first = earlyAndBlocked.start({ buildLauncher: async () => { throw new Error("blocked by policy"); } });
+    expect(first.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: earlyAndBlocked.windowless });
+    await expect(first.ready(headless(earlyAndBlocked.windowless))).rejects.toThrow("Getting the browser ready. Try again in a moment.");
+    expect(first.env()).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: earlyAndBlocked.batch });
+    await first.ready(headless(earlyAndBlocked.batch));
+    expect(readFileSync(earlyAndBlocked.batch, "utf8")).toContain(earlyAndBlocked.exe);
   });
 
   it("builds a Windows launcher that went missing again at the same path, and where it cannot, refuses that launch and gives the batch file from then on", async () => {

@@ -191,7 +191,8 @@ export async function buildWindowsLauncher(path: string, runCommand: Run = run):
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const built = join(dirname(path), `building-${process.pid}-${basename(path)}`);
   try {
-    await runCommand("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", BUILD_WINDOWS_LAUNCHER], 60_000, { OMB_LAUNCHER_SOURCE: WINDOWS_LAUNCHER, OMB_LAUNCHER_PATH: built });
+    const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    await runCommand(powershell, ["-NoProfile", "-NonInteractive", "-Command", BUILD_WINDOWS_LAUNCHER], 60_000, { OMB_LAUNCHER_SOURCE: WINDOWS_LAUNCHER, OMB_LAUNCHER_PATH: built });
     await runCommand(built, [], 15_000);
     if (!existsSync(path)) renameSync(built, path);
   } finally {

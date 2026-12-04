@@ -77,6 +77,7 @@ export interface ChromeLauncherOptions {
 
 export class ChromeLauncher implements BrowserLaunch {
   private readonly windowless: string | null;
+  private unbuildable = false;
   private given: string | null = null;
   private state: State = { kind: "idle" };
   private preparing: Promise<void> | null = null;
@@ -99,7 +100,7 @@ export class ChromeLauncher implements BrowserLaunch {
 
   /** The executable agent-browser is given; the same path for every browser this data dir starts. */
   get path(): string {
-    this.given ??= this.windowless && existsSync(this.windowless) ? this.windowless : launcherPath(this.options.dataDir, this.options.platform);
+    this.given ??= this.windowless && !this.unbuildable ? this.windowless : launcherPath(this.options.dataDir, this.options.platform);
     return this.given;
   }
 
@@ -296,7 +297,10 @@ export class ChromeLauncher implements BrowserLaunch {
         await (this.options.buildLauncher ?? buildWindowsLauncher)(this.windowless).catch((error: unknown) => {
           this.log(`browser: the windowless launcher could not be built (${message(error)}); Chrome starts through cmd.exe`);
         });
-        if (this.given === this.windowless && !existsSync(this.windowless)) this.given = null;
+        if (!existsSync(this.windowless)) {
+          this.unbuildable = true;
+          if (this.given === this.windowless) this.given = null;
+        }
       }
       writeLauncher(this.path, launcher, platform);
       if (platform !== "win32") await (this.options.checkLauncher ?? runsLauncher)(this.path, this.chromeEnv());
