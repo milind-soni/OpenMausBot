@@ -40,7 +40,7 @@ import { appMountFor, customServerGate, gateQueryTools, gateServer, limitUngated
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { newEventId, newId } from "../contracts.ts";
-import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { askInputSummary, commandSummary, toolDetailPreview } from "../tool-summary.ts"; import { todoChecklist } from "./plan-checklist.ts";
 import { classifyError, computeBackoff, interruptibleDelay, mayResendTurn, USAGE_LIMIT } from "./retry.ts";
 import { claudeApiError, claudeApiErrorMessage, claudeLimitError, claudeLimitFacts, claudeLimitRefusal, claudeUsageLimit, claudeVersionTooOld, type ClaudeLimit } from "./claude-limits.ts";
 import { createOrgModelBlocks, modelSwapNotice, withOrgBlocks } from "./claude-model-access.ts";
@@ -1429,7 +1429,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             }
             for (const b of Array.isArray(msg.content) ? msg.content : []) {
               if (b.type === "tool_use") {
-                emit({ ...base(threadId, currentTurnId()), type: "item.started", itemType: "tool", itemId: b.id, title: b.name, summary: commandSummary(b.input), input: toolDetailPreview(b.input) }); if (isOwnScreenToolName(b.name, ownScreen)) ownScreenToolIds.add(b.id);
+                emit({ ...base(threadId, currentTurnId()), type: "item.started", itemType: "tool", itemId: b.id, title: b.name, summary: commandSummary(b.input), input: toolDetailPreview(todoChecklist(b.name, b.input) ?? b.input) }); if (isOwnScreenToolName(b.name, ownScreen)) ownScreenToolIds.add(b.id);
               }
             }
             if (msg.usage) {
