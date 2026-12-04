@@ -23,6 +23,9 @@ export function actionLabel(action: DeviceAction, device?: Device): string {
     case "copy-update": return t("devicesPage.action.howToUpdate");
     case "manage": return t("devicesPage.action.manage");
     case "turn-on-way": return t("devicesPage.action.turnOnWay");
+    case "reconnect": return t("serverSetup.reconnect");
+    case "uninstall": return t("serverSetup.uninstall");
+    case "setup-again": return action.update ? t("serverSetup.update") : t("serverSetup.setUpAgain");
     case "remove":
       return device && signOutOf(device) === action ? t("devicesPage.action.signOut") : t("remote.devices.removeShort");
   }

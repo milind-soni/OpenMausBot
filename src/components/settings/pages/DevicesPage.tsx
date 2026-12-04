@@ -213,6 +213,15 @@ export function DevicesPage() {
         case "copy-update": setOpen(device.id); setPairing(false); return;
         case "manage": go(action.page, action.anchor); return;
         case "turn-on-way": showReach(); return;
+        case "reconnect": await window.ogb?.serverInstall?.reconnect(action.placeId); break;
+        case "setup-again": await window.ogb?.serverInstall?.start(action.input); startAdding("server", device.id); return;
+        case "uninstall": {
+          const done = await window.ogb?.serverInstall?.uninstall(action.placeId);
+          if (done && !done.ok) { setFailure(t("serverSetup.uninstallFailed", { name: device.name })); return; }
+          if (open === device.id) setOpen(null);
+          setNotice({ text: t("serverSetup.uninstalled", { name: device.name }), group: deviceGroup(device) });
+          break;
+        }
         case "remove": {
           // A phone is removed whole: its pairing and its app's registration are the same phone.
           const sources = device.kind === "phone" ? device.actions.flatMap((one) => (one.type === "remove" ? [one.source] : [])) : [action.source];
