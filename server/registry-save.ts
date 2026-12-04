@@ -13,11 +13,13 @@ export function saveRegistryFor(file: RegistryFile, action: string, save: () => 
 }
 
 /** Memory changes only once the file holds them; a failed save restores the record and its threads in place.
- * Pass `touchedTask` when `change` mutates only the record's own fields and that one task (never the `tasks` list
- * structure or other tasks) to snapshot O(1) instead of cloning every task on the record. */
+ * `touched` lists the tasks `change` mutates in place, and the snapshot copies only those and the record's own fields:
+ * pass it when `change` mutates nothing else (it may replace the `tasks` list, never edit it in place). An empty list
+ * suits a change that only adds or removes threads, by assigning a new list. Without it every task on the record is
+ * copied. */
 export function commitRegistryChange(record: { tasks?: object[] }, file: RegistryFile, action: string, save: () => void,
-  change: () => void, onRollback?: () => void, touchedTask?: object): void {
-  const rollback = snapshot(record, touchedTask);
+  change: () => void, onRollback?: () => void, touched?: readonly object[]): void {
+  const rollback = snapshot(record, touched);
   change();
   try { save(); } catch (error) {
     rollback();
@@ -26,14 +28,14 @@ export function commitRegistryChange(record: { tasks?: object[] }, file: Registr
   }
 }
 
-function snapshot(record: { tasks?: object[] }, touchedTask?: object): () => void {
+function snapshot(record: { tasks?: object[] }, touched?: readonly object[]): () => void {
   const { tasks, ...fields } = record;
   const saved = structuredClone(fields);
-  if (touchedTask) {
-    const savedTask = structuredClone(touchedTask);
+  if (touched) {
+    const savedTasks = touched.map((task) => structuredClone(task));
     return () => {
       restore(record, tasks ? { ...saved, tasks } : saved);
-      restore(touchedTask, savedTask);
+      touched.forEach((task, index) => restore(task, savedTasks[index]!));
     };
   }
   const list = tasks ? [...tasks] : undefined;
