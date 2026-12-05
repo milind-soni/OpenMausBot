@@ -114,8 +114,8 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
     if (!manual && !foldDue({ engineCompacts, configuredCompactAt: settings?.compactAt, contextTokens: measurement?.tokens, estimatedBytes: bytes,
       window, nativeCompactAt: deps.nativeCompactTokens(instance, model), floor, idleFraction: idle ? deps.idleFraction : 1 })) return;
     // A fold that did not shrink the context refills within a few turns and would fold again each time. Say what is
-    // happening once, and leave the conversation for the person instead of thrashing.
-    if (record?.by === "harness" && foldThrashing(record.tokensBefore, measurement?.tokens)) {
+    // happening once, and leave the conversation for the person instead of thrashing. Compact now still folds.
+    if (!manual && record?.by === "harness" && foldThrashing(record.tokensBefore, measurement?.tokens)) {
       const note = serverLine(conversationLanguage(threadId), "server.compaction.thrashing");
       if (!messages.some((m) => m.kind === "activity" && m.tool?.name === note)) {
         store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: note, ok: false } });

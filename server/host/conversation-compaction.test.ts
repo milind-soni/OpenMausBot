@@ -99,7 +99,7 @@ describe("compactConversation", () => {
       } as never,
       context: () => (options.compactAt === undefined ? undefined : { compactAt: options.compactAt }),
       directContext: (_bot, _thread, all) => all.filter((m) => m.kind === "text").map((m) => ({ id: m.id, role: m.role === "user" ? "user" as const : "assistant" as const, text: m.text ?? "" })),
-            latestCompaction: () => (options.applied ? { id: options.applied, summary: "", ...options.record } : undefined) as never,
+      latestCompaction: () => (options.applied ? { id: options.applied, summary: "", ...options.record } : undefined) as never,
       nativeCompactTokens: () => 200_000,
       engineCompactionOn: () => options.engineCompactionOn ?? true,
       engineCompact: async (target, _signal, check) => {
@@ -210,6 +210,13 @@ describe("compactConversation", () => {
     await thrash.run(false);
     expect(thrash.folds()).toHaveLength(0);
     expect(thrash.notes()).toHaveLength(1);
+  });
+
+  it("still folds when the person asks for Compact now after a harness fold that did not shrink the context", async () => {
+    const asked = setup({ tokens: 185_000, nativeCompaction: false, applied: "rec", record: { by: "harness", tokensBefore: 200_000 } });
+    await asked.run(true);
+    expect(asked.folds()).toHaveLength(1);
+    expect(asked.notes()).toHaveLength(0);
   });
 
   it("still folds a conversation whose last fold was the person's, or whose context the fold shrank", async () => {
