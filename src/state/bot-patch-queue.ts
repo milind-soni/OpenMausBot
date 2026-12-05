@@ -53,7 +53,6 @@ export type BotUpdatePatch = Partial<
     | "modelSelection"
   >
 > & {
-  imageModelSelection?: Bot["imageModelSelection"] | null;
   computer?: Bot["computer"] | null;
   connectorTools?: Bot["connectorTools"] | null;
   connectorScopes?: Bot["connectorScopes"] | null;
@@ -69,6 +68,8 @@ export type BotUpdatePatch = Partial<
   threadId?: string;
   /** The conversation to make main ("Set as main thread"); null clears it. Body only: the bot shows it as mainThreadId. */
   mainThreadChoice?: string | null;
+  /** null clears the bot's image route back to its text model. */
+  imageModelSelection?: Bot["imageModelSelection"] | null;
 };
 
 export type BotStatePatch = Omit<

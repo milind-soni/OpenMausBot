@@ -430,8 +430,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () =
 type AppAccounts = Partial<Record<ReadApp, string>>;
 
 export interface ConnectedReadDeps {
-  /** Null when connected apps are not set up here; else which of the read apps are connected. */
-  connected(): Promise<Partial<Record<ReadApp, boolean>> | null>;
+  /** Null when connected apps are not set up here; else which of the read apps are connected, or "pending" while one is
+   * being connected and cannot be read yet. */
+  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** The account to read for each app with several connected (Composio refuses a read that names none then); an app
    *  with one is left out, and its reads name no account. Asked once per session, with the bot the session reads for. */
   accounts?(botId?: string): Promise<AppAccounts>;
@@ -469,7 +470,7 @@ export interface MailBodySession extends ReadSession {
 }
 
 export interface ConnectedReads {
-  connected(): Promise<Partial<Record<ReadApp, boolean>> | null>;
+  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** `botId`: the bot the reads are for, so an account limit of its own picks the account. */
   session(botId?: string): ReadSession;
 }

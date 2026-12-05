@@ -1,0 +1,78 @@
+// Stage (a) of docs/design/threads-in-sqlite.md changes how the Store names its registry writes, never what it writes.
+// This drives long seeded sequences of thread operations (server/testing/registry-diff.ts) and compares bots.json and
+// groups.json after every step with a golden recorded by the Store of main before the change (31a2ba865), byte for
+// byte (by digest), and the Store's bots and rooms in memory, so a save that fails (at each point of the atomic write,
+// server/testing/registry-faults.ts) must leave memory exactly as main's rollback does. Time and ids are pinned, so a
+// recording is the same on every run and machine.
+// Re-record only when a change of the bytes is the point of the PR, from the commit before it:
+//   OMB_RECORD_REGISTRY_GOLDEN=1 pnpm vitest run server/registry-bytes.test.ts
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { DATA_DIR } from "./config.ts";
+import { closeMessageDb } from "./message-db.ts";
+import { flushLaterSaves } from "./save-batch.ts";
+import { Store } from "./store.ts";
+import { installRegistryFaults } from "./testing/registry-faults.ts";
+import { driveRegistry, pinRegistryClock, REGISTRY_SELECTION, registryDigest, seededRandom, seedRegistry, type RegistrySubject } from "./testing/registry-diff.ts";
+
+const GOLDEN = new URL("./testing/goldens/registry-bytes.json", import.meta.url);
+const RECORD = process.env.OMB_RECORD_REGISTRY_GOLDEN === "1";
+const SEEDS = [1, 7, 42, 2026, 31337, 90210];
+const STEPS = 400;
+
+type Golden = Record<string, string[]>;
+const golden: Golden = !RECORD && existsSync(GOLDEN) ? JSON.parse(readFileSync(GOLDEN, "utf8")) : {};
+const recorded: Golden = {};
+
+function run(seed: number): string[] {
+  closeMessageDb();
+  rmSync(DATA_DIR, { recursive: true, force: true });
+  mkdirSync(DATA_DIR, { recursive: true });
+  const clock = pinRegistryClock();
+  const lines: string[] = [];
+  try {
+    const rng = seededRandom(seed);
+    const subject: RegistrySubject = { store: new Store(REGISTRY_SELECTION), restart() { this.store = new Store(REGISTRY_SELECTION); } };
+    seedRegistry(subject.store, rng);
+    lines.push(`seed ${registryDigest(DATA_DIR, subject.store)}`);
+    driveRegistry(subject, rng, STEPS, ({ index, op, threw }) => lines.push(`${index} ${op} ${threw ?? "ok"} ${registryDigest(DATA_DIR, subject.store)}`), () => clock.tick());
+    flushLaterSaves();
+    lines.push(`flushed ${registryDigest(DATA_DIR, subject.store)}`);
+    // A digest that held the throwaway home's path would differ on every run.
+    for (const name of ["bots.json", "groups.json"]) expect(readFileSync(`${DATA_DIR}/${name}`, "utf8")).not.toContain(DATA_DIR);
+  } finally {
+    clock.restore();
+  }
+  return lines;
+}
+
+describe("the registry files are byte for byte what main writes", () => {
+  let uninstall = () => {};
+  beforeAll(() => { uninstall = installRegistryFaults(); });
+  afterAll(() => uninstall());
+  afterEach(() => flushLaterSaves());
+
+  for (const seed of SEEDS) {
+    it(`seed ${seed}: ${STEPS} steps of thread, room, usage, batch and failed-save operations`, () => {
+      const lines = run(seed);
+      if (RECORD) { recorded[seed] = lines; writeFileSync(GOLDEN, `${JSON.stringify(recorded, null, 1)}\n`); return; }
+      const expected = golden[seed];
+      expect(expected, "no golden for this seed: record it from main (see the header)").toBeDefined();
+      const first = lines.findIndex((line, index) => line !== expected![index]);
+      expect(first === -1 ? null : { step: first, main: expected![first], now: lines[first] }).toBeNull();
+      expect(lines.length).toBe(expected!.length);
+    });
+  }
+
+  it("ran through the paths it is meant to: every operation, rollbacks and restarts", () => {
+    const all = Object.values(RECORD ? recorded : golden).flat();
+    for (const op of ["create", "fork", "delete", "delete-many", "usage", "batch", "flush-later", "activity", "room-create", "room-fork", "room-delete", "room-patch",
+      "surface", "clear-surfaces", "cwd", "room-cwd", "restart"]) {
+      expect(all.some((line) => line.split(" ")[1]?.split(/[.:]/)[0] === op), op).toBe(true);
+    }
+    for (const point of ["write", "open", "fsync", "rename", "renamed"]) {
+      expect(all.filter((line) => line.includes(`:fail-${point} `) && !line.includes(" ok ")).length, `saves failed at ${point} that rolled back`).toBeGreaterThan(5);
+    }
+  });
+});
