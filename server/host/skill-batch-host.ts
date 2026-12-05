@@ -132,7 +132,7 @@ export function createSkillBatchHost(deps: {
       persistBatch(args.threadId, message.id, resolved.batch);
     } catch {
       return { claimed: true, outcome: summary.outcome, settlementPending: true,
-        message: resolved.message ?? "Skill changes applied. Recording their outcomes could not finish; retry the decision without recreating the batch." };
+        message: resolved.message ?? "Skill changes applied. Recording their outcomes could not finish; do not approve this batch again." };
     }
     appendDecision(deps.dataDir, {
       threadId: args.threadId,

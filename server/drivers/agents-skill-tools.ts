@@ -121,10 +121,13 @@ async function stageSkillBatch(args: Json, context: ToolCallContext): Promise<To
   const lines = items.filter(jsonRecord).map((item) =>
     `- ${item.name ?? item.stagedId ?? "skill"}: ${item.status ?? "pending"}${typeof item.error === "string" ? ` — ${item.error}` : ""}`,
   ).join("\n");
+  const settlement = r.settlementPending === true
+    ? `\n${typeof r.message === "string" ? r.message : "Settlement is pending for at least one applied skill; verify it before reporting completion."}`
+    : "";
   if (r.state === "applied" || r.state === "partial") {
     const partial = r.state === "partial";
     return {
-      text: `${partial ? "Skill batch partially applied" : "Applied every skill in the batch"}.\n${lines}\n\n` +
+      text: `${partial ? "Skill batch partially applied" : "Applied every skill in the batch"}.\n${lines}${settlement}\n\n` +
         (partial
           ? "Do not repeat applied, rejected or failed items. Verify the applied skills and report the partial completion and each failure plainly."
           : "No additional confirmation is needed. Verify each skill is enabled and its installed SKILL.md matches the approved content, then continue the requested work."),
@@ -132,7 +135,7 @@ async function stageSkillBatch(args: Json, context: ToolCallContext): Promise<To
     };
   }
   return {
-    text: `A confirmation card is now visible for ${items.length} skills. Each skill can be approved or rejected individually; nothing is installed by submitting the proposal.\n${lines}\n\n` +
+    text: `A confirmation card is now visible for ${items.length} skills. Each skill can be approved or rejected individually; nothing is installed by submitting the proposal.\n${lines}${settlement}\n\n` +
       "End this turn and wait for the decision. OpenMausBot resumes you with every item's outcome; then verify applied skills without repeating rejected or failed items.",
   };
 }

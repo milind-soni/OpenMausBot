@@ -97,7 +97,13 @@ export async function stageSkillBatch(options: {
   let settlementPending = false;
   let settlementMessage: string | undefined;
   const results = staged.map((entry) => {
-    const applied = options.applyDirect(entry);
+    let applied: Record<string, unknown> & { error?: string };
+    try {
+      applied = options.applyDirect(entry);
+    } catch (error) {
+      rejectStagedSkillWrite(options.botId, entry.id);
+      applied = { error: error instanceof Error ? error.message : String(error) };
+    }
     if (!applied.error && applied.settlementPending === true) {
       settlementPending = true;
       settlementMessage ??= typeof applied.message === "string" ? applied.message : undefined;
@@ -190,20 +196,30 @@ export function resolveSkillBatch(
       commit();
     } else {
       let committed = false;
-      const applied = io.apply(current.botId, item.stagedId, {
-        expectedSha256: item.sha256!,
-        expectedReferencesSha256: item.referencesSha256 ?? null,
-        onApplied: () => {
-          item.status = "applied";
-          changes += 1;
-          committed = true;
-          commit();
-        },
-      });
+      let applied: BatchApplyResult;
+      try {
+        applied = io.apply(current.botId, item.stagedId, {
+          expectedSha256: item.sha256!,
+          expectedReferencesSha256: item.referencesSha256 ?? null,
+          onApplied: () => {
+            item.status = "applied";
+            changes += 1;
+            committed = true;
+            commit();
+          },
+        });
+      } catch (error) {
+        applied = { error: error instanceof Error ? error.message : String(error) };
+      }
       if ("error" in applied) {
-        item.status = "failed";
-        item.error = applied.error;
-        if (!committed) { changes += 1; commit(); }
+        if (committed) item.status = "applied";
+        else {
+          item.status = "failed";
+          item.error = applied.error;
+          io.reject(current.botId, item.stagedId);
+          changes += 1;
+          commit();
+        }
       }
       else {
         item.status = "applied";

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { reviewedSkillSha256, type SkillBatchCardData, type SkillBatchItemStatus } from "../../shared/skill-request";
 import { useStoreDispatch } from "@/state/store-select";
 import { t } from "@/lib/i18n";
@@ -36,6 +37,7 @@ export function SkillBatchPreview({ batch, threadId, interactive = false }: { ba
 
 function BatchDecisionButtons({ batch, stagedId, reviewed, threadId }: { batch: SkillBatchCardData; stagedId: string; reviewed?: string; threadId?: string }) {
   const dispatch = useStoreDispatch();
+  const [error, setError] = useState<string>();
   const decide = (behavior: "allow" | "deny") => dispatch({
     type: "decideRequest",
     threadId: threadId ?? batch.threadId,
@@ -43,9 +45,11 @@ function BatchDecisionButtons({ batch, stagedId, reviewed, threadId }: { batch: 
     behavior: "allow",
     skillDecisions: { [stagedId]: behavior },
     reviewedSha256ByStage: behavior === "allow" && reviewed ? { [stagedId]: reviewed } : {},
+    onError: setError,
   });
   return (
-    <div className="mt-2 flex justify-end gap-2">
+    <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+      {error && <p className="me-auto text-[12px] text-danger" role="alert">{error}</p>}
       <button type="button" className={ASK_SECONDARY_BUTTON} onClick={() => decide("deny")}>{t("approval.action.deny")}</button>
       <button type="button" className={ASK_QUIET_ANSWER} disabled={!reviewed} onClick={() => decide("allow")}>{t("approval.action.confirm")}</button>
     </div>

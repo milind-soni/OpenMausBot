@@ -195,4 +195,20 @@ describe("learned skill batches", () => {
     expect(result.status).toBe(201);
     expect(result.body).toMatchObject({ state: "applied", settlementPending: true, message: "installed; receipt pending" });
   });
+
+  it("turns a thrown direct apply into that item's failure and keeps the rest", async () => {
+    const botId = `direct-throw-${Math.random().toString(36).slice(2, 10)}`;
+    const result = await stageSkillBatch({
+      botId,
+      threadId: "thread",
+      value: ["throw-one", "throw-two"].map((name) => ({ action: "create", skill_md: `---\nname: ${name}\ndescription: Tests ${name}.\n---\n\n# ${name}\n`, source: "conversation" })),
+      direct: "level",
+      prepare: async (item) => item,
+      editable: () => false,
+      applyDirect: (entry) => entry.name === "throw-one" ? (() => { throw new Error("manifest unavailable"); })() : { name: entry.name },
+      appendCard: () => { throw new Error("must not stage a card"); },
+    });
+    expect(result.status).toBe(422);
+    expect(result.body).toMatchObject({ state: "partial", results: [{ status: "failed", error: "manifest unavailable" }, { status: "applied" }] });
+  });
 });

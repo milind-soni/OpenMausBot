@@ -12476,8 +12476,15 @@ describe("harness HTTP API", () => {
         { name: "batch-route-three", status: "applied" },
       ] });
       const installed = (await api("GET", `/api/bots/${bot.id}/skills`)).body.skills;
-      expect(installed.filter((skill: { name: string }) => skill.name.startsWith("batch-route-")).map((skill: { name: string }) => skill.name).sort())
-        .toEqual(["batch-route-one", "batch-route-three", "batch-route-two"]);
+      expect(installed
+        .filter((skill: { name: string }) => skill.name.startsWith("batch-route-"))
+        .map((skill: { name: string; enabled: boolean }) => ({ name: skill.name, enabled: skill.enabled }))
+        .sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)))
+        .toEqual([
+          { name: "batch-route-one", enabled: true },
+          { name: "batch-route-three", enabled: true },
+          { name: "batch-route-two", enabled: true },
+        ]);
       for (const item of skills) {
         const name = /name: ([^\n]+)/.exec(item.skill_md)![1]!;
         expect((await api("GET", `/api/bots/${bot.id}/skills/${name}`)).body.text).toBe(item.skill_md);

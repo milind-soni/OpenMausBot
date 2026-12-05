@@ -132,11 +132,15 @@ globalThis.fetch = async (input, init) => {
     try {
       await expect.poll(() => providerTurns().length, { timeout: 40_000 }).toBe(1);
     } catch (error) {
-      evidence.initialTurnDebug = {
-        messages: await messages(threadId),
-        bots: (await api("GET", "/api/bots")).bots,
-        githubRequests: existsSync(fetchLog) ? readFileSync(fetchLog, "utf8") : "",
-      };
+      try {
+        evidence.initialTurnDebug = {
+          messages: await messages(threadId),
+          bots: (await api("GET", "/api/bots")).bots,
+          githubRequests: existsSync(fetchLog) ? readFileSync(fetchLog, "utf8") : "",
+        };
+      } catch (diagnostics) {
+        console.warn("could not collect skill batch restart diagnostics", diagnostics);
+      }
       throw error;
     }
     const proposed = await batchCard();
