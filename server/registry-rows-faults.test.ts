@@ -127,9 +127,11 @@ describe("thread rows under real failures", () => {
     const killed = child("backfill");
     expect(wasKilled(killed), String(killed.stderr)).toBe(true);
     const db = new DatabaseSync(join(DATA_DIR, REGISTRY_DB), { readOnly: true });
-    expect(db.prepare("SELECT value FROM registry_meta WHERE key = 'backfill'").get()).toBeUndefined();
-    expect((db.prepare("SELECT count(*) AS n FROM threads").get() as { n: number }).n).toBe(0);
-    db.close();
+    // Closed whatever the assertions say: a retry of this test removes the folder, which Windows refuses while it is open.
+    try {
+      expect(db.prepare("SELECT value FROM registry_meta WHERE key = 'backfill'").get()).toBeUndefined();
+      expect((db.prepare("SELECT count(*) AS n FROM threads").get() as { n: number }).n).toBe(0);
+    } finally { db.close(); }
     const again = open();
     again.rows.startNow();
     expect(again.rows.health()).toMatchObject({ state: "ready", backfill: { state: "done", rows: 7 } });

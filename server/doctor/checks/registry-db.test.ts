@@ -26,6 +26,8 @@ describe("the doctor's look at registry.db", () => {
     writeFileSync(join(dataDir, "registry.db"), "not a database ".repeat(400));
     const finding = registryDbCheck().check(ctx(dataDir));
     expect(finding).toMatchObject({ status: "problem", fixable: true });
+    // As the server starts, the file is not read (nothing reads a whole database before listening): the server finds it.
+    expect(registryDbCheck().check({ ...ctx(dataDir), mode: "start" })).toMatchObject({ status: "ok", summary: expect.stringContaining("Left to the server") });
     const copied: string[] = [];
     const said = registryDbCheck().fix!(ctx(dataDir), finding, { copy: (_id: string, path: string) => { copied.push(path); } } as never);
     expect(said).toMatch(/Removed/);

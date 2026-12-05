@@ -36,6 +36,9 @@ export function registryDbCheck(): DoctorCheck {
     check(ctx) {
       const file = join(ctx.dataDir, REGISTRY_DB);
       if (!existsSync(file)) return { status: "ok", summary: "Not there (made after the server starts, beside bots.json and groups.json)." };
+      // As the server starts, the file is not read: SQLite's check reads all of it before the server listens, and the
+      // server opens it after listening and makes a damaged one again itself (registry-rows.ts).
+      if (ctx.mode === "start") return { status: "ok", summary: "Left to the server, which checks it as it opens it after starting; openmausbot doctor --data reads it whole." };
       const verdict = ctx.earlier ? (ctx.earlier.detail as { verdict?: Verdict } | undefined)?.verdict ?? look(file) : look(file);
       if (verdict.kind === "damaged") {
         return { status: "problem", fixable: true, detail: { file, verdict },

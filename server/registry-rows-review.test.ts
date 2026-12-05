@@ -143,8 +143,9 @@ describe("thread rows: the cases the stage (b) review found", () => {
       flushLaterSaves();
       rows.flushRows();
       const db = new DatabaseSync(DB(), { readOnly: true });
-      expect(db.prepare("SELECT owner_id FROM threads WHERE thread_id = ?").all(shared.threadId).map((row) => (row as { owner_id: string }).owner_id)).toEqual([b.id]);
-      db.close();
+      try {
+        expect(db.prepare("SELECT owner_id FROM threads WHERE thread_id = ?").all(shared.threadId).map((row) => (row as { owner_id: string }).owner_id)).toEqual([b.id]);
+      } finally { db.close(); }
     } finally { log.mockRestore(); }
   });
 
