@@ -41,13 +41,18 @@ function world(script: Script = () => undefined) {
   const deps = () => ({
     outside: (threadId: string) => outsideThreads.has(threadId) ? "outside work stays here" : undefined,
     node: (id: string) => coordinator.node(id),
+    name: (botId: string) => botId === "builder" ? "Builder" : undefined,
     stop: (id: string) => coordinator.stopHandoff(id),
     followUp: async (call: CoordinateBotsCall): Promise<HandoffControlAnswer> => {
       followUps.push(call);
       await flush();
       const target = call.botIds[0] === tester.botId ? tester : builder;
-      const { node } = coordinator.enqueue(chief, generation, undefined, { botId: target.botId, threadId: call.thread }, call.message, { rework: true });
-      return { status: 200, body: { receipts: [{ botId: target.botId, outcome: "queued", requestId: node.id }] } };
+      try {
+        const { node } = coordinator.enqueue(chief, generation, undefined, { botId: target.botId, threadId: call.thread }, call.message, { rework: true });
+        return { status: 200, body: { receipts: [{ botId: target.botId, outcome: "queued", requestId: node.id }] } };
+      } catch (error) {
+        return { status: 409, body: { error: (error as Error).message } };
+      }
     },
   });
   const control = (req: Parameters<typeof handle>[1]) => handle(deps(), req);
@@ -146,6 +151,18 @@ describe("handoff control: continue", () => {
     const answer = await w.asChief("continue", b.id, "Carry on from where you stopped");
     expect(answer.status).toBe(200);
     expect(w.followUps).toEqual([{ botIds: [builder.botId], message: "Carry on from where you stopped", rework: true, thread: builder.threadId, reply: "resume", consult: false, continues: b.id }]);
+  });
+
+  it("tells the bot what to say when the person's carry on reached it while it was still answering their Stop", async () => {
+    const w = world(node => node.botId === "builder" ? "hold" : undefined);
+    const b = w.send(builder, "Build it");
+    w.coordinator.tick();
+    expect(w.coordinator.stopHandoff(b.id)).toBe("stopped");
+    await flush(); await flush();
+    const answer = await w.asChief("continue", b.id, "Carry on from where you stopped");
+    expect(answer).toEqual({ status: 409, body: { error: 'Not sent: the person\'s message reached you while you were still answering the stop. Tell them, in these words: "Builder is stopped. Ask me again now and Builder carries on."' } });
+    w.personAsks("gen-2", "Have the builder carry on");
+    expect((await w.asChief("continue", b.id, "Carry on from where you stopped")).status).toBe(200);
   });
 
   it("sends one follow-up per ended hand-off until that follow-up ends, even when two continues race", async () => {

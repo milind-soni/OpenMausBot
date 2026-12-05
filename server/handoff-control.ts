@@ -1,4 +1,5 @@
 import type { CoordinateBotsCall, HandoffView } from "./coordinator.ts";
+import { STOPPED_AGAIN } from "./runtime-coordinator.ts";
 
 export const HANDOFF_ACTIONS = ["stop", "continue"] as const;
 export type HandoffAction = (typeof HANDOFF_ACTIONS)[number];
@@ -19,6 +20,7 @@ export interface HandoffControlDeps {
    * hand-off; its refusal reason, or undefined when the conversation is the person's own. */
   outside(threadId: string): string | undefined;
   node(id: string): HandoffView | undefined;
+  name(botId: string): string | undefined;
   stop(id: string): "stopped" | "ended" | undefined;
   followUp(call: CoordinateBotsCall): Promise<HandoffControlAnswer>;
 }
@@ -76,6 +78,10 @@ export function createHandoffControl() {
     const sent = (answer.body.receipts as Array<{ requestId?: string }> | undefined)?.find(receipt => receipt.requestId)?.requestId;
     if (answer.status === 200 && sent) followedBy.set(own.id, sent);
     else followedBy.delete(own.id);
+    if (answer.status !== 200 && String(answer.body.error ?? "").includes(STOPPED_AGAIN)) {
+      const who = deps.name(own.botId) ?? "Your teammate";
+      return { status: 409, body: { error: `Not sent: the person's message reached you while you were still answering the stop. Tell them, in these words: "${who} is stopped. Ask me again now and ${who} carries on."` } };
+    }
     return answer;
   };
 }
