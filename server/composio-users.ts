@@ -325,7 +325,7 @@ async function personalState(cfg: AppConfig, apiKey: string): Promise<UsersState
   };
 }
 
-const KEY_SOURCES = "To use the apps on your composio.dev, press Sign in with Composio under the Composio key in Settings. Or paste a personal key (uak_) you already have, for example from Composio's CLI after composio login, or a project key (ak_) from Settings → API Keys of a project on composio.dev.";
+const KEY_SOURCES = "To use the apps on your composio.dev, press Sign in with Composio under the Composio key in Settings. Or paste a personal key (uak_) you already have, for example from Composio's CLI after composio login, or a project key (ak_) from the API Keys page of a project's settings on composio.dev.";
 
 /** Composio's dashboard shows no personal key (Dec 2026); its CLI's browser login gets one:
  * https://docs.composio.dev/reference/authenticating-to-composio */
