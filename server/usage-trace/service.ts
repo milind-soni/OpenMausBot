@@ -47,8 +47,9 @@ export function createTraceService(deps: TraceServiceDeps) {
       .sort((a, b) => b.startedAt - a.startedAt);
   }
 
-  async function list(range: { from: Date; to: Date }, page: { offset: number; limit: number }, visible: (threadId: string) => boolean): Promise<TraceList> {
-    const found = await roots(range.from.getTime(), range.to.getTime(), visible);
+  async function list(range: { from: Date; to: Date }, page: { offset: number; limit: number }, visible: (threadId: string) => boolean, bot?: string): Promise<TraceList> {
+    const found = (await roots(range.from.getTime(), range.to.getTime(), visible))
+      .filter((root) => !bot || subtree(root).some((node) => node.botId === bot));
     const totals = emptyTotals();
     const at = now();
     const summaries: TraceRootSummary[] = [];

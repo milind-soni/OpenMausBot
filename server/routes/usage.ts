@@ -71,9 +71,11 @@ export function createUsageRoutes(deps: UsageRouteDeps): RouteHandler {
       const offset = whole(url.searchParams.get("offset"), 0, 10_000_000);
       const limit = whole(url.searchParams.get("limit"), 50, PAGE_MAX);
       if (offset === null || !limit) return json(res, 400, { error: `offset must be a whole number and limit 1 to ${PAGE_MAX}` });
+      const bot = url.searchParams.get("bot");
+      if (bot !== null && !/^[\w-]{1,128}$/.test(bot)) return json(res, 400, { error: "bot must be a bot id" });
       await flushUsageLedger(deps.dataDir);
       res.setHeader("cache-control", "no-store");
-      return json(res, 200, await traces.list(range, { offset, limit }, deps.canSee(auth)));
+      return json(res, 200, await traces.list(range, { offset, limit }, deps.canSee(auth), bot ?? undefined));
     }
     const trace = method === "GET" ? TRACE.exec(path) : null;
     if (trace) {
