@@ -396,16 +396,22 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
   };
   const fresh = (botId: string) => { readHere++; return remember(botId, snapshotOf(read(botId), true)); };
   /** MEMORY.md and memory/** as they are now. */
-  const memoryNow = (botId: string) => {
-    if (deps.files) return deps.files(botId);
+  /** Reads MEMORY.md and memory/** as they are at each call. */
+  const memoryOf = (botId: string): (() => Record<string, string>) => {
+    if (deps.files) return () => deps.files(botId);
     const inputs = deps.inputs(botId);
-    return inputs ? workspaceMemoryFiles(inputs.workspace) : {};
+    return () => inputs ? workspaceMemoryFiles(inputs.workspace) : {};
+  };
+  const memoryEntries = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([name]) => isMemoryEntry(name)));
+  const sameMemory = (snap: MemorySnapshot, memory: Record<string, string>) => {
+    const was = memoryEntries(snap.files), now = digests(memoryEntries(memory));
+    return Object.keys(was).length === Object.keys(now).length && Object.entries(was).every(([name, digest]) => now[name] === digest);
   };
   /** mergedOver read here. Before a snapshot from the worker its entries are known only by digest: the record then holds a
    * fingerprint of its own, which no snapshot matches, so what is there is compared entry by entry. */
   const mergedHere = ({ before, memory }: Merge): MemorySnapshot => {
     if (before.described) return snapshotOf(mergedOver(before.described, memory));
-    const files = { ...mergedOver(before.files, {}), ...digests(Object.fromEntries(Object.entries(memory).filter(([name]) => isMemoryEntry(name)))) };
+    const files = { ...mergedOver(before.files, {}), ...digests(memoryEntries(memory)) };
     return { files, hash: createHash("sha256").update(`merged\u0000${fingerprintOf(files)}`).digest("hex") };
   };
   const now = (botId: string, cached = false) => (cached && memo.get(botId)) || fresh(botId);
@@ -460,12 +466,16 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     load();
     const current = bots[botId];
     const before = yield { cached: false, keep: true };
+    const memory = memoryOf(botId);
+    // Security invariant: memory someone else changed between the snapshot before and the write (a worker's snapshot is
+    // read a moment before it arrives) is not the owner's, and nothing the write leaves is adopted over it.
+    const unmoved = sameMemory(before, memory());
     const result = write();
-    const after = yield { cached: false, merge: { before, memory: memoryNow(botId) } };
+    const after = yield { cached: false, merge: { before, memory: memory() } };
     memo.delete(botId);
     primed.delete(botId);
     if (!current) set(botId, first(botId, after, false));
-    else if (!current.flagged && unchanged(current, before)) set(botId, { ...current, trusted: after.hash, files: after.files });
+    else if (!current.flagged && unmoved && unchanged(current, before)) set(botId, { ...current, trusted: after.hash, files: after.files });
     return result;
   }
 
