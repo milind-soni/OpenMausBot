@@ -14,7 +14,9 @@
 //  &share=open|none (Share this computer opened; with none, no address another device can use) &vpsReach=not-running|asleep|…
 //  (why the Hetzner box can't be reached) &shareLink=1 (a link made, then the access list shows it)
 //  &setup=pick|nohosts|running|failed|done (Add a device → Your own server, set up over SSH; Set up walks the steps)
-//  &fail=<code> (with setup=failed, e.g. ssh-auth, machine-musl, package) &tunnel=up|down (the Garage NUC set up over SSH)
+//  &offer=<saved id> (main offers Make … my home for that server, e.g. mini in Always-on)
+//  &fail=<code> (with setup=failed, e.g. ssh-auth, machine-musl, package) &tunnel=up|down|connecting (the Garage NUC set up
+//  over SSH; Reconnect opens it again in a few seconds) &garageState=connected|cantReach (its last server check)
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { parseServerInput } from "../electron/server-address.mjs";
@@ -97,7 +99,7 @@ const statuses = full ? [
   { id: "home", state: "connected", since: now - 9e8, version: "0.1.180", behind: false, install: null },
   { id: "mini", state: "connected", since: now - 9e8, version: "0.1.171", behind: true, install: "global" },
   { id: "vps", state: params.get("vpsState") ?? "cantReach", since: now - 40 * MIN, version: "0.1.180", behind: false, install: "docker", cause: "refused", reach: params.get("vpsReach") ?? "not-running" },
-  { id: "garage", state: params.get("tunnel") === "down" ? "cantReach" : "connected", since: now - 40 * MIN, version: params.get("garageVersion") ?? "0.1.180", behind: params.has("garageVersion"), install: "global" },
+  { id: "garage", state: params.get("garageState") ?? (params.get("tunnel") === "down" ? "cantReach" : "connected"), since: now - 40 * MIN, version: params.get("garageVersion") ?? "0.1.180", behind: params.has("garageVersion"), install: "global" },
 ] : [];
 const lendViews: Record<string, DesktopLendView> = {
   mini: { name: "Studio Mac mini", lendable: true, on: true, connected: true, paused: false },
@@ -136,6 +138,11 @@ const setupViews: Record<string, InstallView> = {
     failure: { step: SETUP_STEPS[failAt]!, code: failCode, detail: "npm ERR! code ETIMEDOUT" } },
   done: { status: "done", target: "ada@192.168.1.40", name: "Garage NUC", steps: stepsAt(5), machine, notes: ["linger"], result: { id: "garage", name: "Garage NUC", version: "0.1.193" } },
 };
+const tunnelParam = params.get("tunnel");
+let tunnels: Record<string, TunnelState> = { garage: tunnelParam === "down" ? { state: "down", problem: "unreachable" } : tunnelParam === "connecting" ? { state: "connecting" } : { state: "up" } };
+const tunnelListeners = new Set<(view: Record<string, TunnelState>) => void>();
+const showTunnel = (id: string, tunnel: TunnelState) => { tunnels = { ...tunnels, [id]: tunnel }; tunnelListeners.forEach((listener) => listener(tunnels)); };
+const statusListeners = new Set<() => void>();
 let setupView: InstallView = setupViews[setupShot ?? ""] ?? { status: "idle", steps: stepsAt(-1), notes: [] };
 const setupListeners = new Set<(view: InstallView) => void>();
 const showSetup = (view: InstallView) => { setupView = view; setupListeners.forEach((listener) => listener(view)); return view; };
@@ -149,14 +156,19 @@ const serverInstall = {
   start: async (input: InstallInput) => {
     const begin: InstallView = { status: "running", target: input.target, name: input.name, steps: stepsAt(0), notes: [] };
     SETUP_STEPS.forEach((_step, index) => window.setTimeout(() => showSetup({ ...begin, steps: stepsAt(index), ...(index > 1 ? { machine } : {}), ...(index === 2 ? { detail: "package" as const } : {}) }), index * 1200));
-    window.setTimeout(() => showSetup({ ...setupViews.done!, target: input.target, name: input.name || input.target }), SETUP_STEPS.length * 1200);
+    window.setTimeout(() => {
+      showSetup({ ...setupViews.done!, target: input.target, name: input.name || input.target });
+      // Main looks at a server again as soon as its setup finishes (server-install-main.mjs watchServers).
+      Object.assign(statuses.find((status) => status.id === setupViews.done!.result!.id) ?? {}, { version: setupViews.done!.result!.version, behind: false });
+      statusListeners.forEach((listener) => listener());
+    }, SETUP_STEPS.length * 1200);
     return showSetup(begin);
   },
   cancel: async () => showSetup({ status: "idle", steps: stepsAt(-1), notes: [] }),
-  reconnect: async () => true,
-  uninstall: async () => ({ ok: true as const }),
+  reconnect: async (id: string) => { showTunnel(id, { state: "connecting" }); window.setTimeout(() => showTunnel(id, { state: "up" }), 4000); return true; },
+  uninstall: async (id: string) => { environments.splice(environments.findIndex((entry) => entry.id === id), 1); return { ok: true as const }; },
   onState: (cb: (view: InstallView) => void) => { setupListeners.add(cb); cb(setupView); return () => { setupListeners.delete(cb); }; },
-  onTunnels: (cb: (view: Record<string, TunnelState>) => void) => { cb({ garage: params.get("tunnel") === "down" ? { state: "down", problem: "unreachable" } : { state: "up" } }); return () => {}; },
+  onTunnels: (cb: (view: Record<string, TunnelState>) => void) => { tunnelListeners.add(cb); cb(tunnels); return () => { tunnelListeners.delete(cb); }; },
 };
 const ogb = {
   platform: "darwin",
@@ -173,12 +185,14 @@ const ogb = {
     companionAccount: { state: async () => ({ available: true, status: "ready", email: "ada@example.com", ...(retired ? { tunnelRetired: true } : {}) }) },
     ...(homeParam ? { alwaysOnHome: { state: async () => alwaysOnHome, set: async (on: boolean) => Object.assign(alwaysOnHome, { on, openAtLogin: on, awake: on ? "holding" : "off" }) } } : {}),
     environments: { state: async () => ({ localOrigin: "http://127.0.0.1:8799", remote: false, packaged: true, activeId: "local", environments: [...environments] }), status: async () => statuses,
+      onStatus: (cb: () => void) => { statusListeners.add(cb); return () => { statusListeners.delete(cb); }; },
       switch: async () => {}, forget: async () => {}, retry: async () => {}, addFromLink: async () => {}, create: async () => ({ ok: true, state: null }), pickDir: async () => ({ ok: false }) },
     computerSharing: { servers: async () => (full ? [{ id: "mini", enabled: true, connected: true, paused: false }] : []) },
     // The one lend switch on a server's card (src/lib/use-lend-computer.ts): the Mac mini lends, the VPS doesn't yet.
     lendComputer: { state: async (id: string | null) => lendViews[id ?? ""] ?? lendViews.vps!, set: async (id: string | null, on: boolean) => (lendViews[id ?? ""] = { ...(lendViews[id ?? ""] as Extract<DesktopLendView, { lendable: true }>), on, connected: on }),
       allowScreen: async (id: string | null) => lendViews[id ?? ""]!, wish: async () => true },
-    workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}), homeOffers: async () => (setupShot === "done" ? ["garage"] : []), onChanged: () => () => {},
+    workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}), homeOffers: async () => (setupShot === "done" ? ["garage"] : params.has("offer") ? [params.get("offer")!] : []), onChanged: () => () => {},
+      makeHome: async () => ({ started: true }),
       add: async (how: string, address?: string) => {
         if (how !== "link") return;
         if (!connectOk) return { outcome: "problem", problem: "unreachable", host: hostOf(address ?? "") };
