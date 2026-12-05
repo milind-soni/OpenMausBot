@@ -84,7 +84,7 @@ it.each([
     hasMore: false,
     messages: [resolved ? { ...destinationQuestion, card: { ...destinationQuestion.card!, answered: "Weekly" } } : destinationQuestion],
   };
-  const url = `/api/bots/B/tasks/${threadId}`;
+  const url = `/api/bots/B/tasks/${threadId}?messages=80`;
   const response = Promise.withResolvers<Response>();
   requests.mockImplementation((path) => path === url ? response.promise : new Promise(() => {}));
   flushSync(() => dispatch({ type: "taskSwitched", bot }));
@@ -97,4 +97,17 @@ it.each([
   await vi.waitFor(() => expect(state.bots[0]).toMatchObject({ threadId, messages: destination.messages, switchingTo: undefined }));
   if (focus) expect(state.focusMessage).toMatchObject({ threadId, messageId: "destination-question" });
   else expect(state.focusMessage).toBeNull();
+});
+
+it("loads the newest page first and the whole chat only when that page does not reach the wait", async () => {
+  const bot: Bot = { ...profile, tasks: profile.tasks?.map((task) => task.threadId === "B-other" ? { ...task, activity: "waiting-on-you" } : task) };
+  const page: Bot = { ...bot, threadId: "B-other", hasMore: true, messages: [{ id: "tail", at: 3, role: "bot", kind: "text", text: "Still checking." }] };
+  const whole: Bot = { ...page, hasMore: false, messages: [destinationQuestion, ...page.messages] };
+  const answers: Record<string, Bot> = { "/api/bots/B/tasks/B-other?messages=80": page, "/api/bots/B/tasks/B-other": whole };
+  requests.mockImplementation((path) => typeof path === "string" && answers[path] ? Promise.resolve(Response.json({ bot: answers[path] })) : new Promise(() => {}));
+  flushSync(() => dispatch({ type: "taskSwitched", bot }));
+  flushSync(() => openBotRow(dispatch, state.bots[0]!, false, false));
+  await vi.waitFor(() => expect(state.focusMessage).toMatchObject({ threadId: "B-other", messageId: "destination-question" }));
+  expect(requests.mock.calls.map(([path]) => path).filter((path) => typeof path === "string" && path.startsWith("/api/bots/B/tasks/")))
+    .toEqual(["/api/bots/B/tasks/B-other?messages=80", "/api/bots/B/tasks/B-other"]);
 });
