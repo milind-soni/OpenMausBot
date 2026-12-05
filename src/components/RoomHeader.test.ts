@@ -132,6 +132,32 @@ describe("the room header in Simple mode", () => {
   });
 });
 
+describe("the full room header with many members", () => {
+  const FACE = /title="(?:Desk Manager|Vendor Bench|Job Board Sourcer|Paperwork|Phone Screener|Matcher|Interview Coordinator|Submission Writer|Timesheets)(?: — [^"]*)?"/g;
+
+  it("caps the faces with +N so they cannot push past the header", () => {
+    fixture.advanced = true;
+    const head = header(view(room()));
+    expect(head.match(FACE)).toHaveLength(6);
+    expect(head).toContain(">+3</span>");
+    expect(head).toContain(CONTROLS.members);
+  });
+
+  it("keeps the working member's face in view when the cap hides the rest", () => {
+    fixture.advanced = true;
+    const head = header(view(room({ busyBotId: "bot-8" })));
+    expect(head.match(FACE)).toHaveLength(6);
+    expect(head).toContain('title="Timesheets — working…"');
+  });
+
+  it("draws no +N while every member has a face", () => {
+    fixture.advanced = true;
+    const head = header(view(room({ memberIds: bots.slice(0, 6).map((bot) => bot.id) })));
+    expect(head.match(FACE)).toHaveLength(6);
+    expect(head).not.toMatch(/>\+\d/);
+  });
+});
+
 describe("the Simple header's buttons", () => {
   let host: HTMLDivElement;
   let root: Root;
