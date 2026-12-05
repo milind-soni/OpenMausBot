@@ -57,6 +57,16 @@ function focusVisible(target: EventTarget | null): boolean {
   }
 }
 
+/** The left and right edges the menu can be seen between: the window, cut to the nearest ancestor that clips sideways. */
+function menuRoom(from: Element | null): { left: number; right: number } {
+  for (let node = from?.parentElement; node; node = node.parentElement) {
+    if (!["hidden", "clip", "auto", "scroll"].includes(getComputedStyle(node).overflowX)) continue;
+    const box = node.getBoundingClientRect();
+    return { left: Math.max(0, box.left), right: Math.min(window.innerWidth, box.right) };
+  }
+  return { left: 0, right: window.innerWidth };
+}
+
 export function MessageActions({
   side,
   forceOpen = false,
@@ -200,7 +210,8 @@ export function MessageActions({
     const floor = menuViewFloor(rootRef.current, window.innerHeight);
     if (pointAt && menuBox) {
       setMenuAbove(menuOpensAbove(pointAt.clientY, pointAt.clientY, menuBox.height, floor));
-      setMenuFlipped(pointAt.clientX + menuBox.width > window.innerWidth - 8 && pointAt.clientX - menuBox.width >= 8);
+      const room = menuRoom(rootRef.current);
+      setMenuFlipped(pointAt.clientX + menuBox.width > room.right - 8 && pointAt.clientX - menuBox.width >= room.left + 8);
       menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
       return;
     }
@@ -209,8 +220,9 @@ export function MessageActions({
     const rowBox = rootRef.current?.getBoundingClientRect();
     if (menuBox && rowBox) {
       const rtl = getComputedStyle(rootRef.current!).direction === "rtl";
-      const fitsRight = rowBox.left + menuBox.width <= window.innerWidth - 8;
-      const fitsLeft = rowBox.right - menuBox.width >= 8;
+      const room = menuRoom(rootRef.current);
+      const fitsRight = rowBox.left + menuBox.width <= room.right - 8;
+      const fitsLeft = rowBox.right - menuBox.width >= room.left + 8;
       const fitsStart = rtl ? fitsLeft : fitsRight;
       const fitsEnd = rtl ? fitsRight : fitsLeft;
       setMenuFlipped(mirrored ? !fitsEnd && fitsStart : !fitsStart && fitsEnd);
@@ -234,14 +246,15 @@ export function MessageActions({
     <div
       ref={rootRef}
       className={cn(
-        "relative flex items-center gap-0.5 self-end pb-0.5 transition-opacity duration-150",
-        mirrored && "flex-row-reverse",
-        shown ? "opacity-100" : "pointer-events-none opacity-0",
+        "relative flex items-center gap-0.5 self-end pb-0.5 transition-opacity duration-150 motion-reduce:transition-none empty:hidden max-md:absolute max-md:bottom-0.5 max-md:rounded-full max-md:bg-composer max-md:p-0.5 max-md:ring-[0.5px] max-md:ring-ink/10 max-md:shadow-(--shadow-float) touch:absolute touch:bottom-0.5 touch:rounded-full touch:bg-composer touch:p-0.5 touch:ring-[0.5px] touch:ring-ink/10 touch:shadow-(--shadow-float)",
+        mirrored ? "flex-row-reverse max-md:start-0 touch:start-0" : "max-md:end-0 touch:end-0",
+        shown ? "z-20 opacity-100" : "pointer-events-none opacity-0",
         className,
       )}
       data-testid="message-actions"
       inert={streaming || undefined}
       data-shown={shown ? "true" : undefined}
+      data-force-open={!streaming && forceOpen ? "true" : undefined}
       onKeyDown={(event) => {
         if (menuOpen || forceOpen || !popoverClosesOnKey(event.nativeEvent) || !keyboardFocus) return;
         event.preventDefault();

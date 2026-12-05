@@ -13,6 +13,7 @@ import { closeMessageDb,
   insertNotificationLog,
   lastRowAt,
   liveAppRows,
+  LIVE_APP_ROWS_SQL,
   latestMessageAts,
   latestPersonLineAts,
   optionCardsForTools,
@@ -36,6 +37,7 @@ import { closeMessageDb,
   setActiveLeaf,
   attachmentNameIndex,
   threadsReferencing,
+  threadsWithCardsSince,
   updateMessage, describeMissingFts5 } from "./message-db.ts";
 import type { NotificationLogEntry } from "../shared/notification.ts";
 import { withPeerProvenance } from "./peer-provenance.ts";
@@ -88,6 +90,20 @@ describe("message-db", () => {
     insertMessage("t2", msg("m1", "{\"app\":{\"live\":true}}"));
     expect(liveAppRows()).toEqual([{ threadId: "t2", messageId: "a3" }, { threadId: "t1", messageId: "a1" }]);
     expect(liveAppRows(1)).toEqual([{ threadId: "t2", messageId: "a3" }]);
+  });
+
+  it("reads the live pages through the app rows' index, in the order a whole-table read gives", () => {
+    const app = (id: string, live: boolean) => msg(id, "", { role: "bot", kind: "app", app: { title: "Page", doc: `d-${id}`, rev: 0, ...(live ? { live: true } : {}) } } as Partial<Message>);
+    for (let i = 0; i < 60; i++) {
+      insertMessage(`t${i % 7}`, msg(`m${i}`, `line ${i}`));
+      insertMessage(`t${i % 5}`, app(`a${i}`, i % 3 !== 0));
+    }
+    updateMessage("t0", app("a0", true));
+    const unindexed = LIVE_APP_ROWS_SQL.replace(" INDEXED BY messages_app", "");
+    expect(unindexed).not.toBe(LIVE_APP_ROWS_SQL);
+    for (const limit of [1, 10, 100]) expect(liveAppRows(limit)).toEqual(prepared(unindexed).all(limit).map((row) => ({ ...row })));
+    const plan = (sql: string) => (prepared(`EXPLAIN QUERY PLAN ${sql}`).all(50) as Array<{ detail: string }>).map((row) => row.detail).join("\n");
+    expect(plan(LIVE_APP_ROWS_SQL)).toContain("USING INDEX messages_app");
   });
 
   it("finds the first-reply rescue rows that never settled or ended", () => {
@@ -341,6 +357,17 @@ describe("message-db", () => {
     expect(latestSaidByBot(["dm", "dm", "room", "dm"], "me", now - 48 * hour).map((row) => row.threadId)).toEqual(["dm", "room"]);
     expect(latestSaidByBot(["dm", "dm", "room"], "me", now - 48 * hour, 2).map((row) => row.threadId)).toEqual(["dm", "room"]);
     expect(latestSaidByBot([], "me", 0)).toEqual([]);
+  });
+
+  it("latestSaidByBot breaks a same-millisecond tie by the later write", () => {
+    const at = Date.UTC(2026, 8, 16, 12);
+    insertMessage("t-a", msg("a1", "first in t-a", { role: "bot", at }));
+    insertMessage("t-a", msg("a2", "second in t-a", { role: "bot", at }));
+    insertMessage("t-b", msg("b1", "first in t-b", { role: "bot", at }));
+    expect(latestSaidByBot(["t-a", "t-b"], "me", at - 1000)).toEqual([
+      { threadId: "t-b", messageId: "b1", at, head: "first in t-b" },
+      { threadId: "t-a", messageId: "a2", at, head: "second in t-a" },
+    ]);
   });
 
   it("recall names the bot behind a line another bot delivered with ask_bot", () => {
@@ -600,6 +627,17 @@ describe("start-up reads on their indexes", () => {
     insertMessage("run", { ...msg("asked", "", { at: 10, role: "bot" }), kind: "options", card });
     insertMessage("results", { ...msg("copy", "", { at: 20, role: "bot" }), kind: "options", card, automation: { routineId: "r", runId: "run-1", needsYou: true, copyOf: "asked" } } as Message);
     expect(openCardRows().map((row) => [row.threadId, row.id, row.copyOf])).toEqual([["run", "asked", null], ["results", "copy", "asked"]]);
+  });
+
+  it("finds the chats where a routine's question still waits, on its own index, beside open cards", () => {
+    const line = { routineId: "r", runId: "run-1", name: "Morning check", trigger: "schedule", executionThreadId: "run", scheduledFor: 1 } as const;
+    insertMessage("asks", { ...msg("asked", "Which inbox?", { at: 20, role: "bot" }), automation: { ...line, needsYou: true } });
+    insertMessage("told", { ...msg("told", "All done.", { at: 20, role: "bot" }), automation: line });
+    insertMessage("copied", { ...msg("copy", "Sign in to Gmail.", { at: 20, role: "bot" }), automation: { ...line, needsYou: true, copyOf: "card" } });
+    insertMessage("old", { ...msg("old", "Which inbox?", { at: 5, role: "bot" }), automation: { ...line, needsYou: true } });
+    expect(threadsWithCardsSince(10)).toEqual(["asks"]);
+    const plan = (prepared("EXPLAIN QUERY PLAN SELECT thread_id FROM messages INDEXED BY messages_routine_asks WHERE kind = 'text' AND json_extract(json, '$.automation.needsYou') IS NOT NULL AND json_extract(json, '$.automation.copyOf') IS NULL AND at >= ?").all(10) as Array<{ detail: string }>).map((row) => row.detail).join("\n");
+    expect(plan).toContain("messages_routine_asks");
   });
 });
 

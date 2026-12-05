@@ -42,7 +42,7 @@ async function boot(env: Record<string, string>, features: Record<string, boolea
     instances: {
       quick: { driver: "claudeAgent", displayName: "Quick fixture", environment: { FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_REPLIES: JSON.stringify(Array.from({ length: 8 }, () => SECRET_REPLY)) }, config: { cli: FAKE_CLAUDE } },
       slow: { driver: "claudeAgent", displayName: "Slow fixture", environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: join(home, "finish-gate") }, config: { cli: FAKE_CLAUDE } },
-      curious: { driver: "grokAgent", displayName: "Curious fixture", environment: { FAKE_ACP_MODE: "question" }, config: { cli: FAKE_ACP, fullAuto: true } },
+      curious: { driver: "customAcp", displayName: "Curious fixture", environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "question" }, config: { cli: FAKE_ACP, fullAuto: true } },
     },
   }));
   const port = await freePortBlock([0, 1]);

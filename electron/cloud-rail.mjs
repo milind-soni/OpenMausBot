@@ -14,8 +14,8 @@ import { cleanCloudListName, CLOUD_SWATCHES, cloudSetupProgress, cloudState, old
 import { machineSetup } from "./cloud-home.mjs";
 import { listedLook, placeLook, railPaint, SIGNED_IN } from "./place-look.mjs";
 import { withAccounts } from "./rail-accounts.mjs";
+import { placeReach } from "./place-reach.mjs";
 
-export const RAIL_MIN_PLACES = 2;
 const PENDING = "pending:";
 /** A circle for a workspace of this computer's own (a profile, clean-workspace.mjs), by the profile's id. */
 export const PROFILE_PLACE = "profile:";
@@ -33,7 +33,7 @@ const machineProgress = machine => {
 
 /** One saved place as a circle: what it is, its colour (and who may change it from the rail) and how it is doing, from
  * the session's word for it. */
-function circle(entry, { activeId, mine, state, offers, waiting }) {
+function circle(entry, { activeId, mine, state, offers, waiting, reach }) {
   const connected = state?.status === "connected" ? state : null;
   const listed = connected?.clouds?.find(cloud => cloud.origin === entry.origin) ?? null;
   const kind = entry.origin === mine || entry.home || entry.cloud ? "cloud" : entry.team ? "team" : "server";
@@ -46,7 +46,15 @@ function circle(entry, { activeId, mine, state, offers, waiting }) {
   return { id: entry.id, name: entry.name, color, kind, opens: true, ...(paint ? { paint } : {}), ...(entry.id === activeId ? { active: true } : {}),
     ...(progress !== null ? { progress } : {}), ...(problem || waiting(entry.id) ? { attention: true } : {}), ...(listed?.managed === false ? serverState(listed, connected?.latestVersion ?? null) : {}),
     ...(kind === "cloud" && cloudState(listed) === "ended" ? { ended: true } : {}), ...(listed?.removable && kind === "cloud" ? { removable: true, cloudId: listed.id } : {}), ...(kind === "server" ? { removable: true, forget: true, renames: true } : {}),
-    ...(kind === "server" && offers(entry) ? { makeHome: true } : {}) };
+    ...(kind === "server" && offers(entry) ? { makeHome: true } : {}), ...(kind === "server" && !listed ? byHand(entry, reach(entry.id)) : {}) };
+}
+
+/** A server saved by hand, as this computer's own checks last found it (none until Devices asked): why it can't be used,
+ * and faded while it can't be reached at all. The code only; the address stays in main. */
+function byHand(entry, status) {
+  const code = status ? placeReach({ origin: entry.origin, status }) : null;
+  if (!code) return {};
+  return { reach: code, ...(code !== "needs-update" && code !== "access-removed" ? { offline: true } : {}) };
 }
 
 /** My Cloud's saved place that the verified session's list no longer has (its owner removed it from their list, or the Admin
@@ -61,19 +69,20 @@ const unlisted = (entry, { clouds, home, mine }) => Array.isArray(clouds) && (en
  * or not), one not connected to this app yet shows how to connect it, and one only reachable on its own network has
  * nothing to open. A Cloud of theirs the Admin is still making (no address yet) is there too: it opens its own screen (its
  * checkout or its setup), never an address. My Cloud's saved place leaves once the session's list doesn't have it (removed
- * from the list). Fewer than RAIL_MIN_PLACES places in all, This computer counted while it is one: no rail at all, the window
- * as it was, unless the person has a Cloud of their own: then its one circle is the rail, for the ＋ that buys another.
+ * from the list). Everyone gets the rail, This computer's one circle included: its ＋ adds a Cloud or a server, and its foot
+ * holds Plan & billing, Announcements and Help.
  * `offers(entry)`: a server connected by hand whose menu offers Make … my home (own-home-main.mjs). `waiting(id)`: inbox lines
  * wait in that place, and the window shows another (place-inbox-watch.mjs). `accounts`: the other accounts signed in on this
  * device, each with its places as they were kept: grouped by account after these (withAccounts). `profiles`: the workspaces
  * of this computer's own it may open (local-profiles.mjs; `active`: the one on screen, `settling`: it opens once that bot
  * finishes): first once My Cloud is home, as This computer was, else right after This computer. `computerSettling`: This
- * computer opens once that bot finishes. `together`: "This computer and My Cloud together" where it is offered (null
+ * computer opens once that bot finishes. `reach(id)`: a server saved by hand, as this computer's checks last found it
+ * (server-status.mjs; null before Devices asked). `together`: "This computer and My Cloud together" where it is offered (null
  * elsewhere): whether it is on, and the workspace of this computer's own that joins while My Cloud is home (`profile`);
  * This computer's circle (or that workspace's) and My Cloud's then offer Show bots together in their menu.
- * @param {{ saved: { environments: any[], activeId: string }, home?: string | null, mine?: string | null, state?: any, offers?: (entry: any) => boolean, waiting?: (id: string) => boolean, accounts?: any[], profiles?: Array<{ id: string, name?: string | null, color?: string | null, swatch?: string | null, active?: boolean, settling?: string }>, computerSettling?: string | null, together?: { on: boolean, profile?: string | null } | null }} input
+ * @param {{ saved: { environments: any[], activeId: string }, home?: string | null, mine?: string | null, state?: any, offers?: (entry: any) => boolean, waiting?: (id: string) => boolean, reach?: (id: string) => any, accounts?: any[], profiles?: Array<{ id: string, name?: string | null, color?: string | null, swatch?: string | null, active?: boolean, settling?: string }>, computerSettling?: string | null, together?: { on: boolean, profile?: string | null } | null }} input
  */
-export function railPlaces({ saved, home = null, mine = null, state = null, offers = () => false, waiting = () => false, accounts = [], profiles = [], computerSettling = null, together = null }) {
+export function railPlaces({ saved, home = null, mine = null, state = null, offers = () => false, waiting = () => false, reach = () => null, accounts = [], profiles = [], computerSettling = null, together = null }) {
   const connected = state?.status === "connected" ? state : null;
   const clouds = Array.isArray(connected?.clouds) ? connected.clouds : [];
   const order = entry => { const at = clouds.findIndex(cloud => cloud.origin === entry.origin); return at === -1 ? clouds.length : at; };
@@ -81,7 +90,7 @@ export function railPlaces({ saved, home = null, mine = null, state = null, offe
   const remote = saved.environments.filter(entry => entry.kind !== "local" && entry.origin && !(connected && unlisted(entry, { clouds: connected.clouds, home, mine })))
     .map((entry, index) => ({ entry, index }))
     .sort((a, b) => rank(a.entry) - rank(b.entry) || order(a.entry) - order(b.entry) || a.index - b.index)
-    .map(({ entry }) => ({ ...circle(entry, { activeId: saved.activeId, mine, state: connected, offers, waiting }), ...(together && mine && entry.origin === mine ? { together: together.on } : {}) }));
+    .map(({ entry }) => ({ ...circle(entry, { activeId: saved.activeId, mine, state: connected, offers, waiting, reach }), ...(together && mine && entry.origin === mine ? { together: together.on } : {}) }));
   const making = otherOwnClouds(clouds).filter(cloud => !cloud.origin && ["checkout", "setting_up"].includes(cloud.status))
     .map(cloud => ({ id: `${PENDING}${cloud.id}`, name: cloud.name, color: swatchColor(cloud.color), kind: "cloud", opens: true, progress: cloudSetupProgress(cloud) ?? 0,
       ...(cloud.status === "checkout" ? { waiting: true } : {}), cloudId: cloud.id }));
@@ -100,7 +109,7 @@ export function railPlaces({ saved, home = null, mine = null, state = null, offe
     ...(saved.activeId === environments.LOCAL_ID && !profileShown ? { active: true } : {}), ...(waiting(computer.id) ? { attention: true } : {}),
     ...(typeof computerSettling === "string" ? { settling: computerSettling } : {}), ...(together ? { together: together.on } : {}) }, ...own, ...places];
   if (accounts.length) return withAccounts(all, { saved, accounts, email: state?.account?.email ?? null });
-  return all.length < (clouds.some(ownCloud) ? 1 : RAIL_MIN_PLACES) ? [] : all;
+  return all;
 }
 
 /** What buying another Cloud looks like from a page: no account, address or checkout page, only what the sheet says. */
@@ -263,6 +272,10 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
   handle("workspaces:probe", (_event, address, code) => {
     if (!add.choices().link || !add.probe) throw new Error(t("native.places.cannotAdd"));
     return add.probe(plain(address).trim().slice(0, 4096), plain(code).trim().slice(0, 256));
+  });
+  handle("workspaces:tailscale-peers", () => {
+    if (!add.choices().link || !add.tailscalePeers) return { tailnet: null, peers: [] };
+    return add.tailscalePeers();
   });
   handle("cloud-add:state", () => view());
   handle("cloud-add:start", async (_event, tier, name, color, source) => {

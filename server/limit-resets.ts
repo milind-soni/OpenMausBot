@@ -19,11 +19,7 @@ const SOON_AFTER_REFUSAL_MS = 5_000;
 type Driver = EngineLimit["driver"];
 
 /** The drivers whose plan usage gives a limit to show. */
-const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "grok", "opencode", "antigravity"]);
-/** Antigravity's 5-hour and weekly windows are Google's default Gemini allowance; its other models draw on allowances
- * of their own. */
-const SHOWN_ONLY_METERS: Readonly<Record<string, string>> = { antigravity: "Gemini" };
-const meterHoldsEngine = (driver: string) => !Object.hasOwn(SHOWN_ONLY_METERS, driver);
+const REPORTED_DRIVERS: ReadonlySet<string> = new Set(["claude", "codex", "opencode"]);
 
 function windowLine(name: LimitWindowName, window: PlanWindow): { window: LimitWindowName; used: number; resetsAt: number | null } | null {
   if (!window.available || window.usedPercent === null) return null;
@@ -36,14 +32,14 @@ function windowLine(name: LimitWindowName, window: PlanWindow): { window: LimitW
 export function engineLimitFromUsage(row: PlanProviderRow): EngineLimit | null {
   if (!row.ok || !REPORTED_DRIVERS.has(row.driver)) return null;
   const windows = [windowLine("5-hour", row.fiveHour), windowLine("weekly", row.weekly)].filter((line) => line !== null);
-  const base = { engine: row.id, name: row.name, driver: row.driver as Driver, ...(meterHoldsEngine(row.driver) ? {} : { meter: SHOWN_ONLY_METERS[row.driver] }),
+  const base = { engine: row.id, name: row.name, driver: row.driver as Driver,
     windows: windows.map(({ window, used, resetsAt }) => ({ window, usedPercent: used, resetsAt })) };
-  if (!windows.length) return meterHoldsEngine(row.driver) ? { ...base, window: null, usedPercent: null, resetsAt: null, blocked: false } : null;
+  if (!windows.length) return { ...base, window: null, usedPercent: null, resetsAt: null, blocked: false };
   const full = windows.filter((line) => line.used >= 100);
   if (full.length) {
     const latest = full.reduce((left, right) => (right.resetsAt ?? 0) > (left.resetsAt ?? 0) ? right : left);
-    // A full window is the meter only: the engine's own refusal still holds it. A shown-only meter never holds the engine.
-    return { ...base, window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: meterHoldsEngine(row.driver) && !claudeHasExtraUsageRoom(row) && !codexHasCreditRoom(row) };
+    // A full window is the meter only: the engine's own refusal still holds it.
+    return { ...base, window: latest.window, usedPercent: 100, resetsAt: full.some((line) => line.resetsAt === null) ? null : latest.resetsAt, blocked: !claudeHasExtraUsageRoom(row) && !codexHasCreditRoom(row) };
   }
   const fullest = [...windows].sort((left, right) => right.used - left.used || (left.resetsAt ?? Infinity) - (right.resetsAt ?? Infinity))[0]!;
   return { ...base, window: fullest.window, usedPercent: fullest.used, resetsAt: fullest.resetsAt, blocked: false };
@@ -64,7 +60,7 @@ function holdGone(row: PlanProviderRow, limit: EngineLimit, held: number | undef
   return windows.every((line) => line === null || (line.resetsAt !== null && Math.abs(line.resetsAt - held) > SAME_RESET_MS));
 }
 
-const PRODUCT_NAMES: Record<string, string> = { claudeAgent: "Claude", codex: "Codex", grokAgent: "Grok", opencodeGo: "OpenCode", antigravityAgent: "Antigravity" };
+const PRODUCT_NAMES: Record<string, string> = { claudeAgent: "Claude", codex: "Codex", grokBuild: "Grok Build", opencodeGo: "OpenCode", antigravityAgent: "Antigravity" };
 
 /** "Claude", "Codex", or the name the person gave that engine. */
 export function engineLabel(engine: string, instance?: { displayName?: string; driverKind: string }): string {
@@ -73,7 +69,7 @@ export function engineLabel(engine: string, instance?: { displayName?: string; d
 
 /** A line for the turn's text when its engine is nearly out of usage, so the bot can set up its own continuation. */
 export function nearLimitNote(limit: EngineLimit | undefined, name: string, timeZone: string): string {
-  if (!limit || !meterHoldsEngine(limit.driver) || limit.usedPercent === null || limit.usedPercent < NEAR_LIMIT_PERCENT) return "";
+  if (!limit || limit.usedPercent === null || limit.usedPercent < NEAR_LIMIT_PERCENT) return "";
   let resets = "";
   if (limit.resetsAt !== null) {
     try { resets = `; it resets ${new Date(limit.resetsAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone })} (${timeZone})`; }
@@ -179,7 +175,7 @@ export class LimitResetClock {
   private meterFor(engine: string, model?: string): EngineLimit | undefined {
     const usage = this.reading(engine);
     // A reading kept through a failed read (lastReading) is shown only: whether the engine is held is left to fresh ones.
-    if (!usage || !meterHoldsEngine(usage.driver) || usage.checkedAt !== undefined) return undefined;
+    if (!usage || usage.checkedAt !== undefined) return undefined;
     return usage.driver !== "opencode" || !model || (typedOpenCodeModel(model) ?? model).startsWith(OPENCODE_GO_MODEL_PREFIX) ? usage : undefined;
   }
 
@@ -269,7 +265,7 @@ export class LimitResetClock {
       }
       next.set(limit.engine, limit);
       this.readAt.set(limit.engine, this.now());
-      if (meterHoldsEngine(row.driver) && fetchedAt >= (this.heldAt.get(limit.engine) ?? 0) && holdGone(row, limit, this.refusals.get(limit.engine), this.guessed.has(limit.engine))) {
+      if (fetchedAt >= (this.heldAt.get(limit.engine) ?? 0) && holdGone(row, limit, this.refusals.get(limit.engine), this.guessed.has(limit.engine))) {
         const heldUntil = this.refusals.get(limit.engine);
         this.refusals.delete(limit.engine);
         this.heldAt.delete(limit.engine);

@@ -1,4 +1,5 @@
-// First-party Android phone MCP server: physical USB devices only (no emulators, wireless or network ADB).
+// First-party Android phone MCP server: physical USB devices, plus the one paired wireless phone PH_ANDROID_SERIAL names (no emulators or plain network ADB).
+import { isPhoneTransport } from "../../electron/android-transport.mjs";
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -137,17 +138,17 @@ export function parseDevices(output: string): Device[] {
   return devices;
 }
 
-async function usbDevices(adb: Adb) {
+async function connectedPhones(adb: Adb) {
   if (!resolveAdbPath()) return [];
-  return parseDevices((await adb(["devices", "-l"])).toString("utf8")).filter((device) => device.connection === "usb");
+  return parseDevices((await adb(["devices", "-l"])).toString("utf8")).filter((device) => isPhoneTransport(device, process.env.PH_ANDROID_SERIAL));
 }
 
 async function readySerial(adb: Adb, requested?: unknown): Promise<string> {
-  const devices = await usbDevices(adb);
+  const devices = await connectedPhones(adb);
   const serial = typeof requested === "string" && requested ? requested : process.env.PH_ANDROID_SERIAL;
   const candidates = serial ? devices.filter((device) => device.serial === serial) : devices;
-  if (!candidates.length) throw new Error("No physical USB Android device is connected");
-  if (candidates.length > 1 && !serial) throw new Error("Multiple USB Android devices are connected; pass serial");
+  if (!candidates.length) throw new Error(serial ? "The selected Android phone is not connected or allowed" : "No physical USB Android device is connected");
+  if (candidates.length > 1 && !serial) throw new Error("Multiple Android devices are connected; pass serial");
   const device = candidates[0];
   if (device.state === "unauthorized") throw new Error("Unlock the phone and accept Allow USB debugging");
   if (device.state !== "device") throw new Error(`The Android device is ${device.state}`);
@@ -325,7 +326,7 @@ function nodeLines(nodes: UiNode[]) {
 }
 
 const SINGLE_TOOLS = [
-  { name: "status", description: "Check physical USB Android devices and USB-debugging authorization before any Android phone task.", inputSchema: { type: "object", properties: {} } },
+  { name: "status", description: "Check USB and configured paired wireless Android phones and their authorization before any Android phone task.", inputSchema: { type: "object", properties: {} } },
   { name: "read_screen", description: "Read visible text, accessibility labels, resource ids, and pixel bounds from the connected Android screen. Use it before choosing what to act on. To act and see the result in one call, put the action and read_screen in one batch.", inputSchema: { type: "object", properties: { serial: { type: "string" } } } },
   { name: "screenshot", description: "Capture the connected Android screen when accessibility text is insufficient. Returns a PNG image.", inputSchema: { type: "object", properties: { serial: { type: "string" } } } },
   { name: "list_apps", description: "List installed launchable Android package names, optionally filtered by a human app name. Prefer open_app first.", inputSchema: { type: "object", properties: { query: { type: "string" }, serial: { type: "string" } } } },
@@ -600,7 +601,7 @@ export async function runSteps(
 async function callTool(name: string, args: Json, adb: Adb, onDevice: OnDevice, ensureClaim: EnsureClaim): Promise<ToolResult> {
   if (name === "status") {
     const available = Boolean(resolveAdbPath());
-    const devices = available ? await usbDevices(adb) : [];
+    const devices = available ? await connectedPhones(adb) : [];
     return textResult(JSON.stringify({ available, devices }, null, 2));
   }
   // Security: this sends a command without asking for the phone claim, so a person's hold does not stop it.

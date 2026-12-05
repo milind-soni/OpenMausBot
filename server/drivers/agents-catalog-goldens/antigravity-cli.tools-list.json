@@ -465,6 +465,24 @@
       }
     },
     {
+      "name": "show_draft",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    },
+    {
       "name": "show_html",
       "inputSchema": {
         "type": "object",
@@ -762,7 +780,6 @@
                     },
                     "mcpServers": {
                       "type": "array",
-                      "maxItems": 20,
                       "items": {
                         "type": "string"
                       }
@@ -863,6 +880,7 @@
               "anthropicApiKey",
               "openrouterApiKey",
               "mistralApiKey",
+              "minimaxApiKey",
               "cerebrasApiKey",
               "groqApiKey",
               "greenferenceApiKey",
@@ -1652,6 +1670,13 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "save",
+              "forget"
+            ]
+          },
           "kind": {
             "type": "string",
             "enum": [

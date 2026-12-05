@@ -9,8 +9,9 @@ import type { SkillRequestCardData } from "../shared/skill-request.ts";
 type SkillFile = { path: string; content: string };
 
 export function skillCardCopy(staged: {
-  action: "create" | "update";
+  action: "create" | "update" | "rename";
   name: string;
+  from?: string;
   gist: string;
   warnings: string[];
   files?: Array<{ path: string }>;
@@ -21,8 +22,12 @@ export function skillCardCopy(staged: {
   return {
     title: staged.action === "create"
       ? `Enable skill "${staged.name}"?`
-      : `Update skill "${staged.name}"?`,
-    subtitle: `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}${warnings}`,
+      : staged.action === "rename"
+        ? `Rename skill "${staged.from}" to "${staged.name}"?`
+        : `Update skill "${staged.name}"?`,
+    subtitle: staged.action === "rename"
+      ? `${staged.gist}\n\nAssignments, sharing and its files move with it.`
+      : `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}${warnings}`,
     tool: "stage_skill",
   };
 }

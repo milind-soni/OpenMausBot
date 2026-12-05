@@ -4,7 +4,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { createDecider, deciderAccount } from "./index.ts";
 import type { Decider } from "./index.ts";
 import {
-  autoEffortEligible, decideTurnEffort, priorTurnUsedTools, resolveTurnEffort, turnEffortLevels, turnEffortMessage, TURN_EFFORT_TIMEOUT_MS,
+  autoEffortEligible, decideTurnEffort, effortAsVariant, priorTurnUsedTools, resolveTurnEffort, turnEffortLevels, turnEffortMessage, TURN_EFFORT_TIMEOUT_MS,
 } from "./turn-effort.ts";
 
 const levels = ["low", "medium", "high"] as const;
@@ -119,5 +119,33 @@ describe("automatic turn effort", () => {
     const decider = mockDecider();
     expect(await resolveTurnEffort(config, decider, { model: "m" }, instance(), { text: "plan the migration", attachments: 1, priorTurnUsedTools: false })).toBe("high");
     expect(await resolveTurnEffort(config, decider, { model: "m", effort: "low" }, instance(), { text: "hi", attachments: 0, priorTurnUsedTools: false })).toBeUndefined();
+  });
+});
+
+describe("Devin's thought_level variants as the effort ladder", () => {
+  const models = { default: "swe-2-1-medium", options: [{ id: "swe-2-1-medium", label: "SWE 2.1", variants: [{ id: "swe-2-1-medium", label: "Default" }, { id: "low", label: "Low" }, { id: "high", label: "High" }] }] };
+  const devin = { driverKind: "devinAgent", models, adapter: { capabilities: { modelVariants: true } } } as unknown as ProviderInstance;
+  const otherVariantEngine = { driverKind: "copilotAgent", models, adapter: { capabilities: { modelVariants: true } } } as unknown as ProviderInstance;
+
+  it("offers Devin's effort-named variants to the decider, and only while no variant is chosen", () => {
+    expect(turnEffortLevels(config, { model: "swe-2-1-medium" }, devin)).toEqual(["low", "high"]);
+    expect(turnEffortLevels(config, { model: "swe-2-1-medium", variant: "high" }, devin)).toBeUndefined();
+    expect(turnEffortLevels(config, { model: "unknown-model" }, devin)).toBeUndefined();
+  });
+
+  it("leaves every other engine's levels alone, even with effort-named variants", () => {
+    expect(turnEffortLevels(config, { model: "swe-2-1-medium" }, otherVariantEngine)).toBeUndefined();
+    expect(effortAsVariant("swe-2-1-medium", "high", otherVariantEngine)).toBeUndefined();
+  });
+
+  it("bridges a decided effort into a variant the model advertises", () => {
+    expect(effortAsVariant("swe-2-1-medium", "high", devin)).toBe("high");
+  });
+
+  it("refuses Devin without model variants, models without the effort variant, and no effort", () => {
+    expect(effortAsVariant("swe-2-1-medium", "high", { driverKind: "devinAgent", models, adapter: { capabilities: {} } } as unknown as ProviderInstance)).toBeUndefined();
+    expect(effortAsVariant("swe-2-1-medium", "medium", devin)).toBeUndefined();
+    expect(effortAsVariant("unknown-model", "high", devin)).toBeUndefined();
+    expect(effortAsVariant("swe-2-1-medium", undefined, devin)).toBeUndefined();
   });
 });

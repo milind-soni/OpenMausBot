@@ -154,6 +154,8 @@ export interface Routine {
   /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
   groupId?: string;
   runOn: RoutineRunOn;
+  /** May use the computer the person lends this server; on only when they saved it on, on a server only they use. */
+  useLentComputer?: true;
   enabled: boolean;
   schedule: RoutineSchedule;
   durationMinutes: number;
@@ -163,6 +165,8 @@ export interface Routine {
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
+  /** Each run continues the same conversation thread as the previous run instead of starting a new one. */
+  sameConversation?: boolean;
   /** The model each run's thread uses instead of its bot's. Missing means the bot's model. */
   modelSelection?: ModelSelection;
   /** Also run once each time OpenMausBot starts. */
@@ -197,6 +201,7 @@ export interface Routine {
    * Missing means the bot's own Works on setting. */
   computer?: RoutineComputer;
   resultsThreadId?: string;
+  lastReportedThreadId?: string;
   nextRunAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -215,6 +220,8 @@ export interface RoutineRun {
   botId: string;
   groupId?: string;
   runOn: RoutineRunOn;
+  /** The routine's opt-in as it stood when the run started; absent means this run lends nothing. */
+  useLentComputer?: true;
   scheduledFor: number;
   status: RoutineRunStatus;
   manual: boolean;
@@ -233,8 +240,9 @@ export interface RoutineRun {
   startedAt?: number;
   finishedAt?: number;
   output?: string;
-  /** Catalog key for `output` when it is one of the server's fixed lines; `output` keeps the English. */
+  /** Catalog key and params for `output` when it is one of the server's fixed lines; `output` keeps the English. */
   outputCode?: string;
+  outputParams?: ServerTextParams;
   /** Catalog key and params for `error` and for `attention` when the server wrote them from a fixed line. A client words
    * one only while its field still reads as that line's English; the field always keeps the English. */
   errorCode?: string;
@@ -273,6 +281,8 @@ export interface RoutineInput {
   botId: string;
   groupId?: string | null;
   runOn?: RoutineRunOn;
+  /** May use the person's lent computer; only a bot routine on a server only they use can. */
+  useLentComputer?: boolean;
   enabled?: boolean;
   schedule: RoutineScheduleInput;
   durationMinutes?: number;
@@ -281,6 +291,8 @@ export interface RoutineInput {
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
+  /** Reuse the previous run's thread. Omission preserves the setting on updates, and `false` clears it. */
+  sameConversation?: boolean;
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;
   runOnStartup?: boolean;

@@ -9,12 +9,12 @@ import { useMenuMotion } from "./MenuMotion";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { ApiKeyEngineManage, EngineSetup, EngineUpdateNotice, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
-import { AntigravitySwitchCli } from "./AntigravitySwitchCli";
 import { AppCopyNotice } from "./EngineAppCopy";
 import { forgetAppCopySwitches } from "@/state/engine-install";
 import { AccountsCard, AddAccount, accountGroupOf, accountGroupTitle, accountsReady, type AccountGroup } from "./EngineAccounts";
 import { engineDisplayName } from "@/lib/engine-name";
 import { ClaudeEndpoints, CodexEndpoints } from "./ClaudeEndpoints";
+import { ClaudeRenewal, ClaudeSignIn, ClaudeSignInFacts } from "./ClaudeSignIn";
 import { ClaudeBedrockEndpoints } from "./ClaudeBedrock";
 import { DEVICE_SIGN_IN_COPY, deviceSignInProvider } from "./DeviceSignIn";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
@@ -352,7 +352,7 @@ function EngineAccountAction({ instance, action, cli = false, removeBody = "acco
     setRunning(true);
     setError(null);
     try {
-      const path = `/api/instances/${encodeURIComponent(instance.instanceId)}${remove ? "" : "/auth/sign-out"}`;
+      const path = `/api/instances/${encodeURIComponent(instance.instanceId)}${remove ? "" : instance.ownSignIn ? "/own-auth/sign-out" : "/auth/sign-out"}`;
       await showInstances(await api(path, { method: remove ? "DELETE" : "POST" }));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -387,6 +387,22 @@ function AntigravityAddAccount({ source }: { source: InstanceInfo }) {
   </>;
 }
 
+/** A Claude subscription account on a Team Cloud: the person's own sign-in, which only their own chats use. */
+function OwnSignIn({ instance, note = false }: { instance: InstanceInfo; note?: boolean }) {
+  const signedIn = instance.snapshot.state === "available" && instance.snapshot.authenticated === true;
+  const [renewing, setRenewing] = useState(false);
+  return <div data-own-sign-in={instance.instanceId} className="mt-3 space-y-2">
+    <p className="text-[12px] text-ink-secondary">{t("engines.ownSignIn.note")}</p>
+    {signedIn && <>
+      <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t("engines.ownSignIn.signedIn")}</p>
+      <ClaudeSignInFacts account={instance.snapshot.account} />
+      {!note && !renewing && <ClaudeRenewal account={instance.snapshot.account} onSignIn={() => setRenewing(true)} />}
+      <EngineAccountAction instance={instance} action="signOut" />
+    </>}
+    {(signedIn ? renewing : !note) && <ClaudeSignIn key={instance.instanceId} instance={instance} own onDone={signedIn ? () => setRenewing(false) : undefined} />}
+  </div>;
+}
+
 function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: boolean }) {
   const policyNote = instance.policy && <p className="mb-2 text-[12px] leading-relaxed text-ink-secondary">
     <span className="font-medium text-ink">{t("policy.managedBy", { organization: instance.policy.organizationName })}</span> · {instance.policy.reason}
@@ -394,6 +410,10 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
   if (instance.trialCredit) return <EngineCard instance={instance} bare={bare}>
     <p data-trial-credit={instance.trialCredit} className="text-[13px] leading-relaxed text-ink-secondary">{t(instance.trialCredit === "used_up" ? "engines.trialCreditUsedUp"
       : instance.trialCredit === "ended" ? "engines.trialCreditEnded" : engineReady(instance) ? "engines.trialCredit" : "engines.trialCreditOwn")}</p>
+  </EngineCard>;
+  if (instance.readOnly && instance.ownSignIn) return <EngineCard instance={instance} bare={bare}>
+    {policyNote}
+    <OwnSignIn instance={instance} />
   </EngineCard>;
   if (instance.readOnly) return <EngineCard instance={instance} bare={bare}>
     {policyNote}
@@ -412,17 +432,17 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
       {/* The setup panel that first said so is gone once the engine is Ready. */}
       {engineReady(instance) && <AppCopyNotice instance={instance} className="mt-3" />}
       {instance.snapshot.update && <EngineUpdateNotice update={instance.snapshot.update} instance={instance} className="mt-3" quiet />}
-      <AntigravitySwitchCli instance={instance} />
       {instance.snapshot.warning && <EngineWarningNotice warning={instance.snapshot.warning} className="mt-3" />}
-      {engineReady(instance) && instance.snapshot.authenticated === true && (
+      {!instance.ownSignIn && engineReady(instance) && instance.snapshot.authenticated === true && (
         instance.authentication?.method === "device-code"
           ? <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t(DEVICE_SIGN_IN_COPY[deviceSignInProvider(instance.driverKind)].connectedAccount)}</p>
           : instance.authentication?.method === "paste-code" && (
             <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t("engineSetup.claude.connectedAccount")}</p>
           )
       )}
+      {instance.ownSignIn && <OwnSignIn instance={instance} note />}
       {/* Not for an engine a provider key signs in: removing its own sign-in would leave it connected. */}
-      {instance.driverKind !== "antigravityAgent" && engineReady(instance) && instance.snapshot.authenticated === true && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key" && (
+      {!instance.ownSignIn && instance.driverKind !== "antigravityAgent" && engineReady(instance) && instance.snapshot.authenticated === true && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key" && (
         <div data-engine-sign-out={instance.instanceId} className="mt-3"><EngineAccountAction instance={instance} action="signOut" cli /></div>
       )}
       {instance.freeUpSpace && <AntigravityFreeSpace instance={instance} />}
@@ -513,7 +533,7 @@ function SimpleEngines({ rows, isReady, renderEngine, more, accountsOnly = false
   // A hidden Gemini server comes back through its own hidden row; adding another would only make a second one.
   const gemini = offerGemini && !hidden.some((provider) => provider.driverKind === "openai-compat" && provider.displayName === GEMINI_PRESET.name);
   const main = sponsorRowRaised<InstanceInfo | "google-ai-studio">([...featured, ...(gemini ? ["google-ai-studio" as const] : []),
-    ...(modelgo && !featured.includes(modelgo) ? [modelgo] : [])], modelgo, (entry) => entry !== "google-ai-studio" && entry.driverKind === "cursorAgent");
+    ...(modelgo && !featured.includes(modelgo) ? [modelgo] : [])], modelgo, (entry) => entry !== "google-ai-studio" && entry.driverKind === "grokBuild");
   const folded = others.length + hidden.length;
   const row = (instance: InstanceInfo, compact: boolean) => {
     const open = opened === instance.instanceId;

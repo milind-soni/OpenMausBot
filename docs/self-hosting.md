@@ -19,6 +19,59 @@ MausBot under **＋ → Connect to another computer**.
 For server feature switches, defaults and configuration-file instructions, see
 [Feature switches](feature-flags.md).
 
+## From the desktop app, with no terminal
+
+If this computer can already sign in to the machine with SSH (a key in your
+SSH agent or in `~/.ssh/config`, no password prompt), the desktop app can set
+the server up for you: **Settings → Devices → Add a device → Your own server**.
+
+1. **Pick the machine.** The list is the `Host` names in your `~/.ssh/config`
+   (git hosts such as github.com are left out), or type `user@address`. A name
+   is optional.
+2. **The app checks it** over SSH: Linux or macOS, a 64-bit Intel/AMD or ARM
+   processor, glibc (not Alpine), 1 GB free, `curl` or `wget`, `tar`, `gzip`
+   and a SHA-256 tool, and on Linux a systemd user session. It changes nothing
+   until the checks pass, and says plainly why a machine can't be used.
+3. **It installs without root, Docker or a domain**, all under
+   `~/.openmausbot-server` on that machine: Node.js 24 from nodejs.org (checked
+   against its pinned SHA-256), the `openmausbot` npm package at this app's
+   version in `app/<version>`, and the data in `data/`. The server listens on
+   `127.0.0.1:8799` there (the next free pair of ports if that's taken).
+4. **It keeps it running** as you, not root: a systemd *user* unit
+   (`~/.config/systemd/user/openmausbot-server.service`) on Linux, a
+   LaunchAgent (`~/Library/LaunchAgents/com.openmausbot.server.plist`) on
+   macOS. On Linux the app also tries `loginctl enable-linger`; when your
+   distribution needs an administrator for that, the last screen shows the one
+   command to run (`sudo loginctl enable-linger <you>`), because without
+   linger the server runs only while you (or this app's tunnel) are signed in
+   to that machine.
+5. **It connects this app through SSH.** The app keeps an `ssh -N -L` tunnel
+   from a fixed port on this computer's `127.0.0.1` to the server's port, so
+   nothing on that machine is opened to the network and no account, domain or
+   pairing code is needed: the app makes a code through the tunnel and pairs
+   itself. The tunnel opens again when the app starts and after a dropped
+   connection; while it's down the server's row in Devices says it can't
+   reach it and offers **Reconnect**.
+
+Every step is safe to run again: setting the same machine up again repairs it,
+and **Update** on its row installs this app's version beside the old one,
+switches over, and goes back to the old one if the new one doesn't start.
+**Uninstall** stops and removes the service and the program; your data stays
+in `~/.openmausbot-server/data`. If MausBot already runs on that machine on
+port 8799 (started by hand), the app connects to it as it is.
+
+Advanced mode adds the SSH port, the server port and the install folder, and
+**Copy the commands instead** shows the by-hand paths below.
+
+While the tunnel is open, any program on this computer that reaches its local
+port talks to that server the way a program on the server would (as its
+owner). A program running as you could already SSH there itself; on a computer
+shared with other accounts, prefer [Tailscale](#ways-in-in-detail) or a
+service-trust server.
+
+The by-hand paths below need a terminal on that machine. Use them for Windows,
+Alpine, a machine without a systemd user session, or Docker and a domain.
+
 ## Pick a way in
 
 | You have | Run | Link it prints |
@@ -322,8 +375,9 @@ The rest of this page explains each part in detail.
 
 Runs fully on a server:
 
-- every engine CLI (Claude, Codex, Grok, custom ACP engines — install and
-  log them in **on the server**)
+- every engine CLI (Claude, Codex, custom ACP engines — install and
+  log them in **on the server**), and Grok Build, which needs no install and
+  signs in through its link
 - chats, rooms, bot-to-bot coordination, routines (they keep running with
   every laptop on the planet closed — this is the point)
 - connected apps / custom MCP servers, webhooks, Company Brain
@@ -377,7 +431,10 @@ too.
   name. Otherwise `serve` checks that
   no other MausBot server already answers on this machine's name. Then it
   runs `tailscale serve --https=443 http://127.0.0.1:8799` in the foreground,
-  so the share ends when `serve` stops. A marker file in the data dir lets the
+  so the share ends when `serve` stops. If something already holds 443 in
+  `tailscale serve`, it uses 8443 (then 10000), and when the computer has a
+  private-network interface address it also keeps listening on
+  `http://<name>:<port>`, so addresses saved before still work. A marker file in the data dir lets the
   next start turn off a share that a crashed run left behind. It never
   touches a share you made yourself. Only devices on your tailnet can reach
   it.
@@ -415,7 +472,7 @@ service never downloads a new release on its own.
 ## Connect ChatGPT from the browser
 
 A browser paired with Full access can connect an installed Codex CLI without opening a
-terminal: **Settings → Engines → Codex → Connect ChatGPT**. OMB starts
+terminal: **Settings → AI → Providers → Codex → Connect ChatGPT**. OMB starts
 `codex login --device-auth` on the server and shows a one-time code. Choose
 **Open ChatGPT sign-in**, enter the code on OpenAI's page, and complete sign-in
 with your own account. OMB checks for completion and refreshes the model list.
@@ -794,13 +851,13 @@ a terminal, the service writes no pairing code into its log: run
 `npx openmausbot pair` when you need one.
 
 Engine CLIs read their logins from the service user's home: sign them in
-from Settings → Engines (below), or as that user in a terminal, before you
+from Settings → AI → Providers (below), or as that user in a terminal, before you
 rely on routines running unattended.
 
 ## Installing the engines without a terminal
 
 Engines whose installer is an npm package (Claude Code, Codex, OpenCode,
-MiniMax, pi) can be installed and updated from **Settings → Engines** when
+MiniMax, pi) can be installed and updated from **Settings → AI → Providers** when
 npm is on the server's PATH. OMB runs `npm install -g` as its own user into
 `<data dir>/tools/npm`, so nothing needs sudo and nothing touches a global
 prefix; that folder goes ahead of everything else on the engines' PATH, so
@@ -810,14 +867,14 @@ by a `curl | bash` script still need the command on the server.
 
 ## Provider keys, billed per token
 
-**Settings → Connections → Model providers** takes the keys a whole workspace
+**Settings → AI → Other services** takes the keys a whole workspace
 runs on, for people who would rather pay per token than have every user sign
 in. Keys are write-only: the page shows connected-or-not and a **Test** button
 that makes one read-only request to the provider from the server.
 
 - **Anthropic API key**: while one is saved, every Claude bot runs on it and
   Claude Code reports the real cost per turn to the usage ledger. Nobody has
-  to sign in, and Settings → Engines shows "workspace API key" instead of a
+  to sign in, and Settings → AI → Providers shows "workspace API key" instead of a
   person. Remove the key to go back to personal logins. The server's own
   `ANTHROPIC_API_KEY` environment variable is deliberately ignored; use the
   page, `config.json`, or `OMB_ANTHROPIC_API_KEY`.
@@ -890,7 +947,7 @@ root instead, and `--dry-run` always prints.
 
 ## Signing the engines in without a terminal
 
-On a hosted server, the engine CLIs sign in from Settings → Engines:
+On a hosted server, the engine CLIs sign in from Settings → AI → Providers:
 
 - **Codex**: "Connect ChatGPT" shows a one-time code to enter on OpenAI's
   device page. Once connected, Settings names the account and offers
@@ -963,7 +1020,7 @@ it takes a computer from its owner's pairings only, and a phone code or another
 person's pairing is never asked. Set `features.sharedComputers` to `false` in the
 server's config to turn this off, or to `true` to let every paired session lend
 its computer. Nothing is shared until you turn that switch on, unless you make the server
-your bots' home (below). In **Settings → Servers → Computer
+your bots' home (below). In **Settings → This app → Your computers → Computer
 access**, choose read-only folders and optionally allow edits. Unrestricted
 terminal and screen/app control are separate opt-ins, confirmed in a native
 dialog. They can access information outside the selected folders. Share only
@@ -1408,7 +1465,7 @@ For the proxy boundary and offline regression checks, see the
 ## Using it from your phone
 
 Signed in on a hosted server as an admin (with a pairing code or your
-email)? Settings → Remote access → **Pair a phone or another computer**
+email)? Settings → Devices → **Add a device**
 creates a one-time code with a QR right in the browser, and lists every
 paired device with a sign-out button. Nobody needs the command line.
 
@@ -1497,7 +1554,9 @@ picked for it. Nobody is asked.
   working folder the current one has, and one the conversation's approval level
   can move to without asking (Auto-accept edits stays on an AI that has it).
   Never another sign-in to the same subscription, which would rotate accounts
-  around the provider's limit; a pay-per-use API key on the same AI is fine.
+  around the provider's limit; a pay-per-use API key on the same AI is fine,
+  either as the backup or as the AI that hit its limit (a key's spend limit
+  can then fall back to a subscription sign-in).
 - **What moves.** The person's message that met the limit is sent again on that
   AI, in that conversation alone; the bot's own model and its other
   conversations stay where they are. While the limit lasts, every new turn and
@@ -1549,7 +1608,7 @@ unless its status still says signed out.
 
 A saved default model (Settings, `openmausbot setup`, or the New Bot
 defaults) always wins. Without one, new bots get the first engine that can
-run, in this order: a Claude account, a ChatGPT plan, Gemini, Grok, then the
+run, in this order: a Claude account, a ChatGPT plan, Gemini, Grok (Grok Build or an xAI key), then the
 rest in the order of `instances`; OpenCode running only Zen's free no-login
 models comes last.
 
@@ -1715,6 +1774,13 @@ and the date it was read) and marks the row `costSource: "estimated"`. A model
 that is not in the list is unpriced and not counted; Usage says how many
 turns that was. Estimates use each vendor's standard short-context rate, so
 long prompts, cache writes and priority tiers cost more than estimated.
+DeepSeek estimates use the standard peak rate, and DeepSeek charges half that
+rate off-peak. The DeepSeek Harness (`dsh`) ACP prompt result carries no usage.
+MausBot reads the tokens for each model call, including subagent calls, from
+dsh's session logs. To estimate the turn's cost, it looks up the model name
+after the provider, with any trailing tag removed. Only the names DeepSeek's
+own price page lists are priced; the same model through another provider
+(Ollama Cloud, CommandCode) is billed by that provider and stays unpriced.
 
 With the `billing` entitlement, **Sell prices** takes your own price per
 million tokens by model id, `driver/model`, or `default`, and History and the
@@ -2031,7 +2097,7 @@ every release instead.
 
 A server installed with the [installer](deploy-vps.md#quick-start-one-command-on-your-own-domain)
 updates with `sudo /opt/openmausbot/update.sh`, which the installer puts there.
-Its admins can also press **Update server** in **Settings → Updates**, which runs
+Its admins can also press **Update server** under **Updates** on the server's own page in Settings (the first one, named after the server), which runs
 that same script on the server; a Docker checkout gets the button with
 `sudo deploy/update-runner.sh --install`. Until the bots' sandbox is on for
 self-hosted servers, a bot can ask for the same update, so the runner allows only

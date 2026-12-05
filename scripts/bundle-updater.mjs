@@ -11,6 +11,7 @@ import { patchAppImageUpdater } from "./patch-appimage-updater.mjs";
 import { patchMacUpdater } from "./patch-mac-updater.mjs";
 import { patchNsisUpdater } from "./patch-nsis-updater.mjs";
 import { patchOrganizationUpdater } from "./patch-organization-updater.mjs";
+import { patchStagingIdUpdater } from "./patch-staging-id-updater.mjs";
 
 const require = createRequire(import.meta.url);
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,6 +36,6 @@ await build({
 // Windows installers or AppImage launchers never reaches a release.
 await writeFile(
   outfile,
-  patchNsisUpdater(patchOrganizationUpdater(patchMacUpdater(patchAppImageUpdater(await readFile(outfile, "utf8"))))),
+  patchNsisUpdater(patchStagingIdUpdater(patchOrganizationUpdater(patchMacUpdater(patchAppImageUpdater(await readFile(outfile, "utf8")))))),
 );
-console.log("patched NSIS quit-and-install ordering, AppImage replacement, native Mac staging readiness and one-shot organisation relaunch");
+console.log("patched NSIS quit-and-install ordering, AppImage replacement, native Mac staging readiness, one-shot organisation relaunch and no staging id on the wire");

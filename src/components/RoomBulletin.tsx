@@ -3,6 +3,7 @@ import { useStoreDispatch } from "@/state/store-select";
 import { Pin } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { groupDisplayBulletin } from "@/lib/group-name";
 import { t } from "@/lib/i18n";
 import { type Group } from "@/state/store";
 
@@ -39,6 +40,8 @@ export function useBulletinEditor(group: Group) {
 
 export function RoomBulletin({ group, remoteClient }: { group: Group; remoteClient: boolean }) {
   const bulletin = useBulletinEditor(group);
+  const shown = groupDisplayBulletin(group);
+  const preview = shown.split("\n")[0] ?? "";
   return (
     <div className="w-full px-5">
       {bulletin.open ? (
@@ -65,7 +68,7 @@ export function RoomBulletin({ group, remoteClient }: { group: Group; remoteClie
         >
           <Pin size={12} className="shrink-0 text-ink-secondary" />
           <span dir="auto" className={cn("truncate text-[13px]", group.bulletin ? "text-ink-secondary" : "text-ink-tertiary")}>
-            {group.bulletin.split("\n")[0] || (remoteClient ? t("room.bulletin.none") : t("room.bulletin.add"))}
+            {preview || (remoteClient ? t("room.bulletin.none") : t("room.bulletin.add"))}
           </span>
         </button>
       )}

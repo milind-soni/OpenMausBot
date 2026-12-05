@@ -2,9 +2,9 @@
 // model/mode configuration and OAuth.
 import type { ChildProcess } from "node:child_process";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { stageAntigravitySkills } from "./antigravity-skills.ts";
-import { antigravityAccount } from "./antigravity-account.ts";
+import { antigravityProfileBox } from "./antigravity-profile-paths.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -22,13 +22,11 @@ import {
   antigravityCliSessionMode,
   antigravityCliTakesHttpMcp,
   antigravityCliToolBudget,
-  antigravityClientInfo,
   antigravityLaunchArgs,
   antigravityProfileAuthenticated,
   antigravityProfileDirectory,
   antigravitySessionSetup,
   antigravityTakesSystemPrompt,
-  antigravityCliTokenPath,
   antigravityTokenPath,
   authorizationUrlFromLine,
   noteAntigravitySignedIn,
@@ -49,14 +47,13 @@ import { AcpDiscoveryRpcError, AcpDiscoveryTimeoutError } from "./acp/custom-mod
 import {
   antigravityInstallRunning,
   antigravityManagedInstallAvailable,
-  isAntigravityNativeAlias,
-  isAntigravityPinnedAlias,
   antigravityPathRunsNativeCli,
   installAntigravityRuntime,
+  refuseAntigravityTooOld,
   resolveAntigravityRuntime,
+  AntigravitySetupError,
   type AntigravityRuntime,
 } from "./antigravity-runtime.ts";
-import { ANTIGRAVITY_NATIVE_CLI } from "./antigravity-cli-install.ts";
 import { acpFileEditWithin } from "./permission-command.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
@@ -70,6 +67,9 @@ export const STATIC_ANTIGRAVITY_MODELS: ModelCatalog = bundledEngineCatalog("ant
 /** A live runtime that never answers session/new or session/resume gives up after this, as T3 Code's ACP startup does
  * (pingdotgg/t3code@2f19cec0793); initialize keeps the core's longer limit, which the Windows runtime's unpack needs. */
 export const ANTIGRAVITY_SESSION_SETUP_TIMEOUT_MS = 90_000;
+/** Sent with every Antigravity prompt: waiting inside a turn holds it open until the silence guard stops it. */
+export const ANTIGRAVITY_WAIT_NOTE =
+  "Never keep this turn open to wait for something: no timers, sleeps or schedules inside the turn. Stop every background command you started before you reply. To look again later, use wait_until, check_back or an automation where your instructions allow it, then end your turn.";
 
 /** Bots saved before the thinking-level option hold ids like `gemini-3.8-flash-medium` or `gemini-4-neon-high`;
  * the official runtime offers only the base model with that option, so run the base at the saved level. A runtime
@@ -185,7 +185,7 @@ const support: AcpSupport = {
     docsUrl: "https://github.com/agentclientprotocol/registry/tree/main/antigravity-acp",
     ...(antigravityManagedInstallAvailable()
       // A client from before the native CLI shows this size whatever else is sent: the pinned archive's, or none.
-      ? { managed: { label: "Install official Antigravity", downloadBytes: managedAsset?.archiveBytes ?? 0, ...(ANTIGRAVITY_NATIVE_CLI ? { sizeUnknown: true as const } : {}) } }
+      ? { managed: { label: "Install official Antigravity", downloadBytes: managedAsset?.archiveBytes ?? 0, sizeUnknown: true as const } }
       : {}),
   },
   images: true,
@@ -222,6 +222,10 @@ const support: AcpSupport = {
   clientReadRoots: (turn) => (turn.skillFiles ?? []).map(dirname),
   sanitizeToolPayload: true,
   updateFilter: antigravityUpdateFilter,
+  // Antigravity holds a turn open while a schedule timer or a background command of its own still runs; that open
+  // connection is not always a model request.
+  promptNote: ANTIGRAVITY_WAIT_NOTE,
+  quietConnection: "unknown",
 
   resolveCommand: async (env, config, instanceId) => {
     const runtime = await resolveAntigravityRuntime(config.cli, env);
@@ -233,7 +237,7 @@ const support: AcpSupport = {
       command: runtime.executablePath,
       args: antigravityLaunchArgs(runtime, profile.directory),
       env: profile.environment,
-      ro: [join(profile.directory, "omb-skills")],
+      ...antigravityProfileBox(profile.directory),
     };
   },
 
@@ -273,11 +277,13 @@ const support: AcpSupport = {
     },
   },
   processStarted: (child, instanceId) => launched.get(instanceId)?.nativeCli === true ? trackNative(instanceId, child) : runtimeProcesses.track(instanceId, child),
-  sessionSetupParams: antigravitySessionSetup,
+  sessionSetupParams: (initialized, system) => {
+    refuseAntigravityTooOld(initialized);
+    return antigravitySessionSetup(initialized, system);
+  },
   sessionSystemPrompt: (initialized, instanceId) => launched.get(instanceId)?.nativeCli === true && antigravityTakesSystemPrompt(initialized),
   // One model family's quota is not the account's: Gemini and the models that share another allowance keep running.
   limitFacts: (_text, model) => antigravityLimitFacts(model, [...support.models.options.map((option) => option.id), ...offeredModels]),
-  clientInfo: (instanceId) => antigravityClientInfo(launched.get(instanceId)?.version),
   // In `default` the native CLI asks before every edit; Auto-accept edits answers those, as `auto_edit` did.
   // Security: only a file edit inside the turn's folder is answered; one that names a command or another place is asked.
   allowsAlone: (instanceId, turn, toolCall) => launched.get(instanceId)?.nativeCli === true
@@ -304,17 +310,15 @@ const support: AcpSupport = {
       if (runtime.harnessPath === null) {
         // A CLI that could not answer leaves `authenticated` out, which no caller reads as signed out.
         const authenticated = await nativeSignedIn(instanceId, runtime, profile).catch(() => undefined);
-        const account = authenticated ? await antigravityAccount(antigravityCliTokenPath(instanceId)) : undefined;
-        return { state: "available", version: runtime.version, nativeCli: true, ...(authenticated === undefined ? {} : { authenticated }), ...(account ? { account } : {}) };
+        return { state: "available", version: runtime.version, nativeCli: true, ...(runtime.source === "path" ? { ownCli: true } : {}), ...(authenticated === undefined ? {} : { authenticated }) };
       }
       return {
         state: "available",
         version: runtime.version,
         authenticated: await antigravityProfileAuthenticated(profile),
-        account: await antigravityAccount(profile.tokenPath),
       };
     } catch (error) {
-      return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
+      return { state: "unavailable", reason: error instanceof Error ? error.message : String(error), ...(error instanceof AntigravitySetupError && error.missing ? { missing: true, ...(error.old ? { oldCli: error.old } : {}) } : {}) };
     }
   },
 
@@ -442,7 +446,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         // The engine updater (or another account's card) is installing a runtime here now.
         if (snapshot.state === "unavailable" && antigravityInstallRunning()) return { ...snapshot, installing: true };
         return snapshot.state === "unavailable" && installFailure
-          ? { ...snapshot, reason: installFailure }
+          ? { ...snapshot, reason: installFailure, missing: undefined, oldCli: undefined }
           : snapshot;
       },
       ...(antigravityManagedInstallAvailable()
@@ -450,11 +454,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
             installRuntime: async () => {
               installFailure = undefined;
               try {
-                await installAntigravityRuntime({
-                  validate: validateAntigravityRuntime,
-                  native: isAntigravityNativeAlias(input.config.cli),
-                  ...(isAntigravityPinnedAlias(input.config.cli) ? { nativeByDefault: false } : {}),
-                });
+                await installAntigravityRuntime({ validate: validateAntigravityRuntime });
               } catch (error) {
                 installFailure = error instanceof Error ? error.message : String(error);
                 throw error;

@@ -54,8 +54,8 @@ const THRASH_PERCENT = 40;
 const BUSY_STOP_GAP_MS = 2 * RELIEF_COOLDOWN_MS;
 const MINUTE_MS = 60_000, DAY_MINUTES = 24 * 60;
 /** Engines that run each thread's turns in processes of their own. */
-export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "grokAgent", "geminiAgent", "kimiAgent",
-  "droidAgent", "cursorAgent", "qwenAgent", "hermesAgent", "clineAgent", "copilotAgent", "commandCodeAgent", "kiroAgent", "devinAgent", "customAcp", "piAgent", "ompAgent", "mistralVibeAgent", "antigravityAgent"]);
+export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "grokBuild", "grokAgent", "geminiAgent", "kimiAgent",
+  "droidAgent", "qwenAgent", "hermesAgent", "clineAgent", "copilotAgent", "commandCodeAgent", "kiroAgent", "devinAgent", "customAcp", "piAgent", "ompAgent", "mistralVibeAgent", "antigravityAgent"]);
 
 /** Chat-runtime engines (openai-chat.ts) have no process of their own, but each turn starts its MCP servers, each a Node process. */
 export const CHAT_RUNTIME_KINDS: ReadonlySet<string> = new Set(["openai-compat", "cerebras", "greenference", "grok", "groq", "meta", "minimax", "mistral", "modelgo"]);
@@ -884,16 +884,17 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
   if (!memory.enabled || !(ENGINE_PROCESS_KINDS.has(instance.driverKind) || CHAT_RUNTIME_KINDS.has(instance.driverKind))) return instance;
   const adapter = instance.adapter;
   const listeners = new Set<RuntimeEventListener>();
-  const waiting = new Map<string, AbortController>();
+  type Owner = { turnId?: string; controller?: AbortController; terminal: boolean };
+  const owners = new Map<string, Owner>();
   const tasks = engineTasks(instance.driverKind);
   const explained = new Set<string>();
   const event = (threadId: string, fields: Record<string, unknown>) =>
     ({ eventId: newEventId(), provider: instance.driverKind, threadId, createdAt: new Date().toISOString(), ...fields }) as RuntimeEvent;
-  adapter.onEvent((item) => {
-    if (item.type !== "turn.completed") return;
-    // Once every listener has seen this event: they read the stop while it is delivered.
-    queueMicrotask(() => { explained.delete(item.threadId); memory.turnEnded(item.threadId); });
-  });
+  const finish = (threadId: string, owner: Owner | undefined) => {
+    if (owners.get(threadId) !== owner) return;
+    owner?.controller?.abort(); owners.delete(threadId);
+    explained.delete(threadId); memory.turnEnded(threadId);
+  };
   const present = (item: RuntimeEvent): RuntimeEvent[] => {
     const stopped = memory.stopFailure(item.threadId, item.type === "runtime.error" ? item.message.slice(0, 200) : undefined,
       item.type === "turn.completed" && item.stopReason === "interrupted");
@@ -908,57 +909,70 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
     }
     return [item];
   };
+  adapter.onEvent((item) => {
+    const owner = owners.get(item.threadId);
+    if (item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
+    const shown = present(item);
+    if (item.type === "turn.completed" && (owner?.turnId === undefined || item.turnId === undefined || owner.turnId === item.turnId)) {
+      if (owner) { owner.terminal = true; owner.controller?.abort(); }
+      queueMicrotask(() => finish(item.threadId, owner));
+    }
+    for (const listener of listeners) for (const output of shown) listener(output);
+  });
   (instance as { adapter: ProviderAdapter }).adapter = {
     ...adapter,
     // Admission counts the engines turns start: none starts ahead of one here.
     prestart: undefined,
     onEvent: (listener) => {
       listeners.add(listener);
-      const off = adapter.onEvent((item) => { for (const shown of present(item)) listener(shown); });
-      return () => { listeners.delete(listener); off(); };
+      return () => { listeners.delete(listener); };
     },
     sendTurn: async (input) => {
       const { threadId } = input;
+      const previous = owners.get(threadId);
+      // A newer turn takes the thread over: an end the wrapper missed must never hold it, and the driver refuses a real overlap.
+      if (previous) finish(threadId, previous);
+      const owner: Owner = { terminal: false }; owners.set(threadId, owner);
+      const current = () => owners.get(threadId) === owner && !owner.terminal;
+      const cancelled = () => new TurnNotStartedError(owner.turnId ?? newId(), "stopped while waiting for memory");
       const admit = async (start: "process" | "session" | "turn", joining?: number) => {
+        if (!current()) throw cancelled();
         const controller = new AbortController();
-        waiting.get(threadId)?.abort();
-        waiting.set(threadId, controller);
+        owner.controller?.abort(); owner.controller = controller;
         try {
           const admitted = await memory.admit(threadId, controller.signal, (message) => {
             for (const listener of listeners) listener(event(threadId, { type: "runtime.notice", message }));
           }, start, joining, tasks);
-          if (!admitted) throw new TurnNotStartedError(newId(), "stopped while waiting for memory");
+          if (!admitted || !current()) throw cancelled();
         } finally {
-          if (waiting.get(threadId) === controller) waiting.delete(threadId);
+          if (owner.controller === controller) delete owner.controller;
         }
       };
-      const driverAdmits = adapter.capabilities.engineAdmission === true, limited = memory.limited();
-      if (limited) await admit("turn");
+      const driverAdmits = adapter.capabilities.engineAdmission === true;
       try {
+        if (memory.limited()) await admit("turn");
         if (!driverAdmits && !memory.hasEngine(threadId)) await admit("process");
-      } catch (error) {
-        if (limited) memory.turnEnded(threadId);
-        throw error;
-      }
-      memory.turnStarted(threadId);
-      if (SESSION_KINDS.has(instance.driverKind) || driverAdmits) memory.expectFrame(threadId);
-      try {
-        return await memory.within(threadId, () => adapter.sendTurn(driverAdmits ? { ...input, engineAdmission: admit } : input));
+        memory.turnStarted(threadId);
+        if (SESSION_KINDS.has(instance.driverKind) || driverAdmits) memory.expectFrame(threadId);
+        const result = await memory.within(threadId, () => adapter.sendTurn(driverAdmits ? { ...input, engineAdmission: admit } : input));
+        if (current()) owner.turnId ??= result.turnId;
+        return result;
       } catch (error) {
         // A start the server had no room for names that, never the engine's own words: no backup AI is tried for it. A refusal
         // that names its own cause (a usage limit, a sign-in) stays what it is.
         if (error instanceof TurnNotStartedError && !(error instanceof TurnUsageLimitRefusedError || error instanceof TurnAuthenticationRefusedError)
           && memory.stoppedForRoom(threadId) && !namesOwnCause(error.message)) error.message = memory.stopFailure(threadId)?.message ?? error.message;
-        memory.turnEnded(threadId);
+        finish(threadId, owner);
         throw error;
       }
     },
     interruptTurn: async (threadId, turnId) => {
-      waiting.get(threadId)?.abort();
+      const owner = owners.get(threadId);
+      if (owner && (turnId === undefined || owner.turnId === undefined || owner.turnId === turnId)) owner.controller?.abort();
       return adapter.interruptTurn(threadId, turnId);
     },
     stopAll: async () => {
-      for (const controller of waiting.values()) controller.abort();
+      for (const owner of owners.values()) owner.controller?.abort();
       return adapter.stopAll();
     },
   };

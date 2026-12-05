@@ -231,5 +231,6 @@ export function userBubbleStyle(color: MausColor, { flat = false }: { flat?: boo
     "--color-success-ink": tone.successInk,
     "--bubble-selection": tone.selection,
     "--bubble-selection-ink": tone.selectionInk,
+    "--bubble-quote": quoteSurface(tone.inset, tone.background),
   } as CSSProperties;
 }
