@@ -33,6 +33,6 @@ export function withOfferedReasoning(backup: Backup, engine: (Parameters<typeof 
  * USB port, so counting it left a limited Claude bot with no backup but those two. */
 export function recoveryCapabilityError(from: Engine, to: Engine): string | undefined {
   const problem = recoveryCapabilityProblem(from, to);
-  if (problem === "workspace") return "The backup cannot use the same workspace.";
-  if (problem === "tools") return "The backup does not support all of this AI's tools and attachments.";
+  if (problem === "workspace") return "This backup can't continue work in the same project folder (chat-only model).";
+  if (problem === "tools") return "This backup can't continue work: it lacks this AI's tools or attachments.";
 }

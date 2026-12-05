@@ -9,7 +9,7 @@ describe("automatic recovery capabilities", () => {
   it("keeps a compatible local workspace and rejects losing a tool or attachment", () => {
     expect(recoveryCapabilityError(engine, { ...engine, driverKind: "claudeAgent" })).toBeUndefined();
     for (const key of ["agentsMcp", "browserMcp", "customMcp", "dataMcp", "emailMcp", "images"] as const) {
-      expect(recoveryCapabilityError(engine, { ...engine, capabilities: { ...engine.capabilities, [key]: false } })).toMatch(/tools and attachments/);
+      expect(recoveryCapabilityError(engine, { ...engine, capabilities: { ...engine.capabilities, [key]: false } })).toMatch(/tools or attachments/);
     }
   });
   it("lets a limited Claude bot carry on with an engine that has every tool but a USB phone", () => {
@@ -18,10 +18,10 @@ describe("automatic recovery capabilities", () => {
     const { phoneMcp: _phone, ...rest } = claude.capabilities;
     const opencode = { driverKind: "opencodeAgent", capabilities: { ...rest, sessionModelSwitch: "unsupported" as const, localComputerMcp: true } };
     expect(recoveryCapabilityError(claude, opencode)).toBeUndefined();
-    expect(recoveryCapabilityError(claude, { ...opencode, capabilities: { ...opencode.capabilities, browserMcp: false } })).toMatch(/tools and attachments/);
+    expect(recoveryCapabilityError(claude, { ...opencode, capabilities: { ...opencode.capabilities, browserMcp: false } })).toMatch(/tools or attachments/);
   });
   it("does not silently move work to a file-less engine", () => {
-    expect(recoveryCapabilityError(engine, { ...engine, driverKind: "openai-compat" })).toMatch(/same workspace/);
+    expect(recoveryCapabilityError(engine, { ...engine, driverKind: "openai-compat" })).toMatch(/project folder/);
   });
 });
 

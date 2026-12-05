@@ -153,7 +153,7 @@ describe("PATCH /api/bots/:id image model", () => {
     } as unknown as Partial<BotPatchRouteDeps>);
 
     expect(await patch(bot.id, { imageModelSelection: { instanceId: "openai", model: "gpt-5" } }))
-      .toEqual({ status: 400, body: { error: "The backup cannot use the same workspace." } });
+      .toEqual({ status: 400, body: { error: "This backup can't continue work in the same project folder (chat-only model)." } });
   });
 
   it("refuses an image engine that cannot hold the bot's approval level", async () => {
@@ -805,7 +805,7 @@ describe("PATCH /api/bots/:id fallback", () => {
     const { store, bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null } } as unknown as Partial<BotPatchRouteDeps>);
 
     const refused = await patch(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }] });
-    expect(refused).toEqual({ status: 400, body: { error: "The backup cannot use the same workspace." } });
+    expect(refused).toEqual({ status: 400, body: { error: "This backup can't continue work in the same project folder (chat-only model)." } });
     expect(store.bot(bot.id)?.fallback).toBeUndefined();
 
     expect((await patch(bot.id, { fallback: [{ instanceId: "claude", model: "claude-haiku-5" }] })).status).toBe(200);
@@ -817,7 +817,7 @@ describe("PATCH /api/bots/:id fallback", () => {
     const { bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "other-claude" ? bare : null } } as unknown as Partial<BotPatchRouteDeps>);
 
     const refused = await patch(bot.id, { fallback: [{ instanceId: "other-claude", model: "claude-haiku-5" }] });
-    expect(refused).toEqual({ status: 400, body: { error: "The backup does not support all of this AI's tools and attachments." } });
+    expect(refused).toEqual({ status: 400, body: { error: "This backup can't continue work: it lacks this AI's tools or attachments." } });
   });
 
   it("keeps an already-saved incompatible backup editable", async () => {
