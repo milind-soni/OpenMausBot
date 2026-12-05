@@ -17,7 +17,7 @@ import {
   validateBaseUrl,
   validateToolArguments,
 } from "../scripts/mcp-server.ts";
-import { writeListenUrl } from "./listen-url.ts";
+import { listenChallengeDigest, writeListenUrl } from "./listen-url.ts";
 
 const ORIGINAL_FETCH = globalThis.fetch;
 
@@ -774,12 +774,15 @@ describe("connection security and discovery", () => {
 
   it("uses the data-dir listen-url file when a token is set without OPENMAUSBOT_URL", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-"));
-    writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    const proof = writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
     process.env.OPENMAUSBOT_TOKEN = "proxy-token";
     globalThis.fetch = vi.fn(async (url: any, options: any) => {
       expect(String(url)).toBe("http://127.0.0.1:18799/api/health");
-      expect(new Headers(options?.headers).get("Authorization")).toBeNull();
-      return jsonResponse({ app: "openmausbot" });
+      const headers = new Headers(options?.headers);
+      expect(headers.get("Authorization")).toBeNull();
+      const nonce = headers.get("x-omb-listen-nonce");
+      expect(nonce).toMatch(/^[0-9a-f]+$/);
+      return jsonResponse({ app: "openmausbot", listen: listenChallengeDigest(proof, nonce!) });
     }) as any;
     await expect(resolveBaseUrl(dir)).resolves.toBe("http://127.0.0.1:18799");
     rmSync(dir, { recursive: true, force: true });
@@ -792,6 +795,15 @@ describe("connection security and discovery", () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ app: "something-else" })) as any;
     await expect(resolveBaseUrl(dir)).rejects.toThrow("not OpenMausBot");
     expect(globalThis.fetch).toHaveBeenCalled();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a listen-url whose health cannot prove the listen proof", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-forge-"));
+    writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    globalThis.fetch = vi.fn(async () => jsonResponse({ app: "openmausbot", listen: "deadbeef" })) as any;
+    await expect(resolveBaseUrl(dir)).rejects.toThrow("not OpenMausBot");
     rmSync(dir, { recursive: true, force: true });
   });
 

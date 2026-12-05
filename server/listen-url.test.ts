@@ -4,16 +4,33 @@ import { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { clearListenUrl, listenDiscoveryDir, listenUrlPath, publishListenUrl, readListenUrl, unpublishListenUrl, writeListenUrl } from "./listen-url.ts";
+import {
+  clearListenUrl,
+  listenChallengeDigest,
+  listenChallengeResponse,
+  listenDiscoveryDir,
+  listenUrlPath,
+  publishListenUrl,
+  readListenUrl,
+  readListenUrlRecord,
+  unpublishListenUrl,
+  writeListenUrl,
+} from "./listen-url.ts";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "omb-listen-url-")); });
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => {
+  await unpublishListenUrl(dir).catch(() => undefined);
+  clearListenUrl(listenDiscoveryDir());
+  rmSync(dir, { recursive: true, force: true });
+});
 
-async function openMausBotStub(): Promise<{ url: string; close: () => Promise<void> }> {
-  const server: Server = createServer((_req, res) => {
+async function openMausBotStub(proof?: string): Promise<{ url: string; close: () => Promise<void> }> {
+  const server: Server = createServer((req, res) => {
+    const nonce = req.headers["x-omb-listen-nonce"];
+    const listen = typeof nonce === "string" && proof ? listenChallengeDigest(proof, nonce) : undefined;
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ app: "openmausbot" }));
+    res.end(JSON.stringify({ app: "openmausbot", ...(listen ? { listen } : {}) }));
   });
   await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
   const port = (server.address() as AddressInfo).port;
@@ -24,9 +41,10 @@ async function openMausBotStub(): Promise<{ url: string; close: () => Promise<vo
 }
 
 it("writes a user-only listen-url.json that round-trips while the pid is alive", () => {
-  writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
-  expect(JSON.parse(readFileSync(listenUrlPath(dir), "utf8"))).toEqual({ url: "http://127.0.0.1:18799", pid: process.pid });
+  const proof = writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+  expect(JSON.parse(readFileSync(listenUrlPath(dir), "utf8"))).toEqual({ url: "http://127.0.0.1:18799", pid: process.pid, proof });
   expect(readListenUrl(dir)).toBe("http://127.0.0.1:18799");
+  expect(readListenUrlRecord(dir)?.proof).toBe(proof);
 });
 
 it("ignores a stale file whose pid is gone, and clearListenUrl removes it", () => {
@@ -44,9 +62,12 @@ it("publishListenUrl mirrors into the account data folder so MCP can find a name
   await publishListenUrl("http://127.0.0.1:18799", dir, process.pid);
   expect(readListenUrl(dir)).toBe("http://127.0.0.1:18799");
   expect(readListenUrl(discovery)).toBe("http://127.0.0.1:18799");
-  unpublishListenUrl(dir);
+  const proof = readListenUrlRecord(discovery)!.proof;
+  expect(listenChallengeResponse("abcd1234")).toBe(listenChallengeDigest(proof, "abcd1234"));
+  await unpublishListenUrl(dir);
   expect(readListenUrl(dir)).toBeNull();
   expect(readListenUrl(discovery)).toBeNull();
+  expect(listenChallengeResponse("abcd1234")).toBeUndefined();
 });
 
 it("does not clear a discovery record owned by another live pid", async () => {
@@ -54,7 +75,7 @@ it("does not clear a discovery record owned by another live pid", async () => {
   const other = process.pid;
   await publishListenUrl("http://127.0.0.1:11111", dir, other + 100_000);
   writeListenUrl("http://127.0.0.1:22222", discovery, other);
-  unpublishListenUrl(dir, other + 100_000);
+  await unpublishListenUrl(dir, other + 100_000);
   expect(readListenUrl(dir)).toBeNull();
   expect(readListenUrl(discovery)).toBe("http://127.0.0.1:22222");
   clearListenUrl(discovery);
@@ -62,11 +83,12 @@ it("does not clear a discovery record owned by another live pid", async () => {
 
 it("does not replace a discovery record still answered by another OpenMausBot", async () => {
   const discovery = listenDiscoveryDir();
-  const held = await openMausBotStub();
+  const heldProof = "a".repeat(64);
+  const held = await openMausBotStub(heldProof);
   try {
-    writeListenUrl(held.url, discovery, process.pid);
+    writeListenUrl(held.url, discovery, process.pid, heldProof);
     await publishListenUrl("http://127.0.0.1:44444", dir, process.pid + 100_000);
-    expect(JSON.parse(readFileSync(listenUrlPath(dir), "utf8"))).toEqual({ url: "http://127.0.0.1:44444", pid: process.pid + 100_000 });
+    expect(JSON.parse(readFileSync(listenUrlPath(dir), "utf8"))).toMatchObject({ url: "http://127.0.0.1:44444", pid: process.pid + 100_000 });
     expect(readListenUrl(discovery)).toBe(held.url);
   } finally {
     clearListenUrl(dir);
@@ -86,12 +108,31 @@ it("replaces a discovery record whose pid is alive but no longer OpenMausBot", a
 
 it("claims through ownership when the data dir is the discovery folder", async () => {
   const discovery = listenDiscoveryDir();
-  const held = await openMausBotStub();
+  const heldProof = "b".repeat(64);
+  const held = await openMausBotStub(heldProof);
   try {
-    writeListenUrl(held.url, discovery, process.pid);
+    writeListenUrl(held.url, discovery, process.pid, heldProof);
     await publishListenUrl("http://127.0.0.1:66666", discovery, process.pid + 100_000);
     expect(readListenUrl(discovery)).toBe(held.url);
   } finally {
+    clearListenUrl(discovery);
+    await held.close();
+  }
+});
+
+it("settles a pending publish before unpublish clears the discovery record", async () => {
+  const discovery = listenDiscoveryDir();
+  const heldProof = "c".repeat(64);
+  const held = await openMausBotStub(heldProof);
+  try {
+    writeListenUrl(held.url, discovery, process.pid, heldProof);
+    const publishing = publishListenUrl("http://127.0.0.1:77777", dir, process.pid + 100_000);
+    await unpublishListenUrl(dir, process.pid + 100_000);
+    await publishing;
+    expect(readListenUrl(discovery)).toBe(held.url);
+    expect(readListenUrl(dir)).toBeNull();
+  } finally {
+    clearListenUrl(dir);
     clearListenUrl(discovery);
     await held.close();
   }

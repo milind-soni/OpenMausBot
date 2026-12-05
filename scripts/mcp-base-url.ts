@@ -1,6 +1,7 @@
 import { allowedServerOrigin, EXAMPLE_ADDRESS } from "../electron/server-address.mjs";
 import { defaultDataDir } from "../server/data-dir.ts";
-import { readListenUrl } from "../server/listen-url.ts";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { listenChallengeDigest, readListenUrlRecord } from "../server/listen-url.ts";
 
 /** A server's base URL: https anywhere, http only on loopback or a private network (LAN, Tailscale). */
 export function validateBaseUrl(url: string): string {
@@ -83,16 +84,23 @@ export async function fetchJson(url: string, options: RequestInit = {}): Promise
 }
 
 /** Health probe with no Authorization header — used before a bearer is ever attached. */
-async function confirmOpenMausBot(origin: string, signal?: AbortSignal): Promise<boolean> {
+async function confirmOpenMausBot(origin: string, proof: string, signal?: AbortSignal): Promise<boolean> {
   try {
+    const nonce = randomBytes(16).toString("hex");
     const timeout = AbortSignal.timeout(Math.min(requestTimeoutMs(), 2_000));
     const response = await fetch(`${origin}/api/health`, {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", "x-omb-listen-nonce": nonce },
     });
     if (!response.ok) return false;
-    const health = await response.json() as { app?: unknown };
-    return health?.app === "openmausbot";
+    const health = await response.json() as { app?: unknown; listen?: unknown };
+    if (health?.app !== "openmausbot" || typeof health.listen !== "string") return false;
+    const expected = listenChallengeDigest(proof, nonce);
+    try {
+      return timingSafeEqual(Buffer.from(health.listen, "utf8"), Buffer.from(expected, "utf8"));
+    } catch {
+      return false;
+    }
   } catch (error) {
     // Caller cancellation must stay AbortError so processMcpMessage returns -32800, not TOKEN_LISTEN_FOREIGN.
     if (signal?.aborted) throw error;
@@ -127,15 +135,15 @@ export async function resolveBaseUrl(dataDir: string = defaultDataDir(), options
   const tokenOnly = Boolean(process.env.OPENMAUSBOT_TOKEN?.trim() && !configuredUrl);
   if (tokenOnly) {
     // Re-read every time: a restart can move the port, and a stale cache must not keep sending the bearer there.
-    const recorded = readListenUrl(dataDir);
+    const recorded = readListenUrlRecord(dataDir);
     if (!recorded) {
       discoveredBaseUrl = undefined;
       discoveredFromListenFile = false;
       throw new Error(TOKEN_LISTEN_MISSING);
     }
-    const origin = validateBaseUrl(recorded);
-    // Confirm OpenMausBot without Authorization before requestHeaders can attach the bearer.
-    if (!(await confirmOpenMausBot(origin, options.signal))) {
+    const origin = validateBaseUrl(recorded.url);
+    // Prove the endpoint holds the listen-url proof before requestHeaders can attach the bearer.
+    if (!(await confirmOpenMausBot(origin, recorded.proof, options.signal))) {
       discoveredBaseUrl = undefined;
       discoveredFromListenFile = false;
       throw new Error(TOKEN_LISTEN_FOREIGN);
