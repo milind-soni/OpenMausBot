@@ -13,7 +13,7 @@ import { Worker } from "node:worker_threads";
 import { writeFileAtomic } from "./atomic.ts";
 import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
-import { INSTRUCTION_FILE, restorePaths, validRelative } from "./workspace-backup-paths.ts";
+import { archiveCheckpointsEntry, EXCLUDED, INSTRUCTION_FILE, restorePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
 import { setAsideRegistryCopy, threadRowsFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
@@ -22,6 +22,8 @@ import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, LIVE_DATABASE_SIDECAR
 import type { WorkspaceBackupClientState, WorkspaceBackupPrivateMetadata, WorkspaceBackupSummary, WorkspaceLeftBehind } from "../shared/workspace-backup.ts";
 
 export type { WorkspaceBackupSummary, WorkspaceBackupPrivateMetadata } from "../shared/workspace-backup.ts";
+// Re-exported for the thread-rows test, which toggles entries in place.
+export { EXCLUDED };
 export const MAX_WORKSPACE_BACKUP_BYTES = 10 * 1024 ** 3;
 export const MAX_WORKSPACE_BACKUP_FILES = 100_000;
 export const MAX_WORKSPACE_BACKUP_UPLOAD_BYTES = MAX_WORKSPACE_BACKUP_BYTES + 256 * 1024 ** 2;
@@ -31,39 +33,6 @@ const HEADER_BYTES = MAGIC.length + 16 + 12;
 const TAG_BYTES = 16;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const WAITS_FILE = "waits.json";
-export const EXCLUDED = new Set([ // exported so a test can add a name that a later release excludes
-  ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence",
-  ".openmausbot-server-child", "environment-id", "sessions.json", "tunnel-account.json",
-  "team-computers.json",
-  // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
-  "team-slack-messages.json",
-  "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
-  "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "bots.before-rows.json", "groups.before-rows.json", "registry-backups", // thread rows and their copies (workspace-backup-policy.ts threadRowsFile)
-  "decider-log",
-  "cloud-owner.json",
-  "sync",
-  // "Also use my Claude Code skills": a link to the person's own ~/.claude/skills, made again on each turn.
-  "claude-user-skills",
-  // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
-  "box",
-  // The processes this machine's servers started (engine-records.ts), stopped by its next start.
-  "engine-runs",
-  // Deleted and idle conversations' dependency trees on their way out, what the orphan sweep has seen on this disk and
-  // what the idle reclaim shed (host/conversation-folder-cleanup.ts, host/orphan-sweep.ts, host/idle-reclaim.ts).
-  ".removing", "orphan-sweep.json", "idle-reclaim.json",
-  // A Team Cloud's engine homes (engine-homes/layout.ts): CLI login homes, each audience's own transcripts and the held
-  // folder, which no admin reads.
-  "engine-homes",
-  WAITS_FILE,
-  // The data folder's format marker (data-format.ts) describes the folder it is in. Carried into a server older than the
-  // one that wrote it, it would stop that server on every start; the destination keeps its own.
-  "data-format.json",
-  // The doctor's copies of what it repaired, and the version it last ran for (doctor/backup.ts, doctor/start.ts): this
-  // folder's own history, and copies of files a backup already holds.
-  "doctor-backups", "doctor-state.json",
-  // A Cloud server's database copies for its own backup of the volume (cloud-backup-stage.ts), removed when it is packed.
-  "backup-stage",
-]);
 const EXCLUSION_NOTES = [
   "Device pairing, server identity, live leases and runtime files (existing destination identities are preserved).",
   "Saved credentials, provider and MCP connections, managed provider login homes and browser login profiles are not transferred. Destination connections are preserved; reconnect on a new device.",
@@ -72,6 +41,7 @@ const EXCLUSION_NOTES = [
   "External project folders, CLI login homes, browser session homes, OS keychains, companion devices and other servers.",
   "VM/container disk layers and remote cloud data; durable files inside this workspace are included.",
   "Waits bots set up: they end within a week, so ask the bot again after restoring.",
+  "Per-turn rewind checkpoints (they can be taken again after restoring).",
 ];
 const RESTORE_WARNING = "Restoring pauses routines, webhooks and calendar calls, ends every wait, and does not resume pending delegations, queued chat messages or queued runs. Definitions and historical receipts are retained; review before enabling them again.";
 
@@ -495,7 +465,7 @@ function validateManifest(value: unknown): Manifest {
   let bytes = 0;
   let files = 0;
   for (const raw of value.entries) {
-    if (!record(raw) || typeof raw.path !== "string" || !validRelative(raw.path) || forbiddenArchivePath(raw.path) ||
+    if (!record(raw) || typeof raw.path !== "string" || !validRelative(raw.path) || (forbiddenArchivePath(raw.path) && !archiveCheckpointsEntry(raw.path)) ||
       Object.keys(raw).some((key) => !["path", "type", "size", "mode", "sha256"].includes(key)) ||
       !["file", "directory"].includes(String(raw.type)) || !Number.isSafeInteger(raw.size) || (raw.size as number) < 0 ||
       ![0o600, 0o700].includes(raw.mode as number) || names.has(raw.path.toLowerCase())) throw new Error("Unsafe or duplicate workspace backup entry.");
@@ -689,7 +659,8 @@ function readJournal(path: string): RestoreJournal {
   const raw = privateJson(path);
   if (!record(raw) || typeof raw.id !== "string" || !ID.test(raw.id) || !["applying", "committed", "rolled-back"].includes(String(raw.phase))) throw new Error("Invalid restore recovery journal. Original data was preserved; recovery needs attention.");
   for (const key of ["existing", "incoming"] as const) {
-    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
+    // rollback can move it back out of the safety copy.
+    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || archiveCheckpointsEntry(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
   }
   return raw as unknown as RestoreJournal;
 }
@@ -726,7 +697,8 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
-  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path));
+  // Legacy checkpoints entries stay validated and staged, but are left out of the restored tree.
+  const installed = manifest.entries.filter((entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !threadRowsFile(entry.path) && !archiveCheckpointsEntry(entry.path));
   for (const entry of installed.filter((entry) => entry.type === "directory")) folder(join(prepared, entry.path));
   for (const entry of installed) {
     const destination = join(prepared, entry.path);
