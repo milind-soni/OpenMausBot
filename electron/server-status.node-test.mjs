@@ -147,6 +147,26 @@ test("a reachable server is checked again each minute, and a network change or f
   assert.equal(failing.c.pending().length, 1, "one timer per server, never two");
 });
 
+test("a finished update or an opened tunnel looks again at once, not a minute later, and only once checks have started", async () => {
+  const entries = [{ id: "vps", origin: "https://maus.example.com" }];
+  const h = harness([{ kind: "ok", version: "0.1.140", install: "npx" }, { kind: "ok", version: "0.1.147", install: "npx" }], entries);
+  h.status.recheck("vps");
+  await settle();
+  assert.equal(h.checks.length, 0, "a person who never opened Servers sends nothing");
+  h.status.sync();
+  await settle();
+  assert.equal(h.status.list()[0].behind, true);
+  h.status.recheck("vps");
+  await settle();
+  assert.equal(h.checks.length, 2);
+  assert.deepEqual(h.status.list()[0], { id: "vps", state: "connected", since: 0, version: "0.1.147", behind: false, install: "npx" });
+  assert.deepEqual(h.c.pending(), [RECONNECT.healthyMs], "one timer still");
+  entries.push({ id: "new", origin: "https://new.example.com" });
+  h.status.recheck("new");
+  await settle();
+  assert.equal(h.checks.length, 3, "a server just set up is looked at once, not twice");
+});
+
 test("servers removed from the list stop being checked; new ones start", async () => {
   const entries = [{ id: "a", origin: "https://a.example.com" }];
   const h = harness([{ kind: "transient" }], entries);
