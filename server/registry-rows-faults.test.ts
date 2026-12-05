@@ -229,7 +229,8 @@ describe("thread rows under real failures", () => {
 
   it("the backfill runs in slices of about 5 ms, and saves made between its slices are in the rows when it ends", async () => {
     const { store, rows, botId } = seeded();
-    for (let i = 0; i < 4000; i++) store.createTask(botId, `Bulk ${i} ${"x".repeat(300)}`, false);
+    const template = store.tasks(botId)[0]!;
+    store.patchBot(botId, { tasks: [...store.tasks(botId), ...Array.from({ length: 4000 }, (_, i) => ({ ...structuredClone(template), threadId: `bulk-${i}`, title: `Bulk ${i} ${"x".repeat(300)}` }))] } as never);
     flushLaterSaves();
     rows.retire();
     closeMessageDb();

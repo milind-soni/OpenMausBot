@@ -4,9 +4,11 @@
 // version), and holds every flip (stage d). It can only lower what a release does: it never turns rows on, and it is
 // read once at start (thread-rows-switch.ts), so a change takes effect at the next start. It reaches desktops, whose
 // server gets no shell environment, self-hosted servers and Clouds alike.
-// Unlike the announcement cards, it is also refreshed on a timer of its own (startThreadRowsFlagRefresh: a minute or so
-// after start, then every 30 to 60 minutes), so a server nobody opens, a Cloud above all, still gets it; a page's ask
-// refreshes it too. The request is the same anonymous GET to the same host; a failed one keeps the copy it has.
+// Unlike the announcement cards, it is also refreshed on a timer of its own (startThreadRowsFlagRefresh: within a minute
+// of start, then hourly), so a server nobody opens, a Cloud above all, still gets it; a page's ask refreshes it too.
+// The request is the same anonymous GET to the same host; a failed one keeps the copy it has. A newly published copy
+// that turns rows off for this version is applied at once (registry-dual.ts stops the rows), not only at the next
+// start. A published copy must carry an `updatedAt` newer than the bundled one, or it is ignored (remote-file.ts).
 import { join } from "node:path";
 
 import bundledJson from "../../announcements/thread-rows.json" with { type: "json" };
@@ -71,16 +73,20 @@ export function threadRowsFlagStore(): ThreadRowsFlagStore {
 }
 
 const REFRESH_FIRST_MS = 60_000;
-const REFRESH_EVERY_MS = 30 * 60_000;
+const REFRESH_EVERY_MS = 60 * 60_000;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Refreshes the flag a random moment in the first minute after start, then every 30 to 60 minutes (random each time,
- * so servers started together do not ask together). Idempotent; never keeps the process alive; never throws. */
-export function startThreadRowsFlagRefresh(flag: () => ThreadRowsFlagStore = threadRowsFlagStore, random: () => number = Math.random): () => void {
+/** Refreshes the flag a random moment in the first minute after start, then hourly (give or take five minutes, at
+ * random, so servers started together do not ask together), and calls `refreshed` after each ask (a failed one keeps
+ * the copy it had). Idempotent; never keeps the process alive; never throws. */
+export function startThreadRowsFlagRefresh(flag: () => ThreadRowsFlagStore = threadRowsFlagStore, random: () => number = Math.random, refreshed: () => void = () => {}): () => void {
   if (refreshTimer) return stopThreadRowsFlagRefresh;
   const next = (delay: number) => {
     refreshTimer = setTimeout(() => {
-      void flag().refresh().catch(() => undefined).finally(() => { if (refreshTimer) next(REFRESH_EVERY_MS * (1 + random())); });
+      void flag().refresh().catch(() => undefined).finally(() => {
+        try { refreshed(); } catch {}
+        if (refreshTimer) next(REFRESH_EVERY_MS + (random() - 0.5) * 10 * 60_000);
+      });
     }, delay);
     refreshTimer.unref?.();
   };

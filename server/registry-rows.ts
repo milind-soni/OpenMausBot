@@ -102,6 +102,7 @@ export function plan(kind: OwnerKind, ownerId: string, held: HeldRows | undefine
     }
     if (held) return seqs;
   }
+  if (held && shifted(was, ids, texts, kind, ownerId, ops, seqs, changed)) return seqs;
   const before = new Map<string, number>();
   for (let i = 0; i < was.ids.length; i++) if (was.ids[i] !== undefined && was.seqs[i] !== undefined && !before.has(was.ids[i]!)) before.set(was.ids[i]!, i);
   const firsts = new Set<string>(), first: boolean[] = ids.map(() => false), kept: number[] = [];
@@ -128,6 +129,59 @@ export function plan(kind: OwnerKind, ownerId: string, held: HeldRows | undefine
   }
   for (const [id] of before) if (!firsts.has(id)) ops.push({ op: "delete", id, kind, owner: ownerId });
   return seqs;
+}
+
+/** The common changes of a list without the general path's map of every id (2-3 ms at 11,168 threads): a few threads
+ * prepended (a new thread, a fork), appended, or one run of threads deleted, everything else in place. Only for a held
+ * list with no repeated id. Fills `ops` and `seqs` and returns true when one of them applies. */
+function shifted(was: HeldRows, ids: readonly (string | undefined)[], texts: readonly string[], kind: OwnerKind, ownerId: string, ops: Op[], seqs: (number | undefined)[], changed: (i: number, at: number) => boolean): boolean {
+  const n = ids.length, m = was.ids.length;
+  if (n === m) return false;
+  // Clean: a seq for exactly the entries that are threads (a repeated id has none).
+  let lo: number | undefined, hi: number | undefined;
+  for (let j = 0; j < m; j++) {
+    if ((was.ids[j] === undefined) !== (was.seqs[j] === undefined)) return false;
+    if (was.seqs[j] !== undefined) { lo ??= was.seqs[j]; hi = was.seqs[j]; }
+  }
+  const absent = (added: readonly (string | undefined)[]) => {
+    if (added.some((id) => id === undefined) || new Set(added).size !== added.length) return false;
+    for (const id of was.ids) if (id !== undefined && added.includes(id)) return false;
+    return true;
+  };
+  const keep = (i: number, j: number) => {
+    seqs[i] = was.seqs[j];
+    if (ids[i] !== undefined && changed(i, j)) ops.push({ op: "upsert", id: ids[i]!, kind, owner: ownerId, seq: seqs[i]!, record: texts[i]! });
+  };
+  if (n > m && n - m <= 4) {
+    const k = n - m;
+    let prepend = lo !== undefined, append = hi !== undefined;
+    for (let j = 0; j < m && (prepend || append); j++) {
+      if (ids[k + j] !== was.ids[j]) prepend = false;
+      if (ids[j] !== was.ids[j]) append = false;
+    }
+    if (prepend && absent(ids.slice(0, k))) {
+      for (let i = 0; i < k; i++) { seqs[i] = lo! - (k - i); ops.push({ op: "upsert", id: ids[i]!, kind, owner: ownerId, seq: seqs[i]!, record: texts[i]! }); }
+      for (let j = 0; j < m; j++) keep(k + j, j);
+      return true;
+    }
+    if (append && absent(ids.slice(m))) {
+      for (let j = 0; j < m; j++) keep(j, j);
+      for (let i = m; i < n; i++) { seqs[i] = hi! + (i - m + 1); ops.push({ op: "upsert", id: ids[i]!, kind, owner: ownerId, seq: seqs[i]!, record: texts[i]! }); }
+      return true;
+    }
+    return false;
+  }
+  if (n < m) {
+    const d = m - n;
+    let at = 0;
+    while (at < n && ids[at] === was.ids[at]) at++;
+    for (let i = at; i < n; i++) if (ids[i] !== was.ids[i + d]) return false;
+    for (let i = 0; i < at; i++) keep(i, i);
+    for (let i = at; i < n; i++) keep(i, i + d);
+    for (let j = at; j < at + d; j++) if (was.ids[j] !== undefined) ops.push({ op: "delete", id: was.ids[j]!, kind, owner: ownerId });
+    return true;
+  }
+  return false;
 }
 
 type Statements = Record<"upsert" | "seq" | "delete" | "deleteOwner" | "meta", StatementSync>;
@@ -166,6 +220,8 @@ export class RowRegistry {
   private readonly queue: { work: () => Sliced<void>; label: string }[] = [];
   private pumping = false;
   private sinceCommit = 0;
+  private retries = 0;
+  private lastLogged: string | undefined;
   /** What the rows hold, per owner ("bot:<id>" / "group:<id>"). */
   readonly held = new Map<string, Held>();
   /** The identity each file's rows were last committed with. */
@@ -214,7 +270,7 @@ export class RowRegistry {
   /** After successful writes of the files: the rows of every owner whose text changed, and the files' identities, in
    * one transaction. Never throws. */
   flush(entries: readonly FlushEntry[]): FlushResult {
-    if (this.state === "closed") { this.state = "waiting"; setImmediate(() => this.start()); return "deferred"; }
+    if (this.state === "closed") { this.scheduleStart(); return "deferred"; }
     if (this.state === "rebuilding" || this.state === "waiting" || this.job) return "deferred";
     if (this.state !== "ready") return "skipped";
     if (!this.sameFile()) return "deferred";
@@ -285,7 +341,9 @@ export class RowRegistry {
     this.checkpointTimer = null;
     if (this.db) {
       try { if (this.db.isTransaction) this.db.exec("ROLLBACK"); } catch {}
-      try { this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); this.counts.checkpoints++; } catch {}
+      // PASSIVE never waits: a reader holding a read transaction (the Cloud stage's snapshot) must not hold up the
+      // maintenance flush or shutdown. What it cannot copy back now, the next open's checkpoints do.
+      try { this.db.exec("PRAGMA wal_checkpoint(PASSIVE)"); this.counts.checkpoints++; } catch {}
       try { this.db.close(); } catch {}
     }
     this.db = null;
@@ -490,6 +548,8 @@ export class RowRegistry {
     this.counts.rebuilds++;
     this.state = "ready";
     this.reason = undefined;
+    this.retries = 0;
+    this.lastLogged = undefined;
     this.onReady?.();
   }
 
@@ -571,8 +631,7 @@ export class RowRegistry {
   private reset(): void {
     this.close();
     try { removeRegistryDb(this.dataDir); } catch {}
-    this.state = "waiting";
-    setImmediate(() => this.start());
+    this.scheduleStart();
   }
 
   private failed(error: unknown, during: "flush" | "rebuild" | "repair"): void {
@@ -588,8 +647,18 @@ export class RowRegistry {
     else this.onSettled?.();
   }
 
+  /** A start in a later turn, outside any save; it does nothing if the rows were closed (the maintenance flush) or
+   * stopped meanwhile, so a close always wins over a start already scheduled. */
+  private scheduleStart(): void {
+    this.state = "waiting";
+    setImmediate(() => { if (this.state === "waiting") this.start(); });
+  }
+
   private stop(state: "off" | "failed", reason: string): void {
-    this.log(`thread rows: ${reason}`);
+    // One line per distinct reason: a database that keeps failing the same way (a foreign schema, a lasting permission
+    // problem) is not logged on every retry.
+    if (reason !== this.lastLogged) this.log(`thread rows: ${reason}`);
+    this.lastLogged = reason;
     this.job = null;
     this.queue.length = 0;
     if (this.db) { this.rollback(); try { this.db.close(); } catch {} }
@@ -599,8 +668,12 @@ export class RowRegistry {
     this.checkpointTimer = null;
     this.state = state;
     this.reason = reason;
-    // A failure to open or rebuild (a full disk, a permission) is tried again a minute later.
-    if (state === "failed") setTimeout(() => { if (this.state === "failed") { this.state = "waiting"; this.start(); } }, 60_000).unref?.();
+    // A failure to open or rebuild (a full disk, a permission) is tried again: a minute later, then twice as long each
+    // time, up to six hours.
+    if (state === "failed") {
+      const delay = Math.min(6 * 60 * 60_000, 60_000 * 2 ** this.retries++);
+      setTimeout(() => { if (this.state === "failed") { this.state = "waiting"; this.start(); } }, delay).unref?.();
+    }
   }
 
   private walSize(): number {

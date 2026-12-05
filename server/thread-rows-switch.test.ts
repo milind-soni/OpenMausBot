@@ -38,7 +38,7 @@ describe("the thread rows switch", () => {
 });
 
 describe("the remote flag's own refresh", () => {
-  it("asks within the first minute and then every 30 to 60 minutes, keeps the copy it has when an ask fails, and never holds the process", async () => {
+  it("asks within the first minute and then hourly, keeps the copy it has when an ask fails, and never holds the process", async () => {
     const { vi } = await import("vitest");
     const { startThreadRowsFlagRefresh, stopThreadRowsFlagRefresh } = await import("./thread-rows/flag.ts");
     vi.useFakeTimers();
@@ -50,9 +50,11 @@ describe("the remote flag's own refresh", () => {
       expect(asks).toBe(0);
       await vi.advanceTimersByTimeAsync(2_000);
       expect(asks).toBe(1);
-      await vi.advanceTimersByTimeAsync(45 * 60_000);
+      await vi.advanceTimersByTimeAsync(55 * 60_000);
+      expect(asks).toBe(1);
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
       expect(asks, "the second ask fails").toBe(2);
-      await vi.advanceTimersByTimeAsync(45 * 60_000);
+      await vi.advanceTimersByTimeAsync(61 * 60_000);
       expect(asks, "and the timer goes on after a failed ask").toBe(3);
       stopThreadRowsFlagRefresh();
       await vi.advanceTimersByTimeAsync(120 * 60_000);

@@ -142,6 +142,9 @@ export class DualRegistry extends JsonRegistry {
 
   close(): void {
     this.flushRows();
+    // Nothing queued before the close may open the database again after it (the maintenance flush holds it shut): what
+    // is still owed is caught up by the start the next write triggers, which checks the rows against the files.
+    this.owed.clear();
     this.verifier.stop();
     this.rows.close();
   }
@@ -253,10 +256,26 @@ export function createRegistry(memory: RegistryMemory): RegistryStore {
 
 /** After the server listens: the rows start in a later turn, never on the way to listening. */
 export function startThreadRows(): void {
-  // The remote switch is refreshed on its own timer too, so a server nobody opens still gets it (read at the next start).
-  startThreadRowsFlagRefresh();
+  // The remote switch is refreshed on its own timer too, so a server nobody opens still gets it; one that turns rows off
+  // for this version stops them at once.
+  startThreadRowsFlagRefresh(threadRowsFlagStore, Math.random, applyThreadRowsSwitch);
   const registry = active?.registry;
-  if (registry) setImmediate(() => registry.start());
+  // A few seconds after listening, so the start misses the health probes of a fresh boot; its work is sliced anyway.
+  if (registry) setTimeout(() => { if (active?.registry === registry) registry.start(); }, THREAD_ROWS_START_DELAY_MS).unref?.();
+}
+
+/** How long after listening the rows start. */
+export const THREAD_ROWS_START_DELAY_MS = 5_000;
+
+/** The switch read again (after the remote flag refreshed): if it now says off, the rows stop for this run, without a
+ * restart. It never turns rows on in a running server. */
+export function applyThreadRowsSwitch(): void {
+  if (!active?.registry) return;
+  const decided = threadRowsSwitch({ version: serverVersion(), remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v) });
+  if (decided.mode !== "off") return;
+  console.warn(`thread rows: switched off by the ${decided.source}; registry.db is let go of until a start with rows on`);
+  active.registry.retire();
+  active = { registry: null, switch: decided };
 }
 
 /** The maintenance flush and shutdown: registry.db is let go of (and opened again, checked, at the next save). */

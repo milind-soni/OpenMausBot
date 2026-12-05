@@ -179,6 +179,8 @@ PRAGMA fullfsync = ON;                -- the same full-flush fsync atomic.ts get
 PRAGMA checkpoint_fullfsync = ON;
 PRAGMA busy_timeout = 100;            -- unflipped (b): a commit never waits long on a disposable copy; a timeout marks
                                       -- the rows stale and the next flush catches up. 5000 once the folder is flipped.
+                                      -- The close's checkpoint is PASSIVE, so a reader (the Cloud stage's snapshot)
+                                      -- never holds up the maintenance flush or shutdown.
 PRAGMA journal_size_limit = 16777216;
 PRAGMA wal_autocheckpoint = 0;        -- no checkpoint inside a save: an idle timer runs PASSIVE checkpoints (every
                                       -- 30 s when the WAL is over 1 MB), forced at 16 MB, and at close
@@ -502,12 +504,14 @@ process stops first, the next load-compare sees the difference, rebuilds those r
 2. **The remote flag**, `server/thread-rows/flag.ts`, a `RemoteJsonFile` (`server/announcements/remote-file.ts`). It
    is published on the project's main branch, with a copy bundled in the release and a disk cache, and is off
    together with announcements under `OMB_DISABLE_ANNOUNCEMENTS`. As built it is refreshed on a timer of its own (a
-   random moment in the first minute after the server listens, then every 30 to 60 minutes, random each time), as well
-   as when a page asks, so a Cloud nobody opens still gets it; it is the same anonymous GET to the same host, and a
-   failed one keeps the copy on disk. Its shape is `{ updatedAt, rowsOff: string[], flipHold: boolean }`: the
-   versions that must run with rows off (`"*"` names every version, an emergency stop that needs no version list), and
-   a hold on every flip. It can only lower what a release does, and it takes effect at the next start. It reaches
-   desktops, self-hosted servers and Clouds alike.
+   random moment in the first minute after the server listens, then hourly, give or take five minutes), as well as
+   when a page asks, so a Cloud nobody opens still gets it; it is the same anonymous GET to the same host, and a failed
+   one keeps the copy on disk. A published copy must carry an `updatedAt` newer than the copy bundled in the release,
+   or it is ignored. Its shape is `{ updatedAt, rowsOff: string[], flipHold: boolean }`: the versions that must run
+   with rows off, and a hold on every flip. Name versions explicitly; `"*"` (every version) is accepted as an emergency
+   stop, and stage (d) must ignore it, as any switch, for a flipped folder. It can only lower what a release does: read
+   at start, and a refreshed copy that turns rows off for the running version stops them at once (no restart); it never
+   turns them on in a running server. It reaches desktops, self-hosted servers and Clouds alike.
 3. The release default: `shadow` in (b) and (c).
 
 No switch can turn rows off in a flipped folder.
@@ -544,7 +548,10 @@ after checking the code:
 - `threadsIn` is present on every record a flip wrote and on no other record, so it gives the same protection without
   that false alarm.
 
-**Unflipped folder: load and compare.** Threads always come from the JSON. At start, `RowRegistry` loads the rows into
+**Unflipped folder: load and compare.** Threads always come from the JSON. The compare must compare the rows' texts
+with the JSON's, owner by owner; it must not take a matching stored identity as proof, since a torn raw copy of the
+database (copied file by file while it was written) can carry an identity row that matches the file while its rows do
+not. At start, `RowRegistry` loads the rows into
 a separate list through the real row load path (the parsing and assembly a flipped folder uses). It compares them,
 owner by owner, with what the JSON gave, and records `loadCompare` with its mismatch count. A mismatch rebuilds those
 owners' rows and sets `flip_blocked`. Rows never replace the JSON here.
@@ -806,7 +813,8 @@ one step of the rule (CONTRIBUTING.md). Owner question 4.
 ## 5. Migration
 
 **Backfill (from b).** Runs on the first start whose `backfill` is not `done` or whose content hash does not match,
-after the server is listening (a `setImmediate`). Start is never held. As built, all of it runs in slices of about
+after the server is listening (as built, five seconds after, to miss a fresh boot's health probes). Start is never
+held. As built, all of it runs in slices of about
 5 ms, one per turn of the event loop: the file's texts and identity (from its last write, or by splitting the text read
 at load into records and threads a few hundred kilobytes at a time, never one `JSON.parse` of the whole file), what
 the database holds (a page at a time), then `DELETE FROM threads` and one upsert per thread, committed every few hundred

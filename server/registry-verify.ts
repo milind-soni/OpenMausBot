@@ -57,6 +57,8 @@ type OwnerCheck = { seen: Set<string>; lastIndex: number; bad: boolean; ordered:
 type Pass = { cursor: [string, string, number]; owners: Map<string, OwnerCheck>; index: Map<string, { list: unknown[]; length: number; at: Map<string, number> }>; started: number; spent: number; counts: { compared: number; mismatches: number; missing: number; extra: number; order: number } };
 
 const FILE_OF: Record<OwnerKind, RowFile> = { bot: "bots", group: "groups" };
+/** No thread has this id: asking whether it is named answers whether the whole owner is. */
+const WHOLE_OWNER = "\u0000whole owner";
 const SLICE_ROWS = 100;
 
 export class RowVerifier {
@@ -68,6 +70,7 @@ export class RowVerifier {
   private pass: Pass | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private statement: StatementSync | null = null;
+  private statementDb: object | null = null;
   private stopped = false;
   readonly counts: VerifyCounts = { passes: 0, rowsCompared: 0, mismatches: 0, missing: 0, extra: 0, order: 0, duplicates: 0, repaired: 0, skippedRows: 0, waits: 0, lastPassAt: null, lastCleanAt: null, cleanStreak: 0, passMs: 0, longestStepMs: 0, errors: 0 };
 
@@ -130,14 +133,16 @@ export class RowVerifier {
   /** One slice: rows read and compared until the slice's time is spent. False when the pass ended. */
   private slice(): boolean {
     const pass = this.pass!, db = this.rows.database;
-    if (!db) { this.pass = null; return false; }
+    if (!db) { this.endEarly(); return false; }
+    // A statement prepared on a connection the rows have since closed and opened again is prepared afresh.
+    if (this.statementDb !== db) { this.statement = null; this.statementDb = db; }
     const at = performance.now(), deadline = at + this.sliceMs;
     this.statement ??= db.prepare(`SELECT thread_id, owner_kind, owner_id, seq, record FROM threads WHERE (owner_kind, owner_id, seq) > (?, ?, ?) ORDER BY owner_kind, owner_id, seq LIMIT ${SLICE_ROWS}`);
     const memory = { bots: owners(this.sources.memory("bots")), groups: owners(this.sources.memory("groups")) };
     const latest = { bots: texts(this.sources.latest("bots")), groups: texts(this.sources.latest("groups")) };
     do {
       let rows: Row[];
-      try { rows = this.statement.all(...pass.cursor) as Row[]; } catch { this.pass = null; return false; }
+      try { rows = this.statement.all(...pass.cursor) as Row[]; } catch { this.statement = null; this.endEarly(); return false; }
       if (!rows.length) {
         this.finish(memory);
         const spent = performance.now() - at;
@@ -172,6 +177,16 @@ export class RowVerifier {
     if (text !== row.record) { pass.counts.mismatches++; check.bad = true; }
     if (index < check.lastIndex && check.ordered) { pass.counts.order++; check.ordered = false; check.bad = true; }
     check.lastIndex = index;
+  }
+
+  /** A pass that could not go on (the rows closed or stopped, a read failed) ends, and the next is planned as usual:
+   * the verifier never stops for good. */
+  private endEarly(): void {
+    this.pass = null;
+    if (this.stopped) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.start(), this.everyMs);
+    this.timer.unref?.();
   }
 
   /** The owner's rows may differ from memory now: a save named it (or the thread) and has not written, or its last row
@@ -209,7 +224,9 @@ export class RowVerifier {
       const latest = texts(this.sources.latest(file)), kind = ROW_KIND[file];
       for (const owner of memory[file].values()) {
         const key = `${kind}:${owner.id}`, check = pass.owners.get(key);
-        if (this.pending(file, owner.id, latest)) continue;
+        // Pending is decided per thread below, as compare() does: one named thread (a message just landed on it) must
+        // not keep a drift on another thread from being repaired. Only a whole-owner name, or rows still owed, skips it.
+        if (this.pending(file, owner.id, latest, WHOLE_OWNER)) continue;
         let missing = 0;
         const counted = new Set<string>();
         for (const task of owner.tasks ?? []) {
