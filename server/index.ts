@@ -2669,7 +2669,7 @@ function turnSelection(botId: string, threadId: string): ModelSelection | undefi
   return threadModelGivingWay(botId, threadId) ? store.bot(botId)?.modelSelection : store.projectBotForTask(botId, threadId)?.modelSelection;
 }
 
-const imageRouteTurnHost = { engine: (id: string) => { const instance = registry.get(id); return instance ? { driverKind: instance.driverKind, capabilities: instance.adapter.capabilities, models: instance.models.options, available: instance.enabled !== false && registry.knownSnapshot(id)?.state !== "unavailable" } : undefined; }, changing: (id: string) => providerInstancesChanging.has(id), refusal: (selection: ModelSelection) => hostedModels && !hostedModels.allows(selection) ? hostedModels.error() : null };
+const imageRouteTurnHost = { engine: (id: string) => { const instance = registry.get(id); return instance ? { driverKind: instance.driverKind, capabilities: instance.adapter.capabilities, models: instance.models.options, available: instance.enabled !== false && registry.lastSnapshot(id)?.state !== "unavailable" } : undefined; }, changing: (id: string) => providerInstancesChanging.has(id), refusal: (selection: ModelSelection) => hostedModels && !hostedModels.allows(selection) ? hostedModels.error() : null };
 
 function modelName(selection: ModelSelection): string {
   const instance = registry.get(selection.instanceId);
@@ -7126,8 +7126,8 @@ async function acceptDirectSend(
         }
       }
 
-      // Provider discovery yields, probes afresh for an engine installed or signed in since, and reads a thread's own model's engines at start before it may give way; the transcript reservation after these checks must stay synchronous.
-      const ownModel = store.taskByThread(botId, threadId)?.modelSelection, ownModelRead = ownModel && registry.engineRead(ownModel.instanceId, store.bot(botId)?.modelSelection.instanceId);
+      // Provider discovery yields, probes afresh for an engine installed or signed in since, and reads the engines this turn may choose between at start before it may give way; the transcript reservation after these checks must stay synchronous.
+      const ownModel = store.taskByThread(botId, threadId)?.modelSelection, imageModel = store.bot(botId)?.imageModelSelection?.instanceId, ownModelRead = (ownModel || imageModel) && registry.engineRead(ownModel?.instanceId, store.bot(botId)?.modelSelection.instanceId, imageModel);
       if (ownModelRead) await ownModelRead;
       const profile = store.bot(botId);
       if (profile && ((!profile.modelSelection.instanceId && !profile.modelSelection.model) ||
