@@ -43,6 +43,9 @@ export interface EnvironmentDescriptor {
     /** A person's own Cloud home, or a desktop's own server, that moves one bot back to where it came from: a returning
      * hold, the arrival that makes it live there, and a hold that lapses (server/bot-moves.ts). */
     moveBack?: 1;
+    /** One person's own place (their Cloud, or a server or computer nobody else signs in to) that takes the link its
+     * owner's other places make to it, and holds several such links at once (server/bot-link/protocol.ts, level 3). */
+    botLink?: 3;
     /** Who can update the server: the desktop app that runs it, or the operator. */
     selfUpdate: "desktop-managed" | "operator";
     /** For an operator's server: how it was installed, so a client offers the update command that fits it. */

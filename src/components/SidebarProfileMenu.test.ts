@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   cloudUsageSummary,
+  connectPhoneItem,
   helpMenuItems,
   phoneDevicesItem,
   phoneDevicesSubtitle,
@@ -232,6 +233,17 @@ describe("the Devices row", () => {
     row.onSelect();
     expect(open).toHaveBeenCalledOnce();
   });
+
+  it("offers Connect your phone wherever a phone can pair, and not where it can't", () => {
+    const open = vi.fn();
+    const row = connectPhoneItem({ kind: "paired", count: 12, connected: true }, open)!;
+    expect([row.key, row.label]).toEqual(["connect-phone", "Connect your phone"]);
+    row.onSelect();
+    expect(open).toHaveBeenCalledOnce();
+    expect(connectPhoneItem({ kind: "none" }, open)).not.toBeNull();
+    for (const kind of ["chat-only", "portal"] as const) expect(connectPhoneItem({ kind }, open)).toBeNull();
+    expect(connectPhoneItem({ kind: "managed", organization: "Acme" }, open)).toBeNull();
+  });
 });
 
 describe("choosing where the phone connects", () => {
@@ -312,6 +324,11 @@ describe("profileMenuItems", () => {
     expect(items.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["phone-devices", "support"]);
     expect(items.find((item) => item.key === "support")!.submenu!.map((item) => item.key)).toEqual(["help", "shortcuts", "feedback", "about"]);
     expect(items[0]).toMatchObject({ label: "Ada Lovelace", subtitle: "Pro · ada@example.com", large: true, chevron: true });
+  });
+
+  it("puts Connect your phone right under Devices", () => {
+    expect(build({ connectPhone: { key: "connect-phone", label: "Connect your phone", onSelect: noop } }).map((item) => item.key))
+      .toEqual(["account", "phone-devices", "connect-phone", "settings", "plan", "support"]);
   });
 
   it("only offers what this window has: no Phone & devices for a paired client, no Plan & billing without a plan", () => {

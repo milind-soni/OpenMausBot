@@ -27,10 +27,12 @@ It drives the app's window: Settings → Devices → Add a device → Your own
 server → `e2e-box` → Set up; the session cookie is checked; Open lands the
 window on the server, signed in; the app quits and starts again (as a newer
 version) and the window is back on the server, signed in, through a reopened
-tunnel; the server's row offers Update and it brings the server to the app's
-version; Uninstall on the row stops the service, keeps the data and removes the
-row. Screenshots of each step go to `--shots`.
+tunnel; the server's row offers Update, pressing it brings the server to the
+app's version, and the row stops offering it at once; Uninstall on the row asks
+first, then stops the service, keeps the data and removes the row. Screenshots
+of each step go to `--shots`.
 
-The app's windows show on screen while it runs. Not covered: a macOS or Linux
+The app's windows show on screen while it runs. On Linux it draws on
+`$DISPLAY`, so it runs under `xvfb-run` too. Not covered: a macOS or Linux
 x64 machine as the server, Windows as the client, or a server reached over the
 internet.

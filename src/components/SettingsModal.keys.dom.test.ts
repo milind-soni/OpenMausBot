@@ -125,3 +125,23 @@ describe("searching Settings for a key", () => {
     expect(document.querySelector("[data-settings-key-result]")).toBeNull();
   });
 });
+
+describe("Escape with a question open over Settings", () => {
+  it("answers the question, and leaves Settings open; with no question it closes Settings", async () => {
+    const { ConfirmDialog } = await import("./ConfirmDialog");
+    flushSync(() => root.render(createElement(SettingsModal)));
+    const asked = document.createElement("div");
+    document.body.append(asked);
+    const askRoot = createRoot(asked);
+    const onCancel = vi.fn();
+    flushSync(() => askRoot.render(createElement(ConfirmDialog, { open: true, title: "Uninstall?", body: "It stops.", confirmLabel: "Uninstall", onCancel, onConfirm: vi.fn() })));
+    const closesSettings = () => fx.dispatch.mock.calls.some(([action]) => action.type === "toggleAppSettings" && action.open === false);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(closesSettings()).toBe(false);
+    flushSync(() => askRoot.unmount());
+    asked.remove();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(closesSettings()).toBe(true);
+  });
+});

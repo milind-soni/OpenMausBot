@@ -781,6 +781,20 @@ describe("telling the server a session opened", () => {
     registry.issue({ label: "Laptop", scopes: ["admin", "client"] });
     expect(opened).toEqual([["client"], ["admin", "client"]]);
   });
+
+  it("tells listeners the label the admin gave the code, apart from the device's own label", () => {
+    const heard: string[] = [];
+    registry.onSessionIssued((session) => heard.push(session.pairingLabel));
+    const { code } = registry.openPairing({ label: "Jessica", scopes: ["client"] });
+    const paired = registry.exchange({ code, label: "iPhone", source: "10.0.0.9", platform: "ios" });
+    if (!paired.ok) throw new Error(paired.error);
+    // The app's own label stays the session's, so its device kind still reads as a phone.
+    expect(paired.session.label).toBe("iPhone");
+    expect(paired.session.deviceKind).toBe("phone");
+    expect(heard[0]).toBe("Jessica");
+    registry.issue({ label: "Script", scopes: ["admin"] });
+    expect(heard[1]).toBe("");
+  });
 });
 
 describe("a member's own phone on a Team Cloud", () => {
@@ -868,5 +882,13 @@ describe("a member's own phone on a Team Cloud", () => {
     const later = phoneOf(fromAdmin());
     clock = registry.authenticate(later.token)!.expiresAt;
     expect(registry.memberPhones(), "an ended phone is not listed").toEqual([]);
+  });
+
+  it("sends an empty pairingLabel to onSessionIssued for script tokens", () => {
+    const heard: string[] = [];
+    registry.onSessionIssued((session) => heard.push(session.pairingLabel));
+    const { code } = registry.openPairing({ label: "Nightly CI", scopes: ["client"], tokenTtlMs: HOUR });
+    expect(registry.exchange({ code, label: "CI runner", source: "ci" }).ok).toBe(true);
+    expect(heard).toEqual([""]);
   });
 });
