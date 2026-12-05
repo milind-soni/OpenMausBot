@@ -14,6 +14,7 @@ import {
   OutsideWorkspaceFile,
   canonicalDownloadFilename,
   contentDispositionFilename,
+  externalImageHost,
   imageGalleryLayout,
   isExternalImageSource,
   messageImagePreviewUrl,
@@ -26,6 +27,15 @@ import {
   wrappedImageIndex,
 } from "./AttachmentPreview";
 import { messageFileOutsideWorkspace } from "./outside-workspace-probe";
+
+describe("externalImageHost", () => {
+  it("names only the host a blocked image would come from", () => {
+    expect(externalImageHost("https://images.example.com/a/b.png?token=secret")).toBe("images.example.com");
+    expect(externalImageHost("http://127.0.0.1:8800/x.png")).toBe("127.0.0.1:8800");
+    expect(externalImageHost("/api/threads/t/messages/m/file")).toBeNull();
+    expect(externalImageHost("file:///etc/passwd")).toBeNull();
+  });
+});
 
 describe("attachment image navigation", () => {
   it("wraps previous and next navigation", () => {
