@@ -24,12 +24,12 @@ export interface LiveCodexCli {
   environment?: NodeJS.ProcessEnv;
 }
 
-/** The desktop apps whose page runs the call's WebRTC audio while the Codex CLI only negotiates it. */
-const CODEX_VOICE_PLATFORMS: ReadonlySet<string> = new Set(["darwin", "win32"]);
+/** Hosts that can run the Codex CLI for Live SDP; WebRTC audio stays on the caller's device. */
+const CODEX_VOICE_PLATFORMS: ReadonlySet<string> = new Set(["darwin", "win32", "linux"]);
 
 /** The in-app ChatGPT plan sign-in is never used for voice: its terms do not cover audio. */
-export function localLiveCodex(cfg: AppConfig, desktop: boolean, platform: string = process.platform): LiveCodexCli | null {
-  if (!desktop || !CODEX_VOICE_PLATFORMS.has(platform)) return null;
+export function localLiveCodex(cfg: AppConfig, allowed: boolean, platform: string = process.platform): LiveCodexCli | null {
+  if (!allowed || !CODEX_VOICE_PLATFORMS.has(platform)) return null;
   const instance = instanceConfigs(cfg).codex;
   if (instance?.driver !== "codex" || instance.enabled === false) return null;
   const options = instance.config as { cli?: string; authMode?: string; endpoint?: unknown; managed?: unknown } | undefined;

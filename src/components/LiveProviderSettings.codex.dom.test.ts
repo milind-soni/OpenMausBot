@@ -40,11 +40,12 @@ const offered = (platform: string, options: { reasonCode?: string; cloudHome?: b
 };
 
 describe("the Codex call service", () => {
-  it("is offered in the local desktop app on macOS and Windows only", () => {
+  it("is offered on a self-hosted server (including Linux and a remote desktop page), never on Cloud Home", () => {
     expect(offered("darwin")).toBe(true);
     expect(offered("win32")).toBe(true);
-    expect(offered("linux")).toBe(false);
-    expect(offered("win32", { reasonCode: "remote-server" })).toBe(false);
+    expect(offered("linux")).toBe(true);
+    expect(offered("win32", { reasonCode: "remote-server" })).toBe(true);
+    expect(offered("linux", { reasonCode: "remote-server" })).toBe(true);
     expect(offered("win32", { cloudHome: true })).toBe(false);
   });
 });
