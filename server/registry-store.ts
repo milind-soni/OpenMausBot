@@ -46,12 +46,26 @@ export interface RegistryStore {
    */
   upsertThread(owner: RegistryOwner & { kind: "bot" }, threadId: string | undefined, durability: RegistryDurability, write: () => void): void;
   upsertThread(owner: RegistryOwner & { kind: "group" }, threadId: string | undefined, durability: Exclude<RegistryDurability, "later">, write: () => void): void;
-  /** An owner's record or one of its threads changed in place with no save of its own: it goes with the next save. */
-  changedInPlace(owner: RegistryOwner): void;
+  /** `upsertThread` for several threads of one owner: `threadIds` names every thread whose record changed (empty: only
+   * the owner's own record; undefined: its record or any of its threads). The owner's own record is always written
+   * too, whatever ids are given: a thread change often changes it (the active thread's fields are copied into it). */
+  upsertThreads(owner: RegistryOwner & { kind: "bot" }, threadIds: readonly string[] | undefined, durability: RegistryDurability, write: () => void): void;
+  upsertThreads(owner: RegistryOwner & { kind: "group" }, threadIds: readonly string[] | undefined, durability: Exclude<RegistryDurability, "later">, write: () => void): void;
+  /** An owner's record or one of its threads (`threadId`; undefined: any of them) changed in place with no save of its
+   * own: it goes with the next save. */
+  changedInPlace(owner: RegistryOwner, threadId?: string): void;
+  /** These threads of one owner leave the registry, and the owner's record may change with them (a new active thread);
+   * `write` saves the list without them, synced, before it returns. Called inside message-db's deleteThreads, as its
+   * `beforeCommit`, so the transcripts stay unless this succeeds. A thread the deletion adds (deleteTasks opens a fresh
+   * one when nothing open is left) is not in `threadIds`: it is named with changedInPlace before `write` runs, and a
+   * layout that writes rows must write it in the same commit. */
+  deleteThreads(owner: RegistryOwner, threadIds: readonly string[], write: () => void): void;
   /** An owner and all its threads leave the registry; `write` saves the list without it, synced, before it returns. */
   deleteOwner(owner: RegistryOwner, write: () => void): void;
   /** Saves asked for with "pass" while `run` runs are written once when it returns: one transaction in a row layout. */
   batch<T>(run: () => T): T;
+  /** Lets go of anything the layout holds open (the maintenance flush, shutdown); the next call opens it again. */
+  close(): void;
 }
 
 /** Owner-only (0600): the registries hold souls, project paths and per-bot settings. Best effort; Windows has no POSIX mode bits. */
@@ -170,8 +184,18 @@ export class JsonRegistry implements RegistryStore {
     if (this.narrowedSinceWhole) saveLater(WHOLE_PASS, write);
   }
 
-  changedInPlace(owner: RegistryOwner): void {
+  /** One file holds every thread, so naming several is naming their owner. */
+  upsertThreads(owner: RegistryOwner, _threadIds: readonly string[] | undefined, durability: RegistryDurability, write: () => void): void {
+    this.upsertThread(owner, undefined, durability, write);
+  }
+
+  changedInPlace(owner: RegistryOwner, _threadId?: string): void {
     if (owner.kind === "bot") this.botsText.name(owner.id);
+  }
+
+  /** The list without the threads, written now and narrowed to their owner, as any other change of it is. */
+  deleteThreads(owner: RegistryOwner, _threadIds: readonly string[], write: () => void): void {
+    this.upsertThread(owner, undefined, "now", write);
   }
 
   deleteOwner(_owner: RegistryOwner, write: () => void): void {
@@ -181,6 +205,9 @@ export class JsonRegistry implements RegistryStore {
   batch<T>(run: () => T): T {
     return batchSaves(run);
   }
+
+  /** Nothing is held open between writes. */
+  close(): void {}
 }
 
 function assertNarrowed(text: string, bots: readonly BotRecord[]): void {
