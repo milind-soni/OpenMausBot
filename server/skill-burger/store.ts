@@ -10,7 +10,7 @@ import { burgerBotOf, burgerSource, isBurgerSource, type SavedWorkflow } from ".
 import { isSkillName } from "../../shared/skill-md.ts";
 import { caseOf, WORKFLOW_FILE, WORKFLOW_MAX_BYTES, WORKFLOW_TAG, renderWorkflowSkillMd, workflowSchema, workflowSkillName, type Workflow } from "../../shared/skill-burger/format.ts";
 import {
-  installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex,
+  archivedSkillRefusal, curatorArchivedSkills, installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex,
   retireLibrarySkill, setLibrarySkillEveryBot, skillsLibraryRoot,
 } from "../skill-library.ts";
 import { listSkills, readManifest, removeSkill, skillDirectory } from "../skills.ts";
@@ -169,9 +169,11 @@ export function removeWorkflowSkill(name: string, sha256: string | undefined, ro
 }
 
 /** The burger a bot runs by this name: the one every chat uses, else (not moved yet) one of the bot's own. */
-export function findWorkflowSkill(botId: string, name: string, root: string = skillsLibraryRoot()): { workflow: Workflow; sha256: string } | null {
-  const found = readAt(GLOBAL, name, root) ?? readAt({ botId }, name, root);
-  return found ? { workflow: found.workflow, sha256: found.sha256 } : null;
+export function findWorkflowSkill(botId: string, name: string, root: string = skillsLibraryRoot()): { workflow: Workflow; sha256: string } | { archived: string } | null {
+  const shared = curatorArchivedSkills(root).has(name) ? null : readAt(GLOBAL, name, root);
+  const found = shared ?? readAt({ botId }, name, root);
+  if (found) return { workflow: found.workflow, sha256: found.sha256 };
+  return readAt(GLOBAL, name, root) ? { archived: archivedSkillRefusal(name) } : null;
 }
 
 /** Puts a changed workflow in place of the copy with `sha256`, under the same name; the old copy comes back if the new
@@ -237,7 +239,7 @@ export function migrateBotBurgers(botIds: readonly string[], root: string = skil
  * A bot's own burgers are its own skills and listed with them. */
 /** `taken`: names the bot's own skills already hold (one on all of the person's bots among them): theirs is the one line. */
 export function workflowSkillsPrompt(botId: string, root: string = skillsLibraryRoot(), taken: ReadonlySet<string> = new Set()): string {
-  const optedOut = new Set([...librarySkillOptOuts(botId), ...taken]);
+  const optedOut = new Set([...librarySkillOptOuts(botId), ...taken, ...curatorArchivedSkills(root)]);
   const lines: string[] = [];
   let bytes = 0;
   for (const saved of listWorkflowSkills(root)) {

@@ -18,7 +18,7 @@ import { installSkill, listSkills, readSkillFile, resolveBotSkills } from "../sk
 import { skillsSystemPrompt } from "../skills-index.ts";
 import { fakeGitHub } from "../testing/fake-github.ts";
 import { workspaceDir } from "../workspace.ts";
-import { createBotSkillsRoutes } from "./bot-skills.ts";
+import { createBotSkillsRoutes, SKILL_FOLDERS_BUSY } from "./bot-skills.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const SKILL = "---\nname: pdf-forms\ndescription: Fills PDF forms.\n---\n\n# PDF forms\nRead references/fields.md, then run scripts/fill.py.\n";
@@ -39,6 +39,7 @@ async function serve(botId: string) {
     readBotSkillFile: (bot, name) => readSkillFile(bot.id, name),
     stagedSkillListing: (staged) => staged,
     team: false,
+    skillFoldersBusy: () => false,
   })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -216,6 +217,7 @@ describe("whose GitHub sign-in a bot import uses", () => {
       readBotSkillFile: () => null,
       stagedSkillListing: (staged) => staged,
       team,
+      skillFoldersBusy: () => false,
     })];
     const server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -356,6 +358,7 @@ describe("removing a skill from one bot", () => {
       readBotSkillFile: () => null,
       stagedSkillListing: (staged) => staged,
       team: false,
+      skillFoldersBusy: () => false,
     })];
     const server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -457,6 +460,7 @@ describe("removing a skill from one bot", () => {
       readBotSkillFile: () => null,
       stagedSkillListing: (staged) => staged,
       team: false,
+      skillFoldersBusy: () => false,
     })];
     const server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -506,6 +510,38 @@ describe("a bot's opt-outs from every-bot skills", () => {
       expect(resolveBotSkills("opt-out-unreadable", []).map((skill) => skill.name)).toContain(shared);
     } finally {
       chmodSync(dirname(optOutFile("opt-out-unreadable")), 0o700);
+    }
+  });
+});
+
+describe("tidying library skills", () => {
+  it("refuses Tidy now, Undo and Restore while a bot is working", async () => {
+    const store = { bot: () => undefined, bots: [] } as unknown as Store;
+    const routes = [createBotSkillsRoutes({
+      store,
+      cfg: { features: { skillsLibrary: true, skillCurator: true } } as AppConfig,
+      listBotSkills: () => [],
+      readBotSkillFile: () => null,
+      stagedSkillListing: (staged) => staged,
+      team: false,
+      skillFoldersBusy: () => true,
+    })];
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const auth = { kind: "loopback", scopes: ["admin"] } as unknown as RequestAuth;
+      if (!await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody })) json(res, 404, {});
+    });
+    servers.push(server);
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (const [path, body] of [
+      ["/api/skills-library-curator", { action: "run" }],
+      ["/api/skills-library-curator", { action: "rollback" }],
+      ["/api/skills-library/alpha/restore", {}],
+    ] as const) {
+      const response = await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: SKILL_FOLDERS_BUSY });
     }
   });
 });

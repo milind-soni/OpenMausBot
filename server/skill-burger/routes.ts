@@ -17,6 +17,7 @@ import { applyEdit, editUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
+import { curatorArchivedSkills } from "../skill-library.ts";
 import { findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, replaceWorkflowSkill, saveWorkflowSkill, saverOf } from "./store.ts";
 
 export const SKILL_BURGERS_PATH = "/api/skill-burgers";
@@ -175,7 +176,10 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
     if (path !== SKILL_BURGERS_PATH && !path.startsWith(`${SKILL_BURGERS_PATH}/`)) return PASS;
     const botIds = deps.botIds();
     if (path === SKILL_BURGERS_PATH) {
-      if (method === "GET") return json(res, 200, { skills: listWorkflowSkills(deps.root).map((skill) => ({ ...skill, canChange: mayChange(auth, skill.name) })) });
+      if (method === "GET") {
+        const archived = curatorArchivedSkills(deps.root);
+        return json(res, 200, { skills: listWorkflowSkills(deps.root).map((skill) => ({ ...skill, canChange: mayChange(auth, skill.name), ...(archived.has(skill.name) ? { archived: true } : {}) })) });
+      }
       if (method !== "POST") return json(res, 405, { error: "Use GET or POST." });
       const body = saveBody.safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send botId and threadId." });
@@ -253,7 +257,8 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (runner) {
         if (level(auth, runner) === "none") return json(res, 404, { error: "No such skill." });
         const found = findWorkflowSkill(runner, name, deps.root);
-        return found ? json(res, 200, { workflow: found.workflow }) : json(res, 404, { error: "No such skill." });
+        if (!found) return json(res, 404, { error: "No such skill." });
+        return "archived" in found ? json(res, 409, { error: found.archived }) : json(res, 200, { workflow: found.workflow });
       }
       const found = readWorkflowSkill(name, deps.root);
       return found ? json(res, 200, found) : json(res, 404, { error: "No such skill." });

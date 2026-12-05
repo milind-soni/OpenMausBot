@@ -7,17 +7,18 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { sameItems, useStoreSelector } from "@/state/store-select";
 import { Card, Switch } from "./SettingsPrimitives";
 import { isSkillName } from "../../shared/skill-md";
-import type { SkillsLibrarySkillWire } from "../../shared/wire";
 import { Layer } from "./Layer";
 import { Select } from "./Select";
 import { serverFetch } from "@/lib/relay-server";
 import { SKILL_FILE_ACCEPT, skillFilesOf } from "@/lib/skill-files";
+import type { SkillCuratorStatusWire, SkillsLibrarySkillUsageWire } from "../../shared/skill-curator";
+import { SkillCuratorPanel, SkillPinButton, SkillPinnedTag, SkillStaleTag, SkillUsageLine } from "./SkillCuratorPanel";
 
 export function filterLibrarySkills(
-  skills: readonly SkillsLibrarySkillWire[],
+  skills: readonly SkillsLibrarySkillUsageWire[],
   query: string,
   tag: string | null,
-): SkillsLibrarySkillWire[] {
+): SkillsLibrarySkillUsageWire[] {
   const q = query.trim().toLowerCase();
   return skills.filter((skill) => {
     if (tag && !skill.tags.includes(tag)) return false;
@@ -27,18 +28,21 @@ export function filterLibrarySkills(
 }
 
 export function unassignedBots(
-  skill: SkillsLibrarySkillWire,
+  skill: SkillsLibrarySkillUsageWire,
   bots: readonly { id: string; name: string }[],
 ): { id: string; name: string }[] {
   return bots.filter((bot) => !skill.assignedBots.some((assigned) => assigned.id === bot.id));
 }
 
-export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
+export function LibrarySkillMeta({ skill, botName }: { skill: SkillsLibrarySkillUsageWire; botName?: string }) {
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-secondary">
       <span className="truncate" title={skill.source}>{t("skills.source", { source: skill.source })}</span>
       <span>{skill.version ? t("skills.library.version", { version: skill.version }) : t("skills.library.noVersion")}</span>
-      <span>{t("skills.library.importedAt", { date: new Date(skill.importedAt).toLocaleDateString(intlLocale()) })}</span>
+      <span>{t("skills.library.importedAt", { date: new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(skill.importedAt)) })}</span>
+      <SkillUsageLine usage={skill.usage} botName={botName} />
+      <SkillPinnedTag usage={skill.usage} />
+      <SkillStaleTag usage={skill.usage} />
       {skill.tags.map((tag) => (
         <span key={tag} className="rounded bg-control px-1.5 py-0.5 font-mono">{tag}</span>
       ))}
@@ -47,17 +51,17 @@ export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
 }
 
 export function SkillsSection() {
-  const [skills, setSkills] = useState<SkillsLibrarySkillWire[]>([]);
+  const [skills, setSkills] = useState<SkillsLibrarySkillUsageWire[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [viewing, setViewing] = useState<{ skill: SkillsLibrarySkillWire; text: string; review: boolean } | null>(null);
+  const [viewing, setViewing] = useState<{ skill: SkillsLibrarySkillUsageWire; text: string; review: boolean } | null>(null);
   const [working, setWorking] = useState("");
   const [importText, setImportText] = useState("");
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
-  const [renaming, setRenaming] = useState<SkillsLibrarySkillWire | null>(null);
+  const [renaming, setRenaming] = useState<SkillsLibrarySkillUsageWire | null>(null);
   const [renameError, setRenameError] = useState("");
   const [renameBusy, setRenameBusy] = useState(false);
   const [renameFocus, setRenameFocus] = useState<string | null>(null);
@@ -65,6 +69,7 @@ export function SkillsSection() {
   const renameButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [curator, setCurator] = useState<SkillCuratorStatusWire | null>(null);
   const advanced = useAdvancedMode();
 
   const bots = useStoreSelector((state) => state.bots.filter((bot) => !bot.hidden), sameItems);
@@ -84,11 +89,14 @@ export function SkillsSection() {
   const refresh = async (cancelled?: () => boolean) => {
     try {
       const response = await serverFetch("/api/skills-library");
-      const body = (await response.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
+      const body = (await response.json()) as { skills?: SkillsLibrarySkillUsageWire[]; error?: string };
       if (!response.ok) throw new Error(body.error ?? t("skills.library.loadError"));
       if (cancelled?.()) return;
       setSkills(body.skills ?? []);
       setError("");
+      void serverFetch("/api/skills-library-curator")
+        .then(async (curatorResponse) => curatorResponse.ok ? (await curatorResponse.json()) as SkillCuratorStatusWire : null)
+        .then((curatorBody) => { if (!cancelled?.()) setCurator(curatorBody); }, () => {});
     } catch (cause) {
       if (!cancelled?.()) setError(cause instanceof Error ? cause.message : t("skills.library.loadError"));
     } finally {
@@ -105,6 +113,25 @@ export function SkillsSection() {
     };
   }, []);
 
+  const curatorAct = async (path: string, payload: unknown) => {
+    if (busy.current) return;
+    busy.current = true;
+    setWorking(path);
+    setError("");
+    try {
+      const response = await serverFetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+      const body = (await response.json()) as { error?: string; result?: unknown };
+      if (!response.ok) throw new Error(body.error ?? t("skills.library.tidyError"));
+      await refresh();
+      return body.result;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t("skills.library.tidyError"));
+    } finally {
+      busy.current = false;
+      setWorking("");
+    }
+  };
+
   const putAssignments = async (botId: string, name: string, remove: boolean) => {
     if (busy.current) return;
     busy.current = true;
@@ -115,7 +142,7 @@ export function SkillsSection() {
       // Read the complete current list while mutations are serialized, so a second row never overwrites an earlier
       // assignment.
       const listing = await serverFetch("/api/skills-library");
-      const listed = (await listing.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
+      const listed = (await listing.json()) as { skills?: SkillsLibrarySkillUsageWire[]; error?: string };
       if (!listing.ok) throw new Error(listed.error ?? t("skills.library.loadError"));
       const current = (listed.skills ?? []).filter((skill) => skill.assignedBots.some((bot) => bot.id === botId)).map((skill) => skill.name);
       const next = remove ? current.filter((skill) => skill !== name) : [...new Set([...current, name])];
@@ -135,15 +162,15 @@ export function SkillsSection() {
     }
   };
 
-  const assign = async (skill: SkillsLibrarySkillWire, botId: string) => {
+  const assign = async (skill: SkillsLibrarySkillUsageWire, botId: string) => {
     await putAssignments(botId, skill.name, false);
   };
 
-  const unassign = async (skill: SkillsLibrarySkillWire, botId: string) => {
+  const unassign = async (skill: SkillsLibrarySkillUsageWire, botId: string) => {
     await putAssignments(botId, skill.name, true);
   };
 
-  const toggle = async (skill: SkillsLibrarySkillWire, reviewed = false) => {
+  const toggle = async (skill: SkillsLibrarySkillUsageWire, reviewed = false) => {
     if (busy.current) return;
     if (!skill.enabled && !reviewed) return view(skill, true);
     busy.current = true;
@@ -167,7 +194,7 @@ export function SkillsSection() {
     }
   };
 
-  const toggleEveryBot = async (skill: SkillsLibrarySkillWire) => {
+  const toggleEveryBot = async (skill: SkillsLibrarySkillUsageWire) => {
     if (busy.current) return;
     busy.current = true;
     setWorking(skill.name);
@@ -189,7 +216,7 @@ export function SkillsSection() {
     }
   };
 
-  const view = async (skill: SkillsLibrarySkillWire, review = false) => {
+  const view = async (skill: SkillsLibrarySkillUsageWire, review = false) => {
     setError("");
     try {
       const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`);
@@ -263,7 +290,7 @@ export function SkillsSection() {
     }
   };
 
-  const renameSkill = async (skill: SkillsLibrarySkillWire, nextName: string) => {
+  const renameSkill = async (skill: SkillsLibrarySkillUsageWire, nextName: string) => {
     if (busy.current) return;
     busy.current = true;
     setRenameBusy(true);
@@ -389,6 +416,12 @@ export function SkillsSection() {
                       <Pencil size={14} aria-hidden="true" />
                       {t("skills.library.rename")}
                     </button>
+                    <SkillPinButton
+                      name={skill.name}
+                      usage={skill.usage}
+                      disabled={Boolean(working || importing)}
+                      onPin={(pinned) => void curatorAct(`/api/skills-library/${encodeURIComponent(skill.name)}/pin`, { pinned })}
+                    />
                     <Switch
                       checked={skill.enabled}
                       aria-label={skill.enabled ? t("skills.library.disable", { skill: skill.name }) : t("skills.library.enable", { skill: skill.name })}
@@ -396,7 +429,7 @@ export function SkillsSection() {
                       onClick={() => void toggle(skill)}
                     />
                   </div>
-                  <LibrarySkillMeta skill={skill} />
+                  <LibrarySkillMeta skill={skill} botName={bots.find((bot) => bot.id === skill.usage?.lastBotId)?.name} />
                   <div className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-inset px-2.5 py-2">
                     <div>
                       <div className="text-[12px] font-medium text-ink">{t("skills.library.everyBot")}</div>
@@ -456,6 +489,7 @@ export function SkillsSection() {
               ))}
             </div>
           )}
+          {!loading && <SkillCuratorPanel status={curator} disabled={Boolean(working || importing)} act={curatorAct} />}
           {error && <div role="alert" className="mt-2 text-[12px] text-danger">{error}</div>}
         </div>
       </Card>
@@ -526,7 +560,7 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 function RenameSkillDialog({ skill, error, busy, onClose, onSubmit }: {
-  skill: SkillsLibrarySkillWire;
+  skill: SkillsLibrarySkillUsageWire;
   error: string;
   busy: boolean;
   onClose: () => void;
@@ -595,7 +629,7 @@ function RenameSkillDialog({ skill, error, busy, onClose, onSubmit }: {
 }
 
 function SkillSourceDialog({ viewing, error, working, onClose, onEnable }: {
-  viewing: { skill: SkillsLibrarySkillWire; text: string; review: boolean };
+  viewing: { skill: SkillsLibrarySkillUsageWire; text: string; review: boolean };
   error: string;
   working: boolean;
   onClose: () => void;

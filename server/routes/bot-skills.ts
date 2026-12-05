@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { SkillsLibrarySkillWire } from "../../shared/wire.ts";
+import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-curator.ts";
 import type { AppConfig } from "../config.ts";
 import { purgeImportedSkill, readImportedSkills, removeImportedSkillForBot, setImportedSkillEnabled } from "../imported-skills.ts";
 import { setNativeSkillEnabled } from "../native-skill-choices.ts";
@@ -14,6 +14,7 @@ import { installLibrarySkill, librarySkillOptOuts, listLibrarySkills, readLibrar
 import type { BotRecord, Store } from "../store.ts";
 import { githubAudience } from "./github-sign-in.ts";
 import { withAllBotsOffer } from "./skills-for-all-bots.ts";
+import { curatorStatus, renameSkillUsage, restoreSkill, rollbackLastPass, runCuratorPass, setSkillPinned, skillUsageFor } from "../skill-curator.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
@@ -33,7 +34,11 @@ export interface BotSkillsRouteDeps {
   readBotSkillFile(bot: BotRecord, name: string): string | null;
   stagedSkillListing(staged: StagedSkillWrite): Omit<StagedSkillWrite, "files" | "baseSha256" | "baseAppliedStageId">;
   team: boolean;
+  skillFoldersBusy(): boolean;
+  skillsInUse?(): ReadonlySet<string>;
 }
+
+export const SKILL_FOLDERS_BUSY = "Try again when your bots are idle.";
 
 export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
   const { store, cfg, listBotSkills, readBotSkillFile, stagedSkillListing, team } = deps;
@@ -175,8 +180,10 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
     if (m && method === "GET") {
       if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
       const index = readSkillLibraryIndex();
-      const skills: SkillsLibrarySkillWire[] = listLibrarySkills()
-        .map((listing): SkillsLibrarySkillWire => ({
+      const usage = skillUsageFor();
+      const skills: SkillsLibrarySkillUsageWire[] = listLibrarySkills()
+        .filter((listing) => usage[listing.name]?.state !== "archived")
+        .map((listing): SkillsLibrarySkillUsageWire => ({
           name: listing.name,
           description: listing.description,
           source: listing.source,
@@ -191,6 +198,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           assignedBots: store.bots
             .filter((bot) => bot.assignedSkills?.includes(listing.name) || (index[listing.name]?.everyBot === true && !librarySkillOptOuts(bot.id).has(listing.name)))
             .map((bot) => ({ id: bot.id, name: bot.name })),
+          ...(usage[listing.name] ? { usage: usage[listing.name] } : {}),
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
       return json(res, 200, { skills });
@@ -213,6 +221,34 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       });
       if ("error" in installed) return json(res, 422, { error: installed.error });
       return json(res, 201, { skill: installed });
+    }
+    if (path === "/api/skills-library-curator" && method === "GET") {
+      if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
+      return json(res, 200, curatorStatus());
+    }
+    if (path === "/api/skills-library-curator" && method === "POST") {
+      if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
+      const parsed = z.object({ action: z.enum(["run", "rollback"]) }).safeParse(await readBody(req));
+      if (!parsed.success) return json(res, 400, { error: "action must be run or rollback" });
+      if (deps.skillFoldersBusy()) return json(res, 409, { error: SKILL_FOLDERS_BUSY });
+      const result = parsed.data.action === "run" ? runCuratorPass(Date.now(), undefined, deps.skillsInUse?.()) : rollbackLastPass();
+      if ("error" in result) return json(res, 422, { error: result.error });
+      return json(res, 200, { result, status: curatorStatus() });
+    }
+    m = path.match(/^\/api\/skills-library\/([a-z0-9-]+)\/(pin|restore)$/);
+    if (m && method === "POST") {
+      if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
+      let result: { ok: true } | { error: string };
+      if (m[2] === "pin") {
+        const parsed = z.object({ pinned: z.boolean() }).safeParse(await readBody(req));
+        if (!parsed.success) return json(res, 400, { error: "pinned must be true or false" });
+        result = setSkillPinned(m[1]!, parsed.data.pinned);
+      } else {
+        if (deps.skillFoldersBusy()) return json(res, 409, { error: SKILL_FOLDERS_BUSY });
+        result = restoreSkill(m[1]!);
+      }
+      if ("error" in result) return json(res, 422, { error: result.error });
+      return json(res, 200, { ok: true, status: curatorStatus() });
     }
     m = path.match(/^\/api\/skills-library\/([a-z0-9-]+)$/);
     if (m && method === "GET") {
@@ -244,6 +280,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
         });
         if ("stale" in renamed) return json(res, 409, { error: "the skill changed since it was read — read it again first" });
         if ("error" in renamed) return json(res, 422, { error: renamed.error });
+        renameSkillUsage(m[1]!, renamed.name);
         return json(res, 200, { skill: renamed });
       }
       const result = body.enabled !== undefined

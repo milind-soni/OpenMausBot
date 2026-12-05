@@ -53,6 +53,7 @@ text and extra work can increase token usage.
 | `smartSetupChoices` | On | Offers model-written setup choices for a new bot when enough information is available. | Background model calls, subject to the bot's engine capabilities and the budget. If that engine has no one-off text call, an eligible configured [helper](memory.md#the-helper-model) may write the choices using its own provider and model. |
 | `autoRecall` | On | Recalls matching memory passages into turns. | Recalled text uses context. Disabling this does not disable memory storage or upkeep; see [Memory](memory.md). |
 | `skillsLibrary` | Off | Enables the shared skills store and its Skills settings. | Enables the library, not automatic conversation review. Skill use follows assignments and permissions. |
+| `skillCurator` | Off | Tidies the skills library: a library skill unused for 14 days is marked stale, after 30 days it is archived: its folder stays where it is, `usage.json` marks it archived and no bot is offered it. Age counts from the later of install and last use. Pinned skills are skipped. Requires `skillsLibrary`. | No model calls. Archived skills are kept: Restore brings one back, and Undo last tidy reverses the last pass. Only the five most recent curator backups are kept; older ones are deleted. An older release ignores `usage.json` and offers archived skills again. |
 | `roomMemoryCapture` | Off | Lets memory upkeep also read a member bot's room turns. | Extends the material processed by memory upkeep. |
 | `parallelRoomJobs` | On | Runs jobs assigned to several room members side by side, each in its own thread. Set to `false` to run them one at a time in the room's thread. | Allows concurrent engine work rather than sequential jobs. |
 | `acpPlanLines` | Off | Shows an ACP agent's plan as activity lines. | Each emitted line counts as a tool call wherever tool calls are counted; environment override below. |
@@ -60,6 +61,21 @@ text and extra work can increase token usage.
 | `savedSteps` | On | Allows saving and repeating computer tasks from their steps on a supported host. | Currently requires a Mac server. Enabling it does not add host support. |
 | `usbPhoneTakeover` | Off | Shows the server's USB Android phone live in the Screen panel and lets a person take it over from the bots. | Not offered on a Cloud home or a hosted workspace. The first use downloads the scrcpy server (734 KB) from GitHub. |
 | `allPlaces` | Off | In the desktop app, this computer's page is given every place that is the person's own (My Cloud, servers they connected or set up that say they are the one owner, and their computers at home) with each one's bots, for one list. | Read from this computer's own `config.json` only; other servers need no setting. While it and "together" are on, the app asks each such server for its bots once a minute while its window is in use, and keeps their names in `places-seen.json`. |
+
+With `skillsLibrary` on, every time a bot loads a library skill (a `Skill` call
+naming it, a read of its `SKILL.md`, or a saved workflow it starts with
+`run_workflow`, in a chat, a routine or a hand-off) its use count, time and bot
+are written to `<data>/skills-library/usage.json`, once per bot per turn;
+Settings shows them on each skill. An archived skill is refused wherever a bot
+would run it (`run_workflow`, resuming a paused run, `/name`), with one sentence
+that says to restore it in Settings, and is not counted. Before
+each curator pass, `index.json` and `usage.json` are copied to
+`<data>/skills-library/curator-backups/<time>/` with the pass's changes; the
+five most recent are kept and older ones deleted. A pass runs at most once a week, and
+only after no bot has had a turn for two hours; **Tidy now** runs one at once.
+Renaming a skill keeps its count. An archived skill keeps its name in the
+library, so a new skill under that name is refused until the archived one is
+restored and removed. A skill removed and installed again starts a new count.
 
 With `skillsLibrary` on, the every-bot skills a bot was taken off live in
 `<data>/skill-state/<bot id>/library-opt-out.json`. If that file is there but

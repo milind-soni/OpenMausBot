@@ -12,6 +12,7 @@ const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   threadTabs: { title: "settings.features.threadTabs", line: "settings.features.threadTabsLine" },
   suggestedReplies: { title: "settings.features.suggestedReplies", line: "settings.features.suggestedRepliesLine" },
   skillsLibrary: { title: "settings.features.skillsLibrary", line: "settings.features.skillsLibraryLine" },
+  skillCurator: { title: "skills.library.tidy", line: "skills.library.tidyLine" },
   promotions: { title: "settings.features.promotions", line: "settings.features.promotionsLine" },
 };
 
@@ -48,6 +49,7 @@ function FeatureRow({ name }: { name: Feature }) {
 export function FeaturesPage() {
   // The Skills section the library switch reveals is on the Bots page, which only Advanced lists.
   const { ctx } = useSettingsShell();
+  const libraryOn = useFeature("skillsLibrary");
   return (
     <SettingsGroup block="features">
       <SettingsRows>
@@ -55,6 +57,7 @@ export function FeaturesPage() {
         <FeatureRow name="threadTabs" />
         <FeatureRow name="suggestedReplies" />
         {ctx.advanced && <FeatureRow name="skillsLibrary" />}
+        {ctx.advanced && libraryOn && <FeatureRow name="skillCurator" />}
         <FeatureRow name="promotions" />
       </SettingsRows>
     </SettingsGroup>

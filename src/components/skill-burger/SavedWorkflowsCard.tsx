@@ -43,7 +43,7 @@ export function SavedWorkflowsCard({ botId, threadId }: { botId: string; threadI
   const { skills: all, error } = useSavedBurgers();
   const dispatch = useStoreDispatch();
   const advanced = useAdvancedMode();
-  const skills = all;
+  const skills = all?.filter((skill) => !skill.archived) ?? null;
   const [open, setOpen] = useState<string | null>(null);
   const { removed, problem, remove, undo } = useBurgerRemoval();
 
