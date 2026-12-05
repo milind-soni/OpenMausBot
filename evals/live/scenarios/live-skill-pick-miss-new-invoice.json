@@ -1,7 +1,7 @@
 {
   "id": "live-skill-pick-miss-new-invoice",
   "title": "Live: a bot leaves a learned library skill that does not fit",
-  "behavior": "Against a real model, a near-miss request (same words, different job) leaves the invoice-chaser library skill unloaded, so the curator's count stays at zero.",
+  "behavior": "Against a real model, a near-miss request (same words, different job) leaves the invoice-chaser library skill unloaded, so its use count stays at zero.",
   "bots": [
     {
       "key": "bot",

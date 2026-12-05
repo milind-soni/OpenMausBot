@@ -115,7 +115,6 @@ export function createSkillBurgerRuns(deps: {
       if (!parsed.success) return json(res, 400, { error: "run_workflow needs the Skill Burger's name." });
       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
       if (!found) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
-      if ("archived" in found) return json(res, 409, { error: found.archived });
       deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
       const envelope = await startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, runDeps(turn, controller.signal));
       return json(res, 200, finished(turn, parsed.data.name, envelope));
@@ -125,11 +124,6 @@ export function createSkillBurgerRuns(deps: {
       if (!parsed.success) return json(res, 400, { error: "Resume needs the run's token and your response." });
       const state = states.take(parsed.data.run, turn.botId);
       if (!state) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
-      const current = findWorkflowSkill(turn.botId, state.name, deps.root);
-      if (current && "archived" in current) {
-        states.save(state);
-        return json(res, 409, { error: current.archived });
-      }
       return json(res, 200, finished(turn, state.name, await resumeRun({ ...state, threadId: turn.threadId }, parsed.data.response, runDeps(turn, controller.signal))));
     }
     if (path === UNDO_PATH) {
@@ -138,7 +132,6 @@ export function createSkillBurgerRuns(deps: {
       if (!kept) return json(res, 404, { error: "There is nothing to undo with that id." });
       const found = findWorkflowSkill(turn.botId, kept.name, deps.root);
       if (!found) return json(res, 404, { error: "That Skill Burger is gone." });
-      if ("archived" in found) return json(res, 409, { error: found.archived });
       if (!turn.mayEditBurgers) return json(res, 403, { error: CANT_EDIT });
       const restored = replaceWorkflowSkill({ name: kept.name, workflow: kept.previous, sha256: kept.sha256, root: deps.root });
       if ("stale" in restored) return json(res, 409, { error: "The Skill Burger changed since; undo isn't safe now." });
@@ -151,7 +144,6 @@ export function createSkillBurgerRuns(deps: {
     if (!name || !edit.success) return json(res, 400, { error: `workflow_edit needs name and a change: ${edit.success ? "name" : edit.error.issues[0]?.message ?? ""}` });
     const found = findWorkflowSkill(turn.botId, name, deps.root);
     if (!found) return json(res, 404, { error: `No Skill Burger named "${name}" here.` });
-    if ("archived" in found) return json(res, 409, { error: found.archived });
     if (!turn.mayEditBurgers) return json(res, 403, { error: CANT_EDIT });
     const next = applyEdit(found.workflow, edit.data);
     if ("error" in next) return json(res, 422, next);

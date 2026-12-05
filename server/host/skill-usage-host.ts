@@ -1,28 +1,23 @@
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import type { AppConfig } from "../config.ts";
 import { stagedSkillSources } from "../drivers/antigravity-skills.ts";
-import { curatorArchivedSkills, readSkillLibraryIndex, skillsLibraryEnabled, skillsLibraryRoot } from "../skill-library.ts";
-import { recordSkillUses, SKILL_CURATOR_EVERY_DAYS, skillCuratorEnabled, skillsUsedByTools, tickSkillCurator } from "../skill-curator.ts";
+import { readSkillLibraryIndex, skillsLibraryEnabled, skillsLibraryRoot } from "../skill-library.ts";
+import { recordSkillUses, skillsUsedByTools } from "../skill-usage.ts";
 import type { Store } from "../store.ts";
 
-const TICK_MS = 15 * 60_000;
-
-export function startSkillCuratorHost(deps: {
+/** Counts library skill uses: each finished turn's Skill calls and SKILL.md reads, and saved workflows started with
+ * run_workflow (reported through `ran`), once per bot per turn. */
+export function startSkillUsageHost(deps: {
   bus: { subscribe(listener: (event: RuntimeEvent) => void): unknown };
-  store: Pick<Store, "activePath" | "botByThread" | "groupByThread" | "bots">;
+  store: Pick<Store, "activePath" | "botByThread" | "groupByThread">;
   cfg: () => AppConfig;
   ignore: (event: RuntimeEvent) => boolean;
-  busy: () => boolean;
-  inUse: () => ReadonlySet<string>;
 }): { ran(use: { name: string; botId: string; threadId: string }): void } {
-  let lastBotTurnAt = Date.now();
   const ranInTurn = new Map<string, Set<string>>();
   const turnKey = (threadId: string, botId: string) => `${threadId}\0${botId}`;
   deps.bus.subscribe((event) => {
     if (deps.ignore(event)) return;
-    if (event.type === "turn.started") lastBotTurnAt = Date.now();
     if (event.type !== "turn.completed" || !event.turnId) return;
-    lastBotTurnAt = Date.now();
     if (!skillsLibraryEnabled(deps.cfg())) return;
     setImmediate(() => recordTurnSkillUses(event.threadId, event.turnId!));
   });
@@ -34,8 +29,7 @@ export function startSkillCuratorHost(deps: {
         ranInTurn.delete(turnKey(threadId, botId));
         return names;
       };
-      const archived = curatorArchivedSkills();
-      const known = new Set(Object.keys(readSkillLibraryIndex()).filter((name) => !archived.has(name)));
+      const known = new Set(Object.keys(readSkillLibraryIndex()));
       if (!known.size) {
         if (threadBot) counted(threadBot.id);
         return;
@@ -56,20 +50,6 @@ export function startSkillCuratorHost(deps: {
       console.warn(`skill usage: could not record a turn: ${(error as Error).message}`);
     }
   };
-  setInterval(() => {
-    try {
-      tickSkillCurator({
-        enabled: () => skillCuratorEnabled(deps.cfg()),
-        everyDays: () => SKILL_CURATOR_EVERY_DAYS,
-        lastActivityAt: () => lastBotTurnAt,
-        busy: deps.busy,
-        inUse: deps.inUse,
-        log: (line) => console.log(line),
-      });
-    } catch (error) {
-      console.warn(`[skill-curator] pass failed: ${(error as Error).message}`);
-    }
-  }, TICK_MS).unref();
   return {
     ran({ name, botId, threadId }) {
       if (!skillsLibraryEnabled(deps.cfg())) return;

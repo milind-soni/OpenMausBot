@@ -1,7 +1,7 @@
 {
   "id": "live-skill-pick-fit-own-words",
   "title": "Live: a bot picks the matching learned library skill",
-  "behavior": "Against a real model, a request the invoice-chaser library skill covers makes the bot load it (a Skill call or a read of its SKILL.md), which the curator counts as a use.",
+  "behavior": "Against a real model, a request the invoice-chaser library skill covers makes the bot load it (a Skill call or a read of its SKILL.md), which counts as a use.",
   "bots": [
     {
       "key": "bot",

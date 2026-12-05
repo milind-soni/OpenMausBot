@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -85,14 +85,6 @@ it("refuses a conversation the person can't see or that isn't the bot's, and a r
   expect((await api("/api/skill-burgers", send("POST", { botId: bot, threadId: "t4" }))).status).toBe(422);
   expect((await api("/api/skill-burgers", send("POST", { name: "x", workflow: { version: 1 }, botId: bot }))).status).toBe(422);
   expect((await api("/api/skill-burgers", send("POST", { name: "x", workflow: {}, botId: "gone" }))).status).toBe(422);
-});
-
-it("marks a saved run the curator archived in the list", async () => {
-  const { api, bot, root } = await serve();
-  expect((await api("/api/skill-burgers", send("POST", { botId: bot, threadId: "t1", summary: "Send the invoice" }))).status).toBe(201);
-  expect(await names(api)).toEqual(["send-the-invoice"]);
-  writeFileSync(join(root, "usage.json"), JSON.stringify({ version: 1, skills: { "send-the-invoice": { uses: 0, seenAt: 0, state: "archived" } } }));
-  expect((await api("/api/skill-burgers")).body.skills).toEqual([expect.objectContaining({ name: "send-the-invoice", archived: true })]);
 });
 
 it("names a finished run with the bot's small text model, and says nothing when there is none", async () => {

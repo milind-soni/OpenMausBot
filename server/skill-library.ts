@@ -361,37 +361,15 @@ export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boo
 }
 
 /** Library skills this bot has: an explicit assignment, or every bot unless this bot opted out. */
-export function curatorArchivedSkills(root: string = skillsLibraryRoot()): ReadonlySet<string> {
-  try {
-    const parsed = z.object({ skills: z.record(z.string(), z.object({ state: z.string(), installedAt: z.string().optional() }).passthrough()) }).safeParse(JSON.parse(readFileSync(join(root, "usage.json"), "utf8")));
-    if (!parsed.success) return new Set();
-    const index = readSkillLibraryIndex(root);
-    return new Set(Object.entries(parsed.data.skills)
-      .filter(([name, record]) => record.state === "archived" && (record.installedAt === undefined || record.installedAt === index[name]?.importedAt))
-      .map(([name]) => name));
-  } catch {
-    return new Set();
-  }
-}
-
-export function archivedSkillRefusal(name: string): string {
-  return `"${name}" is archived because no bot used it for a month; to run it again, restore it in Settings → You and your bots → Skills library → Archived.`;
-}
-
-export function offeredLibrarySkills(root: string = skillsLibraryRoot()): LibrarySkillListing[] {
-  const archived = curatorArchivedSkills(root);
-  return listLibrarySkills(root).filter((skill) => !archived.has(skill.name));
-}
-
 export function librarySkillsForBot(botId: string, assigned: ReadonlySet<string>, owned: ReadonlySet<string>, dataDir: string = DATA_DIR): LibrarySkillListing[] {
   const optedOut = librarySkillOptOuts(botId, dataDir);
-  return offeredLibrarySkills(skillsLibraryRoot(dataDir)).filter((skill) => !owned.has(skill.name) && (assigned.has(skill.name) || (skill.everyBot && !optedOut.has(skill.name))));
+  return listLibrarySkills(skillsLibraryRoot(dataDir)).filter((skill) => !owned.has(skill.name) && (assigned.has(skill.name) || (skill.everyBot && !optedOut.has(skill.name))));
 }
 
 /** Library skills this bot can still add: not owned, not assigned, and not already on for every bot. */
 export function librarySkillsToOffer(botId: string, assigned: ReadonlySet<string>, owned: ReadonlySet<string>): LibrarySkillListing[] {
   const optedOut = librarySkillOptOuts(botId);
-  return offeredLibrarySkills().filter((entry) => !owned.has(entry.name) && !assigned.has(entry.name) && (!entry.everyBot || optedOut.has(entry.name)));
+  return listLibrarySkills().filter((entry) => !owned.has(entry.name) && !assigned.has(entry.name) && (!entry.everyBot || optedOut.has(entry.name)));
 }
 
 /** Drops one bot's assignment. A skill on for every bot is opted out here so the others keep it. */

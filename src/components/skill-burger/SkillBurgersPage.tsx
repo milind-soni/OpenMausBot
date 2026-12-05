@@ -3,7 +3,7 @@ import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { renameBurger, runBurgerIn, unarchiveBurger, useSavedBurgers, type SavedWorkflow } from "@/lib/skill-burger";
+import { renameBurger, runBurgerIn, useSavedBurgers, type SavedWorkflow } from "@/lib/skill-burger";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "../ToolPageShell";
@@ -71,7 +71,7 @@ function BurgerCard({ skill, onRemove }: { skill: SavedWorkflow; onRemove: () =>
               </span>
             )}
             items={[
-              ...(advanced && skill.canChange !== false && !skill.archived ? [{ key: "rename", label: t("skillBurger.menu.rename"), icon: <Pencil size={16} />, onSelect: () => setRenaming(skill.name) }] : []),
+              ...(advanced && skill.canChange !== false ? [{ key: "rename", label: t("skillBurger.menu.rename"), icon: <Pencil size={16} />, onSelect: () => setRenaming(skill.name) }] : []),
               ...(skill.canChange !== false ? [{ key: "delete", label: t("common.delete"), icon: <Trash2 size={16} />, onSelect: onRemove }] : []),
             ]}
           />
@@ -79,14 +79,8 @@ function BurgerCard({ skill, onRemove }: { skill: SavedWorkflow; onRemove: () =>
         <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-ink-secondary">
           <span className="shrink-0">{skill.layers.length === 1 ? t("skillBurger.layersOne") : t("skillBurger.layersMany", { count: skill.layers.length })}</span>
           {advanced && bot && <><span aria-hidden="true">·</span><span dir="auto" className="min-w-0 truncate">{t("skillBurger.card.madeBy", { name: bot.name })}</span></>}
-          {skill.archived && <span className="shrink-0 rounded bg-warning/10 px-1.5 py-0.5 text-warning">{t("skills.library.archivedTitle")}</span>}
         </p>
-        {skill.archived ? (
-          <button type="button" aria-label={t("skills.library.restoreNamed", { skill: skill.name })} className="ui-button ui-button-md self-start"
-            onClick={() => void unarchiveBurger(skill.name).catch((cause: unknown) => setProblem(cause instanceof Error && cause.message ? cause.message : t("skills.library.tidyError")))}>
-            {t("skills.library.restore")}
-          </button>
-        ) : runner && (
+        {runner && (
           <RunWithInputs skill={skill} onRun={(inputs) => runBurgerIn(dispatch, runner, skill.name, inputs)} className="ui-button ui-button-md self-start" />
         )}
         {problem && <p role="alert" className="text-[12px] text-danger">{problem}</p>}

@@ -25,11 +25,6 @@ function changed(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED));
 }
 
-export async function unarchiveBurger(name: string): Promise<void> {
-  await api(`/api/skills-library/${encodeURIComponent(name)}/restore`, { method: "POST", body: "{}" });
-  changed();
-}
-
 export async function saveBurger(input: { botId: string; threadId: string; summary?: string; name?: string } & DraftChoices): Promise<SavedWorkflow> {
   const { skill } = await api<{ skill: SavedWorkflow }>("/api/skill-burgers", { method: "POST", body: JSON.stringify(input) });
   changed();

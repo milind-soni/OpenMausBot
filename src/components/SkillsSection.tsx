@@ -11,8 +11,8 @@ import { Layer } from "./Layer";
 import { Select } from "./Select";
 import { serverFetch } from "@/lib/relay-server";
 import { SKILL_FILE_ACCEPT, skillFilesOf } from "@/lib/skill-files";
-import type { SkillCuratorStatusWire, SkillsLibrarySkillUsageWire } from "../../shared/skill-curator";
-import { SkillCuratorPanel, SkillPinButton, SkillPinnedTag, SkillStaleTag, SkillUsageLine } from "./SkillCuratorPanel";
+import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-usage";
+import { SkillUsageLine } from "./SkillUsageLine";
 
 export function filterLibrarySkills(
   skills: readonly SkillsLibrarySkillUsageWire[],
@@ -41,8 +41,6 @@ export function LibrarySkillMeta({ skill, botName }: { skill: SkillsLibrarySkill
       <span>{skill.version ? t("skills.library.version", { version: skill.version }) : t("skills.library.noVersion")}</span>
       <span>{t("skills.library.importedAt", { date: new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(skill.importedAt)) })}</span>
       <SkillUsageLine usage={skill.usage} botName={botName} />
-      <SkillPinnedTag usage={skill.usage} />
-      <SkillStaleTag usage={skill.usage} />
       {skill.tags.map((tag) => (
         <span key={tag} className="rounded bg-control px-1.5 py-0.5 font-mono">{tag}</span>
       ))}
@@ -69,7 +67,6 @@ export function SkillsSection() {
   const renameButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [curator, setCurator] = useState<SkillCuratorStatusWire | null>(null);
   const advanced = useAdvancedMode();
 
   const bots = useStoreSelector((state) => state.bots.filter((bot) => !bot.hidden), sameItems);
@@ -94,9 +91,6 @@ export function SkillsSection() {
       if (cancelled?.()) return;
       setSkills(body.skills ?? []);
       setError("");
-      void serverFetch("/api/skills-library-curator")
-        .then(async (curatorResponse) => curatorResponse.ok ? (await curatorResponse.json()) as SkillCuratorStatusWire : null)
-        .then((curatorBody) => { if (!cancelled?.()) setCurator(curatorBody); }, () => {});
     } catch (cause) {
       if (!cancelled?.()) setError(cause instanceof Error ? cause.message : t("skills.library.loadError"));
     } finally {
@@ -112,25 +106,6 @@ export function SkillsSection() {
       cancelled = true;
     };
   }, []);
-
-  const curatorAct = async (path: string, payload: unknown) => {
-    if (busy.current) return;
-    busy.current = true;
-    setWorking(path);
-    setError("");
-    try {
-      const response = await serverFetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
-      const body = (await response.json()) as { error?: string; result?: unknown };
-      if (!response.ok) throw new Error(body.error ?? t("skills.library.tidyError"));
-      await refresh();
-      return body.result;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("skills.library.tidyError"));
-    } finally {
-      busy.current = false;
-      setWorking("");
-    }
-  };
 
   const putAssignments = async (botId: string, name: string, remove: boolean) => {
     if (busy.current) return;
@@ -416,12 +391,6 @@ export function SkillsSection() {
                       <Pencil size={14} aria-hidden="true" />
                       {t("skills.library.rename")}
                     </button>
-                    <SkillPinButton
-                      name={skill.name}
-                      usage={skill.usage}
-                      disabled={Boolean(working || importing)}
-                      onPin={(pinned) => void curatorAct(`/api/skills-library/${encodeURIComponent(skill.name)}/pin`, { pinned })}
-                    />
                     <Switch
                       checked={skill.enabled}
                       aria-label={skill.enabled ? t("skills.library.disable", { skill: skill.name }) : t("skills.library.enable", { skill: skill.name })}
@@ -489,7 +458,6 @@ export function SkillsSection() {
               ))}
             </div>
           )}
-          {!loading && <SkillCuratorPanel status={curator} disabled={Boolean(working || importing)} act={curatorAct} />}
           {error && <div role="alert" className="mt-2 text-[12px] text-danger">{error}</div>}
         </div>
       </Card>
