@@ -2229,8 +2229,6 @@
   "advancedBack.body": "このデバイスは再び詳細モードになりました。「設定 → 詳細モード」でいつでもオフにできます。",
   "settings.openAtLogin.title": "ログイン時に開く",
   "settings.openAtLogin.subtitle": "このコンピューターにサインインしたときに {app} を開きます。自分で開かなくても、ボットとルーティンがすぐ使える状態になります。",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.openAtLogin.failed": "変更できませんでした。もう一度試すか、システム設定の「ログイン項目」を確認してください。",
   "settings.updatesConsent.title": "製品のお知らせをメールで受信",
   "settings.updatesConsent.subtitle": "新機能やヒントを月2回程度お届けします。配信はいつでも停止できます。",

@@ -2214,8 +2214,6 @@
   "advancedBack.body": "Perangkat ini kembali menggunakan mode lanjutan. Nonaktifkan kapan saja di Pengaturan → Mode lanjutan.",
   "settings.openAtLogin.title": "Buka saat masuk",
   "settings.openAtLogin.subtitle": "Buka {app} saat Anda masuk ke komputer ini, agar bot dan rutinitas Anda siap tanpa perlu membukanya sendiri.",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.openAtLogin.failed": "Tidak dapat mengubah ini. Coba lagi, atau periksa Item Masuk di pengaturan sistem Anda.",
   "settings.updatesConsent.title": "Kabar produk melalui email",
   "settings.updatesConsent.subtitle": "Fitur baru dan tips, sekitar dua kali sebulan. Anda dapat berhenti berlangganan kapan saja.",

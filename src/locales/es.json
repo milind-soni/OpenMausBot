@@ -6530,8 +6530,6 @@
   "sidebar.nav.teamFiles": "Archivos del equipo",
   "settings.followUp.subtitle": "Meterlo añade tu mensaje a lo que el bot hace ahora; ponerlo en cola lo ejecuta cuando termina el turno. {key} hace lo otro para un solo mensaje, y la flecha junto a Enviar también puede reiniciar el turno. Solo en este dispositivo.",
   "settings.openAtLogin.subtitle": "Abre {app} cuando inicias sesión en este ordenador, para que tus bots y rutinas estén listos sin abrirlo tú.",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.simple.advancedMode": "Muestra todos los controles, incluidas herramientas para creadores. No se borra nada en ningún caso.",
   "settings.simple.defaultBot": "Tu ayudante. Oculto, sigue trabajando y la búsqueda lo sigue encontrando.",
   "settings.simple.followUp": "{key} hace lo otro para un solo mensaje.",

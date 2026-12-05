@@ -1561,8 +1561,6 @@
   "settings.talk.failed": "تغییر این ممکن نشد. دوباره تلاش کنید.",
   "settings.openAtLogin.title": "باز شدن هنگام ورود",
   "settings.openAtLogin.subtitle": "{app} را هنگام ورود به این کامپیوتر باز کن، تا ربات‌ها و روتین‌های شما بدون اینکه خودتان آن را باز کنید آماده باشند.",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.openAtLogin.failed": "تغییر این ممکن نشد. دوباره تلاش کنید، یا Login Items را در تنظیمات سیستم خود بررسی کنید.",
   "settings.updates.startingDownload": "در حال شروع دانلود…",
   "settings.updates.preparing": "دانلود کامل شد. macOS در حال آماده‌سازی به‌روزرسانی است.",

@@ -4215,8 +4215,6 @@
   "settings.notificationFeed.subtitle": "Показувати дзвіночок біля правого краю вікна, що зберігає останні 500 сповіщень від усіх ботів, прочитаних чи ні.",
   "settings.notificationSounds.subtitle": "Відтворювати звук сповіщення цього комп’ютера, коли агент закінчив або потребує вас. Вимкніть, щоб лишити банери без звуку (зручно під час дзвінка, коли агент уже говорить з вами).",
   "settings.openAtLogin.subtitle": "Відкривати {app}, коли ви входите в цей комп’ютер, щоб боти й рутини були готові без ручного відкриття.",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.simple.advancedMode": "Показувати всі налаштування, зокрема інструменти для розробників. Нічого не видаляється в жодному разі.",
   "settings.simple.defaultBot": "Ваш помічник. Прихований, він працює далі, і пошук усе одно його знаходить.",
   "settings.simple.followUp": "{key} робить інше для одного повідомлення.",

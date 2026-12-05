@@ -2255,8 +2255,6 @@
   "advancedBack.body": "This device is on Advanced mode again. Turn it off any time in Settings → Advanced mode.",
   "settings.openAtLogin.title": "Open at login",
   "settings.openAtLogin.subtitle": "Open {app} when you sign in to this computer, so your bots and routines are ready without opening it yourself.",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.openAtLogin.failed": "Could not change this. Try again, or check Login Items in your system settings.",
   "settings.updatesConsent.title": "Product updates by email",
   "settings.updatesConsent.subtitle": "New features and tips, about twice a month. You can unsubscribe any time.",

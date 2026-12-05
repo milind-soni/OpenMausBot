@@ -6023,8 +6023,6 @@
   "sidebar.nav.teamFiles": "Ekip dosyaları",
   "settings.followUp.subtitle": "Ekleme mesajını botun şu an yaptığına katar; sıraya alma tur bitince çalıştırır. {key} tek bir mesaj için diğerini yapar, Gönder'in yanındaki ok da turu yeniden başlatabilir. Yalnızca bu cihazda.",
   "settings.openAtLogin.subtitle": "Bu bilgisayarda oturum açtığında {app} uygulamasını açar, böylece botların ve rutinlerin sen açmadan hazır olur.",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.simple.advancedMode": "Geliştirici araçları dahil her ayarı gösterir. Hiçbir şey silinmez.",
   "settings.simple.defaultBot": "Yardımcın. Gizliyken çalışmaya devam eder ve arama onu yine bulur.",
   "settings.simple.followUp": "{key} tek bir mesaj için diğerini yapar.",

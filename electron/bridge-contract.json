@@ -178,7 +178,6 @@
   "onSpeechTranscript",
   "openAtLogin",
   "openAtLogin.set",
-  "openAtLogin.setHidden",
   "openAtLogin.state",
   "openExternal",
   "openFolder",

@@ -7225,8 +7225,6 @@
   "defaultBot.show.subtitle": "Twój pomocnik do wszystkiego w aplikacji. Ukryty dalej pracuje, a wyszukiwanie wciąż go znajduje.",
   "settings.followUp.subtitle": "Włączenie dodaje wiadomość do tego, co bot teraz robi; kolejka uruchamia ją po końcu tury. {key} robi to drugie dla pojedynczej wiadomości, a strzałka obok Wyślij może też zacząć turę od nowa. Tylko na tym urządzeniu.",
   "settings.openAtLogin.subtitle": "Otwiera {app} po zalogowaniu się do tego komputera, aby boty i rutyny były gotowe bez ręcznego otwierania.",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.simple.advancedMode": "Pokazuje każde ustawienie, także narzędzia dla twórców. Nic nie jest usuwane w żadnym przypadku.",
   "settings.simple.defaultBot": "Twój pomocnik. Ukryty dalej pracuje, a wyszukiwanie wciąż go znajduje.",
   "settings.simple.followUp": "{key} robi to drugie dla pojedynczej wiadomości.",

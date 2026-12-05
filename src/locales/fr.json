@@ -3939,8 +3939,6 @@
   "settings.notificationFeed.subtitle": "Affiche une cloche sur le bord droit de la fenêtre qui garde les 500 dernières notifications de tous les bots, lues ou non.",
   "settings.notificationSounds.subtitle": "Joue le son d'alerte de cet ordinateur quand un agent a fini ou a besoin de vous. Désactivé, vous gardez les bannières sans le son (pratique en appel, quand l'agent vous parle déjà).",
   "settings.openAtLogin.subtitle": "Ouvre {app} quand vous vous connectez à cet ordinateur, pour que vos bots et routines soient prêts sans l'ouvrir vous-même.",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.simple.advancedMode": "Affiche chaque réglage, y compris les outils pour bâtisseurs. Rien n'est supprimé dans un cas comme dans l'autre.",
   "settings.simple.defaultBot": "Votre assistant. Masqué, il continue de travailler et la recherche le trouve toujours.",
   "settings.simple.followUp": "{key} fait l'autre pour un seul message.",

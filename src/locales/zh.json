@@ -2217,8 +2217,6 @@
   "advancedBack.body": "此设备已重新使用高级模式。随时可以在「设置 → 高级模式」中关闭。",
   "settings.openAtLogin.title": "登录时打开",
   "settings.openAtLogin.subtitle": "你登录这台电脑时自动打开 {app}，让你的机器人和例行任务随时就绪，无需手动打开。",
-  "settings.openAtLogin.hiddenTitle": "Start in the tray",
-  "settings.openAtLogin.hiddenSubtitle": "When this opens at login, stay out of sight in the tray or menu bar. Open the window from there when you want it.",
   "settings.openAtLogin.failed": "无法更改此项。请重试，或检查系统设置中的「登录项」。",
   "settings.updatesConsent.title": "通过邮件接收产品更新",
   "settings.updatesConsent.subtitle": "新功能和技巧，大约每月两次。你可以随时退订。",
