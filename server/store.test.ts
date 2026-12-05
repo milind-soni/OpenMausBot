@@ -26,6 +26,7 @@ import { SECTION_CONTEXTS_FILE, readSectionContext, writeSectionContext } from "
 import { TeamComputers } from "./team-computers.ts";
 import { allowsTool } from "../shared/tool-scope.ts";
 import { approvalModeFor } from "../shared/approval-mode.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
 
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
@@ -43,6 +44,17 @@ describe("Store", () => {
     expect(() => store.patchBot(bot.id, { toolScope: { allow: null } } as never)).toThrow(/tool selection/i);
     store.patchBot(bot.id, { toolScope: undefined } as never);
     expect(new Store(selection).bot(bot.id)).not.toHaveProperty("toolScope");
+  });
+
+  it("masks a stored bot-authored line for that bot only", () => {
+    const store = new Store(selection);
+    const owner = store.createBot({ name: "Owner" });
+    const other = store.createBot({ name: "Other" });
+    const remove = addHeldSecretScrubber((text, botId) => botId === owner.id ? text.replaceAll("apple", HELD_SECRET_MASK) : text);
+    try {
+      expect(store.appendMessage(owner.threadId, { role: "bot", kind: "text", text: "The word is apple." }).text).toBe(`The word is ${HELD_SECRET_MASK}.`);
+      expect(store.appendMessage(other.threadId, { role: "bot", kind: "text", text: "The word is apple." }).text).toBe("The word is apple.");
+    } finally { remove(); }
   });
 
   it("gives an app the bot's Apps switch turned on its tools, on load and whenever the switch changes", () => {
