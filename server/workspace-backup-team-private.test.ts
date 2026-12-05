@@ -9,6 +9,7 @@ import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBackup } from "./workspace-backup.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts";
+import { readRegistryFolder } from "./registry-folder.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 
 const BOB = "p_bobbobbobbobbobbobbob1";
@@ -87,7 +88,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
   it("knows the private conversations from who opened them: a member's own chats, never the team's, a room's or an outside marker's", () => {
     const root = directory();
     teamData(root);
-    const files = { starters: join(root, "thread-starters.json"), groups: join(root, "groups.json"), bots: join(root, "bots.json") };
+    const files = { starters: join(root, "thread-starters.json"), registry: readRegistryFolder(root) };
     expect(teamPrivateThreads(files, { OMB_CLOUD_ROLE: "home" })).toBeNull();
     const privacy = teamPrivateThreads(files, { OMB_CLOUD_ROLE: "team" })!;
     expect([...privacy.threads].sort()).toEqual(["bob-chat", "bobs-inbox", "bobs-own-main"]);
