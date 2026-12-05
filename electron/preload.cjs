@@ -539,7 +539,7 @@ const bridge = {
   /** Update all on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender again). */
   updateAll: {
     survey: (fresh) => ipcRenderer.invoke("update-all:survey", fresh === true),
-    start: (ids, withApp) => ipcRenderer.invoke("update-all:start", ids, withApp === true),
+    start: (ids, withApp, engines) => ipcRenderer.invoke("update-all:start", ids, withApp === true, Array.isArray(engines) ? engines : []),
     retry: (id) => ipcRenderer.invoke("update-all:retry", id),
     onState: (cb) => {
       ipcRenderer.invoke("update-all:state").then((view) => cb(view)).catch(() => {});
