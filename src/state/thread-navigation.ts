@@ -1,6 +1,6 @@
 import { notificationTrayPinned } from "@/lib/notification-preferences";
 import { newestWaitingHandoff } from "@/lib/handoff";
-import { openPersonWait, restingOnPerson } from "../../shared/person-wait";
+import { openPersonWait, overtakenQuestions, restingOnPerson } from "../../shared/person-wait";
 import { visibleMessages } from "./snapshot-navigation";
 import type { Action, AppState, Bot } from "./store";
 import { openOwnTeamChat, teamChats } from "./team-chats";
@@ -120,7 +120,8 @@ function waitingMessageId(bot: BotRow): string | undefined {
   const path = visibleMessages({ messages: bot.messages, activeLeafId: bot.activeLeafId });
   const task = bot.tasks?.find((candidate) => candidate.threadId === bot.threadId);
   const openWait = task ? task.busy : bot.busy;
-  return newestWaitingHandoff(path) ?? (openWait ? openPersonWait(path) : restingOnPerson(path))?.messageId;
+  // A running turn's approval still counts; a question the person has written past does not, busy or not.
+  return newestWaitingHandoff(path) ?? (openWait ? openPersonWait(path, overtakenQuestions(path, false)) : restingOnPerson(path))?.messageId;
 }
 
 export function focusSwitchedWait(dispatch: (action: Action) => void, state: AppState, botId: string, threadId: string): void {

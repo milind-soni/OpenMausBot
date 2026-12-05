@@ -74,6 +74,19 @@ describe("a click on a bot's row or tile", () => {
     expect(opened(bot, false)).toEqual([{ type: "select", id: "cos" }]);
   });
 
+  it("skips a question the person wrote past while the task is busy, but keeps its approval", () => {
+    const approval: Message = { ...question, id: "approval", card: { ...question.card!, requestId: "approve", tool: "Bash" } };
+    const reply: Message = { id: "reply", at: 3, role: "user", kind: "text", text: "Send me the weekly report." };
+    const busy = { ...waiting, tasks: [{ threadId: "main", activity: "waiting-on-you", busy: true }] };
+    const passed = { ...busy, messages: [{ ...question, at: 2 }, reply] };
+    const approving = { ...busy, messages: [approval, { ...question, at: 2 }, reply] };
+    expect(opened(passed, false)).toEqual([{ type: "select", id: "cos" }]);
+    expect(opened(approving, false)).toEqual([
+      { type: "select", id: "cos" },
+      { type: "focusMessage", threadId: "main", messageId: "approval" },
+    ]);
+  });
+
   it("lands on the thread the dot is about, by the switch alone so the thread left behind stays unread", () => {
     expect(opened(chief([work]), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "work" }]);
   });
