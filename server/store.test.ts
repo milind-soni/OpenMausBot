@@ -614,6 +614,14 @@ describe("Store", () => {
     expect(store.bot(bot.id)?.newThreadModel).toBeUndefined();
   });
 
+  it("drops an image route whose engine is retired", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchBot(bot.id, { imageModelSelection: { instanceId: "spare", model: "claude-opus-5" } });
+    store.retireInstances(new Set(["spare"]), selection(), { canWorkOnCloud: false, keepCloud: () => false });
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
+  });
+
   it("createBot seeds a greeting without promising engine-specific tools", () => {
     const store = new Store(selection, undefined, undefined, "en");
     const bot = store.createBot();
