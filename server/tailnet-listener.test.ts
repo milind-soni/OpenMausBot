@@ -49,6 +49,12 @@ describe("a tailnet share's configuration", () => {
     expect(tailnetShareFromEnv({ OMB_TAILNET_NAME: NAME })).toEqual({ name: NAME, addresses: "interface" });
     expect(tailnetShareFromEnv({ OMB_TAILNET_NAME: NAME, OMB_TAILNET_SERVED: `https://${NAME}` })).toEqual({ name: NAME, served: `https://${NAME}` });
   });
+
+  it("keeps listening on the tailnet when openmausbot serve --tailscale lands on 8443 because 443 is taken", () => {
+    expect(tailnetShareFromEnv({ OMB_TAILNET_NAME: NAME, OMB_TAILNET_SERVED: `https://${NAME}:8443` }))
+      .toEqual({ name: NAME, served: `https://${NAME}:8443`, addresses: "interface" });
+    expect(tailnetShareFromEnv({ OMB_TAILNET_NAME: NAME, OMB_TAILNET_SERVED: `https://${NAME}:443` })).toEqual({ name: NAME, served: `https://${NAME}` });
+  });
 });
 
 describe("who a tailnet listener answers", () => {
