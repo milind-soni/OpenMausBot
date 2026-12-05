@@ -2,7 +2,8 @@
 // sidebar and bot panel over fake bridges, with no server behind them: This computer, My Cloud and a Mac mini saved by hand.
 // ?mode=simple|advanced &skin=midnight|daylight &places=1|3 (1: This computer alone) &mini=online|offline|reconnecting|signedout|old|none
 //  &together=on|off (Show bots together) &page=computer|cloud (My Cloud's own page) &offer=0 (no Make … my home)
-//  &open=newbot|newbot-on|change|confirm (opened once the page is up) &select=<bot id> &panel=0 &width=<px>
+//  &open=newbot|newbot-on|change|confirm (opened once the page is up) &select=<bot id> &panel=0|only (only: the bot's panel
+//  alone, full width, for a narrow picture) &width=<px>
 import { StrictMode, useEffect, useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import type { RailPlace, RailState } from "@/lib/places";
@@ -110,6 +111,7 @@ function Gallery() {
   const value = { state, dispatch, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
   return (
     <StoreContext.Provider value={value as never}>
+      {params.get("panel") === "only" ? <div className="flex h-dvh w-full overflow-hidden bg-app text-ink [&>*]:w-full">{selected && <BotSettingsDialog key="settings" bot={selected} />}</div> :
       <div className="flex h-dvh w-full overflow-hidden bg-app text-ink" style={width ? { width } : undefined}>
         {!onePlace && <div className="relative flex w-[44px] shrink-0 flex-col items-center border-e border-hairline/60 bg-sidebar pt-3 max-sm:hidden"><PlacesRail chrome /></div>}
         <div className="flex h-full w-[280px] shrink-0 max-sm:w-full"><Sidebar open onClose={() => {}} /></div>
@@ -117,7 +119,7 @@ function Gallery() {
           {selected && <div className="flex h-[50px] shrink-0 items-center gap-2 px-4"><BotAvatar bot={selected} size={24} /><span className="truncate text-[14px] font-medium text-ink">{selected.name}</span></div>}
         </main>
         {selected && state.settingsOpen && <div className="relative flex h-full shrink-0 max-md:hidden"><BotSettingsDialog key="settings" bot={selected} /></div>}
-      </div>
+      </div>}
     </StoreContext.Provider>
   );
 }

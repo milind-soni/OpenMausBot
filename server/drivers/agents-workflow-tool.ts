@@ -67,7 +67,7 @@ export async function callWorkflowTool(name: string, args: Json, context: ToolCa
 export const WORKFLOW_TOOL_DEFINITIONS = [
   {
     name: RUN_WORKFLOW_TOOL,
-    description: "Run a saved Skill Burger exactly, without redoing it by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps that need your judgement; do them, then call again with resume and response.",
+    description: "Run a saved Skill Burger exactly, not by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps needing your judgement; do them, then call again with resume and response. Also runs a skill whose references/script.md holds a program; see script-burgers.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

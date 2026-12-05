@@ -106,6 +106,82 @@ describe("PATCH /api/bots/:id memory model", () => {
   });
 });
 
+describe("PATCH /api/bots/:id image model", () => {
+  const chosen = (raw: unknown): { ok: true; selection: ModelSelection } => {
+    const row = raw as ModelSelection;
+    return { ok: true, selection: { instanceId: row.instanceId, model: row.model } };
+  };
+
+  it("saves an image-capable model and clears it with null", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const codex = { instanceId: "codex", driverKind: "codex", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "codex" ? codex : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    const saved = await patch(bot.id, { imageModelSelection: { instanceId: "codex", model: "gpt-6" } });
+    expect(saved.status).toBe(200);
+    expect(store.bot(bot.id)?.imageModelSelection).toEqual({ instanceId: "codex", model: "gpt-6" });
+
+    expect((await patch(bot.id, { imageModelSelection: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
+  });
+
+  it("refuses an engine that never receives images", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const textOnly = { instanceId: "text", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "text" ? textOnly : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    expect(await patch(bot.id, { imageModelSelection: { instanceId: "text", model: "claude-sonnet-5" } }))
+      .toEqual({ status: 400, body: { error: "This AI cannot receive images." } });
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
+  });
+
+  it("reuses the backup compatibility rule for workspace and tools", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true, composioMcp: true } } } as unknown as ProviderInstance;
+    const openai = { instanceId: "openai", driverKind: "openai-compat", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const { bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    expect(await patch(bot.id, { imageModelSelection: { instanceId: "openai", model: "gpt-5" } }))
+      .toEqual({ status: 400, body: { error: "The backup cannot use the same workspace." } });
+  });
+
+  it("refuses an image engine that cannot hold the bot's approval level", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const codex = { instanceId: "codex", driverKind: "codex", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const { bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "codex" ? codex : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => false,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    expect(await patch(bot.id, { imageModelSelection: { instanceId: "codex", model: "gpt-6" } }))
+      .toEqual({ status: 400, body: { error: "This image AI does not support this bot's approval level." } });
+  });
+
+  it("stores nothing when the image model is the main one", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: () => claude },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    expect((await patch(bot.id, { imageModelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
+  });
+});
+
 describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   it("skips the guard when pinning a bot to the host it already uses", async () => {
     const { bot, patch } = fixture();

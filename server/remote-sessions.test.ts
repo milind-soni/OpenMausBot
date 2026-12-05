@@ -230,6 +230,10 @@ describe("before pairing", () => {
       jobs: true,
       // A server nobody else signs in to can be its owner's bots' home: it takes their move once they pair.
       move: 1,
+      // And it holds and takes one bot moving between that owner's places.
+      botMove: 1,
+      // The same server takes the link its owner's other places make to it, several at once.
+      botLink: 3,
     });
     const refused = await call("/api/bots", { headers: remote("10.0.0.1") });
     expect(refused.status).toBe(403);
