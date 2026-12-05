@@ -4,7 +4,9 @@ import { z } from "zod";
 
 import type { AppPointedRef } from "../shared/app.ts";
 import { isPointRange, POINT_LIMITS, pointedLabel, type PointRange } from "../shared/app-frame/point.ts";
+import type { BrowserPick } from "../shared/browser-pick.ts";
 import { appRow } from "./chat-apps.ts";
+import { browserBlock, browserPickSchema, browserRef } from "./pointed-browser.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
 import { clean, recordsBlock } from "./records-block.ts";
 import { userError, type UserError } from "./user-errors.ts";
@@ -22,7 +24,9 @@ const part = z.object({
 }).strict().refine(({ range, text }) => range
   ? Boolean(clean(text, POINT_LIMITS.selection)) && Array.from(text).length <= POINT_LIMITS.selection
   : text.length <= POINT_LIMITS.text * 2);
-const parts = z.array(part).min(1).max(POINT_LIMITS.perMessage);
+const parts = z.array(z.union([browserPickSchema, part])).min(1).max(POINT_LIMITS.perMessage);
+type PagePick = z.infer<typeof part>;
+const isBrowser = (item: PagePick | BrowserPick): item is BrowserPick => "kind" in item && item.kind === "browser";
 
 const BAD = `pointed must list 1 to ${POINT_LIMITS.perMessage} parts of a page in this conversation.`;
 const NOTE = "While writing this message the person pointed at parts of your page. To change them, call show_html with that page's app_id.";
@@ -35,8 +39,12 @@ export function preparePointed(store: Pick<AgentCardStore, "messagesFor">, threa
   const parsed = parts.safeParse(value);
   if (!parsed.success) return { ok: false, status: 400, error: BAD };
   // Numbered across the whole message, as the composer's chips and the page's outlines are.
-  const byPage = new Map<string, Array<{ pick: z.infer<typeof part>; number: number }>>();
-  parsed.data.forEach((pick, index) => byPage.set(pick.appId, [...(byPage.get(pick.appId) ?? []), { pick, number: index + 1 }]));
+  const byPage = new Map<string, Array<{ pick: PagePick; number: number }>>();
+  const browser: Array<{ pick: BrowserPick; number: number }> = [];
+  parsed.data.forEach((pick, index) => {
+    if (isBrowser(pick)) browser.push({ pick, number: index + 1 });
+    else byPage.set(pick.appId, [...(byPage.get(pick.appId) ?? []), { pick, number: index + 1 }]);
+  });
   const blocks: string[] = [];
   for (const [appId, picks] of byPage) {
     const row = appRow(store, threadId, appId);
@@ -59,7 +67,7 @@ export function preparePointed(store: Pick<AgentCardStore, "messagesFor">, threa
   }
   return {
     ok: true,
-    block: `${NOTE}\n${blocks.join("\n")}\n\n`,
-    refs: parsed.data.map((pick) => ({ appId: pick.appId, label: pointedLabel(pick) ?? `<${pick.tag}>` })),
+    block: `${blocks.length ? `${NOTE}\n${blocks.join("\n")}\n\n` : ""}${browser.length ? `${browserBlock(browser)}\n\n` : ""}`,
+    refs: parsed.data.map((pick) => (isBrowser(pick) ? browserRef(pick) : { appId: pick.appId, label: pointedLabel(pick) ?? `<${pick.tag}>` })),
   };
 }

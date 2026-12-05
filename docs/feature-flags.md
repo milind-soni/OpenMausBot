@@ -60,6 +60,7 @@ text and extra work can increase token usage.
 | `savedSteps` | On | Allows saving and repeating computer tasks from their steps on a supported host. | Currently requires a Mac server. Enabling it does not add host support. |
 | `usbPhoneTakeover` | Off | Shows the server's USB Android phone live in the Screen panel and lets a person take it over from the bots. | Not offered on a Cloud home or a hosted workspace. The first use downloads the scrcpy server (734 KB) from GitHub. |
 | `allPlaces` | Off | In the desktop app, this computer's page is given every place that is the person's own (My Cloud, servers they connected or set up that say they are the one owner, and their computers at home) with each one's bots, for one list. | Read from this computer's own `config.json` only; other servers need no setting. While it and "together" are on, the app asks each such server for its bots once a minute while its window is in use, and keeps their names in `places-seen.json`. |
+| `browserAnnotate` | Off | Adds **Point at page** to the menu of a bot's browser in the Screen panel: point at a part of the page, mark an area or draw on it, and the picks go with the next message as numbered chips. Settings → Features shows it as **Point at the browser**. | Each pick adds a short record (the part's words, selector, box and page address) and a cropped picture to that message. |
 
 With `skillsLibrary` on, the every-bot skills a bot was taken off live in
 `<data>/skill-state/<bot id>/library-opt-out.json`. If that file is there but

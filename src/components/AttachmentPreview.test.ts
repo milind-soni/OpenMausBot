@@ -10,6 +10,7 @@ import {
   AttachedFileChips,
   AttachedImageGallery,
   AttachmentPreviewDialog,
+  AttachmentThumbnail,
   MarkdownImagePreview,
   OutsideWorkspaceFile,
   canonicalDownloadFilename,
@@ -46,6 +47,22 @@ describe("attachment image navigation", () => {
     expect(imageGalleryLayout(1)).toContain("grid-cols-1");
     expect(imageGalleryLayout(2)).toContain("grid-cols-2");
     expect(imageGalleryLayout(3)).toContain("sm:grid-cols-3");
+  });
+});
+
+describe("a picture in a sent message", () => {
+  it("gives its box the picture's own pixel size, the most a sent message draws it at", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(AttachmentThumbnail, { image: { src: "blob:pick", name: "example.com-element-1.png" }, onPreview: () => undefined })));
+    const img = host.querySelector("img")!;
+    Object.defineProperty(img, "naturalWidth", { value: 56 });
+    Object.defineProperty(img, "naturalHeight", { value: 23 });
+    await act(async () => { img.dispatchEvent(new Event("load")); });
+    const box = host.firstElementChild as HTMLElement;
+    expect([box.style.getPropertyValue("--image-w"), box.style.getPropertyValue("--image-h")]).toEqual(["56px", "23px"]);
+    act(() => root.unmount());
+    host.remove();
   });
 });
 
