@@ -95,9 +95,7 @@ export interface AcpConfig {
 
 /** Per-CLI specifics plugged into the shared ACP runtime; `askTool` is the native tool `questionRequests` come from. */
 export interface AcpSupport extends AcpDriverHooks, QuietHints {
-  questionRequests?: Readonly<Record<string, AcpQuestionRequest>>; askTool?: string;
-  /** The engine raises no approval requests, so it may control this computer only on a Full access turn. */
-  localComputerFullAccessOnly?: boolean;
+  questionRequests?: Readonly<Record<string, AcpQuestionRequest>>; askTool?: string; /** No approval requests: This computer only on a Full access turn. */ localComputerFullAccessOnly?: boolean;
   /** Verified native catalog parameters, applied before both new and restored sessions. */
   toolScopeSessionParams?(turn: SendTurnInput, initializeResult: unknown, hasMcp: boolean,
     context: { config: AcpConfig; env: Record<string, string | undefined>; cwd: string }): Record<string, unknown>;
