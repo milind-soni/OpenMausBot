@@ -54,6 +54,21 @@ describe("the device list", () => {
     expect(mini!.actions.some((action) => action.type === "pair-again" || action.type === "retry")).toBe(false);
   });
 
+  it("reads a server set up over ssh by its tunnel first: Connecting… while it opens, whatever the last check said", () => {
+    const garage = { id: "garage", kind: "remote" as const, name: "Garage", origin: "http://127.0.0.1:47011", ssh: { target: "ada@192.168.1.40", remotePort: 8799, localPort: 47011, folder: ".openmausbot-server" } };
+    const row = (tunnel: NonNullable<DeviceSources["tunnels"]>[string], over: Partial<ServerStatus> = {}) =>
+      build({ places: places([garage]), statuses: [status("garage", over)], tunnels: { garage: tunnel } })[1]!;
+    const kinds = (device: ReturnType<typeof row>) => device.actions.map((action) => action.type);
+    expect(row({ state: "connecting" })).toMatchObject({ route: "ssh", status: "offline", note: "connecting" });
+    expect(row({ state: "connecting" }).live).toBeUndefined();
+    expect(kinds(row({ state: "connecting" })), "nothing to press while it opens").toEqual(["switch", "uninstall", "remove"]);
+    expect(row({ state: "connecting" }, { state: "cantReach", reach: "not-running" }).reach, "the old check's reason waits for the tunnel").toBeUndefined();
+    expect(row({ state: "up" })).toMatchObject({ status: "online", live: true });
+    expect(row({ state: "up" }, { behind: true })).toMatchObject({ status: "attention", note: "update" });
+    expect(row({ state: "down", problem: "unreachable" })).toMatchObject({ status: "offline", note: "unreachable" });
+    expect(kinds(row({ state: "down", problem: "unreachable" }))).toEqual(["switch", "reconnect", "uninstall", "remove"]);
+  });
+
   it("leaves out the place on screen and this computer's own environments", () => {
     const devices = build({ places: { ...places([{ id: "home", kind: "remote", name: "My Cloud", origin: "https://a.mausbot.cloud", home: true }, { id: "env2", kind: "local", name: "Work", dataDir: "/x" }]), activeId: "home" } });
     expect(devices.map((device) => device.id)).toEqual(["here"]);
