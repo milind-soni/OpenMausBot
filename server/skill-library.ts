@@ -13,7 +13,7 @@ import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
 import { isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { replaySkillRenameRecovery, skillRenameRecoveryPending, writeSkillRenameRecovery, type RenameRecoveryBot, type SkillRenameRecovery } from "./skill-rename-recovery.ts";
-import { DEPARTMENT_SKILLS_FILE, readDepartmentSkills, setSkillDepartments, type DepartmentSkills } from "./department-skills.ts";
+import { DEPARTMENT_SKILLS_FILE, isDepartmentAssignments, readDepartmentSkills, setSkillDepartments, type DepartmentSkills } from "./department-skills.ts";
 
 export function skillsLibraryEnabled(cfg: AppConfig): boolean {
   return cfg.features?.skillsLibrary === true;
@@ -649,6 +649,7 @@ function renamedReferenceText(file: SkillRenameRecovery["references"][number]["f
       if (moved) after = `${JSON.stringify(moved, null, 2)}\n`;
     } else {
       if (!isRecord(value)) throw new Error("invalid library references");
+      if (file === DEPARTMENT_SKILLS_FILE && !isDepartmentAssignments(value)) throw new Error("invalid department skills");
       if (file === "pending-assignments.json" || file === DEPARTMENT_SKILLS_FILE) changed = moveNamesInLists(value, from, to);
       if (file === "shared-assignments.json") changed = moveNamesInBotMaps(value, from, to);
       if (file === "skill-burger-savers.json") changed = moveTopLevelKey(value, from, to);

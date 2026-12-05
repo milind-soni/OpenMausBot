@@ -150,6 +150,12 @@ export function useManagedSkills(bot: Bot) {
         await refresh();
         return;
       }
+      // A department passes the skill to all its bots: switching it off here opts this bot out, not the whole library.
+      if (fromDepartment(skill) && skill.enabled) {
+        await api(`/api/bots/${bot.id}/skills-library/${encodeURIComponent(skill.name)}`, { method: "DELETE" });
+        await refresh();
+        return;
+      }
       if (skill.origin === "library" && skill.enabled) {
         await api(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
           method: "PATCH",

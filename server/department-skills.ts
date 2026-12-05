@@ -8,7 +8,14 @@ import { isSkillName } from "../shared/skill-md.ts";
 
 export const DEPARTMENT_SKILLS_FILE = "department-skills.json";
 
-const assignmentsSchema = z.record(z.string(), z.array(z.string()));
+const assignmentsSchema = z.record(z.string(), z.array(z.string().refine(isSkillName)));
+
+/** Whether `value` is a whole, valid department skills record; anything else is left as it is. */
+export function isDepartmentAssignments(value: unknown): value is Record<string, string[]> {
+  return assignmentsSchema.safeParse(value).success;
+}
+
+const has = (assignments: Record<string, string[]>, key: string): boolean => Object.hasOwn(assignments, key);
 
 type AssignmentsRead = { assignments: Record<string, string[]> } | { error: string };
 
@@ -17,14 +24,12 @@ function readAssignmentsState(root: string): AssignmentsRead {
   try {
     text = readFileSync(join(root, DEPARTMENT_SKILLS_FILE), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { assignments: {} };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { assignments: Object.create(null) };
     return { error: "the department skills file could not be read" };
   }
   try {
     const parsed = assignmentsSchema.safeParse(JSON.parse(text));
-    if (parsed.success) {
-      return { assignments: Object.fromEntries(Object.entries(parsed.data).map(([key, names]) => [key, names.filter(isSkillName)])) };
-    }
+    if (parsed.success) return { assignments: Object.assign(Object.create(null), parsed.data) };
   } catch {}
   return { error: "the department skills file is invalid" };
 }
@@ -49,14 +54,14 @@ export function readDepartmentSkills(root: string): DepartmentSkills {
     unreadableWarned.add(root);
     console.warn(`Department skills in ${root} can't be read (${state.error}); no department passes on a library skill until it is fixed.`);
   }
-  const assignments = "error" in state ? {} : state.assignments;
+  const assignments: Record<string, string[]> = "error" in state ? Object.create(null) : state.assignments;
   const keys = departmentKeys();
   return {
     forSection: (section) => {
       const key = keys.get(sectionContextKey(section));
-      return key && assignments[key] ? new Set(assignments[key]) : NONE;
+      return key && has(assignments, key) ? new Set(assignments[key]) : NONE;
     },
-    withSkill: (skill) => [...keys].filter(([, key]) => assignments[key]?.includes(skill)).map(([name]) => name),
+    withSkill: (skill) => [...keys].filter(([, key]) => has(assignments, key) && assignments[key]!.includes(skill)).map(([name]) => name),
   };
 }
 
@@ -79,9 +84,9 @@ export function setSkillDepartments(
   } catch {
     return { error: "the departments could not be read" };
   }
-  const next: Record<string, string[]> = {};
+  const next: Record<string, string[]> = Object.create(null);
   for (const [name, key] of known) {
-    const names = new Set((state.assignments[key] ?? []).filter((one) => one !== skill));
+    const names = new Set((has(state.assignments, key) ? state.assignments[key]! : []).filter((one) => one !== skill));
     if (wanted.has(name)) names.add(skill);
     if (names.size) next[key] = [...names].sort();
   }

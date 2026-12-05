@@ -123,7 +123,10 @@ describe("skills library routes through an isolated HTTP fixture", () => {
     expect((await api("GET", `/api/bots/${member}/skills`)).body.skills).toEqual([]);
     expect((await api("DELETE", `/api/bots/${member}/skills-library/order-audit`)).status).toBe(404);
 
+    expect((await api("GET", `/api/bots/${teammate}/skills`)).body.skills).toEqual([expect.objectContaining({ name: "order-audit", via: "department" })]);
     expect(await api("PATCH", "/api/skills-library/order-audit", { departments: [] })).toMatchObject({ status: 200, body: { departments: [] } });
-    expect((await api("GET", `/api/bots/${member}/skills`)).body.skills).toEqual([]);
+    expect((await api("GET", `/api/bots/${teammate}/skills`)).body.skills).toEqual([]);
+    const cleared = (await api("GET", "/api/skills-library")).body.skills.find((skill: { name: string }) => skill.name === "order-audit");
+    expect(cleared).toMatchObject({ departments: [], assignedBots: [] });
   });
 });

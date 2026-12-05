@@ -140,6 +140,51 @@ describe("department library skills", () => {
     }
   });
 
+  it("treats a file with an invalid skill name as damaged", () => {
+    const sales = department("sales");
+    const name = librarySkill("strict");
+    library.setLibrarySkillDepartments(name, [sales]);
+    const path = join(library.skillsLibraryRoot(), DEPARTMENT_SKILLS_FILE);
+    const good = readFileSync(path, "utf8");
+    const key = sections.departmentKeys().get(sales)!;
+    const bad = JSON.stringify({ ...JSON.parse(good), [key]: [name, "Not A Skill"] });
+    writeFileSync(path, bad);
+    try {
+      expect(names({ id: unique("bot"), section: sales })).not.toContain(name);
+      expect(library.setLibrarySkillDepartments(name, [])).toHaveProperty("error");
+      expect(readFileSync(path, "utf8")).toBe(bad);
+    } finally {
+      writeFileSync(path, good);
+    }
+  });
+
+  it("refuses a skill rename while the department file is invalid, and leaves it as it is", () => {
+    const from = librarySkill("rename-blocked");
+    const path = join(library.skillsLibraryRoot(), DEPARTMENT_SKILLS_FILE);
+    const good = readFileSync(path, "utf8");
+    const bad = JSON.stringify({ ...JSON.parse(good), broken: 42, other: [from] });
+    writeFileSync(path, bad);
+    try {
+      const sha256 = library.readSkillLibraryIndex()[from]!.sha256;
+      expect(library.renameLibrarySkill({ from, to: unique("rename-target"), expectSha256: sha256 })).toHaveProperty("error");
+      expect(readFileSync(path, "utf8")).toBe(bad);
+      expect(library.readSkillLibraryIndex()[from]).toBeDefined();
+    } finally {
+      writeFileSync(path, good);
+    }
+  });
+
+  it("handles a department whose name is a built-in object property", () => {
+    const file = JSON.parse(readFileSync(sections.SECTION_CONTEXTS_FILE, "utf8")) as { sections: string[] };
+    writeFileSync(sections.SECTION_CONTEXTS_FILE, JSON.stringify({ ...file, sections: [...file.sections, "constructor"] }));
+    const name = librarySkill("builtin-name");
+
+    expect(names({ id: unique("bot"), section: "constructor" })).not.toContain(name);
+    expect(library.setLibrarySkillDepartments(name, ["constructor"])).toEqual({ departments: ["constructor"] });
+    expect(names({ id: unique("bot"), section: "constructor" })).toContain(name);
+    expect(departmentsOf(name)).toEqual(["constructor"]);
+  });
+
   it("keeps the department's grant when the skill is renamed", () => {
     const sales = department("sales");
     const from = librarySkill("before-rename");

@@ -135,6 +135,15 @@ describe("Skills library review and assignment controls", () => {
     expect(fixture.request).toHaveBeenCalledWith("/api/skills-library/order-audit", expect.objectContaining({ method: "PATCH", body: '{"enabled":true}' }));
   });
 
+  it("switches a skill from the bot's department off for this bot only", async () => {
+    fixture.values = [[{ ...skill(), enabled: true, origin: "library", via: "department" }], [], [], "", [], false, "", "", null, { current: false }, "", null, "", false, ""];
+    fixture.request.mockImplementation(async () => ({}));
+    named(render(true), "Disable order-audit").props.onClick!();
+    await flush();
+    expect(fixture.request).toHaveBeenCalledWith("/api/bots/bot/skills-library/order-audit", { method: "DELETE" });
+    expect(fixture.request).not.toHaveBeenCalledWith("/api/skills-library/order-audit", expect.objectContaining({ method: "PATCH" }));
+  });
+
   it("shows a skill from this computer with this bot's switch, and removes it from this bot after saying what stays", async () => {
     const imported = { name: "pdf", description: "Works with PDFs", enabled: true, source: "~/.claude/skills/pdf", warnings: [], origin: "imported", sourceGone: false };
     fixture.values = [[imported], [], [], "", [], false, "", "", null, { current: false }, "", null, "", false, ""];
