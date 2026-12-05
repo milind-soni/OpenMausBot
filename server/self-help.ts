@@ -1,3 +1,6 @@
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+
 const GUIDE_ROUTES = "## Where a question goes";
 
 /** The most of a docs page about passes on. */
@@ -21,20 +24,40 @@ const hits = (wanted: readonly string[], text: string) => {
   return wanted.filter((word) => have.some((one) => sameWord(one, word))).length;
 };
 
+function routeRows(routes: string | null): Array<{ asks: string; pages: string[] }> {
+  return (routes?.split("\n") ?? []).map((line) => {
+    const cells = line.split("|").map((cell) => cell.trim());
+    return { asks: cells[1] ?? "", pages: [...(cells[2] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!).filter((name) => PAGE_NAME.test(name)) };
+  }).filter((row) => row.pages.length);
+}
+
 /** The routes table's page for a topic: the row whose words share the most with it, its first page. */
 export function routePage(routes: string | null, topic: string): string | null {
   const wanted = words(topic);
   let best: { page: string; score: number } | null = null;
-  for (const line of routes?.split("\n") ?? []) {
-    const cells = line.split("|").map((cell) => cell.trim());
-    const pages = [...(cells[2] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!).filter((name) => PAGE_NAME.test(name));
-    if (!pages.length) continue;
-    const stems = pages.map((name) => name.slice(0, -3));
-    const score = hits(wanted, cells[1] ?? "") + wanted.filter((word) => stems.some((stem) => sameWord(stem, word))).length;
-    if (score > (best?.score ?? 0)) best = { page: pages[0]!, score };
+  for (const row of routeRows(routes)) {
+    const stems = row.pages.map((name) => name.slice(0, -3));
+    const score = hits(wanted, row.asks) + wanted.filter((word) => stems.some((stem) => sameWord(stem, word))).length;
+    if (score > (best?.score ?? 0)) best = { page: row.pages[0]!, score };
   }
   return best?.page ?? null;
 }
+
+/** Every page routePage can return. */
+export const routedPages = (routes: string | null): string[] => [...new Set(routeRows(routes).map((row) => row.pages[0]!))];
+
+/** Copies the pages about answers from out of `docsDir` into `into`, for an install without the docs folder; returns
+ * their names. */
+export function shipAboutDocs(guide: string, docsDir: string, into: string): string[] {
+  const pages = routedPages(guideRoutes(guide));
+  mkdirSync(into, { recursive: true });
+  for (const page of pages) copyFileSync(join(docsDir, page), join(into, page));
+  return pages;
+}
+
+/** Where this install keeps the pages about reads: docs/ beside the bundled server, or the checkout's docs folder. */
+export const aboutDocsDir = (serverDir: string): string | undefined =>
+  [join(serverDir, "docs"), join(serverDir, "..", "docs")].find((dir) => existsSync(dir));
 
 /** The parts of a page that answer a topic, in page order and at most `limit` characters: its opening, then the
  * sections that share the most words with the topic. */

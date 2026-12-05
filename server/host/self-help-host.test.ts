@@ -1,11 +1,13 @@
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../config.ts";
 import type { ProviderSnapshot } from "../contracts.ts";
+import { findPlaces } from "../app-settings/places.ts";
+import { aboutDocsDir, guideRoutes, routedPages, shipAboutDocs } from "../self-help.ts";
 import { engineHint } from "./engine-hints.ts";
 import { contradictions, createSelfHelpHost, type SelfHelpHostDeps } from "./self-help-host.ts";
 
@@ -118,6 +120,20 @@ describe("about with a topic on this server", () => {
     expect(text.startsWith("From this version's page approval-levels.md:")).toBe(true);
     expect(text).toContain("Sending on your behalf");
     expect(text).not.toMatch(/https?:\/\//);
+  });
+
+  it("answers from the pages a build ships beside the bundled server, every page it can return", () => {
+    const guide = readFileSync(join(import.meta.dirname, "..", "..", "skills", "openmausbot-docs", "SKILL.md"), "utf8");
+    const serverDir = join(mkdtempSync(join(tmpdir(), "packaged-")), "server");
+    dirs.push(dirname(serverDir));
+    const shipped = shipAboutDocs(guide, join(import.meta.dirname, "..", "..", "docs"), join(serverDir, "docs"));
+    expect(shipped).toEqual(routedPages(guideRoutes(guide)));
+    expect(readdirSync(join(serverDir, "docs")).sort()).toEqual([...shipped].sort());
+    expect(aboutDocsDir(serverDir)).toBe(join(serverDir, "docs"));
+    const { host } = fixture({ docsDir: aboutDocsDir(serverDir), guide: () => guide });
+    expect(host.about("How do approval levels work here?").startsWith("From this version's page approval-levels.md:")).toBe(true);
+    const simple = "What does Simple mode hide?";
+    expect(host.about(simple, findPlaces(simple, 3))).toContain("Advanced mode");
   });
 
   it("names the page without a link where the install ships no docs", () => {
