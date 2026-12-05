@@ -1269,7 +1269,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
           className={cn("relative flex shrink-0 items-center", density === "icons" ? "flex-col gap-1" : corner ? "pointer-events-auto" : simpleDesk ? "gap-2.5" : simple ? "gap-1 pl-0.5" : "ml-0.5 gap-0.5")}
           style={windowNoDragStyle}
         >
-          {!phone && !framed && density !== "icons" && <ViewHistoryButtons button={corner ? SIMPLE_CORNER_BUTTON : simpleDesk ? SIMPLE_TOP_BUTTON : undefined} />}{simpleDesk && <SidebarSearchToggle ref={searchToggleRef} corner={corner} open={searchShown} onToggle={() => (searchShown ? closeSearch() : setSearchOpen(true))} />}
+          {!phone && !framed && density !== "icons" && <ViewHistoryButtons button={simpleDesk ? SIMPLE_TOP_BUTTON : undefined} />}{simpleDesk && <SidebarSearchToggle ref={searchToggleRef} corner={corner} open={searchShown} onToggle={() => (searchShown ? closeSearch() : setSearchOpen(true))} />}
           {density === "icons" && <button
             type="button"
             onClick={openCommandPalette}

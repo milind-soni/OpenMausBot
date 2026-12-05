@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement, Fragment } from "react";
+import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -22,12 +22,19 @@ function dispatch(action: Action): void {
   if (action.type === "select") state = { ...state, activeView: "chat", selectedId: action.id };
   else if (action.type === "switchTask") state = { ...state, activeView: "chat", selectedId: action.botId, bots: bots.map((bot) => bot.id === action.botId ? { ...bot, threadId: action.threadId } : bot) } as unknown as AppState;
   else if (action.type === "showRoutines") state = { ...state, activeView: "routines" };
+  // switchGroupTask: the room's other conversation arrives later (roomShows).
+  render();
+}
+
+/** The room's conversation on screen changes (the person picked one, or the server answered a switch). */
+function roomShows(threadId: string): void {
+  state = { ...state, groups: state.groups.map((room) => ({ ...room, threadId })) } as AppState;
   render();
 }
 
 function Harness() {
   useRecordViewHistory(state, dispatch);
-  return createElement(Fragment, null, createElement(ViewHistoryButtons));
+  return createElement(ViewHistoryButtons);
 }
 
 function render() {
@@ -41,7 +48,7 @@ beforeEach(() => {
   setLocale("en");
   resetViewHistory();
   sent.length = 0;
-  state = { activeView: "chat", selectedId: "a", bots: [{ id: "a", threadId: "t1" }, { id: "b", threadId: "u1" }], groups: [] } as unknown as AppState;
+  state = { activeView: "chat", selectedId: "a", bots: [{ id: "a", threadId: "t1" }, { id: "b", threadId: "u1" }], groups: [{ id: "room", threadId: "r1" }] } as unknown as AppState;
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -91,4 +98,25 @@ it("opening a new place after going back drops the places ahead", () => {
   click("back");
   expect(state.selectedId).toBe("a");
   expect(state.activeView).toBe("chat");
+});
+
+it("waits for a room's conversation to arrive, and keeps the next one opened there if it never does", () => {
+  render();
+  dispatch({ type: "select", id: "room" });
+  roomShows("r2");
+  dispatch({ type: "select", id: "a" });
+  roomShows("r1"); // Someone else moved the room back to r1 meanwhile.
+
+  click("back");
+  expect(sent.slice(-2)).toEqual([{ type: "select", id: "room" }, { type: "switchGroupTask", groupId: "room", threadId: "r2" }]);
+  // The room still shows r1 while the switch is on its way: not a new place.
+  expect(button("forward").disabled).toBe(false);
+
+  // The switch failed; the person opens another conversation in the room.
+  roomShows("r3");
+  expect(button("forward").disabled).toBe(true);
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "switchGroupTask", groupId: "room", threadId: "r2" });
+  roomShows("r2");
+  expect(button("forward").disabled).toBe(false);
 });

@@ -7,8 +7,9 @@ type PlaceOwners = Pick<AppState, "bots" | "groups">;
 type Dispatch = (action: Action) => void;
 
 let history: ViewHistory = EMPTY_VIEW_HISTORY;
-/** The place a Back or Forward press is opening, until the screen shows it. */
-let landing: ViewPlace | null = null;
+/** The place a Back or Forward press is opening (`key`), until the screen shows it; `via`: what a room shows meanwhile
+ * (the conversation it had: the other one opens when the server answers). */
+let landing: { key: string; via: string | null } | null = null;
 let latest: { state: PlaceOwners; dispatch: Dispatch } | null = null;
 const listeners = new Set<() => void>();
 
@@ -57,7 +58,8 @@ export function stepViewHistory(step: 1 | -1): boolean {
   const index = stepIndex(history, step, (place) => placeOpens(state, place));
   if (index === null) return false;
   const place = history.entries[index]!;
-  landing = place;
+  const room = place.view === "chat" ? state.groups.find((group) => group.id === place.id) : undefined;
+  landing = { key: placeKey(place), via: room ? placeKey({ view: "chat", id: room.id, threadId: room.threadId }) : null };
   setHistory({ ...history, index });
   openPlace(state, dispatch, place);
   return true;
@@ -71,9 +73,8 @@ export function useRecordViewHistory(state: AppState, dispatch: Dispatch): void 
   useEffect(() => {
     if (!place) return;
     if (landing) {
-      if (placeKey(landing) === key) { landing = null; return; }
-      // A room's other conversation opens when the server answers; until then the room shows the one it had.
-      if (landing.view === "chat" && place.view === "chat" && landing.id === place.id) return;
+      if (landing.key === key) { landing = null; return; }
+      if (landing.via === key) return;
       landing = null;
     }
     setHistory(recordPlace(history, place));

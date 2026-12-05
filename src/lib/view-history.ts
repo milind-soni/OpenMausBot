@@ -55,6 +55,7 @@ export function stepIndex(history: ViewHistory, step: 1 | -1, opens: (place: Vie
 
 /** Whether a place can still be opened: its bot or room is still there. Pages always can. */
 export function placeOpens(state: Pick<AppState, "bots" | "groups">, place: ViewPlace): boolean {
+  if (place.view === "web-panel") return Boolean(place.id);
   if (place.view !== "chat") return true;
   return state.groups.some((group) => group.id === place.id) || state.bots.some((bot) => bot.id === place.id);
 }

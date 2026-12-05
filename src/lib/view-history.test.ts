@@ -41,6 +41,7 @@ describe("view history", () => {
     expect(stepIndex({ ...history, index: 0 }, 1, opens)).toBe(2);
     expect(stepIndex({ ...history, index: 0 }, -1, opens)).toBeNull();
     expect(stepIndex(history, 1, opens)).toBeNull();
+    expect(opens({ view: "web-panel", id: null })).toBe(false);
   });
 
   it("names the place on screen: a bot's thread (the one it is opening), a room's, a page, a web panel", () => {
@@ -52,6 +53,6 @@ describe("view history", () => {
     expect(currentPlace({ ...state, selectedId: "room" })).toEqual(chat("room", "r1"));
     expect(currentPlace({ ...state, activeView: "routines" })).toEqual(routines);
     expect(currentPlace({ ...state, activeView: "web-panel", webPanelId: "p" })).toEqual({ view: "web-panel", id: "p" });
-    expect(currentPlace({ ...state, selectedId: null })).toBeNull();
+    expect(currentPlace({ ...state, selectedId: "" })).toBeNull();
   });
 });
