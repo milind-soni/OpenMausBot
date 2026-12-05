@@ -132,9 +132,11 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
     } catch { return false; }
   }
 
-  /** Signs a server's session out there, or keeps it to send later: the token goes only to the server it is of. */
-  async function revoke(session) {
-    if (await stillThere(session)) return signOut(session);
+  /** Signs a server's session out there, or keeps it to send later: the token goes only to the server it is of.
+   * `listed`: main lists that server at that address right now, as this computer's server was using it a moment ago, so
+   * it is signed out at once (an app that is quitting has no time to ask first). */
+  async function revoke(session, listed = false) {
+    if (listed || await stillThere(session)) return signOut(session);
     owed = [...owed.filter((other) => other.token !== session.token), session].slice(-OWED_MAX);
   }
   async function settleOwed() {
@@ -180,7 +182,7 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
     if (!old) return Promise.resolve();
     held.delete(key);
     tell({ token: null }, key);
-    return revoke(old);
+    return revoke(old, sameServer(reachable(key), old));
   }
 
   function ensureServer(key, fresh) {

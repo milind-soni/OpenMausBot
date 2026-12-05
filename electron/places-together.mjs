@@ -311,6 +311,8 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     rows: (body, key) => ({ bots: botRows(body, key), sections: placeSections(body), newBot: makesNewBots(body) }) }) : null;
 
   function forget() {
+    // Before the places are forgotten: a session is signed out at once only at a server still listed.
+    try { void inPlace?.close(); } catch {}
     try { own?.forget(); } catch {}
     epoch += 1;
     kept.clear();
@@ -319,7 +321,6 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     cloudAskedAt = neverAsked;
     signIn = false;
     readying = 0;
-    try { void inPlace?.close(); } catch {}
     drop();
   }
   function drop() {
