@@ -4599,5 +4599,7 @@
   "native.sshLaunch.reason.down": "Cet ordinateur ne peut pas le joindre par SSH pour le moment.",
   "native.sshLaunch.reason.noServer": "La machine répond, mais le serveur n'y tourne pas.",
   "native.sshLaunch.reason.slow": "Il n'a pas répondu à temps.",
-  "native.sshLaunch.pickPlace": "Choisissez un autre endroit à gauche, ou choisissez-le de nouveau dans le menu Serveur quand il sera de retour."
+  "native.sshLaunch.pickPlace": "Choisissez un autre endroit à gauche, ou choisissez-le de nouveau dans le menu Serveur quand il sera de retour.",
+  "together.inPlace.modelsOf": "Modèles de {place}, avec ses propres connexions",
+  "together.inPlace.modelThere": "Le modèle de ce bot se change sur la page de {place}."
 }

@@ -8384,5 +8384,7 @@
   "native.sshLaunch.reason.down": "지금 이 컴퓨터에서 SSH로 연결할 수 없어요.",
   "native.sshLaunch.reason.noServer": "컴퓨터는 응답하지만 서버가 실행되고 있지 않아요.",
   "native.sshLaunch.reason.slow": "제때 응답하지 않았어요.",
-  "native.sshLaunch.pickPlace": "왼쪽에서 다른 곳을 고르거나, 돌아오면 서버 메뉴에서 다시 고르세요."
+  "native.sshLaunch.pickPlace": "왼쪽에서 다른 곳을 고르거나, 돌아오면 서버 메뉴에서 다시 고르세요.",
+  "together.inPlace.modelsOf": "{place}의 모델, 로그인은 따로 되어 있습니다",
+  "together.inPlace.modelThere": "이 봇의 모델은 {place} 페이지에서 변경합니다."
 }

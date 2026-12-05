@@ -2327,5 +2327,7 @@
   "native.sshLaunch.reason.down": "این کامپیوتر الان نمی‌تواند از طریق SSH به آن برسد.",
   "native.sshLaunch.reason.noServer": "دستگاه پاسخ می‌دهد، اما سرور روی آن اجرا نمی‌شود.",
   "native.sshLaunch.reason.slow": "به‌موقع پاسخ نداد.",
-  "native.sshLaunch.pickPlace": "جای دیگری را در سمت چپ انتخاب کنید، یا وقتی برگشت دوباره آن را از منوی سرور انتخاب کنید."
+  "native.sshLaunch.pickPlace": "جای دیگری را در سمت چپ انتخاب کنید، یا وقتی برگشت دوباره آن را از منوی سرور انتخاب کنید.",
+  "together.inPlace.modelsOf": "مدل‌های {place}، با ورودهای خودش",
+  "together.inPlace.modelThere": "مدل این ربات در صفحهٔ {place} تغییر می‌کند."
 }

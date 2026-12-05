@@ -4457,5 +4457,7 @@
   "native.sshLaunch.reason.down": "यह कंप्यूटर अभी SSH से उस तक नहीं पहुँच पा रहा।",
   "native.sshLaunch.reason.noServer": "मशीन जवाब दे रही है, पर उस पर सर्वर नहीं चल रहा।",
   "native.sshLaunch.reason.slow": "उसने समय पर जवाब नहीं दिया।",
-  "native.sshLaunch.pickPlace": "बाईं ओर कोई दूसरी जगह चुनें, या वापस आने पर उसे सर्वर मेन्यू से फिर से चुनें।"
+  "native.sshLaunch.pickPlace": "बाईं ओर कोई दूसरी जगह चुनें, या वापस आने पर उसे सर्वर मेन्यू से फिर से चुनें।",
+  "together.inPlace.modelsOf": "{place} के मॉडल, उसके अपने साइन-इन के साथ",
+  "together.inPlace.modelThere": "इस बॉट का मॉडल {place} के पेज पर बदला जाता है।"
 }
