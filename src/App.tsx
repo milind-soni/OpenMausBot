@@ -71,7 +71,7 @@ import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud
 import { engineReady } from "@/components/EngineLibrary";
 import { CommandPalette } from "@/components/CommandPalette";
 import { t } from "@/lib/i18n";
-import { botCycleStep, isFocusComposerShortcut, shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
+import { botCycleStep, isFocusComposerShortcut, shouldOpenKeyboardShortcuts, viewHistoryStep } from "@/lib/keyboard-shortcuts"; import { stepViewHistory, useRecordViewHistory } from "@/hooks/use-view-history";
 import { isStartFreshShortcut, startFreshRefusal } from "@/lib/start-fresh";
 import { useThreadCycleKeys } from "@/components/thread-cycle";
 import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
@@ -102,6 +102,7 @@ import { api } from "@/state/api";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const { state, dispatch } = useStore();
+  useRecordViewHistory(state, dispatch);
   useTeamChats(state.config);
   const needsYou = needsYouVersion(state.bots, state.groups, state.notifications);
   useTeamPeopleLoader(state.config, needsYou);
@@ -257,6 +258,12 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         return;
       }
 
+      const historyStep = viewHistoryStep(e);
+      if (historyStep !== null) {
+        e.preventDefault();
+        if (!e.repeat) stepViewHistory(historyStep);
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
