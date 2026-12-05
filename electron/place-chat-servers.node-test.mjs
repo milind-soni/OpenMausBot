@@ -217,6 +217,15 @@ test("letting go of one place leaves the others; letting go of all (the lists dr
   assert.deepEqual(new Set(f.w.tokensSentTo(B)), new Set([`Bearer ${tokenB}`]));
 });
 
+test("a session let go while its server is still listed is signed out there at once, with nothing asked first: a quitting app has no time", async () => {
+  const f = chat();
+  await f.chat.ensure({ place: KEY_A });
+  f.w.asked.length = 0;
+  void f.chat.close();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(f.w.asked.map((one) => [one.route, one.authorization]), [["POST /api/auth/logout", "Bearer omb_sess_minted-token-1"]]);
+});
+
 /** Main's own wiring: the places it lists (own-places.mjs), the sessions made at them, and the channels a page uses. */
 function app(over = {}) {
   const w = world(over.servers ?? { [A]: { environmentId: ID_A }, [B]: { environmentId: ID_B, bots: [bot("bo", "Bo")] } });
