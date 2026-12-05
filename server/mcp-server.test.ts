@@ -795,6 +795,22 @@ describe("connection security and discovery", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("keeps caller cancellation as AbortError during listen-url health confirmation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-cancel-"));
+    writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    const controller = new AbortController();
+    globalThis.fetch = vi.fn(async (_url: any, options: any) => {
+      controller.abort(new DOMException("Request cancelled", "AbortError"));
+      await Promise.resolve();
+      const signal = options?.signal as AbortSignal | undefined;
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Request cancelled", "AbortError");
+      return jsonResponse({ app: "openmausbot" });
+    }) as any;
+    await expect(resolveBaseUrl(dir, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it("validates direct tool arguments", () => {
     expect(() => validateToolArguments("send_bot_message", { bot_id: "bot-1", text: "hello" })).not.toThrow();
     expect(() => validateToolArguments("send_bot_message", { bot_id: "bot-1", text: "hello", extra: true })).toThrow("not supported");

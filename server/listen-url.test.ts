@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { clearListenUrl, listenUrlPath, readListenUrl, writeListenUrl } from "./listen-url.ts";
+import { clearListenUrl, listenDiscoveryDir, listenUrlPath, publishListenUrl, readListenUrl, unpublishListenUrl, writeListenUrl } from "./listen-url.ts";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "omb-listen-url-")); });
@@ -22,4 +22,14 @@ it("ignores a stale file whose pid is gone, and clearListenUrl removes it", () =
   writeListenUrl("http://127.0.0.1:8799", dir, process.pid);
   clearListenUrl(dir);
   expect(readListenUrl(dir)).toBeNull();
+});
+
+it("publishListenUrl mirrors into the account data folder so MCP can find a named environment", () => {
+  const discovery = listenDiscoveryDir();
+  publishListenUrl("http://127.0.0.1:18799", dir, process.pid);
+  expect(readListenUrl(dir)).toBe("http://127.0.0.1:18799");
+  expect(readListenUrl(discovery)).toBe("http://127.0.0.1:18799");
+  unpublishListenUrl(dir);
+  expect(readListenUrl(dir)).toBeNull();
+  expect(readListenUrl(discovery)).toBeNull();
 });

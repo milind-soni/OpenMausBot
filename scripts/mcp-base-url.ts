@@ -83,16 +83,19 @@ export async function fetchJson(url: string, options: RequestInit = {}): Promise
 }
 
 /** Health probe with no Authorization header — used before a bearer is ever attached. */
-async function confirmOpenMausBot(origin: string): Promise<boolean> {
+async function confirmOpenMausBot(origin: string, signal?: AbortSignal): Promise<boolean> {
   try {
+    const timeout = AbortSignal.timeout(Math.min(requestTimeoutMs(), 2_000));
     const response = await fetch(`${origin}/api/health`, {
-      signal: AbortSignal.timeout(Math.min(requestTimeoutMs(), 2_000)),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: { Accept: "application/json" },
     });
     if (!response.ok) return false;
     const health = await response.json() as { app?: unknown };
     return health?.app === "openmausbot";
-  } catch {
+  } catch (error) {
+    // Caller cancellation must stay AbortError so processMcpMessage returns -32800, not TOKEN_LISTEN_FOREIGN.
+    if (signal?.aborted) throw error;
     return false;
   }
 }
@@ -120,7 +123,7 @@ export async function probeBaseUrls(candidates: string[]): Promise<string> {
 const TOKEN_LISTEN_MISSING = "Set OPENMAUSBOT_URL or OMB_PORT when using OPENMAUSBOT_TOKEN so credentials are never sent during port discovery (or keep the app running so it can write listen-url.json in the data folder)";
 const TOKEN_LISTEN_FOREIGN = "listen-url.json points at a port that is not OpenMausBot; set OPENMAUSBOT_URL or OMB_PORT, or restart the app";
 
-export async function resolveBaseUrl(dataDir: string = defaultDataDir()): Promise<string> {
+export async function resolveBaseUrl(dataDir: string = defaultDataDir(), options: { signal?: AbortSignal } = {}): Promise<string> {
   const tokenOnly = Boolean(process.env.OPENMAUSBOT_TOKEN?.trim() && !configuredUrl);
   if (tokenOnly) {
     // Re-read every time: a restart can move the port, and a stale cache must not keep sending the bearer there.
@@ -132,7 +135,7 @@ export async function resolveBaseUrl(dataDir: string = defaultDataDir()): Promis
     }
     const origin = validateBaseUrl(recorded);
     // Confirm OpenMausBot without Authorization before requestHeaders can attach the bearer.
-    if (!(await confirmOpenMausBot(origin))) {
+    if (!(await confirmOpenMausBot(origin, options.signal))) {
       discoveredBaseUrl = undefined;
       discoveredFromListenFile = false;
       throw new Error(TOKEN_LISTEN_FOREIGN);
@@ -153,6 +156,6 @@ export function reportedBaseUrl(): string {
 }
 
 export async function request(path: string, options: RequestInit = {}, baseUrl?: string) {
-  const target = baseUrl ? validateBaseUrl(baseUrl) : await resolveBaseUrl();
+  const target = baseUrl ? validateBaseUrl(baseUrl) : await resolveBaseUrl(defaultDataDir(), { signal: options.signal });
   return fetchJson(`${target}${path}`, options);
 }
