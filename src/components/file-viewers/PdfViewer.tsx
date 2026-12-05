@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronUp, LoaderCircle, Minus, Plus, Search, X } from "lucide-react";
+import { flushSync } from "react-dom";
 import { GlobalWorkerOptions, getDocument, TextLayer, type PDFDocumentLoadingTask, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { cn } from "@/lib/cn";
@@ -33,7 +34,6 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [failed, setFailed] = useState(false);
   const [sizes, setSizes] = useState<PageSizes | null>(null);
-  const [width, setWidth] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
   const [nearPages, setNearPages] = useState<[number, number]>([1, 2]);
@@ -81,13 +81,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     };
   }, [data]);
 
-  useEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width ?? 0));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [pdf]);
+  const width = useRoomWidth(scroller, pdf !== null && sizes !== null);
 
   const fitScale = sizes ? fitToWidth(width, sizes.widths[0]!) : 1;
   const scale = fitScale * zoom;
@@ -283,7 +277,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     <div ref={scroller} tabIndex={0} aria-label={t("pdf.document")} data-pdf-viewer
       className={cn(previewHeight(fill), "relative overflow-auto rounded-lg border border-hairline/40 bg-inset p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60")}>
       <div className="relative mx-auto min-w-full" style={{ height: tops[pdf.numPages]! - PAGE_GAP, width: Math.floor(widest * scale) }}>
-        {nearPages[0] > 0 && Array.from({ length: nearPages[1] - nearPages[0] + 1 }, (_, index) => {
+        {width > 0 && nearPages[0] > 0 && Array.from({ length: nearPages[1] - nearPages[0] + 1 }, (_, index) => {
           const number = nearPages[0] + index;
           return <div key={number} className="absolute inset-x-0 flex justify-center" style={{ top: tops[number - 1] }}>
             <PdfPage pdf={pdf} number={number} scale={scale} size={{ width: sizes.widths[number - 1]!, height: sizes.heights[number - 1]! }} onSize={learnSize} near
@@ -293,6 +287,24 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
       </div>
     </div>
   </div>;
+}
+
+function useRoomWidth(box: RefObject<HTMLElement | null>, shown: boolean): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!shown || !element) return;
+    const measure = () => {
+      const style = getComputedStyle(element);
+      return Math.max(0, element.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0));
+    };
+    setWidth(measure());
+    // A ResizeObserver calls back after layout and before paint; React would otherwise render the new width a frame later.
+    const observer = new ResizeObserver(() => flushSync(() => setWidth(measure())));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [box, shown]);
+  return width;
 }
 
 function withLearnedSizes(old: PageSizes, learned: Map<number, PageSize>): PageSizes {
