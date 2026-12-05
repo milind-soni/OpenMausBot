@@ -1048,6 +1048,7 @@
   "approval.status.byReaction": "透過表情回應",
   "approval.status.expired": "已過期 — 請要求重新提出申請",
   "approval.status.timedOut": "未及時回答，未執行",
+  "approval.status.restarted": "未回答：OpenMausBot 已重新啟動，未執行",
   "approval.status.waitingConfirmation": "等待你在下方確認",
   "approval.status.waitingAnswer": "等待你在下方回覆",
   "approval.status.modelChanged": "已變更預設模型",

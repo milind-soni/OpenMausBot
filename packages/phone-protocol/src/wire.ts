@@ -666,6 +666,8 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   expired?: boolean;
   /** Stop ended the work that asked: nothing can answer it any more. */
   stopped?: boolean;
+  /** OpenMausBot restarted while it was open: nobody answered it, nothing ran, and nothing can answer it any more. */
+  restarted?: boolean;
   /** Catalog key for held when it is one of the fixed notes. */
   heldCode?: string;
   /** the narrow grant "always allow" remembers for a harness-native card. */

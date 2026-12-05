@@ -5166,6 +5166,7 @@
   "skills.import.reason.lfs": "lưu trong kho tệp lớn của GitHub",
   "skills.import.reason.unlisted": "GitHub không liệt kê thư mục nên chỉ có tệp chính được nhập",
   "approval.status.timedOut": "Không có câu trả lời kịp thời — không chạy",
+  "approval.status.restarted": "Chưa trả lời: OpenMausBot đã khởi động lại. Chưa chạy",
   "secretCard.ref": "{app} giữ nó cho một lần dùng bởi chính công cụ của mình. Bot của bạn không bao giờ thấy nó, và nó không bao giờ được thêm vào cuộc trò chuyện.",
   "secretCard.file": "Được lưu vào một tệp riêng tư mà các lệnh của bot có thể đọc trong 24 giờ, sau đó bị xóa. Nó không bao giờ được thêm vào cuộc trò chuyện.",
   "secretCard.resumed": "Bot đã tiếp tục",

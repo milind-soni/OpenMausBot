@@ -85,7 +85,7 @@ export function resolvedCard(card: OptionCardData, resolved: Resolved): OptionCa
 /** Settles a card as its request resolved, the moment it resolves. */
 export function settleRequestCard(store: CardStore, resolved: Resolved, messageId: string): void {
   const card = store.messagesFor(resolved.threadId).find((message) => message.id === messageId)?.card;
-  if (card && !card.answered && shouldSettleRequestCard(card, resolved.source)) store.patchMessage(resolved.threadId, messageId, { card: resolvedCard(card, resolved) });
+  if (card && !card.answered && !card.restarted && shouldSettleRequestCard(card, resolved.source)) store.patchMessage(resolved.threadId, messageId, { card: resolvedCard(card, resolved) });
 }
 
 /** The reply up to its NEEDS INPUT line; empty when the line is the whole reply. */

@@ -1190,6 +1190,7 @@
   "approval.status.byReaction": "con una reazione",
   "approval.status.expired": "Scaduta — chiedi una nuova proposta",
   "approval.status.timedOut": "Nessuna risposta in tempo: non eseguito",
+  "approval.status.restarted": "Nessuna risposta: OpenMausBot si è riavviato. Non è stato eseguito",
   "approval.status.waitingConfirmation": "In attesa della tua conferma qui sotto",
   "approval.status.waitingAnswer": "In attesa della tua risposta qui sotto",
   "approval.status.modelChanged": "Modello predefinito cambiato",
