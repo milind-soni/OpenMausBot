@@ -146,11 +146,29 @@ describe("update_widget", () => {
   });
 });
 
+describe("show_draft", () => {
+  it("posts the draft and tells the model the person's saved version is the one in the conversation", async () => {
+    const { apiResponse, context } = harness({ ok: true, status: 201, body: { messageId: "m9" } });
+    const result = await callTool("show_draft", { text: "We shipped it.", title: "Post", extra: true }, context);
+    expect(apiResponse).toHaveBeenCalledWith("/api/internal/options-card", { method: "POST", body: JSON.stringify({ tool: "show_draft", text: "We shipped it.", title: "Post" }) });
+    expect(result.text).toMatch(/^Shown as draft m9\. /);
+    expect(result).not.toHaveProperty("isError");
+  });
+
+  it("refuses an empty draft without posting, and passes the server's refusal on", async () => {
+    const empty = harness();
+    expect(await callTool("show_draft", { text: " " }, empty.context)).toEqual({ text: "text: give the words to show.", isError: true });
+    expect(empty.apiResponse).not.toHaveBeenCalled();
+    const refused = harness({ ok: false, status: 400, body: { error: "text: too long." } });
+    expect(await callTool("show_draft", { text: "hi" }, refused.context)).toEqual({ text: "text: too long.", isError: true });
+  });
+});
+
 describe("the chat-app tools", () => {
   it("are in every catalog, after the widget tools, with schemas a model can fill and no read-only annotation", () => {
     for (const profile of [PROFILE, { ...PROFILE, chief: true, skillAuthoring: true, sharedComputers: true, voiceNotes: true }, { ...PROFILE, cloudHome: true }]) {
       const names = availableTools(profile).map((tool) => tool.name);
-      expect(names.slice(names.indexOf("show_widget"), names.indexOf("show_widget") + 2)).toEqual(["show_widget", "show_html"]);
+      expect(names.slice(names.indexOf("show_widget"), names.indexOf("show_widget") + 3)).toEqual(["show_widget", "show_draft", "show_html"]);
     }
     const tools = new Map(availableTools(PROFILE).map((tool) => [tool.name, tool as { description: string; inputSchema: { required: string[] }; annotations?: unknown }]));
     expect(tools.get("show_html")!.description).toMatch(/^Show a small self-contained web page in this chat, where the person can point at a part to change: /);

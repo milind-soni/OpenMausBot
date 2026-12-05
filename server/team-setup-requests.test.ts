@@ -55,7 +55,8 @@ function harness(caps?: Record<string, { driverKind: string; agentsMcp: boolean 
   const service = new TeamSetupRequestService({ store, teams: () => teams, maxBots: 100, hasTeamAuthority,
     canPersist, ownsThread: () => sourceExists, targetBusy, deleteBot, deletionRefusal, autoApply, validateChange,
     mcpServerProblem: (name, botId) => {
-      const servers: Record<string, { bot?: string }> = { hindsight: {}, linear: {}, "clive-notes": { bot: "Clive" } };
+      const servers: Record<string, { bot?: string }> = { hindsight: {}, linear: {}, "clive-notes": { bot: "Clive" },
+        ...Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`server${i}`, {}])) };
       if (!servers[name]) return "no such server";
       return !servers[name].bot || servers[name].bot === botId ? null : "that server belongs to another bot";
     },
@@ -228,6 +229,12 @@ describe("reviewed Chief team setup", () => {
     const h = harness();
     expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { [field]: true } }])).toThrow();
     expect(h.messages).toHaveLength(0);
+  });
+  it("gives a bot more than 20 MCP servers, up to as many as the install holds", () => {
+    const h = harness();
+    const names = (count: number) => Array.from({ length: count }, (_, i) => `server${i}`);
+    expect(h.propose([{ action: "update", botId: h.peer.id, fields: { mcpServers: names(30) } }]).requestId).toBeTruthy();
+    expect(() => h.propose([{ action: "update", botId: h.peer.id, fields: { mcpServers: names(101) } }])).toThrow(/Select at most 100 MCP servers\./);
   });
   it("names where an unknown key is and what that level takes", () => {
     const h = harness();

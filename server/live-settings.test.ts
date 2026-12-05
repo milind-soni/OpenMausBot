@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AppConfig } from "./config.ts";
 import { nestedKeyStatus } from "./key-hint.ts";
 import { LIVE_NEEDS_AZURE, LIVE_NEEDS_ELEVENLABS, LIVE_NEEDS_FISH, LIVE_NEEDS_GEMINI, LIVE_NEEDS_KEY } from "./live-call.ts";
@@ -337,6 +337,21 @@ describe("Live calls through Gemini", () => {
     const settings = liveSettingsFor(cfg);
     expect(settings).toMatchObject({ configured: true, keySource: "gemini", provider: "gemini" });
     expect(JSON.stringify(settings)).not.toContain("gemini-secret");
+  });
+
+  it("are verbatim by default once the bot's read-aloud voice is ready, and answer by themselves only when asked to", () => {
+    const ready = { live: gemini, tts: { geminiKey: "g", provider: "system", voice: "Samantha" } } as AppConfig;
+    const voices = vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+    try {
+      expect(liveCallSettings(ready, { voice: "Samantha" }).verbatim).toBe(true);
+      expect(liveCallSettings({ ...ready, live: { ...gemini, freeTalk: true } } as AppConfig, { voice: "Samantha" }).verbatim).toBe(false);
+      expect(liveSettingsFor({ ...ready, live: { ...gemini, freeTalk: true } } as AppConfig).freeTalk).toBe(true);
+      expect(liveSettingsFor(ready)).not.toHaveProperty("freeTalk");
+      expect(liveCallSettings({ ...ready, tts: { geminiKey: "g", provider: "fish" } } as AppConfig, {}).verbatim).toBe(false);
+      expect(liveCallSettings({ ...ready, live: { provider: "fish" } } as AppConfig, { voice: "Samantha" }).verbatim).toBe(false);
+    } finally {
+      voices.mockRestore();
+    }
   });
 
   it("name the provider in what a call start reads, so the Gemini limit sees it before setup is done", () => {

@@ -5,8 +5,10 @@
 // and ends at its TTL, or when the servers change. A server that failed when the engine started gets the conversation a
 // new token on its next turn, so the engine starts again and reconnects instead of keeping that failed connection.
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import { listNames } from "../../shared/place-view.ts";
+import { onConfigSaved } from "../config.ts";
 import type { McpServerSpec } from "../contracts.ts";
 import type { McpServerApp } from "../mcp-server-app.ts";
 import { serverLine } from "../server-lines.ts";
@@ -17,9 +19,24 @@ export interface BrokerTurn { botId: string; threadId: string }
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,47}$/i;
 const MAX_REMEMBERED = 10_000;
-/** The live token per conversation, the servers it was minted for, and their names. */
-const remembered = new Map<string, { token: string; fingerprint: string; grant: string; names: string[] }>();
+/** The live token per conversation, the servers it was minted for, their names, and the broker that holds it. */
+const remembered = new Map<string, { token: string; fingerprint: string; grant: string; names: string[]; broker: BoxBroker }>();
 const conversation = (turn: BrokerTurn) => `${turn.botId}\u0000${turn.threadId}`;
+
+/** A token the conversation no longer uses is revoked, not just forgotten: each turn slides every token of its
+ * conversation, so a forgotten one would keep an old server's headers usable through the broker. */
+function revokeRemembered(key: string): void {
+  const known = remembered.get(key);
+  if (known) known.broker.revoke(known.token);
+  remembered.delete(key);
+}
+
+// A server changed or removed in Settings stops being reachable with the headers it had.
+onConfigSaved((before, after) => {
+  const previous = before.mcpServers as Record<string, unknown> | undefined, current = after.mcpServers as Record<string, unknown> | undefined;
+  if (isDeepStrictEqual(previous, current)) return;
+  for (const [key, known] of remembered) if (known.names.some((name) => !isDeepStrictEqual(previous?.[name], current?.[name]))) revokeRemembered(key);
+});
 
 /** The grant name for a server: one URL server per name per conversation. */
 export function mcpGrantName(name: string): string {
@@ -49,16 +66,16 @@ export function brokerRemoteMcp(
     grants[mcpGrantName(name)] = { upstream: server.url, headers: { ...server.headers }, mcpServer: name, ...(app ? { mcpApp: app } : {}) };
     brokered.push(name);
   }
-  if (!brokered.length) return custom;
   const key = conversation(turn);
+  if (!brokered.length) { revokeRemembered(key); return custom; }
   const fingerprint = createHash("sha256").update(JSON.stringify(Object.entries(grants).sort(([a], [b]) => (a < b ? -1 : 1)))).digest("hex");
   const known = remembered.get(key);
   let token = known && known.fingerprint === fingerprint && broker.lookup(known.token, known.grant).ok ? known.token : null;
   if (!token) {
+    revokeRemembered(key);
     token = broker.mintForThread({ botId: turn.botId, threadId: turn.threadId, grants }).token;
-    remembered.delete(key);
-    remembered.set(key, { token, fingerprint, grant: mcpGrantName(brokered[0]!), names: brokered });
-    if (remembered.size > MAX_REMEMBERED) remembered.delete(remembered.keys().next().value!);
+    remembered.set(key, { token, fingerprint, grant: mcpGrantName(brokered[0]!), names: brokered, broker });
+    if (remembered.size > MAX_REMEMBERED) revokeRemembered(remembered.keys().next().value!);
   }
   for (const name of brokered) {
     const server = custom[name] as McpServerSpec & { url: string; type?: string };
@@ -73,7 +90,9 @@ export function brokerRemoteMcp(
 export function retryBrokeredMcp(turn: BrokerTurn, failed: readonly string[]): string[] {
   const known = remembered.get(conversation(turn));
   const retried = known ? failed.filter((name) => known.names.includes(name)) : [];
-  if (retried.length) remembered.delete(conversation(turn));
+  // The turn that reported it is still running on this token, so its other servers keep it until the next turn: a
+  // fingerprint no turn can match makes that turn revoke it and mint a new one.
+  if (retried.length && known) known.fingerprint = "";
   return retried;
 }
 

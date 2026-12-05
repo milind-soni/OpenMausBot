@@ -10,7 +10,9 @@ import { z } from "zod";
 import { writeFileAtomic } from "../atomic.ts";
 import { SourceError, type CalendarEvent, type ConnectedReads, type EmailHeader, type ReadApp, type ReadSession } from "../connected-reads.ts";
 import type { Routine, RoutineCheckResult, RoutineChecks, RoutineRun } from "../routines.ts";
+import type { RoutineCheck } from "../../shared/routines.ts";
 import type { CheckHold } from "../routine-check-pacing.ts";
+import type { SleepReads } from "../routine-due.ts";
 import {
   clashes, emailSince, fingerprint, keepNewest, LOOKAHEAD_MS, mergeMeetings, nextMeetingDue, planMail, planMeetings, pruneMeetings, type MeetingRecord,
 } from "./check-plan.ts";
@@ -26,6 +28,8 @@ const PENDING_MS = 3 * 60 * MINUTE;
 /** A read that keeps failing is tried again after 15 minutes doubled each time, at most 2 hours. */
 const READ_RETRY_MS = 15 * MINUTE;
 const READ_RETRY_MAX_MS = 2 * 60 * MINUTE;
+/** A connection still pending this long after one was started here is taken for an abandoned sign-in. */
+export const SIGN_IN_OPEN_MS = 30 * MINUTE;
 export const CHECKS_FILE = "routine-checks.json";
 
 const at = z.number().finite().nonnegative();
@@ -96,6 +100,10 @@ export interface RoutineChecksDeps {
   inbox?: Pick<InboxTriage, "ready" | "triage">;
   /** Emails a routine's checks had sorted: by a run whose answer was kept, or by the helper models. */
   sorted?(routineId: string, count: number): void;
+  /** Counts each connection started or removed here, or seen to have changed. */
+  connectionChanges?(): number;
+  /** When this process last started a connection of its own; null when it has not. */
+  connectionStartedAt?(): number | null;
 }
 
 const ACTIVE = new Set(["queued", "running", "waiting"]);
@@ -126,6 +134,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   forget(routineId: string): void;
   /** The person's own Gmail address, once a check has read it. */
   address(): string | undefined;
+  sleepReads(routine: Routine): SleepReads;
 } {
   const file = join(deps.dataDir, CHECKS_FILE);
   const now = deps.now ?? Date.now;
@@ -139,6 +148,9 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   }
   /** The headers and events a pending run was handed, while this process holds them: the state keeps only their ids. */
   const handed = new Map<string, { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> }>();
+  const changes = (): number => deps.connectionChanges?.() ?? 0;
+  /** The connected apps as the last lookup found them, and the connection changes counted before it began. */
+  let lookedUp: { apps: Partial<Record<ReadApp, boolean | "pending">>; changes: number } | undefined;
 
   const save = (): void => {
     try {
@@ -217,11 +229,17 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const aiAllowed = !context.hold && (routine.access !== "read-and-draft" || deps.fenced(routine.botId));
     const report: CheckReport = { routine, at };
     const trouble: ReadTrouble[] = [];
+    const read: RoutineCheck[] = [];
+    // Mail the helper models left unsorted on an engine that cannot fence: the quiet line must not say it was checked.
+    let unjudged = false;
     const items: CheckItems = { mail: [], prep: [], runs: [] };
     const pending: Omit<Pending, "at"> = { mail: [], prep: [], replies: [] };
     const held = new Set(Object.values(entry.pending ?? {}).flatMap((one) => [...one.mail, ...one.prep]));
     let wakeAt: number | undefined;
-    const apps = checks.includes("calendar") || checks.includes("mail") ? await deps.reads.connected().catch(() => null) : null;
+    const before = changes();
+    const lookup = checks.includes("calendar") || checks.includes("mail") ? await deps.reads.connected().then((found) => ({ found }), () => null) : null;
+    if (lookup?.found) lookedUp = { apps: lookup.found, changes: before };
+    const apps = lookup?.found ?? null;
     const session = deps.reads.session(routine.botId);
     report.session = session;
     const readable = (app: ReadApp): boolean => apps?.[app] === true && deps.mayRead(routine.botId, app) && !trouble.some((one) => one.app === app) &&
@@ -234,6 +252,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       try {
         const meetings = mergeMeetings(await session.events(at - 60 * MINUTE, at + LOOKAHEAD_MS), entry.address);
         succeeded(entry, "googlecalendar");
+        read.push("calendar");
         entry.meetings = pruneMeetings(entry.meetings ?? {}, at);
         const records = entry.meetings;
         const jobs = planMeetings({ now: at, events: meetings, meetings: records, checkMs: CHECK_MS });
@@ -300,6 +319,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
         const skippedMail = (apps?.gmail === true && deps.mayRead(routine.botId, "gmail") && !readGmail)
           || (apps?.outlook === true && deps.mayRead(routine.botId, "outlook") && typeof session.outlookEmails === "function" && !readOutlook);
         if (mailRead) {
+          read.push("mail");
           const emails = [...new Map(found.map((email) => [email.id, email])).values()].sort((a, b) => b.at - a.at);
           const judged = new Set([...(entry.judged ?? []), ...held]);
           const plan = planMail({ now: at, emails, judged });
@@ -321,6 +341,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
             if (advanced !== undefined && !heldMail) entry.mailCursor = advanced;
           } else if (helpers && plan.batch.length && !aiAllowed) {
             // The helper models did not answer this time and no fenced AI may sort: the mail waits for the next check.
+            if (!context.hold) unjudged = true;
           } else if (plan.batch.length && aiAllowed) {
             items.mail = plan.batch;
             pending.mail = [...plan.batch.map((email) => email.id), ...plan.quiet.map((email) => email.id)];
@@ -339,6 +360,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     }
 
     if (checks.includes("runs")) {
+      read.push("runs");
       const since = entry.runsCursor ?? routine.createdAt;
       const finished = deps.runs().filter((run) => run.routineId !== routine.id && run.finishedAt !== undefined && run.finishedAt > since && ["completed", "failed", "missed"].includes(run.status));
       if (brief) {
@@ -368,7 +390,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     save();
     if (brief) await deps.report(report);
     const sentence = troubleSentence(trouble);
-    return { ...(run ? { run } : {}), ...(sentence ? { trouble: sentence } : {}), ...(wakeAt !== undefined ? { wakeAt } : {}) };
+    return { ...(run ? { run } : {}), ...(sentence ? { trouble: sentence } : {}), ...(wakeAt !== undefined ? { wakeAt } : {}), ...(read.length && !report.unfenced && !unjudged ? { read } : {}) };
   }
 
   function settled(run: RoutineRun): void {
@@ -378,8 +400,22 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     else if (run.deliver !== "brief") commit(key);
   }
 
+  /** "connected" when a mail or calendar app it checks, that its bot may read, is connected, or pending within SIGN_IN_OPEN_MS
+   * of a connection started here. Not known (no lookup yet, or a connection changed since) counts as connected, so the home
+   * wakes and its next check finds out. */
+  function sleepReads(routine: Routine): SleepReads {
+    const checks = routine.checks ?? [];
+    const apps = [...(checks.includes("calendar") ? ["googlecalendar" as const] : []), ...(checks.includes("mail") ? ["gmail" as const, "outlook" as const] : [])]
+      .filter((app) => deps.mayRead(routine.botId, app));
+    if (!apps.length) return checks.includes("runs") ? "local" : "nothing";
+    if (!lookedUp || lookedUp.changes !== changes()) return "connected";
+    const started = deps.connectionStartedAt?.() ?? null;
+    const signingIn = started !== null && now() - started < SIGN_IN_OPEN_MS;
+    return apps.some((app) => lookedUp!.apps[app] === true || (signingIn && lookedUp!.apps[app] === "pending")) ? "connected" : "unconnected";
+  }
+
   return {
-    check, release, settled, commit,
+    check, release, settled, commit, sleepReads,
     mayDraft(key, threadId, to) {
       const pending = ownerOf(key)?.[1];
       const target = pending?.replies.find((reply) => reply.threadId === threadId);

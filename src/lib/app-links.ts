@@ -4,6 +4,8 @@ export const DOCS_URL = `${APP_REPOSITORY}/tree/main/docs`;
 export const HELP_CENTER_URL = DOCS_URL;
 export const APPROVAL_LEVELS_URL = `${APP_REPOSITORY}/blob/main/docs/approval-levels.md`;
 export const PASSKEY_HELP_URL = "https://docs.openmausbot.com/docs/troubleshooting/google-sign-in-cloud-browser";
+/** What "Share usage data and fetch website icons" and "Daily check-in" send, and every host the app contacts. */
+export const PRIVACY_DOCS_URL = "https://docs.openmausbot.com/docs/security/analytics";
 export const FEEDBACK_URL = "https://discord.gg/9Wb8MEpXRs";
 export const RELEASES_URL = `${APP_REPOSITORY}/releases`;
 export const PRICING_URL = "https://www.openmausbot.com/pricing";
@@ -16,6 +18,10 @@ export const TEAM_PEOPLE_PAGES = { invite: "people?do=invite", seats: "people?do
 /** `cloudPage`: the Admin's Cloud pages for this team's Cloud (`<admin origin>/cloud`), sent by the server. */
 export function teamPeoplePage(team: { id: string; cloudPage?: string } | null | undefined, open: keyof typeof TEAM_PEOPLE_PAGES = "invite"): string | null {
   return team?.cloudPage ? `${team.cloudPage}/team/${encodeURIComponent(team.id)}/${TEAM_PEOPLE_PAGES[open]}` : null;
+}
+/** The team's admin pages on MausBot Cloud: people, apps, usage, rules and settings. */
+export function teamAdminPage(team: { id: string; cloudPage?: string } | null | undefined): string | null {
+  return team?.cloudPage ? `${team.cloudPage}/team/${encodeURIComponent(team.id)}` : null;
 }
 export function withSource(url: string, source: string): string {
   const target = new URL(url);

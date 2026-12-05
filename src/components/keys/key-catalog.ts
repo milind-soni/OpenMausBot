@@ -25,7 +25,8 @@ export type TestableProvider = "anthropic" | "openai" | "openrouter" | "openaiCo
 export type DesktopSlot = Parameters<NonNullable<NonNullable<Window["ogb"]>["setCredential"]>>[0];
 export type DesktopSlotOptions = NonNullable<Parameters<NonNullable<NonNullable<Window["ogb"]>["setCredential"]>>[2]>;
 
-export interface SavedState { configured: boolean; last4?: string; included?: boolean }
+/** `idle`: the key is saved but nothing uses it yet, so the row says Saved, never Connected. */
+export interface SavedState { configured: boolean; last4?: string; included?: boolean; idle?: boolean }
 
 export interface KeyTarget {
   patch: (value: string, firstKey: boolean) => Record<string, unknown>;
@@ -48,7 +49,7 @@ export interface KeyTarget {
 }
 
 export type KeyId =
-  | "openai" | "anthropic" | "xai" | "openrouter" | "mistral" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "opencodeGo" | "opencodeProviders"
+  | "openai" | "anthropic" | "xai" | "openrouter" | "mistral" | "minimax" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "opencodeGo" | "opencodeProviders"
   | "ollama" | "lmStudio" | "openaiCompat" | "liveCalls" | "liveKey" | "elevenlabs" | "fishAudio" | "geminiTts" | "cartesiaTts" | "chatterbox" | "box" | "vps" | "onePassword" | "composio" | "treg" | "postiz"
   | "jev" | "openrouterHelper" | "workersAi" | "customDecider" | "imageOpenai" | "imageGemini" | "imageCustom";
 
@@ -75,7 +76,7 @@ function flag(saved: SavedKey | undefined): SavedState {
   return { configured: saved?.configured === true, ...(saved?.configured && saved.last4 ? { last4: saved.last4 } : {}) };
 }
 
-type TopLevelKey = "openai" | "openrouter" | "xai" | "mistral" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "treg";
+type TopLevelKey = "openai" | "openrouter" | "xai" | "mistral" | "minimax" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "treg";
 
 function providerKey(name: TopLevelKey, rest: Omit<KeyTarget, "patch" | "saved">): KeyTarget {
   return { patch: (value) => ({ [name]: { key: value } }), saved: (config) => flag(config[name]), ...rest };
@@ -102,6 +103,9 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
   { id: "mistral", section: "ai", labelKey: "keys.mistral.label", purposeKey: "keys.purpose.mistral", name: "Mistral", env: ["MISTRAL_API_KEY"],
     words: ["mistral"], mark: provider("mistral", "mistral"), kind: "key",
     target: providerKey("mistral", { slot: "mistralApiKey", placeholder: "…", placeholderKey: "keys.mistral.placeholder", href: "https://console.mistral.ai/api-keys", test: "mistral", analytics: "mistral" }) },
+  { id: "minimax", section: "ai", labelKey: "keys.minimax.label", purposeKey: "keys.purpose.minimax", name: "MiniMax", env: ["OMB_MINIMAX_API_KEY"],
+    words: ["minimax", "mini max"], mark: provider("minimax"), kind: "key",
+    target: providerKey("minimax", { slot: "minimaxApiKey", placeholder: "…", placeholderKey: "keys.minimax.placeholder", href: "https://platform.minimax.io/api-key", analytics: "minimax" }) },
   { id: "cerebras", section: "ai", labelKey: "keys.cerebras.label", purposeKey: "keys.purpose.cerebras", name: "Cerebras", env: ["CEREBRAS_API_KEY"],
     words: ["cerebras", "fast"], mark: provider("cerebras"), kind: "key",
     target: providerKey("cerebras", { slot: "cerebrasApiKey", placeholder: "csk-…", href: "https://cloud.cerebras.ai/", test: "cerebras", analytics: "cerebras", shape: /^csk-/ }) },
@@ -149,8 +153,8 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
       saved: (config) => ({ ...flag(config.savedKeys?.ttsKey ?? { configured: config.tts?.provider === "elevenlabs" && config.tts.configured && !config.tts.included }),
         ...(config.tts?.included ? { included: true } : {}) }),
       placeholder: "sk_…", href: "https://elevenlabs.io/app/settings/api-keys", analytics: "elevenlabs", shape: /^sk_/ } },
-  { id: "geminiTts", section: "voice", labelKey: "keys.label.geminiTts", purposeKey: "keys.purpose.geminiTts", name: "Gemini", env: ["OMB_GEMINI_API_KEY"],
-    words: ["google", "gemini", "speech", "voice", "tts"], mark: { icon: AudioLines }, kind: "key",
+  { id: "geminiTts", section: "voice", labelKey: "keys.label.gemini", purposeKey: "keys.purpose.gemini", name: "Gemini", env: ["OMB_GEMINI_API_KEY"],
+    words: ["google", "gemini", "google ai studio", "speech", "voice", "tts", "image", "images", "pictures", "video", "clips"], mark: { icon: AudioLines }, kind: "key",
     target: { patch: (value) => ({ tts: { geminiKey: value } }), slot: "geminiTtsKey",
       saved: (config) => flag(config.savedKeys?.geminiTtsKey), placeholderKey: "voice.gemini.keyPlaceholder", placeholder: "...",
       href: "https://aistudio.google.com/api-keys", analytics: "gemini_tts" } },
@@ -179,12 +183,12 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
   { id: "onePassword", section: "computers", labelKey: "settings.logins.onePassword.title", purposeKey: "keys.purpose.onePassword", name: "1Password", env: [],
     words: ["1password", "one password", "logins", "passwords", "vault", "service account"], mark: { icon: LockKeyhole }, kind: "elsewhere",
     opens: "logins", whereKey: "keys.where.vault" },
-  { id: "composio", section: "apps", labelKey: "keys.composio.label", purposeKey: "keys.purpose.composio", name: "Composio", env: ["COMPOSIO_API_KEY"],
-    words: ["composio", "connected apps", "apps", "gmail", "slack", "github", "notion", "self-host"], mark: { icon: Blocks }, kind: "key",
+  { id: "composio", section: "apps", labelKey: "keys.composio.keyLabel", purposeKey: "keys.purpose.composioKey", name: "Composio", env: ["COMPOSIO_API_KEY"],
+    words: ["composio", "connected apps", "apps", "gmail", "slack", "github", "notion", "self-host", "personal key", "for you", "uak"], mark: { icon: Blocks }, kind: "key",
     target: { patch: (value) => ({ composio: { apiKey: value } }), slot: "composioApiKey", verifiedOnSave: true,
-      saved: (config) => ({ ...flag((config.composio?.mode ?? "self-hosted") === "self-hosted" ? config.composio : undefined),
+      saved: (config) => config.composio?.personal ? { configured: true, ...(config.composio.last4 ? { last4: config.composio.last4 } : {}), ...(config.composio.personal.held || config.composio.personal.choose ? { idle: true } : {}) } : ({ ...flag((config.composio?.mode ?? "self-hosted") === "self-hosted" ? config.composio : undefined),
         ...(config.composio?.mode === "managed" ? { included: true } : {}) }),
-      placeholder: "ak_…", href: "https://dashboard.composio.dev/~/project/settings/api-keys", analytics: "composio", shape: /^ak_/ } },
+      placeholder: "ak_… / uak_…", href: "https://dashboard.composio.dev/~/project/settings/api-keys", analytics: "composio", shape: /^u?ak_/, noteKey: "keys.composio.note" } },
   { id: "treg", section: "apps", labelKey: "keys.treg.label", purposeKey: "keys.purpose.treg", name: "treg", env: ["OMB_TREG_KEY"],
     words: ["treg", "research", "x", "twitter", "companies", "people", "funding", "news"], mark: { icon: Search }, kind: "key",
     target: { ...providerKey("treg", { slot: "tregApiKey", placeholder: "…", placeholderKey: "keys.treg.placeholder", href: "https://treg.to", test: "treg", analytics: "treg" }),
@@ -243,7 +247,7 @@ export function shownKeyEntry(id: KeyId, config: ConfigStatus | null | undefined
     return { ...entry, name: "Fish Audio", labelKey: "keys.label.fishAudio", purposeKey: "keys.purpose.liveKeyFish", target: keyEntry("fishAudio").target };
   }
   if (provider === "gemini") {
-    return { ...entry, name: "Gemini", labelKey: "keys.label.geminiTts", purposeKey: "keys.purpose.liveKeyGemini", target: keyEntry("geminiTts").target };
+    return { ...entry, name: "Gemini", labelKey: "keys.label.gemini", purposeKey: "keys.purpose.liveKeyGemini", target: keyEntry("geminiTts").target };
   }
   if (provider === "elevenlabs") {
     // Cloud's included voices cannot place Live calls, so this row asks for the person's own key even then.
@@ -274,6 +278,9 @@ export function savedState(entry: KeyEntry, config: ConfigStatus | null | undefi
 /** With Azure, a custom endpoint, Fish Audio, Gemini or ElevenLabs chosen, Live calls do not use the OpenAI key the Live calls row points at, so that row is
  * hidden. */
 export function keyHidden(id: KeyId, config: ConfigStatus | null | undefined): boolean {
+  // Pictures use the provider's connection, so a key for pictures alone is not asked for: its row shows only while one is saved.
+  if (id === "imageOpenai") return (config?.savedKeys?.openaiImageApiKey?.configured ?? config?.imageGen?.openaiConfigured) !== true;
+  if (id === "imageGemini") return (config?.savedKeys?.geminiImageApiKey?.configured ?? config?.imageGen?.geminiConfigured) !== true;
   const provider = config?.live?.provider;
   return id === "liveCalls" && (provider === "azure" || provider === "custom" || provider === "fish" || provider === "gemini" || provider === "elevenlabs");
 }
@@ -294,7 +301,7 @@ export function looksLikeOtherKey(entry: KeyEntry, value: string): KeyEntry | nu
 }
 
 const INSTANCE_KEYS: Readonly<Record<string, KeyId>> = {
-  openai: "openai", claudeApi: "anthropic", xaiApi: "xai", grok: "xai", openrouter: "openrouter", mistral: "mistral", cerebras: "cerebras",
+  openai: "openai", claudeApi: "anthropic", xaiApi: "xai", grok: "xai", openrouter: "openrouter", mistral: "mistral", minimax: "minimax", cerebras: "cerebras",
   groq: "groq", greenference: "greenference", modelgo: "modelgo", meta: "meta", deepseek: "deepseek", opencodeGo: "opencodeGo", openaiCompat: "openaiCompat",
 };
 

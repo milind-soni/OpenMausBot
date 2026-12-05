@@ -1,6 +1,6 @@
 # The bot box
 
-On a MausBot Cloud home every bot turn runs in a box: the engine (Claude Code, Codex, Grok, OpenCode, the ACP agents),
+On a MausBot Cloud home every bot turn runs in a box: the engine (Claude Code, Codex, Grok Build, OpenCode, the ACP agents),
 every shell command it runs, the MCP servers it starts and OpenMausBot's own helper proxies all live inside one
 unprivileged [bubblewrap](https://github.com/containers/bubblewrap) sandbox for that process's lifetime. The server,
 its database, its settings, other bots' folders and other turns' processes are not in it. Code: `server/bot-box/`.
@@ -10,7 +10,7 @@ its database, its settings, other bots' folders and other turns' processes are n
 | Inside the box | What it is |
 |---|---|
 | `/usr`, `/etc`, the bots' browser folders under `/opt`, the server's own code folder, read-only | The image: engine CLIs, node, python, git, the bots' browser. `/opt` and `/var/lib` are not bound whole: on a self-hosted host they hold other services' files a bot must not read; the browser's own folders (`/opt/openmausbot-browser`, `/opt/google/chrome`) and a server installed under `/opt` are what is shown |
-| `HOME`, read-write | What bots and engines keep there: settings, tools, caches, git config. Of the engines' sign-in files (`~/.claude/.credentials.json`, `~/.codex/auth.json`, `~/.grok/auth.json`, the rest of `ENGINE_FOLDERS` in `server/engine-homes/layout.ts`) only the one of the engine account the process runs is there, bound over itself so a refresh writes in place; every other engine's and account's is an empty read-only file; every folder between HOME and those files is bound over itself, so a bot cannot rename one away; and a process that names no engine (a shell step, an MCP server) has none (`server/bot-box/sign-in-masks.ts`). The edge's certificate folder (`~/.omb-edge`) is an empty private folder. On a Team Cloud this is the turn's audience's engine home instead, with the team's engine sign-in files bound into it, and the server's HOME is not there at all ([team-cloud.md](team-cloud.md#engine-homes)) |
+| `HOME`, read-write | What bots and engines keep there: settings, tools, caches, git config. Of the engines' sign-in files (`~/.claude/.credentials.json`, `~/.codex/auth.json`, the rest of `ENGINE_FOLDERS` in `server/engine-homes/layout.ts`) only the one of the engine account the process runs is there, bound over itself so a refresh writes in place; every other engine's and account's is an empty read-only file; every folder between HOME and those files is bound over itself, so a bot cannot rename one away; and a process that names no engine (a shell step, an MCP server) has none (`server/bot-box/sign-in-masks.ts`). Grok Build's sign-in is not in HOME at all: it stays in the server's data folder and reaches the engine process only in ACP `authenticate`. The edge's certificate folder (`~/.omb-edge`) is an empty private folder. On a Team Cloud this is the turn's audience's engine home instead, with the team's engine sign-in files bound into it, and the server's HOME is not there at all ([team-cloud.md](team-cloud.md#engine-homes)) |
 | the data folder (`~/.openmausbot`), **an empty private folder** | `messages.db`, `config.json`, logins, the server's sockets, every other bot's folders are not there |
 | put back inside it: the turn's working folder and the bot's own folder (`workspaces/<bot>`), read-write | What the turn works on, and the bot's memory and skills. On a Team Cloud a turn that is not the team's has the bot's own folder read-only, and its own memory layer read-write ([team-cloud.md](team-cloud.md#the-audience-rule)) |
 | put back: this turn's permission socket (the engine's question and approval helper reaches the server through it), and, read-only, the conversation's own hook token folder (the hook helper's bearer, renewed each turn) and the files its command line names (MCP config, system prompt) | What the driver made for this one process |
@@ -50,11 +50,39 @@ connects to a path inside the box.
 
 ## When it is on
 
-`server/bot-box/detect.ts`: on by default on a Cloud home (`OMB_CLOUD_ROLE=home` or `team`), off everywhere else
-unless `OMB_BOT_BOX=1`; `OMB_BOT_BOX=0` turns it off. It is never on without a working unprivileged bubblewrap: if the
-kernel refuses user namespaces or the image has no `bwrap`, the box reports `off` with the reason, and the Admin shows
-it. The cloud-home image installs `bubblewrap` and `socat` (the in-box bridges; without socat a bundled Node bridge does
-the same).
+`server/bot-box/detect.ts`: on by default on a Cloud home (`OMB_CLOUD_ROLE=home` or `team`), tried by default in the
+self-hosted server image (`OMB_SERVER_IMAGE=1`, set by the Dockerfile's `server` target; not `OMB_IMAGE`, which an
+install's `.env` uses for the image's name; builds from before the rename said `OMB_IMAGE=server`, which still counts),
+off everywhere else (the desktop
+app, a server run from source) unless `OMB_BOT_BOX=1`; `OMB_BOT_BOX=0` turns it off. It is never on without a working
+unprivileged bubblewrap: if the kernel refuses user namespaces or the image has no `bwrap`, the box reports `off` with
+the reason, and the Admin shows it. Both images install `bubblewrap` and `socat` (the in-box bridges; without socat a
+bundled Node bridge does the same).
+
+`OMB_BOT_BOX=required` is on with no way down: when the box cannot start, every spawn it would have wrapped is refused
+(`BoxRequiredError`, `EBOXREQUIRED`) instead of running unboxed, `/api/health/engines` counts no engine (so an update
+that leads there is rolled back by `deploy/update.sh`), and the log says so at every start. The installer
+(`deploy/install.sh`) sets it through `deploy/box/compose.box.yaml`, beside the four `security_opt` lines a stock Docker
+host needs, after preparing the host with `deploy/box/prepare-host.sh`. A self-hosted server's admin sees the state in
+Settings, under Updates (`botSandbox` in `/api/config`, sent only by the server image or with `required`).
+
+With `required`, three more things refuse every spawn rather than let it run in a box that may not hold, each with its
+reason in the log and in Settings, until the server starts again without it:
+
+- the box was found but could not open its gates (`start-failed`): the server keeps serving instead of crash-looping.
+  The server image does the same without `required`. Everywhere else (a Cloud home, a desktop with `OMB_BOT_BOX=1`) the
+  error stops the server's start, as it always did, so no bot runs unconfined where the box was meant to hold;
+- the self-check the server runs a few seconds after start fails a check that must pass, or gives no answer
+  (`self-check-failed`). The checks that only warn (`BOX_WARN_ONLY_CHECKS` in `shared/bot-sandbox.ts`, the same list as
+  the installer's `SANDBOX_WARN_ONLY`) never refuse. Turns in the seconds before the check has run are not held back;
+- the installer's own run of the self-check fails: it stops the server it just started.
+
+`deploy/update.sh` never moves an install whose `COMPOSE_FILE` includes `compose.box.yaml` to an image without the
+marker, `--allow-older` included: under the host's sandbox profiles such an image would run every bot unconfined.
+`OMB_BOX_SELF_CHECK_MUTATE` (CI only) weakens the boot self-check's own fixture boxes, so the image's smoke can show a
+required box refusing turns.
+`node dist-server/bot-box/box-check.js --exec -- CMD` runs one command in a box planned as a bot's turn is, in the
+server's own layout.
 
 Cost on Fly (measured, T0 build notes): about 5 ms and 3 MB per box, plus one socat per bridge.
 
@@ -180,6 +208,23 @@ checks it guards.
 
 ## What it does not do yet
 
+**Limits, as a self-hosted server's customer reads them.** The box keeps bots away from the server's settings, keys
+and database and from other bots' work folders. It does not separate bots from each other inside the server's HOME:
+off a Team Cloud HOME is bound read-write into every box (`plan.ts`), and every engine keeps its conversation history
+and settings there, so a bot can read other bots' engine transcripts and plant settings, hooks or dotfiles that other
+bots' engines then load (inside their own boxes). A Team Cloud gives each audience an engine home of its own
+(`server/engine-homes/`), and even there the engines' shared sign-in files, which include configuration (Codex's
+`config.toml`, Gemini's and Factory's `settings.json`), are bound read-write into every box. The bots' web browser runs
+outside the box off a Team Cloud. Bots can make user namespaces of their own inside the box (bubblewrap runs without
+`--disable-userns`, and the host's seccomp profile allows `clone`, `unshare` and `mount`), which reaches more of the
+kernel than a stock Docker container does; the self-check reports it as `nested-userns-blocked`, a check that only warns.
+
+The server's own reads of the engines run outside any box with the server's HOME, so they must never load what a bot
+planted there: Codex's account and catalog reads name OpenAI's provider (a planted provider's `auth.command` ran in
+`codex app-server`'s model list), and a background Claude call is isolated wherever the box is on or required, whatever
+`OMB_CLAUDE_INHERIT_USER_CONFIG` says (a call that loads the person's settings runs their `apiKeyHelper` and hooks).
+`server/drivers/planted-home-config.test.ts`, with `OMB_REAL_ENGINE_CHECKS=1`, runs the real CLIs against a planted HOME.
+
 - **Local VM (Docker) computer use.** The computer MCP talks to the Local VM over the host's Docker socket. The box does not expose that socket (mounting it would be root-equivalent on the host), so with the bot box on a Local VM turn fails early with a clear message instead of "MCP server exited". Use this computer, a Cloud computer, or turn the box off for Local VM work.
 
 - The engine's own subscription login is in its box, because the engine runs there and refreshes it; any program the
@@ -224,9 +269,11 @@ turn can use that app, the answer offers the app's connect card first, or says t
 Connected apps (Composio) were already behind the harness
 (`/api/internal/connectors/*` with a per-turn bearer) and stay there.
 
-A key whose CLI takes no base URL from the environment (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras, MiniMax, Kimi, Cursor, Factory,
+A key whose CLI takes no base URL from the environment (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras, MiniMax, Kimi, Grok Build's `CURSOR_API_KEY`, Factory,
 Cline, OpenCode, OpenRouter's own variable) stays raw in that box, and the report names it under `broker.unbrokered`,
-so the gap is visible. The self-check adds six broker checks (29 in all): the key is nowhere in the box's environment
+so the gap is visible. The Grok Build engine process itself gets no key in its environment: the driver removes
+`CURSOR_API_KEY`, `GROK_BUILD_API_KEY` and `CURSOR_AUTH_TOKEN` and hands the key over only in ACP `authenticate`, and a
+signed-in key's file is in the data folder, outside the box. The self-check adds six broker checks (29 in all): the key is nowhere in the box's environment
 or files, the base URL is the broker, a call with the token reaches the upstream with the real key, a wrong token is
 401, a grant the token lacks is 403.
 

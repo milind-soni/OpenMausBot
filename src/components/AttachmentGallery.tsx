@@ -10,7 +10,7 @@ import { windowsPathDestinations } from "../../shared/markdown-windows-paths";
 import { decodedLinkPath, localFilePath } from "./ChatMarkdown";
 import {
   AttachedFileChip,
-  AttachmentPreviewDialog,
+  LazyAttachmentPreviewDialog,
   AttachmentThumbnail,
   previewImage,
   requestMessageFile,
@@ -184,6 +184,16 @@ export function loadMessageVideo(
   return withStallRetry(signal, t("attach.videoUnavailable"), (attempt, progress) => readMessageVideo(file, message, attempt, progress));
 }
 
+/** The link a clip plays from without being downloaded first; null when this server has none for it. */
+export async function messageVideoLink(file: GalleryFile, message: MessageAttachmentContext, signal: AbortSignal): Promise<string | null> {
+  const response = await requestMessageFile(file.path, message, signal, { mediaLink: true });
+  if (response.headers.get("x-openmausbot-media") !== "1") {
+    await response.body?.cancel();
+    return null;
+  }
+  return messageMediaLink(await response.json().catch(() => null), message, VIDEO_MIMES, t("attach.videoUnavailable"));
+}
+
 async function readMessageVideo(
   file: GalleryFile,
   message: MessageAttachmentContext,
@@ -247,7 +257,7 @@ export function previewTooLarge(bytes: number): Error {
   return Object.assign(new Error(message), { code: "file_too_large" });
 }
 
-function VideoAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
+export function VideoAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
   const [preview, setPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -494,7 +504,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   const previews = items.flatMap((item) => item.kind === "image" ? [item.image] : []);
   const label = items.length === 1 ? t("attach.gallerySingle") : t("attach.galleryCount", { count: items.length });
   const dialog = selected && previews.some((image) => image.src === selected.src) && (
-    <AttachmentPreviewDialog image={selected} images={previews} initialIndex={previews.findIndex((image) => image.src === selected.src)} onClose={() => setSelected(null)} />
+    <LazyAttachmentPreviewDialog image={selected} images={previews} initialIndex={previews.findIndex((image) => image.src === selected.src)} onClose={() => setSelected(null)} />
   );
 
   if (beneath) {

@@ -7,9 +7,11 @@ import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { api, currentTaskBot, openBotThread, visibleMessages, type Bot, type Message } from "@/state/store";
 import { lastLine } from "../sidebar-preview";
 import { isArchived, mainThreadFirst, orderedThreadList, SidebarThreadRow, stampClock, threadRecency, threadRowActions, useRelativeNow } from "../SidebarThreadRow";
-import { filterTasks } from "../TaskPicker";
+import { FolderIcon } from "../BotProjects";
+import { filterTasks, groupThreadTasks } from "../TaskPicker";
 import { useConversationSide } from "../TeamSideSwitch";
 import { tasksOfSide } from "@/state/team-side";
+import { MENU_HEADING } from "../menu-recipe";
 import { CardLabel, panelActionCls } from "./rows";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
@@ -169,6 +171,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
   const phone = !useMediaQuery(SIDEBAR_INLINE, true);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
+  const projects = bot.projects ?? [];
   const [expanded, setExpanded] = useState(() => {
     const asked = showAllNext === bot.id;
     if (asked) showAllNext = null;
@@ -215,7 +218,7 @@ export function BotConversations({ bot }: { bot: Bot }) {
     : conversations;
   const shown = needle ? matches : expanded ? conversations : collapsed;
   const hidden = conversations.length - collapsed.length;
-  const project = bot.projects?.find((folder) => folder.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
+  const project = projects.find((folder) => folder.id === bot.tasks?.find((task) => task.threadId === bot.threadId)?.projectId);
 
   const latest = useRef({ bot, phone });
   latest.current = { bot, phone };
@@ -239,6 +242,11 @@ export function BotConversations({ bot }: { bot: Bot }) {
   // Ended conversations count, since search finds them. An open search stays up even if archiving leaves one
   // conversation, so it can still be cleared. An archived open conversation stays listed too, so it is not hidden while it is open.
   const listed = conversations.length + ended.length >= 2 || searching || conversations.some((task) => task.threadId === bot.threadId && isArchived(task));
+  // Once a listed conversation is in a folder, the list reads like the sidebar's: the main conversation first, then each
+  // folder under its name, then the rest under "No folder".
+  const mainTask = shown.find((task) => task.threadId === bot.mainThreadId);
+  const folderGroups = projects.length > 0 ? groupThreadTasks(shown.filter((task) => task !== mainTask), projects, "") : [];
+  const groups = folderGroups.some((group) => group.project.id) ? folderGroups : null;
   const row = (task: (typeof threads)[number]) => (
     <div role="listitem" key={task.threadId} data-conversation={task.threadId}>
       <SidebarThreadRow panel preview={preview(task.threadId)} task={task} ownerId={bot.id} current={task.threadId === bot.threadId}
@@ -293,9 +301,22 @@ export function BotConversations({ bot }: { bot: Bot }) {
           className="mb-1.5 w-full rounded-[8px] border border-hairline/60 bg-inset px-3 py-1.5 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-focus"
         />
       )}
-      {listed && <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
-        {shown.map(row)}
-      </div>}
+      {listed && (groups ? <>
+        {mainTask && <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{row(mainTask)}</div>}
+        {groups.map(({ project, tasks }) => (
+          <div key={project.id} className="mb-1">
+            <div className={cn(MENU_HEADING, "flex items-center gap-1.5 px-3.5")}>
+              {project.id && <FolderIcon emoji={project.emoji} size={12} />}
+              <span className="truncate">{project.name}</span>
+            </div>
+            <div role="list" aria-label={project.name} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{tasks.map(row)}</div>
+          </div>
+        ))}
+      </> : (
+        <div role="list" aria-label={t("botPanel.conversations.title")} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>
+          {shown.map(row)}
+        </div>
+      ))}
       {listed && needle && shown.length === 0 && (
         <p className="px-3 py-3 text-[13px] text-ink-secondary">{t("task.noMatch", { query: needle })}</p>
       )}

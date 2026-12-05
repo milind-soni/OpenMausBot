@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 
 import { t } from "@/lib/i18n";
 import { parseRoomTurnTimeoutMinutes } from "@/lib/room-turn-timeout";
-import { useStore, type Group } from "@/state/store";
+import type { Group } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { Select } from "./Select";
 
 export const PRESET_TURN_LIMITS = [30, 60, 120] as const;
@@ -11,8 +12,8 @@ const isPresetTurnLimit = (minutes: number): minutes is (typeof PRESET_TURN_LIMI
   (PRESET_TURN_LIMITS as readonly number[]).includes(minutes);
 
 export function useConversationTurnLimit(group: Group) {
-  const { state, dispatch } = useStore();
-  const globalMinutes = state.config?.rooms.turnTimeoutMinutes ?? 5;
+  const globalMinutes = useStoreSelector((s) => s.config?.rooms.turnTimeoutMinutes ?? 5);
+  const dispatch = useStoreDispatch();
   const task = group.dm ? undefined : group.tasks?.find((candidate) => candidate.threadId === group.threadId);
   const override = group.dm ? group.turnTimeoutMinutes : task?.turnTimeoutMinutes;
   const saved = typeof override === "number" ? override : null;

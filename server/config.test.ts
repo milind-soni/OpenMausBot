@@ -64,6 +64,8 @@ describe("configuration boundaries", () => {
   });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
+    expect(parseStoredConfig({ features: { allPlaces: true } }).features).toEqual({ allPlaces: true });
+    expect(parseStoredConfig({ features: { placesWorkTogether: true } }).features).toEqual({ placesWorkTogether: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
   });
 
@@ -932,6 +934,23 @@ describe("saving the image providers", () => {
   });
 });
 
+describe("Automatic in Settings", () => {
+  it("clears a chosen image base and a chosen video provider and model, keeping the rest", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ imageGen: { key: "openai-fixture", provider: "openai", primary: { provider: "gemini", model: "gemini-2.5-flash-image" }, maxPerTurn: 3 },
+      videoGen: { provider: "openrouter", model: "google/veo-3.1-lite", dailyUsd: 7 } }));
+    try {
+      saveConfig(parseConfigPatch({ imageGen: { primary: null, provider: null }, videoGen: { provider: null, model: null } }));
+      const disk = JSON.parse(readFileSync(path, "utf8"));
+      expect(disk.imageGen).toEqual({ key: "openai-fixture", maxPerTurn: 3 });
+      expect(disk.videoGen).toEqual({ dailyUsd: 7 });
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
+});
+
 describe("saving the newer sections", () => {
   it("persists the Anthropic key, the spend limit and the price list, section by section", () => {
     const path = join(DATA_DIR, "config.json");
@@ -1095,6 +1114,31 @@ describe("default fleet", () => {
     expect(cfg.instances).not.toHaveProperty("chatgpt");
     expect(instanceConfigs({ instances: { standalone: { driver: "fake" } } })).not.toHaveProperty("chatgpt");
   });
+
+  it("restores ChatGPT plan defaults on an existing built-in without changing its saved config", () => {
+    const saved = { driver: "codex" as const, displayName: "Work plan", config: { model: "gpt-fixture" }, environment: { CUSTOM: "yes" } };
+    const cfg: AppConfig = { instances: {
+      codex: { driver: "codex", config: { cli: "/fixture/codex" }, environment: { CODEX_HOME: "/other-account", OPENAI_API_KEY: "not-for-plan" } },
+      chatgpt: saved,
+    } };
+    expect(instanceConfigs(cfg).chatgpt).toEqual({
+      driver: "codex", displayName: "Work plan", environment: { CUSTOM: "yes" },
+      config: { authMode: "chatgpt-plan", model: "gpt-fixture", cli: "/fixture/codex" },
+    });
+    expect(cfg.instances?.chatgpt).toBe(saved);
+    expect(saved.config).not.toHaveProperty("authMode");
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "codex" } } }).chatgpt).toMatchObject({
+      displayName: "ChatGPT plan", config: { authMode: "chatgpt-plan" },
+    });
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "codex", config: { managed: { url: "https://billing.example.com" } } } } }).chatgpt?.config).toEqual({
+      managed: { url: "https://billing.example.com" },
+    });
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "codex", config: { endpoint: { url: "https://api.example.com" } } } } }).chatgpt?.config).toEqual({
+      endpoint: { url: "https://api.example.com" },
+    });
+    expect(instanceConfigs({ instances: { chatgpt: { driver: "fake" } } }).chatgpt).toEqual({ driver: "fake", environment: {} });
+  });
+
   it("adds Mistral to product fleets and scopes its saved credential to Mistral", () => {
     const map = instanceConfigs({ mistral: { key: "mistral-fixture" }, instances: { codex: { driver: "codex" } } });
     expect(map.mistral).toEqual({ driver: "mistral", environment: { MISTRAL_API_KEY: "mistral-fixture" } });
@@ -1112,9 +1156,9 @@ describe("default fleet", () => {
     expect(map.hermes).toEqual({ driver: "hermesAgent", environment: {} });
   });
 
-  it("ships Cursor as a default-fleet subscription engine", () => {
+  it("ships Grok Build as a default-fleet subscription engine", () => {
     const map = instanceConfigs({});
-    expect(map.cursor).toEqual({ driver: "cursorAgent", environment: {} });
+    expect(map.grokBuild).toEqual({ driver: "grokBuild", environment: {} });
   });
 
   it("carries the saved OpenAI-compatible URL into the live default instance", () => {
@@ -1290,7 +1334,7 @@ describe("default fleet", () => {
     expect(map.claude.driver).toBe("claudeAgent");
     expect(map.qwen?.driver).toBe("qwenAgent");
     expect(map.hermes?.driver).toBe("hermesAgent");
-    expect(map.cursor?.driver).toBe("cursorAgent");
+    expect(map.grokBuild?.driver).toBe("grokBuild");
     expect(map.openaiCompat?.driver).toBe("openai-compat");
   });
 
@@ -1450,13 +1494,13 @@ describe("OpenCode Go configuration", () => {
       opencodeGo: { apiKey: "secret-value" },
       instances: {
         opencode: { driver: "opencodeGo" },
-        grok: { driver: "grokAgent" },
+        grokBuild: { driver: "grokBuild" },
       },
     };
 
     const instances = instanceConfigs(cfg);
     expect(instances.opencode.environment).toEqual({ OPENCODE_API_KEY: "secret-value" });
-    expect(instances.grok.environment).toEqual({});
+    expect(instances.grokBuild.environment).toEqual({});
   });
 
   it("hands the saved provider keys to OpenCode instances only, under their own names", () => {
@@ -1464,7 +1508,7 @@ describe("OpenCode Go configuration", () => {
       opencodeGo: { apiKey: "ocg", providerKeys: { VENICE_API_KEY: "venice-secret", ANTHROPIC_API_KEY: "own-anthropic" } },
       instances: {
         opencode: { driver: "opencodeGo", environment: { VENICE_API_KEY: "instance-venice" } },
-        grok: { driver: "grokAgent" },
+        grokBuild: { driver: "grokBuild" },
         codex: { driver: "codex" },
         compat: { driver: "openai-compat" },
       },
@@ -1473,7 +1517,7 @@ describe("OpenCode Go configuration", () => {
     expect(instances.opencode.environment).toEqual({
       OPENCODE_API_KEY: "ocg", VENICE_API_KEY: "venice-secret", ANTHROPIC_API_KEY: "own-anthropic",
     });
-    for (const id of ["grok", "codex", "compat"]) {
+    for (const id of ["grokBuild", "codex", "compat"]) {
       expect(JSON.stringify(instances[id].environment ?? {})).not.toMatch(/venice-secret|own-anthropic/);
     }
     expect(persistableInstanceConfigs(cfg).opencode.environment).toEqual({ VENICE_API_KEY: "instance-venice" });
@@ -1505,11 +1549,11 @@ describe("saving OpenCode provider keys", () => {
     const keys = { CLINE_API_KEY: "cline-provider-fixture" };
     expect(mergeOpenCodeProviderKeys({}, keys)).toEqual({ ok: true, keys });
     const instances = instanceConfigs({ opencodeGo: { providerKeys: keys }, instances: {
-      opencode: { driver: "opencodeGo" }, cline: { driver: "clineAgent" }, grok: { driver: "grokAgent" },
+      opencode: { driver: "opencodeGo" }, cline: { driver: "clineAgent" }, grokBuild: { driver: "grokBuild" },
     } });
     expect(instances.opencode.environment).toMatchObject(keys);
     expect(instances.cline.environment).toEqual({});
-    expect(instances.grok.environment).toEqual({});
+    expect(instances.grokBuild.environment).toEqual({});
   });
 
   it("saves, replaces and removes one name at a time, keeping the rest", () => {
@@ -2177,6 +2221,12 @@ describe("workspace credential env strip", () => {
       strip(env);
       expect(env).toEqual(engine);
     }
+  });
+
+  it("strips a workspace credential whatever its spelling", () => {
+    const env = { omb_composio_broker_token: "broker", Openai_Compat_Api_Key: "workspace", KEEP: "yes" };
+    stripWorkspaceCredentialEnv(env);
+    expect(env).toEqual({ KEEP: "yes" });
   });
 
   it("covers in-process secrets and private app-state paths", () => {
