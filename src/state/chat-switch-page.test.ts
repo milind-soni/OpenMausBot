@@ -3,7 +3,8 @@ import { createElement, type Dispatch } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { initialState, StoreProvider, useStore, type Action, type Bot } from "./store";
+import { initialState, StoreProvider, useStore, type Action, type AppState, type Bot, type Message } from "./store";
+import { openBotRow } from "./thread-navigation";
 
 const profile: Bot = {
   id: "B", name: "B", threadId: "B-old", title: "", description: "", color: "green", unread: false, notifications: true,
@@ -21,9 +22,10 @@ const original = { bots: initialState.bots, selectedId: initialState.selectedId 
 let root: Root;
 let host: HTMLDivElement;
 let dispatch: Dispatch<Action>;
+let state: AppState;
 let requests: ReturnType<typeof vi.fn<typeof fetch>>;
 function Probe() {
-  dispatch = useStore().dispatch;
+  ({ state, dispatch } = useStore());
   return null;
 }
 
@@ -52,4 +54,47 @@ it("asks for the newest 80 messages when switching to a bot's chat", async () =>
 it("still asks for the whole chat when a jump needs it", async () => {
   flushSync(() => dispatch({ type: "switchTask", botId: "B", threadId: "B-other", whole: true }));
   await vi.waitFor(() => expect(requests).toHaveBeenCalledWith("/api/bots/B/tasks/B-other", expect.objectContaining({ method: "POST" })));
+});
+
+const oldHandoff: Message = {
+  id: "old-handoff", at: 1, role: "bot", kind: "signin",
+  signIn: { url: "", site: "GitHub", place: "browser", instruction: "Sign in to GitHub." },
+};
+const destinationQuestion: Message = {
+  id: "destination-question", at: 2, role: "bot", kind: "options",
+  card: { title: "Which report?", subtitle: "", options: ["Weekly"], requestId: "request" },
+};
+
+it.each([
+  { name: "a different thread", threadId: "B-other", resolved: false, moved: false, focus: true },
+  { name: "an older card in the current thread", threadId: "B-old", resolved: false, moved: false, focus: true },
+  { name: "a wait resolved before the response", threadId: "B-other", resolved: true, moved: false, focus: false },
+  { name: "a response after navigation away", threadId: "B-other", resolved: false, moved: true, focus: false },
+])("handles a waiting row opening $name", async ({ threadId, resolved, moved, focus }) => {
+  const current = threadId === profile.threadId;
+  const bot: Bot = {
+    ...profile,
+    messages: current ? [] : [oldHandoff],
+    hasMore: current,
+    tasks: profile.tasks?.map((task) => task.threadId === threadId ? { ...task, activity: "waiting-on-you" } : task),
+  };
+  const destination: Bot = {
+    ...bot,
+    threadId,
+    hasMore: false,
+    messages: [resolved ? { ...destinationQuestion, card: { ...destinationQuestion.card!, answered: "Weekly" } } : destinationQuestion],
+  };
+  const url = `/api/bots/B/tasks/${threadId}`;
+  const response = Promise.withResolvers<Response>();
+  requests.mockImplementation((path) => path === url ? response.promise : new Promise(() => {}));
+  flushSync(() => dispatch({ type: "taskSwitched", bot }));
+  flushSync(() => openBotRow(dispatch, state.bots[0]!, false, current));
+  expect(state.focusMessage).toBeNull();
+  await vi.waitFor(() => expect(requests).toHaveBeenCalledWith(url, expect.objectContaining({ method: "POST" })));
+  if (moved) flushSync(() => dispatch({ type: "showFiles" }));
+
+  response.resolve(Response.json({ bot: destination }));
+  await vi.waitFor(() => expect(state.bots[0]).toMatchObject({ threadId, messages: destination.messages, switchingTo: undefined }));
+  if (focus) expect(state.focusMessage).toMatchObject({ threadId, messageId: "destination-question" });
+  else expect(state.focusMessage).toBeNull();
 });
