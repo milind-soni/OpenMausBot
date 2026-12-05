@@ -45,6 +45,12 @@ const REAL = [...new Set((SETTINGS_PLACES as readonly SettingsPlace[]).flatMap((
 }))].sort((a, b) => b.length - a.length);
 /** Another app's settings named in our text: the system's, ChatGPT's, a provider's own site. */
 const OTHER_APP = /(?:System|ChatGPT|Postiz (?:→|under)|Windows|macOS|iOS|Android|phone's|Chrome|Bot|bot's) $/;
+/** A path naming another app's own settings, such as a project's API Keys "on composio.dev": the site ends the path's clause. */
+const OTHER_SITE = /\bon (?:[a-z0-9-]+\.)+[a-z]{2,}$/i;
+/** Our own servers' hosts: their Settings are ours, so the guard still checks the path. */
+const OUR_SITE = /\bopenmausbot\.[a-z]{2,}\b/i;
+/** The clause a menu path sits in, up to its first sentence end. */
+const clauseOf = (rest: string) => (rest.split(/[.;!?](?=\s|["'”’]|$)/)[0] ?? rest).trim().replace(/["'”’]+$/u, "");
 /** Where people and bots read our words: code, skills, and the English catalog (its translations follow it). */
 const SCANNED = ["server", "shared", "packages/phone-protocol/src", "skills", "electron", "src"];
 const SOURCE = /\.(?:ts|tsx|mjs|md)$|(?:^|\/)en\.json$/;
@@ -68,7 +74,8 @@ function inventedPaths(text: string): string[] {
     for (const match of line.matchAll(/\bSettings (?:→|->|›|>) /g)) {
       if (OTHER_APP.test(line.slice(0, match.index))) continue;
       const rest = line.slice(match.index + match[0].length).replace(SEPARATOR, ARROW);
-      if (/^\{\w+\}/.test(rest)) continue;
+      const clause = clauseOf(rest);
+      if (/^\{\w+\}/.test(rest) || (OTHER_SITE.test(clause) && !OUR_SITE.test(clause))) continue;
       const hit = REAL.find((path) => rest.startsWith(path) && !/^[\p{L}\p{N}]/u.test(rest.slice(path.length)));
       if (!hit || rest.slice(hit.length).startsWith(ARROW)) found.push(`Settings → ${rest.slice(0, 60)}`);
     }
@@ -81,6 +88,10 @@ describe("menu paths in our own text", () => {
     expect(inventedPaths('"Add it in Settings → API keys."')).toEqual(["Settings → API keys.\""]);
     expect(inventedPaths('"Sign in again in Settings → AI to keep using it."')).toEqual([]);
     expect(inventedPaths('"open Settings → Devices → Private network → Let my other computers connect in MausBot"')).toEqual([]);
+    expect(inventedPaths('"or a project key from Settings → API Keys of a project on composio.dev."')).toEqual([]);
+    expect(inventedPaths('"or a project key from Settings → API Keys of a project on composio.dev"')).toEqual([]);
+    expect(inventedPaths('"open Settings → API keys. Later, on composio.dev."')).not.toEqual([]);
+    expect(inventedPaths('"from Settings → API Keys on c-7f3a9c.openmausbot.com."')).not.toEqual([]);
     expect(inventedPaths('"open Settings → AI → API keys"')).toEqual(["Settings → AI → API keys\""]);
     expect(inventedPaths('"in System Settings → Privacy & Security"')).toEqual([]);
     expect(inventedPaths("// Settings → Computers, a comment only")).toEqual([]);
