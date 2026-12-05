@@ -347,6 +347,7 @@ with their threads inline, from the JSON in (a) and also from rows (read-only, n
 |---|---|---|
 | `server/cloud-chat-merge.ts:174` (another folder's roster) | threads | (a) move; (c) row-aware |
 | `server/sentinel/sources.ts:34` | thread ids | (a), (c) |
+| `server/sentinel/scan.ts:95` (the scan's source fingerprint, which includes the stat of `bots.json`) | to see that threads changed | before (c): once a thread change writes only rows (always from (d), and in a flipped folder), `bots.json` no longer changes with it, so the fingerprint must add `registry.db` and its WAL, or the scan can miss a change that touched only threads |
 | `server/workspace-backup-team-private.ts` (`teamPrivateThreads`, `withoutTeamPrivate`, `routinesWithoutTeamPrivate`) | threads and titles | (a), (c) |
 | `teamPrivateAttachments` (`:152`, raw text of both files) | attachment names in thread records | (a), on the materialized text |
 | `server/workspace-backup.ts` (privacy 415-419, summary 447 and 608, restore 744) | bots and threads | (a), (c); section 6 |
