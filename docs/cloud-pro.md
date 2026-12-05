@@ -1794,6 +1794,7 @@ wait for the next read, `truncated: true`):
   "speed": { "windowS": 300, "steal": 1.2, "psi": { "cpu": 3.4, "memory": 0, "io": 0.8 }, "bootMs": 5400, "wakeMs": null,
     "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "worstMs": 1800 } },
   "clock": { "v": 1, "errorMs": 21660000, "measuredAt": 1790021660000 },
+  "dataFormat": { "marker": 2, "reads": 2, "writes": 2 },
   "signIns": { "attempts": 3, "open": 0,
     "engines": [{ "kind": "claudeAgent", "attempts": 3, "completed": 0, "last": { "outcome": "interrupted", "at": 1790000780000 } }],
     "recent": [{ "kind": "claudeAgent", "method": "paste-code", "outcome": "wrong_code", "at": 1790000420000 },
@@ -1826,6 +1827,13 @@ known: a flow the server's stop cut short reads `{"phase":"failed",
 below): `errorMs` how far it is behind the true time (negative: ahead), and
 `measuredAt` when, in true time; both `null` when nothing measured it in the
 last 10 minutes. Older homes don't send it.
+
+**`dataFormat`** is the data folder's format (`data-format.json`, from
+`server/data-format.ts`): `marker`, the format the folder is in (1 when it has
+no marker, `null` when the marker can't be read), beside the formats this
+version `reads` and `writes`. The Admin uses it to keep a Cloud off any image
+that can't read its data. Older homes don't send it, and an Admin that
+doesn't know it drops it.
 
 **`speed`** says how fast the machine is for this home (`server/cloud-speed.ts`),
 read from `/proc` when the report is built, with no timer or sampler of its
@@ -2381,7 +2389,7 @@ a later launch, in the list's order. A new notice is one entry in `NOTICES` and
 its fact in AppNotices. So What's new and a later card never share a
 launch: What's new comes first, and the card waits for a later one.
 
-1. **What's new** (`whats-new/WhatsNewPopup`, campaign id `whats-new-2026-11c`):
+1. **What's new** (`whats-new/WhatsNewPopup`, campaign id `whats-new-2026-12`):
    one centered popup with its slides, **Next** and **Back**, its dots
    and the arrow keys, each slide with a short loop of the app itself (its
    still where motion is reduced) or a picture drawn from the app's own
@@ -2389,33 +2397,36 @@ launch: What's new comes first, and the card waits for a later one.
    workspace record (on a Team Cloud, the person's own), in the page's storage
    and in this desktop's own record (`electron/desktop-prefs.mjs`), so every
    port the app's page is served on agrees. A close also counts as seeing the
-   earlier What's new (`whats-new-2026-11b`, `whats-new-2026-11`), the Teams
+   earlier What's new (`whats-new-2026-11c`, `whats-new-2026-11b`, `whats-new-2026-11`), the Teams
    popup and ModelGo's first sponsor card (never its card of
    `modelgo-offer-2026-12`), so nobody sees those again; a new campaign
    id shows it once more to everyone who closed them. It is the launch's notice,
-   centred, on every page but a branded build's, never during setup (the
+   centred, on every page but a branded build's and another place's page in
+   the desktop's window (a close there would count for the whole desktop,
+   whose own page has slides that page lacks); a page with no slide for it
+   shows nothing and keeps nothing. Never during setup (the
    welcome, the tour), before a new install's first reply, a call, a move,
    another dialog, busy work or an update being offered, and never in the
    launch MausBot's first-launch card took. In the launch a new install's
    welcome finished, it comes once the first chat has had its first reply.
    `lib/whats-new.ts` decides the slides (`whatsNewCarousel`), in this order:
-   - **Your apps have a home**, for everyone: where the apps the bots build
-     are (Published apps, under the section that page lists them in), and
-     **Open apps**, which opens Published apps. The words about opening an
-     app in its own window and installing it are only on this computer's
-     page of the desktop app, which can do both.
-   - **Publish your bots**, for everyone: Publish in the bot's ⋯ menu, then
-     Publish to community. It only tells; it has no button.
+   - **Your own server, no terminal needed**, on this computer's page of the
+     desktop app, the only page that can set one up over SSH: what it is and
+     where it lives (Settings → Devices → Add a device → Your own server, in
+     the app's own labels), with a loop of the setup in either look, and
+     **Add your own server**, which opens Settings → Devices at that step.
+   - **ModelGo**, the sponsor's slide, for whom its corner card
+     (`modelgo-offer-2026-12`) is, by the card's own rules: **Get a ModelGo
+     key**, and **Add key** where this person may save one. Once the slide has
+     been on screen, closing What's new counts the card seen; closed before
+     it, the card still comes on a later launch.
    - **Meet the new MausBot Cloud**: on this computer's page of a desktop that
      sells the Cloud and no organization runs, for someone with no Cloud plan
-     (signed out, or signed in with none). Whoever has a Cloud (a plan of
-     their own or a team's, or this page is a Cloud's) gets **What's new in
-     MausBot Cloud** instead, which only tells.
+     (signed out, or signed in with none).
    - **Team**: for anyone who can start a team (on the website, or in the
      app's Add a Cloud for a plan of one's own on this desktop) and a Team
      Cloud's Owner and Admins (**Invite your team**, the team's People page).
-     Someone already in a team, or a Team Cloud's member, gets **What's new
-     for your team** instead, which only tells and sells nothing.
+     Someone already in a team, or a Team Cloud's member, gets no Team slide.
    - **Your bots are in one list now**, last: the notice of This computer and
      My Cloud together, with its switches, where its corner notice would show
      and main calls it due and it was never drawn. Main hears that it was

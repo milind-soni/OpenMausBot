@@ -46,6 +46,7 @@ const ENTRY_POINTS = [
   "index.ts",
   "message-search.worker.ts",
   "text-changes.worker.ts",
+  "lending-memory.worker.ts",
   // the `openmausbot` command
   "openmausbot.ts",
   "pair-cli.ts",
@@ -64,7 +65,6 @@ const ENTRY_POINTS = [
   "hooks/omb-hook.ts",
   "container-mcp.ts",
   "vps-container-mcp.ts",
-  "permission-proxy.ts",
   "connector-proxy.ts",
   "mcp-gate.ts",
   "mcp-remote-proxy.ts",

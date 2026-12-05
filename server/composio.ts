@@ -20,7 +20,7 @@ import {
   type ConnectedAccountResponse,
 } from "./composio-project.ts";
 import { MULTI_ACCOUNT_CONFIG, authConfigRefusal, ensureProjectSession, projectApiKey, raiseAccountCap, sessionForToolkit } from "./composio-session.ts";
-import { excludeAccounts, excludedAccounts, foreignUser, includeToolkit } from "./composio-user-choice.ts";
+import { excludeAccounts, excludedAccounts, foreignUser, includeToolkit, onlyHidesHere } from "./composio-user-choice.ts";
 import { authConfigUseLine, noManagedAuthToolkit, withNoManagedAuthNote } from "./connector-auth-config-hint.ts";
 import { planAccountLink } from "../shared/connector-account-link.ts";
 import type { CuratedConnectorSlug } from "../shared/connector-curated.ts";
@@ -37,9 +37,9 @@ import { connectedAppGrantSlugs, serviceSlugFor, serviceSlugForCandidates } from
 import { parseMcpResponse, withToolsListFallback } from "./connector-tools-list.ts";
 import { brokerAccess, managedComposioBrokerOff, type BrokerAccess } from "./composio-broker-access.ts";
 export { applyManagedBrokerMessage, brokerAccess, setManagedBrokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
-export { prepareProjectSession, trustedSessionMcpUrl } from "./composio-session.ts";
+export { holdPersonalKeyWhile, personalKeysHeld, personalKeyStatus, prepareProjectSession, trustedSessionMcpUrl } from "./composio-session.ts";
 import { catalogFor, type CatalogPagination, type ToolkitCard } from "./composio-catalog.ts";
-import { forgetInventory, inventoryDiffers, sharedInventory } from "./composio-inventory-cache.ts";
+import { connectionStarted, forgetInventory, inventoryDiffers, sharedInventory } from "./composio-inventory-cache.ts"; export { connectionChanges, connectionStartedAt } from "./composio-inventory-cache.ts";
 export { onCatalogChange, rememberCatalogIn, toolkitCategories, type CatalogPagination, type CatalogStopReason, type ToolkitCard } from "./composio-catalog.ts";
 
 function toolkitBase() {
@@ -286,7 +286,7 @@ export async function relayMcp(
   if (apiKey) {
     const session = await ensureProjectSession(cfg);
     url = session.mcp.url;
-    headers.set("x-api-key", apiKey);
+    for (const [name, value] of projectHeaders(apiKey)) headers.set(name, value);
     identity = backendFingerprint("project-mcp", url, apiKey);
   } else {
     const broker = as ?? brokerAccess();
@@ -792,7 +792,7 @@ export async function removeService(cfg: AppConfig, slug: string, as?: BrokerAcc
   const body = toolkitPageSchema.parse(await list.json());
   const id = body.items?.find((item) => item.slug && canonicalToolkitSlug(item.slug) === toolkit)?.connected_account?.id;
   const userId = session.config?.user_id ?? cfg.composio?.userId;
-  if (foreignUser(userId)) return stopUsing(cfg, apiKey, userId!, toolkit, id ? [id] : [], true);
+  if (onlyHidesHere(apiKey, userId)) return stopUsing(cfg, apiKey, userId!, toolkit, id ? [id] : [], true);
   if (!id) return { removed: 0 };
   connectionsChanged(cfg);
   await deleteConnectedAccount(apiKey, id);
@@ -844,7 +844,7 @@ export async function removeAccount(cfg: AppConfig, slug: string, accountId: str
       && canonicalToolkitSlug(account.toolkit.slug) === toolkit
   );
   if (!owned) return { removed: 0 };
-  if (foreignUser(userId)) return stopUsing(cfg, apiKey, userId, toolkit, [accountId], false);
+  if (onlyHidesHere(apiKey, userId)) return stopUsing(cfg, apiKey, userId, toolkit, [accountId], false);
   connectionsChanged(cfg);
   await deleteConnectedAccount(apiKey, accountId);
   return { removed: 1 };
@@ -879,7 +879,7 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
   const unavailable = managedConnectorUnavailableReason(as ? "managed" : connectionMode(cfg), toolkit);
   if (unavailable) throw inputError(unavailable, 409);
   const apiKey = as ? null : projectApiKey(cfg);
-  connectionsChanged(cfg, as);
+  connectionsChanged(cfg, as); if (!as) connectionStarted();
   if (!apiKey) {
     const request: RequestInit = { method: "POST" };
     if (alias) request.body = JSON.stringify({ alias });
@@ -977,7 +977,7 @@ export async function listToolkits(cfg: AppConfig): Promise<{ cards: ToolkitCard
     }
     const params = new URLSearchParams({ limit: "500", sort_by: "usage" });
     if (cursor) params.set("cursor", cursor);
-    return fetch(`${base}/toolkits?${params}`, { headers: { "x-api-key": backendKey }, signal: AbortSignal.timeout(15_000) });
+    return fetch(`${base}/toolkits?${params}`, { headers: projectHeaders(backendKey), signal: AbortSignal.timeout(15_000) });
   });
   return catalog ? { ...catalog, source: "api" } : { cards: CURATED, source: "curated" };
 }
