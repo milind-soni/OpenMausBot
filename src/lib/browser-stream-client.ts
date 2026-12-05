@@ -154,6 +154,8 @@ export type PreviewStreamInput =
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   /** Asks whether the page point takes text. Touch viewers send it on touch start. */
   | { readonly type: "probe"; readonly x: number; readonly y: number }
+  /** Asks what the page shows at a point (`picked` answers with `id`); reading only, so it needs no control. */
+  | { readonly type: "pick"; readonly id: string; readonly x: number; readonly y: number; readonly element: boolean }
   | { readonly type: "tabSelect"; readonly tabId: string }
   | { readonly type: "tabNew"; readonly url?: string }
   | { readonly type: "tabClose"; readonly tabId: string }
@@ -290,7 +292,7 @@ export interface PreviewStreamClient {
 /** A viewer that may operate sizes the page while it watches, and may restart or wake it; the person holding the browser
  * hands it back from any of their views; everything else needs control. */
 const allowed = (input: PreviewStreamInput, control: PreviewStreamControl): boolean =>
-  input.type === "takeControl" || input.type === "resize" || input.type === "frameCap" || input.type === "restart" || input.type === "wake" || input.type === "covered"
+  input.type === "takeControl" || input.type === "resize" || input.type === "frameCap" || input.type === "restart" || input.type === "wake" || input.type === "covered" || input.type === "pick"
   || (input.type === "releaseControl" && control.owned === true) || control.controller === "you";
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });

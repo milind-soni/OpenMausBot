@@ -400,6 +400,29 @@ export function addCitationToDraft(id: string, citation: Attachment, send: boole
   if (send) requestDraftSend(id);
 }
 
+const fileOfferListeners = new Map<string, Set<(files: File[]) => void>>();
+
+/** Hands files made outside the message box (an annotated page) to the composer showing this draft, which takes them
+ *  as if the person picked them; false when no composer shows it. */
+export function offerDraftFiles(id: string, files: File[]): boolean {
+  const listeners = fileOfferListeners.get(id);
+  if (!listeners?.size) return false;
+  for (const listener of listeners) listener(files);
+  return true;
+}
+
+export function useDraftFileOffers(id: string, take: (files: File[]) => void): void {
+  useEffect(() => {
+    const listeners = fileOfferListeners.get(id) ?? new Set<(files: File[]) => void>();
+    listeners.add(take);
+    fileOfferListeners.set(id, listeners);
+    return () => {
+      listeners.delete(take);
+      if (listeners.size === 0) fileOfferListeners.delete(id);
+    };
+  }, [id, take]);
+}
+
 /** Asks the composer showing this draft to send it, for a send started outside the message box (the Cite card). */
 function requestDraftSend(id: string): void {
   if (!sendRequestListeners.get(id)?.size) return;
