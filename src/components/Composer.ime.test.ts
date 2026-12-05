@@ -99,6 +99,17 @@ describe("Japanese IME in the real composer", () => {
     expect(onEditLast).not.toHaveBeenCalled();
   });
 
+  it("continues a numbered draft only after IME confirmation has finished", () => {
+    const input = fill("1. 日本語");
+    press(input, "Enter", { shiftKey: true, isComposing: true });
+    expect(input.value).toBe("1. 日本語");
+    press(input, "Enter", { shiftKey: true });
+    expect(input.value).toBe("1. 日本語\n2. ");
+    press(input, "Enter", { shiftKey: true });
+    expect(input.value).toBe("1. 日本語\n");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
+
   it("still selects a Japanese mention and sends on the next ordinary Enter", () => {
     const input = fill("@調");
     expect(press(input, "Enter").defaultPrevented).toBe(true);
