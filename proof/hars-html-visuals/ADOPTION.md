@@ -10,7 +10,7 @@ sentence becomes T3's layout and theme guide in OMB's variable names, in one sen
 > takes --color-background-secondary, 16px padding and --border-radius-md; charts get fixed pixel heights; never vh units
 > or height:100% on html or body (refused: they loop). Colours only from variables: […]. A plain chart of numbers is
 > show_widget's Chart, a lookup a markdown table. check: true draws it unshown and returns a picture, its height and
-> console errors (width 390 for a phone); show it once it passes, with that height.
+> console errors (width 390 for a phone); show it once it passes, with that height. The page is the answer: after it, do not repeat its content as a table or list; one sentence at most.
 
 The longer guide comes back only when the bot calls `show_html` with `check: true`, so it costs nothing until a page is
 being made. The task suggested `server/app-docs.ts` for this guide, but that file is the page-document store, not
@@ -24,8 +24,8 @@ Every other tool's text is byte-for-byte the same, and with the switch off the w
 | | Bytes | vs `BUDGET_BASELINE` (64 029) |
 |---|---|---|
 | Switch off | +0 | 0% |
-| Switch on, whole default list | 54 329 → 55 077, **+748** | **+1.17%** (inside ±2%) |
-| `show_html` alone | 2 455 → 3 203 | |
+| Switch on, whole default list | 54 329 → 55 179, **+850** | **+1.33%** (inside ±2%) |
+| `show_html` alone | 2 455 → 3 305 | |
 
 Measured by `server/drivers/agents-catalog-inline-pages.test.ts`, which holds the added bytes between 0 and 1 000.
 

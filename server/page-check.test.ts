@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { botHtmlDocument } from "../shared/app-frame/document.ts";
 import { checkBotPage } from "./chat-apps.ts";
 import { CHROME } from "./browser/cdp/testing/real-chrome.ts";
-import { checkPage, pageCheckRefusal, withRecorder, type PageCheck } from "./page-check.ts";
+import { checkPage, pageCheckRefusal, sourceLine, withRecorder, type PageCheck } from "./page-check.ts";
 
 const CHART = "<div style=\"display:flex;gap:8px;align-items:end;height:160px\"><div style=\"width:40px;height:60%;background:var(--color-text-info)\"></div><div style=\"width:40px;height:90%;background:var(--color-text-info)\"></div></div><p>Signups by month</p>";
 const passed: PageCheck = { width: 728, contentHeight: 190, loops: false, console: [], png: "iVBOR", cut: false };
@@ -49,6 +49,27 @@ describe("a page check", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("counts an error's line in the bot's own HTML, and gives none it cannot place there", () => {
+    const source = "<p>a</p>\n<script>x()</script>";
+    const document = "<!DOCTYPE html>\n<head>\n<style></style>\n</head><body>" + source + "\n</body>";
+    expect(sourceLine(document, source, 4)).toBe(1);
+    expect(sourceLine(document, source, 5)).toBe(2);
+    expect(sourceLine(document, source, 2)).toBeUndefined();
+    expect(sourceLine(document, source, 6)).toBeUndefined();
+    expect(sourceLine(document, "<p>rewritten</p>", 4)).toBeUndefined();
+    expect(sourceLine(document, undefined, 4)).toBeUndefined();
+  });
+
+  it("hands the check the bot's own HTML to count lines in, but not a jsx page's", async () => {
+    const run = vi.fn(async (_input: Parameters<typeof checkPage>[0]) => passed);
+    await checkBotPage({ html: CHART }, { chrome: () => "chrome.exe", run });
+    const call = run.mock.lastCall![0];
+    expect(call.source).toBe(CHART);
+    expect(call.srcdoc).toContain(CHART);
+    await checkBotPage({ jsx: "export default function Page() { return <p>Hi</p>; }" }, { chrome: () => "chrome.exe", run });
+    expect(run.mock.lastCall).not.toHaveProperty("0.source");
+  });
+
   it("runs one check at a time, and a failed one does not hold up the next", async () => {
     let running = 0;
     let most = 0;
@@ -75,6 +96,12 @@ describe("a page check", () => {
 
 describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
   const srcdoc = (html: string) => botHtmlDocument({ messageId: "check", rev: 0, html }).srcdoc;
+  /** The input a bot's show_html check hands to Chrome, made the way the server makes it. */
+  const checkedThroughBotPage = async (html: string) => {
+    const inputs: Array<Parameters<typeof checkPage>[0]> = [];
+    await checkBotPage({ html }, { chrome: () => CHROME!, run: async (input) => { inputs.push(input); return passed; } });
+    return inputs;
+  };
 
   it("returns a picture, the content's height and a quiet console for a finished chart", async () => {
     const check = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc(CHART), width: 728, theme: "dark" });
@@ -91,6 +118,12 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
   it("hears a script error and a height that follows the frame", async () => {
     const broken = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc("<p>x</p><script>draw()</script>"), width: 390, theme: "light" });
     expect(broken.console.some((line) => line.level === "error" && /draw/.test(line.text))).toBe(true);
+    const bot = "<p>Signups</p>\n<div id=\"plot\"></div>\n<script>drawChart(plot)</script>";
+    const [checkedBot] = await checkedThroughBotPage(bot);
+    const counted = await checkPage(checkedBot!);
+    expect(counted.console.find((line) => line.level === "error")?.text).toMatch(/drawChart is not defined \(line 3\)$/);
+    const unmapped = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc(bot), width: 728, theme: "dark" });
+    expect(unmapped.console.find((line) => line.level === "error")?.text).not.toMatch(/\(line/);
     const chatty = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc("<script>for (let i = 0; i < 500; i++) console.log(i); draw()</script>"), width: 390, theme: "dark" });
     expect(chatty.console.filter((line) => line.level === "log")).toHaveLength(40);
     expect(pageCheckRefusal(chatty)).toMatch(/draw/);

@@ -27,6 +27,21 @@ const CONSOLE_LINES = { other: 40, errors: 20 } as const;
 
 export interface PageConsoleLine { level: "log" | "info" | "warning" | "error"; text: string }
 
+/** A script error in the document itself carries the document's line. */
+type RecordedLine = PageConsoleLine & { line?: number };
+
+const lineCount = (text: string) => text.split("\n").length;
+
+/** A line of the checked document as a line of the bot's own HTML; none when the error is outside it or the HTML
+ * was rewritten on its way into the document (a jsx page). */
+export function sourceLine(document: string, source: string | undefined, line: number | undefined): number | undefined {
+  if (!source || !line) return undefined;
+  const at = document.indexOf(source);
+  if (at < 0) return undefined;
+  const own = line - lineCount(document.slice(0, at)) + 1;
+  return own >= 1 && own <= lineCount(source) ? own : undefined;
+}
+
 export interface PageCheck {
   width: number;
   contentHeight: number;
@@ -40,7 +55,7 @@ export interface PageCheck {
 
 /** Runs first in the checked copy only: OMB's driver never turns on the Runtime domain, so the page reports its own
  * console and errors into a global the check reads back. */
-const RECORDER = `<script>(function(){var l=window.__ombCheck=[],n={e:0,o:0};function p(x){var e=x.level==="error";if(e?n.e<${CONSOLE_LINES.errors}:n.o<${CONSOLE_LINES.other}){e?n.e++:n.o++;l.push(x)}}function s(v){try{return typeof v==="string"?v:v instanceof Error?String(v.stack||v):JSON.stringify(v)}catch(e){return String(v)}}["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){p({level:k==="warn"?"warning":k,text:Array.prototype.map.call(arguments,s).join(" ").slice(0,500)});return o.apply(console,arguments)}});addEventListener("error",function(e){p({level:"error",text:(e.message||"Error")+(e.lineno?" (line "+e.lineno+")":"")})});addEventListener("unhandledrejection",function(e){p({level:"error",text:"Unhandled rejection: "+s(e.reason)})});document.addEventListener("securitypolicyviolation",function(e){p({level:"error",text:"Blocked by the page sandbox: "+e.blockedURI})})})();</script>`;
+const RECORDER = `<script>(function(){var l=window.__ombCheck=[],n={e:0,o:0};function p(x){var e=x.level==="error";if(e?n.e<${CONSOLE_LINES.errors}:n.o<${CONSOLE_LINES.other}){e?n.e++:n.o++;l.push(x)}}function s(v){try{return typeof v==="string"?v:v instanceof Error?String(v.stack||v):JSON.stringify(v)}catch(e){return String(v)}}["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){p({level:k==="warn"?"warning":k,text:Array.prototype.map.call(arguments,s).join(" ").slice(0,500)});return o.apply(console,arguments)}});addEventListener("error",function(e){p({level:"error",text:e.message||"Error",line:e.filename===location.href&&e.lineno||undefined})});addEventListener("unhandledrejection",function(e){p({level:"error",text:"Unhandled rejection: "+s(e.reason)})});document.addEventListener("securitypolicyviolation",function(e){p({level:"error",text:"Blocked by the page sandbox: "+e.blockedURI})})})();</script>`;
 
 /** After the CSP meta and before anything of the page's, so it sees the page's first error; the stock skin's variables,
  * on the chat's ground, as the reply's host context would give them. */
@@ -74,7 +89,10 @@ const HEIGHT = "Math.ceil(Math.max(document.documentElement.scrollHeight, docume
 
 export async function checkPage(input: {
   executablePath: string; srcdoc: string; width: number; theme: "light" | "dark";
+  /** The HTML the bot wrote, as it sits in `srcdoc`, so an error's line is counted in it. */
+  source?: string;
 }): Promise<PageCheck> {
+  const checked = withRecorder(input.srcdoc, input.theme);
   const dir = mkdtempSync(join(tmpdir(), "omb-page-check-"));
   let chrome: Awaited<ReturnType<typeof launchChrome>> | undefined;
   let connection: CdpConnection | undefined;
@@ -105,7 +123,7 @@ export async function checkPage(input: {
     const metrics = (height: number) => page.send("Emulation.setDeviceMetricsOverride", { width: input.width, height, deviceScaleFactor: 1, mobile: false });
     await metrics(80);
     const loaded = page.waitFor("Page.loadEventFired", { timeoutMs: LOAD_TIMEOUT_MS });
-    await page.send("Page.navigate", { url: `data:text/html;charset=utf-8;base64,${Buffer.from(withRecorder(input.srcdoc, input.theme)).toString("base64")}` });
+    await page.send("Page.navigate", { url: `data:text/html;charset=utf-8;base64,${Buffer.from(checked).toString("base64")}` });
     await loaded;
     await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
     const contentHeight = await evaluate<number>(page, HEIGHT);
@@ -115,7 +133,11 @@ export async function checkPage(input: {
     const loops = contentHeight < PICTURE_MAX_HEIGHT && grown > contentHeight + LOOP_SLACK;
     const shown = Math.max(80, Math.min(contentHeight, PICTURE_MAX_HEIGHT));
     const { data } = await page.send<{ data: string }>("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: input.width, height: shown, scale: 1 } });
-    const lines = (await evaluate<PageConsoleLine[]>(page, `(window.__ombCheck || []).slice(0, ${CONSOLE_LINES.other + CONSOLE_LINES.errors})`)) ?? [];
+    const recorded = (await evaluate<RecordedLine[]>(page, `(window.__ombCheck || []).slice(0, ${CONSOLE_LINES.other + CONSOLE_LINES.errors})`)) ?? [];
+    const lines = recorded.map(({ level, text, line }) => {
+      const own = sourceLine(checked, input.source, line);
+      return { level, text: own ? `${text} (line ${own})` : text };
+    });
     return { width: input.width, contentHeight, loops, console: lines, png: data, cut: contentHeight > PICTURE_MAX_HEIGHT };
   } catch (error) {
     if (late) throw new Error(`the page took longer than ${CHECK_LIMIT_MS / 1000}s to draw`);

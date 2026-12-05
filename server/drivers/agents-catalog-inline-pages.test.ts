@@ -14,6 +14,8 @@ it("leaves the tool list as it was with the switch off, and swaps only show_html
   expect(off.description).toContain("Theme: --color-text-primary");
   expect(off.description).not.toContain("check: true");
   expect(on.description).toContain(INLINE_PAGE_GUIDE);
+  expect(on.description).toContain("do not repeat its content as a table or list");
+  expect(off.description).not.toContain("do not repeat");
   expect(on.description).not.toContain("Theme: --color-text-primary");
   expect(Object.keys(on.inputSchema.properties as object)).toEqual(expect.arrayContaining(["check", "width"]));
   const others = (profile: Partial<CatalogProfile>) => JSON.stringify(availableTools({ ...PROFILE, ...profile }).filter((tool) => tool.name !== "show_html"));

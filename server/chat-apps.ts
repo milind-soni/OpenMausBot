@@ -724,7 +724,8 @@ export async function checkBotPage(
   const theme = input.appearance === "light" ? "light" : "dark";
   const { srcdoc } = botHtmlDocument({ messageId: "check", rev: 0, html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}) });
   try {
-    const turn = checking.then(() => deps.run({ executablePath, srcdoc, width, theme }));
+    const source = made.page.format !== "jsx" && typeof input.html === "string" ? input.html : undefined;
+    const turn = checking.then(() => deps.run({ executablePath, srcdoc, width, theme, ...(source ? { source } : {}) }));
     checking = turn.catch(() => {});
     const check = await turn;
     return { ok: true, check, refusal: pageCheckRefusal(check) };
