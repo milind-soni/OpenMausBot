@@ -51,9 +51,15 @@ export function placeSettled(state: Pick<AppState, "activeView" | "selectedId" |
 
 export function placeKey(place: ViewPlace | null): string {
   if (!place) return "";
-  if (place.view === "chat") return `chat:${place.id}:${place.threadId ?? ""}`;
+  if (place.view === "chat") return `chat:${place.id}:${place.threadId ?? ""}${place.projectId ? `:${place.projectId}` : ""}`;
   if (place.view === "web-panel") return `web-panel:${place.id ?? ""}`;
   return place.view;
+}
+
+/** The history without the place at `index`, which failed to open: Back and Forward go past it from then on. */
+export function dropPlace(history: ViewHistory, index: number, current: number): ViewHistory {
+  const entries = history.entries.filter((_, at) => at !== index);
+  return { entries, index: current > index ? current - 1 : current };
 }
 
 /** The history with `place` opened from where the person is in it: places they had gone back from are dropped. */

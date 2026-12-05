@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { currentPlace, EMPTY_VIEW_HISTORY, placeKey, placeOpens, placeSettled, recordPlace, roomThreadShown, stepIndex, type ViewHistory, type ViewPlace } from "@/lib/view-history";
+import { currentPlace, dropPlace, EMPTY_VIEW_HISTORY, placeKey, placeOpens, placeSettled, recordPlace, roomThreadShown, stepIndex, type ViewHistory, type ViewPlace } from "@/lib/view-history";
 import { isNewChatThread } from "@/state/new-chat";
 import type { Action, AppState } from "@/state/store";
 
@@ -14,8 +14,11 @@ let history: ViewHistory = EMPTY_VIEW_HISTORY;
 let steps: Steps = NO_STEPS;
 /** The place a Back or Forward press is opening (`key`), until the screen shows it for good. `via`: what the screen shows
  * if the bot or room keeps the conversation it had (a room meanwhile, until the server answers; a bot when opening the
- * other one fails). `from`: the index to go back to when it fails. `arrived`: the screen showed `key` while opening. */
-let landing: { key: string; via: string | null; from: number; arrived: boolean } | null = null;
+ * other one fails). `to`: its index. `from`: the last index the screen showed for good, to go back to when it fails (a press
+ * made while another is still opening keeps the first one's). `arrived`: the screen showed `key` while opening. */
+let landing: { key: string; via: string | null; to: number; from: number; arrived: boolean } | null = null;
+/** The place and settled state the recorder last saw: it runs after every render and acts only when they change. */
+let seen: string | null = null;
 let latest: { state: PlaceOwners; dispatch: Dispatch } | null = null;
 const listeners = new Set<() => void>();
 
@@ -89,7 +92,7 @@ export function stepViewHistory(step: 1 | -1): boolean {
   const index = stepIndex(history, step, (place) => placeOpens(state, place));
   if (index === null) return false;
   const place = history.entries[index]!;
-  landing = { key: placeKey(place), via: keptPlace(state, place), from: history.index, arrived: false };
+  landing = { key: placeKey(place), via: keptPlace(state, place), to: index, from: landing?.from ?? history.index, arrived: false };
   setHistory({ ...history, index });
   openPlace(state, dispatch, place);
   return true;
@@ -103,6 +106,9 @@ export function useRecordViewHistory(state: AppState, dispatch: Dispatch): void 
   useEffect(() => { latest = { state, dispatch }; });
   useEffect(() => { refreshSteps(); }, [state.bots, state.groups]);
   useEffect(() => {
+    const now = `${settled}:${key}`;
+    if (now === seen) return;
+    seen = now;
     if (!place) return;
     if (landing) {
       if (landing.key === key) {
@@ -111,16 +117,15 @@ export function useRecordViewHistory(state: AppState, dispatch: Dispatch): void 
         return;
       }
       if (landing.via === key) {
-        // Opening it failed and the bot kept its conversation: back to where the press came from, nothing new recorded.
-        if (landing.arrived) { const { from } = landing; landing = null; setHistory({ ...history, index: from }); }
+        // Opening it failed (gone, say) and the bot kept its conversation: the place is dropped so the next press goes past
+        // it, and the history is back where the press came from, nothing new recorded.
+        if (landing.arrived) { const { to, from } = landing; landing = null; setHistory(dropPlace(history, to, from)); }
         return;
       }
       landing = null;
     }
     setHistory(recordPlace(history, place));
-    // `key` names the place: a new object for the same place is not a new place.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, settled]);
+  });
 }
 
 /** Whether Back and Forward have somewhere to go. */
@@ -133,6 +138,7 @@ export function resetViewHistory(): void {
   history = EMPTY_VIEW_HISTORY;
   steps = NO_STEPS;
   landing = null;
+  seen = null;
   latest = null;
   for (const listener of listeners) listener();
 }

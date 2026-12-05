@@ -31,6 +31,12 @@ function dispatch(action: Action): void {
   render();
 }
 
+/** The bot opening a conversation could not open it: it keeps the one it had. */
+function failSwitch(): void {
+  state = { ...state, bots: (state.bots as unknown as Bot[]).map((bot) => ({ ...bot, switchingTo: undefined })) } as unknown as AppState;
+  render();
+}
+
 /** The room's conversation on screen changes (the person picked one, or the server answered a switch). */
 function roomShows(threadId: string): void {
   state = { ...state, groups: state.groups.map((room) => ({ ...room, threadId })) } as AppState;
@@ -136,8 +142,10 @@ it("is off when the only place left to go back to is gone", () => {
   expect(button("back").disabled).toBe(true);
 });
 
-it("a conversation that fails to open leaves Back and Forward where they were", () => {
+it("a conversation that fails to open is dropped: Back goes past it, Forward stays", () => {
   render();
+  dispatch({ type: "switchTask", botId: "a", threadId: "t0" });
+  dispatch({ type: "switchTask", botId: "a", threadId: "t1" });
   dispatch({ type: "switchTask", botId: "a", threadId: "t2" });
   dispatch({ type: "showRoutines" });
   click("back");
@@ -145,13 +153,32 @@ it("a conversation that fails to open leaves Back and Forward where they were", 
   click("back");
   expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t1" });
   expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t1");
-  // The server could not open t1: the bot keeps t2.
-  state = { ...state, bots: (state.bots as unknown as Bot[]).map((bot) => ({ ...bot, switchingTo: undefined })) } as unknown as AppState;
-  render();
-  expect(button("back").disabled).toBe(false);
+  // The server could not open t1 (it was deleted): the bot keeps t2.
+  failSwitch();
   expect(button("forward").disabled).toBe(false);
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t0" });
+  failSwitch();
+  slowSwitch = false;
   click("forward");
   expect(state.activeView).toBe("routines");
+});
+
+it("a second press while the first is still opening goes back to the last place shown if it fails", () => {
+  render();
+  dispatch({ type: "switchTask", botId: "a", threadId: "t2" });
+  dispatch({ type: "switchTask", botId: "a", threadId: "t3" });
+  slowSwitch = true;
+  click("back");
+  expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t2");
+  click("back");
+  expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t1");
+  failSwitch();
+  slowSwitch = false;
+  // The screen shows t3 again; t1 failed and is dropped, so Back opens t2.
+  expect(button("forward").disabled).toBe(true);
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t2" });
 });
 
 it("goes back to a blank new chat as a blank new chat, not the bot's last conversation", () => {
@@ -161,4 +188,15 @@ it("goes back to a blank new chat as a blank new chat, not the bot's last conver
   click("back");
   expect(sent.at(-1)).toEqual({ type: "newTask", botId: "a", projectId: "p" });
   expect(state.newChat?.botId).toBe("a");
+});
+
+it("keeps blank new chats for different projects of one bot apart", () => {
+  render();
+  dispatch({ type: "newTask", botId: "a", projectId: "p" });
+  dispatch({ type: "newTask", botId: "a", projectId: "q" });
+  dispatch({ type: "showRoutines" });
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "newTask", botId: "a", projectId: "q" });
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "newTask", botId: "a", projectId: "p" });
 });
