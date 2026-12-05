@@ -53,7 +53,7 @@ export interface DataEngineOptions {
   env?: NodeJS.ProcessEnv;
   idleMs?: number;
   binding?: Binding;
-  /** Tests: the wait before a status read's answer is confirmed by loading the binding. */
+  /** Tests: the wait before a status read that found no binding files is confirmed by loading the binding. */
   confirmInstalledMs?: number;
   /** Tests: the look for the binding's files. */
   filesFound?: (directory: string | null) => boolean;
@@ -78,7 +78,7 @@ function loadBinding(directory: string | null): Binding {
   return nativeRequire(directory)("@duckdb/node-api") as Binding;
 }
 
-/** A status read asks before anything needs the binding; this long after, the binding is loaded to confirm the answer. */
+/** A status read that found no binding files is confirmed by loading the binding this long after. */
 export const CONFIRM_INSTALLED_MS = 5_000;
 
 /** Whether this platform's binding files are where the loader would look, found without loading them. */
@@ -799,6 +799,8 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
 class Engine implements DataEngine {
   private readonly databases = new Map<string, BotDb>();
   private loaded: { binding: Binding } | { reason: string } | null = null;
+  /** What installed() answered before anything loaded the binding; null until it is asked. */
+  private told: boolean | null = null;
   private confirming: ReturnType<typeof setTimeout> | null = null;
   private readonly installedListeners = new Set<() => void>();
   private readonly confirmInstalledMs: number;
@@ -831,6 +833,7 @@ class Engine implements DataEngine {
         : "Run pnpm install, or set OMB_DUCKDB_DIR to a folder holding node_modules/@duckdb.";
       this.loaded = { reason: `DuckDB did not load ${where}: ${detail}. ${action}` };
     }
+    if (this.told !== null && this.told !== ("binding" in this.loaded)) queueMicrotask(() => { for (const listener of this.installedListeners) listener(); });
     return this.loaded;
   }
 
@@ -847,9 +850,12 @@ class Engine implements DataEngine {
 
   installed(): boolean {
     if (this.loaded) return "binding" in this.loaded;
-    const found = this.filesFound(duckdbDirectory(this.env));
-    if (!this.confirming) {
-      this.confirming = setTimeout(() => { if ((this.unavailable() === null) !== found) for (const listener of this.installedListeners) listener(); }, this.confirmInstalledMs);
+    if (this.told !== null) return this.told;
+    const found = this.told = this.filesFound(duckdbDirectory(this.env));
+    // Files in place: the first statement loads the binding, and a load that fails tells the listeners then. Files not
+    // found hide the tools, so nothing would ever load them: that answer is confirmed by a load, which fails fast.
+    if (!found && !this.confirming) {
+      this.confirming = setTimeout(() => { this.load(); }, this.confirmInstalledMs);
       this.confirming.unref?.();
     }
     return found;
