@@ -368,10 +368,13 @@ the whole catalog consistently.
    ```
 
    When `pnpm i18n:check` flags stale keys whose English source changed, update
-   **every** flagged Italian translation from the new English first (or remove
-   the key to fall back to English). Only once no flagged key remains
-   unrefreshed, update the recorded hashes and commit
-   `src/locales/source-hashes.json` together with `src/locales/it.json`:
+   **every** flagged Italian translation from the new English first. If you
+   instead remove a key to fall back to English, also update any Italian
+   messages that reference its control label (as checked by
+   `src/locales/vocabulary.test.ts`), or prefer refreshing the translation
+   directly. Only once no flagged key remains unrefreshed, update the recorded
+   hashes and commit `src/locales/source-hashes.json` together with
+   `src/locales/it.json`:
 
    ```sh
    node scripts/generate-locale.mjs it --accept
