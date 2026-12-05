@@ -4,7 +4,8 @@ import { api, type ConfigStatus } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
+import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts";
+import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { WorkersAiKeyCard } from "./WorkersAiKeyCard";
 import { openKeySettings } from "./keys/key-focus";
@@ -27,9 +28,6 @@ const COPY: Record<"jev" | "openrouter" | "custom", { master: LocaleKey; needsKe
   },
   custom: { master: "decider.custom.master", needsKey: "decider.custom.masterNeedsKey", keyLabel: "decider.custom.key.label", placeholder: "decider.custom.key.placeholder" },
 };
-/** The room decision budget in server/decider/room-routing.ts; slower falls back to the lead. */
-const ROOM_BUDGET_MS = 1_500;
-
 type Provider = "jev" | "openrouter" | "custom";
 type ModelList = { source: "openrouter" | "builtin"; models: Array<{ id: string; name: string; group: "recommended" | "more" | "chat"; api?: "chat" | "decisions" }> };
 const MODEL_GROUP = { recommended: "decider.model.recommended", more: "decider.model.more", chat: "decider.model.geminiChat" } as const satisfies Record<string, LocaleKey>;
@@ -152,6 +150,42 @@ function SavedText({ saved, onSave, disabled, label, placeholder, testId }: {
   );
 }
 
+function TimeoutRow({ label, saved, disabled, onSave }: {
+  label: string; saved: number; disabled: boolean; onSave: (ms: number) => void;
+}) {
+  const [value, setValue] = useState(String(saved));
+  const [invalid, setInvalid] = useState(false);
+  const commit = () => {
+    const ms = Number(value);
+    if (!Number.isInteger(ms) || ms < MIN_DECIDER_TIMEOUT_MS || ms > MAX_DECIDER_TIMEOUT_MS) {
+      setInvalid(true);
+    } else if (ms !== saved) {
+      onSave(ms);
+    }
+  };
+  return (
+    <SettingRow title={label} message={invalid ? (
+      <span role="alert" className="text-danger">{t("decider.timeouts.range", { min: MIN_DECIDER_TIMEOUT_MS, max: MAX_DECIDER_TIMEOUT_MS })}</span>
+    ) : undefined}>
+      <input
+        type="number"
+        min={MIN_DECIDER_TIMEOUT_MS}
+        max={MAX_DECIDER_TIMEOUT_MS}
+        step={1}
+        inputMode="numeric"
+        value={value}
+        disabled={disabled}
+        aria-label={label}
+        aria-invalid={invalid}
+        onChange={(event) => { setValue(event.currentTarget.value); setInvalid(false); }}
+        onBlur={commit}
+        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+        className={SETTINGS_INLINE_INPUT}
+      />
+    </SettingRow>
+  );
+}
+
 export function DecisionModelSettings() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const decider = state.config?.decider;
@@ -169,6 +203,7 @@ export function DecisionModelSettings() {
   const enabled = decider?.enabled ?? false;
   const roomRouting = decider?.jobs.roomRouting ?? true;
   const turnEffort = decider?.jobs.turnEffort === true;
+  const timeouts = decider?.timeouts;
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -202,6 +237,11 @@ export function DecisionModelSettings() {
     } finally {
       setSwitching(false);
     }
+  };
+
+  const setTimeoutBudget = (field: keyof NonNullable<typeof timeouts>, ms: number) => {
+    setVerdict(null);
+    void patch({ timeouts: { [field]: ms } });
   };
 
   useEffect(() => {
@@ -255,7 +295,8 @@ export function DecisionModelSettings() {
           text: openrouter || custom || testingShared || testingGemini
             ? [
               t(testingGemini ? "decider.gemini.test.ok" : custom ? "decider.custom.test.ok" : testingShared ? "decider.openrouter.test.okShared" : "decider.openrouter.test.ok", { ms: String(result.latencyMs) }),
-              ...(result.latencyMs > ROOM_BUDGET_MS ? [t("decider.test.slow")] : []),
+              ...(timeouts && result.latencyMs > timeouts.roomRoutingMs
+                ? [t("decider.test.overRoutingBudget", { ms: timeouts.roomRoutingMs })] : []),
             ].join(" ")
             : t("decider.test.ok", { ms: String(result.latencyMs) }),
         }
@@ -436,8 +477,15 @@ export function DecisionModelSettings() {
               className="cursor-pointer"
             />
           </SettingRow>
+          {timeouts && <TimeoutRow
+            key={`routing-${timeouts.roomRoutingMs}`}
+            label={t("decider.timeouts.roomRouting")}
+            saved={timeouts.roomRoutingMs}
+            disabled={switching}
+            onSave={(ms) => setTimeoutBudget("roomRoutingMs", ms)}
+          />}
           {/* Off unless chosen: it waits on a decision before each reply, and Cloud's included decisions never make it. */}
-          <SettingRow title={t("decider.jobs.turnEffort")} subtitle={t("decider.jobs.turnEffortDetail")}>
+          <SettingRow title={t("decider.jobs.turnEffort")} subtitle={t("decider.jobs.turnEffortWait")}>
             <Switch
               data-testid="decider-job-turnEffort"
               aria-label={t("decider.jobs.turnEffort")}
@@ -447,6 +495,13 @@ export function DecisionModelSettings() {
               className="cursor-pointer"
             />
           </SettingRow>
+          {timeouts && <TimeoutRow
+            key={`effort-${timeouts.turnEffortMs}`}
+            label={t("decider.timeouts.turnEffort")}
+            saved={timeouts.turnEffortMs}
+            disabled={switching}
+            onSave={(ms) => setTimeoutBudget("turnEffortMs", ms)}
+          />}
           {/* Jobs that aren't built yet are not listed: a row nobody can use is noise (§6.5 Not applicable). */}
         </SettingsRows>
       </SettingsGroup>
