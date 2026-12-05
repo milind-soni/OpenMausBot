@@ -171,7 +171,7 @@ const ogb = {
   app: { version: "0.1.180" },
   ...(updates && place === "computer" ? {
     updater: { check: async () => {}, install: async () => {}, onState: (cb: (state: unknown) => void) => { cb({ status: "downloaded", version: "0.1.182", installMode: "restart" }); return () => {}; } },
-    updateAll: { survey: async () => updateSurvey, start: async () => updateView, retry: async () => updateView, onState: () => () => {} },
+    updateAll: { survey: async () => updateSurvey, start: async () => updateView, retry: async () => updateView, onState: (cb: (view: unknown) => void) => { cb(updateView); return () => {}; } },
   } : {}),
   ...(place === "computer" ? {
     companion: companionBridge,
