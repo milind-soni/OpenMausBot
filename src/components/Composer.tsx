@@ -726,8 +726,9 @@ export function Composer({
   };
   const goal = !group?.dm ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal, solo: !group } : undefined;
 
+  // In an installed phone app the page already stops above the home bar, so that space replaces the composer's own bottom padding.
   return (
-    <div className={cn("pointer-events-none relative px-4", simpleDock ? "pb-4" : "pb-3")}>
+    <div className={cn("pointer-events-none relative px-4", simpleDock ? "pb-[max(0px,calc(1rem_-_env(safe-area-inset-bottom,0px)))]" : "pb-[max(0px,calc(0.75rem_-_env(safe-area-inset-bottom,0px)))]")}>
       {speechError && <div className="pointer-events-auto mb-2 flex w-full items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">
         <span role="status" className="min-w-0 flex-1 break-words">{speechError}</span><DismissWarning onDismiss={() => { dismissSpeechError(); inputRef.current?.focus(); }} /></div>}
       <div className="pointer-events-auto relative w-full">
