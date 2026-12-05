@@ -113,7 +113,7 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
       <div className="flex items-center gap-3">
         <ServiceIcon card={card} className="size-10 shrink-0 rounded-[8px]" />
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
             <span className="min-w-0 break-words text-[14px] font-semibold leading-5 text-ink">{card.label}</span>
             {connected && !pending && (
               <Check size={13} strokeWidth={2.5} className="shrink-0 text-success" aria-label={t("apps.connected")} />
