@@ -776,7 +776,22 @@ describe("connection security and discovery", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-"));
     writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
     process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    globalThis.fetch = vi.fn(async (url: any, options: any) => {
+      expect(String(url)).toBe("http://127.0.0.1:18799/api/health");
+      expect(new Headers(options?.headers).get("Authorization")).toBeNull();
+      return jsonResponse({ app: "openmausbot" });
+    }) as any;
     await expect(resolveBaseUrl(dir)).resolves.toBe("http://127.0.0.1:18799");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a listen-url that is not OpenMausBot before sending the bearer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-foreign-"));
+    writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    globalThis.fetch = vi.fn(async () => jsonResponse({ app: "something-else" })) as any;
+    await expect(resolveBaseUrl(dir)).rejects.toThrow("not OpenMausBot");
+    expect(globalThis.fetch).toHaveBeenCalled();
     rmSync(dir, { recursive: true, force: true });
   });
 

@@ -34,6 +34,8 @@ const DISCOVERY_URLS = configuredUrl
   ? [OMB_BASE_URL]
   : [8799, 18799, 28799].map((port) => `http://127.0.0.1:${port}`);
 let discoveredBaseUrl: string | undefined;
+/** True when `discoveredBaseUrl` came from listen-url.json (token-only path). */
+let discoveredFromListenFile = false;
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
@@ -80,6 +82,21 @@ export async function fetchJson(url: string, options: RequestInit = {}): Promise
   }
 }
 
+/** Health probe with no Authorization header — used before a bearer is ever attached. */
+async function confirmOpenMausBot(origin: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${origin}/api/health`, {
+      signal: AbortSignal.timeout(Math.min(requestTimeoutMs(), 2_000)),
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) return false;
+    const health = await response.json() as { app?: unknown };
+    return health?.app === "openmausbot";
+  } catch {
+    return false;
+  }
+}
+
 export async function probeBaseUrls(candidates: string[]): Promise<string> {
   const failures: string[] = [];
   for (const unvalidated of candidates) {
@@ -100,19 +117,33 @@ export async function probeBaseUrls(candidates: string[]): Promise<string> {
   throw new Error(`Could not find a running OpenMausBot server. ${failures.join("; ")}`);
 }
 
+const TOKEN_LISTEN_MISSING = "Set OPENMAUSBOT_URL or OMB_PORT when using OPENMAUSBOT_TOKEN so credentials are never sent during port discovery (or keep the app running so it can write listen-url.json in the data folder)";
+const TOKEN_LISTEN_FOREIGN = "listen-url.json points at a port that is not OpenMausBot; set OPENMAUSBOT_URL or OMB_PORT, or restart the app";
+
 export async function resolveBaseUrl(dataDir: string = defaultDataDir()): Promise<string> {
-  if (discoveredBaseUrl) return discoveredBaseUrl;
-  if (process.env.OPENMAUSBOT_TOKEN?.trim() && !configuredUrl) {
-    // Prefer the listen-url file the server wrote for this data dir: ownership of that file, not who
-    // answers a probed port, decides where the bearer token goes.
+  const tokenOnly = Boolean(process.env.OPENMAUSBOT_TOKEN?.trim() && !configuredUrl);
+  if (tokenOnly) {
+    // Re-read every time: a restart can move the port, and a stale cache must not keep sending the bearer there.
     const recorded = readListenUrl(dataDir);
-    if (recorded) {
-      discoveredBaseUrl = validateBaseUrl(recorded);
-      return discoveredBaseUrl;
+    if (!recorded) {
+      discoveredBaseUrl = undefined;
+      discoveredFromListenFile = false;
+      throw new Error(TOKEN_LISTEN_MISSING);
     }
-    throw new Error("Set OPENMAUSBOT_URL or OMB_PORT when using OPENMAUSBOT_TOKEN so credentials are never sent during port discovery (or keep the app running so it can write listen-url.json in the data folder)");
+    const origin = validateBaseUrl(recorded);
+    // Confirm OpenMausBot without Authorization before requestHeaders can attach the bearer.
+    if (!(await confirmOpenMausBot(origin))) {
+      discoveredBaseUrl = undefined;
+      discoveredFromListenFile = false;
+      throw new Error(TOKEN_LISTEN_FOREIGN);
+    }
+    discoveredBaseUrl = origin;
+    discoveredFromListenFile = true;
+    return origin;
   }
+  if (discoveredBaseUrl && !discoveredFromListenFile) return discoveredBaseUrl;
   discoveredBaseUrl = await probeBaseUrls(DISCOVERY_URLS);
+  discoveredFromListenFile = false;
   return discoveredBaseUrl;
 }
 
