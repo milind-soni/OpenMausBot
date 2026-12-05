@@ -5102,6 +5102,8 @@
   "connect.copy": "Sao chép",
   "connect.copied": "Đã sao chép",
   "rail.hide": "Ẩn các máy tính của bạn",
+  "viewHistory.back": "Quay lại",
+  "viewHistory.forward": "Tiến tới",
   "rail.show": "Hiện các máy tính của bạn",
   "rail.showSub": "Một biểu tượng cho mỗi nơi các bot của bạn sống, ở bên trái ứng dụng.",
   "settings.windowFrame.title": "Khung cửa sổ",
@@ -6829,5 +6831,6 @@
   "settings.vault.connect.onePassword.keptHere": "Khóa được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Khóa API và mật khẩu chính được lưu ở dạng mã hóa trên máy tính này. Bạn có thể ngắt kết nối bất cứ lúc nào.",
   "settings.vault.connect.secrets.keptHere": "Token truy cập được lưu ở dạng mã hóa trên máy tính này. Bạn có thể gỡ bất cứ lúc nào, tại đây hoặc trong Bitwarden.",
-  "officeNetwork.title": "Mạng văn phòng"
+  "officeNetwork.title": "Mạng văn phòng",
+  "shortcuts.view-history": "Quay lại / tiến tới nơi bạn đã ở"
 }

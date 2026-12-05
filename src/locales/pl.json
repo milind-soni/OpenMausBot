@@ -620,6 +620,8 @@
   "connect.copy": "Kopiuj",
   "connect.copied": "Skopiowano",
   "rail.hide": "Ukryj swoje komputery",
+  "viewHistory.back": "Wstecz",
+  "viewHistory.forward": "Dalej",
   "rail.show": "Pokaż swoje komputery",
   "rail.showSub": "Ikona dla każdego miejsca, w którym mieszkają twoje boty, po lewej stronie aplikacji.",
   "settings.windowFrame.title": "Ramka okna",
@@ -7848,5 +7850,6 @@
   "settings.vault.connect.onePassword.keptHere": "Klucz jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Klucz API i hasło główne są przechowywane w postaci zaszyfrowanej na tym komputerze. Rozłącz w dowolnej chwili.",
   "settings.vault.connect.secrets.keptHere": "Token dostępu jest przechowywany w postaci zaszyfrowanej na tym komputerze. Usuń go w dowolnej chwili, tutaj lub w Bitwarden.",
-  "officeNetwork.title": "Sieć biurowa"
+  "officeNetwork.title": "Sieć biurowa",
+  "shortcuts.view-history": "Wróć / przejdź dalej tam, gdzie byłeś"
 }

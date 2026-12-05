@@ -2817,6 +2817,8 @@
   "connect.copy": "Copier",
   "connect.copied": "Copié",
   "rail.hide": "Masquer vos ordinateurs",
+  "viewHistory.back": "Retour",
+  "viewHistory.forward": "Suivant",
   "rail.show": "Afficher vos ordinateurs",
   "rail.showSub": "Une icône pour chaque endroit où vivent vos bots, à gauche de l'application.",
   "settings.windowFrame.title": "Cadre de la fenêtre",
@@ -4583,5 +4585,6 @@
   "settings.vault.connect.onePassword.keptHere": "La clé est conservée chiffrée sur cet ordinateur. Retire-la quand tu veux, ici ou dans 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "La clé API et le mot de passe principal sont conservés chiffrés sur cet ordinateur. Déconnecte quand tu veux.",
   "settings.vault.connect.secrets.keptHere": "Le jeton d'accès est conservé chiffré sur cet ordinateur. Retire-le quand tu veux, ici ou dans Bitwarden.",
-  "officeNetwork.title": "Réseau du bureau"
+  "officeNetwork.title": "Réseau du bureau",
+  "shortcuts.view-history": "Revenir en arrière / avancer là où vous étiez"
 }

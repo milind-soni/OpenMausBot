@@ -62,6 +62,12 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         winKeys: ["Ctrl", "Tab / Shift+Tab"],
       },
       {
+        id: "view-history",
+        description: "Go back / forward to where you were",
+        macKeys: ["⌘", "[ / ]"],
+        winKeys: ["Ctrl", "[ / ]"],
+      },
+      {
         id: "find-conversation",
         description: "Find in conversation",
         macKeys: ["⌘", "F"],
@@ -215,6 +221,16 @@ export function botCycleStep(event: Pick<KeyboardEvent, "key">): 1 | -1 | null {
   if (event.key === "]" || event.key === "}") return 1;
   if (event.key === "[" || event.key === "{") return -1;
   return null;
+}
+
+/** ⌘[ / ⌘] on macOS, Ctrl+[ / Ctrl+] elsewhere: back (-1) or forward (1) through the places opened, or null. */
+export function viewHistoryStep(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "defaultPrevented" | "isComposing">,
+  isMac: boolean = isMacPlatform(),
+): 1 | -1 | null {
+  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return null;
+  if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
+  return event.key === "]" ? 1 : event.key === "[" ? -1 : null;
 }
 
 /** Ctrl on macOS too: ⌘Tab belongs to the system. keyCode 229 is a composing key in browsers that leave isComposing unset. */

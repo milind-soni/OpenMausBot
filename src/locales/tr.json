@@ -5103,6 +5103,8 @@
   "connect.copy": "Kopyala",
   "connect.copied": "Kopyalandı",
   "rail.hide": "Bilgisayarlarınızı gizleyin",
+  "viewHistory.back": "Geri",
+  "viewHistory.forward": "İleri",
   "rail.show": "Bilgisayarlarınızı gösterin",
   "rail.showSub": "Botlarınızın yaşadığı her yer için uygulamanın solunda bir simge.",
   "settings.windowFrame.title": "Pencere çerçevesi",
@@ -6649,5 +6651,6 @@
   "settings.vault.connect.onePassword.keptHere": "Anahtar bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya 1Password'den kaldır.",
   "settings.vault.connect.bitwarden.keptHere": "API anahtarı ve ana parola bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman bağlantıyı kes.",
   "settings.vault.connect.secrets.keptHere": "Erişim belirteci bu bilgisayarda şifrelenmiş olarak saklanır. İstediğin zaman buradan veya Bitwarden'dan kaldır.",
-  "officeNetwork.title": "Ofis ağı"
+  "officeNetwork.title": "Ofis ağı",
+  "shortcuts.view-history": "Bulunduğun yere geri / ileri git"
 }

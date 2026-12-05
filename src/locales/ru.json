@@ -620,6 +620,8 @@
   "connect.copy": "Копировать",
   "connect.copied": "Скопировано",
   "rail.hide": "Скрыть ваши компьютеры",
+  "viewHistory.back": "Назад",
+  "viewHistory.forward": "Вперёд",
   "rail.show": "Показать ваши компьютеры",
   "rail.showSub": "Значок для каждого места, где живут ваши боты, в левой части приложения.",
   "settings.windowFrame.title": "Рамка окна",
@@ -7902,5 +7904,6 @@
   "settings.vault.connect.onePassword.keptHere": "Ключ хранится в зашифрованном виде на этом компьютере. Удалить его можно в любой момент, здесь или в 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Ключ API и мастер-пароль хранятся в зашифрованном виде на этом компьютере. Отключить можно в любой момент.",
   "settings.vault.connect.secrets.keptHere": "Токен доступа хранится в зашифрованном виде на этом компьютере. Удалить его можно в любой момент, здесь или в Bitwarden.",
-  "officeNetwork.title": "Офисная сеть"
+  "officeNetwork.title": "Офисная сеть",
+  "shortcuts.view-history": "Назад / вперёд туда, где вы были"
 }

@@ -608,6 +608,8 @@
   "connect.copy": "Copiar",
   "connect.copied": "Copiado",
   "rail.hide": "Ocultar tus equipos",
+  "viewHistory.back": "Atrás",
+  "viewHistory.forward": "Adelante",
   "rail.show": "Mostrar tus equipos",
   "rail.showSub": "Un icono por cada lugar donde viven tus bots, a la izquierda de la aplicación.",
   "settings.windowFrame.title": "Marco de la ventana",
@@ -7157,5 +7159,6 @@
   "settings.vault.connect.onePassword.keptHere": "La clave se guarda cifrada en este equipo. Quítala cuando quieras, aquí o en 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "La clave API y la contraseña maestra se guardan cifradas en este equipo. Desconecta cuando quieras.",
   "settings.vault.connect.secrets.keptHere": "El token de acceso se guarda cifrado en este equipo. Quítalo cuando quieras, aquí o en Bitwarden.",
-  "officeNetwork.title": "Red de la oficina"
+  "officeNetwork.title": "Red de la oficina",
+  "shortcuts.view-history": "Ir atrás / adelante a donde estabas"
 }
