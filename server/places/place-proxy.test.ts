@@ -526,7 +526,10 @@ describe("places by key", () => {
       listener({ data: { type: "openmausbot:place-session", place: SERVER, token: null } });
       expect(proxy.hasSession(SERVER)).toBe(false);
       const after = await ask(`/api/bots/${SERVER}:scout`);
-      expect([after.status, await codeOf(after)]).toEqual([404, "place_unsupported"]);
+      expect(after.status).toBe(404);
+      // A conversation still on screen is told about that server, never about My Cloud.
+      expect(await after.json()).toMatchObject({ code: "place_unsupported", error: "This works on Mac mini's own page. Open it from the bot's menu." });
+      expect(await (await ask(`/api/bots/${SERVER}:scout`, {}, null)).text()).not.toContain("Mac mini");
       expect(asked).toHaveLength(2);
       expect(proxy.hasSession()).toBe(true);
     } finally {

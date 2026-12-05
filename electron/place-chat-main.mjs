@@ -14,9 +14,11 @@
 // Security: the server is only ever the one own-places.mjs lists for that key (it proved it is this person's alone, and
 // its identity is pinned), asked again who it is right before the code is made and again by the answer that carries the
 // token. A server set up over ssh is used only while its tunnel is up: with it down, anything may listen on that port,
-// so the session is taken from this computer's server at once and no sign-out is sent there. A sign-out goes only to a
-// server that still answers with the identity the session was made at; one that can't be sent is kept, in memory, and
-// sent when that server is back.
+// so the session is taken from this computer's server at once and no sign-out is sent there. A session let go while
+// main still lists its server at that address (the place turned off, the app quitting) is signed out there at once, as
+// this computer's server was using it a moment before. Otherwise a sign-out goes only once the server at that address
+// answers with the identity the session was made at; one that can't be sent is kept, in memory, and sent when that
+// server is back.
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 import { serverRequests } from "./own-home-main.mjs";
 

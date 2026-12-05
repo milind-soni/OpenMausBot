@@ -261,6 +261,9 @@ export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerat
  */
 export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch, requestMs = REQUEST_MS, idleMs = IDLE_MS }: { fetch?: Fetch; requestMs?: number; idleMs?: number } = {}) {
   const sessions = new Map<PlaceKey, PlaceSession>();
+  /** Each server's name as main last gave it, kept past its session: a conversation still on screen after the session
+   * went is told about that server, never about My Cloud. */
+  const names = new Map<PlaceKey, string>();
   /** Every live stream open on a place's session: a new session, or none, ends them all at once. */
   const streams = new Map<PlaceKey, Set<AbortController>>();
   let ownerToken: string | null = null;
@@ -280,7 +283,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       && sameToken(req.headers[OWNER_HEADER], ownerToken) && fromOwnPage(req);
 
   const refuse = (res: ServerResponse, json: RouteContext["json"], status: number, key: UserErrorKey, code: string, place?: PlaceKey) => {
-    const name = place ? sessions.get(place)?.name : undefined, named = name ? NAMED[key] : undefined;
+    const name = place ? names.get(place) : undefined, named = name ? NAMED[key] : undefined;
     return json(res, status, { ...(named ? userError(named, { place: name! }) : userError(key)), code });
   };
 
@@ -448,7 +451,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     const session = sessions.get(place);
     // My Cloud without a session is one main has not opened yet. A server's key without one is no place this server
     // knows: main never said it is the person's own.
-    if (!session && place !== CLOUD_PLACE) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
+    if (!session && place !== CLOUD_PLACE) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
     if (!session) { ctx.req.resume(); return refuse(res, json, 503, "serverError.place.offline", "place_closed"); }
     if (events) return method === "GET" ? stream(ctx, place, session) : json(res, 405, { error: "Use GET." });
     if (!allowed(method, placed!.path)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
@@ -462,6 +465,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       if (!isPlaceKey(place)) return false;
       const session = sessions.get(place);
       if (session && (next?.token !== session.token || next?.origin !== session.origin)) for (const stop of streams.get(place) ?? []) stop.abort();
+      if (next?.name) names.set(place, next.name);
       if (next) sessions.set(place, next);
       else { sessions.delete(place); files.delete(place); }
       return true;
