@@ -1,3 +1,4 @@
+import type { ApprovalMode } from "../shared/approval-mode.ts";
 const HOSTS_WITH_LOCAL_CONTROL = new Set<NodeJS.Platform>(["darwin", "win32", "linux"]);
 const HOSTS_WITH_AUTO_LOCAL = new Set<NodeJS.Platform>(["darwin", "win32"]);
 
@@ -9,6 +10,11 @@ const HOSTS_WITH_AUTO_LOCAL = new Set<NodeJS.Platform>(["darwin", "win32"]);
 export function newBotWorksOn(input: { desktopApp: boolean; platform: NodeJS.Platform; providerSupportsLocal: boolean }): "local" | undefined {
   return input.desktopApp && shouldMountLocalComputer({ requested: undefined, hostPlatform: input.platform, providerSupportsLocal: input.providerSupportsLocal })
     ? "local" : undefined;
+}
+
+/** Whether this engine may control this computer for a turn at `approvalMode` (see `localComputerMcp` in contracts.ts). */
+export function localComputerAllowed(capability: boolean | "full-access" | undefined, approvalMode: ApprovalMode): boolean {
+  return capability === true || (capability === "full-access" && approvalMode === "full");
 }
 
 export function shouldMountLocalComputer({
