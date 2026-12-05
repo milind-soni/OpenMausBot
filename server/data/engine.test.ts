@@ -9,10 +9,16 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { DATA_LIMITS, DATA_RESULTS_SCHEMA } from "../../shared/data-surface.ts";
-import { CLOSE_DRAIN_MS, EXTENSION_INSTALL_TIMEOUT_MS, Lane, closeNames, createDataEngine, dataEngine, drainLanes, duckdbDirectory, instanceSettings, levenshtein, likePattern, loadExtensions, quoteIdentifier, type DataEngineOptions } from "./engine.ts";
+import { CLOSE_DRAIN_MS, EXTENSION_INSTALL_TIMEOUT_MS, Lane, closeNames, createDataEngine, dataEngine, drainLanes, duckdbDirectory, instanceSettings, levenshtein, SMALL_BOX_DUCKDB_MIB, likePattern, loadExtensions, quoteIdentifier, type DataEngineOptions } from "./engine.ts";
 import { DataFailure, type BotDatabase, type DataEngine } from "./types.ts";
 import { DataSheetStore } from "./sheet.ts";
 import { planLoad } from "./tools.ts";
+
+/** A box above the small line, whatever machine runs the tests: the small box's own paths are tested with explicit sizes. */
+vi.mock("../box-memory.ts", async (original) => ({
+  ...await original<typeof import("../box-memory.ts")>(),
+  boxMemory: () => ({ bytes: 16 * 1024 ** 3, cgroupLimit: null }),
+}));
 
 const root = mkdtempSync(join(tmpdir(), "omb-data-engine-"));
 const outOfTree = join(root, "duckdb-resources");
@@ -172,10 +178,17 @@ describe("instance settings", () => {
   });
 
   it("sizes threads and memory from the container's limits, not the host's", () => {
-    const limited = instanceSettings("/b", "/d", "v1", {}, { cpus: 2, memoryBytes: 2 * 1024 ** 3 });
+    const limited = instanceSettings("/b", "/d", "v1", {}, { cpus: 2, memoryBytes: 3 * 1024 ** 3 });
     expect(limited.threads).toBe("2");
-    expect(limited.memory_limit).toBe("512MiB");
-    expect(instanceSettings("/b", "/d", "v1", {}, { cpus: 0.5, memoryBytes: 512 * 1024 ** 2 })).toMatchObject({ threads: "1", memory_limit: "256MiB" });
+    expect(limited.memory_limit).toBe("768MiB");
+    expect(instanceSettings("/b", "/d", "v1", {}, { cpus: 4, memoryBytes: 2.5 * 1024 ** 3 + 1 })).toMatchObject({ threads: "4", memory_limit: "640MiB" });
+    expect(instanceSettings("/b", "/d", "v1", {}, { cpus: 0.5, memoryBytes: 512 * 1024 ** 2 })).toMatchObject({ threads: "1", memory_limit: `${SMALL_BOX_DUCKDB_MIB}MiB` });
+  });
+
+  it("gives each bot's instance 192 MiB and two threads on a small box, unless OMB_DUCKDB_MEMORY_LIMIT says otherwise", () => {
+    expect(instanceSettings("/b", "/d", "v1", {}, { cpus: 4, memoryBytes: 2 * 1024 ** 3 })).toMatchObject({ threads: "2", memory_limit: "192MiB" });
+    expect(instanceSettings("/b", "/d", "v1", {}, { cpus: 4, memoryBytes: 2.5 * 1024 ** 3 })).toMatchObject({ threads: "2", memory_limit: "192MiB" });
+    expect(instanceSettings("/b", "/d", "v1", { OMB_DUCKDB_MEMORY_LIMIT: "512MiB" }, { cpus: 4, memoryBytes: 2 * 1024 ** 3 })).toMatchObject({ memory_limit: "512MiB" });
   });
 
   it("applies them to the opened database", async () => {
