@@ -2328,5 +2328,16 @@
   "native.sshLaunch.reason.down": "این کامپیوتر الان نمی‌تواند از طریق SSH به آن برسد.",
   "native.sshLaunch.reason.noServer": "دستگاه پاسخ می‌دهد، اما سرور روی آن اجرا نمی‌شود.",
   "native.sshLaunch.reason.slow": "به‌موقع پاسخ نداد.",
-  "native.sshLaunch.pickPlace": "جای دیگری را در سمت چپ انتخاب کنید، یا وقتی برگشت دوباره آن را از منوی سرور انتخاب کنید."
+  "native.sshLaunch.pickPlace": "جای دیگری را در سمت چپ انتخاب کنید، یا وقتی برگشت دوباره آن را از منوی سرور انتخاب کنید.",
+  "places.switch.title": "مکان‌های من با هم کار می‌کنند",
+  "places.switch.line": "به‌طور پیش‌فرض روشن است. بات‌های {places} در یک فهرست نشان داده می‌شوند و هر کدام همان‌جا که هست باز می‌شود.",
+  "places.switch.place.on": "بات‌هایش در فهرست شما هستند.",
+  "places.switch.place.off": "خاموش. بات‌هایش در فهرست شما نیستند.",
+  "places.switch.place.asleep": "در خواب است. برای بیدار کردنش یک بات را باز کنید.",
+  "places.switch.place.waking": "در حال بیدار شدن…",
+  "places.switch.place.reconnecting": "در حال اتصال دوباره…",
+  "places.switch.place.offline": "آفلاین",
+  "places.switch.place.offlineSeen": "آفلاین · آخرین بار {when} دیده شد",
+  "places.switch.place.signedOut": "از حساب خارج شده‌اید. برای ورود دوباره {name} را باز کنید.",
+  "places.switch.place.outdated": "برای نشان دادن بات‌هایش در اینجا به به‌روزرسانی نیاز دارد."
 }
