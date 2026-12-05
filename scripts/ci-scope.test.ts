@@ -326,6 +326,7 @@ describe("CI outputs", () => {
       "server/room-lines.test.ts",
       "server/post-to-room.test.ts",
       "server/teammate-lines.test.ts",
+      "server/thread-scaling.test.ts",
       "server/chat-notices.test.ts",
       "server/recall-disclosure.test.ts",
       "server/routine-cron-text.test.ts",
