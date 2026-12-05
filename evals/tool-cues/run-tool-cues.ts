@@ -1,6 +1,7 @@
 // Does a real model reach for a tool unasked when the request fits it, and leave it alone when it does not? Ordinary
 // requests that never name the tool or the form, one thread each on one bot, with a Finance teammate to hand work to. A
-// show_html request passes only when the page ran in the chat and no zip or HTML file was sent.
+// show_html request passes only when the page ran in the chat and no zip or HTML file was sent. A case with `says`
+// passes only when the reply also matches it.
 //
 //   OMB_EVAL_LIVE=1 OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-sonnet-5-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER"]}' \
 //     node --experimental-strip-types evals/tool-cues/run-tool-cues.ts [--only signups-trend,one-number] [--thrice signups-trend] [--out report.json]

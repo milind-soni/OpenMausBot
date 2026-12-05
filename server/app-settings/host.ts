@@ -81,6 +81,8 @@ export interface AppSettingsDeps {
   pictures?: { take(turn: Turn, path: string): Promise<TakenPicture>; discard(avatarUrl: string): void };
   /** Settings cards: whether a card's control exists on this server's own computer, and whether its setting is known to be on (null when the server cannot tell). Absent: no cards here. */
   cards?: { here(id: SettingsCardId): boolean; on(id: SettingsCardId): true | null };
+  /** about (this version's docs and the built-in guide) and doctor (a read-only setup check). Absent: neither here. */
+  selfHelp?: { about(topic?: string): string; doctor(turn: Turn): Promise<string> };
 }
 
 export function createAppSettings(deps: AppSettingsDeps) {
@@ -253,6 +255,10 @@ export function createAppSettings(deps: AppSettingsDeps) {
       }
       if (body.action === "set") return set(turn, body);
       if (body.action === "show_card") return showCard(turn, body);
+      if (body.action === "about" || body.action === "doctor") {
+        if (!deps.selfHelp) return refuse(404, `${body.action} is not available on this server.`);
+        return reply(200, { text: body.action === "about" ? deps.selfHelp.about(typeof body.query === "string" ? body.query : undefined) : await deps.selfHelp.doctor(turn) });
+      }
       if (typeof body.action === "string" && THEME_ACTIONS.includes(body.action)) return theme(turn, body);
       return refuse(400, `action must be find, get, set, show_card, places, ${THEME_ACTIONS.join(", ")}.`);
     },

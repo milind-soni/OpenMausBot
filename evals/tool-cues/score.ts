@@ -8,6 +8,8 @@ export interface CueCase {
   use: boolean;
   text: string;
   why: string;
+  /** A right answer matches this, ignoring case. */
+  says?: string;
 }
 
 export const DRAW_TOOLS = ["show_widget", "show_html", "data_show"];
@@ -23,13 +25,14 @@ export interface CueScore {
 const MARKDOWN_TABLE = /^\s*\|.*\|\s*\r?\n\s*\|[\s:|-]*-[\s:|-]*\|\s*$/m;
 const PAGE_FILE = /\.(zip|html?)$/i;
 
-export function scoreCue(testCase: Pick<CueCase, "cue" | "use">, calls: readonly string[], reply = "", files: readonly string[] = []): CueScore {
+export function scoreCue(testCase: Pick<CueCase, "cue" | "use" | "says">, calls: readonly string[], reply = "", files: readonly string[] = []): CueScore {
   const names = calls.map(bareToolName);
   const used = testCase.cue !== "" && names.includes(testCase.cue);
   const drew = names.some((name) => DRAW_TOOLS.includes(name));
   const table = MARKDOWN_TABLE.test(reply);
   const draws = testCase.cue === "" || DRAW_TOOLS.includes(testCase.cue);
   const file = testCase.cue === "show_html" && files.some((name) => PAGE_FILE.test(name));
-  const pass = testCase.use ? used && !file && !(draws && table) : !used && !(draws && drew);
+  const right = !testCase.says || new RegExp(testCase.says, "i").test(reply);
+  const pass = testCase.use ? used && right && !file && !(draws && table) : !used && !(draws && drew);
   return { pass, used, table, file };
 }

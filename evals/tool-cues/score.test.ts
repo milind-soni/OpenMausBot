@@ -25,6 +25,8 @@ describe("tool cue cases", () => {
     expect(scoreCue({ cue: "start_thread", use: true }, ["Read"])).toMatchObject({ pass: false, used: false });
     expect(scoreCue({ cue: "show_html", use: true }, ["mcp__agents__show_html"], "Here it is.", ["tip-calculator.zip"])).toMatchObject({ pass: false, used: true, file: true });
     expect(scoreCue({ cue: "show_html", use: true }, ["mcp__agents__show_html"], "Here it is.", ["photo.png"])).toMatchObject({ pass: true, file: false });
+    expect(scoreCue({ cue: "app_settings", use: true, says: "spending" }, ["mcp__agents__app_settings"], "It is under Settings, Spending.")).toMatchObject({ pass: true });
+    expect(scoreCue({ cue: "app_settings", use: true, says: "spending" }, ["mcp__agents__app_settings"], "I am not sure.")).toMatchObject({ pass: false, used: true });
   });
 
   it("fails a near-miss that used its tool, or drew when nothing should be drawn", () => {
