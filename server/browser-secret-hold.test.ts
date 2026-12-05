@@ -66,6 +66,21 @@ describe("a secret held on a page", () => {
     expect(await holds.refuses("s", at("https://elsewhere.test/"), "T1")).toBe(false);
   });
 
+  it("stops retrying an embedded clear after half a minute and then holds only the page it was filled on", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const runClear = vi.fn(async () => false);
+    const holds = new SecretHolds(runClear);
+    holds.hold("s", { tab: "T1", url: "https://example.com/login", ms: 60_000, wholeTab: true, clear: async () => undefined });
+    await vi.advanceTimersByTimeAsync(60_000 + 30_000);
+    expect(runClear).toHaveBeenCalledTimes(31);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(runClear).toHaveBeenCalledTimes(31);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(await holds.refuses("s", at("https://example.com/login"), "T1")).toBe(true);
+    expect(await holds.refuses("s", at("https://example.com/next"), "T1")).toBe(false);
+    warn.mockRestore();
+  });
+
   it("clears a form left for the bot when the hold ends, and keeps refusing until the clear has run", async () => {
     let ran = false;
     const runClear = vi.fn(async (_session: string, clear: () => Promise<void>) => { if (!ran) return false; await clear(); return true; });
