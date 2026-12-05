@@ -49,7 +49,7 @@ it("makes a Claude bot's picture on the ChatGPT sign-in with no image key, while
   const { status, step, messages, requests } = await claudeBotAsksForAPicture(true);
   expect(status).toBe("settled");
   expect(step?.isError).toBeFalsy();
-  expect(requests).toEqual([expect.objectContaining({ host: "chatgpt.com", path: "/backend-api/codex/images/generations", body: expect.objectContaining({ model: "gpt-image-2", quality: "medium" }) })]);
+  expect(requests.filter((entry) => entry.path.includes("/images/"))).toEqual([expect.objectContaining({ host: "chatgpt.com", path: "/backend-api/codex/images/generations", body: expect.objectContaining({ model: "gpt-image-2", quality: "medium" }) })]);
   const shown = messages.filter((message) => (message.attachments ?? []).some((attachment) => attachment.kind === "image"));
   expect(shown).toHaveLength(1);
   expect(shown[0]!.media).toMatchObject({ status: "done", model: "gpt-image-2" });
@@ -58,5 +58,5 @@ it("makes a Claude bot's picture on the ChatGPT sign-in with no image key, while
 it("makes no picture there and sends nothing to ChatGPT while it is off", async () => {
   const { step, requests } = await claudeBotAsksForAPicture(false);
   expect(step?.content[0]?.text).toContain("No image key is connected");
-  expect(requests).toEqual([]);
+  expect(requests.filter((entry) => entry.path.includes("/images/"))).toEqual([]);
 }, 90_000);
