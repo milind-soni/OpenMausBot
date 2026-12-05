@@ -278,6 +278,13 @@ export function changedFiles(before: Record<string, string> | undefined, after: 
     .filter((name) => before[name] !== after[name] && !(after[name] === undefined && FOLDER_SKILL.test(name))).sort();
 }
 
+/** changedFiles(before, after) is empty, found without listing every change. */
+function noChangedFiles(before: Record<string, string>, after: Record<string, string>): boolean {
+  for (const name of Object.keys(after)) if (before[name] !== after[name]) return false;
+  for (const name of Object.keys(before)) if (before[name] !== after[name] && !(after[name] === undefined && FOLDER_SKILL.test(name))) return false;
+  return true;
+}
+
 const record = z.object({
   trusted: z.string().regex(/^[a-f0-9]{64}$/),
   files: z.record(z.string().max(4096), z.string().regex(/^[a-f0-9]{24}$/)).optional(),
@@ -298,12 +305,14 @@ export type LendingMemoryDeps = {
   /** A bot just became locked: the owner hears about it, with a way to allow it, instead of finding out when something fails. */
   onLocked?: (botId: string) => void;
 } & (
-  | { files: (botId: string) => Record<string, string>; inputs?: never; scan?: never }
+  | { files: (botId: string) => Record<string, string>; inputs?: never; scan?: never; merge?: never; drop?: never }
   /** `scan`: the same snapshot taken off this thread (lending-memory-worker.ts), for the calls that may wait for it. */
   | {
     inputs: (botId: string) => MemoryInputs;
     scan?: (inputs: MemoryInputs, opts: { keep: boolean; wanted: () => boolean }) => Promise<MemorySnapshot>;
     merge?: (kept: number, memory: Record<string, string>) => Promise<MemorySnapshot>;
+    /** A kept snapshot no merge will ask for. */
+    drop?: (kept: number) => void;
     files?: never;
   }
 );
@@ -345,22 +354,25 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     }
   };
   const contents = () => JSON.stringify({ version: 1, bots, ...(unknownFlagged.size ? { unknownFlagged: [...unknownFlagged] } : {}) });
-  let saves = 0, dirty = false, writing: Promise<void> | null = null;
-  const save = () => { saves++; dirty = false; writeFileAtomic(file, contents(), { mode: 0o600 }); };
+  let saves = 0, changes = 0, savedThrough = 0, dirty = false, writing: Promise<void> | null = null;
+  const save = () => { saves++; dirty = false; const through = changes; writeFileAtomic(file, contents(), { mode: 0o600 }); savedThrough = through; };
   /** A change made by a call that waits, written off this thread, the latest only. A crash first leaves the record before
    * it: a judgement a turn's end made is made again from the pending record, a baseline the owner's write moved at worst
    * flags that write. A turn someone else starts waits until its pending record is on disk (noteForeignTurnLater). */
   const saveSoon = () => {
+    changes++;
     dirty = true;
     writing ??= (async () => {
       while (dirty) {
+        // Not in the turn of the event loop that made the change, which has work of its own.
+        await new Promise((resolve) => setImmediate(resolve));
         dirty = false;
-        const at = saves, data = contents(), tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+        const at = saves, through = changes, data = contents(), tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
         try {
           const handle = await open(tmp, "w", 0o600);
           try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); }
           // A save made at once meanwhile holds a later record.
-          if (at === saves) renameWithRetry(tmp, file); else await unlink(tmp);
+          if (at === saves) { renameWithRetry(tmp, file); savedThrough = Math.max(savedThrough, through); } else await unlink(tmp);
         } catch (error) {
           await unlink(tmp).catch(() => {});
           log(`lending: the record of bots' memory could not be saved: ${(error as Error).message}`);
@@ -368,7 +380,8 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
       }
     })().finally(() => { writing = null; });
   };
-  const written = async () => { while (writing) await writing; };
+  /** Settled once every change made so far is on disk, or its save has failed (and said so). */
+  const written = async () => { const wanted = changes; while (savedThrough < wanted && writing) await writing; };
   const sameFiles = (a: Record<string, string> | undefined, b: Record<string, string> | undefined) => {
     if (!a || !b) return a === b;
     const names = Object.keys(a);
@@ -410,6 +423,7 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
   /** mergedOver read here. Before a snapshot from the worker its entries are known only by digest: the record then holds a
    * fingerprint of its own, which no snapshot matches, so what is there is compared entry by entry. */
   const mergedHere = ({ before, memory }: Merge): MemorySnapshot => {
+    if (before.kept !== undefined) deps.drop?.(before.kept);
     if (before.described) return snapshotOf(mergedOver(before.described, memory));
     const files = { ...mergedOver(before.files, {}), ...digests(memoryEntries(memory)) };
     return { files, hash: createHash("sha256").update(`merged\u0000${fingerprintOf(files)}`).digest("hex") };
@@ -420,7 +434,7 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
   const needs = (botId: string) => bots[botId]?.flagged === true || (!bots[botId] && unknownFlagged.has(botId));
   /** What was trusted is still what's there, whichever way either side was fingerprinted. */
   const unchanged = (current: Record_, snap: MemorySnapshot) =>
-    snap.hash === current.trusted || (current.files !== undefined && changedFiles(current.files, snap.files).length === 0);
+    snap.hash === current.trusted || (current.files !== undefined && noChangedFiles(current.files, snap.files));
 
   function* noteForeignTurn(botId: string): Step<void> {
     load();
@@ -470,7 +484,8 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     // Security invariant: memory someone else changed between the snapshot before and the write (a worker's snapshot is
     // read a moment before it arrives) is not the owner's, and nothing the write leaves is adopted over it.
     const unmoved = sameMemory(before, memory());
-    const result = write();
+    let result: T;
+    try { result = write(); } catch (error) { if (before.kept !== undefined) deps.drop?.(before.kept); throw error; }
     const after = yield { cached: false, merge: { before, memory: memory() } };
     memo.delete(botId);
     primed.delete(botId);
@@ -531,7 +546,8 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
           asked = ask;
           const answer = ask.merge ? deps.merge!(kept!, ask.merge.memory) : scan(deps.inputs!(botId), { keep: ask.keep === true, wanted: current });
           // A scan that fails is read here instead: never taken as nothing having changed.
-          answer.then((snap) => { if (current()) run(() => step.next(ask.merge ? snap : remember(botId, snap)), false); }, (error: Error) => {
+          // Judged in a turn of the event loop of its own, apart from taking in the worker's answer.
+          answer.then((snap) => setImmediate(() => { if (current()) run(() => step.next(ask.merge ? snap : remember(botId, snap)), false); }), (error: Error) => {
             if (!current()) return;
             log(`lending: a memory snapshot could not be read in its worker (${error.message})${ask.optional || ask.merge ? "" : "; reading it on the server's thread"}`);
             run(() => answerHere(ask), false);

@@ -2,20 +2,25 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import type { MemoryInputs, MemorySnapshot } from "./lending-memory.ts";
 
+/** A read past this is stuck (a hung network mount), not slow: the worker is replaced and the caller reads it itself. */
+export const STUCK_READ_MS = 10 * 60_000;
+
 /** A snapshot of a bot's memory read in a worker thread of its own, so thousands of conversation folders never hold the
  * event loop. The worker keeps its own caches, judged as the calling thread's are, and reads one snapshot at a time,
  * however long that takes: a slow read is waited for, never cut short to be read again on the calling thread. Only a
- * worker that fails or exits rejects its read, and the caller reads it itself. A read nobody wants any more is skipped. */
-export function createMemoryScanWorker() {
+ * worker that fails, exits or is stuck rejects its read, and the caller reads it itself. A read nobody wants any more is
+ * skipped. */
+export function createMemoryScanWorker({ stuckMs = STUCK_READ_MS, log = () => {} }: { stuckMs?: number; log?: (line: string) => void } = {}) {
   let worker: Worker | undefined;
   type Request = { message: unknown; kept?: number; wanted: () => boolean; resolve: (snapshot: MemorySnapshot) => void; reject: (error: Error) => void };
   let sequence = 0;
   const queue: Request[] = [];
-  let current: Request | undefined;
+  let current: Request | undefined, stuck: ReturnType<typeof setTimeout> | undefined;
   const settle = (answer: (request: Request) => void) => {
     const request = current;
     if (!request) return;
     current = undefined;
+    clearTimeout(stuck);
     answer(request);
     next();
   };
@@ -46,6 +51,10 @@ export function createMemoryScanWorker() {
     try { running = worker ??= start(); } catch (error) { request.reject(error as Error); next(); return; }
     running.ref();
     current = request;
+    stuck = setTimeout(() => {
+      log(`lending: a memory snapshot has been reading for ${Math.round(stuckMs / 60_000)} minutes; starting its worker again and reading it on the server's thread`);
+      stop(running);
+    }, stuckMs);
     try { running.postMessage(request.message); } catch { stop(running); }
   };
   return {
@@ -61,6 +70,8 @@ export function createMemoryScanWorker() {
     merge(kept: number, memory: Record<string, string>): Promise<MemorySnapshot> {
       return new Promise((resolve, reject) => { queue.push({ message: { merge: kept, memory }, wanted: () => true, resolve, reject }); next(); });
     },
+    /** A kept snapshot no merge will ask for. */
+    drop(kept: number) { try { worker?.postMessage({ drop: kept }); } catch {} },
     close() {
       for (const request of queue.splice(0)) request.reject(new Error("the memory scan stopped"));
       if (worker) stop(worker);
