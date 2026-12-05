@@ -1,0 +1,51 @@
+.automation-canvas {
+  --xy-background-color: var(--color-app);
+  --xy-background-pattern-color: var(--color-hairline);
+  --xy-edge-stroke: var(--color-ink-tertiary);
+  --xy-edge-stroke-selected: var(--color-accent);
+  --xy-edge-stroke-width: 1.5;
+  --xy-node-color: var(--color-ink);
+  --xy-node-border: none;
+  --xy-node-border-selected: none;
+  --xy-selection-background-color: color-mix(in oklab, var(--color-accent) 8%, transparent);
+  --xy-selection-border: 1px solid var(--color-accent);
+  --xy-minimap-background-color: var(--color-panel);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--color-ink) 6%, transparent);
+  --xy-minimap-mask-stroke-color: var(--color-accent);
+  --xy-minimap-node-background-color: var(--color-ink-tertiary);
+  --xy-minimap-node-stroke-color: transparent;
+  --xy-handle-background-color: var(--color-card);
+}
+
+.automation-canvas .react-flow__node.selected section > div {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.automation-canvas .react-flow__node:focus-visible {
+  outline: none;
+}
+
+.automation-canvas .react-flow__node:focus-visible section > div {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.automation-canvas .canvas-handle {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--color-ink-tertiary);
+  border-radius: 9999px;
+  background: var(--color-card);
+  top: 50%;
+}
+
+.automation-canvas.is-hand .react-flow__pane {
+  cursor: grab;
+}
+
+.automation-canvas .react-flow__minimap {
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
