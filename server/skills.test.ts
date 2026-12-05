@@ -244,6 +244,18 @@ describe("scanSkillText", () => {
 });
 
 describe("install → review → enable lifecycle", () => {
+  it("keeps a folded description through installation, review and the bot's skill index", () => {
+    const description = "Review consent and privacy before sharing.";
+    const content = "---\nname: consent-review\ndescription: >-\n  Review consent and privacy\n  before sharing.\n---\n# Review\nRead the material.\n";
+    expect(installSkill(bot, "fixture", [{ path: "SKILL.md", content }])).toMatchObject({
+      name: "consent-review", description, enabled: false,
+    });
+    expect(skillsSystemPrompt(bot)).toBe("");
+    expect(setSkillEnabled(bot, "consent-review", true)).toMatchObject({ description, enabled: true });
+    expect(skillsSystemPrompt(bot)).toContain(`- consent-review: ${description}`);
+    expect(readSkillFile(bot, "consent-review")).toBe(content);
+  });
+
   it("lands disabled, with provenance, and only reaches the prompt after enabling", () => {
     const installed = installSkill(bot, "github.com/x/y/skills/code-review", [
       { path: "SKILL.md", content: SKILL("code-review") },

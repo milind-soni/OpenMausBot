@@ -56,6 +56,7 @@ describe("importing a skill from GitHub into a bot", () => {
     ["a BOM and CRLF in a differently named folder", `\uFEFF${SKILL.replaceAll("\n", "\r\n")}`, "skills/form-helper"],
     ["a capitalized frontmatter key", SKILL.replace("name:", "Name:"), "skills/form-helper"],
     ["a quoted skill name", SKILL.replace("name: pdf-forms", 'name: "pdf-forms"'), "skills/form-helper"],
+    ["a folded description", SKILL.replace("description: Fills PDF forms.", "description: >-\n  Fills PDF\n  forms."), "skills/pdf-forms"],
     ["a folder matching the requested name", `\uFEFF${SKILL}`, "skills/pdf-forms"],
   ])("imports a named skills.sh skill with %s and makes it available after review", async (_label, text, directory) => {
     const botId = `route-bot-${Math.random().toString(36).slice(2, 10)}`;
@@ -74,7 +75,7 @@ describe("importing a skill from GitHub into a bot", () => {
     const result = await imported.json();
     expect(imported.status, JSON.stringify(result)).toBe(201);
     expect(result).toMatchObject({ installed: [expect.objectContaining({
-      name: "pdf-forms", enabled: false,
+      name: "pdf-forms", description: "Fills PDF forms.", enabled: false,
       github: { owner: "acme", repo: "skills", ref: "HEAD", commit: github.commitOf("acme/skills"), path: directory },
     })] });
     const read = await fetch(`${base}/api/bots/${botId}/skills/pdf-forms`);
