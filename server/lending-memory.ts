@@ -255,10 +255,18 @@ function digests(files: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(files).map(([name, described]) => [name, createHash("sha256").update(described).digest("hex").slice(0, 24)]));
 }
 
-/** `described`: what each entry was read as, kept when a trusted write builds the snapshot after it from this one. */
-export type MemorySnapshot = { files: Record<string, string>; hash: string; described?: Record<string, string> };
+/** `described`: what each entry was read as, kept when a trusted write builds the snapshot after it from this one; `kept`:
+ * the worker kept it for that instead (lending-memory-worker.ts merge). */
+export type MemorySnapshot = { files: Record<string, string>; hash: string; described?: Record<string, string>; kept?: number };
 export const snapshotOf = (files: Record<string, string>, keep = false): MemorySnapshot =>
   ({ files: digests(files), hash: fingerprintOf(files), ...(keep ? { described: files } : {}) });
+/** The snapshot after a trusted write: MEMORY.md and memory/** as read at once after it, every other entry as it was
+ * before, since the write makes nothing else. Security invariant: whatever someone else changes outside memory while the
+ * write runs, or while the snapshot after it waits for the worker, is never adopted as the owner's. */
+export const mergedOver = (before: Record<string, string>, memory: Record<string, string>): Record<string, string> => Object.fromEntries([
+  ...Object.entries(before).filter(([name]) => !isMemoryEntry(name)),
+  ...Object.entries(memory).filter(([name]) => isMemoryEntry(name)),
+]);
 
 /** A skill in a bot's own or a conversation's folder. Its going away plants nothing: the harness takes back a link it no
  * longer wants this way, a thread's folder goes with the thread, and older records list the harness's own links. */
@@ -292,12 +300,18 @@ export type LendingMemoryDeps = {
 } & (
   | { files: (botId: string) => Record<string, string>; inputs?: never; scan?: never }
   /** `scan`: the same snapshot taken off this thread (lending-memory-worker.ts), for the calls that may wait for it. */
-  | { inputs: (botId: string) => MemoryInputs; scan?: (inputs: MemoryInputs, opts: { described: boolean; wanted: () => boolean }) => Promise<MemorySnapshot>; files?: never }
+  | {
+    inputs: (botId: string) => MemoryInputs;
+    scan?: (inputs: MemoryInputs, opts: { keep: boolean; wanted: () => boolean }) => Promise<MemorySnapshot>;
+    merge?: (kept: number, memory: Record<string, string>) => Promise<MemorySnapshot>;
+    files?: never;
+  }
 );
 
 /** One step of a call: what it answers once given each snapshot it asks for, `cached` when one taken this tick will do.
  * `optional`: the call is done without it rather than read it on the calling thread. */
-type Ask = { cached: boolean; optional?: true; described?: true };
+type Merge = { before: MemorySnapshot; memory: Record<string, string> };
+type Ask = { cached: boolean; optional?: true; keep?: true; merge?: Merge };
 type Step<R> = Generator<Ask, R, MemorySnapshot>;
 
 export function createLendingMemory(deps: LendingMemoryDeps) {
@@ -381,19 +395,18 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     return snap;
   };
   const fresh = (botId: string) => { readHere++; return remember(botId, snapshotOf(read(botId), true)); };
-  /** The snapshot after a trusted write: MEMORY.md and memory/** read again here, at once, and every other entry as it was
-   * before the write, which writes nothing else. Security invariant: whatever someone else changes outside memory while
-   * the write runs, or while a snapshot after it would have waited for the worker, is never adopted as the owner's. */
-  const writtenOver = (botId: string, before: Record<string, string>) => {
-    const inputs = deps.files ? undefined : deps.inputs(botId);
-    const memory = deps.files ? deps.files(botId) : inputs ? workspaceMemoryFiles(inputs.workspace) : {};
-    const files = Object.fromEntries([
-      ...Object.entries(before).filter(([name]) => !isMemoryEntry(name)),
-      ...Object.entries(memory).filter(([name]) => isMemoryEntry(name)),
-    ]);
-    memo.delete(botId);
-    primed.delete(botId);
-    return snapshotOf(files);
+  /** MEMORY.md and memory/** as they are now. */
+  const memoryNow = (botId: string) => {
+    if (deps.files) return deps.files(botId);
+    const inputs = deps.inputs(botId);
+    return inputs ? workspaceMemoryFiles(inputs.workspace) : {};
+  };
+  /** mergedOver read here. Before a snapshot from the worker its entries are known only by digest: the record then holds a
+   * fingerprint of its own, which no snapshot matches, so what is there is compared entry by entry. */
+  const mergedHere = ({ before, memory }: Merge): MemorySnapshot => {
+    if (before.described) return snapshotOf(mergedOver(before.described, memory));
+    const files = { ...mergedOver(before.files, {}), ...digests(Object.fromEntries(Object.entries(memory).filter(([name]) => isMemoryEntry(name)))) };
+    return { files, hash: createHash("sha256").update(`merged\u0000${fingerprintOf(files)}`).digest("hex") };
   };
   const now = (botId: string, cached = false) => (cached && memo.get(botId)) || fresh(botId);
   const first = (botId: string, current: MemorySnapshot, pending: boolean): Record_ =>
@@ -446,9 +459,11 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
   function* trustedWrite<T>(botId: string, write: () => T): Step<T> {
     load();
     const current = bots[botId];
-    const before = yield { cached: false, described: true };
+    const before = yield { cached: false, keep: true };
     const result = write();
-    const after = writtenOver(botId, before.described ?? read(botId));
+    const after = yield { cached: false, merge: { before, memory: memoryNow(botId) } };
+    memo.delete(botId);
+    primed.delete(botId);
     if (!current) set(botId, first(botId, after, false));
     else if (!current.flagged && unchanged(current, before)) set(botId, { ...current, trusted: after.hash, files: after.files });
     return result;
@@ -467,7 +482,7 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     try {
       settle(botId);
       let next = step.next();
-      while (!next.done) next = step.next(now(botId, next.value.cached));
+      while (!next.done) next = step.next(next.value.merge ? mergedHere(next.value.merge) : now(botId, next.value.cached));
       return next.value;
     } finally {
       answeringAtOnce--;
@@ -486,6 +501,9 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
       const following = queue[0]!;
       queueMicrotask(() => following.start());
     };
+    /** What this thread answers an ask with: a prime goes without, a trusted write's merge reads nothing. */
+    const answerHere = (ask: Ask): IteratorResult<Ask, R> =>
+      ask.optional ? step.return(undefined as R) : step.next(ask.merge ? mergedHere(ask.merge) : fresh(botId));
     const run = (resume: () => IteratorResult<Ask, R>, here: boolean) => {
       started = true;
       running = true;
@@ -495,17 +513,18 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
         next = resume();
         asked = undefined;
         while (!next.done) {
-          const memoed = next.value.cached ? memo.get(botId) : undefined;
-          if (!memoed && (here || !scan) && next.value.optional) { next = step.return(undefined as R); continue; }
-          if (memoed || here || !scan) { next = step.next(memoed ?? fresh(botId)); continue; }
-          const mine = ticket, inputs = deps.inputs!(botId), { optional, described } = next.value;
-          const current = () => !ended && mine === ticket;
-          asked = next.value;
+          const ask = next.value, memoed = ask.cached ? memo.get(botId) : undefined;
+          if (memoed) { next = step.next(memoed); continue; }
+          const kept = ask.merge?.before.kept;
+          if (here || !scan || (ask.merge && (kept === undefined || !deps.merge))) { next = answerHere(ask); continue; }
+          const mine = ticket, current = () => !ended && mine === ticket;
+          asked = ask;
+          const answer = ask.merge ? deps.merge!(kept!, ask.merge.memory) : scan(deps.inputs!(botId), { keep: ask.keep === true, wanted: current });
           // A scan that fails is read here instead: never taken as nothing having changed.
-          scan(inputs, { described: described === true, wanted: current }).then((snap) => { if (current()) run(() => step.next(remember(botId, snap)), false); }, (error: Error) => {
+          answer.then((snap) => { if (current()) run(() => step.next(ask.merge ? snap : remember(botId, snap)), false); }, (error: Error) => {
             if (!current()) return;
-            log(`lending: a memory snapshot could not be read in its worker (${error.message})${optional ? "" : "; reading it on the server's thread"}`);
-            run(optional ? () => step.return(undefined as R) : () => step.next(fresh(botId)), false);
+            log(`lending: a memory snapshot could not be read in its worker (${error.message})${ask.optional || ask.merge ? "" : "; reading it on the server's thread"}`);
+            run(() => answerHere(ask), false);
           });
           return;
         }
@@ -520,7 +539,7 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     };
     queue.push({
       start: () => { if (!started && !ended) run(() => step.next(), false); },
-      finish: () => { if (!ended) run(!started ? () => step.next() : asked?.optional ? () => step.return(undefined as R) : () => step.next(fresh(botId)), true); },
+      finish: () => { if (!ended) run(!started || !asked ? () => step.next() : () => answerHere(asked!), true); },
       running: () => running,
       started: () => started,
     });

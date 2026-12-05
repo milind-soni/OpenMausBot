@@ -8,7 +8,8 @@ import type { MemoryInputs, MemorySnapshot } from "./lending-memory.ts";
  * worker that fails or exits rejects its read, and the caller reads it itself. A read nobody wants any more is skipped. */
 export function createMemoryScanWorker() {
   let worker: Worker | undefined;
-  type Request = { inputs: MemoryInputs; described: boolean; wanted: () => boolean; resolve: (snapshot: MemorySnapshot) => void; reject: (error: Error) => void };
+  type Request = { message: unknown; kept?: number; wanted: () => boolean; resolve: (snapshot: MemorySnapshot) => void; reject: (error: Error) => void };
+  let sequence = 0;
   const queue: Request[] = [];
   let current: Request | undefined;
   const settle = (answer: (request: Request) => void) => {
@@ -30,7 +31,7 @@ export function createMemoryScanWorker() {
     const started = new Worker(existsSync(source) ? source : new URL("./lending-memory.worker.js", import.meta.url), { execArgv: [] });
     started.on("message", (reply: { snapshot?: MemorySnapshot }) => {
       if (worker !== started) return;
-      settle((request) => reply.snapshot ? request.resolve(reply.snapshot) : request.reject(new Error("the memory scan failed")));
+      settle((request) => reply.snapshot ? request.resolve(request.kept === undefined ? reply.snapshot : { ...reply.snapshot, kept: request.kept }) : request.reject(new Error("the memory scan failed")));
     });
     started.on("error", () => stop(started));
     started.on("exit", () => stop(started));
@@ -45,14 +46,20 @@ export function createMemoryScanWorker() {
     try { running = worker ??= start(); } catch (error) { request.reject(error as Error); next(); return; }
     running.ref();
     current = request;
-    try { running.postMessage({ inputs: request.inputs, described: request.described }); } catch { stop(running); }
+    try { running.postMessage(request.message); } catch { stop(running); }
   };
   return {
-    scan(inputs: MemoryInputs, opts: { described?: boolean; wanted?: () => boolean } = {}): Promise<MemorySnapshot> {
+    /** `keep`: the worker keeps what it read for merge(), which the snapshot's `kept` names. */
+    scan(inputs: MemoryInputs, opts: { keep?: boolean; wanted?: () => boolean } = {}): Promise<MemorySnapshot> {
+      const kept = opts.keep ? ++sequence : undefined;
       return new Promise((resolve, reject) => {
-        queue.push({ inputs, described: opts.described === true, wanted: opts.wanted ?? (() => true), resolve, reject });
+        queue.push({ message: { inputs, keep: kept }, kept, wanted: opts.wanted ?? (() => true), resolve, reject });
         next();
       });
+    },
+    /** The snapshot `kept` names, with MEMORY.md and memory/** as `memory` has them (mergedOver), read by nobody. */
+    merge(kept: number, memory: Record<string, string>): Promise<MemorySnapshot> {
+      return new Promise((resolve, reject) => { queue.push({ message: { merge: kept, memory }, wanted: () => true, resolve, reject }); next(); });
     },
     close() {
       for (const request of queue.splice(0)) request.reject(new Error("the memory scan stopped"));

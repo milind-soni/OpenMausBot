@@ -709,7 +709,7 @@ const lendingMemory = CLOUD_PERSONAL ? createLendingMemory({
     const ownerOpened = (threadId: string) => { const starter = threadStarters.get(threadId); return starter === undefined || cloudOwnerPerson(starter); };
     return botMemoryInputs(bot ? { id: bot.id, cwd: bot.cwd, tasks: store.tasks(bot.id).filter((task) => ownerOpened(task.threadId)) } : undefined,
       { workspace: ensureWorkspace, taskWorkspaces: TASK_WORKSPACES_DIR, skillLinks: harnessSkillLinks });
-  }, scan: createMemoryScanWorker().scan,
+  }, ...((worker) => ({ scan: worker.scan, merge: worker.merge }))(createMemoryScanWorker()),
   knownBots: () => store.bots.map((bot) => bot.id),
   log: (line) => console.warn(line), onLocked: (botId) => lendingLifts?.memoryLocked(botId),
 }) : null;
