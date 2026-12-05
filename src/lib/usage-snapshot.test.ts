@@ -375,7 +375,7 @@ describe("what counts as a key, a computer source and an app", () => {
   it("leaves a Cloud plan's included voice and decisions out of the keys, and says they are included", () => {
     const sent = buildUsageSnapshot(minimal({
       tts: { configured: true, ready: true, voice: "v", provider: "elevenlabs", included: true },
-      decider: { provider: "jev", configured: true, included: true, enabled: true, jobs: { roomRouting: true } },
+      decider: { provider: "jev", configured: true, included: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } },
     }));
     expect(sent).toMatchObject({ key_providers: [], voice: "elevenlabs", voice_included: true, decider: "jev", decider_included: true });
   });

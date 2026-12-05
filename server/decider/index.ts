@@ -37,7 +37,7 @@ export function clampDeciderTimeoutMs(ms: number): number {
 export function deciderJobTimeoutMs(cfg: AppConfig, job: "roomRouting" | "turnEffort"): number {
   const configured = job === "roomRouting" ? cfg.decider?.timeouts?.roomRoutingMs : cfg.decider?.timeouts?.turnEffortMs;
   if (typeof configured === "number" && Number.isFinite(configured)) return clampDeciderTimeoutMs(configured);
-  return deciderAccount(cfg)?.provider === "workersai" ? WORKERS_AI_DECIDER_TIMEOUT_MS : DEFAULT_DECIDER_TIMEOUT_MS;
+  return deciderAccount(cfg, job)?.provider === "workersai" ? WORKERS_AI_DECIDER_TIMEOUT_MS : DEFAULT_DECIDER_TIMEOUT_MS;
 }
 
 const BACKENDS: Record<DeciderProvider, DeciderBackend> = {

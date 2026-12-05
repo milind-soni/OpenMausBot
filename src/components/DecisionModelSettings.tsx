@@ -178,7 +178,7 @@ export function DecisionModelSettings() {
   const [switching, setSwitching] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [verdict, setVerdict] = useState<{ ok: boolean; text: string } | null>(null);
+  const [verdict, setVerdict] = useState<{ ok: boolean; text: string; latencyMs?: number } | null>(null);
   const [models, setModels] = useState<ModelList | null>(null);
   const [more, setMore] = useState(false);
   const draft = value.trim();
@@ -224,16 +224,23 @@ export function DecisionModelSettings() {
   }, [openrouter, models]);
 
   const saveTimeout = async (job: "roomRoutingMs" | "turnEffortMs", draft: string, current: number) => {
-    const parsed = Number(draft.trim());
-    if (!Number.isFinite(parsed)) {
+    const trimmed = draft.trim();
+    const restore = () => {
       if (job === "roomRoutingMs") setRoomTimeoutDraft(String(current));
       else setEffortTimeoutDraft(String(current));
+    };
+    if (!trimmed) {
+      restore();
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      restore();
       return;
     }
     const next = Math.min(30_000, Math.max(50, Math.floor(parsed)));
     if (next === current) {
-      if (job === "roomRoutingMs") setRoomTimeoutDraft(String(current));
-      else setEffortTimeoutDraft(String(current));
+      restore();
       return;
     }
     await patch({ timeouts: { [job]: next } });
@@ -278,11 +285,9 @@ export function DecisionModelSettings() {
         ? {
           ok: true,
           text: openrouter || custom || testingShared || testingGemini
-            ? [
-              t(testingGemini ? "decider.gemini.test.ok" : custom ? "decider.custom.test.ok" : testingShared ? "decider.openrouter.test.okShared" : "decider.openrouter.test.ok", { ms: String(result.latencyMs) }),
-              ...(result.latencyMs > roomTimeoutMs ? [t("decider.test.slow")] : []),
-            ].join(" ")
+            ? t(testingGemini ? "decider.gemini.test.ok" : custom ? "decider.custom.test.ok" : testingShared ? "decider.openrouter.test.okShared" : "decider.openrouter.test.ok", { ms: String(result.latencyMs) })
             : t("decider.test.ok", { ms: String(result.latencyMs) }),
+          ...(openrouter || custom || testingShared || testingGemini ? { latencyMs: result.latencyMs } : {}),
         }
         : { ok: false, text: testingGemini
           ? t(result.reason === "rejected" ? "decider.gemini.error.rejected" : "decider.error.other")
@@ -424,7 +429,7 @@ export function DecisionModelSettings() {
           <SettingsFormFoot status={<span className="flex flex-col gap-1">
             <span role="status" className="flex items-center"><StatusDot tone={configured ? "success" : null} />{!configured && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{keyStatus}</span>
             {error && <span role="alert" className="text-danger">{error}</span>}
-            {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}</span>}
+            {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.ok && verdict.latencyMs !== undefined && verdict.latencyMs > roomTimeoutMs ? `${verdict.text} ${t("decider.test.slow")}` : verdict.text}</span>}
           </span>}>
             <button
               type="button"

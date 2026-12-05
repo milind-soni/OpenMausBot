@@ -298,6 +298,22 @@ describe("settings rules", () => {
     expect(describeDecider({
       decider: { enabled: true, workersAiToken: "cf-token", workersAiAccountId: "0123456789abcdef0123456789abcdef", timeouts: { roomRoutingMs: 8_000 } },
     }).timeouts).toEqual({ roomRoutingMs: 8_000, turnEffortMs: 5_000 });
+    // Included relay skips turnEffort; Workers AI then owns that job's default budget.
+    const included = "omb_decide_unit_included_token_0123456789";
+    vi.stubEnv("OMB_CLOUD_DECIDER_URL", "https://cloud.example.test/api/cloud/services/decider");
+    vi.stubEnv("OMB_CLOUD_DECIDER_TOKEN", included);
+    try {
+      expect(describeDecider({
+        decider: {
+          enabled: true,
+          key: included,
+          workersAiToken: "cf-token",
+          workersAiAccountId: "0123456789abcdef0123456789abcdef",
+        },
+      }).timeouts).toEqual({ roomRoutingMs: 1_500, turnEffortMs: 5_000 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("status is booleans only and the switch reads off while no key is saved", () => {

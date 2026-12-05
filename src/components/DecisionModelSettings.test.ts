@@ -51,7 +51,9 @@ function render() {
     save: byTestId("decider-save")[0]!,
     test: byTestId("decider-test")[0]!,
     manage: byTestId("decider-manage-keys")[0],
-    input: all.find((node) => node.type === "input")!,
+    roomTimeout: byTestId("decider-timeout-roomRouting")[0]!,
+    effortTimeout: byTestId("decider-timeout-turnEffort")[0]!,
+    input: all.find((node) => node.type === "input" && node.props["data-testid"] !== "decider-timeout-roomRouting" && node.props["data-testid"] !== "decider-timeout-turnEffort")!,
   };
 }
 const click = (node: Node) => (node.props.onClick as () => void)();
@@ -159,6 +161,23 @@ describe("DecisionModelSettings", () => {
     (effort.props.onClick as () => void)();
     await flush();
     expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { jobs: { turnEffort: true } } }) });
+  });
+
+  it("timeout fields restore an empty blur and save a clamped budget", async () => {
+    fixture.config = status({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
+    change(render().roomTimeout, "");
+    await (render().roomTimeout.props.onBlur as () => void)();
+    await flush();
+    expect(fixture.api).not.toHaveBeenCalled();
+    expect(render().roomTimeout.props.value).toBe("1500");
+    fixture.api.mockResolvedValueOnce(status({
+      provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true },
+      timeouts: { roomRoutingMs: 50, turnEffortMs: 1_500 },
+    }));
+    change(render().roomTimeout, "50");
+    await (render().roomTimeout.props.onBlur as () => void)();
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { timeouts: { roomRoutingMs: 50 } } }) });
   });
 
   it("every button shows a pointer cursor", () => {
@@ -418,6 +437,10 @@ describe("DecisionModelSettings", () => {
       html = render().html;
       expect(html).toContain("OpenRouter answered in 2100 ms.");
       expect(html).toContain("slower than the room routing timeout");
+      fixture.config = openrouter({ configured: true, enabled: true, timeouts: { roomRoutingMs: 5_000, turnEffortMs: 1_500 } });
+      html = render().html;
+      expect(html).toContain("OpenRouter answered in 2100 ms.");
+      expect(html).not.toContain("slower than");
       fixture.api.mockResolvedValueOnce({ ok: false, reason: "rejected", status: 401 });
       type(render().input, "sk-or-draft");
       click(render().test);
