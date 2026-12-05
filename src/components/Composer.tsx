@@ -611,7 +611,7 @@ export function Composer({
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
     if (group) {
-      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId);
+      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId, { files: false });
       (onSendGroup ?? dispatch)({
         type: "sendGroup",
         groupId: group.id,
@@ -629,7 +629,7 @@ export function Composer({
       const points = effectiveChannelMode === "goal" ? null : takePointedChips(sentThread); const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sentDraft.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
-        ...(points ? { pointed: points.pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
+        ...(points ? { pointed: [...points.pointed, ...points.comments] } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
         onError: () => { points?.restore(); restoreDraft(sentDraft); },
       });
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");

@@ -12,7 +12,7 @@ const PLAIN_CHUNK_LINES = 400;
  * plain numbered text in chunks the browser skips laying out while they are off screen. */
 export default function CodeViewer({ source, name, fill = false }: { source: string; name: string; fill?: boolean }) {
   const plain = source.length > HIGHLIGHT_MAX_CHARS;
-  return <div data-code-file className={cn(previewHeight(fill), "overflow-auto rounded-lg")}>
+  return <div data-code-file data-commentable="lines" className={cn(previewHeight(fill), "overflow-auto rounded-lg")}>
     {plain ? <PlainCode source={source} /> : <CodeBlock code={source} lang={codeFileLanguage(name)} saveable={false} />}
   </div>;
 }
