@@ -124,13 +124,15 @@ function waitingMessageId(bot: BotRow): string | undefined {
   return newestWaitingHandoff(path) ?? (openWait ? openPersonWait(path, overtakenQuestions(path, false)) : restingOnPerson(path))?.messageId;
 }
 
-/** After a switch to a waiting thread: focuses its wait, or, when the page that came back does not reach it and older
- * messages remain, sends `loadWhole` a switch that fetches the whole thread once and looks again. */
+/** After a switch to a waiting thread: focuses its wait, or, when the page that came back does not reach it (or lacks the
+ * selected branch's leaf) and older messages remain, sends `loadWhole` a switch that fetches the whole thread once and looks again. */
 export function focusSwitchedWait(dispatch: (action: Action) => void, state: AppState, botId: string, threadId: string, loadWhole?: (action: Action) => void): void {
   if (state.selectedId !== botId || state.activeView !== "chat" || state.forkPanel) return;
   const bot = state.bots.find((candidate) => candidate.id === botId && candidate.threadId === threadId);
   if (!bot || !waitingThread(bot, threadId)) return;
-  const messageId = waitingMessageId(bot);
+  // A page without the selected branch's leaf would be read as one flat branch, so fetch the whole thread first.
+  const branchOffPage = bot.hasMore === true && !!bot.activeLeafId && !bot.messages.some((message) => message.id === bot.activeLeafId);
+  const messageId = branchOffPage ? undefined : waitingMessageId(bot);
   if (messageId) dispatch({ type: "focusMessage", threadId, messageId });
   else if (bot.hasMore === true) loadWhole?.({ type: "switchTask", botId, threadId, whole: true, focusWait: true });
 }

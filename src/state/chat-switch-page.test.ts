@@ -111,3 +111,18 @@ it("loads the newest page first and the whole chat only when that page does not 
   expect(requests.mock.calls.map(([path]) => path).filter((path) => typeof path === "string" && path.startsWith("/api/bots/B/tasks/")))
     .toEqual(["/api/bots/B/tasks/B-other?messages=80", "/api/bots/B/tasks/B-other"]);
 });
+
+it("loads the whole chat before choosing a wait when the newest page lacks the selected branch", async () => {
+  const bot: Bot = { ...profile, tasks: profile.tasks?.map((task) => task.threadId === "B-other" ? { ...task, activity: "waiting-on-you" } : task) };
+  const ask: Message = { id: "ask", at: 1, role: "user", kind: "text", text: "Make a report." };
+  const branchQuestion: Message = { ...destinationQuestion, id: "branch-question", at: 2, parentId: "ask" };
+  const otherBranch: Message = { ...destinationQuestion, at: 3, parentId: "ask" };
+  const page: Bot = { ...bot, threadId: "B-other", hasMore: true, activeLeafId: "branch-question", messages: [otherBranch] };
+  const whole: Bot = { ...page, hasMore: false, messages: [ask, branchQuestion, otherBranch] };
+  const answers: Record<string, Bot> = { "/api/bots/B/tasks/B-other?messages=80": page, "/api/bots/B/tasks/B-other": whole };
+  requests.mockImplementation((path) => typeof path === "string" && answers[path] ? Promise.resolve(Response.json({ bot: answers[path] })) : new Promise(() => {}));
+  flushSync(() => dispatch({ type: "taskSwitched", bot }));
+  flushSync(() => openBotRow(dispatch, state.bots[0]!, false, false));
+  await vi.waitFor(() => expect(requests.mock.calls.map(([path]) => path)).toContain("/api/bots/B/tasks/B-other"));
+  await vi.waitFor(() => expect(state.focusMessage).toMatchObject({ threadId: "B-other", messageId: "branch-question" }));
+});
