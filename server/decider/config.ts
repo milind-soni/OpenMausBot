@@ -66,6 +66,10 @@ export const deciderConfigSchema = z.object({
     .refine((value) => !value || /^https?:\/\//i.test(value), "the OpenRouter address must start with http:// or https://")
     .optional(),
   jobs: z.object({ roomRouting: z.boolean().optional(), inboxTriage: z.boolean().optional(), turnEffort: z.boolean().optional() }).optional(),
+  timeouts: z.object({
+    roomRoutingMs: z.number().int().min(50).max(30_000).optional(),
+    turnEffortMs: z.number().int().min(50).max(30_000).optional(),
+  }).optional(),
 });
 
 /** The decision model; see `deciderConfigSchema`. */
@@ -90,4 +94,6 @@ export interface DeciderConfig {
   /** An operator setting with no UI, like `baseUrl`: Workers AI's REST root, `/client/v4` included. */
   workersAiBaseUrl?: string;
   jobs?: { roomRouting?: boolean; inboxTriage?: boolean; turnEffort?: boolean };
+  /** Per-job ask budgets in ms (clamped 50–30_000). Absent uses the provider default. */
+  timeouts?: { roomRoutingMs?: number; turnEffortMs?: number };
 }

@@ -4,7 +4,7 @@ import { api, type ConfigStatus } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
+import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { WorkersAiKeyCard } from "./WorkersAiKeyCard";
 import { openKeySettings } from "./keys/key-focus";
@@ -27,7 +27,7 @@ const COPY: Record<"jev" | "openrouter" | "custom", { master: LocaleKey; needsKe
   },
   custom: { master: "decider.custom.master", needsKey: "decider.custom.masterNeedsKey", keyLabel: "decider.custom.key.label", placeholder: "decider.custom.key.placeholder" },
 };
-/** The room decision budget in server/decider/room-routing.ts; slower falls back to the lead. */
+/** Fallback when status has not yet reported the effective room budget. */
 const ROOM_BUDGET_MS = 1_500;
 
 type Provider = "jev" | "openrouter" | "custom";
@@ -169,7 +169,11 @@ export function DecisionModelSettings() {
   const enabled = decider?.enabled ?? false;
   const roomRouting = decider?.jobs.roomRouting ?? true;
   const turnEffort = decider?.jobs.turnEffort === true;
+  const roomTimeoutMs = decider?.timeouts.roomRoutingMs ?? ROOM_BUDGET_MS;
+  const effortTimeoutMs = decider?.timeouts.turnEffortMs ?? ROOM_BUDGET_MS;
   const [value, setValue] = useState("");
+  const [roomTimeoutDraft, setRoomTimeoutDraft] = useState(String(roomTimeoutMs));
+  const [effortTimeoutDraft, setEffortTimeoutDraft] = useState(String(effortTimeoutMs));
   const [saving, setSaving] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -205,6 +209,11 @@ export function DecisionModelSettings() {
   };
 
   useEffect(() => {
+    setRoomTimeoutDraft(String(roomTimeoutMs));
+    setEffortTimeoutDraft(String(effortTimeoutMs));
+  }, [roomTimeoutMs, effortTimeoutMs]);
+
+  useEffect(() => {
     if (!openrouter || models) return;
     let cancelled = false;
     api<ModelList>("/api/decider/models").then(
@@ -213,6 +222,22 @@ export function DecisionModelSettings() {
     );
     return () => { cancelled = true; };
   }, [openrouter, models]);
+
+  const saveTimeout = async (job: "roomRoutingMs" | "turnEffortMs", draft: string, current: number) => {
+    const parsed = Number(draft.trim());
+    if (!Number.isFinite(parsed)) {
+      if (job === "roomRoutingMs") setRoomTimeoutDraft(String(current));
+      else setEffortTimeoutDraft(String(current));
+      return;
+    }
+    const next = Math.min(30_000, Math.max(50, Math.floor(parsed)));
+    if (next === current) {
+      if (job === "roomRoutingMs") setRoomTimeoutDraft(String(current));
+      else setEffortTimeoutDraft(String(current));
+      return;
+    }
+    await patch({ timeouts: { [job]: next } });
+  };
 
   const choose = (decision: { provider: Provider } | { openrouterModel: string; openrouterApi: "chat" | "decisions" } | { customApi: CustomApi }) => {
     setValue("");
@@ -255,7 +280,7 @@ export function DecisionModelSettings() {
           text: openrouter || custom || testingShared || testingGemini
             ? [
               t(testingGemini ? "decider.gemini.test.ok" : custom ? "decider.custom.test.ok" : testingShared ? "decider.openrouter.test.okShared" : "decider.openrouter.test.ok", { ms: String(result.latencyMs) }),
-              ...(result.latencyMs > ROOM_BUDGET_MS ? [t("decider.test.slow")] : []),
+              ...(result.latencyMs > roomTimeoutMs ? [t("decider.test.slow")] : []),
             ].join(" ")
             : t("decider.test.ok", { ms: String(result.latencyMs) }),
         }
@@ -447,7 +472,38 @@ export function DecisionModelSettings() {
               className="cursor-pointer"
             />
           </SettingRow>
-          {/* Jobs that aren't built yet are not listed: a row nobody can use is noise (§6.5 Not applicable). */}
+          <SettingRow title={t("decider.timeouts.roomRouting")} subtitle={t("decider.timeouts.roomRoutingDetail")}>
+            <input
+              data-testid="decider-timeout-roomRouting"
+              type="number"
+              inputMode="numeric"
+              min={50}
+              max={30_000}
+              step={50}
+              aria-label={t("decider.timeouts.roomRouting")}
+              value={roomTimeoutDraft}
+              disabled={!enabled || switching}
+              onChange={(event) => setRoomTimeoutDraft(event.target.value)}
+              onBlur={() => void saveTimeout("roomRoutingMs", roomTimeoutDraft, roomTimeoutMs)}
+              className={SETTINGS_INLINE_INPUT}
+            />
+          </SettingRow>
+          <SettingRow title={t("decider.timeouts.turnEffort")} subtitle={t("decider.timeouts.turnEffortDetail")}>
+            <input
+              data-testid="decider-timeout-turnEffort"
+              type="number"
+              inputMode="numeric"
+              min={50}
+              max={30_000}
+              step={50}
+              aria-label={t("decider.timeouts.turnEffort")}
+              value={effortTimeoutDraft}
+              disabled={!enabled || included || switching}
+              onChange={(event) => setEffortTimeoutDraft(event.target.value)}
+              onBlur={() => void saveTimeout("turnEffortMs", effortTimeoutDraft, effortTimeoutMs)}
+              className={SETTINGS_INLINE_INPUT}
+            />
+          </SettingRow>
         </SettingsRows>
       </SettingsGroup>
     </>

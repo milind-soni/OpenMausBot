@@ -48,7 +48,7 @@ describe("decider config", () => {
       // the desktop hands the saved key over as env: now it is the one in use
       process.env.OMB_JEV_API_KEY = KEY;
       saveConfig({ decider: { enabled: true } });
-      expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
+      expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
       await decider.testKey();
       const calls = fetchImpl.mock.calls.map(([url, init]) => [String(url), (init!.headers as Record<string, string>).authorization]);
       expect(calls).toEqual([[`${relay}/v1/systemone`, "Bearer omb_decide_included"], ["https://api.typesafe.ai/v1/systemone", `Bearer ${KEY}`]]);
@@ -75,7 +75,7 @@ describe("decider config", () => {
     saveConfig({ decider: planned.patch });
     const disk = JSON.parse(readFileSync(join(DATA_DIR, "config.json"), "utf8"));
     expect(disk.decider).toEqual({ key: KEY, enabled: true, jobs: { roomRouting: true } });
-    expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
+    expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
   });
 
   it("switching on, or saving a key, lifts a provider set to off, so a saved Workers AI token decides again", () => {
@@ -122,7 +122,7 @@ describe("decider config", () => {
       provider: "openrouter", openrouterModel: "openai/gpt-4o-mini", openrouterApi: "chat", openrouterKey: OR_KEY, enabled: true, jobs: { roomRouting: true },
     });
     expect(describeDecider(loadConfig())).toEqual({
-      provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true },
+      provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 },
     });
   });
 
@@ -155,7 +155,7 @@ describe("decider config", () => {
 
   it("an existing Jev-only config file keeps resolving to Jev, and an old OpenRouter choice never moves it off the own Jev key", () => {
     writeFileSync(join(DATA_DIR, "config.json"), JSON.stringify({ decider: { enabled: true, key: KEY } }));
-    expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true } });
+    expect(describeDecider(loadConfig())).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
     saveConfig({ decider: { provider: "openrouter" } });
     expect(loadConfig().decider).toMatchObject({ provider: "openrouter", key: KEY, enabled: true });
     expect(describeDecider(loadConfig())).toMatchObject({ provider: "jev", configured: true, enabled: true });

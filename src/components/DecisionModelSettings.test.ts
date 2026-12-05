@@ -57,7 +57,9 @@ function render() {
 const click = (node: Node) => (node.props.onClick as () => void)();
 const type = (node: Node, value: string) => (node.props.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
-const status = (decider: NonNullable<ConfigStatus["decider"]>) => ({ decider } as ConfigStatus);
+const DEFAULT_TIMEOUTS = { roomRoutingMs: 1_500, turnEffortMs: 1_500 } as const;
+const status = (decider: Omit<NonNullable<ConfigStatus["decider"]>, "timeouts"> & { timeouts?: NonNullable<ConfigStatus["decider"]>["timeouts"] }) =>
+  ({ decider: { timeouts: DEFAULT_TIMEOUTS, ...decider } } as ConfigStatus);
 const change = (node: Node, value: string) => (node.props.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
 const runEffects = () => { for (const effect of fixture.effects) effect(); };
 const SHARED = { configured: true, keySource: "shared", sharedKey: true } as const;
@@ -109,7 +111,7 @@ describe("DecisionModelSettings", () => {
     expect(optionsOf(view.provider!)).toEqual(["jev", "openrouter", "custom"]);
     expect(view.html).toContain("TypeSafe Jev");
     expect(view.model).toBeUndefined();
-    expect(fixture.own, "its own effects, not its dropdowns'").toBe(1);
+    expect(fixture.own, "its own effects, not its dropdowns'").toBe(2);
     runEffects();
     expect(fixture.api).not.toHaveBeenCalled();
   });
@@ -415,7 +417,7 @@ describe("DecisionModelSettings", () => {
       await flush();
       html = render().html;
       expect(html).toContain("OpenRouter answered in 2100 ms.");
-      expect(html).toContain("slower than the 1.5 s a room decision may take");
+      expect(html).toContain("slower than the room routing timeout");
       fixture.api.mockResolvedValueOnce({ ok: false, reason: "rejected", status: 401 });
       type(render().input, "sk-or-draft");
       click(render().test);

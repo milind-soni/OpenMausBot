@@ -118,7 +118,24 @@ describe("automatic turn effort", () => {
   it("resolves an eligible turn and leaves a fixed effort alone", async () => {
     const decider = mockDecider();
     expect(await resolveTurnEffort(config, decider, { model: "m" }, instance(), { text: "plan the migration", attachments: 1, priorTurnUsedTools: false })).toBe("high");
+    expect(decider.choose).toHaveBeenCalledWith("turnEffort", expect.any(Object), expect.any(Object), { timeoutMs: TURN_EFFORT_TIMEOUT_MS, signal: undefined });
     expect(await resolveTurnEffort(config, decider, { model: "m", effort: "low" }, instance(), { text: "hi", attachments: 0, priorTurnUsedTools: false })).toBeUndefined();
+  });
+
+  it("passes a configured effort timeout, and Workers AI's 5 s default when unset", async () => {
+    const configured = mockDecider();
+    expect(await resolveTurnEffort(
+      { decider: { enabled: true, key: "tsk_test", jobs: { turnEffort: true }, timeouts: { turnEffortMs: 4_200 } } },
+      configured, { model: "m" }, instance(), signals,
+    )).toBe("high");
+    expect(configured.choose).toHaveBeenCalledWith("turnEffort", expect.any(Object), expect.any(Object), { timeoutMs: 4_200, signal: undefined });
+
+    const workers = mockDecider();
+    expect(await resolveTurnEffort(
+      { decider: { enabled: true, workersAiToken: "cf-token", workersAiAccountId: "0123456789abcdef0123456789abcdef", jobs: { turnEffort: true } } },
+      workers, { model: "m" }, instance(), signals,
+    )).toBe("high");
+    expect(workers.choose).toHaveBeenCalledWith("turnEffort", expect.any(Object), expect.any(Object), { timeoutMs: 5_000, signal: undefined });
   });
 });
 

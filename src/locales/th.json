@@ -4451,7 +4451,6 @@
   "decider.openrouter.error.http": "OpenRouter ส่งข้อผิดพลาดกลับมา ({status}) ลองอีกสักครู่",
   "decider.openrouter.error.malformed": "โมเดลส่งคำตอบที่ {app} อ่านไม่ได้ ลองโมเดลอื่น",
   "decider.openrouter.error.credits": "เครดิตในบัญชี OpenRouter หมด เติมเครดิตได้ที่ openrouter.ai/credits",
-  "decider.test.slow": "ช้ากว่า 1.5 วินาทีซึ่งเป็นเพดานของการตัดสินใจในห้อง ห้องจึงจะให้หัวหน้าทีมตอบแทน ลองใช้โมเดลที่เร็วกว่า",
   "keys.vps.descLink": "คู่มือการตั้งค่า",
   "keys.vps.servers.title": "เซิร์ฟเวอร์ที่ตั้งชื่อไว้",
   "keys.vps.servers.namePlaceholder": "แล็บที่บ้าน",

@@ -2,7 +2,7 @@ import { isEffortLevel, offeredEffortLevels, type EffortLevel, type ModelSelecti
 import type { ProviderInstance } from "../contracts.ts";
 import type { AppConfig } from "../config.ts";
 import type { Message } from "../store.ts";
-import { deciderReady, type Decider } from "./index.ts";
+import { deciderJobTimeoutMs, deciderReady, type Decider } from "./index.ts";
 
 export const TURN_EFFORT_TIMEOUT_MS = 1_500;
 export const TURN_EFFORT_MIN_PROBABILITY = 0.8;
@@ -46,13 +46,15 @@ export async function decideTurnEffort(
   decider: Pick<Decider, "choose">,
   signals: TurnEffortSignals,
   levels: readonly EffortLevel[],
-  signal?: AbortSignal,
+  options: { signal?: AbortSignal; timeoutMs?: number } | AbortSignal = {},
 ): Promise<EffortLevel | undefined> {
+  const signal = options instanceof AbortSignal ? options : options.signal;
+  const timeoutMs = options instanceof AbortSignal ? TURN_EFFORT_TIMEOUT_MS : (options.timeoutMs ?? TURN_EFFORT_TIMEOUT_MS);
   if (signal?.aborted || !levels.length) return undefined;
   if (levels.length === 1) return levels[0];
   try {
     const { state, question } = turnEffortRequest(signals, levels);
-    const result = await decider.choose("turnEffort", state, question, { timeoutMs: TURN_EFFORT_TIMEOUT_MS, signal });
+    const result = await decider.choose("turnEffort", state, question, { timeoutMs, signal });
     if (!result.ok || signal?.aborted || !Number.isFinite(result.answers.pTop) || result.answers.pTop < TURN_EFFORT_MIN_PROBABILITY) return undefined;
     return levels.find((level) => level === result.answers.choice);
   } catch {
@@ -90,5 +92,7 @@ export async function resolveTurnEffort(
   signal?: AbortSignal,
 ): Promise<EffortLevel | undefined> {
   const levels = turnEffortLevels(config, selection, instance);
-  return levels ? decideTurnEffort(decider, signals, levels, signal) : undefined;
+  return levels
+    ? decideTurnEffort(decider, signals, levels, { signal, timeoutMs: deciderJobTimeoutMs(config, "turnEffort") })
+    : undefined;
 }

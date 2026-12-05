@@ -23,9 +23,22 @@ export { DECIDER_JOBS } from "./types.ts";
 export { deciderOpenRouterKey } from "./accounts.ts";
 
 export const DEFAULT_DECIDER_TIMEOUT_MS = 1_500;
+/** Workers AI round-trips often sit at or above 1.5 s; give routing and Auto effort more headroom. */
+export const WORKERS_AI_DECIDER_TIMEOUT_MS = 5_000;
 export const KEY_CHECK_TIMEOUT_MS = 10_000;
-const MIN_TIMEOUT_MS = 50;
-const MAX_TIMEOUT_MS = 30_000;
+export const MIN_TIMEOUT_MS = 50;
+export const MAX_TIMEOUT_MS = 30_000;
+
+export function clampDeciderTimeoutMs(ms: number): number {
+  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, Math.floor(ms)));
+}
+
+/** Configured budget for a job, else 5 s on Workers AI and 1.5 s elsewhere. */
+export function deciderJobTimeoutMs(cfg: AppConfig, job: "roomRouting" | "turnEffort"): number {
+  const configured = job === "roomRouting" ? cfg.decider?.timeouts?.roomRoutingMs : cfg.decider?.timeouts?.turnEffortMs;
+  if (typeof configured === "number" && Number.isFinite(configured)) return clampDeciderTimeoutMs(configured);
+  return deciderAccount(cfg)?.provider === "workersai" ? WORKERS_AI_DECIDER_TIMEOUT_MS : DEFAULT_DECIDER_TIMEOUT_MS;
+}
 
 const BACKENDS: Record<DeciderProvider, DeciderBackend> = {
   jev: jevBackend, workersai: workersAiBackend, openrouter: openrouterBackend, custom: customBackend, gemini: geminiBackend,
@@ -120,6 +133,10 @@ export function describeDecider(cfg: AppConfig) {
     enabled: deciderEnabled(cfg),
     // turnEffort is listed only when switched on.
     jobs: { roomRouting: deciderJobOn(cfg, "roomRouting"), ...(deciderJobOn(cfg, "turnEffort") ? { turnEffort: true as const } : {}) },
+    timeouts: {
+      roomRoutingMs: deciderJobTimeoutMs(cfg, "roomRouting"),
+      turnEffortMs: deciderJobTimeoutMs(cfg, "turnEffort"),
+    },
   };
 }
 
@@ -162,6 +179,7 @@ export function deciderSavePatch(
   } else if (patch.jobs) {
     next.jobs = { ...current?.jobs, ...patch.jobs };
   }
+  if (patch.timeouts) next.timeouts = { ...current?.timeouts, ...patch.timeouts };
   if (next.enabled === true && current?.provider === "off" && patch.provider === undefined) next.provider = undefined;
   if (next.enabled === true && !saving && !ownAfter && !fallbackHere) {
     return { ok: false, ...userError("serverError.decider.keyRequired") };
@@ -288,7 +306,7 @@ export function createDecider(deps: DeciderDeps): Decider {
     const provider = account.provider;
     const backend = BACKENDS[provider];
     if (options.signal?.aborted) return { ok: false, provider, reason: "cancelled" };
-    const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, options.timeoutMs ?? DEFAULT_DECIDER_TIMEOUT_MS));
+    const timeoutMs = clampDeciderTimeoutMs(options.timeoutMs ?? DEFAULT_DECIDER_TIMEOUT_MS);
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     options.signal?.addEventListener("abort", onAbort, { once: true });
