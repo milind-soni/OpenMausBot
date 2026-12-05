@@ -7,6 +7,10 @@
 //   pnpm bench:registry --save out.json         also write the results
 //   pnpm bench:registry --gate base.json        fail when an operation writes more bytes or fsyncs, or costs more median
 //                                               CPU, than the same cell and operation in base.json (made with --save)
+//   pnpm bench:registry --median-gate a1.json,a2.json,a3.json b1.json,b2.json,b3.json
+//                                               no run: the gate on the medians of interleaved rounds saved with --save
+//                                               (b's median CPU per op against a's, bytes and fsyncs as below); one round's
+//                                               CPU is too noisy for the gate on a busy laptop
 //   pnpm bench:registry --layout json           where threads are kept: json (thread rows off, today's files only) or
 //                                               dual (stage (b) of docs/design/threads-in-sqlite.md: the same files, and
 //                                               the changed threads as rows in registry.db after each write)
@@ -333,6 +337,35 @@ const flag = (name: string) => {
 const samplesFlag = flag("--samples");
 const samples = samplesFlag === undefined ? undefined : Number(samplesFlag);
 if (samples !== undefined && !(Number.isSafeInteger(samples) && samples > 0)) throw new Error("--samples needs a positive whole number");
+/** Each cell's ops as the median over rounds of their median CPU (bytes and fsyncs are the same every round). */
+function medianResults(files: string[]): Result[] {
+  const rounds = files.map((file) => (JSON.parse(readFileSync(file, "utf8")) as { results: Result[] }).results);
+  return rounds[0]!.map((first) => {
+    const same = rounds.map((round) => round.find((r) => r.bots === first.bots && r.threadsPerBot === first.threadsPerBot)!);
+    const ops: Record<string, OpResult> = {};
+    for (const name of Object.keys(first.ops)) {
+      const cpu = same.map((r) => r.ops[name]!.cpuP50Ms).sort((a, b) => a - b);
+      ops[name] = { ...first.ops[name]!, cpuP50Ms: cpu[Math.floor(cpu.length / 2)]! };
+    }
+    return { ...first, ops };
+  });
+}
+
+const medianGate = process.argv.indexOf("--median-gate");
+if (medianGate !== -1) {
+  const [baseFiles, newFiles] = [process.argv[medianGate + 1], process.argv[medianGate + 2]].map((list) => (list ?? "").split(",").filter(Boolean));
+  if (!baseFiles?.length || !newFiles?.length) throw new Error("--median-gate needs two comma-separated lists of saved results");
+  const base = medianResults(baseFiles), now = medianResults(newFiles);
+  for (const r of now) for (const [name, op] of Object.entries(r.ops)) {
+    const was = base.find((b) => b.bots === r.bots && b.threadsPerBot === r.threadsPerBot)?.ops[name];
+    if (was) console.log(`${r.bots}x${r.threadsPerBot} ${name}: CPU ${op.cpuP50Ms} ms against ${was.cpuP50Ms} (gate ${round(was.cpuP50Ms * CPU_SLACK.ratio + CPU_SLACK.ms)}), ${op.kbPerOp} KB against ${was.kbPerOp}, ${op.fsyncsPerOp} fsync against ${was.fsyncsPerOp}`);
+  }
+  const failures = gateFailures(now, { file: `the medians of ${baseFiles.join(", ")}`, results: base });
+  for (const failure of failures) console.error(`gate: ${failure}`);
+  console.log(failures.length ? `gate: ${failures.length} over` : "gate: every operation within the medians' gate");
+  process.exit(failures.length ? 1 : 0);
+}
+
 const cellFlag = flag("--cell");
 if (cellFlag !== undefined) {
   const [, bots, threads] = CELL.exec(cellFlag) ?? [];

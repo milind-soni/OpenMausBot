@@ -5,7 +5,8 @@
 // server/testing/registry-faults.ts) must leave memory exactly as main's rollback does. Time and ids are pinned, so a
 // recording is the same on every run and machine.
 // Stage (b) runs every seed a second time with thread rows on (registry-dual.ts, started as the server starts them, with
-// the test checks): the rows must never change a byte of the files, nor what a failed save leaves in memory.
+// the test checks in trace mode): the rows must never change a byte of the files, nor what a failed save leaves in
+// memory; and two seeds with rows switched off, the plain JsonRegistry.
 // Re-record only when a change of the bytes is the point of the PR, from the commit before it:
 //   OMB_RECORD_REGISTRY_GOLDEN=1 pnpm vitest run server/registry-bytes.test.ts
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -82,7 +83,7 @@ describe("the registry files are byte for byte what main writes", () => {
     it(`seed ${seed} with thread rows on: the same bytes and the same memory after every step`, () => {
       const was = { rows: process.env.OMB_THREAD_ROWS, check: process.env.OMB_THREAD_ROWS_CHECK };
       process.env.OMB_THREAD_ROWS = "shadow";
-      process.env.OMB_THREAD_ROWS_CHECK = "1";
+      process.env.OMB_THREAD_ROWS_CHECK = "trace"; // both checks, with each traced field recording the line that set it
       try {
         const lines = run(seed, true);
         const expected = golden[seed]!;
@@ -92,6 +93,22 @@ describe("the registry files are byte for byte what main writes", () => {
       } finally {
         for (const [key, value] of [["OMB_THREAD_ROWS", was.rows], ["OMB_THREAD_ROWS_CHECK", was.check]] as const) if (value === undefined) delete process.env[key]; else process.env[key] = value;
         activeThreadRows()?.retire();
+      }
+    });
+  }
+
+  for (const seed of RECORD ? [] : SEEDS.slice(0, 2)) {
+    it(`seed ${seed} with thread rows switched off (today's JsonRegistry alone): the same bytes`, () => {
+      const was = process.env.OMB_THREAD_ROWS;
+      process.env.OMB_THREAD_ROWS = "off";
+      try {
+        const lines = run(seed);
+        expect(activeThreadRows(), "no rows registry at all").toBeNull();
+        const expected = golden[seed]!;
+        const first = lines.findIndex((line, index) => line !== expected[index]);
+        expect(first === -1 ? null : { step: first, main: expected[first], now: lines[first] }).toBeNull();
+      } finally {
+        if (was === undefined) delete process.env.OMB_THREAD_ROWS; else process.env.OMB_THREAD_ROWS = was;
       }
     });
   }
