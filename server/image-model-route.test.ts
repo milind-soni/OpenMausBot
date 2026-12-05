@@ -30,8 +30,8 @@ it("rejects a saved image model the provider catalog no longer lists", () => {
     adapter: { capabilities: { nativeImageInput } },
     models: { options },
   }) as unknown as ProviderInstance;
-  expect(modelAcceptsImageInput(instance([{ id: "vision" }]), "vision")).toBe(true);
-  expect(modelAcceptsImageInput(instance([{ id: "vision", local: { vision: false } }]), "vision")).toBe(false);
-  expect(modelAcceptsImageInput(instance([{ id: "other" }]), "vision")).toBe(false);
-  expect(modelAcceptsImageInput(instance([{ id: "vision" }], false), "vision")).toBe(false);
+  expect(modelAcceptsImageInput(instance([{ id: "vision", label: "Vision" }]), "vision")).toBe(true);
+  expect(modelAcceptsImageInput(instance([{ id: "vision", label: "Vision", local: { vision: false } }]), "vision")).toBe(false);
+  expect(modelAcceptsImageInput(instance([{ id: "other", label: "Other" }]), "vision")).toBe(false);
+  expect(modelAcceptsImageInput(instance([{ id: "vision", label: "Vision" }], false), "vision")).toBe(false);
 });

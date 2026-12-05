@@ -9673,7 +9673,7 @@ async function runClaimedGroupMemberTurn(
         skillAuthoringClaim,
         orchestration,
         operation,
-        1,
+        1, requestMediaReplay,
       );
     }
     if (orchestration) {

@@ -461,7 +461,7 @@ export function ModelPicker({
     if (bot.busy) return;
     if (route === "image") {
       close(true);
-      if (!follows) dispatch(routeAction(route, { botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: !threadId }));
+      if (!follows || (!threadId && profile.imageModelSelection)) dispatch(routeAction(route, { botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: !threadId }));
       return;
     }
     if (follows !== false) {
