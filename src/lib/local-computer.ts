@@ -9,9 +9,8 @@ export function instanceSupportsLocalComputer(
     (instance) => instance.instanceId === bot.modelSelection.instanceId,
   )?.capabilities;
   const local = capabilities?.localComputerMcp;
-  return local === true
-    || (local === "full-access" && bot.approvalMode === "full")
-    || capabilities?.computerMcp === true;
+  if (local !== undefined) return local === true || (local === "full-access" && bot.approvalMode === "full");
+  return capabilities?.computerMcp === true;
 }
 
 export function pageOnRemoteServer(capabilities: DesktopCapabilities): boolean {

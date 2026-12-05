@@ -45,6 +45,12 @@ describe("local computer UI eligibility", () => {
     ).toBe(false);
     expect(
       instanceSupportsLocalComputer(
+        [{ ...instances[0], capabilities: { localComputerMcp: "full-access", computerMcp: true } }] as InstanceInfo[],
+        bot,
+      ),
+    ).toBe(false);
+    expect(
+      instanceSupportsLocalComputer(
         [{ ...instances[0], capabilities: { localComputerMcp: "full-access" } }] as InstanceInfo[],
         { ...bot, approvalMode: "full" },
       ),
