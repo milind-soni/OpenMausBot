@@ -235,6 +235,25 @@ describe("startup model catalogs", () => {
     expect(refreshes).toBe(1);
   });
 
+  it("stamps the saved list with the time its refresh began, so a config edit during the refresh still counts as newer", async () => {
+    seedBots();
+    writeStartupModelCache("observed-at", CACHED, STALE);
+    let refreshStartedAt = 0;
+    const opened = openStartupModelCatalog({
+      instanceId: "observed-at",
+      use: () => {},
+      current: () => FRESH,
+      refresh: async () => {
+        refreshStartedAt = Date.now();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      },
+    }) as { pending: Promise<void> };
+    await opened.pending;
+    const saved = readStartupModelCacheEntry("observed-at");
+    expect(saved?.catalog).toEqual(FRESH);
+    expect(saved?.checkedAt).toBeLessThanOrEqual(refreshStartedAt);
+  });
+
   it("a later start of Codex on a fresh list starts no app-server; on an older one it does, once the first engine is read", async () => {
     seedBots();
     const appServers = () => spawn.mock.calls.filter(([, args]) => (args as string[] | undefined)?.[0] === "app-server").length;
