@@ -44,6 +44,7 @@ export function setUpServerInstall({ ipcMain, guard, send, userData, state, pers
   channels = installServerInstall({ ipcMain, guard, send, install, tunnels, client, forget });
   return {
     sync: (environments) => tunnels.sync(environments),
+    view: () => tunnels.view(),
     ready: (id, ms) => tunnels.ready(id, ms),
     stopAll: () => tunnels.stopAll(),
   };
