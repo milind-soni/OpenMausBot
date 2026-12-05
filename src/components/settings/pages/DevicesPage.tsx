@@ -2,6 +2,7 @@ import { OfficeNetworkSection } from "../../devices/OfficeNetworkSection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Laptop, Loader2 } from "lucide-react";
 import { deviceGroup, privateNetwork, groupByKind, type Device, type DeviceAction, type DeviceGroup, type PrivateNetwork } from "@/lib/devices";
+import { productName } from "@/lib/brand";
 import { copyText } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { olderAppPhones, showTunnelRetiredNotice } from "@/lib/phone-link";
@@ -24,6 +25,7 @@ import { ShareComputerPanel, ShareRow } from "../../devices/ShareComputer";
 import { AccessList } from "../../devices/AccessList";
 import { networkLine, sshAliasOfAnchor } from "../../devices/device-words";
 import { AlwaysOnHomeSection } from "../../AlwaysOnHomeSection";
+import { ConfirmDialog } from "../../ConfirmDialog";
 import { PhoneControls } from "../../PairedPhones";
 import { OpenCodeRow, PairPhoneSteps, ReachSection, RouteNotices, setCompanionTailscale, shouldResumePausedAddress, type PairAsk } from "../../PhoneDevicesSection";
 import { companionAccountBridge, usePhoneSetupController } from "../../PhoneSetupFlow";
@@ -86,6 +88,7 @@ export function DevicesPage() {
   const [problem, setProblem] = useState<CompanionState["tailscaleProblem"] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; group: DeviceGroup | null } | null>(null);
+  const [uninstall, setUninstall] = useState<{ device: Device; placeId: string; running: boolean } | null>(null);
   const asked = useRef(0);
   const refreshNow = useRef(refresh);
   refreshNow.current = refresh;
@@ -222,13 +225,7 @@ export function DevicesPage() {
         case "turn-on-way": showReach(); return;
         case "reconnect": await window.ogb?.serverInstall?.reconnect(action.placeId); break;
         case "setup-again": await window.ogb?.serverInstall?.start(action.input); startAdding("server", device.id); return;
-        case "uninstall": {
-          const done = await window.ogb?.serverInstall?.uninstall(action.placeId);
-          if (done && !done.ok) { setFailure(t("serverSetup.uninstallFailed", { name: device.name })); return; }
-          if (open === device.id) setOpen(null);
-          setNotice({ text: t("serverSetup.uninstalled", { name: device.name }), group: deviceGroup(device) });
-          break;
-        }
+        case "uninstall": setUninstall({ device, placeId: action.placeId, running: false }); return;
         case "remove": {
           // A phone is removed whole: its pairing and its app's registration are the same phone.
           const sources = device.kind === "phone" ? device.actions.flatMap((one) => (one.type === "remove" ? [one.source] : [])) : [action.source];
@@ -246,6 +243,25 @@ export function DevicesPage() {
     } catch (error) {
       setFailure(error instanceof Error ? error.message : String(error));
     }
+    refresh();
+  };
+
+  const confirmUninstall = async () => {
+    if (!uninstall || uninstall.running) return;
+    const { device, placeId } = uninstall;
+    setUninstall({ ...uninstall, running: true });
+    setFailure(null);
+    try {
+      const done = await window.ogb?.serverInstall?.uninstall(placeId);
+      if (done && !done.ok) setFailure(t("serverSetup.uninstallFailed", { name: device.name }));
+      else {
+        if (open === device.id) setOpen(null);
+        setNotice({ text: t("serverSetup.uninstalled", { name: device.name }), group: deviceGroup(device) });
+      }
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : String(error));
+    }
+    setUninstall(null);
     refresh();
   };
 
@@ -381,5 +397,9 @@ export function DevicesPage() {
     <OfficeNetworkSection />
     <OtherPlacesSection devices={devices} />
     {updateAll.dialog}
+    <ConfirmDialog open={uninstall !== null} title={t("serverSetup.uninstallAsk", { name: uninstall?.device.name ?? "", app: productName() })}
+      body={t("serverSetup.uninstallAskBody")} confirmLabel={t("serverSetup.uninstall")} pending={uninstall?.running ?? false}
+      icon={uninstall?.running ? <Loader2 size={18} className="animate-spin motion-reduce:animate-none" /> : undefined}
+      onCancel={() => { if (!uninstall?.running) setUninstall(null); }} onConfirm={() => void confirmUninstall()} />
   </>;
 }
