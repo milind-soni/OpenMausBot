@@ -16,7 +16,7 @@ export function LiveProviderSettings({ locked = false, onSaving }: { locked?: bo
   const live: LiveSettings = state.config?.live ?? { configured: false, voice: "", readTypedReplies: true, idleMinutes: 5 };
   const provider: LiveProvider = live.provider ?? "openai";
   // Codex CLI on the server negotiates SDP; the caller's mic/speakers stay on desktop, web, or phone.
-  const offerCodex = !state.config?.cloudHome;
+  const offerCodex = !state.config?.cloudHome && !state.config?.hostedWorkspace;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

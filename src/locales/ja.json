@@ -7245,7 +7245,6 @@
   "call.live.provider": "サービス",
   "call.live.provider.openai": "OpenAI",
   "call.live.provider.codex": "Codex（ChatGPT でサインイン）",
-  "call.live.disclosureCodex": "このデスクトップ通話は Codex CLI のサインインを使い、マイクの音声、ボットの音声での返答、短い作業の進捗を OpenAI に送信します。操作の承認はチャットで行ってください。",
   "call.live.provider.azure": "Azure OpenAI",
   "call.live.azureEndpoint": "Azure リソースのエンドポイント",
   "call.live.azureDeployment": "GPT-Live のデプロイ名",
