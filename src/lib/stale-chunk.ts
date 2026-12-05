@@ -27,7 +27,8 @@ function sessionDeps(): StaleChunkDeps {
 export function guardStaleChunk(event: Event, deps: StaleChunkDeps = sessionDeps()): boolean {
   let last = Number.NaN;
   try { last = Number(deps.read()); } catch { }
-  if (Number.isFinite(last) && last > 0 && deps.now() - last < STALE_CHUNK_WINDOW_MS) return false;
+  const age = deps.now() - last;
+  if (Number.isFinite(last) && last > 0 && age >= 0 && age < STALE_CHUNK_WINDOW_MS) return false;
   try { deps.write(String(deps.now())); } catch { }
   event.preventDefault();
   deps.reload();

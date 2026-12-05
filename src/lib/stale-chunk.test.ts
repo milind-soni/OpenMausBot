@@ -44,6 +44,13 @@ describe("guardStaleChunk", () => {
     expect(state.reloads).toBe(2);
   });
 
+  it("treats a mark from the future as expired, so a backward clock jump cannot block recovery", () => {
+    const { state, deps } = fixture();
+    state.stored = String(state.clock + STALE_CHUNK_WINDOW_MS);
+    expect(guardStaleChunk(preloadError(), deps)).toBe(true);
+    expect(state.reloads).toBe(1);
+  });
+
   it("ignores a mark that is not a usable time", () => {
     const { state, deps } = fixture({ read: () => "not-a-time" });
     expect(guardStaleChunk(preloadError(), deps)).toBe(true);
