@@ -5,7 +5,7 @@ import type { ReviewMessage } from "./skill-review.ts";
 
 export type ReviewSignal = "asked" | "remember" | "correction" | "tool-recovery";
 
-const REFINE = /^\s*\/refine\b\s*([\s\S]*)$/i;
+const REFINE = /^\s*\/refine(?:\s|$)\s*([\s\S]*)$/i;
 const FOCUS_MAX_CHARS = 500;
 
 const REMEMBER = /\b(remember|from now on|next time|going forward|in (the )?future|don'?t forget|keep in mind|always (do|use|write|put|send)|never (do|use|write|put|send))\b/i;

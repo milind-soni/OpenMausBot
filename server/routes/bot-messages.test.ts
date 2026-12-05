@@ -203,6 +203,23 @@ describe("a /refine message", () => {
     expect(lines).toEqual(["started", "nothing"]);
   });
 
+  it("resent with the same sendId, answers with the saved line and starts no second review", async () => {
+    const asked: unknown[] = [];
+    const lines: string[] = [];
+    const { post, sent, threadId } = await fixture({
+      reviewSkillsNow: (...args: unknown[]) => { asked.push(args); return new Promise(() => {}); },
+      reviewSkillsLine: (_botId: string, _threadId: string, line: string) => { lines.push(line); },
+    });
+    const body = { threadId, text: "/refine the totals", sendId: "send-refine-0123456789ab" };
+    const first = await post(body);
+    const again = await post(body);
+    expect(again.status).toBe(202);
+    expect(again.body.message.id).toBe(first.body.message.id);
+    expect(sent().map((message) => message.text)).toEqual(["/refine the totals"]);
+    expect(asked).toHaveLength(1);
+    expect(lines).toEqual(["started"]);
+  });
+
   it("goes to the bot as an ordinary message while skill review is off", async () => {
     const { post, state, threadId } = await fixture({ reviewSkillsNow: () => null });
     expect((await post({ threadId, text: "/refine the totals" })).status).toBeLessThan(300);

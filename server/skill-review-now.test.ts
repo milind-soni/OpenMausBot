@@ -15,7 +15,7 @@ describe("a /refine message", () => {
   it("is a review request with its focus, and nothing else is", () => {
     expect(refineFocus("/refine")).toBe("");
     expect(refineFocus("/refine Check whether the saved weekly sales brief already puts net sales above gross sales.")).toBe("Check whether the saved weekly sales brief already puts net sales above gross sales.");
-    for (const text of ["review this conversation", "/refinery opening hours", "please /refine this", "Refine the copy on this tagline"]) expect(refineFocus(text), text).toBeNull();
+    for (const text of ["review this conversation", "/refinery opening hours", "/refine-x the totals", "please /refine this", "Refine the copy on this tagline"]) expect(refineFocus(text), text).toBeNull();
   });
 });
 
@@ -59,15 +59,20 @@ describe("Review this now", () => {
     expect(await review.reviewNow(BOT.id, "thread-a")).toMatchObject({ state: "nothing", applied: [], refused: [{ name: "chart-making" }] });
   });
 
-  it("joins a review already running for the bot instead of starting a second", async () => {
+  it("asked while a review is running for the bot, records this request and runs it once that review ends", async () => {
     const { review, state } = harness();
     let release: () => void = () => {};
     state.hold = new Promise((done) => { release = done; });
     const first = review.reviewNow(BOT.id, "thread-a");
-    const second = review.reviewNow(BOT.id, "thread-a", "anything");
-    release();
-    expect(await second).toEqual(await first);
+    expect(await review.reviewNow(BOT.id, "thread-a", "anything")).toEqual({ state: "queued", applied: [] });
     expect(state.prompts).toHaveLength(1);
+    state.hold = null;
+    release();
+    await first;
+    await new Promise((done) => setImmediate(done));
+    await review.idle();
+    expect(state.prompts).toHaveLength(2);
+    expect(state.prompts[1]).toContain("<focus>\nanything\n</focus>");
   });
 
   it("waits while the bot is working, then runs once it settles", async () => {

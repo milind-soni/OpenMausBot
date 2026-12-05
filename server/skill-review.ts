@@ -800,8 +800,6 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     run,
     async reviewNow(botId, threadId, focus) {
       if (stopped || !deps.enabled() || !deps.bot(botId)) return { state: "skipped", applied: [], note: "switched off" };
-      const current = running.get(botId);
-      if (current) return current.done;
       const id = key(botId, threadId);
       const counter = counters.get(id) ?? { botId, threadId, steps: 0, at: 0 };
       counter.signal = "asked";
@@ -812,6 +810,12 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       counter.at = now();
       counters.set(id, counter);
       save();
+      const current = running.get(botId);
+      if (current) {
+        // This conversation's request is recorded; it runs once the review already going for the bot ends.
+        void current.done.then(() => kick(botId));
+        return { state: "queued", applied: [] };
+      }
       if (waiting.has(botId) || deps.busy(botId)) {
         api.botSettled(botId);
         return { state: "queued", applied: [] };

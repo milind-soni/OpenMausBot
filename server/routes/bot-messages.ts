@@ -347,7 +347,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         : undefined;
       const sender = messageSender(auth);
       const refine = !guarded && !press && !appSent && !pointed ? refineFocus(text) : null;
-      const review = refine !== null ? deps.reviewSkillsNow?.(bot.id, threadId, refine || undefined) ?? null : null;
+      // A resent /refine answers with the line already saved and starts no second review.
+      const resent = refine !== null && retried && sendId ? acceptedSendMatch(store.messagesFor(threadId), sendId, text) : null;
+      if (resent?.kind === "match") return json(res, 202, { ok: true, threadId, message: resent.message });
+      const review = refine !== null && !retried ? deps.reviewSkillsNow?.(bot.id, threadId, refine || undefined) ?? null : null;
       if (review) {
         const message = store.appendMessage(threadId, {
           role: "user", kind: "text", text,
@@ -577,8 +580,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const body = await readBody(req);
       requirePinnedClientThread(m[1], body?.threadId);
       const bot = requestedTaskBot(m[1], body?.threadId);
-      const notYours = cloudThreadRefusal(auth, bot.threadId);
+      const notYours = cloudThreadRefusal(auth, bot.threadId) ?? cloudGuestSendRefusal(auth, bot.threadId);
       if (notYours) return json(res, 403, { error: notYours });
+      const refused = directSendRefusal(bot.id, bot.threadId);
+      if (refused) return json(res, refused.status, refused.body);
       const focus = typeof body?.focus === "string" ? body.focus.slice(0, 500) : undefined;
       const report = deps.reviewSkillsNow?.(bot.id, bot.threadId, focus);
       if (!report) return json(res, 409, { error: "Skill review is off." });
