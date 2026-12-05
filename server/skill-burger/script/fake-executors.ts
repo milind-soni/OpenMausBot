@@ -1,4 +1,4 @@
-// EXPERIMENT (test support): step executors that do nothing but say what they were asked, in memory and, when given a
+// Test support: step executors that do nothing but say what they were asked, in memory and, when given a
 // file, as one JSON line per call, so a run resumed in another process still adds to the same count.
 import { appendFileSync } from "node:fs";
 
