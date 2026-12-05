@@ -1,6 +1,6 @@
 // agent-browser 0.37.0's core profile advertises 29 tools at ~12.5k tokens, mostly fifteen launch/session parameters
 // repeated on every tool, and every result arrives twice (text plus a 3-5x larger structuredContent that Codex keeps in history).
-import { BrowserHostError, loaderMissingLibrary } from "./browser/chrome/host-setup.ts";
+import { BrowserHostError, loaderMissingLibrary, sandboxRefused } from "./browser/chrome/host-setup.ts";
 import { trimResultText } from "./mcp-trim.ts";
 
 /** A model must never set these: `session` reaches another bot's browser, `extraArgs`/`caCert`/`headed`/`webgpu`/`webmcp`
@@ -167,34 +167,37 @@ const LAUNCH_FAILURE = "Chrome exited early (exit code:";
 const CHROME_STDERR = /^Chrome stderr(?: \(last \d+ lines\))?:$/m;
 const MAX_LIBRARY_NAME = 120;
 
-/** The library a failed Chrome launch's own stderr names, not one a page's text merely quotes. */
-function launchMissingLibrary(text: string): string | undefined {
+/** The host setup a failed Chrome launch's own stderr names, not one a page's text merely quotes. */
+function launchHostError(text: string): BrowserHostError | undefined {
   if (!text.trimStart().startsWith(LAUNCH_FAILURE)) return undefined;
   const stderr = CHROME_STDERR.exec(text);
-  const library = stderr ? loaderMissingLibrary(text.slice(stderr.index)) : undefined;
-  return library && library.length > MAX_LIBRARY_NAME ? `${library.slice(0, MAX_LIBRARY_NAME)}…` : library;
+  if (!stderr) return undefined;
+  const printed = text.slice(stderr.index);
+  if (sandboxRefused(printed)) return new BrowserHostError("sandbox");
+  const library = loaderMissingLibrary(printed);
+  if (!library) return undefined;
+  return new BrowserHostError("libraries", [library.length > MAX_LIBRARY_NAME ? `${library.slice(0, MAX_LIBRARY_NAME)}…` : library]);
 }
 
 export function shapeBrowserToolResult(result: unknown, options: { toolName?: string; budget?: number } = {}): unknown {
   if (!isRecord(result) || !Array.isArray(result.content)) return result;
   const budget = options.budget ?? DEFAULT_BROWSER_RESULT_BUDGET;
   let textParts = 0;
-  let library: string | undefined;
+  let host: BrowserHostError | undefined;
   const content = (result.content as unknown[]).map((part) => {
     if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") return part;
     textParts++;
-    if (result.isError === true && process.platform === "linux") library ??= launchMissingLibrary(part.text);
+    if (result.isError === true && process.platform === "linux") host ??= launchHostError(part.text);
     const outcome = trimResultText({ text: withoutLifecycle(part.text), budget, toolName: options.toolName });
     return { ...part, text: outcome.trimmed ? outcome.text + BROWSER_NARROWING_HINT : outcome.text };
   });
   if (!textParts) return { ...result, content };
-  // agent-browser launches Chrome itself, so a host missing system libraries
-  // only shows the loader's words; say how to install them, as our own launch does.
-  // The advice leads the first text part: some MCP clients show only that one,
-  // and a long stderr can be cut off at the end.
-  if (library) {
+  // agent-browser launches Chrome itself, so a sandbox or a missing library reaches us only as Chrome's stderr; prepend
+  // what the host needs, as our own launch does. The advice leads the first text part: some MCP clients show only that
+  // one, and a long stderr can be cut off at the end.
+  if (host) {
     const first = content.find((part): part is { text: string } => isRecord(part) && part.type === "text" && typeof part.text === "string");
-    if (first) first.text = `${new BrowserHostError("libraries", [library]).message}\n\n${first.text}`;
+    if (first) first.text = `${host.message}\n\n${first.text}`;
   }
   return { ...Object.fromEntries(Object.entries(result).filter(([key]) => key !== "structuredContent")), content };
 }

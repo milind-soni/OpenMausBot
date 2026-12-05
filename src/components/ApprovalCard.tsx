@@ -38,6 +38,7 @@ const ROUTINE_SETTLED_LABEL = {
 const SKILL_SETTLED_LABEL = {
   create: "approval.status.skillEnabled",
   update: "approval.status.skillUpdated",
+  rename: "approval.status.skillUpdated",
   enable: "approval.status.skillTurnedOn",
   disable: "approval.status.skillTurnedOff",
   delete: "approval.status.skillDeleted",
@@ -62,6 +63,7 @@ const WAIT_APPLIED_LINE = {
 const SKILL_APPLIED_LINE = {
   create: "approval.applied.skill.create",
   update: "approval.applied.skill.update",
+  rename: "approval.applied.skill.update",
   enable: "approval.applied.skill.enable",
   disable: "approval.applied.skill.disable",
   delete: "approval.applied.skill.delete",
@@ -192,7 +194,7 @@ export function appliedChange(card: OptionCardData, name: string): { line: strin
   if (skill) {
     return {
       line: t(skill.teammates ? "approval.applied.skill.teammates" : SKILL_APPLIED_LINE[skill.action], { name, title: skill.allBots ? `${skill.name} · ${t("skills.allBots.tag")}` : skill.name }),
-      canUndo: skill.action === "create" || skill.action === "enable" || skill.action === "disable" || Boolean(skill.previous),
+      canUndo: skill.action === "create" || skill.action === "rename" || skill.action === "enable" || skill.action === "disable" || Boolean(skill.previous),
     };
   }
   const profile = card.profileRequest;
@@ -221,7 +223,8 @@ export function appliedChange(card: OptionCardData, name: string): { line: strin
     return { line: t("approval.applied.teamSetup", { name, title }), canUndo: Boolean(setup.undo) };
   }
   if (card.teamMemoryRequest) {
-    return { line: t("approval.applied.teamMemory", { name, title: card.subtitle.split(" — ")[0] ?? "" }), canUndo: Boolean(card.teamMemoryRequest.revision) };
+    const line = card.teamMemoryRequest.forget ? "approval.applied.teamMemoryForgotten" : "approval.applied.teamMemory";
+    return { line: t(line, { name, title: card.subtitle.split(" — ")[0] ?? "" }), canUndo: Boolean(card.teamMemoryRequest.revision) };
   }
   return undefined;
 }

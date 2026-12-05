@@ -134,6 +134,8 @@ export const CHAT_NOTICE = {
   "chat.notice.waitingReviewElsewhere": "Waiting on your review in @{name}",
   "chat.notice.relayCouldNotContinue": "this conversation could not carry on — {error}",
   "chat.notice.engineSignedOut": "{name} is signed out.",
+  "chat.notice.engineOwnSignIn": "{name} runs on each person's own Claude subscription here. Sign in with your own Claude account in Settings → AI, or ask an admin to connect a Claude API key.",
+  "chat.notice.engineOwnSignInShared": "Team chats can't use a personal Claude plan. Add a Claude API key for the team, or chat with this bot privately.",
   "chat.notice.failoverSignedInAgain": "{engine} is signed in again, so this conversation is back on {engine}.",
   "chat.notice.failoverSignedOut": "{from} is signed out, so {to} took over.",
   "chat.notice.signedInAgain": "{engine} is signed in again.",

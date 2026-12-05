@@ -185,6 +185,13 @@ describe("the default device label on the pair form", () => {
     const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     expect(defaultDeviceLabel(ua)).toBe(itPack["pair.deviceOnOs"].replace("{browser}", itPack["pair.deviceBrowser.chrome"]).replace("{os}", itPack["pair.deviceOs.windows"]));
   });
+
+  it("recognizes Edge's mobile user-agent tokens", () => {
+    const android = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EdgA/120.0.0.0";
+    const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/120.0 Mobile/15E148 Safari/605.1.15";
+    expect(defaultDeviceLabel(android)).toBe("Edge on Android");
+    expect(defaultDeviceLabel(iphone)).toBe("Edge on iPhone");
+  });
 });
 
 describe("a session read that the server refuses with a language key", () => {
@@ -236,6 +243,21 @@ describe("the name a new device gets on the pair page", () => {
     vi.stubGlobal("window", { ogb: { workspaces: {} } });
     try {
       expect(defaultDeviceLabel(WINDOWS_APP)).toBe("MausBot on Windows");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("a pair link whose code is not percent-encoded text", () => {
+  it("drops the code and keeps the app starting instead of throwing", () => {
+    const replaceState = vi.fn();
+    vi.stubGlobal("location", { pathname: "/pair", search: "", hash: "#code=%" });
+    vi.stubGlobal("history", { replaceState });
+    try {
+      expect(takePairingCodeFromLocation()).toBeNull();
+      // The unusable code still leaves the address bar and history before anything renders.
+      expect(replaceState).toHaveBeenCalledWith(null, "", "/pair");
     } finally {
       vi.unstubAllGlobals();
     }

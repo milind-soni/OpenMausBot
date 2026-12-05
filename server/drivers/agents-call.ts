@@ -12,6 +12,7 @@ import { catalogProfileFromEnv, fullInputSchema, SHARED_COMPUTER_TOOL_NAMES } fr
 import { harnessClientFromEnv } from "./agents-client.ts";
 import type { HarnessClient, Json } from "./agents-client.ts";
 import { memoryMovedText, memorySavedText, memorySearchText, threadReadText, threadsListText } from "./memory-search-text.ts";
+import { TEAM_MEMORY_TOOL, teamMemoryRequest } from "./agents-team-memory-tool.ts";
 import { apiAnswer, boundedAgentResult } from "./agents-result.ts";
 import { completedProposalResult } from "./agents-proposal-result.ts";
 import { callSkillTool, SKILL_TOOL_NAMES } from "./agents-skill-tools.ts";
@@ -25,7 +26,7 @@ import { callThreadPostTool, THREAD_POST_TOOL } from "./agents-thread-post-tool.
 import { callWaitTool, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts"; import { callCheckBackTool, CHECK_BACK_TOOL_NAMES } from "./agents-check-back-tool.ts"; import { BOARD_TOOL_NAMES, callBoardTool } from "./agents-board-tools.ts";
 import { callBurstTool } from "./agents-burst-tool.ts";
 import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts";
-import { callImageTool, IMAGE_TOOL_NAMES } from "./agents-image-tools.ts";
+import { callMediaTool, MEDIA_TOOL_NAMES } from "./agents-media-tools.ts";
 import { callHostingTool, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { callMeetingTool, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
 import { callMausBotTool, MAUSBOT_TOOL_NAMES } from "./agents-mausbot-tools.ts";
@@ -78,7 +79,6 @@ const STATUS_WORDS: Record<string, string> = {
   failed: "failed",
   cancelled: "cancelled",
 };
-const RESULT_HEAD = 2_000;
 
 function assignmentLine(a: Json): string {
   const id = typeof a.id === "string" && a.id ? a.id : "?";
@@ -100,7 +100,7 @@ function renderAssignmentStatus(r: Json, id: string): string {
     lines.push(`It is parked on a question for the person: ${JSON.stringify(question)}. Nothing moves until the person answers it in that thread; tell them and do not keep checking.`);
   }
   const result = typeof a.result === "string" ? a.result.trim() : "";
-  if (result) lines.push(`Result${result.length > RESULT_HEAD ? " (first part)" : ""}: ${result.slice(0, RESULT_HEAD)}`);
+  if (result) lines.push(`Result: ${result}`);
   const children = Array.isArray(r.children) ? r.children.filter(jsonRecord) : [];
   if (children.length) lines.push("Its own hand-offs:", ...children.map((child) => `- ${assignmentLine(child)}`));
   const settled = a.status === "completed" || a.status === "failed" || a.status === "cancelled" || a.status === "done";
@@ -127,7 +127,7 @@ function forgetText(passage: string, r: Json): string {
   const notes = list(r.forgotten);
   const aboutMe = list(r.aboutMe);
   if (!notes.length && !aboutMe.length) {
-    return `Nothing saved mentions ${JSON.stringify(passage)}: not in your notes, not in About me. Try other words for it once; if nothing matches, tell the person it was not saved.`;
+    return `Nothing saved mentions ${JSON.stringify(passage)}: not in your notes, not in About me. Try other words for it once; if nothing matches, tell the person it was not saved. Team memory is not in your notes: remove a team entry with propose_team_memory action=forget.`;
   }
   const facts = [...new Set([...notes, ...aboutMe])];
   const shown = facts.slice(0, FORGOTTEN_SHOWN).map((fact) => JSON.stringify(fact)).join(", ");
@@ -212,7 +212,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (RESEARCH_TOOL_NAMES.has(name)) return callResearchTool(name, args, context);
   if (HELPER_TOOL_NAMES.has(name)) return callHelperTool(name, args, context);
   if (name === WHAT_CHANGED_TOOL) return callWhatChangedTool(args, context);
-  if (IMAGE_TOOL_NAMES.has(name)) return callImageTool(name, args, context);
+  if (MEDIA_TOOL_NAMES.has(name)) return callMediaTool(name, args, context);
   if (HOSTING_TOOL_NAMES.has(name)) return callHostingTool(name, args, context);
   if (MEETING_TOOL_NAMES.has(name)) return callMeetingTool(name, args, context);
   if (MAUSBOT_TOOL_NAMES.has(name)) return callMausBotTool(name, args, context);
@@ -744,23 +744,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (r.error || r.ok !== true) return { text: String(r.error ?? "The log line was not confirmed."), isError: true };
     return { text: `Logged to ${String(r.file)}: ${String(r.line)}` };
   }
-  if (name === "propose_team_memory") {
-    const kind = String(args.kind ?? "").trim();
-    const entryName = String(args.name ?? "").trim();
-    const detail = String(args.detail ?? "").trim();
-    if (!kind || !entryName || !detail) return { text: "propose_team_memory needs kind, name, and detail.", isError: true };
-    const r = await api("/api/internal/team-memory", {
-      method: "POST", body: JSON.stringify({
-        fromBotId: BOT_ID,
-        fromThreadId: THREAD_ID,
-        kind,
-        key: typeof args.key === "string" ? args.key : undefined,
-        name: entryName,
-        detail,
-        aliases: Array.isArray(args.aliases) ? args.aliases.filter((alias) => typeof alias === "string") : undefined,
-      }),
-    });
-    return confirmationResult(r, `the team memory entry for ${entryName}`, "entry");
+  if (name === TEAM_MEMORY_TOOL) {
+    const request = teamMemoryRequest(args, BOT_ID, THREAD_ID);
+    if ("error" in request) return { text: request.error, isError: true };
+    return confirmationResult(await api("/api/internal/team-memory", { method: "POST", body: JSON.stringify(request.body) }), request.subject, "entry");
   }
   if (member === "session_search") {
     const q = String(args.query ?? "").trim();

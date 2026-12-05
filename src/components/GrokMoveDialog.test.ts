@@ -99,6 +99,15 @@ describe("Move from Grok Bot", () => {
     expect(f.api.mock.calls.map(([path]) => path).filter((path) => path.startsWith("/api/teams/import") || path.includes("/skills/"))).toEqual([]);
   });
 
+  it("says, in the preview, when the parts of one Bot disagreed on its title and the longer one is kept", async () => {
+    await open();
+    const part = (title: string) => JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [{ name: "Job Search", title, instructions: "Run the search." }] });
+    await paste(`\`\`\`json\n${part("Lead")}\n\`\`\`\n\`\`\`json\n${part("Lead generation")}\n\`\`\``);
+    expect(host.querySelector('[data-grok-move="preview"]')).not.toBeNull();
+    expect(host.querySelector("h3")?.textContent).toBe("Job Search");
+    expect(shown()).toContain("The parts of Job Search disagreed on the title, description or instructions. The longer text was kept; check it after the import.");
+  });
+
   it("the report says the same in the past tense, with the one next step and no name lists", async () => {
     await open();
     await paste(EXPORT);
@@ -501,6 +510,7 @@ describe("Move from Grok Bot", () => {
     expect(GROK_EXPORT_PROMPT).toContain(`"format": "${GROK_EXPORT_FORMAT}"`);
     expect(GROK_EXPORT_PROMPT).toContain("grok-bot-export-<your name>.json");
     expect(GROK_EXPORT_PROMPT).toMatch(/Never include passwords, API keys, tokens, webhook keys, cookies or card numbers/);
+    expect(GROK_EXPORT_PROMPT).toMatch(/Never write a file larger than 3\.5 MB/);
   });
 });
 

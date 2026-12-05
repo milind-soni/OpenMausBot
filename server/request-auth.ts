@@ -1,8 +1,9 @@
 // Loopback requests (Host and Origin both loopback) or paired sessions (bearer, cookie, stream ticket); a session swaps the loopback rule for same-origin (CSRF) and a scope check.
 // Browsers never get loopback trust: a page a bot opens is a browser on this machine too.
-import type { IncomingMessage } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
+import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
 
 import { BOT_PROFILE_PATCH_FIELDS } from "./bot-profile.ts";
 import { LICENSE_PROOF_HEADER } from "./license-proof.ts";
@@ -22,6 +23,9 @@ export type RequestAuth =
     companionDevice?: string;
     /** Set only when the desktop's capability came from no browser page: the app's own main process (move-back.ts). */
     desktopMain?: true;
+    /** Set only for a person at this computer: the desktop app's own window or main process with its verified capability,
+     * or, on a development server run from source, this machine's own browser. Never a phone, a proxy or another machine. */
+    desktopViewer?: true;
   }
   | { kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[] };
 
@@ -280,6 +284,18 @@ export function labelFromUserAgent(userAgent: string | undefined): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
+export function userAgentHeader(header: IncomingHttpHeaders["user-agent"]): string | undefined {
+  return typeof header === "string" ? header : header?.[0];
+}
+
+/** Fields every pairing exchange reads from the HTTP request, plus the OS a companion app names in its body (only a known
+ * one is kept; it only picks the device's icon and group in the device list). */
+export function pairingWireFromRequest(req: IncomingMessage, platform?: unknown): { source: string; userAgent: string | undefined; fallbackLabel: string; platform?: SessionClientPlatform } {
+  const userAgent = userAgentHeader(req.headers["user-agent"]);
+  const known = normalizeClientPlatform(platform);
+  return { source: requestSource(req), userAgent, fallbackLabel: labelFromUserAgent(userAgent), ...(known ? { platform: known } : {}) };
+}
+
 export function parseCookies(header: string | undefined): Map<string, string> {
   const out = new Map<string, string>();
   if (!header) return out;
@@ -333,6 +349,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   // A Team Cloud member's own themes: the route answers each person with theirs alone, and a limited session elsewhere with none.
   { methods: ["GET", "PUT", "PATCH", "POST", "DELETE"], path: /^\/api\/themes(?:\/[a-z0-9-]+(?:\/(?:duplicate|export))?)?$/ },
   { methods: ["GET", "HEAD"], path: /^\/api\/theme-assets\/[a-z0-9-]+\/[\w.-]+$/ },
+  // A Team Cloud member's own Claude subscription sign-in, in their own engine home; anywhere else it is not found.
+  { methods: ["POST"], path: /^\/api\/instances\/[\w.-]+\/own-auth\/(?:start|complete|cancel|sign-out)$/ },
+  { methods: ["GET"], path: /^\/api\/instances\/[\w.-]+\/own-auth\/status$/ },
   // A Team Cloud member's own phone: the code carries their address and role, never more (routes/team-phone.ts).
   { methods: ["POST"], path: /^\/api\/team\/phone-pairing$/ },
   // The phones those codes opened: a member lists and removes their own only (routes/team-phone.ts visiblePhones).
@@ -442,6 +461,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST"], path: /^\/api\/groups$/ },
   { methods: ["POST"], path: /^\/api\/groups\/(?:default|cross-department)$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/messages$/ },
+  { methods: ["GET"], path: /^\/api\/groups\/[\w-]+\/tasks\/[\w-]+\/owners$/ }, // names only, of people who see the thread
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/interrupt$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/members\/[\w-]+\/compact$/ },
   { methods: ["POST"], path: /^\/api\/groups\/[\w-]+\/read$/ },
@@ -788,7 +808,16 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
       }
       return { auth: { kind: "loopback", scopes: SERVICE_SCOPES, trust: "service" }, status: 401, error: "" };
     }
-    return { auth: { kind: "loopback", scopes: LOOPBACK_SCOPES, ...(desktopOwner && !fromBrowser(req) ? { desktopMain: true as const } : {}) }, status: 401, error: "" };
+    const atThisComputer = req.headers["x-openmausbot-companion"] === undefined
+      && (desktopOwner || (options.loopbackMutationToken === undefined && options.trustLocalBrowser === true && fromBrowser(req)));
+    return {
+      auth: {
+        kind: "loopback", scopes: LOOPBACK_SCOPES,
+        ...(desktopOwner && !fromBrowser(req) ? { desktopMain: true as const } : {}),
+        ...(atThisComputer ? { desktopViewer: true as const } : {}),
+      },
+      status: 401, error: "",
+    };
   }
 
   if (proxied) {

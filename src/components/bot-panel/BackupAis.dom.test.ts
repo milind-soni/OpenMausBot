@@ -33,6 +33,7 @@ const engine = (instanceId: string, displayName: string, driverKind: string, mod
 const claude = engine("claude", "Claude", "claudeAgent", [["claude-sonnet-5", "Claude Sonnet 5"]]);
 const codex = engine("codex", "Codex", "codex", [["gpt-5.5", "GPT-5.5"], ["gpt-5.5-mini", "GPT-5.5 mini"]]);
 const gemini = engine("gemini", "Gemini", "geminiAgent", [["gemini-3-pro", "Gemini 3 Pro"]]);
+const grok = engine("grok", "Grok", "grok", [["grok-5", "Grok 5"]]);
 
 const bot = (fallback?: Bot["fallback"]): Bot => ({
   id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", soul: "",
@@ -194,6 +195,14 @@ describe("a bot's backup AIs in Simple", () => {
       .toEqual(["Backup 1: GPT-5.5", "Backup 2: GPT-5.5 mini"]);
     click(rows[1]!.querySelector("[data-panel-action=backup-remove]"));
     expect(onChange).toHaveBeenCalledWith([{ instanceId: "codex", model: "gpt-5.5" }]);
+  });
+
+  it("marks a saved backup that cannot take over this bot's turn", () => {
+    fixture.instances.push(grok);
+    render([{ instanceId: "grok", model: "grok-5" }]);
+    const warning = host.querySelector("[data-backup-incompatible=workspace]")!;
+    expect(warning.textContent).toBe("Won't take over");
+    expect(warning.getAttribute("title")).toContain("project folder");
   });
 
   it("closes its menu on Escape without letting the key close the panel", async () => {

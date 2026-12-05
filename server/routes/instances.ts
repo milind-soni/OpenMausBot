@@ -35,6 +35,7 @@ import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
 import type { InstanceConfigMap, ModelSelection, ProviderInstance } from "../contracts.ts";
 import { removeAntigravityProfile } from "../drivers/antigravity-acp.ts";
+import { antigravityInstallRunning, antigravityInstallStep } from "../drivers/antigravity-runtime.ts";
 import { BUILT_IN_DRIVERS } from "../drivers/builtIn.ts";
 import { findCliCandidates, resetPathCache } from "../env-path.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -42,12 +43,15 @@ import { productName } from "../brand.ts";
 import { checkEngine, type EngineCheck } from "../engine-check.ts";
 import { botBox } from "../bot-box/box.ts";
 import { HOSTED_PROVIDER_SETTINGS_ERROR } from "../hosted-models.ts";
-import type { ProviderAuthSessions } from "../provider-auth-sessions.ts";
+import { completeFromBody, type ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { providerIconPatchSchema, withInstanceIcon } from "../provider-icon.ts";
 import { fromPairedDevice, isLoopbackHost, isProxied, ownerOrAdmin } from "../request-auth.ts";
+import { claudeSignInForRequest } from "../claude-sign-in-viewer.ts";
+import { engineHomes } from "../engine-homes/engine-homes.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { Store } from "../store.ts";
 import type { BusyFlag, ConfigStatus } from "./config.ts";
+import { ownSignInRoute, withOwnStatus, type OwnSignInRouteDeps } from "./own-sign-in.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface InstanceRouteDeps {
@@ -72,8 +76,14 @@ export interface InstanceRouteDeps {
   checkInstance?(instance: ProviderInstance): Promise<EngineCheck>;
   /** Whether an added server lists its models (server/openai-compat-endpoints.ts); replaced in tests. */
   endpointModelsReadable?(config: { url: string; key: string; catalog?: unknown }): Promise<boolean>;
+  /** On a Team Cloud: a Claude subscription sign-in is each person's own (own-sign-in.ts). */
+  ownSignIns?: OwnSignInRouteDeps;
   /** The bots' sandbox is required here and did not start, so no engine can start a bot (bot-box/box.ts); replaced in tests. */
   boxRefusing?(): boolean;
+  /** The server's environment, for whether it is a Cloud home; process.env by default. */
+  env?: NodeJS.ProcessEnv;
+  /** Whether this server is a Team Cloud (engine-homes.ts); replaced in tests. */
+  teamHomes?(): boolean;
 }
 
 /** The engines as a member (a client-scope session) sees them: names, models and capabilities, never the signed-in
@@ -81,6 +91,7 @@ export interface InstanceRouteDeps {
 function memberInstances(described: unknown): unknown[] {
   return (Array.isArray(described) ? described as Array<Record<string, any>> : []).map((instance) => ({
     instanceId: instance.instanceId, driverKind: instance.driverKind, displayName: instance.displayName, readOnly: true,
+    ...(instance.ownSignIn ? { ownSignIn: true, ...(instance.authentication ? { authentication: instance.authentication } : {}) } : {}),
     ...(instance.icon ? { icon: instance.icon } : {}), ...(instance.access ? { access: instance.access } : {}),
     models: instance.models, ...(instance.capabilities ? { capabilities: instance.capabilities } : {}),
     snapshot: { state: instance.snapshot?.state, ...(typeof instance.snapshot?.authenticated === "boolean" ? { authenticated: instance.snapshot.authenticated } : {}) },
@@ -128,20 +139,22 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   registry?.onWrongCli?.((instanceId, cli) => useAppCopy(instanceId, cli));
   // One updater per executable: Claude instances can share an install, and two self-updates would race its files.
   const claudeUpdatesInFlight = new Set<string>();
-  return async ({ req, res, url, path, method, auth, json, readBody }) => {
+  return async (ctx) => {
+    const { req, res, url, path, method, auth, json, readBody } = ctx;
+    const claudeSignIn = () => claudeSignInForRequest(req, auth, deps.env ?? process.env, (deps.teamHomes ?? (() => engineHomes.active()))());
     if (method === "GET" && path === "/api/instances/hidden") {
       const hidden = Object.entries(persistableInstanceConfigs(cfg)).filter(([, entry]) => entry.hidden === true);
       return json(res, 200, { instances: hidden.map(([instanceId, entry]) => ({ instanceId, driverKind: entry.driver, displayName: entry.displayName ?? BUILT_IN_DRIVERS.find((driver) => driver.driverKind === entry.driver)?.metadata.displayName ?? instanceId })) });
     }
     if (method === "GET" && path === "/api/instances") {
       // A member reads what picking a model and steering a turn need; a rescan and a fresh read stay the admin's.
-      if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await describeInstances()) });
+      if (auth.kind === "session" && !auth.scopes.includes("admin")) return json(res, 200, { instances: memberInstances(await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns)), claudeSignIn: claudeSignIn() });
       // Rescan PATH: Windows never pushes PATH changes into a live process, so a CLI installed since launch stays invisible.
       resetPathCache();
       if (url.searchParams.get("fresh") === "1") registry.forgetSnapshots();
       // Whatever this download brings shows on the next open; the answer does not wait for it.
       void modelManifest().refreshOnDemand().catch(() => {});
-      return json(res, 200, { instances: await describeInstances() });
+      return json(res, 200, { instances: await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns), claudeSignIn: claudeSignIn() });
     }
     if (method === "GET" && path === "/api/instances/ollama") {
       if (hostedModels || !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner of this server can look for Ollama." });
@@ -343,6 +356,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       } finally { providerConfigBusy.set(false); }
     }
 
+    const own = await ownSignInRoute(ctx, deps.ownSignIns, { sessions, providerAuthSessions, forgetSnapshots: () => registry.forgetSnapshots(),
+      instances: async () => { const seen = await withOwnStatus(await describeInstances(), { auth }, deps.ownSignIns); return auth.kind === "session" && !auth.scopes.includes("admin") ? memberInstances(seen) : seen; } });
+    if (own !== PASS) return own;
     // Each phone has its own sign-in, so it never resumes or reads the computer's, or another phone's.
     const signInOwner = () => auth.kind === "session" ? auth.session.id
       : fromPairedDevice(req, auth) ? `companion:${String(req.headers["x-openmausbot-companion-device"] ?? "")}` : "loopback";
@@ -354,7 +370,25 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (state.phase !== "waiting") registry.forgetSnapshots();
       return json(res, 200, { auth: state });
     }
-    const instanceAction = /^\/api\/instances\/([\w.-]+)\/(refresh-models|install|check|auth\/start|auth\/complete|auth\/cancel|auth\/sign-out)$/.exec(path);
+    const installStep = /^\/api\/instances\/([\w.-]+)\/install$/.exec(path);
+    if (method === "GET" && installStep) {
+      res.setHeader("cache-control", "no-store");
+      if (registry.get(installStep[1])?.driverKind !== "antigravityAgent") return json(res, 404, { error: "unknown instance" });
+      return json(res, 200, { installing: antigravityInstallRunning(), ...(antigravityInstallStep() ? { step: antigravityInstallStep() } : {}) });
+    }
+    // While a Terminal sign-in runs, the page asks only whether the engine's CLI is signed in yet (`claude auth status`),
+    // never re-reading every engine; once it is, the engines are read again.
+    const terminalStatus = /^\/api\/instances\/([\w.-]+)\/auth\/terminal$/.exec(path);
+    if (method === "GET" && terminalStatus) {
+      res.setHeader("cache-control", "no-store");
+      const instance = registry.get(terminalStatus[1]);
+      if (!instance?.readTerminalSignIn) return json(res, 404, { error: "unknown instance" });
+      if (claudeSignIn() !== "terminal") return json(res, 403, { error: `Signing in with Terminal works only in the ${productName()} app on the computer it runs on.` });
+      const signedIn = await instance.readTerminalSignIn();
+      if (signedIn) { instance.forgetAuthentication?.(); registry.forgetSnapshots(); }
+      return json(res, 200, { signedIn });
+    }
+    const instanceAction = /^\/api\/instances\/([\w.-]+)\/(refresh-models|install|check|auth\/start|auth\/complete|auth\/cancel|auth\/sign-out|auth\/terminal)$/.exec(path);
     if (method === "POST" && instanceAction) {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
@@ -413,6 +447,18 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           }
           return json(res, 200, { auth: started });
         }
+        if (action === "auth/terminal") {
+          const instance = registry.get(instanceId);
+          if (!instance) return json(res, 404, { error: "unknown instance" });
+          if (claudeSignIn() !== "terminal") {
+            return json(res, 403, { error: `Signing in with Terminal works only in the ${productName()} app on the computer it runs on. Use the sign-in steps shown here instead.` });
+          }
+          if (!instance.openSignInTerminal) return json(res, 400, { error: "This account does not sign in with Terminal." });
+          await readBody(req, 4096);
+          await instance.openSignInTerminal();
+          registry.forgetSnapshots();
+          return json(res, 200, { ok: true });
+        }
         if (action === "auth/sign-out") {
           const instance = registry.get(instanceId);
           if (!instance) return json(res, 404, { error: "unknown instance" });
@@ -421,12 +467,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           return json(res, 200, { instances: await describeInstances() });
         }
         if (action === "auth/complete") {
-          const body = await readBody(req, 8192);
-          const flowId = typeof body?.flowId === "string" ? body.flowId : "";
-          // `code` for a pasted sign-in code (Claude), `callbackUrl` for a browser callback
-          const callbackUrl = typeof body?.callbackUrl === "string" ? body.callbackUrl : typeof body?.code === "string" ? body.code : "";
-          if (!flowId || !callbackUrl) return json(res, 400, { error: "flowId and a code or callbackUrl are required" });
-          await providerAuthSessions.complete(instanceId, owner, flowId, callbackUrl);
+          const handed = completeFromBody(providerAuthSessions, instanceId, owner, await readBody(req, 8192));
+          if (!handed) return json(res, 400, { error: "flowId and a code or callbackUrl are required" });
+          await handed;
           registry.forgetSnapshots();
           return json(res, 200, { ok: true });
         }

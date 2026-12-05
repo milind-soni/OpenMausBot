@@ -10,7 +10,7 @@ import type { createCloudRoutineAuthors } from "../cloud-lending.ts";
 import type { AppConfig } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
-import { MAX_MCP_SERVERS, mcpServerNameError } from "../mcp-registry.ts";
+import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "../mcp-registry.ts";
 import { journalMemoryWrite } from "../memory-journal.ts";
 import type { DepartmentBotDefaults } from "../../shared/departments.ts";
 import { mergeBotCreationDefaults } from "../department-defaults.ts";
@@ -65,6 +65,8 @@ export interface BotCreateRouteDeps {
   /** The request may make a bot that arrives by a move (`arriving`): the app's own main process on this computer, or My
    * Cloud's owner on My Cloud (index.ts cloudSendOwner); never on a team's Cloud. */
   movesIn?(auth: RequestAuth): boolean;
+  /** Why a move makes no bot from that place here now, or null (bot-moves.ts arrivalRefusal). */
+  arrivalRefusal?(teamId: string): string | null;
 }
 
 const arrivingSchema = z.object({ team: z.object({ id: z.string().regex(/^[\w-]{1,128}$/u).refine(personalTeam), name: z.string().trim().min(1).max(80) }) }).strict();
@@ -126,6 +128,8 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         if (!deps.movesIn?.(auth)) return json(res, 403, { error: "forbidden: only a move makes a bot that arrives" });
         const parsed = arrivingSchema.safeParse(askedArrival);
         if (!parsed.success || typeof unmarked.id !== "string") return json(res, 400, { error: "send arriving: { team: { id, name } } with the bot's own id" });
+        const refusal = deps.arrivalRefusal?.(parsed.data.team.id);
+        if (refusal) return json(res, 409, { error: refusal });
         arriving = parsed.data;
         // It brings its own settings; nothing of this place's New bot defaults (a routine, say) is added to it.
         body = { ...unmarked, useDefaults: false };
@@ -172,7 +176,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (settings.browserProfile && settings.browserProfile !== "guest" && !(cfg.browserProfiles ?? []).some(profile => profile.id === settings.browserProfile)) {
         return json(res, 400, { error: "browserProfile must name an existing browser profile" });
       }
-      if (settings.mcpServers?.some(name => mcpServerNameError(name) !== null) || (settings.mcpServers?.length ?? 0) > MAX_MCP_SERVERS) {
+      if (settings.mcpServers?.some(name => mcpServerNameError(name) !== null) || (settings.mcpServers?.length ?? 0) > MAX_MCP_SERVERS_TOTAL) {
         return json(res, 400, { error: "Invalid MCP server selection" });
       }
       if (settings.managedSections?.length) {

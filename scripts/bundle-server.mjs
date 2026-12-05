@@ -46,6 +46,7 @@ const ENTRY_POINTS = [
   "index.ts",
   "message-search.worker.ts",
   "text-changes.worker.ts",
+  "lending-memory.worker.ts",
   // the `openmausbot` command
   "openmausbot.ts",
   "pair-cli.ts",
@@ -64,7 +65,6 @@ const ENTRY_POINTS = [
   "hooks/omb-hook.ts",
   "container-mcp.ts",
   "vps-container-mcp.ts",
-  "permission-proxy.ts",
   "connector-proxy.ts",
   "mcp-gate.ts",
   "mcp-remote-proxy.ts",
@@ -73,6 +73,8 @@ const ENTRY_POINTS = [
   "drivers/dweb-proxy.ts",
   "drivers/phone-proxy.ts",
   "drivers/chatgpt-plan-token-command.ts",
+  // Grok Build's engine process: it loads @cursor/sdk from the native module tree at run time
+  "drivers/grok-build/bridge.ts",
   // the bot box self-check run by hand or installer
   "bot-box/box-check.ts",
 ];
@@ -149,6 +151,19 @@ await build({
   format: "esm",
   outfile: join(outdir, "tunnel-guardian.js"),
   ...MINIFY_OPTIONS,
+  allowOverwrite: true,
+  logLevel: "info",
+});
+
+// A Team Cloud serves this to the team's IT, who run it inside their own
+// network (server/network-connector-script.ts): one file, nothing to install.
+await build({
+  entryPoints: [join(root, "scripts", "network-connector.mjs")],
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "esm",
+  outfile: join(outdir, "network-connector.js"),
   allowOverwrite: true,
   logLevel: "info",
 });

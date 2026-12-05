@@ -35,6 +35,9 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
   const owner = team ? ownerOf(bot, team) : null;
   const editable = canShare(bot);
   const handsOver = mayChangeOwner(bot, team);
+  // Security: a department's people see every bot filed there that is not open to everyone, so for such a bot the
+  // narrowest choice is that department, never "only people added".
+  const department = bot.defaultBot?.person ? undefined : bot.section?.trim() || undefined;
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -120,10 +123,10 @@ export function ShareBotDialog({ bot, teamName, onClose, onChanged, headerMenu }
             <p className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary">{t("botAccess.admins")}</p>
             {editable && <>
               <h3 className="mb-1.5 mt-4 text-[13px] font-semibold">{t("botAccess.general")}</h3>
-              <GeneralAccess access={access} teamName={teamName} disabled={busy}
-                onChange={(everyone) => void apply({ everyone, people: access.people }, everyone === "none"
-                  ? t("botAccess.toast.onlyAdded")
-                  : t("botAccess.toast.everyoneUse", { team: teamName }))} />
+              <GeneralAccess access={access} teamName={teamName} department={department} disabled={busy}
+                onChange={(everyone) => void apply({ everyone, people: access.people }, everyone !== "none"
+                  ? t("botAccess.toast.everyoneUse", { team: teamName })
+                  : department ? t("botAccess.toast.department", { department }) : t("botAccess.toast.onlyAdded"))} />
             </>}
             {error && <p role="alert" className="mt-3 text-[13px] text-danger">{error}</p>}
           </div>
@@ -175,18 +178,19 @@ function PersonRow({ person, entry, you, trailing, ...data }: { person: TeamPers
   );
 }
 
-function GeneralAccess({ access, teamName, disabled, onChange }: {
-  access: BotAccess; teamName: string; disabled: boolean; onChange: (everyone: BotAccessLevel) => void;
+function GeneralAccess({ access, teamName, department, disabled, onChange }: {
+  access: BotAccess; teamName: string; department?: string; disabled: boolean; onChange: (everyone: BotAccessLevel) => void;
 }) {
   const everyone = access.everyone !== "none";
   const hint = access.everyone === "view" ? t("botAccess.everyoneHint.view", { team: teamName })
     : access.everyone === "chat" ? t("botAccess.everyoneHint.chat", { team: teamName })
-      : access.everyone === "edit" ? t("botAccess.everyoneHint.edit", { team: teamName }) : t("botAccess.onlyAddedHint");
-  const only = t("botAccess.onlyAdded"), all = t("botAccess.everyoneUse", { team: teamName });
+      : access.everyone === "edit" ? t("botAccess.everyoneHint.edit", { team: teamName })
+        : department ? t("botAccess.departmentHint", { department }) : t("botAccess.onlyAddedHint");
+  const only = department ? t("newBot.audience.department", { department }) : t("botAccess.onlyAdded"), all = t("botAccess.everyoneUse", { team: teamName });
   return (
-    <div className="flex items-center gap-3" data-share-general={access.everyone}>
+    <div className="flex items-center gap-3" data-share-general={access.everyone} data-share-department={department}>
       <span aria-hidden="true" className={cn("inline-flex size-8 shrink-0 items-center justify-center rounded-full", everyone ? "bg-accent/15 text-accent" : "bg-ink/[0.08] text-ink-secondary")}>
-        {everyone ? <Users size={16} /> : <Lock size={16} />}
+        {everyone || department ? <Users size={16} /> : <Lock size={16} />}
       </span>
       <div className="min-w-0 flex-1">
         <div className="-ms-2 flex">

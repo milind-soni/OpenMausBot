@@ -66,6 +66,9 @@ where they belong instead of adding new places.
   (`app_settings`), in either mode. How plan usage shows beside the model (bars,
   the default, or one ring) has a row in Appearance in Advanced mode; the order of
   the composer's end buttons has no row. Both default to what the app drew before.
+  A third, by the owner's call: **Chat text size** in Appearance (Small, Medium
+  or Large, on this device), in either mode. Medium is the default and draws
+  today's 15 / 22px.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
@@ -129,12 +132,13 @@ are never tracked. Titles of 17px and up keep `tracking-[-0.01em]`.
 |---|---|---|---|
 | Page or dialog title | 20px, `tracking-[-0.01em]` | 600 | `ink` |
 | Sheet, section or Settings page title | 17px | 600 | `ink` |
-| Chat text, both modes | 15 / 22px | 415 | `ink` |
+| Chat text, both modes | 15 / 22px (Small 13 / 20, Large 17 / 24 by choice) | 415 | `ink` |
 | Inline code | 0.93em of its text, on ink at 4% | 415 | `ink-secondary` |
 | Menu item (`MENU_ITEM`) | 14 / 18px; the composer's menu 14 / 20px in 32px rows | 415 | `ink` |
 | Body, rows, menu rows (`MENU_ROW`) | 13 / 18px | 415 | `ink` or `ink-secondary` |
 | Names in lists (bots in the sidebar 14 / 20px) | 13 / 18px | 500 | `ink` |
-| Sidebar group labels ("Bots", "Tools", a department) | 13 / 18px | 415 | `ink-secondary` |
+| Sidebar group labels ("Bots", "Tools") | 13 / 18px | 415 | `ink-secondary` |
+| Department headings in the sidebar | 15 / 20px | 600 | `ink` |
 | Sidebar places (the rows under "Tools") | 14 / 20px | 415 | `ink` |
 | Pinned bot captions | 12 / 16px | 415 | `ink` |
 | Speaker names in transcripts (people and bots) | 13px | 600 | bot colour, else `ink-secondary` |
@@ -199,6 +203,10 @@ element's job and never a pixel value:
   36px avatar; every row hovers at `bg-ink/[0.06]`. The sidebar is 280px wide
   in both modes; pinned bots are 95 × 92px tiles with a 60px avatar. Pinned
   pages never join them: a bot's pages are in its bot panel's Library tab.
+- **A department's heading is the landmark of a long list.** It leads with an
+  18px folder that is open while its rows show and closed once collapsed. In
+  Simple it is a 36px line with 12px of space above it, and the folder sits in
+  the avatar column, so the name lines up with the bot names under it.
 - **A room is a feed of its threads** (no switch; a home older than 0.1.181,
   which lacks the feed's routes, keeps the single transcript). Each row is a
   thread's first line, its reply count, who replied and when; a row, a room
@@ -251,7 +259,8 @@ element's job and never a pixel value:
   hand-drawn SVGs for things Lucide has. Product marks (the Maus, third-party
   logos) are the exception.
 - **Sizes:** 16px in menus, rows and toolbars, and in every 36px or 28px
-  button; 14px next to 12–13px text; 12px for disclosure chevrons.
+  button; 14px next to 12–13px text; 12px for disclosure chevrons; 18px for
+  the folder beside a department's 15px heading.
 - **Don't set `strokeWidth`.** The stylesheet draws every Lucide icon at 1.9,
   menus included. The only exceptions are a glyph on a filled control (the
   send arrow) and deliberately heavy marks (a check, a filled badge).
@@ -304,10 +313,10 @@ and use it everywhere, rather than styling a one-off.
 | You need | Use |
 |---|---|
 | Class merging | `cn()` from `src/lib/cn.ts` |
-| A button | `.ui-button` with `-sm` / `-md` / `-lg`, `-pill`, `-primary`, or `.ui-icon-button` |
+| A button | `.ui-button` with `-sm` / `-md` / `-lg`, `-pill`, `-primary`, or `.ui-icon-button`; `.ui-button-ghost` on either for a quiet action beside a label (no border or fill at rest) |
 | A chip or pill | `.ui-chip` (static), `.ui-pill` (clickable) |
 | A menu | `MENU_SHEET`, `MENU_ROW`, `MENU_LABEL`, `MENU_SEPARATOR`, `MENU_META` and the rest of `src/components/menu-recipe.ts`; `SidebarPopoverMenu` for anchored menus; `useMenuMotion` |
-| A dropdown | `Select` from `src/components/Select.tsx`; never a native `<select>` |
+| A dropdown | `Select` from `src/components/Select.tsx`; never a native `<select>`. With a mouse or trackpad it opens the app's rounded menu (`MENU_SHEET`), on a touch screen the platform's picker. Write `<option>` and `<optgroup>` children and read `event.target.value` as on a native select; tests pick with `pickOption` from `src/testing/select.ts` |
 | A dialog | `.ui-modal`; `useModalDialog` for the focus trap, Escape and returning focus |
 | A confirmation | Don't add one (see [section 2](#2-where-things-go)). Existing ones use `ConfirmDialog` |
 | Closing on Escape or outside click | `usePopoverDismiss` |

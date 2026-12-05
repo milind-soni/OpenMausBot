@@ -5,14 +5,45 @@ A **Team Cloud** is one Cloud machine several people use: the shared home of a t
 machine's side: what the `team` role changes against a My Cloud ([cloud-pro.md](cloud-pro.md)), and the one rule that
 keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes that rule hold against a bot with a shell.
 
+## For team admins: where to look
+
+The rest of this page is how the machine keeps people apart. In short, for an Owner or Admin running a team:
+
+- **Who changed what.** Team admin → Activity is the team's admin activity log: every admin change (settings, people
+  and sign-ins, MCP servers, engines and keys, bots made, deleted or given other permissions, spend limits, who can see a
+  bot), who made it, and the values before and after, with keys and secrets hidden. A team bot's name, title,
+  description, instructions and colour changes are there too; for instructions it keeps only their length and a short
+  fingerprint, not the text before and after. Restoring instructions from a bot's History is not there: that route
+  (`POST /api/bots/<id>/history/rollback`) is not in `adminAuditPlan`, so look in the bot's own History, which records
+  the restore. What a person changes on their own MausBot is not there. See
+  [Team admin](#team-admin-the-admins-signed-read) and [Admin activity](self-hosting.md#admin-activity).
+- **Who used how much.** Team admin → Usage shows usage and cost by person, bot and model, and the runs behind them. A
+  private chat's usage counts toward its person's and the team's totals but names no conversation; a person's own
+  MausBot shows as *Private bot*.
+- **Which engines, models and apps may be used.** Team admin → Rules: one set of limits for the whole team (AI engines,
+  computers, MCP servers, connected apps), and role tiers that give named people, or everyone else, a narrower list of
+  apps, engines and models. The team's limits hold for Owners and Admins too; only tiers never apply to them. A group
+  chat's turn and a turn that carries several people's words aren't held to a model tier at its start. A change applies
+  to every turn that starts after the machine receives it; while the machine can't reach the Admin it keeps the last
+  rules it had (with `requireFreshPolicy`, new turns are refused once they are 15 minutes unconfirmed). A running turn is
+  refused a blocked connected-app tool or a first claim on a computer from that moment; its engine and the MCP servers it
+  mounted stay until it finishes. See [Rules](#rules).
+- **Whose connection a bot uses.** Each app and MCP server is either the team's (one connection everyone's turns use)
+  or each person's (every member connects their own). Settings → Apps asks *Just me* (the default) or *Everyone at*
+  the team on an Admin's first connection of an app. See [Connections](#connections-the-teams-or-each-persons).
+- **Who sees a bot or a department.** A bot is shared like a document: what everyone gets and a level for each person
+  added. A User sees a department in the sidebar only when they can see at least one bot or room in it; Owners and
+  Admins see every department. See [Who can use a bot](#who-can-use-a-bot).
+
 ## What a team sees
 
 - **Signing in.** Each person pairs from the app with a link the Admin signs for them; the machine shows the team's name
   wherever a server names itself. Owners and Admins get everything an admin session can do (Super admin and Admin in the
   app); a Member (User) uses each bot as far as it is shared with them (below, "Who can use a bot"), uses rooms and
-  makes routines and bots of their own (below, "A User's own bot"), and connects no app and makes no webhook. Owners and Admins also get **Invite someone** under People in
-  the sidebar, in Simple too and when they are alone on the team: it opens the team's People page on the Cloud in their
-  browser, where they sign in if that browser hasn't yet.
+  makes routines and bots of their own (below, "A User's own bot"), and connects no app and makes no webhook. Owners and Admins also get **Invite people**: under People in
+  the sidebar (named in full while they are alone on the team), in the sidebar's ＋ menu, under the team's name at the top
+  of the account menu, and in Settings → People while nobody but admins is on the team. Each opens the team's People page
+  on the Cloud in their browser, where they sign in if that browser hasn't yet.
   With Azure OpenAI chosen for Live calls, only an Owner or
   Admin can start one: a Member is told so in plain words and never gets a call through another provider
   (`docs/verification/live-calls.md`).
@@ -89,8 +120,8 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
 - **Rules.** A team's Owner and Admins choose the AI engines and computers its bots may use, whether bots may add MCP servers
   of their own, and whether it opens on a phone or with a link (below, "Rules"). What they restrict shows as *Managed by Acme*.
 - **Connected apps.** The team's connections (Composio, MCP sign-ins, an AI key an Admin saved) belong to the
-  Team Cloud and serve every member's turn through the broker. An Admin can instead make an app or an MCP server *each
-  person's own* (below): then every member connects their own, and only their own chats use it. A person's
+  Team Cloud and serve every member's turn through the broker. An app or an MCP server can instead be *each
+  person's own* (below), as a new one is unless an Admin chooses the whole team: then every member connects their own, and only their own chats use it. A person's
   connections from elsewhere have no way in: a share code, a moved MCP sign-in or a mailbox is refused with
   *"Personal connections never enter Acme. Ask an admin to connect it for Acme."* A login from a sign-in card is saved by
   an Admin only, for the whole team. A secret (an API key, a token) a person types into a bot's card in their own private
@@ -99,6 +130,15 @@ keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes t
   see and delete it in Settings → Vault, which shows a member their own secrets only; an Admin's Vault, exports and
   backups never list it, and leaving the team deletes it. A secret an Admin saves in Settings → Vault, or one typed into a
   card in a shared chat or a group chat, is the team's. One saved before this rule is the team's.
+- **Claude sign-ins.** A Claude subscription sign-in (Free, Pro, Max, Team or Enterprise) is each person's own on a
+  team, as Anthropic allows it for the subscriber's own use only: any User or Admin signs in with their own Claude account
+  in Settings → AI (`/api/instances/<id>/own-auth/*`, while the team's rules allow Claude), it is kept in their own
+  engine home, and only their own private chats and their routines there run on it. Another person's chat on the same
+  bot is refused with *"Sign in with your own Claude account in Settings → AI, or ask an admin to connect a Claude API
+  key"*, and a shared or group chat never runs on anyone's subscription. To share Claude with the team, an Admin connects
+  a Claude API key (an endpoint or Bedrock works too), billed to that key. A Claude sign-in that was the team's before
+  this rule becomes, once, the own sign-in of the Admin the admin activity log shows signed it in; with nothing showing
+  who, it serves nobody and each person signs in with their own. The server's log says which happened.
 - **1Password for the team.** An Admin connecting 1Password in Settings → Vault connects it for the whole team: the row
   says so, with the setup to use (*Use a dedicated vault and a read-only service account.*). Its secrets serve every
   team bot the vault (or item) is kept to, in shared, group and private chats alike, the same way a secret an Admin
@@ -228,6 +268,17 @@ process restarts without what is now blocked.
   new turns are refused in plain words once the Admin hasn't confirmed it for 15 minutes. A document this version can't read
   (a newer schema, a key it can't enforce) leaves the last good one in force and is reported; the Rules page says so. Only the
   Admin's own JSON answer, no rules or a 404 (an older Admin, or its switch off), lifts them.
+- **Role tiers** (`limits.tiers`, sent only to a Cloud whose check-in lists `"tiers"` in `supports`):
+  `{ list: [{ id, name, apps: "all" | [slug…], engines?: "all" | [driverKind…], models?: "all" | [model…] }], people:
+  { email: tierId }, default?: tierId }`. A member the list names, or every other member when `default` is set, is held to
+  their tier. Apps: they connect and use only its apps, through the team's connections and their own alike (a connection
+  card, *Connect* on their own apps, whose list then shows only what the tier allows, and every connected-apps tool of
+  their turns); code that could reach any app is refused. Models: a turn they send, one in their own chat and a routine
+  they wrote last starts only on an allowed engine and model, else it is refused before it starts. A model entry allows
+  that model and its versions (`claude-sonnet` allows `claude-sonnet-4-5`). Owners and admins are never in a tier, and a
+  turn that acts for nobody (a webhook, a team routine) meets the team's own limits only. A member named for a tier the
+  list doesn't define gets no app and no model. Known gaps: a group chat's turn and a turn that carries several people's
+  words aren't held to a model tier at its start (apps are, call by call).
 - **Constrain only.** A rule never runs anything on a member's computer and never asks anyone to approve anything. It is not a
   security boundary against the team's own admins: the Admin holds it, and an engine's own managed settings are separate.
 
@@ -321,9 +372,26 @@ this server shares with every bot. It exists only on a Team Cloud.
 
 ## Connections: the team's or each person's
 
-Every app (a Composio toolkit) and MCP server has a scope. `team`, the default and what every connection made before this
-is, is one connection an Admin makes and every turn uses. `person` is one connection per member, made by that member on
-their team page in MausBot Cloud (the Admin's Cloud page calls the routes below as them).
+Every app (a Composio toolkit) and MCP server has a scope. `team` is one connection an Admin makes and every turn uses.
+`person` is one connection per member, made by that member on their team page in MausBot Cloud (the Admin's Cloud page
+calls the routes below as them).
+
+- **A new connection is each person's own.** What the team already connected stays the team's. An app the catalog lists, whose scope
+  nobody recorded and that the team's own installation holds no connection to, becomes `person` when a turn that acts
+  for someone (an Owner, an Admin or a User) asks for its connection card: the bot gets the plain line below and they
+  connect their own. It stays the team's when the turn acts for nobody, when the team's connected apps or the catalog can't be read,
+  or when nobody can connect an app of their own here (`ownApps: "needs-key"`). An MCP server added from now on is
+  `person` when its only credential is each person's: a sign-in app (`oauth`), one key header saved with no value
+  (*Only for me*, on by default when an Admin adds a server with one key), or, for a server added with neither, once a
+  test first finds that it wants a sign-in. A server that needs no credential, one that carries a key in the team's
+  configuration, a command, and every server that was there before stay the team's. An Admin's choice with the route
+  below always stands: what they chose for the whole team (`team` in `team-connection-scopes.json`) is never made
+  `person` unasked. In Settings → Apps an Admin's first connection of an app asks *Just me* (the default) or *Everyone
+  at Acme*, and records that choice with the route below. Any other Connect there (`POST /api/connectors/:slug/authorize`)
+  follows the same rule as a card: an app the team holds or an Admin chose for the team connects for the team, and any
+  other becomes `person` and connects as the Admin's own; when the team's connected apps can't be read it answers 503
+  rather than guess. For a `person` app, Settings reads, connects and disconnects the signed-in Admin's own connection,
+  marked *Only you* (`own: true`, and `ownApps: true` on the answer where a connection can be theirs).
 
 - **Who gets a member's own connection.** Only a turn that acts for them (server/host/acting-person.ts), read from the
   harness's records, and only in a chat that is theirs alone, where nobody else reads what their connection brings back.
@@ -355,7 +423,7 @@ their team page in MausBot Cloud (the Admin's Cloud page calls the routes below 
   attached to any turn; a turn that acts for a member gets the server with their own key (in the header the Admin's key
   used, else `Authorization: Bearer`) or their own sign-in; one not mounted is named to the bot with why and the fix. Both are pinned to the server's address: re-pointed, they aren't sent.
   Removing the server forgets every member's key and sign-in for it.
-- **Storage.** `team-connection-scopes.json` (no secret, carried by backups) and `people-connections/` (0700; each
+- **Storage.** `team-connection-scopes.json` (which are `person`, and under `team` the ones an Admin chose for the whole team; no secret, carried by backups) and `people-connections/` (0700; each
   member's installation token, keys and sign-ins, 0600; with the team's own key, `project-apps.json`: each member's
   Composio user and Session ids and a short hash of the key, never the key), which no backup carries and no bot box binds. Nothing a route
   answers carries a key, a token or more of an address than its host.
@@ -372,6 +440,35 @@ their team page in MausBot Cloud (the Admin's Cloud page calls the routes below 
 
 The signed read (`GET /api/cloud/team/admin`) adds `scopes: { apps, mcp }` and `people: { apps: { <slug>: [address] },
 mcp: { <name>: [address] } }`: who has connected each, never with what.
+
+## The team's own network
+
+A Team Cloud's bots reach sites inside the team's own network that are not on the internet (an asset manager, a
+ticketing system) through a **network connector**: a small program the team's IT runs on any machine inside that
+network. It dials out to the Cloud, so nothing in the network is opened to the internet (server/network-connectors.ts,
+scripts/network-connector.mjs).
+
+- **Adding one.** The team's owner or an admin names it and lists its sites, in Settings → Devices → *Office network*
+  (`POST /api/network-connectors`
+  `{ name, sites: ["snipeit.corp:443", "*.help.corp:443", "10.1.2.0/24:443"] }`). The answer carries a one-time code
+  (30 minutes, used once) and the command: download `<cloud>/network-connector.mjs`, then
+  `node network-connector.mjs --cloud <cloud> --code <code>`. It needs Node 22 or newer and nothing else, talks to the
+  Cloud over https only, and saves
+  `network-connector.json` beside itself and runs from it after that. Run it as a service to keep it up.
+- **Two lists, both must agree.** The Cloud sends a connection down a connector only for a site the admin listed, and
+  never on the connector's word. The connector connects only what its own `allow` list (in its json, the admin's list
+  at first) still names, so the team's IT can narrow it on their side at any time.
+- **What reaches it.** HTTP and HTTPS from a bot's shell (curl, scripts, any client that honours `HTTP_PROXY`), through
+  the box's network gate, which never looks a listed name up on the Cloud. Every bot of the team reaches every listed
+  site. Not yet: other protocols (LDAP, Kerberos, WinRM, SMB), the bots' browser, and MCP servers the Cloud connects to.
+- **Away is refused.** A listed site goes only through its connector, enrolled or not: while it is offline or not yet
+  enrolled the site answers 503 naming it, and it is never sent out to the internet instead. A bot is told which sites
+  it reaches (not whether each connector is online, so its instructions stay the same as links come and go).
+- **Removing one** (`DELETE /api/network-connectors/<id>`) ends its link and the program stops; `POST …/<id>/code`
+  gives a new code for a new machine and ends the old secret. Only hashes of codes and secrets are kept, in
+  `network-connectors.json` (0600).
+- **Sleep.** Team and Business Clouds are always on. On one an operator set to sleep, the link never counts as someone
+  using the Cloud; while it is asleep the program waits a few minutes between tries, and each try may wake it.
 
 ## The pairing claim (contract v1)
 
@@ -513,14 +610,14 @@ The engines keep each conversation's transcript and session files in their HOME 
 characters of the room id's or person key's SHA-256). Every engine a turn starts runs with HOME set to its
 conversation's home (`server/engine-homes`): the drivers' spawns know their conversation (each adapter's `sendTurn` and
 keep-warm ping run inside it), and an engine folder the environment names (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
-`GROK_HOME`, the XDG folders, a ChatGPT plan's or a hosted model's folder) moves into that home too. Engines that share
+the XDG folders, a ChatGPT plan's or a hosted model's folder) moves into that home too. Engines that share
 one process between conversations (OpenCode) never share it across audiences.
 
 In the bot box the turn's engine home is bound read-write **in place of** the server's HOME, after the data folder is
 emptied: a shell in that turn finds its own audience's transcripts, and neither the server's HOME nor another audience's
 home exists for it, by any path. Only the engines' sign-ins are the team's: each sign-in file (Claude's
-`.credentials.json`, Codex's and Grok's `auth.json` and `config.toml`, and the other engines' named in
-`engine-homes/layout.ts`) is kept in the home as a copy of the server's, and inside a box the server's own file is bound
+`.credentials.json`, Codex's `auth.json` and `config.toml`, and the other engines' named in
+`engine-homes/layout.ts`; Grok Build's key is not among them, as it stays in the server's data folder) is kept in the home as a copy of the server's, and inside a box the server's own file is bound
 over that copy read-write, so a token an engine refreshes there lands in the team's file (Claude Code 2.1.294 renames a
 temp file over its credentials and, refused on a bind, writes in place; Codex writes in place). Outside a box an
 engine writes its copy, and the next spawn in any audience takes the newest settled copy back for the team. Signing in
