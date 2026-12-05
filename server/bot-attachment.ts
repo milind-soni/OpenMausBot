@@ -13,6 +13,7 @@ import {
   extensionForMime,
   FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
+  sanitizeSharedFileName,
   saveFile,
   saveImage,
 } from "./attachments.ts";
@@ -25,7 +26,20 @@ export type BotAttachment = NonNullable<Message["attachments"]>[number];
 export const ATTACH_SUPPORTED_TYPES =
   "images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), " +
   "pdf, Word/Excel/PowerPoint and OpenDocument files, csv, tsv, txt, md, json, rtf, " +
+  "code and config files (ts, tsx, js, jsx, py, go, rs, java, c, cpp, css, sql, sh, yaml, toml and the like), " +
   "and archives (zip, rar, 7z, tar, gz, tgz, bz2, xz)";
+
+/** Source and config files the code viewer shows. Security: each is stored and served as plain text, so a browser never
+ * runs one; the copy keeps its own name only for the viewer and a download. */
+const CODE_EXTENSIONS = new Set([
+  "ts", "mts", "cts", "tsx", "js", "mjs", "cjs", "jsx", "jsonc", "json5",
+  "py", "rb", "go", "rs", "java", "kt", "kts", "swift", "dart",
+  "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "php", "lua", "r",
+  "sh", "bash", "zsh", "fish", "css", "scss", "sass", "less",
+  "yaml", "yml", "toml", "xml", "sql", "graphql", "gql", "proto",
+]);
+const isCodeName = (name: string) => CODE_EXTENSIONS.has(/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "");
+const CODE_MIME = "text/plain; charset=utf-8";
 
 function statusError(status: number, message: string): Error & { status: number } {
   return Object.assign(new Error(message), { status });
@@ -189,7 +203,8 @@ export async function readBotFile(input: Omit<SaveBotAttachmentInput, "name" | "
 export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<SavedBotAttachment> {
   const file = await openBotFile(input);
   try {
-    const mime = mimeFor(file.name);
+    const code = isCodeName(file.name);
+    const mime = code ? CODE_MIME : mimeFor(file.name);
     const name = displayNameFor(input.name, file.name);
     const imageExtension = extensionForMime(mime), fileExtension = extensionForFileMime(mime);
     if (imageExtension && file.bytes > IMAGE_MAX_BYTES) throw statusError(413, `image exceeds ${IMAGE_MAX_BYTES} bytes`);
@@ -209,7 +224,8 @@ export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<
       const saved = await saveFile(file.handle.createReadStream({ start: 0, autoClose: false }), name || basename(file.name), mime, {
         expectedBytes: file.bytes, ...(uploadId ? { uploadId } : {}),
       });
-      return { attachment: { kind: "file", path: saved.path, mime: saved.mime, name: saved.name, source: file.path }, bytes: saved.bytes, ...content };
+      const shown = code ? sanitizeSharedFileName(isCodeName(name) ? name : basename(file.name), "") : saved.name;
+      return { attachment: { kind: "file", path: saved.path, mime: saved.mime, name: shown, source: file.path }, bytes: saved.bytes, ...content };
     };
     return await (uploadId ? oneAtATime(uploadId, store) : store());
   } finally {
