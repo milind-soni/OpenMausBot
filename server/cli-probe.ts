@@ -2,11 +2,13 @@
 import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
 import type { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
-import { notThisCli } from "./drivers/acp/version-probe.ts";
+import { notThisCli, notThisCliCode } from "./drivers/acp/version-probe.ts";
 import { augmentedPath } from "./env-path.ts";
 import { describeSpawnFailure, execCli } from "./procs.ts";
+import type { EngineCliReason } from "../shared/engine-cli-reason.ts";
 
-type CliTestResult = { ok: boolean; version?: string; message?: string; install?: (typeof BUILT_IN_DRIVERS)[number]["install"] };
+/** `messageCode`: the English `message` as a code the desktop app translates, when there is one. */
+type CliTestResult = { ok: boolean; version?: string; message?: string; messageCode?: EngineCliReason; install?: (typeof BUILT_IN_DRIVERS)[number]["install"] };
 
 export async function testCliBinary(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | undefined): Promise<CliTestResult> {
   if (driver?.driverKind === "antigravityAgent") {
@@ -59,7 +61,7 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
         const version = stdout.trim().split("\n")[0];
         // An install command pasted as the path runs curl, which answers --version too: that is not this engine.
         const expected = driver?.metadata.cliVersion;
-        if (expected && !expected.test(version)) return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName) });
+        if (expected && !expected.test(version)) return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName), messageCode: notThisCliCode(cli, driver.metadata.displayName) });
         resolve({ ok: true, version });
       },
     );
