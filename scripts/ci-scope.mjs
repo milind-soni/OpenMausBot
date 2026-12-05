@@ -234,6 +234,7 @@ export const VITEST_SUBSETS = {
       "server/same-name-mentions.e2e.test.ts",
       "server/skill-switch.test.ts",
       "server/wait-follow-up-lineage.e2e.test.ts",
+      "server/host/handoff-sent.test.ts",
     ],
     shards: 2,
     nodeTests: true,

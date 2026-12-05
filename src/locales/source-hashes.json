@@ -5030,7 +5030,8 @@
       "serverSetup.fail.noexec": "a6ea85f3fdbc41482d1763171dd15d96096cc9a5e41a6c981a4883ea4ab53383",
       "serverSetup.next.noexec": "98ed7125ee61b5682b618ccb74170781f1b0741dac592e0343ecadf544dfad98",
       "serverSetup.uninstallAsk": "10968cedf88b1a9c573479c8d58c6841d9f4ee1dd5d6742e0c85ff91f3ec4ff3",
-      "serverSetup.uninstallAskBody": "8fd02d90c512c68d6e27ddaf0c25e39400df30a5d98bc7f741ba9220013bf6da"
+      "serverSetup.uninstallAskBody": "8fd02d90c512c68d6e27ddaf0c25e39400df30a5d98bc7f741ba9220013bf6da",
+      "server.teammates.stopped": "68d65cdee6625995c7f275c03978cb3bd3c79ae980b5f81f50d81860cc5960b8"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
