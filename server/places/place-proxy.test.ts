@@ -510,8 +510,7 @@ describe("places by key", () => {
       const settings = await ask(`/api/bots/${SERVER}:scout/soul`);
       expect(settings.status).toBe(404);
       expect(await settings.json()).toMatchObject({ code: "place_unsupported", errorKey: "serverError.place.unsupportedAt", errorParams: { place: "Mac mini" }, error: "This works on Mac mini's own page. Open it from the bot's menu." });
-      expect(await ask(`/api/bots/${SERVER}:gone`).then((gone) => gone.json())).toMatchObject({ code: "place_signin", errorKey: "serverError.place.signInAt" });
-      expect(asked.map((one) => one.url)).toEqual(["/api/bots/scout?messages=80", "/api/bots/gone"]);
+      expect(asked.map((one) => one.url)).toEqual(["/api/bots/scout?messages=80"]);
       // Another server's key is still no place, and nobody but the app's window gets a word, the name included.
       expect(await codeOf(await ask(`/api/bots/${OTHER}:scout`))).toBe("place_unsupported");
       const stranger = await ask(`/api/bots/${SERVER}:scout`, {}, null);
@@ -520,7 +519,7 @@ describe("places by key", () => {
       callerAuth = { kind: "loopback", scopes: [], companionDevice: "phone-1" };
       expect((await ask(`/api/bots/${SERVER}:scout`)).status).toBe(404);
       callerAuth = { kind: "loopback", scopes: [] };
-      expect(asked).toHaveLength(2);
+      expect(asked).toHaveLength(1);
 
       // Main takes the session away: the key is no place again, at once.
       listener({ data: { type: "openmausbot:place-session", place: SERVER, token: null } });
@@ -530,7 +529,16 @@ describe("places by key", () => {
       // A conversation still on screen is told about that server, never about My Cloud.
       expect(await after.json()).toMatchObject({ code: "place_unsupported", error: "This works on Mac mini's own page. Open it from the bot's menu." });
       expect(await (await ask(`/api/bots/${SERVER}:scout`, {}, null)).text()).not.toContain("Mac mini");
-      expect(asked).toHaveLength(2);
+      expect(asked).toHaveLength(1);
+      expect(proxy.hasSession()).toBe(true);
+
+      // A session the server no longer takes (the person signed out there, or removed the device) is dropped at the
+      // first refusal and never sent again; My Cloud's is left as it is.
+      listener({ data: { type: "openmausbot:place-session", place: SERVER, origin: serverUrl, token: SERVER_TOKEN, name: "Mac mini" } });
+      expect(await ask(`/api/bots/${SERVER}:gone`).then((gone) => gone.json())).toMatchObject({ code: "place_signin", errorKey: "serverError.place.signInAt", errorParams: { place: "Mac mini" } });
+      expect(proxy.hasSession(SERVER)).toBe(false);
+      expect(await codeOf(await ask(`/api/bots/${SERVER}:scout`))).toBe("place_unsupported");
+      expect(asked.map((one) => one.url)).toEqual(["/api/bots/scout?messages=80", "/api/bots/gone"]);
       expect(proxy.hasSession()).toBe(true);
     } finally {
       server.closeAllConnections();

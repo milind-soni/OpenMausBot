@@ -277,6 +277,15 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
   };
   const recall = (place: PlaceKey) => (name: string) => files.get(place)?.get(name);
 
+  /** A server answered that the session is no longer good there (the person signed out, or removed the device): it is
+   * dropped here at once, with its streams, and never sent again. Main opens a new one on the page's next ask. */
+  const spent = (place: PlaceKey, own: PlaceSession, upstream: Response): void => {
+    if (upstream.status !== 401 || place === CLOUD_PLACE || sessions.get(place) !== own) return;
+    for (const stop of streams.get(place) ?? []) stop.abort();
+    sessions.delete(place);
+    files.delete(place);
+  };
+
   /** The app's own window, from this server's own page: the only caller anything here answers. */
   const ownWindow = ({ req, auth }: Pick<RouteContext, "req" | "auth">): boolean =>
     auth.kind === "loopback" && auth.trust !== "service" && auth.companionDevice === undefined && ownerToken !== null
@@ -379,6 +388,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       return refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     }
     if (bytes) idle();
+    spent(place, own, upstream);
     try { await answer(ctx, place, upstream, bytes, idle); } catch {
       if (!res.headersSent) refuse(res, json, 502, "serverError.place.offline", "place_offline", place); else res.destroy();
     } finally { clearTimeout(timer); res.off("close", gone); }
@@ -407,7 +417,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     } catch {
       return stop.signal.aborted ? undefined : refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     }
-    if (!seed.ok) return answer(ctx, place, seed);
+    if (!seed.ok) { const refused = answer(ctx, place, seed); spent(place, own, seed); return refused; }
     const seeded = await seed.json().catch(() => null) as { bot?: Record<string, unknown> } | null;
     if (!record(seeded?.bot)) return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
     learnThreads(seeded.bot, threads);
@@ -420,7 +430,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       return stop.signal.aborted ? undefined : refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     }
     if (!upstream.ok || !upstream.body || !/^text\/event-stream\b/i.test(upstream.headers.get("content-type") ?? "")) {
-      if (!upstream.ok) return answer(ctx, place, upstream);
+      if (!upstream.ok) { const refused = answer(ctx, place, upstream); spent(place, own, upstream); return refused; }
       await upstream.body?.cancel().catch(() => {});
       return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
     }

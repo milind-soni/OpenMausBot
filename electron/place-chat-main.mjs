@@ -19,6 +19,13 @@
 // this computer's server was using it a moment before. Otherwise a sign-out goes only once the server at that address
 // answers with the identity the session was made at; one that can't be sent is kept, in memory, and sent when that
 // server is back.
+//
+// Before anything carries this window's sign-in to a server, the server at that address is asked who it is without any
+// sign-in, and must answer with the pinned identity: another server answering there is sent no cookie. The sessions
+// this computer made at a server are remembered by their ids (never their tokens) in a file, so one left by a crash or
+// a missed quit is removed the next time that server is seen. A session also goes when this window's sign-in at that
+// server ends, wherever the person signed out.
+import nodeFs from "node:fs";
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 import { serverRequests } from "./own-home-main.mjs";
 
@@ -33,6 +40,20 @@ const SERVER_KEY = /^s[0-9a-f]{8}$/;
 const CHECK_MS = 10_000;
 /** The most sign-outs kept for servers that could not be told yet. */
 const OWED_MAX = 20;
+/** The ids of sessions this computer made, kept by place so a leftover can be removed: `{ v: 1, made: { [key]: ids } }`. */
+export const PLACE_SESSIONS_FILE = "place-sessions.json";
+const SESSION_ID = /^[\w-]{1,64}$/;
+const MADE_MAX = 10;
+/** A change to this window's cookies is looked into this long after the last one. */
+const SIGN_IN_SETTLE_MS = 500;
+
+/** The ids file in the desktop app's own folder: read, and written whole, readable by this person only. */
+export function placeSessionsFile(file, fs = nodeFs) {
+  return {
+    read: () => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } },
+    write: (value) => { const temporary = `${file}.${process.pid}.tmp`; fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(temporary, file); },
+  };
+}
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -51,9 +72,11 @@ const record = (value) => value !== null && typeof value === "object" && !Array.
  * through the Admin (`wakeHome`). `server()`: this computer's server process, null while it is not running. `fetch`: this
  * window's own requests, with its sign-ins. `servers.place(key)`: the server of the person's own main lists under that
  * key now (own-places.mjs `place`), null for any other. `servers.tunnel(id)`: the state of that saved entry's ssh tunnel,
- * null for a server not reached through one.
+ * null for a server not reached through one. `made`: where the ids of the sessions made at servers are kept
+ * (placeSessionsFile). `signIns(changed)`: calls `changed(domain)` whenever a cookie of this window's is removed.
  */
-export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchImpl, servers = null, log = () => {}, now = Date.now, delay = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
+export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchImpl, servers = null, made = null, signIns = null, log = () => {}, now = Date.now, delay = (ms) => new Promise((done) => setTimeout(done, ms)),
+  later = setTimeout, cancelLater = clearTimeout }) {
   /** The open session: the Cloud and account it belongs to, and its token. */
   let session = null;
   let opening = null;
@@ -103,7 +126,8 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
       const response = await fetchImpl(`${old.origin}/api/auth/logout`, { method: "POST", redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(10_000),
         headers: { "content-type": "application/json", authorization: `Bearer ${old.token}`, ...BACKGROUND_HEADERS }, body: "{}" });
       await response.body?.cancel?.();
-    } catch {}
+      return response.ok === true;
+    } catch { return false; }
   }
 
   /** Each server's open session, by its place's key: the saved entry and identity it was made at, and its token. */
@@ -138,21 +162,64 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
    * `listed`: main lists that server at that address right now, as this computer's server was using it a moment ago, so
    * it is signed out at once (an app that is quitting has no time to ask first). */
   async function revoke(session, listed = false) {
-    if (listed || await stillThere(session)) return signOut(session);
+    if (listed || await stillThere(session)) return void (await signOut(session) && forgetMade(session));
     owed = [...owed.filter((other) => other.token !== session.token), session].slice(-OWED_MAX);
   }
   async function settleOwed() {
     for (const session of owed) {
       if (!(await stillThere(session))) continue;
       owed = owed.filter((other) => other !== session);
-      await signOut(session);
+      if (await signOut(session)) forgetMade(session);
     }
   }
 
-  async function mint(place) {
+  /** The ids of the sessions this computer made at each place, as the file has them. */
+  function madeIds() {
+    let value = null;
+    try { value = made?.read() ?? null; } catch {}
+    const kept = record(value) && value.v === 1 && record(value.made) ? value.made : {};
+    return Object.fromEntries(Object.entries(kept).filter(([key, ids]) => SERVER_KEY.test(key) && Array.isArray(ids)).map(([key, ids]) => [key, ids.filter((id) => typeof id === "string" && SESSION_ID.test(id)).slice(-MADE_MAX)]));
+  }
+  function keepMade(key, ids) {
+    if (!made) return;
+    const all = madeIds();
+    if (ids.length) all[key] = ids.slice(-MADE_MAX); else delete all[key];
+    try { made.write({ v: 1, made: all }); } catch (error) { log(`place chat: could not keep which sessions were made (${error?.message ?? error})`); }
+  }
+
+  /** A session signed out at its server is no leftover to remove later. */
+  function forgetMade(session) {
+    if (!session.key || !session.sid) return;
+    const ids = madeIds()[session.key] ?? [];
+    if (ids.includes(session.sid)) keepMade(session.key, ids.filter((id) => id !== session.sid));
+  }
+
+  /** Whether this window's sign-in at `place` is its one owner's right now. The server says who it is first, without
+   * any sign-in: only the pinned one is then sent the cookie. */
+  async function ownerThere(place) {
+    if (!(await stillThere(place))) return null;
     const at = serverRequests(place, fetchImpl);
     const who = await at.who();
-    if (!who.signedIn || !who.own || who.environmentId !== place.environmentId) throw new Error("not this person's own server now");
+    return who.signedIn && who.own && who.environmentId === place.environmentId ? at : false;
+  }
+
+  /** Removes the sessions this computer made at `place` before (a crash or a missed quit left them), all but `keep`. */
+  async function sweep(key, at, keep = null) {
+    const left = [];
+    for (const id of madeIds()[key] ?? []) {
+      if (id === keep) { left.push(id); continue; }
+      try { const gone = await at.call("DELETE", `/api/auth/sessions/${id}`, undefined, { timeoutMs: CHECK_MS }); if (!gone.ok && gone.status !== 404) left.push(id); } catch { left.push(id); }
+    }
+    keepMade(key, left);
+  }
+
+  async function mint(place, key) {
+    const at = await ownerThere(place);
+    if (!at) throw new Error(at === null ? "another server answers at that address, or none" : "not this person's own server now");
+    await sweep(key, at);
+    // The owner's own scopes and an ordinary device: a narrower or timed session (`tokenTtlMs`) is a script token to
+    // the server, which is not the owner's device there, so its turns would not carry the owner's name or reach a
+    // computer lent to that server. What bounds a leftover instead is the sweep above.
     const opened = await at.call("POST", "/api/auth/pairing", { label: PLACE_CHAT_LABEL }, { timeoutMs: PAIR_MS });
     const code = opened.ok && typeof opened.body?.code === "string" ? opened.body.code : null;
     if (!code) throw new Error(`no pairing code (${opened.status})`);
@@ -162,7 +229,9 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
     });
     const body = await response.json().catch(() => null);
     if (!response.ok || typeof body?.token !== "string" || !SESSION_TOKEN.test(body.token)) throw new Error(`pair refused (${response.status})`);
-    const session = { id: place.id, origin: place.origin, environmentId: place.environmentId, name: place.name, token: body.token };
+    const sid = typeof body.session?.id === "string" && SESSION_ID.test(body.session.id) ? body.session.id : null;
+    const session = { id: place.id, origin: place.origin, environmentId: place.environmentId, name: place.name, token: body.token, key, sid };
+    if (sid) keepMade(key, [...(madeIds()[key] ?? []), sid]);
     // The server that made the token says which one it is: any other, and the token is not kept.
     if (body.environment?.environmentId !== place.environmentId) { void revoke(session); throw new Error("another server answered"); }
     return session;
@@ -170,11 +239,47 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
 
   async function openServer(key, place, mine) {
     let session;
-    try { session = await mint(place); } catch (error) { log(`place chat: no session at a server (${error?.message ?? error})`); return { ok: false }; }
+    try { session = await mint(place, key); } catch (error) { log(`place chat: no session at a server (${error?.message ?? error})`); return { ok: false }; }
     if (mine !== epochOf(key) || !sameServer(reachable(key), session)) { void revoke(session); return { ok: false }; }
     held.set(key, session);
     tell({ origin: session.origin, token: session.token, name: session.name }, key);
+    watchSignIns();
     return { ok: true };
+  }
+
+  /** A held session goes once this window's sign-in at its server is no longer its owner's. */
+  async function recheck(key) {
+    const had = held.get(key), place = reachable(key);
+    if (!had || !sameServer(place, had)) return;
+    let at;
+    try { at = await ownerThere(place); } catch { return; }
+    if (at === false && held.get(key) === had) await closeServer(key);
+  }
+  let watching = false, settling = null;
+  const wanted = new Set();
+  function watchSignIns() {
+    if (watching || !signIns) return;
+    watching = true;
+    try {
+      signIns((domain) => {
+        const host = String(domain ?? "").replace(/^\./, "");
+        for (const [key, session] of held) { try { if (new URL(session.origin).hostname === host) wanted.add(key); } catch {} }
+        if (!wanted.size || settling) return;
+        settling = later(() => { settling = null; const keys = [...wanted]; wanted.clear(); for (const key of keys) void recheck(key).catch(() => {}); }, SIGN_IN_SETTLE_MS);
+        settling?.unref?.();
+      });
+    } catch (error) { log(`place chat: sign-ins not watched (${error?.message ?? error})`); }
+  }
+  /** The places already looked at for sessions an earlier run left behind. */
+  const swept = new Set();
+  async function sweepLeftovers() {
+    for (const key of Object.keys(madeIds())) {
+      if (swept.has(key) || held.has(key) || minting.has(key)) continue;
+      const place = reachable(key);
+      if (!place || place.state !== "ready") continue;
+      swept.add(key);
+      try { const at = await ownerThere(place); if (at) await sweep(key, at); else swept.delete(key); } catch { swept.delete(key); }
+    }
   }
 
   function closeServer(key) {
@@ -220,6 +325,7 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
     },
     /** The session is let go: at its place, and in this computer's server. With no `place`, every one. */
     close(place) {
+      if (place === undefined && settling) { cancelLater(settling); settling = null; wanted.clear(); }
       if (place === undefined) return Promise.all([this.close(CLOUD), ...[...new Set([...held.keys(), ...minting.keys()])].map(closeServer)]).then(() => {});
       if (place !== CLOUD) return closeServer(String(place));
       epoch += 1;
@@ -239,8 +345,10 @@ export function createPlaceChatMain({ cloud, grant, wake, server, fetch: fetchIm
       });
       // The session leaves this computer's server now; what is asked of the server it was made at follows.
       const before = owed;
-      return Promise.all(gone.map(closeServer)).then(() => (before.length ? settleOwed() : undefined));
+      return Promise.all(gone.map(closeServer)).then(() => (before.length ? settleOwed() : undefined)).then(() => sweepLeftovers());
     },
+    /** This window's sign-in at that place may have ended: its session goes if it has. */
+    recheck,
     /** Whether a session is open now (tests and the log). */
     open: (place = CLOUD) => (place === CLOUD ? session !== null : held.has(place)),
   };

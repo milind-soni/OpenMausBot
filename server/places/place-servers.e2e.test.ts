@@ -198,6 +198,8 @@ it("recovers after a sign-out: one revoked at the server is replaced on the next
   const [device] = await sessionsAt(mini);
   expect((await mini.as("DELETE", `/api/auth/sessions/${device!.id}`)).status).toBeLessThan(300);
   expect(await codeOf(await page(`/api/bots/${keyMini}:${ada.id}`))).toBe("place_signin");
+  // This computer's server dropped the refused session at once: the key is no place until main opens a new one.
+  expect(await codeOf(await page(`/api/bots/${keyMini}:${ada.id}`))).toBe("place_unsupported");
   expect(await together.openInPlace("computer", ada.id, { place: keyMini, fresh: true })).toEqual({ ok: true });
   const fresh = tokenOf(keyMini)!;
   expect(fresh).not.toBe(before);

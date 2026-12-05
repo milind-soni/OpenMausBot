@@ -31,8 +31,9 @@ function world(servers) {
     if (route === "POST /api/auth/pair") {
       if (server.pair) return server.pair();
       w.minted += 1;
-      return response(200, { token: `omb_sess_minted-token-${w.minted}`, environment: { environmentId: server.pairedAs ?? server.environmentId } });
+      return response(200, { token: `omb_sess_minted-token-${w.minted}`, session: { id: `device-${w.minted}` }, environment: { environmentId: server.pairedAs ?? server.environmentId } });
     }
+    if ((init.method ?? "GET") === "DELETE" && at.pathname.startsWith("/api/auth/sessions/")) return init.credentials === "include" && !server.signedOut ? response(server.gone?.includes(at.pathname) ? 404 : 200, { ok: true }) : response(401, {});
     if (route === "POST /api/auth/logout") return response(200, { ok: true });
     return response(404, {});
   };
@@ -43,7 +44,7 @@ function world(servers) {
 
 function chat(over = {}) {
   const w = world(over.servers ?? { [A]: { environmentId: ID_A } });
-  const f = { w, told: [], grants: 0, places: over.places ?? { [KEY_A]: { id: "a", origin: A, name: "Mac mini", environmentId: ID_A, state: "ready" } }, tunnels: over.tunnels ?? {} };
+  const f = { w, told: [], grants: 0, made: over.made ?? { value: null }, signInChanged: null, timers: [], places: over.places ?? { [KEY_A]: { id: "a", origin: A, name: "Mac mini", environmentId: ID_A, state: "ready" } }, tunnels: over.tunnels ?? {} };
   f.chat = createPlaceChatMain({
     cloud: () => ({ origin: CLOUD, account: "acct-a", asleep: false }),
     grant: async () => { f.grants += 1; return { origin: CLOUD, code: "cloud-code" }; },
@@ -51,6 +52,9 @@ function chat(over = {}) {
     server: () => ({ postMessage: (message) => f.told.push(message) }),
     fetch: w.fetch,
     servers: { place: (key) => f.places[key] ?? null, tunnel: (id) => (id in f.tunnels ? f.tunnels[id] : null) },
+    made: { read: () => f.made.value, write: (value) => { f.made.value = JSON.parse(JSON.stringify(value)); } },
+    signIns: (changed) => { f.signInChanged = changed; },
+    later: (run) => { f.timers.push(run); return {}; }, cancelLater: () => {},
     delay: async () => {},
   });
   return f;
@@ -61,7 +65,8 @@ test("a server's session is minted on the click with this window's sign-in there
   await settle();
   assert.deepEqual([f.w.asked, f.told], [[], []], "nothing at start");
   assert.deepEqual(await f.chat.ensure({ place: KEY_A }), { ok: true });
-  assert.deepEqual(f.w.asked.map((one) => one.route).sort(), ["GET /.well-known/openmausbot/environment", "GET /api/auth/session", "POST /api/auth/pair", "POST /api/auth/pairing"]);
+  assert.deepEqual(f.w.asked.map((one) => one.route).sort(), ["GET /.well-known/openmausbot/environment", "GET /.well-known/openmausbot/environment", "GET /api/auth/session", "POST /api/auth/pair", "POST /api/auth/pairing"]);
+  assert.deepEqual([f.w.asked[0].route, f.w.asked[0].credentials], ["GET /.well-known/openmausbot/environment", "omit"], "who it is, asked first and without any sign-in");
   const [pairing] = f.w.of(A, "POST /api/auth/pairing"), [pair] = f.w.of(A, "POST /api/auth/pair");
   assert.equal(pairing.credentials, "include", "the code is made as the window's own sign-in");
   assert.deepEqual(pairing.body, { label: PLACE_CHAT_LABEL }, "the owner's own scopes: no narrower, no access token");
@@ -93,6 +98,69 @@ test("a server that is not this person's own right now, or not the one listed, i
     assert.deepEqual(f.w.of(A, "POST /api/auth/pair"), []);
     assert.deepEqual(f.told, []);
   }
+});
+
+test("another server answering at a listed address is never sent this window's sign-in: it is asked who it is first, with none", async () => {
+  const f = chat({ servers: { [A]: { environmentId: ID_B } } });
+  assert.deepEqual(await f.chat.ensure({ place: KEY_A }), { ok: false });
+  assert.deepEqual(f.w.of(A).map((one) => [one.route, one.credentials, one.authorization]), [["GET /.well-known/openmausbot/environment", "omit", null]]);
+  // The same holds for a look at a held session after the address changed hands.
+  const g = chat();
+  await g.chat.ensure({ place: KEY_A });
+  g.w.servers[A] = { environmentId: ID_B };
+  g.w.asked.length = 0;
+  await g.chat.recheck(KEY_A);
+  assert.deepEqual(g.w.of(A).map((one) => [one.route, one.credentials, one.authorization]), [["GET /.well-known/openmausbot/environment", "omit", null]]);
+});
+
+test("a mint keeps the session's id, never its token, and the next one removes what this computer left there before", async () => {
+  const made = { value: null };
+  const f = chat({ made });
+  await f.chat.ensure({ place: KEY_A });
+  assert.deepEqual(made.value, { v: 1, made: { [KEY_A]: ["device-1"] } });
+  assert.equal(JSON.stringify(made.value).includes("omb_sess_"), false);
+  // The app is killed: nothing signs the session out. The next run's first click removes it before making its own.
+  const next = chat({ made });
+  next.w.minted = 1;
+  assert.deepEqual(await next.chat.ensure({ place: KEY_A }), { ok: true });
+  const routes = next.w.of(A).map((one) => one.route);
+  assert.ok(routes.indexOf("DELETE /api/auth/sessions/device-1") > routes.indexOf("GET /api/auth/session"), "only once the server proved it is the person's own");
+  assert.ok(routes.indexOf("DELETE /api/auth/sessions/device-1") < routes.indexOf("POST /api/auth/pairing"));
+  assert.equal(next.w.of(A, "DELETE /api/auth/sessions/device-1")[0].credentials, "include");
+  assert.deepEqual(next.w.of(A, "POST /api/auth/pairing")[0].body, { label: PLACE_CHAT_LABEL }, "an ordinary device of the owner's: no access-token term");
+  assert.deepEqual(made.value, { v: 1, made: { [KEY_A]: ["device-2"] } });
+  // With no click at all, the next look at the places removes it too, once per run.
+  const idle = chat({ made });
+  await idle.chat.reconcile();
+  assert.deepEqual(idle.w.of(A).filter((one) => one.route.startsWith("DELETE")).map((one) => one.route), ["DELETE /api/auth/sessions/device-2"]);
+  assert.deepEqual(made.value, { v: 1, made: {} });
+  assert.deepEqual(idle.told, []);
+  idle.w.asked.length = 0;
+  await idle.chat.reconcile();
+  assert.deepEqual(idle.w.asked, []);
+});
+
+test("the window signing out at a server, wherever it does, takes the session for that server's bots with it", async () => {
+  const f = chat({ servers: { [A]: { environmentId: ID_A }, [B]: { environmentId: ID_B } },
+    places: { [KEY_A]: { id: "a", origin: A, name: "Mac mini", environmentId: ID_A, state: "ready" }, [KEY_B]: { id: "b", origin: B, name: "VPS", environmentId: ID_B, state: "ready" } } });
+  assert.equal(f.signInChanged, null, "nothing is watched before a session is made");
+  await f.chat.ensure({ place: KEY_A });
+  await f.chat.ensure({ place: KEY_B });
+  // A cookie of some other site goes: nothing is asked of anyone.
+  f.w.asked.length = 0;
+  f.signInChanged("elsewhere.example.test");
+  assert.deepEqual([f.timers.length, f.w.asked.length], [0, 0]);
+  // The person signs out on the first server's own page: its cookie is removed.
+  f.w.servers[A].signedOut = true;
+  f.signInChanged(new URL(A).hostname);
+  f.signInChanged(`.${new URL(A).hostname}`);
+  assert.equal(f.timers.length, 1, "several cookie changes are one look");
+  f.timers.shift()();
+  await settle();
+  assert.deepEqual([f.chat.open(KEY_A), f.chat.open(KEY_B)], [false, true]);
+  assert.deepEqual(f.told.at(-1), { type: "openmausbot:place-session", place: KEY_A, token: null });
+  assert.deepEqual(f.w.of(A, "POST /api/auth/logout").map((one) => one.authorization), ["Bearer omb_sess_minted-token-1"], "and it is signed out there");
+  assert.deepEqual(f.w.of(B), [], "the other server is not asked");
 });
 
 test("a token another server answered with is not kept, told or sent anywhere", async () => {
