@@ -561,8 +561,12 @@ describe("start_thread on another model, reporting back", () => {
       expect([fromOther.status, fromOther.body.error]).toEqual([403, "Choose a teammate, not yourself"]);
       const { group } = (await api("POST", "/api/groups", { name: "Steer room", memberIds: [pm.id],
         setup: { bulletin: "", defaultResponder: { kind: "member", botId: pm.id } } })).body;
-      const viaRoom = await api("POST", "/api/internal/coordinate-bots", { botIds: [pm.id], message: "Faster.", thread: threadId, groupId: group.id }, later);
+      const conflict = await api("POST", "/api/internal/coordinate-bots", { botIds: [pm.id], message: "Faster.", thread: threadId, groupId: group.id }, later);
+      expect([conflict.status, conflict.body.error]).toEqual([400, "Choose a room or a personal thread, not both."]);
+      const beforeRoomAttempt = await messages(threadId);
+      const viaRoom = await api("POST", "/api/internal/coordinate-bots", { botIds: [pm.id], message: "Room steer must not arrive.", thread: threadId }, await mintedToken(pm.id, group.threadId));
       expect([viaRoom.status, viaRoom.body.error]).toEqual([403, "Choose a teammate, not yourself"]);
+      expect(await messages(threadId)).toEqual(beforeRoomAttempt);
       release("own-quiet");
       release(pm.threadId);
       // The follow-up reports back too: its result lands in the opener's chat and the opener resumes with it.
@@ -671,6 +675,54 @@ describe("coordinate_bots on a teammate", () => {
       expect((await api("PUT", "/api/config", { threads: { maxConcurrentPerBot: 2 } })).status).toBe(200);
     }
   }, 90_000);
+
+  it("limits new threads when a room fans out near its turn budget", async () => {
+    const sender = await createBot("BudgetSender", "gated");
+    const first = await createBot("BudgetFirst", "gated");
+    const second = await createBot("BudgetSecond", "gated");
+    try {
+      const created = await api("POST", "/api/groups", { name: "Budget room", memberIds: [sender.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: sender.id } } });
+      expect(created.status).toBe(201);
+      const token = await mintedToken(sender.id, created.body.group.threadId);
+      for (let n = 0; n < 4; n++) {
+        const result = await api("POST", "/api/internal/coordinate-bots", { botIds: [first.id], message: `Budget job ${n}`, thread: "new", reply: "none" }, token);
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+      }
+      const result = await api("POST", "/api/internal/coordinate-bots", { botIds: [first.id, second.id], message: "Budget fanout", thread: "new", reply: "none" }, token);
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      expect(result.body.receipts.map((receipt: { outcome: string }) => receipt.outcome)).toEqual(["queued", "failed"]);
+      expect((await botState(first.id)).tasks).toHaveLength(6);
+      expect((await botState(second.id)).tasks).toHaveLength(1);
+    } finally {
+      await cleanup([sender.id, first.id, second.id]);
+    }
+  }, 60_000);
+
+  it("counts a room's lane openings toward the same turn budget", async () => {
+    const sender = await createBot("LaneSender", "gated");
+    const mates = [] as any[];
+    for (let n = 1; n <= 6; n++) mates.push(await createBot(`LaneMate${n}`, "gated"));
+    try {
+      const created = await api("POST", "/api/groups", { name: "Lane budget room", memberIds: [sender.id, ...mates.map((mate) => mate.id)], setup: { bulletin: "", defaultResponder: { kind: "member", botId: sender.id }, completed: true } });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const token = await mintedToken(sender.id, created.body.group.threadId);
+      const handOff = (targets: any[]) => api("POST", "/api/internal/coordinate-bots",
+        { botIds: targets.map((mate) => mate.id), message: "Lane job", groupId: created.body.group.id, thread: "standing" }, token);
+      for (const pair of [mates.slice(0, 2), mates.slice(2, 4)]) {
+        const result = await handOff(pair);
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+        expect(result.body.receipts.map((receipt: { outcome: string }) => receipt.outcome)).toEqual(["queued", "queued"]);
+      }
+      const full = await handOff(mates.slice(4, 6));
+      expect(full.status, JSON.stringify(full.body)).toBe(200);
+      expect(full.body.receipts.map((receipt: { outcome: string }) => receipt.outcome)).toEqual(["queued", "failed"]);
+      expect(full.body.receipts[1].detail).toContain("which is the limit");
+      for (const mate of mates.slice(0, 5)) expect((await botState(mate.id)).tasks).toHaveLength(2);
+      expect((await botState(mates[5].id)).tasks).toHaveLength(1);
+    } finally {
+      await cleanup([sender.id, ...mates.map((mate) => mate.id)]);
+    }
+  }, 60_000);
 
   it("opens a peer thread through the threads route, refuses inaccessible peers and oversized batches, and does not duplicate a retried request", async () => {
     const pm = await createBot("Pam", "gated");
