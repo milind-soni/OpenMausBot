@@ -99,7 +99,7 @@ describe("compactConversation", () => {
       } as never,
       context: () => (options.compactAt === undefined ? undefined : { compactAt: options.compactAt }),
       directContext: (_bot, _thread, all) => all.filter((m) => m.kind === "text").map((m) => ({ id: m.id, role: m.role === "user" ? "user" as const : "assistant" as const, text: m.text ?? "" })),
-      latestCompaction: () => (options.applied ? { id: options.applied, summary: "", ...(options.record ?? {}) } : undefined) as never,
+            latestCompaction: () => (options.applied ? { id: options.applied, summary: "", ...options.record } : undefined) as never,
       nativeCompactTokens: () => 200_000,
       engineCompactionOn: () => options.engineCompactionOn ?? true,
       engineCompact: async (target, _signal, check) => {
