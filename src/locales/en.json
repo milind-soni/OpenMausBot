@@ -8745,6 +8745,7 @@
   "botAccess.people": "People with access",
   "botAccess.you": "{name} (you)",
   "botAccess.admins": "Admins can always see and edit every bot.",
+  "botAccess.ownBot": "This is your own MausBot: nobody else in the team can find it, admins included.",
   "botAccess.general": "General access",
   "botAccess.onlyAdded": "Only people added",
   "botAccess.onlyAddedHint": "Only the people above and the team's admins can find it.",
