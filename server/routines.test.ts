@@ -4595,3 +4595,17 @@ describe("schedule automations that keep one conversation", () => {
     expect(() => h.manager.create({ ...daily, sameConversation: true, schedule: { type: "limit_reset", engine: "claude" } as never })).toThrow("already continues its conversation");
   });
 });
+
+describe("one routine by its id (server/routines.ts)", () => {
+  it("is the routine listRoutines() gives, with its health, and nothing for an id no routine has", async () => {
+    const h = harness(Date.parse("2026-09-13T08:00:00Z"));
+    const input = () => ({ name: "Health check", prompt: "Check the fixture", botId: "maus-1", schedule: { type: "cron" as const, expression: "*/5 * * * *", timeZone: "UTC" } });
+    const first = h.manager.create(input()), second = h.manager.create({ ...input(), name: "Second" });
+    h.setNow(first.nextRunAt!); await h.manager.tick();
+    for (const id of [first.id, second.id]) expect(h.manager.routineById(id)).toEqual(h.manager.listRoutines().find((routine) => routine.id === id));
+    expect(h.manager.routineById("missing")).toBeUndefined();
+    // A copy, as the list's rows are: changing it changes nothing held.
+    h.manager.routineById(first.id)!.name = "changed";
+    expect(h.manager.routineById(first.id)!.name).toBe(first.name);
+  });
+});

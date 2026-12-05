@@ -403,9 +403,9 @@ export class RoutineManager {
   /** Files every saved routine and run names, unloaded rows too; null while routines.json is unreadable or a row's attachments are malformed, so nothing can clear them. */
   attachmentPaths(): string[] | null { return this.unreadable || this.malformedAttachments ? null : attachmentPathsOf([...this.routines, ...this.unloadedRoutines, ...this.runs]); }
 
-  listRoutines(): Routine[] {
-    return this.routines.map(routine => this.routineWithHealth(routine));
-  }
+  listRoutines(): Routine[] { return this.routines.map(routine => this.routineWithHealth(routine)); }
+  /** One routine as listRoutines() gives it, without working out every other routine's health: for a look made once per message. */
+  routineById(id: string): Routine | undefined { const routine = this.routines.find(candidate => candidate.id === id); return routine && this.routineWithHealth(routine); }
 
   clearFrozenResultsThreads(): void {
     if (!this.frozenPending) return;
