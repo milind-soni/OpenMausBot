@@ -26,7 +26,7 @@ import { PinnedMessagesMenu, pinnedPreview } from "./PinnedMessagesMenu";
 import { PlaceIcon } from "./PlaceIcon";
 import { roomMemberQueueTitle } from "./RoomQueueList";
 import { RoomWorkingFolderChip } from "./RoomWorkingFolder";
-import { Select } from "./Select";
+import { PopoverSelect } from "./PopoverSelect";
 import { GroupTaskPicker } from "./TaskPicker";
 import { ThreadPresenceFaces } from "./TeamPresence";
 import { RoomAudienceMark } from "./TeamPrivateChatsLine";
@@ -40,29 +40,32 @@ export function DefaultResponderSelect({ group, members }: { group: Group; membe
     dispatch({ type: "patchGroup", groupId: group.id, patch: { defaultResponder: chosenResponder(nextValue, responder) } });
   };
 
+  const choice = responderChoice(responder);
   return (
-    <Select
-      variant="pill"
-      size="sm"
+    <PopoverSelect
       className="shrink-0 max-w-[190px]"
       title={responderTitle(group, members, jevOn)}
       aria-label={t("room.responder.aria")}
-      value={responderChoice(responder)}
-      onChange={(event) => change(event.target.value)}
-    >
-      <optgroup label={t("room.responder.groupLead")}>
-        {members.map((member) => (
-          <option key={member.id} value={`member:${member.id}`}>
-            {t("room.responder.leadOption", { name: member.name })}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label={t("room.responder.groupBehavior")}>
-        <option value="auto">{jevOn ? t("room.responder.autoOption") : t("room.responder.autoOptionOff")}</option>
-        <option value="everyone">{t("room.responder.everyoneOption")}</option>
-        <option value="mentions">{t("room.responder.mentionsOption")}</option>
-      </optgroup>
-    </Select>
+      value={choice}
+      onValueChange={change}
+      sections={[
+        {
+          heading: t("room.responder.groupLead"),
+          options: members.map((member) => ({
+            value: `member:${member.id}`,
+            label: t("room.responder.leadOption", { name: member.name }),
+          })),
+        },
+        {
+          heading: t("room.responder.groupBehavior"),
+          options: [
+            { value: "auto", label: jevOn ? t("room.responder.autoOption") : t("room.responder.autoOptionOff") },
+            { value: "everyone", label: t("room.responder.everyoneOption") },
+            { value: "mentions", label: t("room.responder.mentionsOption") },
+          ],
+        },
+      ]}
+    />
   );
 }
 
