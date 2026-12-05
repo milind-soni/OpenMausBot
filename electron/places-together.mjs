@@ -13,7 +13,14 @@
 // own two pages show each other, a short preview of the bot's newest line (PREVIEW_MAX characters of plain words; never a
 // step, a card, a file or another bot's note): no whole message, address or token. A page names a bot by an id main listed itself; main opens only such an id, in a place of its own choosing.
 // A sleeping Cloud is never asked, since any request would wake it; it keeps the list it gave last.
+//
+// Every place of the person's own (own-places.mjs), behind `features.allPlaces`: this computer's page is also given
+// `places`, one entry per place, with the bots of each server that proved it is this person's alone. Only this computer's
+// own page gets it: My Cloud's page is served by the Cloud, and is told nothing of another server. `other` and every call
+// here stay as they are, for a page older than this app. With that flag off nothing of it is read, kept or sent.
 import nodeFs from "node:fs";
+
+import { createOwnPlaces, placesSeenFile } from "./own-places.mjs";
 
 import { asleepAnswer, BACKGROUND_HEADERS } from "./cloud-power.mjs";
 
@@ -236,14 +243,16 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  * list or the switch changed, so a page that draws it asks again. `address(home, botId)`: the address the link between
  * the two places gives that bot (electron/bot-link-main.mjs), or null while no link of this Cloud and account is on.
  * `inPlace`: the session this computer's server opens a My Cloud bot in place with (place-chat-main.mjs): readied on a
- * click from this computer's page, and let go whenever the lists are dropped.
+ * click from this computer's page, and let go whenever the lists are dropped. `own`: what own-places.mjs needs that only
+ * main has (the saved places, each ssh tunnel's state, My Cloud's address, the server that is home, and `seenFile`,
+ * where the last-seen rows are kept); without it no place but these two is ever listed.
  *
  * Security: My Cloud is never asked while it sleeps, since any request would wake it and run up its hours. It is asked
  * only right after the Admin said it is awake, at most once a minute, and only while the person is using the window. What
  * remains is a Cloud that fell asleep in the seconds since the Admin answered; one that only agreed to sleep answers so
  * itself and is left alone. Rows are kept for the Cloud and account they came from, and dropped the moment either changes.
  */
-export function createPlacesTogether({ pref, cloud, powerChecked, computer, local, cloudFetch, napped = () => {}, address = () => null, shown, focused, openPlace, send, changed, turnedOn = () => {}, commands = null, inPlace = null, now = Date.now,
+export function createPlacesTogether({ pref, cloud, powerChecked, computer, local, cloudFetch, napped = () => {}, address = () => null, shown, focused, openPlace, send, changed, turnedOn = () => {}, commands = null, inPlace = null, own: ownDeps = null, now = Date.now,
   setTimer = setInterval, clearTimer = clearInterval, later = setTimeout, cancelLater = clearTimeout, startQuietMs = START_QUIET_MS }) {
   /** What each place gave last: its rows, when, and how the last read went. */
   const kept = new Map();
@@ -285,8 +294,14 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
   /** The notice of the default is due on this computer's page: offered, never chosen, and not closed by this account. */
   const noticeDue = () => available() && !untouchable() && chosen() === null && !noted("done");
   const tell = () => { try { changed(); } catch {} };
+  /** A place the person turned off on its own (`places: { [key]: false }` beside the switch). */
+  const placeOff = (key) => { const { kept } = file(); return record(kept.places) && kept.places[key] === false; };
+  const { seenFile, ...ownNeeds } = ownDeps ?? {};
+  const own = ownDeps ? createOwnPlaces({ ...ownNeeds, seen: ownNeeds.seen ?? placesSeenFile(seenFile), local, account, switchedOn: () => !untouchable() && isOn(), placeOff, focused, changed: tell, now, startQuietMs,
+    rows: (body, key) => ({ bots: botRows(body, key), sections: placeSections(body), newBot: makesNewBots(body) }) }) : null;
 
   function forget() {
+    try { own?.forget(); } catch {}
     epoch += 1;
     kept.clear();
     reading.clear();
@@ -371,7 +386,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       }
     } catch { next = held("offline"); }
     if (mine !== epoch || !active()) return;
-    kept.set(home, { ...next, at: now() });
+    kept.set(home, { ...next, at: now(), ...(next.state === "ready" ? { seenAt: now() } : {}) });
     if (said(next) !== said(last)) tell();
   }
 
@@ -397,6 +412,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       sameScope();
       const place = placeShown();
       if (active() && place && focused()) void refresh(otherHome(place));
+      if (place === "computer") own?.look();
     }, LOOK_EVERY_MS);
     timer?.unref?.();
   }
@@ -445,6 +461,23 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     return { home, state, bots: (known?.bots ?? []).map((row) => addressed(row)), ...(known?.sections?.length ? { sections: known.sections } : {}), ...(typeof known?.newBot === "boolean" ? { newBot: known.newBot } : {}) };
   }
 
+  /** `base` with every place of the person's own, for this computer's page while the flag and the switch are on: this
+   * computer first (the page has its bots itself), My Cloud as `other` has it, then each own server. */
+  function withPlaces(base, here) {
+    if (!own || here !== "computer") return base;
+    own.look();
+    const servers = own.places();
+    if (!servers) return base;
+    const cloudHome = base.home === "cloud", serverHome = servers.some((place) => place.home);
+    const places = [{ key: "computer", kind: "this-computer", name: null, environmentId: null, state: "ready", lastSeenAt: null, bots: [], sections: [], newBot: true, here: true, ...(base.home === "computer" && !serverHome ? { home: true } : {}) }];
+    if (base.other) {
+      const { state, bots, sections = [], newBot = false } = base.other;
+      places.push({ key: "cloud", kind: "my-cloud", name: null, environmentId: null, state: state === "signin" ? "signed-out" : state === "loading" ? "reconnecting" : state, lastSeenAt: kept.get("cloud")?.seenAt ?? null,
+        ...(placeOff("cloud") ? { bots: [], sections: [], newBot: false, off: true } : { bots, sections, newBot }), ...(cloudHome ? { home: true } : {}) });
+    }
+    return { ...base, places: [...places, ...servers] };
+  }
+
   return {
     /** Whether the switch is on and both places exist: what anything else that joins the two places asks. */
     on: active,
@@ -465,12 +498,12 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
         // My Cloud as home: this computer's own workspace starts with the app (together-background.mjs), which the notice says.
         notice = { ...(noticeDue() ? { notice: true, ...(String(computer()).startsWith("profile:") ? { profileHome: true } : {}) } : {}), commands: lent };
       }
-      if (!active()) return { v: 1, available: available(), on: isOn(), here, other: null, ...notice };
+      if (!active()) return withPlaces({ v: 1, available: available(), on: isOn(), here, other: null, ...notice }, here);
       watch();
       void refresh(otherHome(here));
       // The person's home place, the same on both pages: the one list puts its bots first wherever the window is.
       const home = String(computer()).startsWith("profile:") ? "cloud" : "computer";
-      return { v: 1, available: true, on: true, here, home, other: otherOf(here), arranged: arrangedFor(account()), ...notice };
+      return withPlaces({ v: 1, available: true, on: true, here, home, other: otherOf(here), arranged: arrangedFor(account()), ...notice }, here);
     },
     /** The switch. Off forgets every list. Turned on from Settings on this computer's page, whose words say so, it also
      * lets My Cloud run commands here (`turnedOn`), so the two places work as one with one switch; the person turns that
@@ -483,10 +516,25 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       const { kept } = file(), who = account();
       write({ ...kept, v: 1, on: next, choices: { ...(record(kept.choices) ? kept.choices : {}), ...(who ? { [who]: next } : {}) } });
       if (next && !was && asking === "computer" && !listOnly) { try { turnedOn(); } catch {} }
+      if (!next) { try { own?.switchedOff(); } catch {} }
       sameScope();
       tell();
       return this.state(asking);
     },
+    /** One place turned off or back on, on its own, from this computer's page while every place is listed: My Cloud, or
+     * a server main has listed. Off, a server is not asked and no place lists bots in `places`; the one switch, `other`
+     * and the read of My Cloud stay as they are. */
+    setPlace(asking, key, value) {
+      if (asking !== "computer" || untouchable() || !own?.on() || !(key === "cloud" || own.knows(key))) throw new Error("Turn a place on or off from this computer's page.");
+      const { kept } = file(), places = { ...(record(kept.places) ? kept.places : {}) };
+      if (value === true) delete places[key]; else places[key] = false;
+      write({ ...kept, v: 1, places });
+      own?.forget();
+      tell();
+      return this.state(asking);
+    },
+    /** Main's own, for what opens a server's bot: the place and the row main listed (own-places.mjs), or null. */
+    ownPlaces: () => own,
     /** This computer's page shows the notice of the default: from now on it is on for this account. Nothing before this: an
      * app closed before the notice was seen has joined and linked nothing. Running commands here is left as it is. True
      * when it is on now. */
@@ -649,6 +697,7 @@ export function installPlacesTogether({ ipcMain, asking, together, rail = () => 
     if (value === true && page !== "computer") throw new Error("Turn this on from this computer's page.");
     return together.set(page, value === true, { listOnly: from === "notice" });
   });
+  ipcMain.handle("places-together:place", (event, key, value) => together.setPlace(side(event), String(key), value === true));
   ipcMain.handle("places-together:open", (event, botId) => together.open(side(event), String(botId)));
   ipcMain.handle("places-together:cloud-awake", (event) => together.cloudAwake(side(event)));
   ipcMain.handle("places-together:open-in-place", (event, botId, fresh) => together.openInPlace(side(event), String(botId), { fresh: fresh === true }));
