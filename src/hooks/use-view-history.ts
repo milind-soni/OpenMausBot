@@ -15,8 +15,9 @@ let steps: Steps = NO_STEPS;
 /** The place a Back or Forward press is opening (`key`), until the screen shows it for good. `via`: what the screen shows
  * if the bot or room keeps the conversation it had (a room meanwhile, until the server answers; a bot when opening the
  * other one fails). `to`: its index. `from`: the last index the screen showed for good, to go back to when it fails (a press
- * made while another is still opening keeps the first one's). `arrived`: the screen showed `key` while opening. */
-let landing: { key: string; via: string | null; to: number; from: number; arrived: boolean } | null = null;
+ * made while another is still opening keeps the first one's). `step`: the press's direction. `arrived`: the screen showed
+ * `key` while opening. */
+let landing: { key: string; via: string | null; to: number; from: number; step: 1 | -1; arrived: boolean } | null = null;
 /** The place and settled state the recorder last saw: it runs after every render and acts only when they change. */
 let seen: string | null = null;
 let latest: { state: PlaceOwners; dispatch: Dispatch } | null = null;
@@ -85,17 +86,22 @@ function roomKeptThread(state: PlaceOwners, room: AppState["groups"][number]): s
   return roomThreadShown({ ...state, forkPanel: null }, room);
 }
 
-/** Goes one place back (-1) or forward (1), past places whose bot or room is gone. False when there is none. */
-export function stepViewHistory(step: 1 | -1): boolean {
+/** Opens the next place one step from `base` that can still be opened. `from`: where to go back to if it fails. */
+function stepFrom(base: ViewHistory, step: 1 | -1, from: number): boolean {
   if (!latest) return false;
   const { state, dispatch } = latest;
-  const index = stepIndex(history, step, (place) => placeOpens(state, place));
+  const index = stepIndex(base, step, (place) => placeOpens(state, place));
   if (index === null) return false;
-  const place = history.entries[index]!;
-  landing = { key: placeKey(place), via: keptPlace(state, place), to: index, from: landing?.from ?? history.index, arrived: false };
-  setHistory({ ...history, index });
+  const place = base.entries[index]!;
+  landing = { key: placeKey(place), via: keptPlace(state, place), to: index, from, step, arrived: false };
+  setHistory({ ...base, index });
   openPlace(state, dispatch, place);
   return true;
+}
+
+/** Goes one place back (-1) or forward (1), past places whose bot or room is gone. False when there is none. */
+export function stepViewHistory(step: 1 | -1): boolean {
+  return stepFrom(history, step, landing?.from ?? history.index);
 }
 
 /** Keeps the list of places the person opened, for Back and Forward. The app mounts it once. */
@@ -116,10 +122,17 @@ export function useRecordViewHistory(state: AppState, dispatch: Dispatch): void 
         else landing.arrived = true;
         return;
       }
-      if (landing.via === key) {
-        // Opening it failed (gone, say) and the bot kept its conversation: the place is dropped so the next press goes past
-        // it, and the history is back where the press came from, nothing new recorded.
-        if (landing.arrived) { const { to, from } = landing; landing = null; setHistory(dropPlace(history, to, from)); }
+      // Only a settled screen tells a failed open apart: opening the kept conversation itself also shows it, still opening.
+      if (landing.via === key && settled) {
+        // Opening it failed (gone, say) and the bot kept its conversation: the place is dropped, and the same press goes on
+        // past it; with nothing there, the history is back where the press came from, nothing new recorded.
+        if (landing.arrived) {
+          const { to, from, step } = landing;
+          landing = null;
+          const dropped = dropPlace(history, to, from);
+          // After the drop, the places before `to` keep their index and the ones after it move down by one.
+          if (!stepFrom({ ...dropped, index: step < 0 ? to : to - 1 }, step, dropped.index)) setHistory(dropped);
+        }
         return;
       }
       landing = null;

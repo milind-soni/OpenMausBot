@@ -37,6 +37,12 @@ function failSwitch(): void {
   render();
 }
 
+/** The server answered: the bot shows the conversation it was opening. */
+function finishSwitch(): void {
+  state = { ...state, bots: (state.bots as unknown as Bot[]).map((bot) => ({ ...bot, threadId: bot.switchingTo ?? bot.threadId, switchingTo: undefined })) } as unknown as AppState;
+  render();
+}
+
 /** The room's conversation on screen changes (the person picked one, or the server answered a switch). */
 function roomShows(threadId: string): void {
   state = { ...state, groups: state.groups.map((room) => ({ ...room, threadId })) } as AppState;
@@ -142,7 +148,7 @@ it("is off when the only place left to go back to is gone", () => {
   expect(button("back").disabled).toBe(true);
 });
 
-it("a conversation that fails to open is dropped: Back goes past it, Forward stays", () => {
+it("a conversation that fails to open is dropped: the same Back press goes on past it, Forward stays", () => {
   render();
   dispatch({ type: "switchTask", botId: "a", threadId: "t0" });
   dispatch({ type: "switchTask", botId: "a", threadId: "t1" });
@@ -153,15 +159,31 @@ it("a conversation that fails to open is dropped: Back goes past it, Forward sta
   click("back");
   expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t1" });
   expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t1");
-  // The server could not open t1 (it was deleted): the bot keeps t2.
+  // The server could not open t1 (it was deleted): the bot keeps t2, and the press goes on to t0.
   failSwitch();
-  expect(button("forward").disabled).toBe(false);
-  click("back");
   expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t0" });
-  failSwitch();
+  finishSwitch();
   slowSwitch = false;
+  expect(button("forward").disabled).toBe(false);
+  click("forward");
+  expect((state.bots as unknown as Bot[])[0]!.threadId).toBe("t2");
   click("forward");
   expect(state.activeView).toBe("routines");
+});
+
+it("opening the conversation on screen while Back is still opening another keeps that other one in the history", () => {
+  render();
+  dispatch({ type: "switchTask", botId: "a", threadId: "t2" });
+  dispatch({ type: "switchTask", botId: "a", threadId: "t3" });
+  slowSwitch = true;
+  click("back");
+  expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t2");
+  // Before t2 arrives, the person opens t3 again from the sidebar; nothing failed.
+  dispatch({ type: "switchTask", botId: "a", threadId: "t3" });
+  finishSwitch();
+  slowSwitch = false;
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t2" });
 });
 
 it("a second press while the first is still opening goes back to the last place shown if it fails", () => {
