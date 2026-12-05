@@ -48,6 +48,7 @@ export const FONT_IDS = ["skin", "system", "inter", "poppins", "serif"] as const
 export const CHAT_WIDTH_IDS = ["standard", "wide", "full"] as const;
 /** The Enter-adds-a-line modes are for input methods that confirm a conversion with Enter (Japanese). */
 export const SEND_KEYS = ["enter", "shift-enter", "mod-enter"] as const;
+export const FOCUS_COMPOSER_KEYS = ["i", "shift-i", "off"] as const;
 export const PLACE_SWATCHES = ["blue", "green", "amber", "rose", "violet", "slate"] as const;
 export const TALK_KEYS = ["ctrl-opt-space", "ctrl-shift-space", "opt-shift-space"] as const;
 /** The composer's end buttons, by name, in the order Advanced mode may draw them; today's order is the default. */
