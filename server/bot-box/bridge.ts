@@ -14,7 +14,7 @@ export interface BridgeTools {
 
 /** The command the box runs: the bridges first, then the engine. `$0` is the engine so its argv passes through unchanged.
  * `relay` is the in-box path of a relay socket; socat cannot learn its target port per connection, so it takes the Node bridge. */
-export function bridgedCommand(tools: BridgeTools, bridges: readonly BoxBridge[], command: string, args: readonly string[], relay?: string): { command: string; args: string[] } {
+export function bridgedCommand(tools: BridgeTools, bridges: readonly BoxBridge[], command: string, args: readonly string[], relay?: string, options?: { clearRunAsNode?: boolean }): { command: string; args: string[] } {
   if (!bridges.length && !relay) return { command, args: [...args] };
   if (tools.socat && !relay) {
     // Each bridge keeps none of the engine's stdio: its own messages never reach the driver's stderr, and a bridge that
@@ -27,7 +27,7 @@ export function bridgedCommand(tools: BridgeTools, bridges: readonly BoxBridge[]
     const script = [...lines, wait, 'exec "$0" "$@"'].join("\n");
     return { command: "/bin/sh", args: ["-c", script, command, ...args] };
   }
-  return { command: tools.node, args: [tools.bridgeScript, ...bridges.map((bridge) => `--bridge=${bridge.port}=${inBoxSocket(bridge.name)}`), ...(relay ? [`--relay=${relay}`] : []), "--", command, ...args] };
+  return { command: tools.node, args: [tools.bridgeScript, ...bridges.map((bridge) => `--bridge=${bridge.port}=${inBoxSocket(bridge.name)}`), ...(relay ? [`--relay=${relay}`] : []), ...(options?.clearRunAsNode ? ["--clear-run-as-node"] : []), "--", command, ...args] };
 }
 
 /** A word for /bin/sh, single-quoted. */

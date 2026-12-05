@@ -1,10 +1,10 @@
 import { connect, createServer } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { openBridge, parseBridgeArgs } from "./box-bridge.ts";
+import { openBridge, parseBridgeArgs, runBridged } from "./box-bridge.ts";
 import { bridgedCommand, shellWord } from "./bridge.ts";
 
 const bridges = [{ name: "egress", port: 3128, socket: "/x/egress.sock" }, { name: "harness", port: 8799, socket: "/x/harness.sock" }];
@@ -41,6 +41,23 @@ linuxBox("the in-box bridge command", () => {
     expect(bridgedCommand({ socat: null, bridgeScript: "/b.js", node: "/n" }, [], "agy", [], "/run/omb/relay.sock")).toEqual({ command: "/n", args: ["/b.js", "--relay=/run/omb/relay.sock", "--", "agy"] });
   });
 
+  it("with clearRunAsNode: passes --clear-run-as-node only to the Node bridge", () => {
+    const nodeBridge = bridgedCommand({ socat: null, bridgeScript: "/app/box-bridge.js", node: "/usr/bin/node" }, bridges, "claude", ["-p"], undefined, { clearRunAsNode: true });
+    expect(nodeBridge).toEqual({
+      command: "/usr/bin/node",
+      args: ["/app/box-bridge.js", "--bridge=3128=/run/omb/egress.sock", "--bridge=8799=/run/omb/harness.sock", "--clear-run-as-node", "--", "claude", "-p"],
+    });
+    expect(parseBridgeArgs(nodeBridge.args.slice(1))).toEqual({
+      bridges: [{ port: 3128, socket: "/run/omb/egress.sock" }, { port: 8799, socket: "/run/omb/harness.sock" }],
+      clearRunAsNode: true,
+      command: ["claude", "-p"],
+    });
+
+    const socatBridge = bridgedCommand({ socat: "/usr/bin/socat", bridgeScript: "/app/box-bridge.js", node: "/usr/bin/node" }, bridges, "claude", ["-p"], undefined, { clearRunAsNode: true });
+    expect(socatBridge.command).toBe("/bin/sh");
+    expect(socatBridge.args).not.toContain("--clear-run-as-node");
+  });
+
   it("no bridges (a shared-network box): the engine as is", () => {
     expect(bridgedCommand({ socat: "/usr/bin/socat", bridgeScript: "/b.js", node: "/n" }, [], "chrome", ["--headless"])).toEqual({ command: "chrome", args: ["--headless"] });
   });
@@ -74,5 +91,29 @@ linuxBox("the Node bridge", () => {
 
   it("refuses a malformed argument", () => {
     expect(() => parseBridgeArgs(["--bridge=x"])).toThrow(/unexpected argument/);
+  });
+});
+
+describe("runBridged RunAsNode stripping", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+  it("strips ELECTRON_RUN_AS_NODE from the child only when --clear-run-as-node is set", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-bridge-env-"));
+    dirs.push(dir);
+    const outFile = join(dir, "env.json");
+    const prev = process.env.ELECTRON_RUN_AS_NODE;
+    process.env.ELECTRON_RUN_AS_NODE = "1";
+    try {
+      const code = `require('node:fs').writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({ runAsNode: process.env.ELECTRON_RUN_AS_NODE ?? null }))`;
+      await expect(runBridged(["--clear-run-as-node", "--", process.execPath, "-e", code])).resolves.toBe(0);
+      expect(JSON.parse(readFileSync(outFile, "utf8"))).toEqual({ runAsNode: null });
+
+      await expect(runBridged(["--", process.execPath, "-e", code])).resolves.toBe(0);
+      expect(JSON.parse(readFileSync(outFile, "utf8"))).toEqual({ runAsNode: "1" });
+    } finally {
+      if (prev === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+      else process.env.ELECTRON_RUN_AS_NODE = prev;
+    }
   });
 });

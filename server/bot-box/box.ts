@@ -181,7 +181,11 @@ export class BoxRunner {
     }
     const bridges = plan.net === "isolated" ? this.options.setup.bridges : [];
     const relay = plan.net === "isolated" && request.relay ? inBoxSocket(RELAY_SOCKET_NAME) : undefined;
-    const inner = bridgedCommand(this.options.bridge, bridges, request.command, request.args, relay);
+    const usesNodeBridge = (bridges.length > 0 || Boolean(relay)) && (!this.options.bridge.socat || Boolean(relay));
+    const electronRuntime = Boolean((process.versions as Record<string, string | undefined>).electron);
+    const bridgeNeedsRunAsNode = usesNodeBridge && electronRuntime && this.options.bridge.node === process.execPath && env.ELECTRON_RUN_AS_NODE !== "1";
+    if (bridgeNeedsRunAsNode) env.ELECTRON_RUN_AS_NODE = "1";
+    const inner = bridgedCommand(this.options.bridge, bridges, request.command, request.args, relay, bridgeNeedsRunAsNode ? { clearRunAsNode: true } : undefined);
     const brokered = this.broker(env, plan, request);
     try {
       const vouched = (request.allowEnv ?? []).filter((name) => /(?:KEY|TOKEN|SECRET)$/.test(name) && brokered.env[name] !== undefined && brokered.env[name] === request.env[name]);
