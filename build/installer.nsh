@@ -21,10 +21,13 @@
 ;
 ; Not a substitute for --no-sandbox (which disables renderer isolation and
 ; does not survive shortcut recreation): the sandbox stays enabled.
+;
+; icacls is called by its full $SYSDIR path: a bare name would let an
+; icacls.exe planted beside setup.exe (e.g. in Downloads) run first.
 
 !macro customInstall
-  nsExec::ExecToLog 'icacls "$INSTDIR" /grant *S-1-15-2-1:(OI)(CI)(RX) /T /C'
+  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant *S-1-15-2-1:(OI)(CI)(RX) /T /C'
   Pop $R0
-  nsExec::ExecToLog 'icacls "$INSTDIR" /grant *S-1-15-2-2:(OI)(CI)(RX) /T /C'
+  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /grant *S-1-15-2-2:(OI)(CI)(RX) /T /C'
   Pop $R0
 !macroend
