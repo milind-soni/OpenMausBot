@@ -180,7 +180,10 @@ describe("GET /api/threads/:id/job", () => {
     f.session.live = false;
     f.rows = [f.root({ status: "completed" })];
     f.store.setTaskActivity(f.botId, f.threadId, "idle");
-    expect(await signedOut).toEqual({ status: 401, body: { error: "unauthorized: this session has expired or was revoked" } });
+    expect(await signedOut).toEqual({
+      status: 401,
+      body: { error: "unauthorized: this session has expired or was revoked", errorKey: "serverError.auth.sessionRevoked" },
+    });
 
     f.session.live = true;
     f.rows = [f.root()];

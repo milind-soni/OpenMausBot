@@ -16,24 +16,29 @@ appendFileSync(join(home, 'calls.jsonl'), JSON.stringify({ args, home, configDir
 if (args.join(' ') === 'auth status --json') {
   if (mode === 'status-broken') { process.stdout.write('not json\\n'); process.exit(0); }
   if (mode === 'status-error-out') { process.stdout.write(JSON.stringify({ loggedIn: false }) + '\\n'); process.exit(2); }
-  const signedIn = mode === 'already' || existsSync(join(home, 'authenticated'));
+  const signedIn = mode.startsWith('already') || existsSync(join(home, 'authenticated'));
   process.stdout.write(JSON.stringify({ loggedIn: signedIn, authMethod: signedIn ? 'claude.ai' : undefined }) + '\\n');
   process.exit(signedIn ? 0 : 1);
 } else if (args.join(' ') === 'auth login') {
   writeFileSync(join(home, 'pid'), String(process.pid));
   if (mode === 'no-url') { setInterval(() => {}, 1000); }
   else {
-    process.stdout.write('Opening browser to sign in…\\n');
+    process.stdout.write('\\u001b[1mOpening browser to sign in…\\u001b[0m\\n');
     const link = mode === 'evil' ? 'https://evil.example/oauth/authorize?code=true' : 'https://claude.com/cai/oauth/authorize?code=true&client_id=fixture&state=abc';
     process.stdout.write('If the browser didn\\'t open, visit: ' + link + '\\n');
     process.stdout.write('Paste code here if prompted > ');
+    if (mode === 'already-crash') setTimeout(() => process.exit(1), 100);
     let buffered = '';
     process.stdin.setEncoding('utf8');
     process.stdin.on('data', (chunk) => {
       buffered += chunk;
       if (!buffered.includes('\\n')) return;
       const code = buffered.split('\\n')[0].trim();
-      if (code === 'GOODCODE#abc') {
+      if (mode === 'echo') {
+        // A terminal-style echo, wrapped at 16 columns and written in pieces.
+        for (let at = 0; at < code.length; at += 16) process.stdout.write(code.slice(at, at + 16) + (at + 16 < code.length ? '\\r\\n' : '\\n'));
+      }
+      if (code.startsWith('GOODCODE')) {
         writeFileSync(join(home, 'authenticated'), 'fixture only');
         process.stdout.write('Login successful\\n');
         process.exit(0);
@@ -129,7 +134,9 @@ describe("Claude server-owned sign-in", () => {
     expect(start.flowId).toMatch(/^[0-9a-f-]{36}$/);
     expect((await controller.start()).flowId).toBe(start.flowId);
     await controller.complete(start.flowId!, " GOODCODE#abc\n");
-    expect(await controller.get(start.flowId!)).toEqual({ phase: "succeeded", flowId: start.flowId, authorizationUrl: null, expiresAt: null });
+    const done = await controller.get(start.flowId!);
+    expect(done).toMatchObject({ phase: "succeeded", flowId: start.flowId, authorizationUrl: null, expiresAt: null });
+    expect(done.output).not.toContain("Login successful");
     expect(refreshed).toBe(1);
     expect(calls().map((call) => call.args)).toEqual([["auth", "status", "--json"], ["auth", "login"], ["auth", "status", "--json"]]);
     expect(calls().every((call) => call.home === home && call.configDir === join(home, ".claude"))).toBe(true);
@@ -245,10 +252,57 @@ describe("Claude server-owned sign-in", () => {
     });
   });
 
-  it("does not replace a working login", async () => {
+  it("signs an account that is already signed in in again, and counts only a code the CLI took", async () => {
     const controller = create("already");
-    expect((await controller.start()).phase).toBe("succeeded");
-    expect(calls().map((call) => call.args)).toEqual([["auth", "status", "--json"]]);
+    const start = await controller.start();
+    expect(start).toMatchObject({ phase: "waiting", authorizationUrl: expect.stringContaining("https://claude.com/") });
+    expect(calls().map((call) => call.args)).toEqual([["auth", "status", "--json"], ["auth", "login"]]);
+    await controller.complete(start.flowId!, "GOODCODE#abc");
+    expect((await controller.get(start.flowId!)).phase).toBe("succeeded");
+
+    const again = await controller.start();
+    expect(again.flowId).not.toBe(start.flowId);
+    await expect(controller.complete(again.flowId!, "WRONGCODE#abc")).rejects.toThrow(/did not accept that code/);
+    expect((await controller.get(again.flowId!)).phase).toBe("failed");
+  });
+
+  it("never reads the sign-in from before as this one's when the CLI stops without a code", async () => {
+    const controller = create("already-crash");
+    const start = await controller.start();
+    await expect.poll(async () => (await controller.get(start.flowId!)).phase, { timeout: 5000 }).toBe("failed");
+  });
+
+  it("shows the CLI's own lines up to the code, without escape codes, and nothing it writes once it has the code", async () => {
+    const code = "GOODCODE-Zq81TfPw3LmXv0Rk7YsJ#st4te";
+    const controller = create("echo");
+    const start = await controller.start();
+    const before = await controller.get(start.flowId!);
+    expect(before.output?.[0]).toBe("Opening browser to sign in…");
+    expect(before.output).toContainEqual(expect.stringContaining("https://claude.com/cai/oauth/authorize"));
+    await controller.complete(start.flowId!, code);
+    const after = await controller.get(start.flowId!);
+    expect(after.phase).toBe("succeeded");
+    expect(after.output).toEqual(before.output);
+    const said = JSON.stringify(after);
+    for (let at = 0; at + 4 <= code.length; at++) expect(said, code.slice(at, at + 4)).not.toContain(code.slice(at, at + 4));
+    expect([said.includes("\u001b"), said.includes("\\u001b")]).toEqual([false, false]);
+  });
+
+  it("shows why Claude Code refused a code", async () => {
+    const controller = create();
+    const start = await controller.start();
+    await expect(controller.complete(start.flowId!, "WRONGCODE#abc")).rejects.toThrow(/did not accept that code/);
+    const status = await controller.get(start.flowId!);
+    expect(status).toMatchObject({ phase: "failed", message: expect.stringMatching(/did not accept that code/) });
+    expect(status.output).not.toContain("Invalid authorization code");
+    expect(JSON.stringify(status)).not.toContain("WRONGCODE");
+  });
+
+  it("says the link expired, and to start again", async () => {
+    const controller = create("success", { lifetimeMs: 1500 });
+    const start = await controller.start();
+    await expect.poll(async () => (await controller.get(start.flowId!)).phase, { timeout: 5000 }).toBe("expired");
+    expect(await controller.get(start.flowId!)).toMatchObject({ message: "This sign-in link expired. Start again.", reason: "expired" });
   });
 
   it("never shows a link that is not Anthropic's, and times out instead", async () => {

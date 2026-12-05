@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronRight, ChevronUp, Download, Lightbulb, Loade
 import type { Bot, InstanceInfo } from "@/state/store";
 import type { EffortLevel } from "../../shared/wire";
 import type { MenuGroup, MenuModelRow, SimpleMenu } from "@/lib/simple-model-menu";
-import { favoriteKey, toggleFavoriteModel, useFavoriteModels } from "@/lib/favorite-models";
+import { FavoriteStar } from "./FavoriteStar";
 import { modelOptionLabel } from "@/lib/model-label";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -51,27 +51,6 @@ function RowLines({ label, children }: { label: ReactNode; children?: ReactNode 
   );
 }
 
-/** Stays where it is when pressed: the row moves up the next time the menu opens, not under the pointer. The arrow away
- * from the start of the line moves from its row to it and back (model-menu-keys.ts); it shows while either has keyboard focus. */
-export function FavoriteStar({ instanceId, model, name }: { instanceId: string; model: string; name: string }) {
-  const favorite = useFavoriteModels().has(favoriteKey(instanceId, model));
-  return (
-    <button
-      type="button"
-      data-model-favorite
-      tabIndex={-1}
-      aria-pressed={favorite}
-      aria-label={t(favorite ? "model.favorite.remove" : "model.favorite.add", { name })}
-      title={t(favorite ? "model.favorite.remove" : "model.favorite.add", { name })}
-      onClick={() => toggleFavoriteModel(instanceId, model)}
-      className={cn("absolute end-1.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-ink-tertiary hover:text-ink",
-        favorite ? "opacity-100" : "opacity-0 group-hover/model:opacity-100 touch:opacity-100 focus-visible:opacity-100 peer-focus-visible/row:opacity-100")}
-    >
-      <Star size={13} aria-hidden="true" className={cn(favorite && "fill-current")} />
-    </button>
-  );
-}
-
 function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: MenuModelRow; onPick: SimpleMenuActions["onPick"] }) {
   const { option } = row;
   const reason = row.blocked ? t(option.needsCliUpdate ? "chat.claudeUpdate.offer" : "model.orgBlocked") : undefined;
@@ -97,7 +76,7 @@ function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: Men
       </RowLines>
       {row.current && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>
-    {!row.blocked && <FavoriteStar instanceId={instance.instanceId} model={option.id} name={modelOptionLabel(option)} />}
+    <FavoriteStar instanceId={instance.instanceId} model={option.id} name={modelOptionLabel(option)} />
     </div>
   );
 }
@@ -296,7 +275,19 @@ export function SimpleModelMenu(props: SimpleModelMenuProps) {
               </RowLines>
             </button>
           )}
-          {top && menu.groups.length > 0 && <div role="separator" className={MENU_SEPARATOR} />}
+          {top && (menu.favorites.length > 0 || menu.groups.length > 0) && <div role="separator" className={MENU_SEPARATOR} />}
+
+          {menu.favorites.length > 0 && (
+            <div role="group" aria-labelledby={`${idPrefix}-favorites`} data-model-favorites className="mb-1 flex flex-col gap-0.5">
+              <div id={`${idPrefix}-favorites`} className={MENU_LABEL}>
+                <Gutter><Star size={14} className="fill-current" aria-hidden="true" /></Gutter>
+                <span className="min-w-0 truncate">{t("model.favorites")}</span>
+              </div>
+              {menu.favorites.map(({ instance, row }) => (
+                <MenuModel key={`${instance.instanceId}\n${row.option.id}`} instance={instance} row={row} onPick={props.onPick} />
+              ))}
+            </div>
+          )}
 
           {menu.groups.map((group, index) => {
             const labelId = `${idPrefix}-group-${index}`;

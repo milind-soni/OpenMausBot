@@ -82,6 +82,18 @@ export function UpdatesRow({ title = t("settings.updates.title") }: { title?: st
   );
 }
 
+export function AutoUpdatesRow() {
+  const s = useUpdaterState();
+  const setAutomatic = window.ogb?.updater?.setAutomatic;
+  if (!s || !setAutomatic) return null;
+  const on = s.automatic !== false;
+  return (
+    <SettingRow title={t("settings.updates.automatic")} subtitle={t("settings.updates.automaticShort")}>
+      <Switch checked={on} aria-label={t("settings.updates.automatic")} onClick={() => void setAutomatic(!on)} />
+    </SettingRow>
+  );
+}
+
 function useNewBotEffort() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const current = state.config?.newBots?.effort ?? "";
@@ -189,19 +201,16 @@ function ReplayAppTourButton({ label = t("settings.welcome.appTour") }: { label?
   );
 }
 
-/** The two tours, one row each, each with its one Replay. */
+/** The app tour's row, with its one Replay. */
 export function ReplayTourRow() {
-  const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
-  // A team member's app has no tours of its own to replay.
-  if (state.config?.team) return null;
-  return <>
+  const team = useStoreSelector((s) => Boolean(s.config?.team));
+  // A team member's app has no tour of its own to replay.
+  if (team) return null;
+  return (
     <SettingRow title={t("settings.welcome.appTour")} subtitle={t("settings.welcome.appTourLine")}>
       <ReplayAppTourButton label={t("settings.welcome.replayShort")} />
     </SettingRow>
-    <SettingRow title={t("settings.welcome.replay")} subtitle={t("settings.welcome.subtitleShort")}>
-      <button type="button" onClick={() => dispatch({ type: "toggleWelcome", open: true })} className="ui-button">{t("settings.welcome.replayShort")}</button>
-    </SettingRow>
-  </>;
+  );
 }
 
 export function LanguageRow({ simple = false }: { simple?: boolean }) {

@@ -13,6 +13,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # A draft runs only the static checks (scripts/ci-scope.mjs); marking it ready for review runs the rest.
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue runs CI on the PR merged onto the current main BEFORE it
   # lands, so a PR that is green alone but red together with what just
   # merged is stopped in the queue instead of on main (that shape reddened
@@ -74,6 +76,7 @@ jobs:
       vitest_os: ${{ steps.scope.outputs.vitest_os }}
       vitest_matrix: ${{ steps.scope.outputs.vitest_matrix }}
       packaged_server_os: ${{ steps.scope.outputs.packaged_server_os }}
+      draft: ${{ steps.scope.outputs.draft }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,8 +200,9 @@ jobs:
     # windows label (the account runs only five macOS jobs at a time), main
     # pushes and merge groups Linux and Windows, and the full lane (nightly,
     # manual runs, the release lane) all three. A pull request that
-    # cannot affect a platform's results leaves it out, and one that changes
-    # only translations runs the locale tests alone. On a Boat VM the static
+    # cannot affect a platform's results leaves it out, one that changes
+    # only translations runs the locale tests alone, and one that changes only
+    # the renderer runs the renderer's tests in two shards. On a Boat VM the static
     # job runs the Linux entries itself. Linux runs every file;
     # Windows and macOS run every file but the e2e files that test only OMB's
     # own logic (OMB_VITEST_E2E=host, scripts/testing/host-e2e.ts). The split
@@ -219,8 +223,10 @@ jobs:
     # their recorded seconds on that platform, about 6 minutes a Linux shard
     # (four files at once); a Windows shard runs two files at once. The cap
     # catches a hang, not normal suite growth; Windows runners are about 1.45x
-    # slower and vary more.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || 30 }}
+    # slower and vary more. A macOS shard runs one file at a time and took 24 to
+    # 30 minutes in December 2026, so its cap is 40; more shards would wait,
+    # since the account runs five macOS jobs at a time.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || matrix.os == 'macos-latest' && 40 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@ff378ebe6b225b0680b81c1ad4498ae0d1d3a5e3 # v6.0.10
@@ -418,6 +424,12 @@ jobs:
               return result !== expected;
             });
             if (bad.length) { console.error(`\n${bad.length} required job(s) did not pass: ${bad.map(([job]) => job).join(", ")}`); process.exit(1); }
+            // A draft runs the static checks only. Its green would stay on the commit once the draft is marked ready, and the
+            // pull request could merge on it before the gate of the new run reports, so a draft is red until then.
+            if (needs.static.outputs.draft === "true") {
+              console.error("\n::error title=Draft pull request::Only the static checks ran. Mark the pull request ready for review to run CI, or add the full-ci label and re-run.");
+              process.exit(1);
+            }
           '
 
   cloudflared-linux-arm64:
@@ -525,6 +537,10 @@ jobs:
       - run: pnpm test
         env:
           RELAY_FUZZ_MS: ${{ github.event_name == 'schedule' && '600000' || '20000' }}
+      - name: Rust relay fmt + clippy
+        run: pnpm lint:rust
+      - name: Rust relay unit + blackbox tests
+        run: pnpm test:rust
 
   deploy-composio-broker:
     # Only deploys on push to upstream main. PRs run the control-plane tests

@@ -283,6 +283,8 @@ export interface PreviewStreamClient {
   /** False when the socket is not open and the message was dropped. */
   readonly send: (input: PreviewStreamInput) => boolean;
   readonly stop: () => void;
+  /** The server answers a `probe` sent through this client. */
+  readonly answersProbes?: boolean;
 }
 
 /** A viewer that may operate sizes the page while it watches, and may restart or wake it; the person holding the browser
@@ -488,6 +490,7 @@ export function createPreviewStreamClient(
   connect();
 
   return {
+    answersProbes: true,
     send: (input) => {
       if (input.type === "resize") size = { width: input.width, height: input.height };
       else if (input.type === "frameCap") cap = { width: input.maxWidth, height: input.maxHeight };

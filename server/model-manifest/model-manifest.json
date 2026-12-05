@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-24T06:00:00Z",
+  "updatedAt": "2026-12-03T05:00:00Z",
   "engines": {
     "claude": {
-      "default": "claude-sonnet-5",
+      "default": "claude-sonnet-5-5",
       "models": [
         {
           "id": "claude-fable-5-2",
@@ -111,6 +111,42 @@
           "id": "grok-4.5",
           "name": "Grok 4.5",
           "status": "current"
+        }
+      ]
+    },
+    "grokBuild": {
+      "default": "auto",
+      "models": [
+        {
+          "id": "auto",
+          "name": "Auto",
+          "status": "current"
+        },
+        {
+          "id": "composer-2.5",
+          "name": "Composer 2.5",
+          "status": "current"
+        },
+        {
+          "id": "composer-2.5-fast",
+          "name": "Composer 2.5 Fast",
+          "status": "current"
+        },
+        {
+          "id": "gpt-5.3-codex",
+          "name": "Codex 5.3",
+          "status": "current"
+        },
+        {
+          "id": "claude-sonnet-5-thinking-high",
+          "name": "Claude Sonnet 5 1M Thinking",
+          "status": "current"
+        },
+        {
+          "id": "grok-4.7",
+          "name": "Grok 4.7",
+          "status": "current",
+          "contextWindow": 500000
         }
       ]
     },
@@ -445,6 +481,27 @@
       "outputPerMillion": 2.4,
       "asOf": "2026-09-23",
       "source": "https://platform.minimax.io/docs/guides/pricing-paygo"
+    },
+    "deepseek-flash": {
+      "inputPerMillion": 0.3,
+      "cachedInputPerMillion": 0.006,
+      "outputPerMillion": 1.2,
+      "asOf": "2026-12-02",
+      "source": "https://api-docs.deepseek.com/quick_start/pricing"
+    },
+    "deepseek-v4-flash": {
+      "inputPerMillion": 0.3,
+      "cachedInputPerMillion": 0.006,
+      "outputPerMillion": 1.2,
+      "asOf": "2026-12-02",
+      "source": "https://api-docs.deepseek.com/quick_start/pricing"
+    },
+    "deepseek-v4-pro": {
+      "inputPerMillion": 1.32,
+      "cachedInputPerMillion": 0.044,
+      "outputPerMillion": 3.96,
+      "asOf": "2026-12-02",
+      "source": "https://api-docs.deepseek.com/quick_start/pricing"
     },
     "openai/gpt-6-astra": {
       "inputPerMillion": 10,

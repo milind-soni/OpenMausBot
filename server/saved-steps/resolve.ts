@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { elementPath, treeDegraded, wholeTree, type WireElement } from "./driver-wire.ts";
+import { elementPath, treeDegraded, treeElements, wholeTree, type WireElement } from "./driver-wire.ts";
 import { KEY_TOOLS, holdsTypedText, type AppIdentity, type ElementIdentity, type RecipeStep } from "./rules.ts";
 
 /** `gate`: the computer's control gate refused the call (a person holds it, another turn has it): the step was not tried. */
@@ -137,13 +137,15 @@ export async function resolveStep(step: RecipeStep, caller: ComputerCaller, sign
   args.window_id = windowId.value;
   if (!element) return { ok: true, args };
 
-  const state = await caller.call("get_window_state", { pid: pid.value, window_id: windowId.value, include_screenshot: false }, signal);
+  // Cua Driver 0.37–0.41 send only a markdown tree by default; `elements` carries what a field holds.
+  const state = await caller.call("get_window_state", { pid: pid.value, window_id: windowId.value, include_screenshot: false, tree_format: "elements" }, signal);
   if (!state.ok) return state;
   const tree = state.structured;
   if (tree.pid !== pid.value || tree.window_id !== windowId.value) return fail("the computer answered for a different window");
   if (treeDegraded(tree)) return fail(`${window.title} could not be read reliably`);
   if (!wholeTree(tree)) return fail(`only part of ${window.title} could be read`);
-  const found = matchElement(tree.elements, element);
+  const elements = treeElements(tree);
+  const found = matchElement(elements, element);
   const target = `"${element.label}" (${element.role}) in ${window.title}`;
   if (!found.ok) return found.reason === "none" ? missing(`no ${target}`) : fail(`more than one ${target}`);
   const { element_token: token, element_index: index } = found.value;
@@ -151,7 +153,7 @@ export async function resolveStep(step: RecipeStep, caller: ComputerCaller, sign
   if (token === undefined) return fail(`${target} has no element token to act on`);
   // Safety invariant: set_value replaces what a field holds, and a repeat never replaces someone's text.
   if (step.tool === "set_value" && holdsTypedText(element.role)) {
-    const held = heldValue(tree.elements, index);
+    const held = heldValue(elements, index);
     if (held === undefined) return fail(`could not read what ${target} holds`);
     if (held !== "" && held !== step.args.value) return fail(`${target} already holds other text`);
   }

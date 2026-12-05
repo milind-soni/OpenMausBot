@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { closeFilePreview, forgetFilePreviews, moveFilePreview, useFilePreview, type FilePreview } from "@/lib/file-preview";
 import { t } from "@/lib/i18n";
 import { useRoomPanel } from "@/lib/room-panel";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { PANEL_MIN_WIDTH, useComputerPanelResize } from "./computer-panel-resize";
 import { FilePreviewContent } from "./HtmlFilePreview";
 
@@ -18,8 +18,11 @@ export function FilePreviewPanel({ threadId }: { threadId: string | undefined })
   const preview = useFilePreview();
   const appPreview = useAppPreview();
   const roomPanel = useRoomPanel();
-  const { state } = useStore();
-  const otherPanel = state.computerOpen || state.settingsOpen || state.inspectorOpen || state.activityOpen || appPreview !== null || roomPanel !== null;
+  const { otherOpen, activeView } = useStoreSelector((s) => ({
+    otherOpen: s.computerOpen || s.settingsOpen || s.inspectorOpen || s.activityOpen,
+    activeView: s.activeView,
+  }), sameFields);
+  const otherPanel = otherOpen || appPreview !== null || roomPanel !== null;
   const hadOtherPanel = useRef(otherPanel);
   useEffect(() => {
     if (otherPanel && !hadOtherPanel.current) closeFilePreview();
@@ -32,7 +35,7 @@ export function FilePreviewPanel({ threadId }: { threadId: string | undefined })
     shownThread.current = threadId;
   }, [threadId]);
   useEffect(() => forgetFilePreviews, []);
-  if (!preview || otherPanel || state.activeView !== "chat") return null;
+  if (!preview || otherPanel || activeView !== "chat") return null;
   return <FilePane key={`${preview.message.threadId}:${preview.message.messageId}:${preview.path}`} preview={preview} />;
 }
 

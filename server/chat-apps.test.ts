@@ -882,5 +882,51 @@ describe("a live folder page", () => {
       vi.useRealTimers();
     }
   });
-});
 
+  it("disarms the 5-second live folder timer when no live pages exist and re-arms when one is shown", async () => {
+    vi.useFakeTimers();
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    try {
+      const fake = fakeStore();
+      const base = mkdtempSync(join(tmpdir(), "omb-live-idle-"));
+      const dash = join(base, "dash");
+      mkdirSync(dash, { recursive: true });
+      writeFileSync(join(dash, "index.html"), "<h1>Idle</h1>");
+      const liveRows = vi.fn((): Array<{ threadId: string; messageId: string }> => []);
+      let roots: readonly string[] | null = [base];
+      const apps = createChatApps({
+        store: fake.store,
+        dataDir: mkdtempSync(join(tmpdir(), "omb-chat-apps-")),
+        references: () => [],
+        liveRows,
+        liveRoots: () => roots,
+      });
+      opened.push(apps);
+      // One startup timer checks persisted liveRows, then disarms once none are found.
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(liveRows).toHaveBeenCalledTimes(1);
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+
+      // Creating a live folder page re-arms the 5s timer.
+      const shown = await apps.createAppCard({
+        bot: SCOUT,
+        threadId: THREAD,
+        input: { tool: "show_html", title: "Dash", path: "dash", live: true },
+        folders: async () => ({ roots: [base], vmWorkspace: null }),
+      });
+      expect(shown).toMatchObject({ ok: true });
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+
+      // Once the bot can no longer read the folder, the page stops being live and the timer disarms again.
+      roots = null;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      setIntervalSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});

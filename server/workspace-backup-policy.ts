@@ -40,6 +40,17 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
   return restored;
 }
 
+/** A mailbox store or key as a backup made before their exclusion can carry them: read, never installed. */
+export function legacyMailboxCredentialPath(path: string): boolean {
+  return /^(?:email\.json\.enc|email-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase());
+}
+
+/** The database a later release keeps threads in (registry.db, its WAL, shared memory and journal), named by the top
+ * folder entry of a path: derived from bots.json and groups.json while they still hold every thread. A workspace backup
+ * that carries it (one made by this release, or 0.1.195, on a folder a later release used) is restored without it,
+ * never refused for it. */
+export const threadRowsFile = (path: string): boolean => /^registry\.db(?:-wal|-shm|-journal)?$/i.test(path.split("/")[0]!);
+
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
@@ -48,8 +59,11 @@ export function excludedWorkspaceAuthPath(path: string): boolean {
   if (/^boat-sign-in\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Bot API keys saved for teammates on other servers stay on the server they were saved on, like any other credential.
   if (/^remote-teammates\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
-  // Saved website logins and their key never leave the computer they were saved on, nor does the key sealing webhook secrets.
-  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // Saved website logins and their key never leave the computer they were saved on, nor does the key sealing webhook secrets
+  // or the Grok Bot connector's key.
+  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // A mailbox's sealed store and the key beside it: together they would restore its passwords in the clear.
+  if (legacyMailboxCredentialPath(path)) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud's kept rules: a restored Cloud asks the Admin for the ones in force now.

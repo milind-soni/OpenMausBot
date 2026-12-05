@@ -187,6 +187,9 @@ describe("which AI carries on while one is limited", () => {
     const keyed = { "codex-2": { environment: { OPENAI_API_KEY: "sk-test" } } } as unknown as InstanceConfigMap;
     expect(takeover({ engines: () => [CODEX, secondCodex], configs: () => keyed, chosen: () => [on("codex-2", "gpt-6")] }).instance.backups("kai", on("codex", "gpt-6")),
       "a pay-per-use key on the same AI is fine as a backup the person chose").toEqual([on("codex-2", "gpt-6")]);
+    const mainKeyed = { codex: { environment: { OPENAI_API_KEY: "sk-test" } } } as unknown as InstanceConfigMap;
+    expect(takeover({ engines: () => [CODEX, secondCodex], configs: () => mainKeyed, chosen: () => [on("codex-2", "gpt-6")] }).instance.backups("kai", on("codex", "gpt-6")),
+      "a subscription sign-in may take over from a pay-per-use key on the same AI").toEqual([on("codex-2", "gpt-6")]);
   });
 
   it("has none for an AI it doesn't know", () => {
@@ -194,11 +197,11 @@ describe("which AI carries on while one is limited", () => {
   });
 
   it("says why it left out each backup the person chose, and leaves the choice as it was", () => {
-    const unread = engine("cursor", "cursorAgent", ["auto"], { snapshot: { state: "unavailable", reason: "not read yet" } });
+    const unread = engine("kimi", "kimiAgent", ["auto"], { snapshot: { state: "unavailable", reason: "not read yet" } });
     const fewerTools = engine("claude", "claudeAgent", ["claude-opus-5-5"], { capabilities: { agentsMcp: true } as unknown as TakeoverEngine["capabilities"] });
     const secondCodex = engine("codex-2", "codex", ["gpt-6"]);
-    const chosen = [on("codex", "gpt-6-mini"), on("gone", "m"), on("cursor", "auto"), on("codex-2", "gpt-6"), on("claude", "claude-opus-5-5"),
-      on("opencode", "go-gone"), on("opencode", "go-default"), on("cursor", "auto")];
+    const chosen = [on("codex", "gpt-6-mini"), on("gone", "m"), on("kimi", "auto"), on("codex-2", "gpt-6"), on("claude", "claude-opus-5-5"),
+      on("opencode", "go-gone"), on("opencode", "go-default"), on("kimi", "auto")];
     const { instance } = takeover({ engines: () => [CODEX, unread, secondCodex, fewerTools, GO], chosen: () => chosen });
     const weighed = instance.weighBackups("kai", on("codex", "gpt-6"));
     expect(weighed.backups).toEqual([on("opencode", "go-default")]);
@@ -206,7 +209,7 @@ describe("which AI carries on while one is limited", () => {
     expect(weighed.skipped, "each once, in the person's order").toEqual([
       { selection: on("codex", "gpt-6-mini"), why: "limited" },
       { selection: on("gone", "m"), why: "not-configured" },
-      { selection: on("cursor", "auto"), why: "not-ready", detail: "not read yet" },
+      { selection: on("kimi", "auto"), why: "not-ready", detail: "not read yet" },
       { selection: on("codex-2", "gpt-6"), why: "same-plan" },
       { selection: on("claude", "claude-opus-5-5"), why: "missing-capability", detail: "The backup does not support all of this AI's tools and attachments." },
       { selection: on("opencode", "go-gone"), why: "unknown-model" },
@@ -214,14 +217,14 @@ describe("which AI carries on while one is limited", () => {
   });
 
   it("names what keeps a backup from running: the refusal before a sign-in, which a custom endpoint never needs", () => {
-    const custom = engine("cursor", "cursorAgent", ["auto"], { access: "custom", snapshot: { state: "available", authenticated: false } });
+    const custom = engine("kimi", "kimiAgent", ["auto"], { access: "custom", snapshot: { state: "available", authenticated: false } });
     const signedOutCodex = engine("codex-2", "codex", ["gpt-6"], { snapshot: { state: "available", authenticated: false } });
     const signedOutBlocked = engine("codex-3", "codex", ["gpt-6"], { snapshot: { state: "available", authenticated: false } });
-    const blocked = new Set(["cursor", "codex-3"]);
+    const blocked = new Set(["kimi", "codex-3"]);
     const { instance } = takeover({ engines: () => [CLAUDE, custom, signedOutCodex, signedOutBlocked], context: { refusal: (one) => blocked.has(one.instanceId) ? "Your organisation blocks this endpoint." : undefined },
-      chosen: () => [on("cursor", "auto"), on("codex-2", "gpt-6"), on("codex-3", "gpt-6")] });
+      chosen: () => [on("kimi", "auto"), on("codex-2", "gpt-6"), on("codex-3", "gpt-6")] });
     expect(instance.weighBackups("kai", on("claude", "claude-opus-5-5")).skipped).toEqual([
-      { selection: on("cursor", "auto"), why: "not-ready", detail: "Your organisation blocks this endpoint." },
+      { selection: on("kimi", "auto"), why: "not-ready", detail: "Your organisation blocks this endpoint." },
       { selection: on("codex-2", "gpt-6"), why: "not-ready", detail: "signed out" },
       { selection: on("codex-3", "gpt-6"), why: "not-ready", detail: "Your organisation blocks this endpoint." },
     ]);
@@ -246,14 +249,14 @@ describe("which AI carries on while one is limited", () => {
     const lines: string[] = [];
     const { instance } = takeover({ log: (line) => lines.push(line) });
     instance.passedOver(KAI, on("codex", "gpt-6"), "engine", [
-      { selection: on("cursor", "auto"), why: "not-ready", detail: "not read yet" },
+      { selection: on("kimi", "auto"), why: "not-ready", detail: "not read yet" },
       { selection: on("claude", "claude-opus-5-5"), why: "probe-timed-out" },
     ]);
     instance.passedOver(KAI, on("codex", "gpt-6"), "engine", []);
     instance.passedOver(KAI, on("codex", "gpt-6"), "engine", [{ selection: on("ollama", "llama"), why: "not-ready", detail: "Can't reach Ollama at http://me:hunter2pass@10.0.0.5:11434" }]);
     expect(lines.pop(), "an address's credential stays out of the log").not.toContain("hunter2pass");
     expect(lines).toEqual([
-      "limit takeover: Kai (kai) on codex/gpt-6 (engine) passed over backup cursor/auto: not-ready (not read yet)",
+      "limit takeover: Kai (kai) on codex/gpt-6 (engine) passed over backup kimi/auto: not-ready (not read yet)",
       "limit takeover: Kai (kai) on codex/gpt-6 (engine) passed over backup claude/claude-opus-5-5: probe-timed-out",
     ]);
   });

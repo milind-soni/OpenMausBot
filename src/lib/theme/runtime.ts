@@ -1,6 +1,6 @@
 // The window's custom theme: colours painted over the skin's tokens, the theme's CSS after the app's own, kept in step
 // with the server through `theme` frames. Every way back lives here, outside anything a theme's CSS can hide.
-import { SAFE_LOOK_PARAM, THEME_COLOR_ROLES, themeFileSchema, type ActiveTheme, type ThemeFile } from "../../../shared/theme";
+import { parseThemeFile, SAFE_LOOK_PARAM, THEME_COLOR_ROLES, type ActiveTheme, type ThemeFile } from "../../../shared/theme-tokens";
 import { readColorScheme } from "../color-scheme";
 import { DEFAULT_SKIN_CHOICE, SKIN_IDS, applySkinChoice, readSkin, resolveSkin, subscribeSkin, THEME_SKINS, wearSkin, type SkinChoice } from "../skins";
 import { accentPalette, canvasPalette, modeOf } from "./palette";
@@ -115,8 +115,8 @@ export function wearTheme(next: WornTheme | null): void {
 function cachedTheme(): WornTheme | null {
   try {
     const raw = JSON.parse(storage("localStorage")?.getItem(CACHE_KEY) ?? "null") as { id?: unknown; theme?: unknown } | null;
-    const theme = themeFileSchema.safeParse(raw?.theme);
-    return typeof raw?.id === "string" && theme.success ? { id: raw.id, theme: theme.data } : null;
+    const theme = parseThemeFile(raw?.theme);
+    return typeof raw?.id === "string" && theme ? { id: raw.id, theme } : null;
   } catch {
     return null;
   }
@@ -128,8 +128,8 @@ export async function loadTheme(): Promise<void> {
     const res = await serverFetch("/api/themes/active", { headers: { accept: "application/json" } });
     if (!res.ok) return;
     const active = (await res.json()) as ActiveTheme;
-    const theme = active.theme ? themeFileSchema.safeParse(active.theme) : null;
-    wearTheme(active.id && theme?.success ? { id: active.id, theme: theme.data } : null);
+    const theme = active.theme ? parseThemeFile(active.theme) : null;
+    wearTheme(active.id && theme ? { id: active.id, theme } : null);
   } catch {
   }
 }
