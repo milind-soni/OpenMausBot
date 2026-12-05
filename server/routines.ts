@@ -404,8 +404,8 @@ export class RoutineManager {
   attachmentPaths(): string[] | null { return this.unreadable || this.malformedAttachments ? null : attachmentPathsOf([...this.routines, ...this.unloadedRoutines, ...this.runs]); }
 
   listRoutines(): Routine[] { return this.routines.map(routine => this.routineWithHealth(routine)); }
-  /** One routine as listRoutines() gives it, without working out every other routine's health: for a look made once per message. */
-  routineById(id: string): Routine | undefined { const routine = this.routines.find(candidate => candidate.id === id); return routine && this.routineWithHealth(routine); }
+  /** The routine as it is held now, for a look made once per message: no health worked out and no copy made, so it is only read. */
+  routineHeld(id: string): Readonly<Routine> | undefined { return this.routines.find(candidate => candidate.id === id); }
 
   clearFrozenResultsThreads(): void {
     if (!this.frozenPending) return;
