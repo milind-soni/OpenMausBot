@@ -12733,7 +12733,7 @@
   "room.thread.resize": "Ridimensiona conversazione",
   "room.thread.closedBy": "Chiuso da {name} · {when}",
   "settings.features.error": "Impossibile salvare. Controlla la connessione e riprova.",
-  "skillBurger.pill.cooking": "In cottura… {count}",
+  "skillBurger.pill.cooking": "In preparazione… {count}",
   "skillBurger.pill.add": "Aggiungi",
   "skillBurger.pill.running": "In esecuzione… {count}",
   "skillBurger.pill.stopped": "Fermato",
