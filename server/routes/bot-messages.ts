@@ -44,6 +44,8 @@ import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import type { ReviewReport } from "../skill-review.ts";
+import { refineFocus } from "../review-signals.ts";
 
 type RunningInstance = ReturnType<ProviderRegistry["get"]>;
 
@@ -66,6 +68,8 @@ export interface BotMessageRouteDeps {
   /** On a Team Cloud shared bot chat: true when a line @-tags teammates without tagging the bot, so the line is posted without waking the bot. */
   skipBotForPersonMention?(bot: BotRecord, threadId: string, text: string, mentions?: readonly string[]): boolean;
   routines(): RoutineManager | null;
+  reviewSkillsNow?(botId: string, threadId: string, focus?: string): Promise<ReviewReport> | null;
+  reviewSkillsLine?(botId: string, threadId: string, state: "started" | "nothing" | "queued" | "failed"): void;
   handoffs: Pick<Handoffs, "current" | "steered">;
   /** The turn running in a thread now, as its runtime events name it. */
   liveTurn(threadId: string): string | undefined;
@@ -342,6 +346,21 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           }
         : undefined;
       const sender = messageSender(auth);
+      const refine = !guarded && !press && !appSent && !pointed ? refineFocus(text) : null;
+      const review = refine !== null ? deps.reviewSkillsNow?.(bot.id, threadId, refine || undefined) ?? null : null;
+      if (review) {
+        const message = store.appendMessage(threadId, {
+          role: "user", kind: "text", text,
+          ...(sender ? { sender } : {}),
+          ...(sendId ? { sendId } : {}),
+        });
+        deps.reviewSkillsLine?.(bot.id, threadId, "started");
+        void review.then((report) => {
+          if (report.state === "applied") return;
+          deps.reviewSkillsLine?.(bot.id, threadId, report.state === "nothing" ? "nothing" : report.state === "queued" || report.state === "deferred" ? "queued" : "failed");
+        }, () => deps.reviewSkillsLine?.(bot.id, threadId, "failed"));
+        return json(res, 202, { ok: true, threadId, message });
+      }
       if (!guarded && !press && !appSent && !pointed && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
         if (sendId) {
           const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
@@ -551,6 +570,19 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (threadBusy(bot.id, bot.threadId)) return json(res, 409, userError("serverError.chat.busyFresh"));
       if (phoneSecretSubmissions.hasThread(bot.threadId)) return json(res, 409, userError("serverError.chat.savingCredential"));
       return json(res, 200, { ok: true, message: startFresh(store, bot.id, bot.threadId), threadId: bot.threadId });
+    }
+
+    m = path.match(/^\/api\/bots\/([\w-]+)\/skill-review$/);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      requirePinnedClientThread(m[1], body?.threadId);
+      const bot = requestedTaskBot(m[1], body?.threadId);
+      const notYours = cloudThreadRefusal(auth, bot.threadId);
+      if (notYours) return json(res, 403, { error: notYours });
+      const focus = typeof body?.focus === "string" ? body.focus.slice(0, 500) : undefined;
+      const report = deps.reviewSkillsNow?.(bot.id, bot.threadId, focus);
+      if (!report) return json(res, 409, { error: "Skill review is off." });
+      return json(res, 200, { threadId: bot.threadId, ...(await report) });
     }
 
     m = path.match(/^\/api\/bots\/([\w-]+)\/context$/);

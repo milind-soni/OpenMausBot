@@ -111,6 +111,12 @@ describe("scoring and thresholds", () => {
 describe("committed live scenarios", () => {
   it("parse and keep the offline gate off by default", () => {
     expect(loadLiveScenarios().map((scenario) => scenario.id).sort()).toEqual([
+      "live-asked-review-ask-refine-focus",
+      "live-asked-review-miss-list-skills",
+      "live-asked-review-miss-refine-copy",
+      "live-asked-review-miss-remember",
+      "live-asked-review-miss-review-pr",
+      "live-asked-review-miss-save-skill",
       "live-delegation-lane",
       "live-open-ended-judge",
       "live-reply-dead-link",
