@@ -280,8 +280,8 @@ export class RefIndex {
 const SECRET_TARGET = /pass|pwd|otp|one.?time|2fa|mfa|security.?code|verif\w*.?code|cvc|cvv|card.?num|cc.?num|\bpin\b|ssn|secret|token/iu;
 
 /** Typed text is scrubbed of held secrets and masked outright for any field that looks secret. */
-export function stepLabel(tool: string, args: Record<string, unknown>, ref?: { role: string; name: string }, focus?: Focus | null): string {
-  const q = (text: unknown) => JSON.stringify(sanitizePageText(String(text ?? ""), 80));
+export function stepLabel(tool: string, args: Record<string, unknown>, ref?: { role: string; name: string }, focus?: Focus | null, botId?: string): string {
+  const q = (text: unknown) => JSON.stringify(sanitizePageText(String(text ?? ""), 80, botId));
   const selector = typeof args.selector === "string" ? args.selector : "";
   const element = ref
     ? `${ref.name.trim() ? `the ${q(ref.name.trim())} ` : "a "}${sanitizePageText(ref.role, 40) || "element"}`
@@ -290,7 +290,7 @@ export function stepLabel(tool: string, args: Record<string, unknown>, ref?: { r
     const raw = String(args.text ?? "");
     const hint = `${ref?.role ?? ""} ${ref?.name ?? ""} ${selector}`;
     if (SECRET_TARGET.test(hint) || focus?.secret) return "••••";
-    return q(redactSecretsInText(scrubHeldSecrets(raw)));
+    return q(redactSecretsInText(scrubHeldSecrets(raw, botId), botId));
   };
   switch (tool.replace(/^agent_browser_/u, "")) {
     case "open": return typeof args.url === "string" && args.url ? `Opened ${sanitizeUrl(args.url) || "a page"}` : "Opened the browser";
@@ -312,7 +312,7 @@ export function stepLabel(tool: string, args: Record<string, unknown>, ref?: { r
     case "eval": return "Ran a script on the page";
     case "close": return "Closed the browser";
     case "restart_browser": return "Restarted the browser";
-    default: return `Used ${sanitizePageText(tool, 60)}`;
+    default: return `Used ${sanitizePageText(tool, 60, botId)}`;
   }
 }
 
@@ -445,7 +445,7 @@ export class BrowserSteps {
       state.noDaemon = !probe && state.aliveBefore === false;
       if (!probe?.connected || !state.action) return state;
       const read = this.reader(target, probe.port);
-      state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null);
+      state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null, false, call.ctx?.botId);
       await this.health.clear(call.session, read);
       if (ON_TARGET.has(call.tool) && typeof call.args.selector === "string" && call.args.selector) {
         state.disabled = (await read({ action: "isenabled", selector: call.args.selector }))?.data?.enabled === false;
@@ -536,15 +536,15 @@ export class BrowserSteps {
         this.inputLog.record({ who: "bot", reason: "typed_not_landed", what: tool, engine: "agent-browser", transport: "tools", session: call.session });
       }
       this.health.setPage(call.session, page?.url ?? null, page?.loadedAt ?? null);
-      const delta = await this.health.read(call.session, read, call.ctx?.threadId ?? null, state.noDaemon);
+      const delta = await this.health.read(call.session, read, call.ctx?.threadId ?? null, state.noDaemon, call.ctx?.botId);
       if (this.ports.takeStarted(call.session)) await this.started(call, steps, true, out);
       const pageHost = this.health.pageHost(call.session);
       const late = state.late ? this.health.visible(call.session, state.late) : null;
       const visible = delta ? this.health.visible(call.session, delta) : null;
       const refused = [late, visible].some((seen) => seen?.requests.some((request) => request.status === 403 && request.type.toLowerCase() === "document"));
       const lines = [
-        late ? healthLine(late, [], "late", SETTLE_CAP_MS / 1000, pageHost) : null,
-        visible ? healthLine(visible, recording ? unansweredWorthSaying(pending) : [], state.action ? "after" : "late", SETTLE_CAP_MS / 1000, pageHost) : null,
+        late ? healthLine(late, [], "late", SETTLE_CAP_MS / 1000, pageHost, call.ctx?.botId) : null,
+        visible ? healthLine(visible, recording ? unansweredWorthSaying(pending) : [], state.action ? "after" : "late", SETTLE_CAP_MS / 1000, pageHost, call.ctx?.botId) : null,
         refused && !attachesToChrome(call.spec.env) && this.shellForWantOfChrome() ? SHELL_REFUSED : null,
         browserEgress.takeNotice(call.session),
       ];
@@ -645,11 +645,11 @@ export class BrowserSteps {
       v: 1, step, at: state.startedAt, botId: ctx.botId, botName: sanitizePageText(ctx.botName, 100),
       threadId: ctx.threadId, generation: ctx.generation, turnId: ctx.turnId(),
       tool: call.tool, kind: call.tool.replace(/^agent_browser_/u, ""),
-      action: ctx.label ? sanitizePageText(ctx.label, 200) : stepLabel(call.tool, call.args, ref, labelFocus(state.geometry?.focus ?? null, geometry?.focus ?? null)),
+      action: ctx.label ? sanitizePageText(ctx.label, 200, ctx.botId) : stepLabel(call.tool, call.args, ref, labelFocus(state.geometry?.focus ?? null, geometry?.focus ?? null), ctx.botId),
       ok: facts.ok,
       target: state.target ? { ...state.target, box: state.box } : null,
       page: geometry ? {
-        url: sanitizeUrl(geometry.url), title: sanitizePageText(scrubHeldSecrets(geometry.title), 200), viewport,
+        url: sanitizeUrl(geometry.url), title: sanitizePageText(scrubHeldSecrets(geometry.title, ctx.botId), 200, ctx.botId), viewport,
         scrollBefore: state.geometry ? { x: state.geometry.sx, y: state.geometry.sy } : null, scrollAfter: { x: geometry.sx, y: geometry.sy }, navigated,
       } : null,
       marker, markerWhy: why,

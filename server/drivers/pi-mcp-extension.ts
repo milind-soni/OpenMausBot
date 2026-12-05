@@ -6,7 +6,9 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { allowsTool, canUseMcpServer, parseToolScope, type ToolIdentity } from "../../shared/tool-scope.ts";
 import { ASK_USER_TOOL, formatQuestionAnswers, MAX_OPTIONS, MAX_QUESTIONS, parseAskQuestions } from "../../shared/ask-question.ts";
-import { CALL_TOOL, directoryCallTarget, isDirectoryTool } from "../mcp-directory.ts";
+import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, type DirectoryResult } from "../mcp-directory.ts";
+import { planToolMenu, type MenuOptions } from "../mcp-tool-menu.ts";
+import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { REMOTE_MCP_STARTUP_MS } from "../mcp-http.ts";
 import { modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { mcpContentToPiContent, type PiToolContent } from "../mcp-tool-content.ts";
@@ -23,6 +25,12 @@ interface McpServerDef {
   startupMs?: number;
 }
 
+/** The server the tool search's own tools are named under. */
+const SEARCH_SERVER = "mcp";
+/** Built-ins always listed up front, lower first: the agents server, then the computer, then the browser and the connected
+ * apps' own search and run tools. */
+const PI_CORE_SERVERS: Readonly<Record<string, number>> = { agents: 0, computer: 1, browser: 2, composio: 2, [OWN_APPS_SERVER]: 2 };
+
 interface McpConfig {
   mcpServers?: Record<string, McpServerDef>;
   toolScope?: unknown;
@@ -30,6 +38,8 @@ interface McpConfig {
   approvalMode?: string;
   /** Register the ask_user tool: the driver sets it when the turn may ask. */
   askUser?: boolean;
+  /** Lists the tools that fit up front and reaches the rest through one tool search; without it every tool is listed. */
+  menu?: MenuOptions;
 }
 
 interface McpTool {
@@ -622,7 +632,8 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   let enforcementFailed = false;
   const clients: StdioMcp[] = [];
   const serverEntries = Object.entries(config.mcpServers ?? {}).filter(([name]) => scope === undefined || canUseMcpServer(scope, name));
-  const allowed = (name: string) => scope === undefined || (directoryTools.has(name)
+  const searchTools = new Set<string>();
+  const allowed = (name: string) => scope === undefined || searchTools.has(name) || (directoryTools.has(name)
     ? canUseMcpServer(scope, directoryTools.get(name)!)
     : allowsTool(scope, identities.get(name) ?? { kind: "native", name }));
 
@@ -713,24 +724,65 @@ export default async function (pi: PiExtensionApi): Promise<void> {
     }),
   );
 
-  for (const mount of mounts) {
-    if (!mount.client || !mount.def || !mount.tools) continue;
-    const { serverName, def, client, tools } = mount;
-    const gated = def.scope === "local-computer" || (def.scope === "custom" && config.approvalMode !== "full");
-    let registered = 0;
+  type Mounted = { serverName: string; def: McpServerDef; client: StdioMcp };
+  const run = async (mount: Mounted, toolName: string, params: unknown, target: string | undefined, input: unknown, signal: AbortSignal | undefined, ctx: PiToolContext) => {
+    const { serverName, def, client } = mount;
+    if (scope !== undefined && (enforcementFailed || (target !== undefined && !allowsTool(scope, { kind: "mcp", server: serverName, name: target }, input ?? {})))) {
+      throw new Error("Tool selection excludes this tool");
+    }
+    // Host tools ask first through pi's native card (ctx.ui.confirm → extension_ui_request).
+    if ((def.scope === "local-computer" || (def.scope === "custom" && config.approvalMode !== "full")) && target !== undefined) {
+      const allowed = await ctx.ui.confirm(
+        def.scope === "local-computer" ? `Allow ${target} on your computer?` : `Allow ${serverName}:${target}?`,
+        summarizeParams(input) || `Run ${serverName}:${target}`,
+      );
+      if (!allowed) return { content: [{ type: "text" as const, text: "Blocked by the user." }], details: {} };
+    }
+    const res = await client.callTool(toolName, params, signal);
+    if (res.isError) {
+      const message = res.content
+        .filter((item): item is { type: "text"; text: string } => item.type === "text")
+        .map((item) => item.text)
+        .join("\n");
+      // Pi marks a custom tool failed only when execute throws.
+      throw new Error(message || `MCP tool ${serverName}:${toolName} returned an error`);
+    }
+    return {
+      content: res.content,
+      details: { server: serverName, tool: toolName, ...(res._meta ? { meta: res._meta } : {}) },
+      ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
+    };
+  };
 
-    for (const tool of tools) {
+  const offered = mounts.flatMap((mount) => {
+    if (!mount.client || !mount.def || !mount.tools) return [];
+    const { serverName, def } = mount;
+    const tools = mount.tools.filter((tool) => {
       if (!tool || typeof tool.name !== "string" || !tool.name.trim()) {
         process.stderr.write(`[openmausbot-pi-mcp] ${serverName}: skipped a tool with no valid name\n`);
-        continue;
+        return false;
       }
       // App-only tools (`_meta.ui.visibility: ["app"]`) are for the app's own view, never the model.
       // The gate already removes them behind a gate; a directly mounted server is filtered here.
-      if (!modelVisible(tool)) continue;
+      if (!modelVisible(tool)) return false;
+      return scope === undefined || (def.directory === true && isDirectoryTool(tool.name)) || allowsTool(scope, { kind: "mcp", server: serverName, name: tool.name });
+    });
+    return [{ mount: { serverName, def, client: mount.client }, tools }];
+  });
+  const menu = config.menu ? planToolMenu(offered.map(({ mount, tools }) => ({ name: mount.serverName, tools: tools.map((tool) => JSON.stringify(tool).length),
+    core: mount.def.scope === "custom" ? undefined : PI_CORE_SERVERS[mount.serverName] })), config.menu) : undefined;
+  const kept = new Set<StdioMcp>();
+  const searched: Array<{ mount: Mounted; tool: McpTool }> = [];
+
+  for (const [index, { mount, tools }] of offered.entries()) {
+    const { serverName, def } = mount;
+    const listed = menu ? menu.listed[index]! : tools.length;
+    for (const tool of tools.slice(listed)) searched.push({ mount, tool });
+    if (listed < tools.length) kept.add(mount.client);
+    for (const tool of tools.slice(0, listed)) {
       const toolName = tool.name;
       const identity: ToolIdentity = { kind: "mcp", server: serverName, name: toolName };
       const directoryTool = def.directory === true && isDirectoryTool(toolName);
-      if (scope !== undefined && !directoryTool && !allowsTool(scope, identity)) continue;
       const name = allocateToolName(serverName, toolName, used);
       try {
         const parameters = toTypebox(tool.inputSchema);
@@ -739,57 +791,60 @@ export default async function (pi: PiExtensionApi): Promise<void> {
           label: `${serverName}:${toolName}`,
           description: typeof tool.description === "string" ? tool.description : `${toolName} (MCP tool from ${serverName})`,
           parameters,
-          async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-            const target = directoryTool ? directoryCallTarget(toolName, params) : toolName;
-            if (scope !== undefined && (enforcementFailed
-              || (target !== undefined && !allowsTool(scope, { kind: "mcp", server: serverName, name: target },
-                (directoryTool && toolName === CALL_TOOL ? (params as { arguments?: unknown } | undefined)?.arguments : params) ?? {})))) {
-              throw new Error("Tool selection excludes this tool");
-            }
-            // Host tools ask first through pi's native card (ctx.ui.confirm → extension_ui_request).
-            if (gated && target !== undefined) {
-              const shown = target;
-              const detail = summarizeParams(directoryTool && toolName === CALL_TOOL ? (params as { arguments?: unknown } | undefined)?.arguments : params);
-              const allowed = await ctx.ui.confirm(
-                def.scope === "local-computer" ? `Allow ${shown} on your computer?` : `Allow ${serverName}:${shown}?`,
-                detail || `Run ${serverName}:${shown}`,
-              );
-              if (!allowed) {
-                return { content: [{ type: "text", text: "Blocked by the user." }], details: {} };
-              }
-            }
-            const res = await client.callTool(toolName, params, signal);
-            if (res.isError) {
-              const message = res.content
-                .filter((item): item is { type: "text"; text: string } => item.type === "text")
-                .map((item) => item.text)
-                .join("\n");
-              // Pi marks a custom tool failed only when execute throws.
-              throw new Error(message || `MCP tool ${serverName}:${toolName} returned an error`);
-            }
-            return {
-              content: res.content,
-              details: {
-                server: serverName,
-                tool: toolName,
-                ...(res._meta ? { meta: res._meta } : {}),
-              },
-              ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
-            };
-          },
+          execute: (_toolCallId, params, signal, _onUpdate, ctx) => run(mount, toolName, params, directoryTool ? directoryCallTarget(toolName, params) : toolName,
+            directoryTool && toolName === CALL_TOOL ? (params as { arguments?: unknown } | undefined)?.arguments : params, signal, ctx),
         });
         used.add(name);
         identities.set(name, identity);
         if (directoryTool) directoryTools.set(name, serverName);
-        registered += 1;
+        kept.add(mount.client);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         process.stderr.write(`[openmausbot-pi-mcp] ${serverName}:${toolName}: ${message}\n`);
       }
     }
+  }
+  if (searched.length) registerToolSearch(searched);
+  for (const { mount } of offered) {
+    if (kept.has(mount.client)) clients.push(mount.client);
+    else mount.client.dispose();
+  }
 
-    if (registered > 0) clients.push(client);
-    else client.dispose();
+  /** One search, describe and call over every tool the menu left out; a call runs as the tool itself would, card and selection included. */
+  function registerToolSearch(entries: Array<{ mount: Mounted; tool: McpTool }>): void {
+    const catalog = new Map<string, { mount: Mounted; tool: McpTool }>();
+    const catalogNames = new Set<string>();
+    const directory = new ToolDirectory(entries.map((entry) => {
+      const name = allocateToolName(entry.mount.serverName, entry.tool.name, catalogNames);
+      catalogNames.add(name);
+      catalog.set(name, entry);
+      return { ...entry.tool, name };
+    }));
+    const answer = (result: DirectoryResult) => {
+      const text = result.content.map((part) => part.text).join("\n");
+      if (result.isError) throw new Error(text);
+      return { content: [{ type: "text" as const, text }], details: {} };
+    };
+    for (const tool of directory.listed({ server: SEARCH_SERVER, servers: [...new Set(entries.map((entry) => entry.mount.serverName))] })) {
+      const listed = tool.name as string;
+      const name = allocateToolName(SEARCH_SERVER, listed, used);
+      pi.registerTool({
+        name,
+        label: `${SEARCH_SERVER}:${listed}`,
+        description: tool.description as string,
+        parameters: toTypebox(tool.inputSchema),
+        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+          if (listed === SEARCH_TOOL) return answer(await directory.search(params));
+          if (listed === DESCRIBE_TOOL) return answer(directory.describe(params));
+          const call = directory.call(params);
+          if ("answer" in call) return answer(call.answer);
+          const entry = catalog.get(call.name)!;
+          return run(entry.mount, entry.tool.name, call.arguments, entry.tool.name, call.arguments, signal, ctx);
+        },
+      });
+      used.add(name);
+      searchTools.add(name);
+    }
   }
 
   pi.on("session_shutdown", () => {

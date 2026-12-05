@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -7,7 +9,7 @@ import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { TeamConnectionsHost } from "../host/team-connections-host.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { APP_SLUG, PeopleConnections } from "../team-connections.ts";
+import { APP_SLUG, ConnectionScopes, PeopleConnections } from "../team-connections.ts";
 import { createTeamConnectionRoutes, type TeamConnectionRouteDeps } from "./team-connections.ts";
 
 const URL_A = "https://mail.example.com/mcp";
@@ -78,4 +80,37 @@ it.each(["_1password", "_" + "a".repeat(63)])("accepts team app slug %s", (slug)
 });
 it.each(["", "-x", "Bad Slug", "a/b", "__proto__", "Uppercase", "a".repeat(65)])("rejects invalid team app slug %s", (slug) => {
   expect(APP_SLUG.test(slug)).toBe(false);
+});
+
+it("keeps an admin's choice of the whole team, so it is never made each person's unasked", async () => {
+  const scopes = new ConnectionScopes(join(mkdtempSync(join(tmpdir(), "omb-scope-route-")), "team-connection-scopes.json"));
+  const recorded: unknown[] = [];
+  const route = createTeamConnectionRoutes({
+    cfg: () => ({ mcpServers: { mail: { type: "http", url: URL_A, headers: {} } } }) as unknown as AppConfig,
+    host: { team: { id: "team-acme-1", name: "Acme" }, scopes } as TeamConnectionsHost,
+    composio: {} as TeamConnectionRouteDeps["composio"], publicOrigin: null,
+    record: (_auth, row) => { recorded.push(row.changed); },
+  });
+  const put = async (body: Record<string, unknown>) => {
+    const answers: Array<{ status: number; body: unknown }> = [];
+    await route({
+      req: {} as IncomingMessage, res: {} as ServerResponse, url: new URL("http://localhost/api/team/connection-scopes"), path: "/api/team/connection-scopes", method: "PUT",
+      auth: { kind: "loopback", scopes: ["admin"] } as unknown as RequestAuth,
+      json: (_res, status, answer) => { answers.push({ status, body: answer }); },
+      readBody: async () => body,
+    });
+    return answers[0]!;
+  };
+
+  expect(await put({ kind: "app", id: "slack", scope: "team" })).toEqual({ status: 200, body: { scopes: { apps: [], mcp: [] } } });
+  expect(await put({ kind: "mcp", id: "mail", scope: "team" })).toEqual({ status: 200, body: { scopes: { apps: [], mcp: [] } } });
+  expect(recorded, "what was the team's already is no change to report").toEqual([]);
+  expect(scopes.claimNew("app", "slack")).toBe(false);
+  expect(scopes.claimNew("mcp", "mail")).toBe(false);
+
+  expect(await put({ kind: "app", id: "slack", scope: "person" })).toEqual({ status: 200, body: { scopes: { apps: ["slack"], mcp: [] } } });
+  expect(await put({ kind: "app", id: "slack", scope: "team" })).toEqual({ status: 200, body: { scopes: { apps: [], mcp: [] } } });
+  expect(recorded).toEqual([["each person connects their own"], ["connected for the whole team"]]);
+  expect(scopes.claimNew("app", "slack"), "switched back by an admin").toBe(false);
+  expect(scopes.claimNew("app", "figma"), "what nobody chose is still new").toBe(true);
 });

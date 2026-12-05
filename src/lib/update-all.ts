@@ -25,7 +25,7 @@ export interface UpdateAllPlan {
   activeTurns: number;
 }
 
-type SkipWhy = ServerSkipWhy | "cloud" | "phone";
+type SkipWhy = ServerSkipWhy | "cloud" | "phone" | "ssh-row";
 
 const WHY_TEXT: Record<SkipWhy, Parameters<typeof t>[0]> = {
   unreachable: "devicesPage.updateAll.why.unreachable",
@@ -38,6 +38,7 @@ const WHY_TEXT: Record<SkipWhy, Parameters<typeof t>[0]> = {
   "too-soon": "serverUpdate.reason.tooSoon",
   cloud: "devicesPage.updateAll.why.cloud",
   phone: "devicesPage.updateAll.why.phone",
+  "ssh-row": "devicesPage.updateAll.why.sshRow",
 };
 
 export const whyText = (why: SkipWhy): string => t(WHY_TEXT[why]);
@@ -69,6 +70,9 @@ export function planUpdateAll({ devices, servers, app, olderPhones = [] }: {
         updating.push({ deviceId: device.id, name: device.name, text: t("devicesPage.updateAll.to", { version: plan.latest }) });
         serverIds.push(place);
         activeTurns += plan.activeTurns;
+      } else if (plan.why === "by-hand" && device.route === "ssh") {
+        // This app set it up over ssh: its row's Update installs the new version there and goes back if it fails.
+        skipped.push({ deviceId: device.id, name: device.name, text: whyText("ssh-row") });
       } else {
         skipped.push({ deviceId: device.id, name: device.name, text: whyText(plan.why), ...(plan.why === "by-hand" && plan.command ? { command: plan.command } : {}) });
       }
