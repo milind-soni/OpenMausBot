@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyComposerListEnter, continueComposerList } from "./composer-list";
+import { applyComposerListKey, continueComposerList, indentComposerList } from "./composer-list";
 
 describe("continueComposerList", () => {
   it("continues a bullet list on the next line", () => {
@@ -70,22 +70,98 @@ describe("continueComposerList", () => {
     expect(continueComposerList("- item", 1)).toBeNull();
     expect(continueComposerList("  - item", 2)).toBeNull();
   });
+});
 
-  it("applyComposerListEnter prevents default only when a list edit applies", () => {
+describe("indentComposerList", () => {
+  it("indents a list item by two spaces", () => {
+    const text = "- item";
+    expect(indentComposerList(text, text.length, 1)).toEqual({
+      text: "  - item",
+      caret: "  - item".length,
+    });
+  });
+
+  it("outdents by two spaces", () => {
+    const text = "  - item";
+    expect(indentComposerList(text, text.length, -1)).toEqual({
+      text: "- item",
+      caret: "- item".length,
+    });
+  });
+
+  it("outdents a single leftover space", () => {
+    expect(indentComposerList(" - item", 7, -1)).toEqual({
+      text: "- item",
+      caret: 6,
+    });
+  });
+
+  it("does not outdent past the margin", () => {
+    expect(indentComposerList("- item", 6, -1)).toBeNull();
+  });
+
+  it("leaves ordinary lines alone", () => {
+    expect(indentComposerList("plain", 5, 1)).toBeNull();
+  });
+});
+
+describe("applyComposerListKey", () => {
+  it("handles Enter continue and Tab indent", () => {
     const apply = vi.fn();
     const event = {
       key: "Enter",
       preventDefault: vi.fn(),
       currentTarget: { selectionStart: 7, selectionEnd: 7 },
     };
-    expect(applyComposerListEnter(event, "1. item", 7, apply)).toBe(true);
+    expect(applyComposerListKey(event, "1. item", 7, apply)).toBe(true);
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(apply).toHaveBeenCalledWith({ text: "1. item\n2. ", caret: "1. item\n2. ".length });
 
     event.preventDefault.mockClear();
     apply.mockClear();
-    expect(applyComposerListEnter({ ...event, currentTarget: { selectionStart: 5, selectionEnd: 5 } }, "plain", 5, apply)).toBe(false);
+    const tab = {
+      key: "Tab",
+      shiftKey: false,
+      preventDefault: vi.fn(),
+      currentTarget: { selectionStart: 6, selectionEnd: 6 },
+    };
+    expect(applyComposerListKey(tab, "- item", 6, apply)).toBe(true);
+    expect(tab.preventDefault).toHaveBeenCalledOnce();
+    expect(apply).toHaveBeenCalledWith({ text: "  - item", caret: 8 });
+
+    apply.mockClear();
+    const shiftTab = {
+      key: "Tab",
+      shiftKey: true,
+      preventDefault: vi.fn(),
+      currentTarget: { selectionStart: 8, selectionEnd: 8 },
+    };
+    expect(applyComposerListKey(shiftTab, "  - item", 8, apply)).toBe(true);
+    expect(apply).toHaveBeenCalledWith({ text: "- item", caret: 6 });
+  });
+
+  it("ignores plain lines, selections, and modified Tab", () => {
+    const apply = vi.fn();
+    const event = {
+      key: "Enter",
+      preventDefault: vi.fn(),
+      currentTarget: { selectionStart: 5, selectionEnd: 5 },
+    };
+    expect(applyComposerListKey(event, "plain", 5, apply)).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(apply).not.toHaveBeenCalled();
+
+    expect(applyComposerListKey({
+      key: "Tab",
+      preventDefault: vi.fn(),
+      currentTarget: { selectionStart: 0, selectionEnd: 4 },
+    }, "- item", 0, apply)).toBe(false);
+
+    expect(applyComposerListKey({
+      key: "Tab",
+      ctrlKey: true,
+      preventDefault: vi.fn(),
+      currentTarget: { selectionStart: 6, selectionEnd: 6 },
+    }, "- item", 6, apply)).toBe(false);
   });
 });
