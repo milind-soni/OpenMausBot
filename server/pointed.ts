@@ -79,6 +79,10 @@ function fileRefs(comments: readonly Comment[]): AppPointedRef[] {
 }
 const NOTE = "While writing this message the person pointed at parts of your page. To change them, call show_html with that page's app_id.";
 
+export function carriesFileComment(value: unknown): boolean {
+  return Array.isArray(value) && value.some((item) => typeof item === "object" && item !== null && (item as { kind?: unknown }).kind === "file");
+}
+
 export type Pointed = { ok: true; block: string; refs: AppPointedRef[] } | ({ ok: false; status: 400 | 404; error: string } & Partial<UserError>);
 
 /** Security invariant: a pick's words reach the model only through recordsBlock. null when nothing was pointed at. */
