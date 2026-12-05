@@ -7339,6 +7339,8 @@
   "apps.filter.mcp": "Server MCP",
   "apps.connected": "Terhubung",
   "apps.accountCount": "{count} akun",
+  "apps.section.signedOut": "Keluar ({count})",
+  "apps.accountsSignedOut": "{count} keluar",
   "apps.usedBy": "Digunakan oleh {names}",
   "apps.usedByNone": "Belum ada bot",
   "apps.usedByChange": "Ubah",

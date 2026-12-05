@@ -7255,6 +7255,8 @@
   "apps.filter.mcp": "Server MCP",
   "apps.connected": "Collegata",
   "apps.accountCount": "{count} account",
+  "apps.section.signedOut": "Disconnesse ({count})",
+  "apps.accountsSignedOut": "{count} disconnessi",
   "apps.usedBy": "Usata da {names}",
   "apps.usedByNone": "Ancora nessun bot",
   "apps.usedByChange": "Modifica",

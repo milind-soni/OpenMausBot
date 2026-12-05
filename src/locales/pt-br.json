@@ -7118,6 +7118,8 @@
   "apps.filter.mcp": "Servidores MCP",
   "apps.connected": "Conectado",
   "apps.accountCount": "{count} contas",
+  "apps.section.signedOut": "Desconectados ({count})",
+  "apps.accountsSignedOut": "{count} desconectadas",
   "apps.usedBy": "Usado por {names}",
   "apps.usedByNone": "Nenhum bot ainda",
   "apps.onlyYou": "Só você",

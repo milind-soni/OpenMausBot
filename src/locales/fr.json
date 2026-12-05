@@ -2618,6 +2618,8 @@
   "decider.provider.line": "Ou utilisez la clé d'un autre fournisseur pour ces petits modèles.",
   "apps.connected": "Connectée",
   "apps.accountCount": "{count} comptes",
+  "apps.section.signedOut": "Déconnectées ({count})",
+  "apps.accountsSignedOut": "{count} déconnectés",
   "botPanel.conversations.title": "Conversations",
   "botPanel.conversations.search": "Rechercher dans les conversations",
   "botPanel.conversations.searchPlaceholder": "Rechercher dans les conversations avec {name}",

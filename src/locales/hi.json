@@ -2616,6 +2616,8 @@
   "decider.provider.line": "या इन छोटे मॉडलों के लिए किसी दूसरे प्रदाता की कुंजी इस्तेमाल करें।",
   "apps.connected": "कनेक्टेड",
   "apps.accountCount": "{count} खाते",
+  "apps.section.signedOut": "साइन आउट ({count})",
+  "apps.accountsSignedOut": "{count} साइन आउट",
   "botPanel.conversations.title": "बातचीत",
   "botPanel.conversations.search": "बातचीत खोजें",
   "botPanel.conversations.searchPlaceholder": "{name} के साथ बातचीत खोजें",

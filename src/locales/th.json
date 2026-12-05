@@ -7264,6 +7264,8 @@
   "apps.filter.mcp": "เซิร์ฟเวอร์ MCP",
   "apps.connected": "เชื่อมต่อแล้ว",
   "apps.accountCount": "{count} บัญชี",
+  "apps.section.signedOut": "ออกจากระบบแล้ว ({count})",
+  "apps.accountsSignedOut": "ออกจากระบบแล้ว {count}",
   "apps.usedBy": "ใช้โดย {names}",
   "apps.usedByNone": "ยังไม่มีบอท",
   "apps.usedByChange": "เปลี่ยน",

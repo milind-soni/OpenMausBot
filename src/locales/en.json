@@ -7479,6 +7479,8 @@
   "apps.filter.mcp": "MCP servers",
   "apps.connected": "Connected",
   "apps.accountCount": "{count} accounts",
+  "apps.section.signedOut": "Signed out ({count})",
+  "apps.accountsSignedOut": "{count} signed out",
   "apps.usedBy": "Used by {names}",
   "apps.usedByNone": "No bots yet",
   "apps.onlyYou": "Only you",

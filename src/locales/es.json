@@ -5158,6 +5158,8 @@
   "apps.filter.mcp": "Servidores MCP",
   "apps.connected": "Conectada",
   "apps.accountCount": "{count} cuentas",
+  "apps.section.signedOut": "Sesión cerrada ({count})",
+  "apps.accountsSignedOut": "{count} con sesión cerrada",
   "apps.usedBy": "En uso por {names}",
   "apps.showAll": "Mostrar las {count} apps",
   "apps.mcp.add": "Añadir servidor MCP",

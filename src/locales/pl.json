@@ -5605,6 +5605,8 @@
   "apps.filter.mcp": "Serwery MCP",
   "apps.connected": "Połączone",
   "apps.accountCount": "Konta: {count}",
+  "apps.section.signedOut": "Wylogowane ({count})",
+  "apps.accountsSignedOut": "Wylogowane: {count}",
   "apps.usedBy": "Używane przez: {names}",
   "apps.showAll": "Pokaż wszystkie aplikacje: {count}",
   "apps.mcp.add": "Dodaj serwer MCP",

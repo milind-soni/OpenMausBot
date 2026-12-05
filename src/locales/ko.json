@@ -6052,6 +6052,8 @@
   "apps.filter.mcp": "MCP 서버",
   "apps.connected": "연결됨",
   "apps.accountCount": "계정 {count}개",
+  "apps.section.signedOut": "로그아웃됨 ({count})",
+  "apps.accountsSignedOut": "{count}개 로그아웃됨",
   "apps.usedBy": "{names} 사용 중",
   "apps.showAll": "앱 {count}개 모두 보기",
   "apps.mcp.add": "MCP 서버 추가",

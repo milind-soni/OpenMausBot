@@ -1,5 +1,7 @@
 {
   "apps.accountCount": "{count} حساب",
+  "apps.section.signedOut": "خارج‌شده ({count})",
+  "apps.accountsSignedOut": "{count} خارج‌شده",
   "connectedWorkspaces.localTitle": "محیط‌های روی این کامپیوتر",
   "connectedWorkspaces.missing": "ناموجود",
   "connectedWorkspaces.current": "فعلی",

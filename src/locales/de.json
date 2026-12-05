@@ -2802,6 +2802,8 @@
   "decider.provider.line": "Oder nutze für diese kleinen Modelle einen Schlüssel eines anderen Anbieters.",
   "apps.connected": "Verbunden",
   "apps.accountCount": "{count} Konten",
+  "apps.section.signedOut": "Abgemeldet ({count})",
+  "apps.accountsSignedOut": "{count} abgemeldet",
   "botPanel.conversations.title": "Unterhaltungen",
   "botPanel.conversations.search": "Unterhaltungen durchsuchen",
   "botPanel.conversations.searchPlaceholder": "Unterhaltungen mit {name} durchsuchen",

@@ -4523,6 +4523,8 @@
   "apps.filter.mcp": "MCP sunucuları",
   "apps.connected": "Bağlı",
   "apps.accountCount": "{count} hesap",
+  "apps.section.signedOut": "Oturumu kapalı ({count})",
+  "apps.accountsSignedOut": "{count} oturumu kapalı",
   "apps.usedBy": "{names} tarafından kullanılıyor",
   "apps.showAll": "Tüm {count} uygulamayı göster",
   "apps.mcp.add": "MCP sunucusu ekle",

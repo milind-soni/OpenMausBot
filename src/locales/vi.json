@@ -4522,6 +4522,8 @@
   "apps.filter.mcp": "Máy chủ MCP",
   "apps.connected": "Đã kết nối",
   "apps.accountCount": "{count} tài khoản",
+  "apps.section.signedOut": "Đã đăng xuất ({count})",
+  "apps.accountsSignedOut": "{count} đã đăng xuất",
   "apps.usedBy": "Được dùng bởi {names}",
   "apps.showAll": "Hiển thị tất cả {count} ứng dụng",
   "apps.mcp.add": "Thêm máy chủ MCP",

@@ -3049,6 +3049,8 @@
   "research.openKeys": "Відкрити ШІ › Інші сервіси",
   "apps.connected": "Підключено",
   "apps.accountCount": "Облікових записів: {count}",
+  "apps.section.signedOut": "Вийшли ({count})",
+  "apps.accountsSignedOut": "Вийшли: {count}",
   "botPanel.conversations.title": "Розмови",
   "botPanel.conversations.search": "Пошук у розмовах",
   "botPanel.conversations.searchPlaceholder": "Пошук у розмовах з {name}",

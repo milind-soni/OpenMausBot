@@ -6505,6 +6505,8 @@
   "apps.filter.mcp": "MCP 伺服器",
   "apps.connected": "已連線",
   "apps.accountCount": "{count} 個帳號",
+  "apps.section.signedOut": "已登出（{count}）",
+  "apps.accountsSignedOut": "{count} 個已登出",
   "apps.usedBy": "使用者：{names}",
   "apps.showAll": "顯示全部 {count} 個應用程式",
   "apps.mcp.add": "新增 MCP 伺服器",

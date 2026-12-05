@@ -5653,6 +5653,8 @@
   "apps.filter.mcp": "MCP-серверы",
   "apps.connected": "Подключено",
   "apps.accountCount": "Аккаунтов: {count}",
+  "apps.section.signedOut": "Выполнен выход ({count})",
+  "apps.accountsSignedOut": "Вышли: {count}",
   "apps.usedBy": "Используется: {names}",
   "apps.showAll": "Показать все приложения ({count})",
   "apps.mcp.add": "Добавить MCP-сервер",

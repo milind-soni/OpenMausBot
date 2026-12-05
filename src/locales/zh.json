@@ -7282,6 +7282,8 @@
   "apps.filter.mcp": "MCP 服务器",
   "apps.connected": "已连接",
   "apps.accountCount": "{count} 个账户",
+  "apps.section.signedOut": "已退出登录（{count}）",
+  "apps.accountsSignedOut": "{count} 个已退出登录",
   "apps.usedBy": "使用：{names}",
   "apps.usedByNone": "还没有机器人使用",
   "apps.usedByChange": "更改",
