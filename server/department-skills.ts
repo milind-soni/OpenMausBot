@@ -1,6 +1,5 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { departmentKeys, ensureSectionMemoryKey, readSections, sectionContextKey } from "./section-context.ts";
@@ -8,11 +7,16 @@ import { isSkillName } from "../shared/skill-md.ts";
 
 export const DEPARTMENT_SKILLS_FILE = "department-skills.json";
 
-const assignmentsSchema = z.record(z.string(), z.array(z.string().refine(isSkillName)));
-
-/** Whether `value` is a whole, valid department skills record; anything else is left as it is. */
-export function isDepartmentAssignments(value: unknown): value is Record<string, string[]> {
-  return assignmentsSchema.safeParse(value).success;
+/** Checks every own entry of `value`, an own "__proto__" key included, and copies it into a null-prototype record;
+ * null when any entry is invalid, so a damaged file is neither trusted nor rewritten. */
+export function parseDepartmentAssignments(value: unknown): Record<string, string[]> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const assignments: Record<string, string[]> = Object.create(null);
+  for (const [key, names] of Object.entries(value)) {
+    if (!Array.isArray(names) || !names.every((name) => typeof name === "string" && isSkillName(name))) return null;
+    assignments[key] = [...names];
+  }
+  return assignments;
 }
 
 const has = (assignments: Record<string, string[]>, key: string): boolean => Object.hasOwn(assignments, key);
@@ -28,8 +32,8 @@ function readAssignmentsState(root: string): AssignmentsRead {
     return { error: "the department skills file could not be read" };
   }
   try {
-    const parsed = assignmentsSchema.safeParse(JSON.parse(text));
-    if (parsed.success) return { assignments: Object.assign(Object.create(null), parsed.data) };
+    const assignments = parseDepartmentAssignments(JSON.parse(text));
+    if (assignments) return { assignments };
   } catch {}
   return { error: "the department skills file is invalid" };
 }

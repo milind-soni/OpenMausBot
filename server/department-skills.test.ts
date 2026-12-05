@@ -174,6 +174,47 @@ describe("department library skills", () => {
     }
   });
 
+  it("checks an own __proto__ entry like any other", () => {
+    const sales = department("sales");
+    const name = librarySkill("proto-damaged");
+    library.setLibrarySkillDepartments(name, [sales]);
+    const path = join(library.skillsLibraryRoot(), DEPARTMENT_SKILLS_FILE);
+    const good = readFileSync(path, "utf8");
+    const bad = JSON.stringify({ ...JSON.parse(good), ["__proto__"]: "not a list" });
+    writeFileSync(path, bad);
+    try {
+      expect(names({ id: unique("bot"), section: sales })).not.toContain(name);
+      expect(library.setLibrarySkillDepartments(name, [])).toHaveProperty("error");
+      const sha256 = library.readSkillLibraryIndex()[name]!.sha256;
+      expect(library.renameLibrarySkill({ from: name, to: unique("proto-target"), expectSha256: sha256 })).toHaveProperty("error");
+      expect(readFileSync(path, "utf8")).toBe(bad);
+    } finally {
+      writeFileSync(path, good);
+    }
+  });
+
+  it("keeps a valid own __proto__ entry through a skill rename", () => {
+    const sales = department("sales");
+    const from = librarySkill("proto-rename");
+    const to = unique("proto-renamed");
+    library.setLibrarySkillDepartments(from, [sales]);
+    const path = join(library.skillsLibraryRoot(), DEPARTMENT_SKILLS_FILE);
+    const good = readFileSync(path, "utf8");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(good), ["__proto__"]: [from] }));
+    try {
+      const sha256 = library.readSkillLibraryIndex()[from]!.sha256;
+      expect(library.renameLibrarySkill({ from, to, expectSha256: sha256 })).toMatchObject({ name: to });
+      const after = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      expect(Object.hasOwn(after, "__proto__")).toBe(true);
+      expect(after["__proto__"]).toEqual([to]);
+      expect(departmentsOf(to)).toEqual([sales]);
+    } finally {
+      const after = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      delete after["__proto__"];
+      writeFileSync(path, JSON.stringify(after));
+    }
+  });
+
   it("handles a department whose name is a built-in object property", () => {
     const file = JSON.parse(readFileSync(sections.SECTION_CONTEXTS_FILE, "utf8")) as { sections: string[] };
     writeFileSync(sections.SECTION_CONTEXTS_FILE, JSON.stringify({ ...file, sections: [...file.sections, "constructor"] }));
