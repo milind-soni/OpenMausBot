@@ -1531,6 +1531,16 @@ describe("bidi: message content carries its own direction", () => {
     expect(html).not.toMatch(/class="[^"]*\btext-left\b/);
   });
 
+  it("forwards an ordered list's explicit start when CommonMark splits the list", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: "1. First principle\n\nExplanation for the first principle.\n\n2. Second principle\n\nExplanation for the second principle.\n\n3. Third principle",
+    }));
+    expect(html).toMatch(/<ol[^>]*>[\s\S]*First principle/);
+    expect(html).toContain('<ol dir="ltr" start="2" class="list-decimal space-y-1 ps-5">');
+    expect(html).toContain('<ol dir="ltr" start="3" class="list-decimal space-y-1 ps-5">');
+    expect(html.match(/<ol\b/g)).toHaveLength(3);
+  });
+
   it("pins code left-to-right and isolates it from the surrounding RTL text", () => {
     const inline = renderToStaticMarkup(createElement(ChatMarkdown, {
       text: `${ARABIC} \`items[0].name\` ${ARABIC}`,
