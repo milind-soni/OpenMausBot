@@ -20,7 +20,7 @@ const STEP_KEYS: Record<InstallStep, LocaleKey> = {
   start: "serverSetup.step.start",
   pair: "serverSetup.step.pair",
 };
-const DETAIL_KEYS = { node: "serverSetup.detail.node", package: "serverSetup.detail.package", wait: "serverSetup.detail.wait" } as const;
+const DETAIL_KEYS = { node: "serverSetup.detail.node", package: "serverSetup.detail.package", wait: "serverSetup.detail.wait", kept: "serverSetup.detail.kept" } as const;
 
 /** Each failure's two lines, what happened and what to do next, by the code main gave it. */
 const FAILURES: Record<string, readonly [LocaleKey, LocaleKey]> = {
@@ -30,11 +30,15 @@ const FAILURES: Record<string, readonly [LocaleKey, LocaleKey]> = {
   "ssh-refused": ["serverSetup.fail.refused", "serverSetup.next.refused"],
   "ssh-unreachable": ["serverSetup.fail.unreachable", "serverSetup.next.unreachable"],
   "ssh-other": ["serverSetup.fail.ssh", "serverSetup.next.ssh"],
+  "ssh-dropped": ["serverSetup.fail.dropped", "serverSetup.next.dropped"],
+  busy: ["serverSetup.fail.busy", "serverSetup.next.busy"],
+  newerMissing: ["serverSetup.fail.newerMissing", "serverSetup.next.newerMissing"],
   "machine-os": ["serverSetup.fail.os", "serverSetup.next.byHand"],
   "machine-arch": ["serverSetup.fail.arch", "serverSetup.next.byHand"],
   "machine-musl": ["serverSetup.fail.musl", "serverSetup.next.byHand"],
   "machine-systemd": ["serverSetup.fail.systemd", "serverSetup.next.byHand"],
   "machine-disk": ["serverSetup.fail.disk", "serverSetup.next.disk"],
+  "machine-noexec": ["serverSetup.fail.noexec", "serverSetup.next.noexec"],
   "machine-fetch": ["serverSetup.fail.tools", "serverSetup.next.tools"],
   "machine-tools": ["serverSetup.fail.tools", "serverSetup.next.tools"],
   download: ["serverSetup.fail.download", "serverSetup.next.download"],
@@ -102,7 +106,7 @@ function Progress({ view, advanced, children }: { view: InstallView; advanced: b
               <span className={cn("text-[13px] font-medium leading-5", state === "waiting" ? "text-ink-tertiary" : "text-ink")}>
                 <span className="sr-only">{t(STATE_WORD[state])}: </span>{t(STEP_KEYS[step], { host: hostOf(view.target), app: productName() })}
               </span>
-              {state === "running" && view.detail && <span role="status" className={BODY}>{t(DETAIL_KEYS[view.detail], { app: productName() })}</span>}
+              {state === "running" && view.detail && <span role="status" className={BODY}>{t(DETAIL_KEYS[view.detail], { app: productName(), host: hostOf(view.target), version: view.machine?.installed ?? "" })}</span>}
               {step === "check" && state !== "waiting" && state !== "running" && facts && <span data-setup-machine="" className="text-[12px] leading-4 text-ink-tertiary">{facts}</span>}
               {state === "failed" && children}
             </div>
@@ -180,6 +184,7 @@ function Ready({ view, user, onOpen, onDone, homeOffered, onMakeHome, homeProble
         {t("serverSetup.ready", { name })}
       </span>
       <p className={BODY}>{t("serverSetup.readyLine", { name })}</p>
+      {view.notes.includes("kept") && view.machine?.installed && <p data-setup-kept="" className={BODY}>{t("serverSetup.keptNewer", { name, app: productName(), version: view.machine.installed })}</p>}
       {view.notes.includes("linger") && <div data-setup-linger="" className="flex w-full flex-col gap-2">
         <p className={BODY}>{t("serverSetup.lingerLine", { name })}</p>
         <CommandRow label="" command={`sudo loginctl enable-linger ${user ?? "$USER"}`} />
