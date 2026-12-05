@@ -83,7 +83,7 @@ function run(seed: number, rows: boolean): { lines: string[]; stats: { rowFailur
     const rng = seededRandom(seed);
     const open = () => {
       const store = new Store(REGISTRY_SELECTION);
-      if (rows) activeThreadRows()!.start();
+      if (rows) activeThreadRows()!.startNow();
       return store;
     };
     const subject: RegistrySubject = { store: open(), restart() { this.store = open(); } };
@@ -93,8 +93,10 @@ function run(seed: number, rows: boolean): { lines: string[]; stats: { rowFailur
       lines.push(`${index} ${op} ${threw ?? "ok"} ${registryDigest(DATA_DIR, subject.store)}`);
       if (!rows) return;
       const registry = activeThreadRows()!;
+      // The step's saves are one row transaction, committed in the next turn: here.
+      registry.flushRows();
       // A restart whose rebuild met an injected failure waits for its retry (a minute later in the server): now here.
-      if (registry.health().state === "failed") registry.rows.start();
+      if (registry.health().state === "failed") { registry.rows.start(); registry.rows.finishWork(); }
       const health = registry.health();
       expect(health.state, `seed ${seed} step ${index} ${op}`).toBe("ready");
       const ahead = (["bots", "groups"] as const).some((file) => readFileSync(join(DATA_DIR, `${file}.json`), "utf8") !== registry.writtenText(file));
@@ -124,6 +126,7 @@ function run(seed: number, rows: boolean): { lines: string[]; stats: { rowFailur
       subject.store.renameTask(bot.id, bot.tasks![0]!.threadId, "The last save");
       subject.store.patchGroupTask(room.id, room.tasks![0]!.threadId, { title: "The last room save" });
       const registry = activeThreadRows()!;
+      registry.flushRows();
       expect(registry.health().stale).toBe(false);
       expect(firstDifference(rowsOnDisk(), rowsOfFiles((owner) => Boolean(registry.rows.held.get(owner)?.base)))).toBeNull();
     }

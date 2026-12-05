@@ -40,7 +40,7 @@ type Result = {
   botsJsonKb: number; groupsJsonKb: number; loadMs: number; heapMb: number; heapAfterSaveMb: number;
   serializeP50Ms: number;
   heapEndMb?: number;
-  rows?: { rowsStartMs: number; rowsTrustedMs: number; rowsRebuildMs: number; dbKb: number; walKbAtEnd: number; checkpoints: number; rows: number; verifyPassMs: number; verifyRows: number };
+  rows?: { rowsStartMs: number; rowsTrustedMs: number; rowsRebuildMs: number; dbKb: number; walKbAtEnd: number; checkpoints: number; rows: number; verifyPassMs: number; verifyRows: number; longestSliceMs: number };
   ops: Record<string, OpResult>;
 };
 
@@ -68,6 +68,9 @@ function countWrites() {
 
 /** In dual: the size of registry.db-wal and the rows' commits so far (no checkpoint runs inside a measure). */
 let rowsProbe: (() => { wal: number; commits: number }) | null = null;
+/** In dual: the turn's row transaction, which the server commits in the next turn of the event loop, run inside each
+ * sample's timing (one operation is one turn). */
+let rowsFlush: (() => void) | null = null;
 
 /** `run` n times, each followed by `flush` inside the timing: wall and CPU time per sample, bytes and fsyncs per op. */
 function measure(samples: number, run: (i: number) => void, flush?: () => void): OpResult {
@@ -77,6 +80,7 @@ function measure(samples: number, run: (i: number) => void, flush?: () => void):
     const cpuAt = process.cpuUsage(), at = performance.now();
     run(i);
     flush?.();
+    rowsFlush?.();
     wall.push(performance.now() - at);
     const used = process.cpuUsage(cpuAt);
     cpu.push((used.user + used.system) / 1000);
@@ -96,6 +100,7 @@ async function runCell(bots: number, threadsPerBot: number, askedSamples: number
   const dual = process.env.OMB_THREAD_ROWS === "shadow";
   const { Store } = await import("../server/store.ts");
   const { activeThreadRows } = await import("../server/registry-dual.ts");
+  const { SLICE_MS } = await import("../server/registry-rows.ts");
   const { batchSaves, flushLaterSaves } = await import("../server/save-batch.ts");
   const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 
@@ -146,11 +151,12 @@ async function runCell(bots: number, threadsPerBot: number, askedSamples: number
   const heapMb = (process.memoryUsage().heapUsed - heapBefore) / 1024 / 1024;
   flushLaterSaves();
   let rows: Result["rows"];
-  let timed = () => 0;
+  let timed = () => 0, longestSlice = 0;
   if (dual) {
     // The rows' first start (the backfill, from the file as read at load), a later start that trusts them, and one whose
     // file changed behind them: each one synchronous step after the server listens.
-    timed = () => { const at = performance.now(); activeThreadRows()!.start(); return round(performance.now() - at); };
+    // The start runs in slices after listening; here they run back to back, so this is their total.
+    timed = () => { const at = performance.now(); activeThreadRows()!.startNow(SLICE_MS); return round(performance.now() - at); };
     const rowsStartMs = timed();
     const registry = activeThreadRows()!;
     if (registry.health().state !== "ready") throw new Error(`rows did not start: ${JSON.stringify(registry.health())}`);
@@ -161,7 +167,9 @@ async function runCell(bots: number, threadsPerBot: number, askedSamples: number
     const walStart = wal();
     let walGrowth = 0, lastWal = walStart;
     rowsProbe = () => { const now = wal(); if (now >= lastWal) walGrowth += now - lastWal; lastWal = now; return { wal: walGrowth, commits: registry.health().commits ?? 0 }; };
-    rows = { rowsStartMs, rowsTrustedMs: 0, rowsRebuildMs: 0, dbKb: 0, walKbAtEnd: 0, checkpoints: 0, rows: registry.health().rows ?? 0, verifyPassMs: 0, verifyRows: 0 };
+    rowsFlush = () => registry.flushRows();
+    longestSlice = registry.health().longestSliceMs ?? 0;
+    rows = { rowsStartMs, rowsTrustedMs: 0, rowsRebuildMs: 0, dbKb: 0, walKbAtEnd: 0, checkpoints: 0, rows: registry.health().rows ?? 0, verifyPassMs: 0, verifyRows: 0, longestSliceMs: 0 };
   }
 
   const samples = askedSamples ?? (bots * threadsPerBot >= 20_000 ? 20 : 40);
@@ -221,11 +229,14 @@ async function runCell(bots: number, threadsPerBot: number, askedSamples: number
     flushLaterSaves();
     store = new Store(selection);
     rows.rowsTrustedMs = timed();
+    longestSlice = Math.max(longestSlice, activeThreadRows()!.health().longestSliceMs ?? 0);
     const text = readFileSync(join(dataDir, "bots.json"), "utf8");
     writeFileSync(join(dataDir, "bots.json"), text.replace("Thread 0 of bot 0", "Thread 0 of bot 0, edited"), { mode: 0o600 });
     store = new Store(selection);
     rows.rowsRebuildMs = timed();
     if (activeThreadRows()!.health().state !== "ready") throw new Error("rows did not start again");
+    // The longest slice of the starts (each a separate registry), and of the verifier's pass.
+    rows.longestSliceMs = Math.max(longestSlice, activeThreadRows()!.health().longestSliceMs ?? 0, verify.longestStepMs);
   }
   return {
     bots, threadsPerBot, rooms, threadsPerRoom,
@@ -295,8 +306,8 @@ function parent(cells: string[], options: { samples?: number; save?: string; gat
   console.log("|---|---|---|---|---|---|");
   for (const r of results) console.log(`| ${r.bots} × ${r.threadsPerBot} | ${r.botsJsonKb} KB | ${r.loadMs} ms | ${r.heapMb} MB | ${r.heapAfterSaveMb} MB | ${r.serializeP50Ms} ms |`);
   if (results.some((r) => r.rows)) {
-    console.log("\n| bots × threads | rows | first start (backfill) | trusted start | rebuild start | registry.db | WAL at end | checkpoints | verifier pass | heap at end |\n|---|---|---|---|---|---|---|---|---|---|");
-    for (const r of results) if (r.rows) console.log(`| ${r.bots} × ${r.threadsPerBot} | ${r.rows.rows} | ${r.rows.rowsStartMs} ms | ${r.rows.rowsTrustedMs} ms | ${r.rows.rowsRebuildMs} ms | ${r.rows.dbKb} KB | ${r.rows.walKbAtEnd} KB | ${r.rows.checkpoints} | ${r.rows.verifyPassMs} ms CPU over ${r.rows.verifyRows} rows | ${r.heapEndMb} MB |`);
+    console.log("\n| bots × threads | rows | first start (backfill) | trusted start | rebuild start | longest slice | registry.db | WAL at end | checkpoints | verifier pass | heap at end |\n|---|---|---|---|---|---|---|---|---|---|---|");
+    for (const r of results) if (r.rows) console.log(`| ${r.bots} × ${r.threadsPerBot} | ${r.rows.rows} | ${r.rows.rowsStartMs} ms | ${r.rows.rowsTrustedMs} ms | ${r.rows.rowsRebuildMs} ms | ${r.rows.longestSliceMs} ms | ${r.rows.dbKb} KB | ${r.rows.walKbAtEnd} KB | ${r.rows.checkpoints} | ${r.rows.verifyPassMs} ms CPU over ${r.rows.verifyRows} rows | ${r.heapEndMb} MB |`);
   }
   const names = Object.keys(results[0]?.ops ?? {});
   console.log(`\nPer operation: wall p50 / p95 / max, median CPU, bytes written and fsyncs per operation.\n\n| bots × threads | ${names.join(" | ")} |`);

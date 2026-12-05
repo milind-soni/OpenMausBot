@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { fileText, foldIdentity, ownerText, RegistryText, serializeOwner, textsOfFile } from "./bots-text.ts";
+import { fileText, foldIdentity, foldIdentitySliced, ownerText, RegistryText, scanFileTexts, serializeOwner, serializeOwnerSliced, textsOfFile, type Sliced } from "./bots-text.ts";
+
+function run<T>(work: Sliced<T>): T {
+  for (;;) { const step = work.next(); if (step.done) return step.value; }
+}
 import { BOT_PERSISTENCE, persistedBot, persistedBots, persistedGroups, persistedTask, ROOM_PERSISTENCE } from "./registry-store.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 
@@ -114,5 +118,20 @@ describe("bots.json and groups.json built from one text per thread", () => {
     expect(second.texts[0]!.hashes![1]).toBe(first.texts[0]!.hashes![1]);
     expect(second.texts[0]!.hashes![0]).toBeUndefined();
     expect(foldIdentity(second.texts)).toBe(foldIdentity(textsOfFile(second.text, BOT_PERSISTENCE)));
+  });
+
+  it("the sliced scan of a file gives the texts and identity of parsing it whole, and the sliced serialization the same as at once", () => {
+    const bots = Object.entries(BOTS).filter(([shape]) => !shape.includes("hole") && !shape.includes("toJSON")).map(([, record]) => record);
+    const many = bot({ id: "many", tasks: Array.from({ length: 1500 }, (_, t) => ({ threadId: `t${t}`, title: `Thread "${t}" \\ ✓`, nested: { threadId: "not this one", list: [1, { a: "]" }] } })) });
+    for (const [list, persistence] of [[[...bots, many], BOT_PERSISTENCE], [Object.values(ROOMS), ROOM_PERSISTENCE]] as const) {
+      const text = fileText((list as never[]).map((record) => serializeOwner(record, persistence as never)));
+      const whole = textsOfFile(text, persistence as never), scanned = run(scanFileTexts(text));
+      expect(scanned.map((owner) => [owner.id, owner.ids, owner.tasks, ownerText(owner)])).toEqual(whole.map((owner) => [owner.id, owner.ids, owner.tasks, ownerText(owner)]));
+      expect(run(foldIdentitySliced(scanned))).toBe(foldIdentity(whole));
+    }
+    expect(run(scanFileTexts("[]"))).toEqual([]);
+    expect(() => run(scanFileTexts("{}"))).toThrow();
+    const sliced = run(serializeOwnerSliced(many, BOT_PERSISTENCE));
+    expect(ownerText(sliced)).toBe(ownerText(serializeOwner(many, BOT_PERSISTENCE)));
   });
 });

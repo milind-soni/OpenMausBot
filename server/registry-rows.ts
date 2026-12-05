@@ -1,18 +1,22 @@
 // The thread rows of stage (b) (docs/design/threads-in-sqlite.md, section 4 (b)): after each successful write of
-// bots.json or groups.json, the threads whose text changed are written to registry.db in one transaction, from exactly the
-// strings the file was built from, with the file's identity (a hash folded from its owners' hashes, bots-text.ts). The
+// bots.json or groups.json, the threads whose text changed are written to registry.db, from exactly the strings the file
+// was built from, with the file's identity (a hash folded from its owners' hashes, bots-text.ts): one transaction per
+// turn of the event loop for every write of that turn (registry-dual.ts coalesces them), never before the writes. The
 // JSON stays the only truth: a row write that fails never throws to the save that wrote the file. It is counted and
 // logged, the stored identity no longer matches the file, and the next flush writes what is still owed (the rows'
 // own record of what they hold, `held`, moves only when a commit succeeds).
-// The rows start after the server listens (start), never on the way to it: the first start backfills every thread in
-// one transaction, and a later start whose stored identity does not match the file (a rollback release wrote it, a
-// restore, a hand edit) rebuilds the rows from the file, diffed per owner. The database is disposable here: one that is
-// damaged, or deleted under the server, is made again from the JSON.
+// The rows start after the server listens (start), never on the way to it, and all start-up and repair work runs in
+// slices of at most SLICE_MS: the first start backfills every thread in one transaction (open across slices), and a
+// later start whose stored identity does not match the file (a rollback release wrote it, a restore, a hand edit)
+// rebuilds the rows from the file, diffed per owner. The database is disposable here: one that is damaged, or deleted
+// under the server, is made again from the JSON.
 import { statSync } from "node:fs";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 
-import type { OwnerText } from "./bots-text.ts";
-import { damagedDatabase, openRegistryDb, quickCheck, RegistryDbVersionError, registryDbPath, removeRegistryDb, sqliteReason } from "./registry-db.ts";
+import { performance } from "node:perf_hooks";
+
+import type { OwnerText, Sliced } from "./bots-text.ts";
+import { damagedDatabase, openRegistryDb, RegistryDbVersionError, registryDbPath, removeRegistryDb, sqliteReason } from "./registry-db.ts";
 
 export type RowFile = "bots" | "groups";
 export type OwnerKind = "bot" | "group";
@@ -23,8 +27,9 @@ const FILES: readonly RowFile[] = ["bots", "groups"];
 export type FileTexts = { owners: readonly OwnerText[]; identity: string };
 
 export interface RowSources {
-  /** The file's texts now; undefined when nothing readable was loaded and nothing written since (its rows are kept). */
-  file(file: RowFile): FileTexts | undefined;
+  /** The file's texts now, worked out in slices; undefined when nothing readable was loaded and nothing written since
+   * (its rows are kept). */
+  file(file: RowFile): Sliced<FileTexts | undefined>;
   /** False when the file could not be read at load: its owners' rows are never deleted for being absent. */
   parsed(file: RowFile): boolean;
 }
@@ -51,8 +56,6 @@ export const rowFaults = {
   beforeCommit: null as null | (() => void),
 };
 
-/** Above this many threads the backfill and rebuild run one owner per transaction, yielding between owners. */
-export const ONE_TRANSACTION_MAX = 50_000;
 /** How often a flush looks whether registry.db is still the file it opened: SQLite goes on writing to a deleted file. */
 const FILE_RECHECK_MS = 1_000;
 const CHECKPOINT_EVERY_MS = 30_000;
@@ -72,8 +75,10 @@ export interface RowCounts {
   stale: boolean;
   checkpoints: number;
   rebuilds: number;
-  backfill: { state: "none" | "partial" | "done"; rows: number; ms: number; at: number | null };
+  backfill: { state: "none" | "done"; rows: number; ms: number; at: number | null };
   duplicates: number;
+  /** The longest slice of start-up or repair work so far, in ms. */
+  longestSliceMs: number;
 }
 
 type HeldRows = { ids: readonly (string | undefined)[]; texts: readonly string[] | undefined; seqs: readonly (number | undefined)[] };
@@ -127,6 +132,20 @@ export function plan(kind: OwnerKind, ownerId: string, held: HeldRows | undefine
 
 type Statements = Record<"upsert" | "seq" | "delete" | "deleteOwner" | "meta", StatementSync>;
 
+/** One file's part of a flush: its owners' texts as last written, and their identity (computed only when needed). */
+export type FlushEntry = { file: RowFile; owners: readonly OwnerText[]; identityOf: () => string };
+
+/** What a flush did: committed (or had nothing to do), or deferred because the rows are starting, rebuilding or a job
+ * holds the database (`onSettled` runs when that ends, and the caller flushes again), or skipped (off, failed). */
+export type FlushResult = "done" | "deferred" | "skipped";
+
+/** How long one slice of start-up or repair work may run before it yields the event loop. */
+export const SLICE_MS = 5;
+const PAGE_ROWS = 500;
+const OPS_PER_STEP = 100;
+/** Rows per commit in a backfill or rebuild. */
+const COMMIT_EVERY = 200;
+
 export class RowRegistry {
   private readonly dataDir: string;
   private readonly sources: RowSources;
@@ -142,15 +161,22 @@ export class RowRegistry {
   private failing = false;
   private state: RowState = "waiting";
   private reason: string | undefined;
+  /** Sliced work (the start, a rebuild, a repair), one at a time; while one runs, flushes are deferred. */
+  private job: { work: Sliced<void>; label: string } | null = null;
+  private readonly queue: { work: () => Sliced<void>; label: string }[] = [];
+  private pumping = false;
+  private sinceCommit = 0;
   /** What the rows hold, per owner ("bot:<id>" / "group:<id>"). */
   readonly held = new Map<string, Held>();
   /** The identity each file's rows were last committed with. */
   private readonly committed: Partial<Record<RowFile, string>> = {};
   private readonly staleFiles = new Set<RowFile>();
-  private readonly counts = { commits: 0, writeFailures: 0, checkpoints: 0, rebuilds: 0, duplicates: 0 };
+  private readonly counts = { commits: 0, writeFailures: 0, checkpoints: 0, rebuilds: 0, duplicates: 0, longestSliceMs: 0 };
   private backfill: RowCounts["backfill"] = { state: "none", rows: 0, ms: 0, at: null };
-  /** Runs after a start or rebuild leaves the rows ready (the verifier's first pass). */
+  /** Runs once the rows are ready after a start or rebuild (the verifier's first pass). */
   onReady: (() => void) | null = null;
+  /** Runs whenever deferred flushes may go on (a job ended): the caller flushes what it still owes. */
+  onSettled: (() => void) | null = null;
 
   constructor(dataDir: string, sources: RowSources, options: { version: string; log?: (line: string) => void }) {
     this.dataDir = dataDir;
@@ -160,10 +186,12 @@ export class RowRegistry {
   }
 
   get ready(): boolean { return this.state === "ready"; }
-  get database(): DatabaseSync | null { return this.state === "ready" ? this.db : null; }
+  /** The database for reads (the verifier), while ready and no job holds it. */
+  get database(): DatabaseSync | null { return this.state === "ready" && !this.busy ? this.db : null; }
+  get busy(): boolean { return this.job !== null || this.queue.length > 0; }
 
-  /** Opens the rows and makes them match the files (a backfill the first time). Runs once after the server listens;
-   * never throws. Above ONE_TRANSACTION_MAX threads it returns before it is done and finishes in later turns. */
+  /** Opens the rows and makes them match the files (a backfill the first time), in slices of at most SLICE_MS after this
+   * returns. Runs once after the server listens; never throws. */
   start(): void {
     if (this.state === "ready" || this.state === "off" || this.state === "rebuilding") return;
     this.state = "rebuilding";
@@ -174,65 +202,70 @@ export class RowRegistry {
       this.stop("failed", `registry.db could not be opened (${sqliteReason(error)})`);
       return;
     }
-    try {
-      this.rebuild();
-    } catch (error) {
-      this.failed(error, "rebuild");
-    }
+    this.enqueue("rebuild", () => this.rebuild());
   }
 
-  /** After a successful write of `file`: the rows of every owner whose text changed, and the identity, in one
-   * transaction. Never throws. */
-  flush(file: RowFile, owners: readonly OwnerText[], identityOf: () => string): void {
-    if (this.state === "closed") { this.state = "waiting"; setImmediate(() => this.start()); return; }
-    if (this.state !== "ready") return;
-    if (!this.sameFile()) return;
-    const identity = identityOf();
-    const ops: Op[] = [], next = new Map<string, Held | null>(), kind = ROW_KIND[file];
+  /** Runs whatever sliced work is waiting to its end, now, in slices of `sliceMs` back to back (tests and the bench;
+   * a finite slice is measured as the server's would be). */
+  finishWork(sliceMs = Number.POSITIVE_INFINITY): void {
+    while (this.job || this.queue.length) this.slice(sliceMs);
+  }
+
+  /** After successful writes of the files: the rows of every owner whose text changed, and the files' identities, in
+   * one transaction. Never throws. */
+  flush(entries: readonly FlushEntry[]): FlushResult {
+    if (this.state === "closed") { this.state = "waiting"; setImmediate(() => this.start()); return "deferred"; }
+    if (this.state === "rebuilding" || this.state === "waiting" || this.job) return "deferred";
+    if (this.state !== "ready") return "skipped";
+    if (!this.sameFile()) return "deferred";
+    const ops: Op[] = [], next = new Map<string, Held | null>(), meta: [string, string][] = [];
     const counts = { duplicates: 0 };
-    const seen = new Set<string>();
-    for (const owner of owners) {
-      const key = `${kind}:${owner.id}`;
-      if (seen.has(key)) continue; // a repeated owner id: its first record is the one the store reads
-      seen.add(key);
-      const held = this.held.get(key);
-      if (held && (held.source === owner || held.base === owner)) continue;
-      next.set(key, { source: owner, seqs: plan(kind, owner.id, held && { ids: held.source.ids ?? [], texts: held.source.tasks ?? [], seqs: held.seqs }, owner, ops, counts) });
+    for (const { file, owners, identityOf } of entries) {
+      const kind = ROW_KIND[file], seen = new Set<string>();
+      for (const owner of owners) {
+        const key = `${kind}:${owner.id}`;
+        if (seen.has(key)) continue; // a repeated owner id: its first record is the one the store reads
+        seen.add(key);
+        const held = this.held.get(key);
+        if (held && (held.source === owner || held.base === owner)) continue;
+        next.set(key, { source: owner, seqs: plan(kind, owner.id, held && { ids: held.source.ids ?? [], texts: held.source.tasks ?? [], seqs: held.seqs }, owner, ops, counts) });
+      }
+      for (const key of this.held.keys()) {
+        if (!key.startsWith(`${kind}:`) || seen.has(key)) continue;
+        ops.push({ op: "deleteOwner", kind, owner: key.slice(kind.length + 1) });
+        next.set(key, null);
+      }
+      const identity = identityOf();
+      if (this.committed[file] !== identity) meta.push([`identity.${file}`, identity]);
     }
-    for (const key of this.held.keys()) {
-      if (!key.startsWith(`${kind}:`) || seen.has(key)) continue;
-      ops.push({ op: "deleteOwner", kind, owner: key.slice(kind.length + 1) });
-      next.set(key, null);
-    }
-    if (!ops.length && this.committed[file] === identity) { this.apply(next); return; }
-    try {
-      this.commit(ops, [[`identity.${file}`, identity]]);
-    } catch (error) {
-      this.staleFiles.add(file);
-      this.failed(error, "flush");
-      return;
+    if (ops.length || meta.length) {
+      try {
+        this.commit(ops, meta);
+      } catch (error) {
+        for (const { file } of entries) this.staleFiles.add(file);
+        this.failed(error, "flush");
+        return "done";
+      }
     }
     this.apply(next);
-    this.committed[file] = identity;
-    this.staleFiles.delete(file);
+    for (const [key, value] of meta) this.committed[key.slice("identity.".length) as RowFile] = value;
+    for (const { file } of entries) this.staleFiles.delete(file);
     this.counts.duplicates = Math.max(this.counts.duplicates, counts.duplicates);
+    return "done";
   }
 
   /** Something outside a commit threw during a flush (a bug, or the file system): counted and logged like a failed
-   * commit, and the file's rows stay owed (`held` did not move). */
-  unexpected(file: RowFile, error: unknown): void {
-    this.staleFiles.add(file);
+   * commit, and the files' rows stay owed (`held` did not move). */
+  unexpected(files: readonly RowFile[], error: unknown): void {
+    for (const file of files) this.staleFiles.add(file);
     this.failed(error, "flush");
   }
 
-  /** Writes `owner`'s rows from `text` (memory's own serialization) after the verifier found them different: rows may run
-   * ahead of the file until its next whole pass. `rows` is what the database holds of the owner now. */
-  repair(kind: OwnerKind, text: OwnerText, rows: { ids: string[]; texts: string[]; seqs: number[] }, base: OwnerText | undefined): void {
-    if (this.state !== "ready") return;
-    const ops: Op[] = [];
-    const seqs = plan(kind, text.id, rows, text, ops, { duplicates: 0 });
-    this.commit(ops, []);
-    this.held.set(`${kind}:${text.id}`, { source: text, seqs, ...(base ? { base } : {}) });
+  /** Writes an owner's rows again from memory (`text`, made in slices by the caller), after the verifier found them
+   * different: rows may run ahead of the file until its next whole pass. Queued as sliced work: the database's rows
+   * of the owner are read a page at a time and the writes go in steps, in one transaction. */
+  repair(kind: OwnerKind, id: string, text: () => Sliced<OwnerText | null>, base: () => OwnerText | undefined, done?: (error?: unknown) => void): void {
+    this.enqueue(`repair of ${kind} ${id}`, () => this.repairWork(kind, id, text, base, done));
   }
 
   /** Stops for good, quietly (a newer Store took over the folder). */
@@ -242,12 +275,16 @@ export class RowRegistry {
     this.reason = "retired";
   }
 
-  /** Lets go of the database (the maintenance flush, shutdown). The next flush starts the rows again, checking them
-   * against the files, since a restore may have replaced both. */
+  /** Lets go of the database (the maintenance flush, shutdown); any sliced work is dropped (an open transaction rolls
+   * back). The next flush starts the rows again, checking them against the files, since a restore may have replaced
+   * both. */
   close(): void {
+    this.job = null;
+    this.queue.length = 0;
     if (this.checkpointTimer) clearInterval(this.checkpointTimer);
     this.checkpointTimer = null;
     if (this.db) {
+      try { if (this.db.isTransaction) this.db.exec("ROLLBACK"); } catch {}
       try { this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); this.counts.checkpoints++; } catch {}
       try { this.db.close(); } catch {}
     }
@@ -265,35 +302,14 @@ export class RowRegistry {
 
   /** One transaction: the ops, then the meta rows. Throws (after a rollback) when any step fails. */
   commit(ops: readonly Op[], meta: readonly (readonly [string, string])[]): void {
-    const db = this.db!, s = this.statements!;
-    const fault = (step: "begin" | "write" | "commit") => {
-      if (rowFaults.failNext !== step) return;
-      rowFaults.failNext = null;
-      throw Object.assign(new Error(`injected row write failure at ${step}`), { code: "ERR_SQLITE_ERROR", errcode: rowFaults.errcode, errstr: rowFaults.errcode === 11 ? "database disk image is malformed" : "database or disk is full" });
-    };
-    fault("begin");
-    db.exec("BEGIN IMMEDIATE");
+    this.begin();
     try {
-      fault("write");
-      for (const op of ops) {
-        if (op.op === "upsert") s.upsert.run(op.id, op.kind, op.owner, op.seq, op.record);
-        else if (op.op === "seq") s.seq.run(op.seq, op.id, op.kind, op.owner);
-        else if (op.op === "delete") s.delete.run(op.id, op.kind, op.owner);
-        else if (op.op === "deleteOwner") s.deleteOwner.run(op.kind, op.owner);
-        else db.exec("DELETE FROM threads");
-      }
-      for (const [key, value] of meta) s.meta.run(key, value);
-      rowFaults.beforeCommit?.();
-      fault("commit");
-      db.exec("COMMIT");
+      this.run(ops);
+      this.end(meta);
     } catch (error) {
-      try { db.exec("ROLLBACK"); } catch {}
+      this.rollback();
       throw error;
     }
-    this.counts.commits++;
-    this.lastCommitAt = Date.now();
-    if (this.failing) { this.failing = false; this.log("thread rows: writing again"); }
-    if (++this.commitsSinceSizeCheck >= 64) { this.commitsSinceSizeCheck = 0; if (this.walSize() >= CHECKPOINT_FORCE_AT) setImmediate(() => this.checkpoint(true)); }
   }
 
   /** A read of the rows' meta value, parsed; undefined when absent or unreadable. */
@@ -303,12 +319,100 @@ export class RowRegistry {
     try { return JSON.parse(row.value) as T; } catch { return row.value as T; }
   }
 
+  private fault(step: "begin" | "write" | "commit"): void {
+    if (rowFaults.failNext !== step) return;
+    rowFaults.failNext = null;
+    throw Object.assign(new Error(`injected row write failure at ${step}`), { code: "ERR_SQLITE_ERROR", errcode: rowFaults.errcode, errstr: rowFaults.errcode === 11 ? "database disk image is malformed" : "database or disk is full" });
+  }
+
+  private begin(): void {
+    this.fault("begin");
+    this.db!.exec("BEGIN IMMEDIATE");
+  }
+
+  private run(ops: readonly Op[]): void {
+    const s = this.statements!;
+    this.fault("write");
+    for (const op of ops) {
+      if (op.op === "upsert") s.upsert.run(op.id, op.kind, op.owner, op.seq, op.record);
+      else if (op.op === "seq") s.seq.run(op.seq, op.id, op.kind, op.owner);
+      else if (op.op === "delete") s.delete.run(op.id, op.kind, op.owner);
+      else if (op.op === "deleteOwner") s.deleteOwner.run(op.kind, op.owner);
+      else this.db!.exec("DELETE FROM threads");
+    }
+  }
+
+  private end(meta: readonly (readonly [string, string])[]): void {
+    for (const [key, value] of meta) this.statements!.meta.run(key, value);
+    rowFaults.beforeCommit?.();
+    this.fault("commit");
+    this.db!.exec("COMMIT");
+    this.counts.commits++;
+    this.lastCommitAt = Date.now();
+    if (this.failing) { this.failing = false; this.log("thread rows: writing again"); }
+    if (++this.commitsSinceSizeCheck >= 64) { this.commitsSinceSizeCheck = 0; if (this.walSize() >= CHECKPOINT_FORCE_AT) setImmediate(() => this.checkpoint(true)); }
+  }
+
+  private rollback(): void {
+    try { if (this.db?.isTransaction) this.db.exec("ROLLBACK"); } catch {}
+  }
+
+  /** Ops run a step at a time inside an open transaction (begun by the caller). With `chunked`, the transaction is
+   * committed and begun again every COMMIT_EVERY ops, so no COMMIT (one step that cannot be sliced) writes much: the
+   * caller's last commit carries what makes the whole valid (the backfill marker and the identities). */
+  private *runSliced(ops: readonly Op[], chunked = false): Sliced<void> {
+    for (let at = 0; at < ops.length; at += OPS_PER_STEP) {
+      this.run(ops.slice(at, at + OPS_PER_STEP));
+      this.sinceCommit += Math.min(OPS_PER_STEP, ops.length - at);
+      if (chunked && this.sinceCommit >= COMMIT_EVERY) { this.end([]); this.sinceCommit = 0; yield; this.begin(); }
+      else if (at + OPS_PER_STEP < ops.length) yield;
+    }
+  }
+
+  private enqueue(label: string, work: () => Sliced<void>): void {
+    this.queue.push({ label, work });
+    this.pump();
+  }
+
+  private pump(): void {
+    if (this.pumping) return;
+    this.pumping = true;
+    setImmediate(() => {
+      this.pumping = false;
+      if (!this.job && !this.queue.length) return;
+      this.slice(SLICE_MS);
+      if (this.job || this.queue.length) this.pump();
+    });
+  }
+
+  /** Runs sliced work for about `budget` ms. */
+  private slice(budget: number): void {
+    const started = performance.now();
+    while (performance.now() - started < budget) {
+      if (!this.job) {
+        const next = this.queue.shift();
+        if (!next) break;
+        this.job = { label: next.label, work: next.work() };
+      }
+      const job = this.job;
+      let finished = false;
+      try {
+        finished = job.work.next().done === true;
+      } catch (error) {
+        this.rollback();
+        this.job = null;
+        this.failed(error, job.label === "rebuild" ? "rebuild" : "repair");
+        break;
+      }
+      if (finished && this.job === job) { this.job = null; this.onSettled?.(); }
+    }
+    if (budget !== Number.POSITIVE_INFINITY) this.counts.longestSliceMs = Math.max(this.counts.longestSliceMs, Math.round((performance.now() - started) * 10) / 10);
+  }
+
   private open(): void {
     let db: DatabaseSync;
     try {
       db = openRegistryDb(this.dataDir);
-      const check = quickCheck(db);
-      if (check !== "ok") { try { db.close(); } catch {} throw Object.assign(new Error(`quick_check: ${check}`), { errcode: 11 }); }
     } catch (error) {
       if (!damagedDatabase(error)) throw error;
       // Disposable while the JSON holds every thread: made again from it.
@@ -330,97 +434,111 @@ export class RowRegistry {
     this.checkpointTimer.unref?.();
   }
 
-  /** Makes the rows match the files: a backfill when none finished (every row deleted, then every thread written), else a
-   * diff of each owner against what the database holds, trusting rows whose stored identity matches the file. */
-  private rebuild(): void {
+  /**
+   * Makes the rows match the files, in slices: the files' texts and identities (from their last write, or the text read
+   * at load, scanned), what the database holds (a page at a time; without the records of a file whose stored identity
+   * matches, which are trusted), then a backfill (every row deleted and written) or each owner's diff, committed every
+   * few hundred rows so no single COMMIT is long, and last the identities and the backfill marker. A crash before that
+   * last commit leaves no marker (a backfill starts over) or an identity that does not match the file (a rebuild runs
+   * again): the same outcome as one transaction. Saves meanwhile are deferred and flushed right after (onSettled), so
+   * nothing they wrote is missed.
+   */
+  private *rebuild(): Sliced<void> {
     const started = Date.now();
-    const texts = { bots: this.sources.file("bots"), groups: this.sources.file("groups") };
+    const texts: Partial<Record<RowFile, FileTexts>> = {};
+    for (const file of FILES) { const one = yield* this.sources.file(file); if (one) texts[file] = one; }
     const backfill = this.meta<{ state?: string }>("backfill");
-    const fresh = backfill?.state !== "done" && backfill?.state !== "partial";
-    const trusted = (file: RowFile) => backfill?.state === "done" && texts[file] !== undefined && this.meta<string>(`identity.${file}`) === texts[file]!.identity;
+    const fresh = backfill?.state !== "done";
+    const trusted = (file: RowFile) => !fresh && texts[file] !== undefined && this.meta<string>(`identity.${file}`) === texts[file]!.identity;
     const total = FILES.reduce((sum, file) => sum + (texts[file]?.owners.reduce((n, owner) => n + (owner.tasks?.length ?? 0), 0) ?? 0), 0);
     this.counts.duplicates = 0;
-    const held = fresh ? new Map<string, HeldRows>() : this.readHeld(FILES.filter((file) => !trusted(file)));
-    const owners = FILES.flatMap((file) => (texts[file]?.owners ?? []).map((owner) => ({ file, owner })));
-    // Every owner's ops, and what the rows hold after them.
-    const work = (from: number, to: number, ops: Op[], next: Map<string, Held | null>) => {
-      for (let i = from; i < to; i++) {
-        const { file, owner } = owners[i]!, kind = ROW_KIND[file], key = `${kind}:${owner.id}`;
+    const held = fresh ? new Map<string, HeldRows>() : yield* this.readHeld(FILES.filter((file) => !trusted(file)).map((file) => ROW_KIND[file]));
+    const next = new Map<string, Held | null>();
+    this.begin();
+    this.sinceCommit = 0;
+    if (fresh) this.run([{ op: "clear" }]);
+    for (const file of FILES) {
+      const kind = ROW_KIND[file];
+      for (const owner of texts[file]?.owners ?? []) {
+        const key = `${kind}:${owner.id}`;
         if (next.has(key)) continue;
-        const was = held.get(key);
-        next.set(key, { source: owner, seqs: plan(kind, owner.id, fresh ? undefined : was, owner, ops, this.counts) });
+        const ops: Op[] = [];
+        next.set(key, { source: owner, seqs: plan(kind, owner.id, fresh ? undefined : held.get(key), owner, ops, this.counts) });
         held.delete(key);
+        if (ops.length > OPS_PER_STEP) yield;
+        yield* this.runSliced(ops, true);
+        yield;
       }
-    };
-    const orphans = (ops: Op[], next: Map<string, Held | null>) => {
-      // Rows of owners in neither file go, but only when both files were read: an unreadable file is not "every thread
-      // was deleted".
-      if (!this.sources.parsed("bots") || !this.sources.parsed("groups")) return;
+    }
+    // Rows of owners in neither file go, but only when both files were read: an unreadable file is not "every thread
+    // was deleted".
+    if (!fresh && this.sources.parsed("bots") && this.sources.parsed("groups")) {
+      const ops: Op[] = [];
       for (const key of held.keys()) {
         const [kind, ...rest] = key.split(":");
         ops.push({ op: "deleteOwner", kind: kind as OwnerKind, owner: rest.join(":") });
         next.set(key, null);
       }
-    };
-    const done = (next: Map<string, Held | null>, ops: Op[]) => {
-      const meta: [string, string][] = [["backfill", JSON.stringify({ state: "done", rows: total, at: Date.now(), by: this.version })], ["written_by", this.version], ["layout", "json"]];
-      for (const file of FILES) if (texts[file]) meta.push([`identity.${file}`, texts[file]!.identity]);
-      this.commit(ops, meta);
-      this.apply(next);
-      for (const file of FILES) if (texts[file]) { this.committed[file] = texts[file]!.identity; this.staleFiles.delete(file); }
-      this.backfill = { state: "done", rows: total, ms: Date.now() - started, at: Date.now() };
-      this.counts.rebuilds++;
-      this.state = "ready";
-      this.reason = undefined;
-      this.onReady?.();
-    };
-    if (total <= ONE_TRANSACTION_MAX) {
-      const ops: Op[] = fresh ? [{ op: "clear" }] : [], next = new Map<string, Held | null>();
-      work(0, owners.length, ops, next);
-      if (!fresh) orphans(ops, next);
-      done(next, ops);
-      return;
+      yield* this.runSliced(ops, true);
     }
-    // One owner per transaction, yielding between them; a crash leaves `partial`, and the next start diffs again.
-    if (fresh) this.commit([{ op: "clear" }], [["backfill", JSON.stringify({ state: "partial", rows: 0, at: Date.now(), by: this.version })]]);
-    let at = 0;
-    const step = () => {
-      if (this.state !== "rebuilding") return;
-      try {
-        const deadline = Date.now() + 50;
-        while (at < owners.length && Date.now() < deadline) {
-          const ops: Op[] = [], next = new Map<string, Held | null>();
-          work(at, at + 1, ops, next);
-          this.commit(ops, [["backfill", JSON.stringify({ state: "partial", rows: at + 1, at: Date.now(), by: this.version })]]);
-          this.apply(next);
-          at++;
-        }
-        if (at < owners.length) { setImmediate(step); return; }
-        const ops: Op[] = [], next = new Map<string, Held | null>();
-        if (!fresh) orphans(ops, next);
-        done(next, ops);
-      } catch (error) {
-        this.failed(error, "rebuild");
-      }
-    };
-    setImmediate(step);
+    const meta: [string, string][] = [["backfill", JSON.stringify({ state: "done", rows: total, at: Date.now(), by: this.version })], ["written_by", this.version], ["layout", "json"]];
+    for (const file of FILES) if (texts[file]) meta.push([`identity.${file}`, texts[file]!.identity]);
+    this.end(meta);
+    this.apply(next);
+    for (const file of FILES) if (texts[file]) { this.committed[file] = texts[file]!.identity; this.staleFiles.delete(file); }
+    this.backfill = { state: "done", rows: total, ms: Date.now() - started, at: Date.now() };
+    this.counts.rebuilds++;
+    this.state = "ready";
+    this.reason = undefined;
+    this.onReady?.();
   }
 
-  /** What the database holds of each owner (ids, texts, seqs in seq order), for the files given; the other files' owners
-   * are trusted to hold their file's texts exactly. */
-  private readHeld(untrusted: readonly RowFile[]): Map<string, { ids: string[]; texts: string[] | undefined; seqs: number[] }> {
-    const held = new Map<string, { ids: string[]; texts: string[] | undefined; seqs: number[] }>();
-    const kinds = new Set(untrusted.map((file) => ROW_KIND[file]));
+  private *repairWork(kind: OwnerKind, id: string, makeText: () => Sliced<OwnerText | null>, base: () => OwnerText | undefined, done?: (error?: unknown) => void): Sliced<void> {
+    if (this.state !== "ready") { done?.(new Error("the rows are not ready")); return; }
+    try {
+      // null: memory no longer has the owner, so its rows go.
+      const text = yield* makeText();
+      const key = `${kind}:${id}`;
+      const rows = (yield* this.readHeld([kind], key)).get(key) ?? { ids: [], texts: [], seqs: [] };
+      const ops: Op[] = [];
+      const seqs = text ? plan(kind, id, rows, text, ops, { duplicates: 0 }) : [];
+      if (!text) ops.push({ op: "deleteOwner", kind, owner: id });
+      this.begin();
+      yield* this.runSliced(ops);
+      this.end([]);
+      const fileText = base();
+      if (text) this.held.set(key, { source: text, seqs, ...(fileText ? { base: fileText } : {}) });
+      else this.held.delete(key);
+      done?.();
+    } catch (error) {
+      done?.(error);
+      throw error;
+    }
+  }
+
+  /** What the database holds of each owner of these kinds (ids, texts or undefined when not asked for, seqs, in seq
+   * order), a page at a time; `only` limits it to one owner. */
+  private *readHeld(withText: readonly OwnerKind[], only?: string): Sliced<Map<string, HeldRows & { ids: string[]; seqs: number[] }>> {
+    const held = new Map<string, HeldRows & { ids: string[]; seqs: number[]; texts: string[] | undefined }>();
     for (const kind of ["bot", "group"] as const) {
-      const withText = kinds.has(kind);
-      const rows = this.db!.prepare(`SELECT thread_id, owner_id, seq${withText ? ", record" : ""} FROM threads WHERE owner_kind = ? ORDER BY owner_id, seq`).all(kind) as { thread_id: string; owner_id: string; seq: number; record?: string }[];
-      for (const row of rows) {
-        const key = `${kind}:${row.owner_id}`;
-        let one = held.get(key);
-        if (!one) held.set(key, one = { ids: [], texts: withText ? [] : undefined, seqs: [] });
-        one.ids.push(row.thread_id);
-        one.seqs.push(row.seq);
-        one.texts?.push(row.record!);
+      if (only && !only.startsWith(`${kind}:`)) continue;
+      const text = withText.includes(kind);
+      const owner = only?.slice(kind.length + 1);
+      const page = this.db!.prepare(`SELECT thread_id, owner_id, seq${text ? ", record" : ""} FROM threads WHERE owner_kind = ?${owner !== undefined ? " AND owner_id = ?" : ""} AND (owner_id, seq) > (?, ?) ORDER BY owner_id, seq LIMIT ${PAGE_ROWS}`);
+      let cursor: [string, number] = ["", Number.MIN_SAFE_INTEGER];
+      for (;;) {
+        const rows = (owner !== undefined ? page.all(kind, owner, ...cursor) : page.all(kind, ...cursor)) as { thread_id: string; owner_id: string; seq: number; record?: string }[];
+        if (!rows.length) break;
+        for (const row of rows) {
+          const key = `${kind}:${row.owner_id}`;
+          let one = held.get(key);
+          if (!one) held.set(key, one = { ids: [], texts: text ? [] : undefined, seqs: [] });
+          one.ids.push(row.thread_id);
+          one.seqs.push(row.seq);
+          one.texts?.push(row.record!);
+        }
+        cursor = [rows.at(-1)!.owner_id, rows.at(-1)!.seq];
+        yield;
       }
     }
     return held;
@@ -448,7 +566,8 @@ export class RowRegistry {
     try { return statSync(registryDbPath(this.dataDir)).ino; } catch (error) { return (error as { code?: unknown }).code === "ENOENT" ? null : undefined; }
   }
 
-  /** Closes and removes the database and builds it again in a later turn, outside any save. */
+  /** Closes the database (first: Windows refuses to delete an open file), removes it, and builds it again in a later
+   * turn, outside any save. */
   private reset(): void {
     this.close();
     try { removeRegistryDb(this.dataDir); } catch {}
@@ -456,7 +575,7 @@ export class RowRegistry {
     setImmediate(() => this.start());
   }
 
-  private failed(error: unknown, during: "flush" | "rebuild"): void {
+  private failed(error: unknown, during: "flush" | "rebuild" | "repair"): void {
     this.counts.writeFailures++;
     if (damagedDatabase(error)) {
       this.log(`thread rows: registry.db is damaged (${sqliteReason(error)}); making it again from bots.json and groups.json`);
@@ -466,11 +585,14 @@ export class RowRegistry {
     if (!this.failing) this.log(`thread rows: a row write failed during the ${during} (${sqliteReason(error)}); bots.json and groups.json are unaffected, and the rows catch up at the next save`);
     this.failing = true;
     if (during === "rebuild") this.stop("failed", sqliteReason(error));
+    else this.onSettled?.();
   }
 
   private stop(state: "off" | "failed", reason: string): void {
     this.log(`thread rows: ${reason}`);
-    if (this.db) { try { this.db.close(); } catch {} }
+    this.job = null;
+    this.queue.length = 0;
+    if (this.db) { this.rollback(); try { this.db.close(); } catch {} }
     this.db = null;
     this.statements = null;
     if (this.checkpointTimer) clearInterval(this.checkpointTimer);
@@ -486,9 +608,9 @@ export class RowRegistry {
   }
 
   /** A PASSIVE checkpoint when the log is over 1 MB and no commit came in the last second, or at once (`force`, the log
-   * reached 16 MB). Never inside a save. */
+   * reached 16 MB). Never inside a save, nor while sliced work holds a transaction open. */
   checkpoint(force: boolean): boolean {
-    if (!this.db || this.state !== "ready") return false;
+    if (!this.db || this.state !== "ready" || this.job) return false;
     const size = this.walSize();
     if (!force && (size < CHECKPOINT_ABOVE || Date.now() - this.lastCommitAt < IDLE_MS)) return false;
     try {

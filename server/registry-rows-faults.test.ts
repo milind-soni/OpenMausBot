@@ -24,6 +24,11 @@ const env = { ...process.env };
 afterAll(() => { process.env = env; });
 const CHILD = fileURLToPath(new URL("./testing/rows-crash-child.ts", import.meta.url));
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+/** Turns of the event loop until the rows are ready again (the reset, the start and its slices each take turns). */
+async function untilReady(rows: DualRegistry): Promise<void> {
+  for (let i = 0; i < 500 && rows.health().state !== "ready"; i++) await tick();
+  rows.rows.finishWork();
+}
 
 function fresh(): void {
   activeThreadRows()?.retire();
@@ -47,6 +52,7 @@ function seeded(): { store: Store; rows: DualRegistry; botId: string } {
 const fileOf = (name: string) => readFileSync(join(DATA_DIR, name), "utf8");
 /** The rows equal the files on disk: every owner's threads, in order, with the files' exact texts. */
 function rowsMatchFiles(): void {
+  activeThreadRows()?.flushRows();
   const db = new DatabaseSync(join(DATA_DIR, REGISTRY_DB), { readOnly: true });
   try {
     for (const [file, kind, persistence] of [["bots.json", "bot", BOT_PERSISTENCE], ["groups.json", "group", ROOM_PERSISTENCE]] as const) {
@@ -78,7 +84,7 @@ describe("thread rows under real failures", () => {
 
   it("a crash between the JSON rename and the row commit: the restart finds the identity changed and rebuilds the rows from the JSON", () => {
     const { rows } = seeded();
-    rows.start();
+    rows.startNow();
     rows.retire();
     closeMessageDb();
     const killed = child("save");
@@ -86,8 +92,24 @@ describe("thread rows under real failures", () => {
     expect(fileOf("bots.json"), "the JSON was renamed before the crash").toContain("Renamed just before the crash");
     expect(storedIdentity(), "the rows' identity is the file's before the save").not.toBe(fileIdentity());
     const again = open();
-    again.rows.start();
+    again.rows.startNow();
     expect(again.rows.health()).toMatchObject({ state: "ready", backfill: { state: "done" } });
+    expect(storedIdentity()).toBe(fileIdentity());
+    rowsMatchFiles();
+  }, 60_000);
+
+  it("a crash between several JSON renames of one turn and their one coalesced row commit: the restart rebuilds with all of them", () => {
+    const { rows } = seeded();
+    rows.startNow();
+    rows.retire();
+    closeMessageDb();
+    const killed = child("saves");
+    expect(killed.signal, killed.stderr).toBe("SIGKILL");
+    expect(killed.stdout, "the saves of one turn made one commit, the one killed").toContain("commits before the turn's flush: 0");
+    for (const text of ["Renamed just before the crash", "Created in the same turn", "Renamed again in the same turn"]) expect(fileOf("bots.json")).toContain(text);
+    expect(storedIdentity()).not.toBe(fileIdentity());
+    const again = open();
+    again.rows.startNow();
     expect(storedIdentity()).toBe(fileIdentity());
     rowsMatchFiles();
   }, 60_000);
@@ -103,27 +125,34 @@ describe("thread rows under real failures", () => {
     expect((db.prepare("SELECT count(*) AS n FROM threads").get() as { n: number }).n).toBe(0);
     db.close();
     const again = open();
-    again.rows.start();
+    again.rows.startNow();
     expect(again.rows.health()).toMatchObject({ state: "ready", backfill: { state: "done", rows: 7 } });
     rowsMatchFiles();
   }, 60_000);
 
-  it("another process holding the write lock: the save waits out busy_timeout, never throws, and the rows catch up after", async () => {
+  it("another process holding the write lock: the save never waits on it, the row commit gives up after about 100 ms, and the rows catch up after", async () => {
     const { store, rows, botId } = seeded();
-    rows.start();
-    const holder = spawn(process.execPath, ["-e", `const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(${JSON.stringify(join(DATA_DIR, REGISTRY_DB))}); db.exec("PRAGMA busy_timeout = 5000"); db.exec("BEGIN IMMEDIATE"); console.log("locked"); setTimeout(() => { db.exec("ROLLBACK"); db.close(); }, 7000);`], { stdio: ["ignore", "pipe", "inherit"] });
+    rows.startNow();
+    const holder = spawn(process.execPath, ["-e", `const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync(${JSON.stringify(join(DATA_DIR, REGISTRY_DB))}); db.exec("PRAGMA busy_timeout = 5000"); db.exec("BEGIN IMMEDIATE"); console.log("locked"); setTimeout(() => { db.exec("ROLLBACK"); db.close(); }, 3000);`], { stdio: ["ignore", "pipe", "inherit"] });
     await new Promise<void>((resolve) => holder.stdout!.on("data", (chunk: Buffer) => { if (chunk.toString().includes("locked")) resolve(); }));
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const at = Date.now();
+      let at = performance.now();
       expect(() => store.renameTask(botId, store.tasks(botId)[0]!.threadId, "While locked")).not.toThrow();
-      const waited = Date.now() - at;
-      expect(waited, "the save waited for the lock (busy_timeout = 5000)").toBeGreaterThan(4_000);
+      const save = performance.now() - at;
       expect(fileOf("bots.json")).toContain("While locked");
+      // The row commit runs in a later turn (here, at once): it waits busy_timeout (100 ms) for the lock, then gives up.
+      at = performance.now();
+      expect(() => rows.flushRows()).not.toThrow();
+      const flush = performance.now() - at;
+      expect(flush, "the row commit waited busy_timeout, no longer").toBeGreaterThanOrEqual(90);
+      expect(save + flush, "a save and its row commit together wait no more than about 150 ms").toBeLessThan(400);
+      expect(flush).toBeLessThan(250);
       expect(rows.health()).toMatchObject({ stale: true });
-      console.info(`thread rows: a save waited ${waited} ms on another process's write lock`);
+      console.info(`thread rows: with another process's write lock, the save took ${Math.round(save)} ms and its row commit ${Math.round(flush)} ms`);
       await new Promise((resolve) => holder.on("exit", resolve));
       store.renameTask(botId, store.tasks(botId)[1]!.threadId, "After the lock");
+      rows.flushRows();
       expect(rows.health()).toMatchObject({ stale: false });
       rowsMatchFiles();
     } finally {
@@ -134,18 +163,22 @@ describe("thread rows under real failures", () => {
 
   it("a full database (SQLITE_FULL): saves go on, the JSON holds every change, and the rows catch up once there is room", () => {
     const { store, rows, botId } = seeded();
-    rows.start();
+    rows.startNow();
     const db = rows.rows.database!;
     const pages = (db.prepare("PRAGMA page_count").get() as { page_count: number }).page_count;
     db.exec(`PRAGMA max_page_count = ${pages}`);
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      for (let i = 0; i < 40; i++) expect(() => store.createTask(botId, `Thread with a long title to fill pages ${"x".repeat(400)} ${i}`, false)).not.toThrow();
+      for (let i = 0; i < 40; i++) {
+        expect(() => store.createTask(botId, `Thread with a long title to fill pages ${"x".repeat(400)} ${i}`, false)).not.toThrow();
+        rows.flushRows(); // each save's turn
+      }
       expect(rows.health().writeFailures).toBeGreaterThan(0);
       expect(rows.health()).toMatchObject({ stale: true, state: "ready" });
       expect(JSON.parse(fileOf("bots.json"))[0].tasks).toHaveLength(45);
       db.exec("PRAGMA max_page_count = 1073741823");
       store.renameTask(botId, store.tasks(botId)[0]!.threadId, "Room again");
+      rows.flushRows();
       expect(rows.health()).toMatchObject({ stale: false });
       rowsMatchFiles();
     } finally {
@@ -155,21 +188,23 @@ describe("thread rows under real failures", () => {
 
   it("a database found damaged mid-run (by a commit, or as it reopens after the maintenance flush) is made again from the JSON", async () => {
     const { store, rows, botId } = seeded();
-    rows.start();
+    rows.startNow();
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       rowFaults.errcode = 11;
       rowFaults.failNext = "commit";
       expect(() => store.renameTask(botId, store.tasks(botId)[0]!.threadId, "Damaged under me")).not.toThrow();
+      rows.flushRows();
       expect(rows.health().state).toBe("waiting");
-      await tick();
+      await untilReady(rows);
       expect(rows.health()).toMatchObject({ state: "ready" });
       rowsMatchFiles();
-      rows.close(); // the maintenance flush
+      rows.close(); // the maintenance flush (the database is closed before its files are touched: Windows-safe)
       writeFileSync(join(DATA_DIR, REGISTRY_DB), "garbage ".repeat(1000));
       for (const name of REGISTRY_DB_FILES.slice(1)) rmSync(join(DATA_DIR, name), { force: true });
       store.renameTask(botId, store.tasks(botId)[1]!.threadId, "After the maintenance flush");
-      await tick();
+      rows.flushRows();
+      await untilReady(rows);
       expect(rows.health()).toMatchObject({ state: "ready" });
       rowsMatchFiles();
     } finally {
@@ -182,12 +217,41 @@ describe("thread rows under real failures", () => {
     mkdirSync(dir, { recursive: true });
     const owner = serializeOwner({ id: "b", tasks: [{ threadId: "t1", title: "Ein Faden" }] } as never, BOT_PERSISTENCE as never);
     const texts = { owners: [owner], identity: foldIdentity([owner]) };
-    const rows = new RowRegistry(dir, { file: (file) => (file === "bots" ? texts : { owners: [], identity: foldIdentity([]) }), parsed: () => true }, { version: "test", log: () => {} });
+    const rows = new RowRegistry(dir, { file: function* (file) { yield; return file === "bots" ? texts : { owners: [], identity: foldIdentity([]) }; }, parsed: () => true }, { version: "test", log: () => {} });
     rows.start();
+    rows.finishWork();
     expect(rows.snapshot()).toMatchObject({ state: "ready", rows: 1 });
     for (const name of [REGISTRY_DB, `${REGISTRY_DB}-wal`, `${REGISTRY_DB}-shm`]) expect(existsSync(join(dir, name)), name).toBe(true);
     rows.close();
     removeRegistryDb(dir);
     for (const name of REGISTRY_DB_FILES) expect(existsSync(join(dir, name)), name).toBe(false);
   });
+
+  it("the backfill runs in slices of about 5 ms, and saves made between its slices are in the rows when it ends", async () => {
+    const { store, rows, botId } = seeded();
+    for (let i = 0; i < 4000; i++) store.createTask(botId, `Bulk ${i} ${"x".repeat(300)}`, false);
+    flushLaterSaves();
+    rows.retire();
+    closeMessageDb();
+    const again = open();
+    again.rows.start();
+    let turns = 0, saves = 0;
+    while (again.rows.health().state !== "ready" && turns < 2000) {
+      await tick();
+      turns++;
+      // Saves land between slices: a rename, a new thread, a deletion.
+      if (saves < 9) {
+        const tasks = again.store.tasks(botId);
+        if (saves % 3 === 0) again.store.renameTask(botId, tasks[saves]!.threadId, `Renamed during the backfill ${saves}`);
+        else if (saves % 3 === 1) again.store.createTask(botId, `Created during the backfill ${saves}`, false);
+        else again.store.deleteTask(botId, tasks.at(-1)!.threadId);
+        saves++;
+      }
+    }
+    expect(saves, "saves landed while the backfill was still running").toBeGreaterThan(2);
+    for (let i = 0; i < 20; i++) await tick(); // the deferred flush
+    expect(again.rows.health()).toMatchObject({ state: "ready", stale: false });
+    expect(again.rows.health().longestSliceMs, "no slice of the backfill ran much past its 5 ms").toBeLessThan(40);
+    rowsMatchFiles();
+  }, 60_000);
 });

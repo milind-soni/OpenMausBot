@@ -39,13 +39,16 @@ function run(seed: number, rows = false): string[] {
     const rng = seededRandom(seed);
     const open = () => {
       const store = new Store(REGISTRY_SELECTION);
-      if (rows) activeThreadRows()!.start();
+      if (rows) activeThreadRows()!.startNow();
       return store;
     };
     const subject: RegistrySubject = { store: open(), restart() { this.store = open(); } };
     seedRegistry(subject.store, rng);
     lines.push(`seed ${registryDigest(DATA_DIR, subject.store)}`);
-    driveRegistry(subject, rng, STEPS, ({ index, op, threw }) => lines.push(`${index} ${op} ${threw ?? "ok"} ${registryDigest(DATA_DIR, subject.store)}`), () => clock.tick());
+    driveRegistry(subject, rng, STEPS, ({ index, op, threw }) => {
+      lines.push(`${index} ${op} ${threw ?? "ok"} ${registryDigest(DATA_DIR, subject.store)}`);
+      if (rows) activeThreadRows()!.flushRows(); // the step's row transaction, as the next turn commits it (with check 1)
+    }, () => clock.tick());
     flushLaterSaves();
     lines.push(`flushed ${registryDigest(DATA_DIR, subject.store)}`);
     // A digest that held the throwaway home's path would differ on every run.

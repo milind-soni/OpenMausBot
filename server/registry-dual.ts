@@ -5,7 +5,7 @@
 // this is today's layout and registry.db is never opened.
 import { readFileSync } from "node:fs";
 
-import { fileText, foldIdentity, textsOfFile, type OwnerText } from "./bots-text.ts";
+import { fileText, foldIdentity, foldIdentitySliced, scanFileTexts, type OwnerText, type Sliced } from "./bots-text.ts";
 import { DATA_DIR } from "./config.ts";
 import { serverVersion } from "./environment.ts";
 import { BOT_PERSISTENCE, BOTS_FILE, GROUPS_FILE, JsonRegistry, ROOM_PERSISTENCE, type RegistryDurability, type RegistryOwner, type RegistryStore } from "./registry-store.ts";
@@ -39,6 +39,9 @@ export class DualRegistry extends JsonRegistry {
   /** The identity of a file as read at load, until its first write. */
   private readonly loadedTexts: Partial<Record<RowFile, FileTexts | null>> = {};
   private botsWrite: (() => void) | null = null;
+  /** Files written this turn whose rows are not committed yet: one transaction for all of them, in a later turn. */
+  private readonly owed = new Set<RowFile>();
+  private flushQueued = false;
   /** A save routed through upsertThread(s) is running: in tests, its whole text must hold no thread change it did not
    * name (check 2). */
   private namedSave = false;
@@ -58,6 +61,8 @@ export class DualRegistry extends JsonRegistry {
       wholePass: (file) => { if (file === "bots" && this.botsWrite) saveLater(REPAIR_PASS, this.botsWrite); },
     });
     this.rows.onReady = () => this.verifier.start();
+    // A job (the start, a rebuild, a repair) deferred the flushes of its turns: what they owe goes now.
+    this.rows.onSettled = () => { for (const file of ["bots", "groups"] as const) if (this.latest[file]) this.owed.add(file); this.queueFlush(); };
   }
 
   loadBots(): BotRecord[] {
@@ -88,7 +93,55 @@ export class DualRegistry extends JsonRegistry {
     this.rows.start();
   }
 
+  /** start, with its sliced work run to the end now (tests and the bench). */
+  startNow(sliceMs?: number): void {
+    this.start();
+    this.rows.finishWork(sliceMs);
+    this.flushRows();
+  }
+
+  /** Commits now what this turn's writes owe the rows (normally done in a later turn): one transaction for every file
+   * written since the last flush. Never throws. */
+  flushRows(): void {
+    this.flushQueued = false;
+    if (!this.owed.size) return;
+    const files = [...this.owed];
+    this.owed.clear();
+    const entries = files.flatMap((file) => {
+      const latest = this.latest[file];
+      return latest ? [{ file, owners: latest.owners, identityOf: () => latest.identity ??= foldIdentity(latest.owners) }] : [];
+    });
+    let result: string;
+    try {
+      result = this.rows.flush(entries);
+    } catch (error) {
+      // The JSON is on disk: nothing of the rows may throw, and what they owe stays owed (held did not move).
+      this.rows.unexpected(files, error);
+      return;
+    }
+    if (result === "deferred") { for (const file of files) this.owed.add(file); return; }
+    if (this.checks && result === "done" && this.rows.ready && !this.rows.snapshot().stale) {
+      for (const { file, owners } of entries) {
+        try {
+          checkRowsEqualFile(this.rows, ROW_KIND[file], FILE_PATH[file], (file === "bots" ? BOT_PERSISTENCE : ROOM_PERSISTENCE) as never, fileText(owners));
+        } catch (error) {
+          // In a later turn there is no save to fail: the test setup fails the test from this list, and a fixture server
+          // logs it.
+          ((globalThis as { ombThreadRowsCheckFailures?: string[] }).ombThreadRowsCheckFailures ??= []).push((error as Error).message);
+          console.error((error as Error).message);
+        }
+      }
+    }
+  }
+
+  private queueFlush(): void {
+    if (this.flushQueued || !this.owed.size) return;
+    this.flushQueued = true;
+    setImmediate(() => this.flushRows());
+  }
+
   close(): void {
+    this.flushRows();
     this.verifier.stop();
     this.rows.close();
   }
@@ -117,14 +170,9 @@ export class DualRegistry extends JsonRegistry {
     this.latest[file] = latest;
     this.loadedTexts[file] = null; // the file is this write's now; what was read at load is let go of
     if (!this.started) return;
-    try {
-      this.rows.flush(file, owners, () => latest.identity ??= foldIdentity(owners));
-    } catch (error) {
-      // The JSON is on disk: nothing of the rows may throw to the save that wrote it.
-      this.rows.unexpected(file, error);
-      return;
-    }
-    if (this.checks && this.rows.ready && !this.rows.snapshot().stale) checkRowsEqualFile(this.rows, ROW_KIND[file], FILE_PATH[file], (file === "bots" ? BOT_PERSISTENCE : ROOM_PERSISTENCE) as never, fileText(owners));
+    // Every write of this turn goes in one row transaction, after them (a turn's four bookkeeping saves are one commit).
+    this.owed.add(file);
+    this.queueFlush();
   }
 
   upsertThread(owner: RegistryOwner, threadId: string | undefined, durability: RegistryDurability, write: () => void): void {
@@ -145,8 +193,9 @@ export class DualRegistry extends JsonRegistry {
   /** The file's text as this registry last wrote it (or read it), or undefined: what the rows follow. After a save that
    * failed just after its rename, the disk is ahead of it until the next write (atomic.ts OwnedFile). */
   writtenText(file: RowFile): string | undefined {
-    const texts = this.fileTexts(file);
-    return texts && fileText(texts.owners);
+    const latest = this.latest[file];
+    if (latest) return fileText(latest.owners);
+    return this.loaded[file];
   }
 
   /** Keeps the Store's save of bots.json (for a repair's whole pass), and in tests marks the save as one that names what
@@ -162,18 +211,28 @@ export class DualRegistry extends JsonRegistry {
     };
   }
 
-  /** What the file holds now: the texts of its last write, else of the text read at load (serialized again, once). */
-  private fileTexts(file: RowFile): FileTexts | undefined {
+  /** What the file holds now, in slices: the texts of its last write, else of the text read at load (scanned once). */
+  private *fileTexts(file: RowFile): Sliced<FileTexts | undefined> {
     const latest = this.latest[file];
-    if (latest) return { owners: latest.owners, identity: latest.identity ??= foldIdentity(latest.owners) };
+    if (latest) {
+      const identity = latest.identity ?? (yield* foldIdentitySliced(latest.owners));
+      latest.identity = identity;
+      return { owners: latest.owners, identity };
+    }
     if (!(file in this.loadedTexts)) {
       const text = this.loaded[file];
+      let texts: FileTexts | null = null;
       try {
-        const owners = text === undefined ? null : textsOfFile(text, (file === "bots" ? BOT_PERSISTENCE : ROOM_PERSISTENCE) as never);
-        this.loadedTexts[file] = owners && { owners, identity: foldIdentity(owners) };
+        if (text !== undefined) {
+          const owners = yield* scanFileTexts(text);
+          texts = { owners, identity: yield* foldIdentitySliced(owners) };
+        }
       } catch {
-        this.loadedTexts[file] = null;
+        texts = null;
       }
+      // A write while this ran made the file that write's: its texts are the ones to use.
+      if (this.latest[file]) return yield* this.fileTexts(file);
+      this.loadedTexts[file] = texts;
     }
     return this.loadedTexts[file] ?? undefined;
   }

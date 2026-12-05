@@ -11,7 +11,7 @@
 import { performance } from "node:perf_hooks";
 import type { StatementSync } from "node:sqlite";
 
-import { serializeOwner, type OwnerPersistence, type OwnerText } from "./bots-text.ts";
+import { serializeOwnerSliced, type OwnerPersistence, type OwnerText } from "./bots-text.ts";
 import { ROW_KIND, type OwnerKind, type RowFile, type RowRegistry } from "./registry-rows.ts";
 import { savesOpen } from "./save-batch.ts";
 
@@ -97,8 +97,10 @@ export class RowVerifier {
 
   /** A whole pass at once (tests, and the doctor): the slices run back to back. */
   runPass(): VerifyCounts {
+    this.rows.finishWork();
     this.begin();
     while (this.pass && this.slice()) { /* next slice */ }
+    this.rows.finishWork(); // its repairs
     return this.counts;
   }
 
@@ -109,7 +111,8 @@ export class RowVerifier {
 
   private step(): void {
     if (this.stopped || !this.pass) return;
-    if (savesOpen()) { this.counts.waits++; setImmediate(() => this.step()); return; }
+    // An open batch of saves, or sliced work of the rows (a repair, a rebuild), waits a turn.
+    if (savesOpen() || this.rows.busy) { this.counts.waits++; setImmediate(() => this.step()); return; }
     let more = false;
     try {
       more = this.slice();
@@ -239,36 +242,28 @@ export class RowVerifier {
     if (differed) {
       this.counts.cleanStreak = 0;
       this.log(`thread rows: the verifier found ${c.mismatches} different, ${c.missing} missing, ${c.extra} extra and ${c.order} out-of-order rows; rewriting ${repairs.length} owner(s) from memory`);
-      const asked = new Set<RowFile>();
-      for (const repair of repairs) {
-        try {
-          this.repair(repair.file, repair.owner, repair.id);
-          this.counts.repaired++;
-          if (repair.file === "bots" && !asked.has("bots")) { asked.add("bots"); this.sources.wholePass("bots"); }
-        } catch (error) {
-          this.log(`thread rows: a repair failed (${error instanceof Error ? error.message : String(error)}); the next pass tries again`);
-        }
-      }
     } else {
       this.counts.cleanStreak++;
       this.counts.lastCleanAt = Date.now();
     }
     this.persist(differed > 0);
+    // Each repair is sliced work of the rows (registry-rows.ts): the owner serialized from memory and its rows read and
+    // written a step at a time, in one transaction.
+    for (const repair of repairs) this.repair(repair.file, repair.owner, repair.id);
     if (!this.stopped) {
       this.timer = setTimeout(() => this.start(), this.everyMs);
       this.timer.unref?.();
     }
   }
 
-  /** Writes the owner's rows again from memory (or removes them, for an owner memory no longer has). */
+  /** Writes the owner's rows again from memory (or removes them, for an owner memory no longer has), as sliced work. */
   private repair(file: RowFile, owner: Owner | undefined, id: string): void {
-    const kind = ROW_KIND[file], db = this.rows.database;
-    if (!db) return;
-    const rows = db.prepare("SELECT thread_id, seq, record FROM threads WHERE owner_kind = ? AND owner_id = ? ORDER BY seq").all(kind, id) as { thread_id: string; seq: number; record: string }[];
-    const held = { ids: rows.map((row) => row.thread_id), texts: rows.map((row) => row.record), seqs: rows.map((row) => row.seq) };
-    const text: OwnerText = owner ? serializeOwner(owner, this.sources.persistence(file)) : { id, head: "", tail: "", split: false, tasks: [], ids: [], objects: [] };
-    this.rows.repair(kind, text, held, texts(this.sources.latest(file)).get(id));
-    if (!owner) this.rows.held.delete(`${kind}:${id}`);
+    const persistence = this.sources.persistence(file);
+    this.rows.repair(ROW_KIND[file], id, function* () { return owner ? yield* serializeOwnerSliced(owner, persistence) : null; }, () => texts(this.sources.latest(file)).get(id), (error) => {
+      if (error) { this.log(`thread rows: a repair failed (${error instanceof Error ? error.message : String(error)}); the next pass tries again`); return; }
+      this.counts.repaired++;
+      if (file === "bots") this.sources.wholePass("bots");
+    });
   }
 
   /** The counts and the flip block, in registry_meta. A failure here only loses the counts. */

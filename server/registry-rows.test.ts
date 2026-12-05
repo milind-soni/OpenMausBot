@@ -34,6 +34,7 @@ function open(): { store: Store; rows: DualRegistry } {
 
 /** Every row, by owner, in seq order: [owner, threadId, record]. */
 function rowsOnDisk(): [string, string, string][] {
+  activeThreadRows()?.flushRows(); // what this turn's saves owe the rows, committed as the next turn would
   const db = new DatabaseSync(DB(), { readOnly: true });
   try {
     return (db.prepare("SELECT owner_kind, owner_id, thread_id, record FROM threads ORDER BY owner_kind, owner_id, seq").all() as { owner_kind: string; owner_id: string; thread_id: string; record: string }[])
@@ -88,7 +89,7 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
   it("backfills every thread at start, then writes each save's changed threads from the file's own strings", () => {
     const { store, rows } = open();
     const { bot, room } = seed(store);
-    rows.start();
+    rows.startNow();
     expect(rows.health()).toMatchObject({ state: "ready", backfill: { state: "done", rows: 6 + 1 + 1 } });
     expect(sortedByOwner(rowsOnDisk())).toEqual(rowsOfFiles());
     const [first, second] = store.tasks(bot.id);
@@ -106,10 +107,10 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
   it("trusts the rows at the next start when the identity matches, and rebuilds them when the JSON changed behind them", () => {
     let { store, rows } = open();
     const { bot } = seed(store);
-    rows.start();
+    rows.startNow();
     const commits = rows.health().commits!;
     ({ store, rows } = open());
-    rows.start();
+    rows.startNow();
     expect(rows.health(), "a matching identity writes nothing").toMatchObject({ state: "ready", commits: 1 });
     expect(commits).toBeGreaterThan(0);
     // A rollback release (or a hand edit) changes bots.json while the rows sleep.
@@ -118,7 +119,7 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
     bots[0].tasks.splice(1, 1);
     writeFileSync(join(DATA_DIR, "bots.json"), JSON.stringify(bots));
     ({ store, rows } = open());
-    rows.start();
+    rows.startNow();
     expect(sortedByOwner(rowsOnDisk())).toEqual(rowsOfFiles());
     expect(store.tasks(bot.id)[0]!.title).toBe("Edited by someone else");
   });
@@ -126,7 +127,7 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
   it("a row write that fails never throws to the save, keeps what it owes and catches up at the next save", () => {
     const { store, rows } = open();
     const { bot } = seed(store);
-    rows.start();
+    rows.startNow();
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       for (const step of ["begin", "write", "commit"] as const) {
@@ -134,8 +135,10 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
         const before = readFileSync(join(DATA_DIR, "bots.json"), "utf8");
         expect(() => store.renameTask(bot.id, store.tasks(bot.id)[0]!.threadId, `Failed rows at ${step}`)).not.toThrow();
         expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8"), "the JSON holds the change").not.toBe(before);
+        expect(() => rows.flushRows()).not.toThrow();
         expect(rows.health()).toMatchObject({ stale: true });
         store.renameTask(bot.id, store.tasks(bot.id)[3]!.threadId, `Next save after ${step}`);
+        rows.flushRows();
         expect(rows.health()).toMatchObject({ stale: false });
         expect(sortedByOwner(rowsOnDisk())).toEqual(rowsOfFiles());
       }
@@ -150,28 +153,31 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
     try {
       let { store, rows } = open();
       const { bot } = seed(store);
-      rows.start();
+      rows.startNow();
       rows.close();
       writeFileSync(DB(), "this is not a database at all, but it is long enough to look like one".repeat(100));
       rmSync(`${DB()}-wal`, { force: true });
       rmSync(`${DB()}-shm`, { force: true });
       ({ store, rows } = open());
-      rows.start();
+      rows.startNow();
       expect(rows.health()).toMatchObject({ state: "ready" });
       expect(sortedByOwner(rowsOnDisk())).toEqual(rowsOfFiles());
-      // Deleted under the server: the next flush (after the recheck interval) notices and builds it again.
-      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
-      try {
-        rows.close(); rows.start();
-        rmSync(DB(), { force: true }); rmSync(`${DB()}-wal`, { force: true }); rmSync(`${DB()}-shm`, { force: true });
-        vi.setSystemTime(Date.now() + 5_000);
-        store.renameTask(bot.id, store.tasks(bot.id)[0]!.threadId, "After the delete");
-      } finally {
-        vi.useRealTimers();
+      // Deleted under the server (not on Windows, which refuses to delete an open file): the next flush, after the
+      // recheck interval, notices and builds it again.
+      if (process.platform !== "win32") {
+        vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+        try {
+          rmSync(DB(), { force: true }); rmSync(`${DB()}-wal`, { force: true }); rmSync(`${DB()}-shm`, { force: true });
+          vi.setSystemTime(Date.now() + 5_000);
+          store.renameTask(bot.id, store.tasks(bot.id)[0]!.threadId, "After the delete");
+          rows.flushRows();
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(rows.health().state).toBe("waiting");
+        rows.rows.start(); rows.rows.finishWork(); // what the scheduled turns do
+        expect(sortedByOwner(rowsOnDisk())).toEqual(rowsOfFiles());
       }
-      expect(rows.health().state).toBe("waiting");
-      rows.rows.start(); // what the scheduled turn does
-      expect(sortedByOwner(rowsOnDisk())).toEqual(rowsOfFiles());
     } finally {
       log.mockRestore();
     }
@@ -180,7 +186,7 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
   it("leaves a registry.db from a later release alone and runs with rows off", () => {
     let { store, rows } = open();
     seed(store);
-    rows.start();
+    rows.startNow();
     rows.close();
     const db = new DatabaseSync(DB());
     db.exec("PRAGMA user_version = 7");
@@ -188,7 +194,7 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       ({ store, rows } = open());
-      rows.start();
+      rows.startNow();
       expect(rows.health()).toMatchObject({ state: "off" });
       const check = new DatabaseSync(DB(), { readOnly: true });
       expect((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(7);
@@ -201,7 +207,7 @@ describe("thread rows beside bots.json and groups.json (stage b)", () => {
   it("the verifier counts a thread changed in place with no save, rewrites its rows from memory and asks for a whole pass", () => {
     const { store, rows } = open();
     const { bot } = seed(store);
-    rows.start();
+    rows.startNow();
     const clean = rows.verifier.runPass();
     expect(clean).toMatchObject({ passes: 1, mismatches: 0, missing: 0, extra: 0 });
     expect(clean.rowsCompared).toBe(8);
@@ -232,7 +238,7 @@ describe("the verifier and the flush never throw out of their own turn", () => {
   it("a verifier slice that throws ends its pass, counted, instead of an uncaught exception", async () => {
     const { store, rows } = open();
     seed(store);
-    rows.start();
+    rows.startNow();
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     const persistence = (rows.verifier as unknown as { sources: { persistence: (file: string) => unknown } }).sources;
     const real = persistence.persistence;
@@ -251,15 +257,17 @@ describe("the verifier and the flush never throw out of their own turn", () => {
   it("anything outside the commit that throws during a flush is counted and leaves the rows owed, never thrown to the save", () => {
     const { store, rows } = open();
     const { bot } = seed(store);
-    rows.start();
+    rows.startNow();
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     const plan = vi.spyOn(rows.rows, "flush").mockImplementationOnce(() => { throw new Error("a bug in the planner"); });
     try {
       expect(() => store.renameTask(bot.id, store.tasks(bot.id)[0]!.threadId, "Still saved")).not.toThrow();
+      expect(() => rows.flushRows()).not.toThrow();
       expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).toContain("Still saved");
       expect(rows.health()).toMatchObject({ stale: true, writeFailures: 1 });
       plan.mockRestore();
       store.renameTask(bot.id, store.tasks(bot.id)[1]!.threadId, "Caught up");
+      rows.flushRows();
       expect(rows.health()).toMatchObject({ stale: false });
       expect(sortedByOwner(rowsOnDisk())).toEqual(rowsOfFiles());
     } finally {
@@ -274,7 +282,7 @@ describe("the verifier and the flush never throw out of their own turn", () => {
     // A copy of one of Ada's threads under Bea, as a whole-list replacement could leave it.
     store.patchBot(other.id, { tasks: [...store.tasks(other.id), { ...structuredClone(store.tasks(bot.id)[1]!) }] } as never);
     flushLaterSaves();
-    rows.start();
+    rows.startNow();
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       for (let pass = 0; pass < 3; pass++) rows.verifier.runPass();

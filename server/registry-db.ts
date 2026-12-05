@@ -13,8 +13,10 @@ export const REGISTRY_DB = "registry.db";
 export const REGISTRY_DB_FILES = [REGISTRY_DB, `${REGISTRY_DB}-wal`, `${REGISTRY_DB}-shm`, `${REGISTRY_DB}-journal`] as const;
 export const REGISTRY_DB_VERSION = 1;
 
+// busy_timeout is 100 ms while the rows are disposable (stage b): a commit that waits longer for another process's lock
+// fails, the rows are marked stale, and the next flush catches up; a save never waits seconds on a copy.
 const PRAGMAS = `
-  PRAGMA busy_timeout = 5000;
+  PRAGMA busy_timeout = 100;
   PRAGMA journal_mode = WAL;
   PRAGMA synchronous = NORMAL;
   PRAGMA fullfsync = ON;
