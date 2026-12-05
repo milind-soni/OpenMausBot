@@ -268,7 +268,7 @@ function legacyBackup(source: string, out: string): string {
   }));
   const tar = createRequire(import.meta.url)("tar") as typeof import("tar");
   const plain = join(out, "legacy.tar");
-  tar.c({ cwd: stage, portable: true, strict: true, sync: true, file: plain }, ["manifest.json", "data"]);
+  tar.createSync({ cwd: stage, portable: true, strict: true, file: plain }, ["manifest.json", "data"]);
   const salt = randomBytes(16), iv = randomBytes(12);
   const header = Buffer.concat([Buffer.from("OMB-WORKSPACE-1\n"), salt, iv]);
   const cipher = createCipheriv("aes-256-gcm", scryptSync(PASSWORD, salt, 32, { N: 131_072, r: 8, p: 1, maxmem: 256 * 1024 ** 2 }), iv);

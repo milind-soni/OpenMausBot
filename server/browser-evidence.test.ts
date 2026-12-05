@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Parser } from "tar";
+import { entries } from "tar";
 
 import { BrowserEvidence, EVIDENCE_LIMITS, imageFileName, type StepRecord } from "./browser-evidence.ts";
 
@@ -207,16 +207,7 @@ describe("the browser step store", () => {
     await evidence.exportTar("thread-1", out);
     out.end();
     const files = new Map<string, Buffer>();
-    await new Promise<void>((resolve, reject) => {
-      const parser = new Parser({ onReadEntry: (entry) => {
-        const parts: Buffer[] = [];
-        entry.on("data", (data: Buffer) => parts.push(data));
-        entry.on("end", () => files.set(entry.path, Buffer.concat(parts)));
-      } });
-      parser.on("end", resolve);
-      parser.on("error", reject);
-      parser.end(Buffer.concat(chunks));
-    });
+    for await (const entry of entries(Buffer.concat(chunks))) files.set(entry.path, Buffer.from(await entry.bytes()));
     expect([...files.keys()].sort()).toEqual([`${GEN}/${one.image}`, `${GEN2}/${two.image}`, "index.json"].sort());
     expect(files.get(`${GEN}/${one.image}`)!.toString()).toBe("first page");
     const index = JSON.parse(files.get("index.json")!.toString());
