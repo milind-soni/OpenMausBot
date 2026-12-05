@@ -64,6 +64,7 @@ describe("configuration boundaries", () => {
   });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
+    expect(parseStoredConfig({ features: { allPlaces: true } }).features).toEqual({ allPlaces: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
   });
 
