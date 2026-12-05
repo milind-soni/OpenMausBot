@@ -27,7 +27,7 @@ export interface PlaceEngine {
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 /** A name or an id: one line of printable text, or nothing. */
 const word = (value: unknown, max = 200): string | null =>
-  typeof value === "string" && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
+  typeof value === "string" && value.length > 0 && value.length <= max && !/\p{Cc}/u.test(value) ? value : null;
 const levels = (value: unknown): EffortLevel[] | null => {
   if (!Array.isArray(value)) return null;
   const kept = EFFORT_LEVELS.filter((level) => value.includes(level));

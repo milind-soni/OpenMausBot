@@ -539,7 +539,7 @@ describe("the model of a conversation opened in place", () => {
     listEngines();
     expect((await ask("/api/places/cloud/models", {}, null)).status).toBe(404);
     expect((await ask("/api/places/cloud/models", {}, "x".repeat(43))).status).toBe(404);
-    callerAuth = { kind: "session", scopes: ["admin"] } as typeof callerAuth;
+    callerAuth = { kind: "loopback", scopes: [], companionDevice: "phone-1" };
     expect((await ask("/api/places/cloud/models")).status).toBe(404);
     callerAuth = { kind: "loopback", scopes: [] };
     expect(await codeOf(await ask("/api/places/s0123abcd/models"))).toBe("place_unsupported");
