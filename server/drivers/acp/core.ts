@@ -123,6 +123,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   ): ModelCatalog | Promise<ModelCatalog>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
   resolveModelsOnCreate?: boolean;
+  modelConfigMtimeMs?(environment: Record<string, string | undefined>): number | undefined;
   /** Native-protocol log label, e.g. "grok.acp". */
   nativeSource: string;
   /** Whether models behind this CLI can consume a referenced image. */
@@ -358,10 +359,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           use: (saved) => { catalog.models = saved; startupSaved = true; },
           current: () => catalog.models,
           refresh: refreshModels,
+          modelConfigMtimeMs: () => support.modelConfigMtimeMs?.(childEnv()),
         }))?.pending ?? null;
-      } else if (support.resolveModelsOnCreate !== false) {
-        await refreshModels();
-      }
+      } else if (support.resolveModelsOnCreate !== false) await refreshModels();
       const startup = startupRefresh({ enabled: support.modelListStandsIn === true, room: roomForReadBeside, pending: startupModelRefresh, saved: () => startupSaved, catalog: () => catalog.models, normalize: support.normalizeSessionSelection });
       const deviceSignIn = support.deviceSignIn ? new DeviceAuthController(support.deviceSignIn, { cli: config.cli, environment: () => childEnv(), onAuthenticated: refreshModels }) : null;
       const browserSignIn = support.browserSignIn ? new AcpBrowserAuth(support.browserSignIn, { cli: config.cli, engine: DRIVER_KIND, environment: () => childEnv(), onAuthenticated: refreshModels }) : null;

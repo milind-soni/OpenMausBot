@@ -132,6 +132,8 @@ export function openStartupModelCatalog(input: {
   use: (catalog: ModelCatalog) => void;
   current: () => ModelCatalog;
   refresh: () => Promise<void>;
+  /** mtime of the engine's model config file: one changed after the list was saved refreshes it even when fresh. */
+  modelConfigMtimeMs?: () => number | undefined;
   now?: number;
 }): Promise<null> | DeferredStartupModelRefresh {
   const reopened = openedThisRun.has(input.instanceId);
@@ -151,8 +153,11 @@ export function openStartupModelCatalog(input: {
       return null;
     });
   }
-  const age = (input.now ?? Date.now()) - (entry?.checkedAt ?? -Infinity);
-  if (cached && !reopened && entry?.build === buildStamp() && age >= 0 && age < STARTUP_MODEL_CACHE_FRESH_MS) return Promise.resolve(null);
+  const checkedAt = entry?.checkedAt ?? -Infinity;
+  const age = (input.now ?? Date.now()) - checkedAt;
+  if (cached && !reopened && entry?.build === buildStamp() && age >= 0 && age < STARTUP_MODEL_CACHE_FRESH_MS) {
+    if ((input.modelConfigMtimeMs?.() ?? -Infinity) <= checkedAt) return Promise.resolve(null);
+  }
   // A saved list stands in while the refresh waits; with none the engine would offer no model at all until it runs.
   const startAfter = cached ? afterFirstEngineRead() : Promise.resolve();
   return { pending: startAfter.then(() => input.refresh()).then(persist, () => undefined) };
