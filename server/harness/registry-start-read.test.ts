@@ -9,6 +9,7 @@ import type { InstanceConfigMap } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { makeFakeDriver, type FakeDriverOptions } from "../testing/fake-driver.ts";
 import { snapshotFrom, STATUS_SAVE_DELAY_MS } from "./engine-status-file.ts";
+import { afterStartupRead } from "../first-engine-read.ts";
 import { enginesByUse, ProviderRegistry, SNAPSHOT_DEADLINE_MS, START_READ_STEP_MS } from "./registry.ts";
 
 const AVAILABLE = { state: "available", version: "0.0.0-fake" } as const;
@@ -50,6 +51,20 @@ afterEach(async () => {
 });
 
 describe("the start-up read", () => {
+  it("holds work that waits for the whole read (a small box's model lists) until it ends", async () => {
+    const a = gate();
+    const { registry } = await engines({ a: { holdSnapshot: a.promise } });
+    const read = registry.readAtStart(["a"]);
+    let ended = false;
+    void afterStartupRead().then(() => { ended = true; });
+    await settle();
+    expect(ended).toBe(false);
+    a.open();
+    await read;
+    await settle();
+    expect(ended).toBe(true);
+  });
+
   it("probes CLIs one at a time, the most used first, engines without a CLI at once, and a turn's own engine at once", async () => {
     const [a, b, c, d, api] = [gate(), gate(), gate(), gate(), gate()];
     const { registry, probes } = await engines({ a: { holdSnapshot: a.promise }, b: { holdSnapshot: b.promise }, c: { holdSnapshot: c.promise },
