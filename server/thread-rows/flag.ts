@@ -1,9 +1,12 @@
 // The remote switch for thread rows (docs/design/threads-in-sqlite.md, section 4 (b), "Switch"): announcements/
 // thread-rows.json on main, kept like the announcement cards (remote-file.ts: a bundled copy, a disk cache, a download
-// from main when a page asks about hourly, off with OMB_DISABLE_ANNOUNCEMENTS). It names the versions that must run with
-// rows off, and holds every flip (stage d). It can only lower what a release does: it never turns rows on, and it is
+// from main, off with OMB_DISABLE_ANNOUNCEMENTS). It names the versions that must run with rows off ("*" names every
+// version), and holds every flip (stage d). It can only lower what a release does: it never turns rows on, and it is
 // read once at start (thread-rows-switch.ts), so a change takes effect at the next start. It reaches desktops, whose
 // server gets no shell environment, self-hosted servers and Clouds alike.
+// Unlike the announcement cards, it is also refreshed on a timer of its own (startThreadRowsFlagRefresh: a minute or so
+// after start, then every 30 to 60 minutes), so a server nobody opens, a Cloud above all, still gets it; a page's ask
+// refreshes it too. The request is the same anonymous GET to the same host; a failed one keeps the copy it has.
 import { join } from "node:path";
 
 import bundledJson from "../../announcements/thread-rows.json" with { type: "json" };
@@ -65,4 +68,27 @@ let store: ThreadRowsFlagStore | undefined;
 
 export function threadRowsFlagStore(): ThreadRowsFlagStore {
   return store ??= new ThreadRowsFlagStore({ dataDir: DATA_DIR });
+}
+
+const REFRESH_FIRST_MS = 60_000;
+const REFRESH_EVERY_MS = 30 * 60_000;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Refreshes the flag a random moment in the first minute after start, then every 30 to 60 minutes (random each time,
+ * so servers started together do not ask together). Idempotent; never keeps the process alive; never throws. */
+export function startThreadRowsFlagRefresh(flag: () => ThreadRowsFlagStore = threadRowsFlagStore, random: () => number = Math.random): () => void {
+  if (refreshTimer) return stopThreadRowsFlagRefresh;
+  const next = (delay: number) => {
+    refreshTimer = setTimeout(() => {
+      void flag().refresh().catch(() => undefined).finally(() => { if (refreshTimer) next(REFRESH_EVERY_MS * (1 + random())); });
+    }, delay);
+    refreshTimer.unref?.();
+  };
+  next(REFRESH_FIRST_MS * random());
+  return stopThreadRowsFlagRefresh;
+}
+
+export function stopThreadRowsFlagRefresh(): void {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = null;
 }

@@ -500,12 +500,14 @@ process stops first, the next load-compare sees the difference, rebuilds those r
    Desktops cannot reach it: the app hands its own environment to the server (`electron/main.mjs:1105-1108`), and an
    app started from the desktop has no shell environment.
 2. **The remote flag**, `server/thread-rows/flag.ts`, a `RemoteJsonFile` (`server/announcements/remote-file.ts`). It
-   is published on the project's main branch, with a copy bundled in the release and a disk cache. Per the module's
-   header comment it is refreshed only when a page asks (about hourly), with an anonymous GET, and is off together
-   with announcements under `OMB_DISABLE_ANNOUNCEMENTS`. Only that header was read for this design; the refresh
-   trigger is unverified. Its shape is `{ updatedAt, rowsOff: string[], flipHold: boolean }`: the versions that
-   must run with rows off, and a hold on every flip. It can only lower what a release does, and it takes effect at
-   the next start. It reaches desktops, self-hosted servers and Clouds alike.
+   is published on the project's main branch, with a copy bundled in the release and a disk cache, and is off
+   together with announcements under `OMB_DISABLE_ANNOUNCEMENTS`. As built it is refreshed on a timer of its own (a
+   random moment in the first minute after the server listens, then every 30 to 60 minutes, random each time), as well
+   as when a page asks, so a Cloud nobody opens still gets it; it is the same anonymous GET to the same host, and a
+   failed one keeps the copy on disk. Its shape is `{ updatedAt, rowsOff: string[], flipHold: boolean }`: the
+   versions that must run with rows off (`"*"` names every version, an emergency stop that needs no version list), and
+   a hold on every flip. It can only lower what a release does, and it takes effect at the next start. It reaches
+   desktops, self-hosted servers and Clouds alike.
 3. The release default: `shadow` in (b) and (c).
 
 No switch can turn rows off in a flipped folder.

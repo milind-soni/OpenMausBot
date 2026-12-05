@@ -14,7 +14,7 @@ import { RowVerifier, type VerifyCounts } from "./registry-verify.ts";
 import { saveLater } from "./save-batch.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import { checkNamedSave, checkRowsEqualFile } from "./thread-rows/checks.ts";
-import { threadRowsFlagStore } from "./thread-rows/flag.ts";
+import { startThreadRowsFlagRefresh, threadRowsFlagStore } from "./thread-rows/flag.ts";
 import { THREAD_ROWS_CHECK_ENV, threadRowsSwitch, type ThreadRowsSwitch } from "./thread-rows-switch.ts";
 import { traceTasks } from "./thread-rows/trace.ts";
 
@@ -253,6 +253,8 @@ export function createRegistry(memory: RegistryMemory): RegistryStore {
 
 /** After the server listens: the rows start in a later turn, never on the way to listening. */
 export function startThreadRows(): void {
+  // The remote switch is refreshed on its own timer too, so a server nobody opens still gets it (read at the next start).
+  startThreadRowsFlagRefresh();
   const registry = active?.registry;
   if (registry) setImmediate(() => registry.start());
 }
