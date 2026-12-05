@@ -12029,7 +12029,6 @@
   "together.state.asleep": "O My Cloud está em repouso. Abra um bot para ativá-lo.",
   "together.state.waking": "O My Cloud está sendo ativado…",
   "together.openThere": "Abrir na página do My Cloud",
-  "together.inPlace.model": "O modelo deste bot é alterado na página do My Cloud.",
   "together.inPlace.files": "Para enviar arquivos a um bot do My Cloud, abra-o na página do My Cloud: no menu ⋯ dele na lista.",
   "together.inPlace.panel": "As configurações, os arquivos, o computador e tudo o mais de {name}, além desta conversa, ficam na própria página do My Cloud.",
   "together.state.offlineCloud": "Não é possível acessar o My Cloud agora.",
@@ -13315,5 +13314,7 @@
   "settings.vault.connect.secrets.paste": "Cole o token de acesso",
   "settings.vault.connect.onePassword.keptHere": "A chave fica criptografada neste computador. Remova quando quiser, aqui ou no 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "A chave de API e a senha mestra ficam criptografadas neste computador. Desconecte quando quiser.",
-  "settings.vault.connect.secrets.keptHere": "O token de acesso fica criptografado neste computador. Remova quando quiser, aqui ou no Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "O token de acesso fica criptografado neste computador. Remova quando quiser, aqui ou no Bitwarden.",
+  "together.inPlace.modelsOf": "Modelos do {place}, com logins próprios",
+  "together.inPlace.modelThere": "O modelo deste bot é alterado na página do {place}."
 }

@@ -11087,7 +11087,6 @@
   "remote.diagnosis.next.signIn": "請在「手機和裝置」的「透過 {app} 隨處連線」中登入；此登入與「你的帳號」的登入分開。",
   "settings.browser.proxySavedPlaceholder": "已儲存 Proxy。輸入新位址可取代目前設定。",
   "together.openThere": "在 My Cloud 頁面開啟",
-  "together.inPlace.model": "此機器人的模型須在 My Cloud 頁面變更。",
   "together.inPlace.files": "若要傳送檔案給 My Cloud 機器人，請從清單中的 ⋯ 選單在 My Cloud 頁面開啟它。",
   "together.inPlace.panel": "除了此對話以外，{name} 的設定、檔案、電腦和其他所有內容都在 My Cloud 自己的頁面。",
   "bubblav.description": "你在 BubblaV 上的網站 AI 客服聊天機器人：報告、未回答的問題、對話、知識庫與小工具設定。",
@@ -12770,5 +12769,7 @@
   "settings.vault.connect.secrets.paste": "貼上存取權杖",
   "settings.vault.connect.onePassword.keptHere": "金鑰會加密保存在這台電腦上。你隨時可以在這裡或在 1Password 中將它移除。",
   "settings.vault.connect.bitwarden.keptHere": "API 金鑰和主密碼會加密保存在這台電腦上。你隨時可以中斷連線。",
-  "settings.vault.connect.secrets.keptHere": "存取權杖會加密保存在這台電腦上。你隨時可以在這裡或在 Bitwarden 中將它移除。"
+  "settings.vault.connect.secrets.keptHere": "存取權杖會加密保存在這台電腦上。你隨時可以在這裡或在 Bitwarden 中將它移除。",
+  "together.inPlace.modelsOf": "{place} 的模型，登入狀態各自獨立",
+  "together.inPlace.modelThere": "此機器人的模型須在 {place} 頁面變更。"
 }

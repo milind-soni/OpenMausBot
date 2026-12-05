@@ -11995,7 +11995,6 @@
   "together.state.asleep": "My Cloud はスリープ中です。ボットを開くと起動します。",
   "together.state.waking": "My Cloud を起動しています…",
   "together.openThere": "My Cloud のページで開く",
-  "together.inPlace.model": "このボットのモデルは My Cloud のページで変更します。",
   "together.inPlace.files": "My Cloud のボットにファイルを送るには、My Cloud のページで開いてください（リストにあるボットの ⋯ メニューから）。",
   "together.inPlace.panel": "{name} の設定、ファイル、コンピューターなど、この会話以外のすべては My Cloud 自体のページにあります。",
   "together.state.offlineCloud": "現在 My Cloud に接続できません。",
@@ -13147,5 +13146,7 @@
   "settings.vault.connect.secrets.paste": "アクセストークンを貼り付け",
   "settings.vault.connect.onePassword.keptHere": "キーはこのコンピューターに暗号化して保存されます。ここでも1Passwordでも、いつでも削除できます。",
   "settings.vault.connect.bitwarden.keptHere": "APIキーとマスターパスワードはこのコンピューターに暗号化して保存されます。いつでも接続を解除できます。",
-  "settings.vault.connect.secrets.keptHere": "アクセストークンはこのコンピューターに暗号化して保存されます。ここでもBitwardenでも、いつでも削除できます。"
+  "settings.vault.connect.secrets.keptHere": "アクセストークンはこのコンピューターに暗号化して保存されます。ここでもBitwardenでも、いつでも削除できます。",
+  "together.inPlace.modelsOf": "{place} のモデル（サインインは別です）",
+  "together.inPlace.modelThere": "このボットのモデルは {place} のページで変更します。"
 }

@@ -6674,5 +6674,7 @@
   "native.sshLaunch.reason.down": "Bu bilgisayar şu anda ona SSH üzerinden ulaşamıyor.",
   "native.sshLaunch.reason.noServer": "Makine yanıt veriyor ama üzerindeki sunucu çalışmıyor.",
   "native.sshLaunch.reason.slow": "Zamanında yanıt vermedi.",
-  "native.sshLaunch.pickPlace": "Soldan başka bir yer seçin ya da geri geldiğinde Sunucu menüsünden yeniden seçin."
+  "native.sshLaunch.pickPlace": "Soldan başka bir yer seçin ya da geri geldiğinde Sunucu menüsünden yeniden seçin.",
+  "together.inPlace.modelsOf": "{place} modelleri, kendi oturumlarıyla",
+  "together.inPlace.modelThere": "Bu botun modeli {place} sayfasında değiştirilir."
 }

@@ -11715,7 +11715,6 @@
   "together.state.asleep": "La mia nuvola dorme. Apri un robot per svegliarlo.",
   "together.state.waking": "La mia nuvola si sta svegliando…",
   "together.openThere": "Apri nella pagina di My Cloud",
-  "together.inPlace.model": "Il modello di questo bot si cambia nella pagina di My Cloud.",
   "together.inPlace.files": "Per inviare file a un bot su My Cloud, aprilo nella pagina di My Cloud: il menu ⋯ nell'elenco.",
   "together.inPlace.panel": "Impostazioni, file, computer e tutto il resto di {name}, oltre a questa conversazione, sono nella pagina dedicata di My Cloud.",
   "together.state.offlineCloud": "La mia nuvola non può essere raggiunta in questo momento.",
@@ -12991,5 +12990,7 @@
   "settings.vault.connect.secrets.paste": "Incolla il token di accesso",
   "settings.vault.connect.onePassword.keptHere": "La chiave è conservata cifrata su questo computer. Rimuovila quando vuoi, qui o in 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "La chiave API e la password principale sono conservate cifrate su questo computer. Disconnetti quando vuoi.",
-  "settings.vault.connect.secrets.keptHere": "Il token di accesso è conservato cifrato su questo computer. Rimuovilo quando vuoi, qui o in Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Il token di accesso è conservato cifrato su questo computer. Rimuovilo quando vuoi, qui o in Bitwarden.",
+  "together.inPlace.modelsOf": "Modelli di {place}, con i suoi accessi",
+  "together.inPlace.modelThere": "Il modello di questo bot si cambia nella pagina di {place}."
 }
