@@ -7,8 +7,15 @@
 //   pnpm bench:registry --save out.json         also write the results
 //   pnpm bench:registry --gate base.json        fail when an operation writes more bytes or fsyncs, or costs more median
 //                                               CPU, than the same cell and operation in base.json (made with --save)
-//   pnpm bench:registry --layout json           where threads are kept; only today's layout exists until stage (b) of
-//                                               docs/design/threads-in-sqlite.md
+//   pnpm bench:registry --layout json           where threads are kept: json (thread rows off, today's files only) or
+//                                               dual (stage (b) of docs/design/threads-in-sqlite.md: the same files, and
+//                                               the changed threads as rows in registry.db after each write)
+// In dual, registry.db is written by SQLite, which node:fs never sees: its bytes are the growth of registry.db-wal per
+// operation (walKbPerOp, beside kbPerOp, which stays the JSON's), its commits are counted per operation, and its syncs
+// are inferred, not counted: a commit at synchronous = NORMAL in WAL mode does not sync, and automatic checkpoints are off
+// (registry-db.ts), so the only syncs are the idle-timer checkpoints, counted apart (checkpoints). The start of the rows
+// (rowsStartMs: the backfill at first start; rowsTrustedMs: a later start whose identity matches; rowsRebuildMs: one whose
+// file changed behind the rows) and the database's size are recorded too.
 // The gate compares bytes written and fsyncs per operation (deterministic) and CPU time per operation, never wall time:
 // a cell of 11,168 threads is too noisy in wall time for a 2 ms budget. Each operation is also timed in wall time, p50 /
 // p95 / max, for the record.
@@ -23,15 +30,17 @@ import { fileURLToPath } from "node:url";
 
 const DEFAULT_CELLS = ["1x5", "5x50", "34x200", "100x200", "200x200", "1x100", "1x1000", "1x11168"];
 const CELL = /^(\d+)x(\d+)$/;
-const LAYOUTS = ["json"];
+const LAYOUTS = ["json", "dual"];
 /** The gate's allowance on CPU per operation: a ratio and a floor, for the noise of one host. */
 const CPU_SLACK = { ratio: 1.15, ms: 0.5 };
 
-type OpResult = { p50Ms: number; p95Ms: number; maxMs: number; cpuP50Ms: number; cpuMeanMs: number; kbPerOp: number; fsyncsPerOp: number; samples: number };
+type OpResult = { p50Ms: number; p95Ms: number; maxMs: number; cpuP50Ms: number; cpuMeanMs: number; kbPerOp: number; fsyncsPerOp: number; samples: number; walKbPerOp?: number; commitsPerOp?: number };
 type Result = {
   bots: number; threadsPerBot: number; rooms: number; threadsPerRoom: number;
   botsJsonKb: number; groupsJsonKb: number; loadMs: number; heapMb: number; heapAfterSaveMb: number;
   serializeP50Ms: number;
+  heapEndMb?: number;
+  rows?: { rowsStartMs: number; rowsTrustedMs: number; rowsRebuildMs: number; dbKb: number; walKbAtEnd: number; checkpoints: number; rows: number; verifyPassMs: number; verifyRows: number };
   ops: Record<string, OpResult>;
 };
 
@@ -57,10 +66,13 @@ function countWrites() {
   syncBuiltinESMExports();
 }
 
+/** In dual: the size of registry.db-wal and the rows' commits so far (no checkpoint runs inside a measure). */
+let rowsProbe: (() => { wal: number; commits: number }) | null = null;
+
 /** `run` n times, each followed by `flush` inside the timing: wall and CPU time per sample, bytes and fsyncs per op. */
 function measure(samples: number, run: (i: number) => void, flush?: () => void): OpResult {
   const wall: number[] = [], cpu: number[] = [];
-  const bytes0 = writtenBytes, fsyncs0 = fsyncs;
+  const bytes0 = writtenBytes, fsyncs0 = fsyncs, rows0 = rowsProbe?.();
   for (let i = 0; i < samples; i++) {
     const cpuAt = process.cpuUsage(), at = performance.now();
     run(i);
@@ -73,6 +85,7 @@ function measure(samples: number, run: (i: number) => void, flush?: () => void):
     p50Ms: percentile(wall, 0.5), p95Ms: percentile(wall, 0.95), maxMs: percentile(wall, 1),
     cpuP50Ms: percentile(cpu, 0.5), cpuMeanMs: round(cpu.reduce((sum, value) => sum + value, 0) / samples),
     kbPerOp: round((writtenBytes - bytes0) / samples / 1024), fsyncsPerOp: round((fsyncs - fsyncs0) / samples), samples,
+    ...(rows0 ? (() => { const rows1 = rowsProbe!(); return { walKbPerOp: round((rows1.wal - rows0.wal) / samples / 1024), commitsPerOp: round((rows1.commits - rows0.commits) / samples) }; })() : {}),
   };
 }
 
@@ -80,7 +93,9 @@ function measure(samples: number, run: (i: number) => void, flush?: () => void):
 async function runCell(bots: number, threadsPerBot: number, askedSamples: number | undefined): Promise<Result> {
   countWrites();
   const dataDir = process.env.OMB_DATA_DIR!;
+  const dual = process.env.OMB_THREAD_ROWS === "shadow";
   const { Store } = await import("../server/store.ts");
+  const { activeThreadRows } = await import("../server/registry-dual.ts");
   const { batchSaves, flushLaterSaves } = await import("../server/save-batch.ts");
   const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 
@@ -125,11 +140,29 @@ async function runCell(bots: number, threadsPerBot: number, askedSamples: number
   gc?.();
   const heapBefore = process.memoryUsage().heapUsed;
   const at = performance.now();
-  const store = new Store(selection);
+  let store = new Store(selection);
   const loadMs = performance.now() - at;
   gc?.();
   const heapMb = (process.memoryUsage().heapUsed - heapBefore) / 1024 / 1024;
   flushLaterSaves();
+  let rows: Result["rows"];
+  let timed = () => 0;
+  if (dual) {
+    // The rows' first start (the backfill, from the file as read at load), a later start that trusts them, and one whose
+    // file changed behind them: each one synchronous step after the server listens.
+    timed = () => { const at = performance.now(); activeThreadRows()!.start(); return round(performance.now() - at); };
+    const rowsStartMs = timed();
+    const registry = activeThreadRows()!;
+    if (registry.health().state !== "ready") throw new Error(`rows did not start: ${JSON.stringify(registry.health())}`);
+    const wal = () => { try { return statSync(join(dataDir, "registry.db-wal")).size; } catch { return 0; } };
+    // The rows' own log grows by what each operation commits (no checkpoint runs inside a synchronous measure); a
+    // truncating checkpoint now starts the measures from an empty log.
+    registry.rows.database!.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const walStart = wal();
+    let walGrowth = 0, lastWal = walStart;
+    rowsProbe = () => { const now = wal(); if (now >= lastWal) walGrowth += now - lastWal; lastWal = now; return { wal: walGrowth, commits: registry.health().commits ?? 0 }; };
+    rows = { rowsStartMs, rowsTrustedMs: 0, rowsRebuildMs: 0, dbKb: 0, walKbAtEnd: 0, checkpoints: 0, rows: registry.health().rows ?? 0, verifyPassMs: 0, verifyRows: 0 };
+  }
 
   const samples = askedSamples ?? (bots * threadsPerBot >= 20_000 ? 20 : 40);
   const pick = (i: number) => {
@@ -171,12 +204,37 @@ async function runCell(bots: number, threadsPerBot: number, askedSamples: number
     const group = store.groups[i % store.groups.length]!;
     store.patchGroupTask(group.id, group.tasks![i % group.tasks!.length]!.threadId, { title: `Room renamed ${i}` });
   });
+  gc?.();
+  const heapEndMb = round((process.memoryUsage().heapUsed - heapBefore) / 1024 / 1024);
+  if (rows) {
+    const registry = activeThreadRows()!;
+    const verify = registry.verifier.runPass();
+    rows.verifyPassMs = verify.passMs;
+    rows.verifyRows = verify.rowsCompared;
+    if (verify.mismatches || verify.missing || verify.extra) throw new Error(`the verifier found differences after the bench: ${JSON.stringify(verify)}`);
+    rows.walKbAtEnd = Math.round((() => { try { return statSync(join(dataDir, "registry.db-wal")).size; } catch { return 0; } })() / 1024);
+    registry.rows.checkpoint(true);
+    rows.checkpoints = registry.health().checkpoints ?? 0;
+    rows.dbKb = Math.round(statSync(join(dataDir, "registry.db")).size / 1024);
+    // A later start that trusts the rows, and one whose file changed behind them, after everything else is measured
+    // (each opens another Store on the same folder).
+    flushLaterSaves();
+    store = new Store(selection);
+    rows.rowsTrustedMs = timed();
+    const text = readFileSync(join(dataDir, "bots.json"), "utf8");
+    writeFileSync(join(dataDir, "bots.json"), text.replace("Thread 0 of bot 0", "Thread 0 of bot 0, edited"), { mode: 0o600 });
+    store = new Store(selection);
+    rows.rowsRebuildMs = timed();
+    if (activeThreadRows()!.health().state !== "ready") throw new Error("rows did not start again");
+  }
   return {
     bots, threadsPerBot, rooms, threadsPerRoom,
     botsJsonKb: Math.round(statSync(join(dataDir, "bots.json")).size / 1024),
     groupsJsonKb: Math.round(statSync(join(dataDir, "groups.json")).size / 1024),
     loadMs: round(loadMs), heapMb: round(heapMb), heapAfterSaveMb: round(heapAfterSaveMb),
     serializeP50Ms: serialize.p50Ms,
+    heapEndMb,
+    ...(rows ? { rows } : {}),
     ops,
   };
 }
@@ -203,7 +261,7 @@ function gateFailures(results: Result[], { file: baseFile, results: baseResults 
 
 function parent(cells: string[], options: { samples?: number; save?: string; gate?: string; layout: string }) {
   for (const cell of cells) if (!CELL.test(cell)) throw new Error(`not a cell: ${cell} (want BOTSxTHREADS, e.g. 34x200)`);
-  if (!LAYOUTS.includes(options.layout)) throw new Error(`layout ${options.layout} does not exist yet; only ${LAYOUTS.join(", ")} (the rows layouts come with stage (b) of docs/design/threads-in-sqlite.md)`);
+  if (!LAYOUTS.includes(options.layout)) throw new Error(`layout ${options.layout} does not exist; only ${LAYOUTS.join(", ")} (the flipped rows layout comes with stage (d) of docs/design/threads-in-sqlite.md)`);
   const cpu = cpus()[0]?.model ?? "unknown";
   // The baseline is read before anything runs or is saved: a missing one fails at once, and --save naming the same file
   // cannot replace it before the comparison.
@@ -220,7 +278,7 @@ function parent(cells: string[], options: { samples?: number; save?: string; gat
     try {
       const args = ["--experimental-strip-types", "--no-warnings", "--expose-gc", fileURLToPath(import.meta.url), "--cell", cell, ...(options.samples ? ["--samples", String(options.samples)] : [])];
       const run = spawnSync(process.execPath, args, {
-        env: { ...process.env, HOME: home, USERPROFILE: home, OMB_DATA_DIR: data, OMB_BENCH: "1", OMB_DISABLE_ANNOUNCEMENTS: "1", OMB_DISABLE_MODEL_MANIFEST_FETCH: "1" },
+        env: { ...process.env, HOME: home, USERPROFILE: home, OMB_DATA_DIR: data, OMB_BENCH: "1", OMB_DISABLE_ANNOUNCEMENTS: "1", OMB_DISABLE_MODEL_MANIFEST_FETCH: "1", OMB_THREAD_ROWS: options.layout === "dual" ? "shadow" : "off" },
         encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
       });
       const line = run.stdout.split("\n").find((text) => text.startsWith("{\"bots\""));
@@ -232,10 +290,14 @@ function parent(cells: string[], options: { samples?: number; save?: string; gat
       rmSync(data, { recursive: true, force: true });
     }
   }
-  const ms = (op: OpResult) => `${op.p50Ms} / ${op.p95Ms} / ${op.maxMs} ms, CPU ${op.cpuP50Ms} ms, ${op.kbPerOp} KB, ${op.fsyncsPerOp} fsync`;
+  const ms = (op: OpResult) => `${op.p50Ms} / ${op.p95Ms} / ${op.maxMs} ms, CPU ${op.cpuP50Ms} ms, ${op.kbPerOp} KB, ${op.fsyncsPerOp} fsync${op.walKbPerOp !== undefined ? `, WAL ${op.walKbPerOp} KB, ${op.commitsPerOp} commit` : ""}`;
   console.log("\n| bots × threads | bots.json | load | heap after load | heap after a save | serialize p50 |");
   console.log("|---|---|---|---|---|---|");
   for (const r of results) console.log(`| ${r.bots} × ${r.threadsPerBot} | ${r.botsJsonKb} KB | ${r.loadMs} ms | ${r.heapMb} MB | ${r.heapAfterSaveMb} MB | ${r.serializeP50Ms} ms |`);
+  if (results.some((r) => r.rows)) {
+    console.log("\n| bots × threads | rows | first start (backfill) | trusted start | rebuild start | registry.db | WAL at end | checkpoints | verifier pass | heap at end |\n|---|---|---|---|---|---|---|---|---|---|");
+    for (const r of results) if (r.rows) console.log(`| ${r.bots} × ${r.threadsPerBot} | ${r.rows.rows} | ${r.rows.rowsStartMs} ms | ${r.rows.rowsTrustedMs} ms | ${r.rows.rowsRebuildMs} ms | ${r.rows.dbKb} KB | ${r.rows.walKbAtEnd} KB | ${r.rows.checkpoints} | ${r.rows.verifyPassMs} ms CPU over ${r.rows.verifyRows} rows | ${r.heapEndMb} MB |`);
+  }
   const names = Object.keys(results[0]?.ops ?? {});
   console.log(`\nPer operation: wall p50 / p95 / max, median CPU, bytes written and fsyncs per operation.\n\n| bots × threads | ${names.join(" | ")} |`);
   console.log(`|---|${names.map(() => "---").join("|")}|`);
