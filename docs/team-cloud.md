@@ -5,6 +5,36 @@ A **Team Cloud** is one Cloud machine several people use: the shared home of a t
 machine's side: what the `team` role changes against a My Cloud ([cloud-pro.md](cloud-pro.md)), and the one rule that
 keeps people apart on it. The bot box ([bot-box.md](bot-box.md)) is what makes that rule hold against a bot with a shell.
 
+## For team admins: where to look
+
+The rest of this page is how the machine keeps people apart. In short, for an Owner or Admin running a team:
+
+- **Who changed what.** Team admin → Activity is the team's admin activity log: every admin change (settings, people
+  and sign-ins, MCP servers, engines and keys, bots made, deleted or given other permissions, spend limits, who can see a
+  bot), who made it, and the values before and after, with keys and secrets hidden. A team bot's name, title,
+  description, instructions and colour changes are there too; for instructions it keeps only their length and a short
+  fingerprint, not the text before and after. Restoring instructions from a bot's History is not there: that route
+  (`POST /api/bots/<id>/history/rollback`) is not in `adminAuditPlan`, so look in the bot's own History, which records
+  the restore. What a person changes on their own MausBot is not there. See
+  [Team admin](#team-admin-the-admins-signed-read) and [Admin activity](self-hosting.md#admin-activity).
+- **Who used how much.** Team admin → Usage shows usage and cost by person, bot and model, and the runs behind them. A
+  private chat's usage counts toward its person's and the team's totals but names no conversation; a person's own
+  MausBot shows as *Private bot*.
+- **Which engines, models and apps may be used.** Team admin → Rules: one set of limits for the whole team (AI engines,
+  computers, MCP servers, connected apps), and role tiers that give named people, or everyone else, a narrower list of
+  apps, engines and models. The team's limits hold for Owners and Admins too; only tiers never apply to them. A group
+  chat's turn and a turn that carries several people's words aren't held to a model tier at its start. A change applies
+  to every turn that starts after the machine receives it; while the machine can't reach the Admin it keeps the last
+  rules it had (with `requireFreshPolicy`, new turns are refused once they are 15 minutes unconfirmed). A running turn is
+  refused a blocked connected-app tool or a first claim on a computer from that moment; its engine and the MCP servers it
+  mounted stay until it finishes. See [Rules](#rules).
+- **Whose connection a bot uses.** Each app and MCP server is either the team's (one connection everyone's turns use)
+  or each person's (every member connects their own). Settings → Apps asks *Just me* (the default) or *Everyone at*
+  the team on an Admin's first connection of an app. See [Connections](#connections-the-teams-or-each-persons).
+- **Who sees a bot or a department.** A bot is shared like a document: what everyone gets and a level for each person
+  added. A User sees a department in the sidebar only when they can see at least one bot or room in it; Owners and
+  Admins see every department. See [Who can use a bot](#who-can-use-a-bot).
+
 ## What a team sees
 
 - **Signing in.** Each person pairs from the app with a link the Admin signs for them; the machine shows the team's name

@@ -774,6 +774,17 @@ describe("assignment_status", () => {
     expect(unknown.isError).toBe(true);
     expect(unknown.text).toContain("No assignment asg-2 is known here");
   });
+
+  it("returns a long settled result whole, so the cap that follows can save the rest for tool_result_read", async () => {
+    const result = `${"a".repeat(2_500)} the end`;
+    const done = context({
+      client: { api: async () => ({}), apiResponse: async () => ({ ok: true, status: 200, body: { assignment: { status: "completed", result } } }) },
+    });
+    const answer = await callTool("assignment_status", { id: "asg-3" }, done);
+    expect(answer.isError).toBeFalsy();
+    expect(answer.text).toContain(`Result: ${result}`);
+    expect(answer.text).not.toContain("(first part)");
+  });
 });
 
 describe("blank optional arguments", () => {

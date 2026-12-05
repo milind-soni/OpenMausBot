@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { writeFileAtomic } from "../atomic.ts";
 import { foldName } from "../peer-delivery.ts";
 import { isIdStart } from "../peer-roster.ts";
-import { endedSchema, stateSchema, type EndedLink, type LinkState } from "./link-state.ts";
-import { EXCHANGE_BYTES, LINK_EXPIRES_MS, isLinkedId, linkedId, parseLinked, type LinkedBot, type Numbered } from "./protocol.ts";
+import { endedSchema, readState, storedState, type EndedLink, type LinkState, type Role } from "./link-state.ts";
+import { EXCHANGE_BYTES, LINK_EXPIRES_MS, isLinkedId, linkedId, parseLinked, type LinkedBot, type Numbered, type PlaceKind } from "./protocol.ts";
 
 const FILE = "bot-link.json";
 const ENDED_FILE = "bot-link-ended.json";
@@ -16,7 +16,8 @@ const KEEP_ACKED_MS = 7 * DAY_MS;
 /** One never acknowledged is kept as long as the runtime keeps its row. */
 const KEEP_RESULTS_MS = 30 * DAY_MS;
 const KEEP_THREADS_MS = 30 * DAY_MS;
-const RECORDS_MAX = 1_000;
+/** Kept for each place apart, so one place's records never push out another's. */
+export const PEER_RECORDS_MAX = 1_000;
 /** How often a place's last contact is written down. */
 const SEEN_WRITE_MS = 60 * 60_000;
 
@@ -41,12 +42,21 @@ export function createLinkPeers(deps: { dataDir: string; now(): number; log(line
   const namedHere = new Map<string, string>();
 
   function load(): LinkState | null {
-    try {
-      const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-      return parsed.success ? parsed.data : null;
-    } catch { return null; }
+    try { return readState(JSON.parse(readFileSync(file, "utf8"))); } catch { return null; }
   }
-  const save = () => { const state = deps.state(); if (state) writeFileAtomic(file, JSON.stringify(state), { mode: 0o600 }); };
+  const save = () => { const state = deps.state(); if (state) writeFileAtomic(file, JSON.stringify(storedState(state)), { mode: 0o600 }); };
+  /** Which side this place is of its link with `peer`: each link has its own. */
+  const roleOf = (peer: string): Role | null => { const state = deps.state(), known = state?.peers[peer]; return state && known ? known.link?.role ?? state.role : null; };
+  /** Where this place asks `peer`, and as whom; null where `peer` asks this place. */
+  const targetOf = (peer: string): { origin: string; token: string } | null => {
+    const state = deps.state(), known = state?.peers[peer];
+    if (!state || !known || roleOf(peer) !== "dialer") return null;
+    const { origin, token } = known.link ?? state;
+    return origin && token ? { origin, token } : null;
+  };
+  /** Security: what `peer` is comes from this place's own record of the link, never from what that place says of itself. */
+  const kindOf = (peer: string): PlaceKind => deps.state()?.peers[peer]?.kind ?? (roleOf(peer) === "dialer" ? "cloud" : "computer");
+  const peersAs = (role: Role): string[] => Object.keys(deps.state()?.peers ?? {}).filter((peer) => roleOf(peer) === role);
   const removeRecord = () => { try { rmSync(file, { force: true }); } catch (error) { log(`bot link: its record was not removed (${String(error)})`); } };
   const linkOf = (peer: string): Live => { let one = live.get(peer); if (!one) { one = { online: false, seq: 0, outbox: [], level: 1 }; live.set(peer, one); } return one; };
   const isOnline = (peer: string) => live.get(peer)?.online === true;
@@ -110,13 +120,17 @@ export function createLinkPeers(deps: { dataDir: string; now(): number; log(line
       if (work.done && (work.ackedAt !== undefined ? at - work.ackedAt > KEEP_ACKED_MS : at - work.at > KEEP_RESULTS_MS)) { delete state.work[id]; dropped = true; }
     }
     for (const [key, thread] of Object.entries(state.threads)) if (at - thread.at > KEEP_THREADS_MS) { delete state.threads[key]; dropped = true; }
-    const oldest = <T extends { at: number }>(records: Record<string, T>, keep: (record: T) => boolean) => {
-      const extra = Object.keys(records).length - RECORDS_MAX;
-      if (extra <= 0) return;
-      for (const [id] of Object.entries(records).filter(([, record]) => !keep(record)).sort(([, a], [, b]) => a.at - b.at).slice(0, extra)) { delete records[id]; dropped = true; }
+    const oldest = <T extends { at: number }>(records: Record<string, T>, peerOf: (id: string, record: T) => string, keep: (record: T) => boolean) => {
+      const byPeer = new Map<string, Array<[string, T]>>();
+      for (const entry of Object.entries(records)) { const peer = peerOf(...entry); byPeer.set(peer, [...(byPeer.get(peer) ?? []), entry]); }
+      for (const mine of byPeer.values()) {
+        const extra = mine.length - PEER_RECORDS_MAX;
+        if (extra <= 0) continue;
+        for (const [id] of mine.filter(([, record]) => !keep(record)).sort(([, a], [, b]) => a.at - b.at).slice(0, extra)) { delete records[id]; dropped = true; }
+      }
     };
-    oldest(state.work, (work) => !work.done);
-    oldest(state.threads, () => false);
+    oldest(state.work, (_id, work) => work.peer, (work) => !work.done);
+    oldest(state.threads, (key) => key.slice(0, key.indexOf(":")), () => false);
     if (dropped) save();
   }
 
@@ -129,7 +143,7 @@ export function createLinkPeers(deps: { dataDir: string; now(): number; log(line
   }
 
   return {
-    load, save, removeRecord, live, waking, linkOf, isOnline, placeName, setOnline, farName, remoteOf, resolve, candidates, sharedName, prune, readEnded, writeEnded,
+    load, save, removeRecord, roleOf, targetOf, kindOf, peersAs, live, waking, linkOf, isOnline, placeName, setOnline, farName, remoteOf, resolve, candidates, sharedName, prune, readEnded, writeEnded,
     /** What a bot that named no bot here or there is told past "no such bot" while the link is on: the other places' bots
      * it can reach through the link, each by the id that reaches it. */
     reachableElsewhere(): string {
