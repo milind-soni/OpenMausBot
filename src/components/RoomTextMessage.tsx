@@ -35,6 +35,7 @@ import { AttachmentGallery, MessageAttachmentGallery, replyAttachmentGroup } fro
 import { VoiceNoteBubble, type VoiceNoteAttachment } from "./VoiceNoteBubble";
 import { UserLineNote } from "./RichMessageRow";
 import { RoutedByLine } from "./RoomQueueList";
+import { reachWords } from "@/lib/message-reach";
 
 const USER_COLLAPSE_CHARS = 600;
 const USER_COLLAPSE_LINES = 8;
@@ -60,7 +61,7 @@ interface RoomTextMessageProps {
 }
 
 /** Members are drawn by name and look, and spoken in their voice. */
-const sameMembers = (a: readonly Bot[], b: readonly Bot[]) => a === b || (sameDrawnBots(a, b) && a.every((bot, index) => bot.voice === b[index]!.voice));
+const sameMembers = (a: readonly Bot[], b: readonly Bot[]) => a === b || (sameDrawnBots(a, b) && a.every((bot, index) => bot.voice === b[index]!.voice && bot.voicePlaybackRate === b[index]!.voicePlaybackRate));
 
 function sameRow(previous: RoomTextMessageProps, next: RoomTextMessageProps): boolean {
   const keys = Object.keys(next) as (keyof RoomTextMessageProps)[];
@@ -119,6 +120,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
     botId: speakerBot?.id,
     messageId: m.id,
     voiceId: speakerBot?.voice,
+    playbackRate: speakerBot?.voicePlaybackRate ?? tts?.playbackRate ?? 1,
     tts,
     localVoice,
     canSpeak: true,
@@ -135,7 +137,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
       {canReact && m.from && <ReactAction threadId={threadId} message={m} />}
       {botText && <CopyButton text={botText} className={messageActionClass} />}
       {botText && viewRaw && <RawToggleAction active onToggle={() => setViewRaw(false)} className={messageActionClass} />}
-      {botText && (speaking || speakReady(tts, speakerBot?.voice, localVoice)) && <SpeakButton text={botText} botId={speakerBot?.id} messageId={m.id} voiceId={speakerBot?.voice} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}
+      {botText && (speaking || speakReady(tts, speakerBot?.voice, localVoice)) && <SpeakButton text={botText} botId={speakerBot?.id} messageId={m.id} voiceId={speakerBot?.voice} playbackRate={speakerBot?.voicePlaybackRate ?? tts?.playbackRate ?? 1} tts={tts} localVoice={localVoice} className={cn(messageActionClass, speaking && "text-accent")} />}
     </MessageActions>
   );
   return (
@@ -216,7 +218,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
               {(m.attachments ?? []).some((attachment) => attachment.kind === "audio") && (
                 <div className={cn("flex flex-col", (m.text || (m.attachments ?? []).some((attachment) => attachment.kind === "image")) && "mb-2")}>
                   {m.attachments!.filter((attachment): attachment is VoiceNoteAttachment => attachment.kind === "audio").map((note) => (
-                    <VoiceNoteBubble key={note.path} attachment={note} />
+                    <VoiceNoteBubble key={note.path} attachment={note} playbackRate={speakerBot?.voicePlaybackRate ?? tts?.playbackRate ?? 1} />
                   ))}
                 </div>
               )}
@@ -241,6 +243,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
       <ReactionChips threadId={threadId} message={m} bots={members} align={user ? "end" : "start"} canReact={canReact} />
       <ForkLinks kind="group" ownerId={groupId} threadId={threadId} messageId={m.id} phone={phone} />
       {!user && m.routedBy && <RoutedByLine routedBy={m.routedBy} />}
+      {user && !speaker && m.reach && <div data-message-reach className="mt-1 px-1 text-end text-[11px] text-ink-secondary">{reachWords(m.reach)}</div>}
     </div>
   );
 }, sameRow);

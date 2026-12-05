@@ -20,6 +20,7 @@ vi.mock("react", async (original) => ({
   useEffect: () => {},
 }));
 vi.mock("@/hooks/use-modal-dialog", () => ({ useModalDialog: fixture.modal }));
+vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [{ id: "bot", name: "Pepper" }], config: { features: { skillsLibrary: true } } } }) }));
 vi.mock("./bot-settings/BotEditorContext", () => ({ useBotEditor: () => ({ request: fixture.request }) }));
 
@@ -27,7 +28,13 @@ import { SkillsSection } from "./SkillsSection";
 import { SkillsSection as BotSkillsSection } from "./bot-settings/SkillsSection";
 import type { Bot } from "@/state/store";
 
-type Props = { children?: ReactNode; onClick?: () => void; disabled?: boolean; [key: string]: unknown };
+type Props = {
+  children?: ReactNode;
+  onClick?: () => void;
+  onChange?: (event: { target: { value: string } }) => void;
+  disabled?: boolean;
+  [key: string]: unknown;
+};
 function nodes(value: ReactNode): ReactElement<Props>[] {
   return Children.toArray(value).flatMap((child) => isValidElement<Props>(child) ? [child, ...nodes(child.props.children)] : []);
 }
@@ -43,7 +50,7 @@ const button = (tree: ReactElement<Props>[], text: string) => tree.find((node) =
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 
 beforeEach(() => {
-  fixture.values = [[skill()], false, "", "", null, null, "", "", false, "", "bot"];
+  fixture.values = [[skill()], false, "", "", null, null, "", "", false, ""];
   fixture.modal.mockClear();
   fixture.request.mockReset();
   vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => response(options?.method === "PATCH" ? {} : url.endsWith("order-audit") ? { text: source } : { skills: [skill()] })));
@@ -97,15 +104,16 @@ describe("Skills library review and assignment controls", () => {
       }
       return response({ skills: rows }) as Response;
     }).mockImplementationOnce(() => delayed);
-    const buttons = render().filter((node) => node.type === "button" && node.props.children === "Assign");
-    buttons[0]!.props.onClick!();
-    buttons[1]!.props.onClick!();
+    const select = (name: string) => named(render(), `Assign to bot: ${name}`);
+    select("alpha").props.onChange!({ target: { value: "bot" } } as never);
+    select("beta").props.onChange!({ target: { value: "bot" } } as never);
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(render().filter((node) => node.props.children === "Assign").every((node) => node.props.disabled)).toBe(true);
+    expect([select("alpha"), select("beta")].every((node) => node.props.disabled)).toBe(true);
     unblock(response({ skills: rows }) as Response);
     await flush();
     expect(writes).toEqual([["alpha"]]);
-    render().filter((node) => node.type === "button" && node.props.children === "Assign")[1]!.props.onClick!();
+    expect(render().find((node) => node.props["aria-label"] === "Assign to bot: alpha")).toBeUndefined();
+    select("beta").props.onChange!({ target: { value: "bot" } } as never);
     await flush();
     expect(writes).toEqual([["alpha"], ["alpha", "beta"]]);
   });

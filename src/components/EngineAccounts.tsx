@@ -7,13 +7,14 @@ import { engineDisplayName } from "@/lib/engine-name";
 import { cn } from "@/lib/cn";
 import type { LocaleKey } from "@/locales";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { ClaudeSignIn } from "./ClaudeSignIn";
+import { ClaudeRenewal, ClaudeSignIn, ClaudeSignInFacts } from "./ClaudeSignIn";
+import { claudeSignedInText } from "@/lib/claude-sign-in";
 import { DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
 import { EngineCard, engineReady, providerName, type EngineCardSummary } from "./EngineLibrary";
-import { AntigravitySignIn, CommandRow, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
-import { AntigravitySwitchCli } from "./AntigravitySwitchCli";
+import { AntigravitySignIn, EngineSetup, EngineUpdateNotice, EngineWarningNotice } from "./EngineSetup";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
+import { AntigravityOwnCli } from "./AntigravityOwnCli";
 import { MENU_SHEET } from "./menu-recipe";
 
 /** Providers whose accounts are listed together on one card, each signed in on its own. */
@@ -46,11 +47,14 @@ export function accountGroupTitle(group: AccountGroup): string {
 }
 
 /** What an account's menu offers. Only accounts added here can be removed; each provider's first account stays, and
- * ChatGPT's built-in rows (Codex, ChatGPT plan) can be hidden instead. */
+ * ChatGPT's built-in rows (Codex, ChatGPT plan) can be hidden instead. A Claude account signed in at the computer offers
+ * no sign-in calls, yet still signs out; one signed in by a key or a token from its environment has nothing to sign out. */
 export function accountActions(group: AccountGroup, instance: InstanceInfo): { signOut: boolean; remove: boolean; hide: boolean } {
   const remove = group === "claude" ? instance.instanceId !== "claude" && instance.claudeAccount?.isDefault !== true : instance.instanceId.startsWith(`${group}-`);
+  const method = instance.snapshot.account?.method;
+  const signsOut = group === "claude" ? instance.authentication?.signOut !== false && method !== "token" : instance.authentication?.signOut === true;
   return {
-    signOut: accountState(instance) === "signedIn" && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key",
+    signOut: accountState(instance) === "signedIn" && signsOut && method !== "api-key",
     remove,
     hide: group === "chatgpt" && !remove,
   };
@@ -222,9 +226,11 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
   // This server cannot run the provider's sign-in (a remote browser for a local-only flow): say why, offer nothing.
   const blocked = instance.snapshot.authenticationUnavailableReason;
   const detail = blocked && state !== "signedIn" ? blocked : state === "signedIn"
-    ? account?.method === "api-key" ? t("accounts.apiKey") : [account?.email, account?.organization].filter(Boolean).join(" · ") || t(group === "antigravity" ? "engineSetup.antigravity.signedInGoogle" : "accounts.signedIn")
+    ? group === "claude" ? claudeSignedInText(account)
+    : account?.method === "api-key" ? t("accounts.apiKey") : [account?.email, account?.organization].filter(Boolean).join(" · ") || t(group === "antigravity" ? "engineSetup.antigravity.signedInGoogle" : "accounts.signedIn")
     : state === "signedOut" ? t("accounts.notSignedIn")
     : state === "unknown" ? t("accounts.unknown")
+    : group === "antigravity" ? t("onboarding.engines.needsSetup")
     : instance.snapshot.reason ?? t("onboarding.engines.needsSetup");
   const setsUp = group === "antigravity" && state === "unavailable";
   const signedIn = state === "signedIn";
@@ -261,19 +267,15 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
           </>
         )}
       </div>
-      {setsUp && <div data-account-setup={instance.instanceId} className="pl-9"><EngineSetup instance={instance} unframed /></div>}
+      {setsUp && <div data-account-setup={instance.instanceId} className="pl-9"><EngineSetup instance={instance} unframed inAccount /></div>}
+      {group === "claude" && signedIn && !signingIn && <div className="ps-9">
+        <ClaudeSignInFacts account={account} />
+        <ClaudeRenewal account={account} onSignIn={onSignIn} className="mt-2" />
+      </div>}
       {signingIn && !setsUp && (
         <div ref={panelRef} className="pl-9">
           {group === "claude"
-            ? <>
-              <ClaudeSignIn instanceId={instance.instanceId} autoStart onDone={onSignInDone} />
-              {instance.claudeAccount?.signInCommand && (
-                <details className="mt-2 text-[12px] text-ink-secondary">
-                  <summary className="cursor-pointer select-none hover:text-ink">{t("engineSetup.preferTerminal")}</summary>
-                  <CommandRow command={instance.claudeAccount.signInCommand} actionLabel={t("engineSetup.openSignIn")} compact />
-                </details>
-              )}
-            </>
+            ? <ClaudeSignIn instance={instance} onDone={onSignInDone} />
             : group === "antigravity"
             ? <div data-account-sign-in={instance.instanceId}><AntigravitySignIn instance={instance} onDone={onSignInDone} /></div>
             : <>
@@ -285,10 +287,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
       {group === "chatgpt" && state === "signedIn" && instance.snapshot.chatgptPlan && (
         <div className="pl-9"><ChatGptPlanStatus instanceId={instance.instanceId} welcome={false} /></div>
       )}
-      {group === "antigravity" && <div className="pl-9">
-        <AntigravitySwitchCli instance={instance} />
-        {instance.freeUpSpace && <AntigravityFreeSpace instance={instance} />}
-      </div>}
+      {group === "antigravity" && instance.freeUpSpace && <div className="pl-9"><AntigravityFreeSpace instance={instance} /></div>}
     </li>
   );
 }
@@ -401,6 +400,7 @@ export function AccountsCard({ group, accounts, advanced, bare = false }: { grou
               describedBy={browserAccounts ? noteId : undefined} onAdded={startSignIn} />
             {browserAccounts && <p id={noteId} className="px-2 text-[12px] leading-relaxed text-ink-secondary">{t("accounts.addChatgptWorkspaceNote")}</p>}
           </>}
+          {group === "antigravity" && <AntigravityOwnCli accounts={accounts} />}
           {group === "chatgpt" && <p data-codex-shared-setup className="px-2 text-[12px] leading-relaxed text-ink-secondary">{t("accounts.chatgptSharedSetupNote")}</p>}
         </div>
       )}

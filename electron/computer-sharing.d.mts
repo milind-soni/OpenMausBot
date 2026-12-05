@@ -11,6 +11,8 @@ export interface SharingState {
   connected?: boolean;
   /** Why it is not connected: "paused", or "not-own" / "machine-changed" once lending to that server ended. */
   problem?: string;
+  /** Why a server that is still the one lent to no longer takes this computer as its owner's, as ownServerRefusal says it: "team", "cloud", "not-owner" or "shared". */
+  why?: string;
   error?: string;
 }
 interface Workspace { id: string; name: string; origin: string }
@@ -161,7 +163,7 @@ export function createComputerSharing(options: {
   /** `env` is a server of the person's own, checked now: its identity, else null. */
   ownServer(env: Workspace): Promise<Identity | null>;
   /** Why `env` is not a server of the person's own, or null when it is. */
-  ownRefusal(env: Workspace): Promise<"team" | "cloud" | "not-owner" | "shared" | "old" | "unreachable" | null>;
+  ownRefusal(env: Workspace): Promise<"team" | "cloud" | "not-owner" | "shared" | "old" | "off" | "unreachable" | null>;
   /** A server of the person's own whose pairing here was never asked about: its identity, for the popup; null once asked;
    * false when it is not a server of the person's own. */
   ownOffer(env: Workspace): Promise<Identity | null | false>;

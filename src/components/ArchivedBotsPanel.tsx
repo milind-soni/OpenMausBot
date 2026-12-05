@@ -4,7 +4,8 @@ import { Archive, Loader2, Trash2, X } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { api, openBot, useStore, type Bot } from "@/state/store";
+import { api, openBot, type Bot } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 import { BotAvatar } from "./Avatar";
 import { archivableChief } from "./bot-archive";
@@ -113,14 +114,15 @@ export function ArchivedBotsPanel({
   onClose: () => void;
   onRestored: (message: string) => void;
 }) {
-  const { state, dispatch } = useStore();
+  const deletingBots = useStoreSelector((s) => s.deletingBots);
+  const dispatch = useStoreDispatch();
   const showThreads = useShowThreads();
   const dialogRef = useRef<HTMLDivElement>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [restoringAll, setRestoringAll] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Bot | "all" | null>(null);
   const [error, setError] = useState("");
-  const deleting = bots.some((bot) => Boolean(state.deletingBots[bot.id]));
+  const deleting = bots.some((bot) => Boolean(deletingBots[bot.id]));
   const locked = restoringAll || Boolean(busyId) || deleting || Boolean(pendingDelete);
 
   useEffect(() => {
@@ -241,7 +243,7 @@ export function ArchivedBotsPanel({
                 key={bot.id}
                 bot={bot}
                 restoring={busyId === bot.id}
-                deleting={Boolean(state.deletingBots[bot.id])}
+                deleting={Boolean(deletingBots[bot.id])}
                 disabled={locked}
                 onRestore={() => void restore(bot)}
                 onDelete={() => setPendingDelete(bot)}

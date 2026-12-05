@@ -168,7 +168,7 @@ describe("pairing codes", () => {
     expect(normalizePairingCode("0O1I")).toBe("OOII");
   });
 
-  it("exchange once, then never again, and expire after five minutes", () => {
+  it("exchange once, then never again, and expire after ten minutes", () => {
     const { code } = registry.openPairing({ label: "phone" });
     const first = registry.exchange({ code: formatPairingCode(code).toLowerCase(), label: "", source: "a" });
     expect(first.ok).toBe(true);
@@ -307,6 +307,40 @@ describe("pairing codes", () => {
     const explicit = registry.exchange({ code: c.code, label: "Kitchen iPad", source: "s3", fallbackLabel: "Safari on iPad" });
     if (!explicit.ok) throw new Error(explicit.error);
     expect(explicit.session.label).toBe("Kitchen iPad");
+  });
+
+  it("records deviceKind from platform and user agent at exchange", () => {
+    const android = registry.openPairing();
+    const phone = registry.exchange({ code: android.code, label: "22081212UG", source: "s-phone", platform: "android" });
+    if (!phone.ok) throw new Error(phone.error);
+    expect(phone.session.deviceKind).toBe("phone");
+    const desktop = registry.openPairing();
+    const pc = registry.exchange({ code: desktop.code, label: "Office-PC", source: "s-pc", platform: "win32" });
+    if (!pc.ok) throw new Error(pc.error);
+    expect(pc.session.deviceKind).toBe("laptop");
+    const browser = registry.openPairing({ browser: true });
+    const ipad = registry.exchange({
+      code: browser.credential,
+      label: "",
+      source: "s-browser",
+      browser: true,
+      userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)",
+      fallbackLabel: "Safari on iPad",
+    });
+    if (!ipad.ok) throw new Error(ipad.error);
+    expect(ipad.session.deviceKind).toBe("phone");
+  });
+
+  it("keeps every session when a saved device kind is one this version doesn't know", () => {
+    const { code } = registry.openPairing();
+    const paired = registry.exchange({ code, label: "Tab", source: "s-tab", platform: "android" });
+    if (!paired.ok) throw new Error(paired.error);
+    const saved = JSON.parse(readFileSync(file(), "utf8")) as { sessions: Array<Record<string, unknown>> };
+    saved.sessions[0]!.deviceKind = "tablet";
+    writeFileSync(file(), JSON.stringify(saved));
+    const reloaded = new SessionRegistry({ file: file(), now: () => clock });
+    expect(reloaded.authenticate(paired.token)).toBeTruthy();
+    expect(reloaded.list()[0]).not.toHaveProperty("deviceKind");
   });
 
   it("drops control and bidirectional-formatting characters from a device's name", () => {

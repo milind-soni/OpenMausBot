@@ -25,6 +25,7 @@ export const RETENTION_MS = 7 * DAY_MS;
 export const SWEEP_AFTER_MS = 14 * DAY_MS;
 export const POLL_MAX_WAIT_S = 25;
 export const POLL_RECHECK_MS = 2_000;
+const POLL_RECHECK_STEPS_MS = [POLL_RECHECK_MS, 3_000, 5_000] as const;
 export const POLL_MAX_LIMIT = 50;
 export const POLL_LEASE_MS = 90_000;
 export const WAKE_EVERY_MS = 60_000;
@@ -72,8 +73,26 @@ export function base64Bytes(value: string, url: boolean) {
   }
 }
 
-export async function hmacKey(secret: string, usage: "sign" | "verify" = "verify") {
-  return crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage]);
+const HMAC_KEY_CACHE_MAX = 16;
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+
+export function hmacKey(secret: string, usage: "sign" | "verify" = "verify"): Promise<CryptoKey> {
+  const cacheKey = `${usage}:${secret}`;
+  const cached = hmacKeyCache.get(cacheKey);
+  if (cached) {
+    hmacKeyCache.delete(cacheKey);
+    hmacKeyCache.set(cacheKey, cached);
+    return cached;
+  }
+  const pending = crypto.subtle
+    .importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage])
+    .catch((error: unknown) => {
+      if (hmacKeyCache.get(cacheKey) === pending) hmacKeyCache.delete(cacheKey);
+      throw error;
+    });
+  hmacKeyCache.set(cacheKey, pending);
+  while (hmacKeyCache.size > HMAC_KEY_CACHE_MAX) hmacKeyCache.delete(hmacKeyCache.keys().next().value!);
+  return pending;
 }
 
 function base64Url(bytes: ArrayBuffer) {
@@ -176,6 +195,7 @@ export async function enqueue(
   ).bind(owner.id, event.eventId, event.kind, event.triggerId, now, bytes, event.body, capped ? 1 : 0, day, eventsPerDay, QUEUE_MAX_EVENTS, QUEUE_MAX_BYTES)
     .first<{ seq: number }>();
   if (inserted) {
+    wakePollers(owner.id);
     if (capped) await dayCount(env, day, owner.id, "queued").run();
     const waking = wakeCloud(env, owner, now);
     if (background) background(waking);
@@ -370,7 +390,41 @@ function intParam(url: URL, name: string, fallback: number, max: number) {
   return Number.isSafeInteger(number) ? Math.min(number, max) : null;
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const pollWaiters = new Map<string, Set<() => void>>();
+
+function wakePollers(installationId: string) {
+  const waiters = pollWaiters.get(installationId);
+  if (!waiters) return;
+  pollWaiters.delete(installationId);
+  for (const wake of waiters) wake();
+}
+
+function waitForEventOrTimeout(installationId: string, ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      const set = pollWaiters.get(installationId);
+      if (set) {
+        set.delete(finish);
+        if (set.size === 0) pollWaiters.delete(installationId);
+      }
+      resolve();
+    };
+    let set = pollWaiters.get(installationId);
+    if (!set) {
+      set = new Set();
+      pollWaiters.set(installationId, set);
+    }
+    set.add(finish);
+    signal?.addEventListener("abort", finish, { once: true });
+    const timer = setTimeout(finish, ms);
+  });
+}
 
 /** One poller per installation: a lease keyed by the server's stable poller id. It is renewed only when it would
  *  run out during this poll, so most polls write nothing. */
@@ -450,10 +504,14 @@ export async function pollEvents(request: Request, url: URL, installation: Event
   await ackThrough(env, installation.id, after, started);
   if (installation.triggers_swept_at !== null) ctx.waitUntil(resumeSweptTriggers(env, installation.id));
   let rows = await pendingEvents(env, installation.id, after, limit);
-  while (!rows.length) {
+  let recheck = 0;
+  while (!rows.length && !request.signal?.aborted) {
     const left = wait * 1000 - (Date.now() - started);
     if (left <= 0) break;
-    await sleep(Math.min(POLL_RECHECK_MS, left));
+    const delay = POLL_RECHECK_STEPS_MS[Math.min(recheck, POLL_RECHECK_STEPS_MS.length - 1)];
+    recheck += 1;
+    await waitForEventOrTimeout(installation.id, Math.min(delay, left), request.signal);
+    if (request.signal?.aborted) break;
     rows = await pendingEvents(env, installation.id, after, limit);
   }
   return json({

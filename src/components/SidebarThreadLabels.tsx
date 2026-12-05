@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 import { nextRename } from "@/lib/rename";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { setThreadsUnfolded, useThreadsUnfolded } from "@/lib/thread-fold-preferences";
+import { useThreadsChosenOn } from "@/lib/thread-preferences";
 import type { Action, AppState, Bot } from "@/state/store";
 import { botOpensTo } from "@/state/thread-navigation";
 import { canUnfold, openThreadPinned, threadLabels, type LabelRow } from "./sidebar-thread-labels";
@@ -30,10 +31,12 @@ type FillBot = FoldBot & Pick<Bot, "threadId" | "switchingTo">;
 
 export const threadLabelsId = (botId: string) => `thread-labels-${botId}`;
 
-/** Simple mode's chevron on a bot row: unfolds the bot's threads under it. A bot with one thread gets New thread here. */
+/** Simple mode's chevron on a bot row: unfolds the bot's threads under it. A bot with one thread, or every bot row while
+ * threads in the sidebar are on, gets New thread here. */
 export function ThreadFoldChevron({ bot, dispatch }: { bot: FoldBot; dispatch: Dispatch<Action> }) {
   const unfolded = useThreadsUnfolded(bot.id);
-  if (!canUnfold(bot)) {
+  const listed = useThreadsChosenOn();
+  if (listed || !canUnfold(bot)) {
     return <button type="button" data-bot-new-thread={bot.id} aria-label={t("task.newShort")} title={t("task.newShort")}
       onClick={() => dispatch({ type: "newTask", botId: bot.id })} className={SLOT}><Plus size={14} /></button>;
   }
@@ -68,7 +71,9 @@ function StatusMark({ row }: { row: LabelRow }) {
 export function SidebarThreadLabels({ bot, selected, drafting = false, rowThreadId, pendingQueued, dispatch }: {
   bot: Bot; selected: boolean; drafting?: boolean; rowThreadId: string; pendingQueued: AppState["pendingQueued"]; dispatch: Dispatch<Action>;
 }) {
+  const listed = useThreadsChosenOn();
   const unfolded = useThreadsUnfolded(bot.id) && canUnfold(bot);
+  const foldable = unfolded && !listed;
   const current = selected && !drafting ? bot.switchingTo ?? bot.threadId : undefined;
   const { rows, more, runningMore } = threadLabels(bot, pendingQueued, { unfolded, current, rowThreadId, now: Date.now() });
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -132,7 +137,7 @@ export function SidebarThreadLabels({ bot, selected, drafting = false, rowThread
       : event.key === "Home" ? 0 : event.key === "End" ? list.length - 1 : null;
     if (to !== null) { event.preventDefault(); focusItem(to); return; }
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); list[at]?.click(); return; }
-    if (event.key === "ArrowLeft" && unfolded) {
+    if (event.key === "ArrowLeft" && foldable) {
       event.preventDefault();
       setThreadsUnfolded(bot.id, false);
       document.querySelector<HTMLElement>(`[data-bot-threads-fold="${CSS.escape(bot.id)}"]`)?.focus();

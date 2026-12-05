@@ -12,6 +12,7 @@ import {
   CLOUD_PUSH_CODE_WORK,
   CLOUD_REUSE_INSTALLS,
   cloudHomePrompt,
+  cloudComputersNowPart,
   userProfileSystemPrompt,
   computerPrompt,
   resolveComputerPromptKind,
@@ -447,17 +448,31 @@ describe("cloudHomePrompt", () => {
   });
   it("names every computer's status with the tools on, and says nothing about them without", () => {
     const known = [{ name: "ASH-MBP", platform: "darwin" as const, online: true, lent: true, lastSeenAt: 1 }, { name: "OFFICE-PC", platform: "win32" as const, online: false, lent: true, lastSeenAt: Date.UTC(2026, 9, 1, 8, 0) }];
-    expect(cloudHomePrompt(true, [], known)).toContain("Their computers right now: ASH-MBP (Mac): online; OFFICE-PC (PC): offline since 2026-10-01 08:00 UTC.");
-    expect(cloudHomePrompt(false, [], known)).not.toContain("Their computers right now");
+    expect(cloudComputersNowPart(true, known).text).toBe(" Their computers right now: ASH-MBP (Mac): online; OFFICE-PC (PC): offline since 2026-10-01 08:00 UTC.");
+    expect(cloudComputersNowPart(false, known).text).toBe("");
+  });
+
+  it("keeps which computers are online out of the cached half, so a computer going to sleep never rewrites the conversation's cache", () => {
+    const online = [{ name: "ASH-MBP", platform: "darwin" as const, online: true, lent: true, lastSeenAt: 1, typing: true }];
+    const asleep = [{ ...online[0]!, online: false, typing: false, lastSeenAt: Date.UTC(2026, 10, 29, 9, 0) }];
+    const turn = (known: typeof online) => buildSystemPrompt("You are Kiwi.", "", [
+      { id: "cloud-home", label: "My Cloud", text: cloudHomePrompt(true, [], known, true) }, cloudComputersNowPart(true, known),
+    ]);
+    const before = turn(online), after = turn(asleep);
+    expect(after.stable).toBe(before.stable);
+    expect(before.stable).not.toContain("Their computers right now");
+    expect(before.volatile).toContain("ASH-MBP (Mac): online, they are typing on it now");
+    expect(after.volatile).toContain("ASH-MBP (Mac): offline since 2026-11-29 09:00 UTC");
+    expect(after.text).toContain("If they ask for something on their Mac (ASH-MBP)");
   });
 
   it("names the computer the person types on, so their \"my computer\" means that one", () => {
     const both = [{ name: "WIN-1", platform: "win32" as const, online: true, typing: true }, { name: "UBUNTU-1", platform: "linux" as const, online: true }];
-    const text = cloudHomePrompt(true, [], both);
+    const text = cloudComputersNowPart(true, both).text;
     expect(text).toContain("Their computers right now: WIN-1 (PC): online, they are typing on it now; UBUNTU-1 (computer): online.");
     expect(text).toContain("When they say \"my computer\" or \"this computer\", they mean WIN-1.");
-    expect(text).toContain("If they ask for something on their PC (WIN-1)");
-    expect(cloudHomePrompt(true, [], both.map(({ typing: _typing, ...computer }) => computer))).not.toContain("typing");
+    expect(cloudHomePrompt(true, [], both)).toContain("If they ask for something on their PC (WIN-1)");
+    expect(cloudComputersNowPart(true, both.map(({ typing: _typing, ...computer }) => computer)).text).not.toContain("typing");
   });
   it("says the bot runs in the cloud, offers what works there, and never asks for a place that cannot exist", () => {
     for (const tools of [true, false]) {
@@ -604,7 +619,7 @@ describe("how every bot replies", () => {
     }
   });
 
-  it("asks for an opening line on longer work, the answer first, one question at most, plain words and money facts first", () => {
+  it("asks for an opening line on longer work, the answer first, asking only for a decision that changes the result, plain words and money facts first", () => {
     for (const habit of [
       "say in one short line in their words what you will deliver (and roughly how long, if minutes), then deliver exactly that.",
       "Quick answers skip it.",
@@ -615,7 +630,7 @@ describe("how every bot replies", () => {
       "no \"let me know if…\", no \"hope this helps\", no offers or questions out of habit",
       "at most one concrete next step, only when it clearly helps.",
       "check what you can reach",
-      "ask for exactly one thing, plainly, with the reason",
+      "Ask only when a missing decision of theirs would materially change the result, plainly, with the reason",
       "do the parts that do not depend on it now",
       "never name tools, functions, files holding your notes or settings, MCP",
       "state the money facts you found: price, fees, deposit, cancellation terms",

@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { applyDroidLocalAuthEnv, DroidAgentDriver, ensureDroidInjectModel } from "./acp/droid.ts";
-import { ensureGrokInjectSlug, GrokAgentDriver } from "./acp/grok.ts";
 import { applyKimiLocalModelEnv, ensureKimiInjectAlias, KimiAgentDriver } from "./acp/kimi.ts";
 import { ensureOpenCodeInjectModel } from "./acp/opencode-go.ts";
 
@@ -23,6 +22,7 @@ import {
   loadedIdsFromPayloads,
   LOCAL_HOSTS,
   mergeLocalInject,
+  probeLocalInjects,
   resolveInjectId,
 } from "./local-inject.ts";
 
@@ -43,6 +43,136 @@ describe("inject ids", () => {
   it("rejects official cloud slugs", () => {
     expect(decodeInjectId("claude-sonnet-5")).toBeNull();
     expect(decodeInjectId("gpt-5.6-sol")).toBeNull();
+  });
+
+  it("decodes a Rapid-MLX model id", () => {
+    expect(decodeInjectId("rapid_mlx::mlx-community/Qwen3.5-4B-MLX-4bit")).toEqual({
+      host: "rapid_mlx",
+      model: "mlx-community/Qwen3.5-4B-MLX-4bit",
+    });
+  });
+});
+
+describe("Rapid-MLX discovery", () => {
+  it.each([undefined, "rapid-secret"])("lists only Rapid-MLX records with API key %s", async (apiKey) => {
+    const rapidRequests: string[] = [];
+    const catalog = await mergeLocalInject(
+      { default: "keep", options: [{ id: "keep", label: "Keep" }] },
+      { VITEST: "true", OPENMAUSBOT_PROBE_LOCAL_INJECT: "1", RAPID_MLX_API_KEY: apiKey },
+      async (url, init) => {
+        if (String(url).startsWith("http://127.0.0.1:8000/")) rapidRequests.push(String(url));
+        if (String(url) !== "http://127.0.0.1:8000/v1/models") return new Response("nope", { status: 500 });
+        expect(new Headers(init?.headers).get("Authorization")).toBeNull();
+        return new Response(JSON.stringify({
+          default_model: "other-chat",
+          data: [
+            { id: "mlx-community/Qwen3.5-4B-MLX-4bit", owned_by: "rapid-mlx", capabilities: ["text", "vision", "tools"] },
+            { id: "nomic-ai/chat", owned_by: "rapid-mlx", capabilities: ["text"] },
+            { id: "chat-omb-32k", owned_by: "rapid-mlx", capabilities: ["text"] },
+            { id: "other-chat", owned_by: "vllm", loaded: true },
+            { id: "unknown-chat", loaded: true },
+            { id: "missing-capabilities-chat", owned_by: "rapid-mlx" },
+            { id: "null-capabilities-chat", owned_by: "rapid-mlx", capabilities: null },
+            { id: "string-capabilities-chat", owned_by: "rapid-mlx", capabilities: "text" },
+            { id: "nomic-embed", owned_by: "rapid-mlx" },
+            { id: "mlx-community/Qwen3-Reranker-0.6B-4bit", owned_by: "rapid-mlx", capabilities: ["rerank"] },
+            { id: "mlx-community/embeddinggemma-2-4bit", owned_by: "rapid-mlx", capabilities: ["embedding"] },
+          ],
+        }));
+      },
+      "darwin",
+    );
+    expect(rapidRequests).toEqual(["http://127.0.0.1:8000/v1/models"]);
+    expect(catalog.options).toEqual([
+      { id: "keep", label: "Keep" },
+      {
+        id: "rapid_mlx::mlx-community/Qwen3.5-4B-MLX-4bit",
+        label: "mlx-community/Qwen3.5-4B-MLX-4bit (Rapid-MLX)",
+        custom: true,
+      },
+      { id: "rapid_mlx::nomic-ai/chat", label: "nomic-ai/chat (Rapid-MLX)", custom: true },
+    ]);
+  });
+
+  it.each([
+    {},
+    { ready: true, model_loaded: false, engine_type: "mlx" },
+    { ready: "true", model_loaded: false, engine_type: "mlx", model_lifecycle: null },
+    { ready: true, model_loaded: "false", engine_type: "mlx", model_lifecycle: null },
+    { ready: true, model_loaded: false, engine_type: null, model_lifecycle: null },
+    null,
+    [],
+  ])("never sends the key to a listener with non-Rapid health %j", async (health) => {
+    const rapidRequests: Array<[string, string | null]> = [];
+    const models = await probeLocalInjects({ RAPID_MLX_API_KEY: "rapid-secret" }, async (url, init) => {
+      if (!String(url).startsWith("http://127.0.0.1:8000/")) return new Response("nope", { status: 500 });
+      rapidRequests.push([String(url), new Headers(init?.headers).get("Authorization")]);
+      if (String(url).endsWith("/health")) return Response.json(health);
+      return new Response("unauthorized", { status: 401 });
+    }, "darwin");
+    expect(models).toEqual([]);
+    expect(rapidRequests).toEqual([
+      ["http://127.0.0.1:8000/v1/models", null],
+      ["http://127.0.0.1:8000/health", null],
+    ]);
+  });
+
+  it("does not follow redirects while verifying a listener before sending the key", async () => {
+    const rapidRequests: Array<[string, string | null, RequestInit["redirect"]]> = [];
+    const models = await probeLocalInjects({ RAPID_MLX_API_KEY: "rapid-secret" }, async (url, init) => {
+      if (!String(url).startsWith("http://127.0.0.1:8000/")) return new Response("nope", { status: 500 });
+      rapidRequests.push([String(url), new Headers(init?.headers).get("Authorization"), init?.redirect]);
+      if (String(url).endsWith("/health")) {
+        return new Response(null, { status: 302, headers: { Location: "http://127.0.0.1:9999/health" } });
+      }
+      return new Response("unauthorized", { status: 401 });
+    }, "darwin");
+    expect(models).toEqual([]);
+    expect(rapidRequests).toEqual([
+      ["http://127.0.0.1:8000/v1/models", null, "manual"],
+      ["http://127.0.0.1:8000/health", null, "manual"],
+    ]);
+  });
+
+  it("retries with the key only after a public Rapid-MLX health response", async () => {
+    const rapidRequests: Array<[string, string | null]> = [];
+    const models = await probeLocalInjects({ RAPID_MLX_API_KEY: "rapid-secret" }, async (url, init) => {
+      if (!String(url).startsWith("http://127.0.0.1:8000/")) return new Response("nope", { status: 500 });
+      const authorization = new Headers(init?.headers).get("Authorization");
+      rapidRequests.push([String(url), authorization]);
+      if (String(url).endsWith("/health")) {
+        return Response.json({ ready: false, model_loaded: false, engine_type: "mlx", model_lifecycle: null });
+      }
+      if (!authorization) return new Response("unauthorized", { status: 401 });
+      return Response.json({ data: [{ id: "nomic-ai/chat", owned_by: "rapid-mlx", capabilities: ["text"] }] });
+    }, "darwin");
+    expect(rapidRequests).toEqual([
+      ["http://127.0.0.1:8000/v1/models", null],
+      ["http://127.0.0.1:8000/health", null],
+      ["http://127.0.0.1:8000/v1/models", "Bearer rapid-secret"],
+    ]);
+    expect(models.map((model) => model.id)).toEqual(["rapid_mlx::nomic-ai/chat"]);
+  });
+
+  it.each(["vllm", undefined])("ignores a server on port 8000 with owned_by %s", async (ownedBy) => {
+    const models = await probeLocalInjects({}, async (url) => {
+      if (String(url) !== "http://127.0.0.1:8000/v1/models") return new Response("nope", { status: 500 });
+      return new Response(JSON.stringify({
+        default_model: "other-chat",
+        data: [{ id: "other-chat", owned_by: ownedBy, loaded: true }],
+      }));
+    }, "darwin");
+    expect(models).toEqual([]);
+  });
+
+  it.each(["linux", "win32"] as const)("never asks port 8000 on %s", async (platform) => {
+    const asked: string[] = [];
+    await probeLocalInjects({ RAPID_MLX_API_KEY: "rapid-secret" }, async (url) => {
+      asked.push(String(url));
+      return new Response("nope", { status: 500 });
+    }, platform);
+    expect(asked.filter((url) => url.startsWith("http://127.0.0.1:8000/"))).toEqual([]);
+    expect(asked.length).toBeGreaterThan(0);
   });
 });
 
@@ -331,6 +461,13 @@ describe("applyClaudeInject", () => {
     expect(env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:8080");
     expect(env.ANTHROPIC_AUTH_TOKEN).toBe("omlx");
     expect(env.ANTHROPIC_MODEL).toBe("MiniMax-M3-4bit");
+    expect(env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe("0");
+  });
+
+  it("keeps the attribution header for Anthropic itself", () => {
+    const env: Record<string, string | undefined> = {};
+    applyClaudeInject(env, "claude-sonnet-5-5");
+    expect(env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBeUndefined();
   });
 });
 
@@ -345,74 +482,6 @@ describe("codexLocalProviderArgs", () => {
     expect(rendered).not.toContain("model_providers.ollama.base_url");
     expect(rendered).not.toContain("model_providers.lmstudio.base_url");
     expect(env.OPENMAUSBOT_LOCAL_UNSLOTH_API_KEY).toBe("unsloth-secret");
-  });
-});
-
-describe("ensureGrokInjectSlug", () => {
-  it("writes a config block the first time and reuses it after", () => {
-    const home = mkdtempSync(join(tmpdir(), "omb-grok-inject-"));
-    scratchDirs.push(home);
-    mkdirSync(join(home, ".grok"), { recursive: true });
-    writeFileSync(join(home, ".grok", "config.toml"), "[cli]\nchannel = \"alpha\"\n");
-    const first = ensureGrokInjectSlug("omlx::GLM-5.2-fp8", { HOME: home });
-    const again = ensureGrokInjectSlug("omlx::GLM-5.2-fp8", { HOME: home });
-    expect(first).toBe(again);
-    const text = readFileSync(join(home, ".grok", "config.toml"), "utf8");
-    expect(text).toContain(`model = "GLM-5.2-fp8"`);
-    expect(text).toContain(`base_url = "http://127.0.0.1:8080/v1"`);
-  });
-
-  it("writes the resolved Unsloth credential instead of a placeholder", () => {
-    const home = mkdtempSync(join(tmpdir(), "omb-grok-unsloth-"));
-    scratchDirs.push(home);
-    mkdirSync(join(home, ".grok"), { recursive: true });
-    ensureGrokInjectSlug("unsloth::local-model", {
-      HOME: home,
-      UNSLOTH_STUDIO_AUTH_TOKEN: "unsloth-secret",
-    });
-    const text = readFileSync(join(home, ".grok", "config.toml"), "utf8");
-    expect(text).toContain(`api_key = "unsloth-secret"`);
-  });
-
-  it("puts the resolved oMLX slug after agent on the Grok child argv", async () => {
-    const home = mkdtempSync(join(tmpdir(), "omb-grok-argv-"));
-    scratchDirs.push(home);
-    mkdirSync(join(home, ".grok"), { recursive: true });
-    const dump = join(home, "dump.json");
-    const instance = await GrokAgentDriver.create({
-      instanceId: "grok-omlx-argv",
-      displayName: "Grok",
-      environment: { HOME: home, USERPROFILE: home, FAKE_ACP_DUMP: dump },
-      enabled: true,
-      config: { cli: FAKE_ACP, fullAuto: false },
-    });
-    const recorder = recordEvents(instance.adapter);
-    try {
-      await instance.adapter.sendTurn({
-        threadId: "t-omlx",
-        text: "hi",
-        model: "omlx::GLM-5.2-fp8",
-      });
-      await recorder.until((e) => e.type === "turn.completed");
-      const argv = JSON.parse(readFileSync(dump, "utf8")).argv as string[];
-      const agent = argv.indexOf("agent");
-      const modelFlag = argv.indexOf("-m");
-      expect(agent).toBeGreaterThan(-1);
-      expect(modelFlag).toBeGreaterThan(agent);
-      expect(argv.indexOf("stdio")).toBeGreaterThan(modelFlag);
-      expect(argv[modelFlag + 1]).toBe("omlx-glm-5.2-fp8");
-      const configCalls = JSON.parse(readFileSync(`${dump}.config.json`, "utf8")) as Array<{
-        method: string;
-        params: { modelId?: string };
-      }>;
-      expect(configCalls).toContainEqual({
-        method: "session/set_model",
-        params: { sessionId: "fake-acp-session", modelId: "omlx-glm-5.2-fp8" },
-      });
-      expect(readFileSync(join(home, ".grok", "config.toml"), "utf8")).toContain(`model = "GLM-5.2-fp8"`);
-    } finally {
-      await instance.dispose();
-    }
   });
 });
 

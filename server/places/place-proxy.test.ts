@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
-import { createPlaceProxy, frameForBot, parsePlaceSession, placedPath, relayFrames, type PlaceProxy } from "./place-proxy.ts";
+import { createPlaceProxy, frameForBot, listenPlacePort, parsePlaceSession, placedPath, placedRequest, relayFrames, type PlaceProxy } from "./place-proxy.ts";
 
 const TOKEN = "omb_sess_test-token-0123456789";
 const OWNER = "o".repeat(43);
@@ -95,7 +95,10 @@ describe("the conversation of a My Cloud bot, through this computer's server", (
     expect((await ask("/api/bots/cloud:scout/messages", { method: "POST", body: JSON.stringify({ threadId: "cloud:t1", text: "cloud: hi", attachments: [{ path: "cloud--aa11-bb22.png" }] }) })).status).toBe(200);
     expect((await ask("/api/bots/cloud:scout/interrupt", { method: "POST", body: JSON.stringify({ threadId: "cloud:t1" }) })).status).toBe(200);
     expect((await ask("/api/threads/cloud%3At2/messages?limit=40&before=m1")).status).toBe(200);
-    expect(seen.map(({ method, url }) => `${method} ${url}`)).toEqual(["POST /api/bots/scout/messages", "POST /api/bots/scout/interrupt", "GET /api/threads/t2/messages?limit=40&before=m1"]);
+    expect((await ask("/api/threads/cloud%3At2/goals?limit=1&before=m1")).status).toBe(200);
+    expect(seen.map(({ method, url }) => `${method} ${url}`)).toEqual([
+      "POST /api/bots/scout/messages", "POST /api/bots/scout/interrupt", "GET /api/threads/t2/messages?limit=40&before=m1", "GET /api/threads/t2/goals?limit=1&before=m1",
+    ]);
     expect(JSON.parse(seen[0]!.body)).toEqual({ threadId: "t1", text: "cloud: hi", attachments: [{ path: "/data/attachments/aa11-bb22.png" }] });
     expect(JSON.parse(seen[1]!.body)).toEqual({ threadId: "t1" });
   });
@@ -437,5 +440,44 @@ describe("relaying the stream", () => {
     await relayFrames(events(), { bot: "scout", threads: new Set(["t1"]), signal: stop.signal, write: async (chunk) => { written.push(chunk); return true; } });
     expect(written.join("")).toContain("first");
     expect(written.join("")).not.toContain("after");
+  });
+});
+
+describe("places by key", () => {
+  const SERVER = "s0123abcd";
+
+  it("names the place a request is for, by its key", () => {
+    expect(placedRequest("/api/bots/cloud%3Ascout/tasks/cloud:t1")).toEqual({ place: "cloud", path: "/api/bots/scout/tasks/t1" });
+    expect(placedRequest(`/api/threads/${SERVER}:t1/respond`)).toEqual({ place: SERVER, path: "/api/threads/t1/respond" });
+    expect(placedRequest(`/api/attachments/${SERVER}--a1.png`)).toEqual({ place: SERVER, path: "/api/attachments/a1.png" });
+    expect(placedRequest(`/api/bots/cloud:scout/tasks/${SERVER}:t1`)).toBe("");
+    expect(placedRequest("/api/bots/s0123ABCD:scout")).toBeNull();
+  });
+
+  it("takes a session for My Cloud only: another place's key is refused and leaves My Cloud's as it was", async () => {
+    let listener!: (event: { data?: unknown }) => void;
+    listenPlacePort({ on: (_event, next) => { listener = next; } }, proxy);
+    listener({ data: { type: "openmausbot:place-session", place: SERVER, origin: cloudUrl, token: TOKEN } });
+    expect(proxy.setSession({ origin: cloudUrl, token: TOKEN }, SERVER)).toBe(false);
+    expect(proxy.setSession({ origin: cloudUrl, token: TOKEN }, "elsewhere")).toBe(false);
+    expect(proxy.hasSession(SERVER)).toBe(false);
+    expect(proxy.hasSession()).toBe(true);
+    for (const path of [`/api/bots/${SERVER}%3Ascout`, `/api/threads/${SERVER}:t1/messages`, `/api/attachments/${SERVER}--a1.png`, `/api/places/${SERVER}/events?bot=${SERVER}:scout`]) {
+      const answer = await ask(path);
+      expect(answer.status, path).toBe(404);
+      expect(await codeOf(answer), path).toBe("place_unsupported");
+    }
+    expect(seen).toEqual([]);
+    listener({ data: { type: "openmausbot:place-session", place: SERVER, token: null } });
+    expect(proxy.hasSession()).toBe(true);
+    expect((await ask("/api/bots/cloud%3Ascout")).status).toBe(200);
+    expect(seen.map((one) => one.url)).toEqual(["/api/bots/scout"]);
+  });
+
+  it("ends My Cloud's session over the port as before", () => {
+    let listener!: (event: { data?: unknown }) => void;
+    listenPlacePort({ on: (_event, next) => { listener = next; } }, proxy);
+    listener({ data: { type: "openmausbot:place-session", place: "cloud", token: null } });
+    expect(proxy.hasSession()).toBe(false);
   });
 });

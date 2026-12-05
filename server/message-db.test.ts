@@ -23,6 +23,7 @@ import { closeMessageDb,
   latestSaidByBot,
   markNotificationLogRead,
   prepared,
+  readMessage,
   readMessageText,
   recentMessages,
   recentNotificationLog,
@@ -35,6 +36,7 @@ import { closeMessageDb,
   setActiveLeaf,
   attachmentNameIndex,
   threadsReferencing,
+  threadsWithCardsSince,
   updateMessage, describeMissingFts5 } from "./message-db.ts";
 import type { NotificationLogEntry } from "../shared/notification.ts";
 import { withPeerProvenance } from "./peer-provenance.ts";
@@ -342,6 +344,17 @@ describe("message-db", () => {
     expect(latestSaidByBot([], "me", 0)).toEqual([]);
   });
 
+  it("latestSaidByBot breaks a same-millisecond tie by the later write", () => {
+    const at = Date.UTC(2026, 8, 16, 12);
+    insertMessage("t-a", msg("a1", "first in t-a", { role: "bot", at }));
+    insertMessage("t-a", msg("a2", "second in t-a", { role: "bot", at }));
+    insertMessage("t-b", msg("b1", "first in t-b", { role: "bot", at }));
+    expect(latestSaidByBot(["t-a", "t-b"], "me", at - 1000)).toEqual([
+      { threadId: "t-b", messageId: "b1", at, head: "first in t-b" },
+      { threadId: "t-a", messageId: "a2", at, head: "second in t-a" },
+    ]);
+  });
+
   it("recall names the bot behind a line another bot delivered with ask_bot", () => {
     // The provenance note is longer than the snippet window, so a body match comes back without it.
     const relayed = withPeerProvenance(
@@ -600,6 +613,17 @@ describe("start-up reads on their indexes", () => {
     insertMessage("results", { ...msg("copy", "", { at: 20, role: "bot" }), kind: "options", card, automation: { routineId: "r", runId: "run-1", needsYou: true, copyOf: "asked" } } as Message);
     expect(openCardRows().map((row) => [row.threadId, row.id, row.copyOf])).toEqual([["run", "asked", null], ["results", "copy", "asked"]]);
   });
+
+  it("finds the chats where a routine's question still waits, on its own index, beside open cards", () => {
+    const line = { routineId: "r", runId: "run-1", name: "Morning check", trigger: "schedule", executionThreadId: "run", scheduledFor: 1 } as const;
+    insertMessage("asks", { ...msg("asked", "Which inbox?", { at: 20, role: "bot" }), automation: { ...line, needsYou: true } });
+    insertMessage("told", { ...msg("told", "All done.", { at: 20, role: "bot" }), automation: line });
+    insertMessage("copied", { ...msg("copy", "Sign in to Gmail.", { at: 20, role: "bot" }), automation: { ...line, needsYou: true, copyOf: "card" } });
+    insertMessage("old", { ...msg("old", "Which inbox?", { at: 5, role: "bot" }), automation: { ...line, needsYou: true } });
+    expect(threadsWithCardsSince(10)).toEqual(["asks"]);
+    const plan = (prepared("EXPLAIN QUERY PLAN SELECT thread_id FROM messages INDEXED BY messages_routine_asks WHERE kind = 'text' AND json_extract(json, '$.automation.needsYou') IS NOT NULL AND json_extract(json, '$.automation.copyOf') IS NULL AND at >= ?").all(10) as Array<{ detail: string }>).map((row) => row.detail).join("\n");
+    expect(plan).toContain("messages_routine_asks");
+  });
 });
 
 describe("describeMissingFts5", () => {
@@ -703,5 +727,55 @@ describe("notification_log", () => {
     expect(rows.map((r) => r.id)).not.toContain("n2");
     expect(rows[0]?.id).toBe("n502");
     expect(rows.map((r) => r.id)).toContain("n3");
+  });
+});
+
+describe("SQLite cache and prepared statement reuse", () => {
+  beforeEach(() => {
+    closeMessageDb();
+    rmSync(DATA_DIR, { recursive: true, force: true });
+    mkdirSync(DATA_DIR, { recursive: true });
+  });
+
+  it("applies the 16 MiB page cache PRAGMA and reuses cached statements until closed", () => {
+    const row = prepared("PRAGMA cache_size").get() as { cache_size: number };
+    expect(row.cache_size).toBe(-16384);
+    const first = prepared("SELECT 1 AS n");
+    expect(prepared("SELECT 1 AS n")).toBe(first);
+    closeMessageDb();
+    expect(prepared("SELECT 1 AS n") === first).toBe(false);
+  });
+
+  it("reads and writes through its cached statements again after the database is closed and reopened", () => {
+    insertMessage("t-cache", msg("m1", "before close"));
+    expect(readMessage("t-cache", "m1")?.text).toBe("before close");
+    const cached = prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?");
+    closeMessageDb();
+    // The closed database's statement is finalized with it, and none of the cached functions reach for it.
+    expect(() => cached.get("t-cache", "m1")).toThrow();
+    expect(readMessage("t-cache", "m1")?.text).toBe("before close");
+    insertMessage("t-cache", msg("m2", "after reopen"));
+    updateMessage("t-cache", msg("m2", "after reopen, edited"));
+    expect(readMessage("t-cache", "m2")?.text).toBe("after reopen, edited");
+    expect(prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?") === cached).toBe(false);
+  });
+
+  // Windows will not delete a file SQLite holds open.
+  it.skipIf(process.platform === "win32")("prepares afresh on the new database when db() opens again because its file went", () => {
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      insertMessage("t-moved", msg("m1", "on the old file"));
+      const cached = prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?");
+      expect(readMessage("t-moved", "m1")).not.toBeNull();
+      for (const suffix of ["", "-wal", "-shm"]) rmSync(join(DATA_DIR, `messages.db${suffix}`), { force: true });
+      clock.mockReturnValue(now + 1_000);
+      expect(readMessage("t-moved", "m1")).toBeNull();
+      expect(prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?") === cached).toBe(false);
+      insertMessage("t-moved", msg("m2", "on the new file"));
+      expect(readMessage("t-moved", "m2")?.text).toBe("on the new file");
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
