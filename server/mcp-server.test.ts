@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // scripts/mcp-server.ts snapshots process.env at import time: scrub ambient OMB_* / OPENMAUSBOT_* values first.
@@ -14,6 +17,7 @@ import {
   validateBaseUrl,
   validateToolArguments,
 } from "../scripts/mcp-server.ts";
+import { writeListenUrl } from "./listen-url.ts";
 
 const ORIGINAL_FETCH = globalThis.fetch;
 
@@ -765,7 +769,15 @@ describe("connection security and discovery", () => {
 
   it("requires an explicit destination before sending a bearer token", async () => {
     process.env.OPENMAUSBOT_TOKEN = "proxy-token";
-    await expect(resolveBaseUrl()).rejects.toThrow("OPENMAUSBOT_URL or OMB_PORT");
+    await expect(resolveBaseUrl(join(tmpdir(), "omb-mcp-no-listen-"))).rejects.toThrow("OPENMAUSBOT_URL or OMB_PORT");
+  });
+
+  it("uses the data-dir listen-url file when a token is set without OPENMAUSBOT_URL", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-"));
+    writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    await expect(resolveBaseUrl(dir)).resolves.toBe("http://127.0.0.1:18799");
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("validates direct tool arguments", () => {

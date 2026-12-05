@@ -2,6 +2,8 @@
 // Model Context Protocol (MCP) server for OpenMausBot over JSON-RPC 2.0 stdio,
 // for external agents (Hermes, Claude Desktop, Cursor, etc.).
 import { allowedServerOrigin, EXAMPLE_ADDRESS } from "../electron/server-address.mjs";
+import { defaultDataDir } from "../server/data-dir.ts";
+import { readListenUrl } from "../server/listen-url.ts";
 import { isRecord, projectMessage, sendReceipt } from "./mcp-message-projection.ts";
 import { readStdioLines } from "../server/stdio-lines.ts";
 
@@ -107,10 +109,17 @@ export async function probeBaseUrls(candidates: string[]): Promise<string> {
   throw new Error(`Could not find a running OpenMausBot server. ${failures.join("; ")}`);
 }
 
-export async function resolveBaseUrl(): Promise<string> {
+export async function resolveBaseUrl(dataDir: string = defaultDataDir()): Promise<string> {
   if (discoveredBaseUrl) return discoveredBaseUrl;
   if (process.env.OPENMAUSBOT_TOKEN?.trim() && !configuredUrl) {
-    throw new Error("Set OPENMAUSBOT_URL or OMB_PORT when using OPENMAUSBOT_TOKEN so credentials are never sent during port discovery");
+    // Prefer the listen-url file the server wrote for this data dir: ownership of that file, not who
+    // answers a probed port, decides where the bearer token goes.
+    const recorded = readListenUrl(dataDir);
+    if (recorded) {
+      discoveredBaseUrl = validateBaseUrl(recorded);
+      return discoveredBaseUrl;
+    }
+    throw new Error("Set OPENMAUSBOT_URL or OMB_PORT when using OPENMAUSBOT_TOKEN so credentials are never sent during port discovery (or keep the app running so it can write listen-url.json in the data folder)");
   }
   discoveredBaseUrl = await probeBaseUrls(DISCOVERY_URLS);
   return discoveredBaseUrl;

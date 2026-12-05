@@ -65,12 +65,14 @@ client:
 
    If the desktop selected a fallback port, replace `8799` with the port shown
    in Settings. Copy the returned `token`; the pairing code is single-use.
-3. Pin that same port and token in the MCP configuration:
+3. Pin the token in the MCP configuration. When the app is running it writes
+   `listen-url.json` in the data folder so `openmausbot mcp` can find the
+   current port without probing; you can still set `OMB_PORT` / `OPENMAUSBOT_URL`
+   to pin it:
 
    ```json
    "env": {
      "ELECTRON_RUN_AS_NODE": "1",
-     "OMB_PORT": "8799",
      "OPENMAUSBOT_TOKEN": "omb_sess_..."
    }
    ```

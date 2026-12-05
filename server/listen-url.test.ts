@@ -1,0 +1,25 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { clearListenUrl, listenUrlPath, readListenUrl, writeListenUrl } from "./listen-url.ts";
+
+let dir: string;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "omb-listen-url-")); });
+afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
+it("writes a user-only listen-url.json that round-trips while the pid is alive", () => {
+  writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+  expect(JSON.parse(readFileSync(listenUrlPath(dir), "utf8"))).toEqual({ url: "http://127.0.0.1:18799", pid: process.pid });
+  expect(readListenUrl(dir)).toBe("http://127.0.0.1:18799");
+});
+
+it("ignores a stale file whose pid is gone, and clearListenUrl removes it", () => {
+  writeListenUrl("http://127.0.0.1:28799", dir, 999_999_999);
+  expect(readListenUrl(dir, () => false)).toBeNull();
+  writeFileSync(listenUrlPath(dir), "{not json");
+  expect(readListenUrl(dir)).toBeNull();
+  writeListenUrl("http://127.0.0.1:8799", dir, process.pid);
+  clearListenUrl(dir);
+  expect(readListenUrl(dir)).toBeNull();
+});
