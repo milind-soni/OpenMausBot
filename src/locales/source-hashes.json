@@ -143263,7 +143263,8 @@
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
       "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
-      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8",
+      "sidebar.menu.connectPhone": "1d3326aa87c2308f1cc576a36fc64b8ce02b96c7a1769b4e5cf288752df92da2"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
