@@ -1258,28 +1258,20 @@ export function enabledSkillFile(bot: LibraryBot, name: string, assignedLibrary?
 /** SKILL.md of each named skill that is on for the bot. */
 export function enabledSkillFiles(bot: LibraryBot, names: readonly string[], assignedLibrary?: readonly string[]): Map<string, string> {
   if (!names.length) return new Map();
-  const botId = bot.id;
-  const on = new Set(resolveBotSkills(bot, assignedLibrary).filter((skill) => skill.enabled).map((skill) => skill.name)), manifest = readManifest(botId);
-  return new Map(names.filter((name) => on.has(name)).map((name) => [name, manifest[name] ? join(skillTarget(workspaceDir(botId), name, manifest[name]), "SKILL.md") : librarySkillFilePath(name)] as const));
+  const on = new Set(resolveBotSkills(bot, assignedLibrary).filter((skill) => skill.enabled).map((skill) => skill.name)), manifest = readManifest(bot.id);
+  return new Map(names.filter((name) => on.has(name)).map((name) => [name, manifest[name] ? join(skillTarget(workspaceDir(bot.id), name, manifest[name]), "SKILL.md") : librarySkillFilePath(name)] as const));
 }
 
-/** `assignedLibrary` undefined: the library is off, so no library skill reaches the bot by any route. */
 export function resolveBotSkills(bot: LibraryBot, assignedLibrary: readonly string[] | undefined): Array<SkillListing & { via?: LibraryGrant }> {
   const own = listSkills(bot.id);
-  if (assignedLibrary === undefined) return own;
+  if (assignedLibrary === undefined) return own; // the library is off: no library skill reaches the bot by any route
   const ownNames = new Set(own.map((skill) => skill.name));
   return [...own, ...librarySkillsForBot(bot, assignedLibrary, ownNames)];
 }
 
-export interface BotSkillWithOrigin extends SkillListing {
-  origin: "private" | "library";
-  via?: LibraryGrant;
-}
+export interface BotSkillWithOrigin extends SkillListing { origin: "private" | "library"; via?: LibraryGrant }
 
-export function listBotSkillsWithOrigin(
-  bot: LibraryBot,
-  assignedLibrary: readonly string[] | undefined,
-): { skills: BotSkillWithOrigin[]; library: LibrarySkillListing[] } {
+export function listBotSkillsWithOrigin(bot: LibraryBot, assignedLibrary: readonly string[] | undefined): { skills: BotSkillWithOrigin[]; library: LibrarySkillListing[] } {
   const own = listSkills(bot.id);
   const ownNames = new Set(own.map((skill) => skill.name));
   const grant = libraryGrantFor(bot, assignedLibrary ?? []);
