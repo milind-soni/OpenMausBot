@@ -1071,7 +1071,7 @@ function canManageCommandAllowlist(auth: RequestAuth): boolean {
 }
 
 const COMMAND_ALLOWLIST_DRIVERS = new Set([
-  "claudeAgent", "codex", "antigravityAgent", "opencodeGo", "kimiAgent",
+  "claudeAgent", "codex", "antigravityAgent", "grokAgent", "opencodeGo", "kimiAgent",
   "droidAgent", "qwenAgent", "geminiAgent", "hermesAgent", "customAcp",
 ]);
 
