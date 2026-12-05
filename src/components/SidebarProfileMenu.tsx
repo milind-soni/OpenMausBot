@@ -17,6 +17,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquare,
+  QrCode,
   Sparkles,
   FolderTree,
   Hamburger,
@@ -72,6 +73,7 @@ import { isOwnerOrAdmin, profileForSession, readSessionState, type SessionState 
 import {
   cloudPhoneDestination,
   phonePairingSettingsAction,
+  phonePairNowAction,
   type CloudPhoneDestination,
   type PhoneDestination,
 } from "@/lib/phone-pairing";
@@ -317,6 +319,12 @@ export function phoneDevicesItem(state: PhonePlaceState, place: string, onSelect
   };
 }
 
+/** Under Devices: straight to the code a phone scans. Not where this place can't pair a phone. */
+export function connectPhoneItem(state: PhonePlaceState, onSelect: () => void): SidebarMenuItem | null {
+  if (state.kind === "managed" || state.kind === "chat-only" || state.kind === "portal") return null;
+  return { key: "connect-phone", label: t("sidebar.menu.connectPhone"), icon: <QrCode size={16} />, onSelect };
+}
+
 export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onCreateTeam, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
   activeView: string;
   automationsNeedYou: boolean;
@@ -473,6 +481,7 @@ export function helpMenuItems({ update, onShortcuts, onAbout, onHelp, onFeedback
  * then Plan & billing and Help, with any other accounts and Sign out last. A ready update is raised to the top. */
 export function profileMenuItems({
   phone,
+  connectPhone = null,
   update,
   updateTop = null,
   move = [],
@@ -494,6 +503,8 @@ export function profileMenuItems({
   sidebarShortcuts = false,
 }: {
   phone: SidebarMenuItem | null;
+  /** Connect your phone, right under Devices */
+  connectPhone?: SidebarMenuItem | null;
   update: SidebarMenuItem | null;
   updateTop?: { label: string; action: string } | null;
   /** the move to My Cloud's own rows, first of all (AccountMove) */
@@ -547,8 +558,8 @@ export function profileMenuItems({
       : accounts.filter((item) => item.key === "accounts-sign-out"))];
   // Plan & billing follows Settings (Simple's own places sit between them); both modes end with Help, then Sign out.
   const groups = simple
-    ? [move, present(raised), present(account, inviting), present(phone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
-    : [move, present(raised), present(account, inviting), present(phone, settings, plan), present(switchPlace, news, support), out];
+    ? [move, present(raised), present(account, inviting), present(phone, connectPhone, settings), simple.tools, present(plan, switchPlace), present(news, support), out]
+    : [move, present(raised), present(account, inviting), present(phone, connectPhone, settings, plan), present(switchPlace, news, support), out];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, at) => group.map((item, index) => (at > 0 && index === 0 ? { ...item, separatorBefore: true } : item)));
 }
@@ -688,6 +699,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
 
   const items = profileMenuItems({
     phone: remote ? null : phoneDevicesItem(phoneState, place.name, () => openSettings("phone")),
+    connectPhone: remote ? null : connectPhoneItem(phoneState, () => dispatch(phonePairNowAction())),
     update: update?.item ?? null,
     updateTop: simpleUpdateTop(update),
     move: move.items,

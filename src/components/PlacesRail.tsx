@@ -22,9 +22,10 @@ import { REACH_SHORT } from "@/lib/place-reach";
 import { productName } from "@/lib/brand";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useBesideFramed } from "@/lib/chrome-rail";
-import { computerName, editLocal, makeHome, placeInitials, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
+import { computerName, editLocal, placeInitials, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
+import { MakeHomeConfirm } from "./MakeHomeLine";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
 import { PlaceAddSheet } from "./PlaceAddSheet";
 import { RailFoot } from "./lazy-views";
@@ -220,39 +221,28 @@ function TogetherRow({ on }: { on: boolean }) {
   </div>;
 }
 
-/** Make … my home in a server's menu: one tap starts the move, and the menu closes once main has started it; the account
- * area then says how it goes. Main's own words when it can't start. */
-function MakeHomeRow({ place, onStarted }: { place: RailPlace; onStarted: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
-  const start = () => {
-    setBusy(true); setSaid(null);
-    void makeHome(place.id).then((outcome) => {
-      setBusy(false);
-      if (outcome === true) onStarted(); else setSaid(outcome);
-    });
-  };
+/** Make … my home in a server's menu: it asks first (MakeHomeConfirm, drawn by the rail itself so the menu can close). */
+function MakeHomeRow({ place, onAsk }: { place: RailPlace; onAsk: (place: RailPlace) => void }) {
   return <div data-rail-make-home className="flex flex-col gap-0.5 border-t border-hairline/50 px-0.5 pt-1.5">
-    <button type="button" data-rail-make-home-start className={cn(MENU_ROW, "h-auto min-h-[30px] items-start py-1.5 touch:h-auto")} disabled={busy} aria-busy={busy || undefined} onClick={start}>
-      {busy ? <Loader2 size={15} aria-hidden="true" className="mt-0.5 shrink-0 animate-spin motion-reduce:animate-none" /> : <House size={15} aria-hidden="true" className="mt-0.5 shrink-0" />}
+    <button type="button" data-rail-make-home-start className={cn(MENU_ROW, "h-auto min-h-[30px] items-start py-1.5 touch:h-auto")} onClick={() => onAsk(place)}>
+      <House size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
       <span className="flex min-w-0 flex-col text-start">
         <span className="text-[13px] text-ink">{t("rail.makeHome", { name: place.name })}</span>
         <span className="text-[12px] leading-snug text-ink-secondary">{t("rail.makeHomeSub", { name: place.name })} {t("rail.makeHomeDataStays", { name: place.name })}</span>
       </span>
     </button>
-    {said && <p role="alert" className="px-1.5 pb-1 text-[12px] text-danger">{said}</p>}
   </div>;
 }
 
 /** A place's own menu on the window's rail: its name and its colour, in the six swatches, saved by main for every place
  * whatever its server runs (on the Admin for a Cloud), and Remove from list for a Cloud its owner may take off their list.
  * A team member sees who may change its colour. */
-function PlaceMenu({ place, top, onClose }: { place: RailPlace; top: number; onClose: () => void }) {
+function PlaceMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
   if (place.profile) return <LocalMenu place={place} top={top} onClose={onClose} />;
-  return <ListedMenu place={place} top={top} onClose={onClose} />;
+  return <ListedMenu place={place} top={top} onClose={onClose} onMakeHome={onMakeHome} />;
 }
 
-function ListedMenu({ place, top, onClose }: { place: RailPlace; top: number; onClose: () => void }) {
+function ListedMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
   const paint = place.paint;
   const [pending, setPending] = useState<CloudSwatch | null>(null);
   const [outcome, setOutcome] = useState<PlaceColorOutcome | null>(null);
@@ -283,7 +273,7 @@ function ListedMenu({ place, top, onClose }: { place: RailPlace; top: number; on
       {outcome === "failed" && <p role="alert" className="px-2 pb-1 text-[12px] text-danger">{t("placeLook.failed")}</p>}
     </>}
     {place.together !== undefined && <TogetherRow on={place.together} />}
-    {place.makeHome && <MakeHomeRow place={place} onStarted={onClose} />}
+    {place.makeHome && <MakeHomeRow place={place} onAsk={onMakeHome} />}
     {place.removable && <RemoveRow place={place} onRemoved={onClose} />}
   </div>;
 }
@@ -429,6 +419,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const [menu, setMenu] = useState<{ place: RailPlace; top: number } | null>(null);
   const [accounts, setAccounts] = useState<{ adding: string | null; note: string | null } | null>(null);
   const [footMenu, setFootMenu] = useState(false);
+  const [homeAsk, setHomeAsk] = useState<RailPlace | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // The place last clicked and the one on screen when it was, from the click until main is done with it: another click
@@ -452,7 +443,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   }, [more, menu]);
   const going = clicked && clicked.id !== clicked.from ? state.places.find((place) => place.id === clicked.id) ?? null : null;
   const veil = chrome && going?.settling === undefined ? going : null;
-  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || footMenu;
+  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || footMenu || homeAsk !== null;
   useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
   if (!state.places.length) return null;
   const bridge = window.ogb?.workspaces;
@@ -516,8 +507,10 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
     {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}><RailFoot onMenu={setFootMenu} /></div>}
     {/* The list is read again while it is open: the menu shows the place as main lists it now. */}
     {menu && <div ref={menuRef} style={noDrag}>
-      <PlaceMenu key={menu.place.id} place={state.places.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} onClose={() => setMenu(null)} />
+      <PlaceMenu key={menu.place.id} place={state.places.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} onClose={() => setMenu(null)}
+        onMakeHome={(place) => { setMenu(null); setHomeAsk(place); }} />
     </div>}
+    <MakeHomeConfirm id={homeAsk?.id ?? null} name={homeAsk?.name ?? ""} open={homeAsk !== null} onCancel={() => setHomeAsk(null)} onStarted={() => setHomeAsk(null)} />
     {adding && <PlaceAddSheet choices={state.add} places={state.places} onClose={() => setAdding(false)} onAccount={() => { setAdding(false); setAccounts({ adding: "", note: null }); }} />}
     {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
     {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}

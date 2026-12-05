@@ -45,6 +45,12 @@ export function legacyMailboxCredentialPath(path: string): boolean {
   return /^(?:email\.json\.enc|email-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase());
 }
 
+/** The database a later release keeps threads in (registry.db, its WAL, shared memory and journal), named by the top
+ * folder entry of a path: derived from bots.json and groups.json while they still hold every thread. A workspace backup
+ * that carries it (one made by this release, or 0.1.195, on a folder a later release used) is restored without it,
+ * never refused for it. */
+export const threadRowsFile = (path: string): boolean => /^registry\.db(?:-wal|-shm|-journal)?$/i.test(path.split("/")[0]!);
+
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;

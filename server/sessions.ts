@@ -167,6 +167,10 @@ export type ExchangeResult =
   | { ok: true; token: string; session: PublicSession }
   | ({ ok: false; status: 400 | 401 | 403 | 429; code: PairingErrorCode } & UserError);
 
+/** What the listeners hear about a session just opened. `pairingLabel`: the label the admin gave the code it redeemed
+ * (empty for a sign-in and a script token), never the device's own label. */
+export type IssuedSession = Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority"> & { pairingLabel: string };
+
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 /** The English fallback's clock; a client words `until` in its own time zone. */
 const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
@@ -272,7 +276,7 @@ export class SessionRegistry {
   private codeFailures: Failures = new Map();
   private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; result: ExchangeResult; expiresAt: number }> = [];
   private readonly onRevoked = new Set<(sessionId: string) => void>();
-  private readonly onIssued = new Set<(session: Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority">) => void>();
+  private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
   private readonly now: () => number;
   private readonly options: SessionStoreOptions;
@@ -364,8 +368,9 @@ export class SessionRegistry {
     }
   }
 
-  /** Every session opened from now on, by pairing or sign-in. */
-  onSessionIssued(listener: (session: Pick<SessionRecord, "id" | "scopes" | "email" | "teamRole" | "membershipAuthority">) => void): () => void {
+  /** Every session opened from now on, by pairing or sign-in. `pairingLabel` is the label the admin gave the code it
+   * redeemed, never the device's own (an app always sends "iPhone"). */
+  onSessionIssued(listener: (session: IssuedSession) => void): () => void {
     this.onIssued.add(listener);
     return () => this.onIssued.delete(listener);
   }
@@ -571,7 +576,7 @@ export class SessionRegistry {
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
-    for (const listener of this.onIssued) listener(record);
+    for (const listener of this.onIssued) listener({ ...record, pairingLabel: record.token ? "" : pairing.label });
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };
     if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, result, expiresAt: now + EXCHANGE_REPLAY_MS });
     return result;
@@ -640,7 +645,7 @@ export class SessionRegistry {
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
-    for (const listener of this.onIssued) listener(record);
+    for (const listener of this.onIssued) listener({ ...record, pairingLabel: "" });
     return { token, session: publicSession(record) };
   }
 
@@ -680,7 +685,7 @@ export class SessionRegistry {
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
     this.persist();
-    for (const listener of this.onIssued) listener(record);
+    for (const listener of this.onIssued) listener({ ...record, pairingLabel: "" });
     return { token, session: publicSession(record) };
   }
 
