@@ -11725,7 +11725,7 @@
   "together.switch.failed": "Non è stato possibile salvare. Riprova.",
   "together.switch.lineDefault": "Attivo per impostazione predefinita. I bot del Cloud e quelli di questo computer compaiono in un'unica lista, e ognuno si apre dove vive.",
   "places.switch.title": "I miei luoghi lavorano insieme",
-  "places.switch.line": "Attivo per impostazione predefinita. I bot di {places} compaiono in un unico elenco, e ognuno si apre dove vive.",
+  "places.switch.line": "Attivo per impostazione predefinita. Luoghi: {places}. I loro bot compaiono in un unico elenco, e ognuno si apre dove vive.",
   "places.switch.place.on": "I suoi bot compaiono nel tuo elenco.",
   "places.switch.place.off": "Disattivato. I suoi bot non sono nel tuo elenco.",
   "places.switch.place.asleep": "In sospensione. Apri un bot per riattivarlo.",

@@ -7,13 +7,13 @@ import type { PlacesTogetherState } from "./places-together";
 export type OwnPlace = NonNullable<PlacesTogetherState["places"]>[number];
 
 export function ownPlaceName(place: Pick<OwnPlace, "kind" | "name">): string {
-  return place.kind === "my-cloud" ? t("cloudSetup.myCloud") : place.kind === "this-computer" ? t("place.local") : place.name ?? "";
+  return place.kind === "my-cloud" ? t("cloudSetup.myCloud") : place.kind === "this-computer" ? t("rail.thisComputer") : place.name ?? "";
 }
 
 /** The places the one switch's line names: every listed place that is on, or this computer and My Cloud while main
  * lists none (the switch is off). */
 export function placeNames(places: readonly OwnPlace[] | undefined): string {
-  const named = places?.length ? places.filter((place) => !place.off).map(ownPlaceName).filter(Boolean) : [t("place.local"), t("cloudSetup.myCloud")];
+  const named = places?.length ? places.filter((place) => !place.off).map(ownPlaceName).filter(Boolean) : [t("rail.thisComputer"), t("cloudSetup.myCloud")];
   return new Intl.ListFormat(intlLocale(), { type: "conjunction" }).format(named);
 }
 

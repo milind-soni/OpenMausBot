@@ -4018,7 +4018,7 @@
   "together.switch.failed": "Impossible d'enregistrer. Réessayez.",
   "together.switch.lineDefault": "Activé par défaut. Les bots du Cloud et ceux de cet ordinateur s'affichent dans une seule liste, et chacun s'ouvre là où il vit.",
   "places.switch.title": "Mes lieux fonctionnent ensemble",
-  "places.switch.line": "Activé par défaut. Les bots de {places} s'affichent dans une seule liste, et chacun s'ouvre là où il vit.",
+  "places.switch.line": "Activé par défaut. Lieux : {places}. Leurs bots s'affichent dans une seule liste, et chacun s'ouvre là où il vit.",
   "places.switch.place.on": "Ses bots s'affichent dans votre liste.",
   "places.switch.place.off": "Désactivé. Ses bots ne sont pas dans votre liste.",
   "places.switch.place.asleep": "En veille. Ouvrez un bot pour le réveiller.",
