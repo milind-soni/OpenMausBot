@@ -938,9 +938,9 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   stays after the role change, and an `@domain` entry matching their address still lets them in (remove it and add
   back anyone else it covered). A department's people see every bot in it (department-access.ts), so also take them
   off the bot's department or move the bot to one whose people don't include them. Whoever looks after the bot keeps it, so hand it to someone
-  else first. A person's own MausBot is the exception: it is theirs alone, and no other admin sees it.
+  else first. A person's own MausBot is the exception: it is theirs alone, so it is hidden from every other admin.
 - **Bot access** (its own Settings page, for a team's admins): one row per team bot (each person's own MausBot stays
-  out, and the page says why: it is theirs alone, hidden from admins too) with its owner, what everyone gets and the
+  out, the viewing admin's own included, and the page says why: it is theirs alone, hidden from other admins too) with its owner, what everyone gets and the
   faces of those added; a row opens that bot's Share dialog.
   Everyone's access reads as one column, "Everyone can use it" or "Only people added". By person lists each User, and
   opening one shows their bots, each with Remove where they were added. The same sharing as the Share dialog, applied at
