@@ -329,3 +329,57 @@ describe("a check-back's wake and the lent Mac (server/host/cloud-lending-turns.
     ]) expect(world.host.cloudLendingRefusalForBot(turn)).toContain(ONLY_THE_PERSON);
   });
 });
+
+describe("a routine's lines read one by one (server/host/cloud-lending-turns.ts)", () => {
+  const lines = Array.from({ length: 5_000 }, (_, at) => ({ id: `l${at}`, role: "bot", automation: { routineId: at % 2 ? "r1" : "r2" } }));
+  function reader(manager: (counts: { list: number; one: number }) => object, authored: (id: string) => boolean = (id) => id === "r1" || id === "r2") {
+    const counts = { list: 0, one: 0, asked: 0 };
+    const host = createCloudLendingTurns({
+      store: { groupByThread: () => undefined, messagesFor: () => lines, botByThread: () => ({ id: "b1" }), taskByThread: () => ({ threadId: "t1" }), setTaskOpenedBy: () => null } as never,
+      cloudHome: true, team: null, directRequest: () => undefined as never, threadStarter: () => undefined, ownerPerson: () => true, cardAnswerer: () => undefined,
+      activeRoutineRun: () => null, ownerStartedRun: () => false, routineRunIsOwners: () => false, memoryChangedBySomeoneElse: () => false,
+      routines: () => manager(counts) as never,
+      routineAuthors: { authored: (id: string) => { counts.asked += 1; return authored(id); } } as never,
+      lentPlatform: () => "darwin",
+    });
+    return { host, counts };
+  }
+  const routinesOf = (ids: string[]) => ids.map((id) => ({ id, name: id }));
+
+  it("looks each routine up once for a whole conversation, never the whole list per line, and still asks who wrote it each time", () => {
+    const { host, counts } = reader((count) => ({
+      listRoutines: () => { count.list += 1; return routinesOf(["r1", "r2"]); },
+      routineById: (id: string) => { count.one += 1; return routinesOf(["r1", "r2"]).find((routine) => routine.id === id); },
+    }));
+    expect(lines.some((line) => host.cloudReportFromOthers(line as never))).toBe(false);
+    expect(counts).toEqual({ list: 0, one: 2, asked: 5_000 });
+  });
+
+  it("a manager with no single look-up is listed once per routine for the conversation", () => {
+    const { host, counts } = reader((count) => ({ listRoutines: () => { count.list += 1; return routinesOf(["r1", "r2"]); } }));
+    expect(lines.some((line) => host.cloudReportFromOthers(line as never))).toBe(false);
+    expect(counts.list).toBe(2);
+  });
+
+  it("a later read looks again: a routine removed, or one somebody else changed, is theirs at once", async () => {
+    let held = ["r1", "r2"], mine = true;
+    const { host, counts } = reader((count) => ({ listRoutines: () => routinesOf(held), routineById: (id: string) => { count.one += 1; return routinesOf(held).find((routine) => routine.id === id); } }), () => mine);
+    expect(host.cloudReportFromOthers(lines[1] as never)).toBe(false);
+    // Who wrote it is asked on every line, so a change within the same read is seen.
+    mine = false;
+    expect(host.cloudReportFromOthers(lines[1] as never)).toBe(true);
+    mine = true; held = ["r2"];
+    // The same read still holds the routine it looked up; the next one does not.
+    expect(host.cloudReportFromOthers(lines[1] as never)).toBe(false);
+    await Promise.resolve();
+    expect(host.cloudReportFromOthers(lines[1] as never)).toBe(true);
+    expect(counts.one).toBe(2);
+  });
+
+  it("an outside event's run, a webhook's post and a routine nobody holds are never the owner's", () => {
+    const { host } = reader(() => ({ listRoutines: () => routinesOf(["r1"]), routineById: (id: string) => routinesOf(["r1"]).find((routine) => routine.id === id) }));
+    expect(host.cloudReportFromOthers({ id: "w", role: "bot", webhookPost: true } as never)).toBe(true);
+    expect(host.cloudReportFromOthers({ id: "x", role: "bot", automation: { routineId: "gone" } } as never)).toBe(true);
+    expect(host.cloudReportFromOthers({ id: "y", role: "user" } as never)).toBe(false);
+  });
+});
