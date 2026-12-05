@@ -13,7 +13,9 @@ The rest of this page is how the machine keeps people apart. In short, for an Ow
   and sign-ins, MCP servers, engines and keys, bots made, deleted or given other permissions, spend limits, who can see a
   bot), who made it, and the values before and after, with keys and secrets hidden. A team bot's name, title,
   description, instructions and colour changes are there too; for instructions it keeps only their length and a short
-  fingerprint, not the text before and after. What a person changes on their own MausBot is not there. See
+  fingerprint, not the text before and after. Restoring instructions from a bot's History is not there: that route
+  (`POST /api/bots/<id>/history/rollback`) is not in `adminAuditPlan`, so look in the bot's own History, which records
+  the restore. What a person changes on their own MausBot is not there. See
   [Team admin](#team-admin-the-admins-signed-read) and [Admin activity](self-hosting.md#admin-activity).
 - **Who used how much.** Team admin → Usage shows usage and cost by person, bot and model, and the runs behind them. A
   private chat's usage counts toward its person's and the team's totals but names no conversation; a person's own
