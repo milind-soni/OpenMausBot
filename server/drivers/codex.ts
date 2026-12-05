@@ -215,7 +215,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     const routed = config.endpoint ?? config.managed;
     const routedProvider = config.endpoint ? "openmaus_endpoint" : "openmaus_company";
     // Where the browser sign-in cannot call back, an added ChatGPT account is Codex's own login in a Codex home of its own.
-    const deviceHome = chatgptAccountSignsInByDevice(config) ? chatgptAccountHome(instanceId) : null;
+    const deviceHome = chatgptAccountSignsInByDevice(config, process.env, instanceId) ? chatgptAccountHome(instanceId) : null;
     const plan = config.authMode === "chatgpt-plan" && !deviceHome, planDirectory = chatgptAccountDirectory(instanceId);
     const childEnv = (): Record<string, string | undefined> => {
       const env: Record<string, string | undefined> = {
