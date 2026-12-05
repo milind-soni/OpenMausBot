@@ -1,6 +1,6 @@
 // What this desktop keeps whatever page its window shows, whichever port its own page is served on: the notices someone
 // closed, its usage-analytics switch, the app's language, its answer to the product-updates email question, whether
-// the person hid the window's rail of places and whether they turned the window's frame off.
+// the person hid the window's rail of places, whether they turned the window's frame off and the zoom they chose.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { onboardingHints } from "./onboarding-record.mjs";
 import { DEFAULT_TALK_KEY, isTalkKey } from "./talk-keys.mjs";
 import { createUpdatesConsent, parseUpdatesConsent, registerUpdatesConsent } from "./updates-consent.mjs";
 import { accountFullName } from "./system-name.mjs";
+import { isZoomStep } from "./app-zoom.mjs";
 
 export { DESKTOP_PORTS } from "./desktop-ports.mjs";
 /** The only notices a page may record, so no page can write anything else into the file. "boat-credit-2026-11" is
@@ -79,6 +80,7 @@ function parse(raw) {
     ...(isTalkKey(record.talkKey) ? { talkKey: record.talkKey } : {}),
     ...(typeof record.railHidden === "boolean" ? { railHidden: record.railHidden } : {}),
     ...(typeof record.windowFrame === "boolean" ? { windowFrame: record.windowFrame } : {}),
+    ...(isZoomStep(record.zoom) ? { zoom: record.zoom } : {}),
     ...(typeof record.autoUpdates === "boolean" ? { autoUpdates: record.autoUpdates } : {}),
     ...(Object.keys(quickAsks).length ? { quickAsks } : {}) };
 }
@@ -209,6 +211,11 @@ export function createDesktopPrefs({ read, write }) {
     setWindowFrame(on) {
       const windowFrame = on !== false;
       if ((current().windowFrame !== false) !== windowFrame) save({ ...current(), windowFrame });
+    },
+    /** null until the person zooms the window from the app. */
+    zoom: () => current().zoom ?? null,
+    setZoom(zoom) {
+      if (isZoomStep(zoom) && current().zoom !== zoom) save({ ...current(), zoom });
     },
     /** The app fetches and installs its updates by itself until the person turns it off (updater.mjs). */
     autoUpdates: () => current().autoUpdates !== false,

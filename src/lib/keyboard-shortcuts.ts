@@ -67,6 +67,24 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
         macKeys: ["⌘", "F"],
         winKeys: ["Ctrl", "F"],
       },
+      {
+        id: "zoom-in",
+        description: "Zoom in",
+        macKeys: ["⌘", "="],
+        winKeys: ["Ctrl", "="],
+      },
+      {
+        id: "zoom-out",
+        description: "Zoom out",
+        macKeys: ["⌘", "-"],
+        winKeys: ["Ctrl", "-"],
+      },
+      {
+        id: "zoom-reset",
+        description: "Actual size",
+        macKeys: ["⌘", "0"],
+        winKeys: ["Ctrl", "0"],
+      },
     ],
   },
   {
