@@ -48,6 +48,8 @@ const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((reso
 const pill = () => host.querySelector<HTMLButtonElement>("[data-placed-model]")!;
 const menu = () => document.querySelector<HTMLElement>("[data-model-picker-content]");
 const open = async () => { flushSync(() => pill().click()); await settle(); };
+/** Advanced mode lists one engine at a time: its button down the side shows that engine's models. */
+const engineTab = (name: string) => { const tab = menu()!.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`); if (tab) flushSync(() => tab.click()); };
 const row = (text: string) => [...menu()!.querySelectorAll<HTMLButtonElement>("[data-menu-row]")].find((button) => button.textContent?.includes(text))!;
 
 beforeEach(() => {
@@ -82,6 +84,7 @@ describe.each([["Simple", false], ["Advanced", true]])("a My Cloud bot's model b
     render(scout(), advanced);
     await settle();
     expect(fixture.api).toHaveBeenCalledWith("/api/places/cloud/models", { background: true });
+    expect(fixture.api.mock.calls.every(([, init]) => init?.background === true)).toBe(true);
     expect(pill().disabled).toBe(false);
     expect(pill().textContent).toContain("Cloud Opus");
     expect(pill().querySelector("svg.lucide-cloud")).not.toBeNull();
@@ -92,10 +95,13 @@ describe.each([["Simple", false], ["Advanced", true]])("a My Cloud bot's model b
     expect(whose.textContent).toBe("My Cloud's models, with its own sign-ins");
     expect(whose.querySelector("svg.lucide-cloud")).not.toBeNull();
     expect(shown.textContent).toContain("Cloud Sonnet");
+    expect(shown.textContent).not.toContain("Local Opus");
+    engineTab("OpenAI");
     expect(shown.textContent).toContain("Cloud GPT");
     expect(shown.textContent).not.toContain("Local Opus");
+    expect(shown.querySelector("[data-simple-model-menu]") === null).toBe(advanced);
     // Nothing that manages engines, signs in or shows this computer's usage for an engine of the same id.
-    for (const gone of ["[data-simple-manage]", "[data-simple-set-up]", "[data-simple-sign-in]", "[data-usage-menu]", "[data-model-refresh]", "[data-model-add-api-keys]"]) expect(shown.querySelector(gone), gone).toBeNull();
+    for (const gone of ["[data-simple-manage]", "[data-simple-set-up]", "[data-simple-sign-in]", "[data-usage-menu]", "[data-model-refresh]", "[data-model-add-api-keys]", "[data-rail-add-api-key]", "[data-model-glm-setup]", "[data-model-local-entry]"]) expect(shown.querySelector(gone), gone).toBeNull();
     expect(host.querySelector("[data-usage-glyph], [data-usage-ring]")).toBeNull();
   });
 
@@ -103,6 +109,7 @@ describe.each([["Simple", false], ["Advanced", true]])("a My Cloud bot's model b
     render(scout(), advanced);
     await settle();
     await open();
+    engineTab("OpenAI");
     flushSync(() => row("Cloud GPT").click());
     await settle();
     expect(fixture.dispatch).toHaveBeenCalledTimes(1);
@@ -135,20 +142,39 @@ describe("a My Cloud bot's model button", () => {
     await settle();
     expect(pill().disabled).toBe(false);
     fixture.api.mockImplementation(() => Promise.reject(new Error("offline")));
-    render(scout({ busy: true }));
+    render(scout({ threadId: "cloud:t2" }));
     await settle();
     expect(pill().title).toBe("This bot's model is changed on My Cloud's page.");
+    // The person's send wakes My Cloud: nothing is read while the turn runs, and the list is read when it ends.
+    fixture.api.mockClear();
     fixture.api.mockImplementation(async () => ({ instances: structuredClone(cloudEngines) }));
-    render(scout({ busy: false }));
+    render(scout({ threadId: "cloud:t2", busy: true }));
+    await settle();
+    expect(fixture.api).not.toHaveBeenCalled();
+    expect(pill().disabled).toBe(true);
+    render(scout({ threadId: "cloud:t2", busy: false }));
     await settle();
     expect(pill().disabled).toBe(false);
     expect(pill().title).toContain("My Cloud's models");
   });
 
-  it("stays shut while the conversation works", async () => {
-    render(scout({ busy: true }));
+  it("keeps the list it shows when My Cloud fell asleep since: the menu opens, and the pick is what wakes it", async () => {
+    render();
     await settle();
+    fixture.api.mockImplementation(() => Promise.reject(Object.assign(new Error("asleep"), { status: 503, body: { code: "place_asleep" } })));
+    await open();
+    await settle();
+    expect(menu()).not.toBeNull();
+    flushSync(() => row("Cloud Sonnet").click());
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "setModel", selection: { instanceId: "claude", model: "cloud-sonnet" } }));
+  });
+
+  it("stays shut while the conversation works", async () => {
+    render();
+    await settle();
+    render(scout({ busy: true }));
     expect(pill().disabled).toBe(true);
+    expect(pill().textContent).toContain("Cloud Opus");
     flushSync(() => pill().click());
     expect(menu()).toBeNull();
   });

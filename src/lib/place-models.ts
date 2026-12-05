@@ -40,25 +40,26 @@ const engine = (value: unknown): value is InstanceInfo => {
     && candidate.snapshot?.state === "available" && Array.isArray(candidate.models?.options) && candidate.models.options.length > 0;
 };
 
-/** Reads the place's models. `background`: nobody asked just now, so a sleeping place stays asleep. Any failure leaves
- * the place with none, and its bots with their plain model pill. */
-export function readPlaceModels(place: PlaceKey, options: { background?: boolean } = {}): Promise<void> {
+/** Reads the place's models, as background work: looking at a list never wakes a sleeping place (a pick does). A
+ * failure leaves the place with none, and its bots with their plain model pill; with `keep`, a list already shown
+ * stays (the menu is open on it: the place fell asleep since, and a pick wakes it). */
+export function readPlaceModels(place: PlaceKey, options: { keep?: boolean } = {}): Promise<void> {
   const running = reading.get(place);
   if (running) return running;
-  const read = api<{ instances?: unknown }>(placeModelsPath(place), { background: options.background === true })
+  const read = api<{ instances?: unknown }>(placeModelsPath(place), { background: true })
     .then((answer) => {
       const engines = Array.isArray(answer?.instances) ? answer.instances.filter(engine) : [];
-      set(place, engines.map((entry) => ({ ...entry, instanceId: placedEngineId(place, entry.instanceId) })));
-    }, () => set(place, null))
+      if (engines.length || !options.keep) set(place, engines.map((entry) => ({ ...entry, instanceId: placedEngineId(place, entry.instanceId) })));
+    }, () => { if (!options.keep) set(place, null); })
     .finally(() => { reading.delete(place); });
   reading.set(place, read);
   return read;
 }
 
-/** The place's engines, read again whenever `when` changes (the conversation, and its turn ending: a send is what
- * wakes a sleeping place). Null while there are none to offer. */
-export function usePlaceModels(place: PlaceKey | null, when: string): readonly InstanceInfo[] | null {
-  useEffect(() => { if (place) void readPlaceModels(place, { background: true }); }, [place, when]);
+/** The place's engines, read when the conversation opens and again each time a turn of it ends (a send is what wakes a
+ * sleeping place; mid-turn it may still be waking). Null while there are none to offer. */
+export function usePlaceModels(place: PlaceKey | null, conversation: string, busy: boolean): readonly InstanceInfo[] | null {
+  useEffect(() => { if (place && !busy) void readPlaceModels(place); }, [place, conversation, busy]);
   return useSyncExternalStore(subscribe, () => (place ? known.get(place) ?? null : null), () => null);
 }
 
