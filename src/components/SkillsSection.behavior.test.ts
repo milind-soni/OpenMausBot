@@ -47,7 +47,7 @@ function render(bot = false) {
 }
 const named = (tree: ReactElement<Props>[], label: string) => tree.find((node) => node.props["aria-label"] === label)!;
 const button = (tree: ReactElement<Props>[], text: string) => tree.find((node) => node.type === "button" && node.props.children === text)!;
-const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 
 beforeEach(() => {
   fixture.values = [[skill()], false, "", "", null, null, "", "", false, ""];
@@ -96,13 +96,15 @@ describe("Skills library review and assignment controls", () => {
     let unblock!: (value: Response) => void;
     const delayed = new Promise<Response>((resolve) => { unblock = resolve; });
     const writes: string[][] = [];
+    let assignedSkills: string[] = [];
     vi.mocked(fetch).mockImplementation(async (_url, options) => {
       if (options?.method === "PUT") {
         const next = JSON.parse(options.body as string).skills as string[];
         writes.push(next);
+        assignedSkills = next;
         for (const row of rows) row.assignedBots = next.includes(row.name) ? [{ id: "bot", name: "Pepper" }] : [];
       }
-      return response({ skills: rows }) as Response;
+      return response({ skills: rows, assignedSkills }) as Response;
     }).mockImplementationOnce(() => delayed);
     const select = (name: string) => named(render(), `Assign to bot: ${name}`);
     select("alpha").props.onChange!({ target: { value: "bot" } } as never);
