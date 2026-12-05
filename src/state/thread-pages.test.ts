@@ -123,4 +123,16 @@ describe("the fork panel on a long thread", () => {
     await loadForkPanel("t", "load-1", (action) => partial.push(action), () => {});
     expect(partial.map((action) => action.type)).toEqual(["forkPanelLoaded"]);
   });
+
+  it("shows the pages it already has when a later page fails", async () => {
+    apiMock.mockResolvedValueOnce({ messages: [message(4), message(5)], hasMore: true, activeLeafId: "m5" } as never);
+    apiMock.mockResolvedValueOnce({ messages: [message(2), message(3)], hasMore: true, activeLeafId: "m5" } as never);
+    apiMock.mockRejectedValueOnce(new Error("offline"));
+    const actions: Action[] = [];
+    const errors: unknown[] = [];
+    await loadForkPanel("t", "load-1", (action) => actions.push(action), (error) => errors.push(error));
+    expect(actions.map((action) => action.type)).toEqual(["forkPanelLoaded", "forkPanelLoaded"]);
+    expect(ids((actions.at(-1) as Extract<Action, { type: "forkPanelLoaded" }>).messages)).toEqual(["m2", "m3", "m4", "m5"]);
+    expect(errors).toHaveLength(1);
+  });
 });

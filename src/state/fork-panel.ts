@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { threadPagesNewestFirst } from "./message-history";
+import { threadPagesNewestFirst, type ThreadPagesLoaded } from "./message-history";
 import { optimisticMessageId, optimisticUserMessage } from "./optimistic-send";
 import type { Action, AppState, BotAnnouncement, Group, Message } from "./store";
 
@@ -126,17 +126,22 @@ export async function loadForkPanel(threadId: string, loadId: string, rawDispatc
   showError: (error: unknown) => void): Promise<void> {
   const load = ++panelLoads;
   let pages = 0;
+  let unshown: ThreadPagesLoaded | null = null;
+  const show = ({ messages, activeLeafId }: ThreadPagesLoaded) => {
+    rawDispatch({ type: "forkPanelLoaded", threadId, loadId, messages, activeLeafId });
+    unshown = null;
+  };
   try {
-    for await (const { messages, activeLeafId, hasMore } of threadPagesNewestFirst(threadId)) {
+    for await (const loaded of threadPagesNewestFirst(threadId)) {
       if (load !== panelLoads) return;
       pages += 1;
-      if (pages === 1 || !hasMore || pages % FORK_PANEL_PAGES_PER_UPDATE === 0) {
-        rawDispatch({ type: "forkPanelLoaded", threadId, loadId, messages, activeLeafId });
-      }
+      unshown = loaded;
+      if (pages === 1 || !loaded.hasMore || pages % FORK_PANEL_PAGES_PER_UPDATE === 0) show(loaded);
     }
   } catch (error) {
     if (load !== panelLoads) return;
     if (pages === 0) rawDispatch({ type: "forkPanelLoadFailed", threadId, loadId });
+    else if (unshown) show(unshown);
     showError(error);
   }
 }
