@@ -30,6 +30,8 @@ export interface SharedVmControlDeps {
   turnVmTargets: Pick<ReadonlyMap<string, LocalVmTarget>, "get">;
   /** True while the shared VM's image, container or isolation mode is being changed. */
   busy(): boolean;
+  /** Desktops a setup, start, stop or removal is running on, by target key. */
+  lifecycleBusy: Pick<ReadonlySet<string>, "has">;
 }
 
 /** Where a person's hold on a bot's computer lives, and what reads it: one key resolution for every person's path. */
@@ -149,8 +151,11 @@ export function createSharedVmControl(deps: SharedVmControlDeps) {
     signInKey: (bot: BotRecord, threadId: string, place: Surface): string => place === "browser" ? bot.id : keyFor(bot, threadId),
     keyMovesWhileHeld: (before: BotRecord, after: BotRecord): boolean =>
       keyFor(before) !== keyFor(after) && snapshot(before.id).held,
-    takeRefusal: (key: string): string | null =>
-      key === SHARED_VM_CONTROL_KEY && deps.busy() ? "The Local VM is being updated or changed — wait before taking control" : null,
+    takeRefusal: (key: string): string | null => {
+      if (key === SHARED_VM_CONTROL_KEY) return deps.busy() ? "The Local VM is being updated or changed — wait before taking control" : null;
+      return deps.mode() === "per-bot" && !sharedKey(key) && deps.lifecycleBusy.has(perBotLocalVmTarget(key).key)
+        ? "this bot's Local VM setup action is still running — wait before taking control" : null;
+    },
     /** A phone's take of a Local VM starts the expiry clock at once: nothing else may ever beat for it. A take naming a VPS
      * desktop is not one, though it lands on the key a per-bot VM shares. */
     armed: (auth: RequestAuth, bot: BotRecord, threadId: string | undefined, key: string, target?: string): boolean => {

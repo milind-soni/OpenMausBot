@@ -4,6 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
 
+const relay = vi.hoisted(() => ({ serverFetch: vi.fn(async () => new Response("{}")) }));
+vi.mock("@/lib/relay-server", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/relay-server")>(), serverFetch: relay.serverFetch }));
+
 const storeFixture = vi.hoisted(() => ({ config: null as unknown }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -30,8 +33,9 @@ import {
   type LocalVmInventoryInstance,
   type VpsComputerInventoryInstance,
 } from "./LocalComputerSection";
-import { computerInventoryRequest } from "@/lib/computer-requests";
+import { computerInventoryRequest, localVmWatchingRequest } from "@/lib/computer-requests";
 import { VpsComputersCard } from "./VpsComputersCard";
+import { SharedDesktopWatchLink } from "./SharedDesktopWatchLink";
 
 const cloudVm: LocalVmInventoryInstance = {
   botId: "cloud-bot",
@@ -613,5 +617,16 @@ describe("Local VM idle timeout setting", () => {
     expect(markup).toContain('max="1440"');
     expect(markup).toContain('value="30"');
     expect(markup).toContain("minutes");
+  });
+});
+
+describe("shared desktop watch link", () => {
+  it("opens the address the server hands out and reports that the shared desktop is watched", () => {
+    const href = "http://127.0.0.1:6080/vnc.html#autoconnect=true&password=p";
+    expect(renderToStaticMarkup(createElement(SharedDesktopWatchLink, { href }))).toContain(`href="${href.replace(/&/g, "&amp;")}"`);
+    const link = SharedDesktopWatchLink({ href }) as { props: { onClick(): void } };
+    relay.serverFetch.mockClear();
+    link.props.onClick();
+    expect(relay.serverFetch).toHaveBeenCalledWith(...localVmWatchingRequest());
   });
 });

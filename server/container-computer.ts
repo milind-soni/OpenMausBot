@@ -337,6 +337,9 @@ export function localVmRecreatableOnDemand(
     && status.create_supported;
 }
 
+export const localVmCreateRefusal = (status: Pick<ContainerComputerStatus, "image" | "create_supported" | "problem">): string | null =>
+  !status.image ? "Prepare the Cua desktop image before creating the Local VM" : status.create_supported ? null : status.problem ?? "This runtime cannot create a per-bot Local VM";
+
 /** Fails closed on fields a partial inspect left "unknown", which `statusProblem` alone would let through. */
 export function localVmResumable(
   status: ContainerComputerStatus,
@@ -847,7 +850,7 @@ export async function containerComputerAction(
   runner: CommandRunner = sh,
   platform: NodeJS.Platform = process.platform,
   target: LocalVmTarget = SHARED_LOCAL_VM_TARGET,
-  resources: DesktopResources = DEFAULT_DESKTOP_RESOURCES,
+  resources: DesktopResources = DEFAULT_DESKTOP_RESOURCES, proceed: () => boolean = () => true,
 ): Promise<ContainerComputerStatus> {
   if (runner === sh && platform === process.platform) screenshotStatusCache.delete(target.key);
   const before = await containerComputerStatus(runner, platform, target);
@@ -858,12 +861,8 @@ export async function containerComputerAction(
   if (action === "run" && before.container !== "missing") {
     throw Object.assign(new Error("A Local VM already exists; remove it before creating a replacement"), { status: 409 });
   }
-  if (action === "run" && !before.image) {
-    throw Object.assign(new Error("Prepare the Cua desktop image before creating the Local VM"), { status: 409 });
-  }
-  if (action === "run" && !before.create_supported) {
-    throw Object.assign(new Error(before.problem ?? "This runtime cannot create a per-bot Local VM"), { status: 409 });
-  }
+  const createRefusal = action === "run" ? localVmCreateRefusal(before) : null;
+  if (createRefusal) throw Object.assign(new Error(createRefusal), { status: 409 });
   if (action === "start" && !localVmResumable(before)) {
     throw Object.assign(new Error(before.problem ?? "The Local VM is not stopped"), { status: 409 });
   }
@@ -897,6 +896,7 @@ export async function containerComputerAction(
         : action === "remove"
           ? ["rm", runtime === "container" ? "--force" : "-f", target.containerName]
           : [action, target.containerName];
+    if (!proceed()) throw Object.assign(new Error(`The Local VM ${action} was called off`), { status: 409 });
     await runner(runtime, args, 2 * 60_000);
   }
   return containerComputerStatus(runner, platform, target);

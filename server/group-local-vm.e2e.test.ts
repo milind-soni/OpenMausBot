@@ -230,6 +230,99 @@ describe("Local VM stop and resume", () => {
     await api("DELETE", `/api/bots/${bot.id}`);
     await api("PATCH", "/api/config", { localVm: { mode: "shared", maxInstances: 2 } });
   });
+
+  it("gives a stopped or idle per-bot VM's slot to another bot, never a recently used or kept one", async () => {
+    vmState({ containers: [] });
+    await api("PATCH", "/api/config", { localVm: { mode: "per-bot", maxInstances: 1 } });
+    const bots: any[] = [];
+    let reclaim: Promise<unknown> | undefined;
+    const create = async (bot: any) => {
+      const r = await fetch(`${base}/api/bots/${bot.id}/local-computer/run`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      return { status: r.status, body: await r.json() as any };
+    };
+    try {
+      for (const name of ["Slot holder", "Slot taker"]) {
+        const { bot } = await api("POST", "/api/bots", { name });
+        await api("PATCH", `/api/bots/${bot.id}`, { computer: "vm", browser: false });
+        bots.push(bot);
+      }
+      const [holder, taker] = bots;
+      const takerKey = `bot:${createHash("sha256").update(taker.id).digest("hex")}`;
+      const held = await api("POST", `/api/bots/${holder.id}/local-computer/run`, {});
+      const saved = join(held.workspace_path, "saved.txt");
+      writeFileSync(saved, "stays with the holder");
+      expect(await create(taker)).toMatchObject({ status: 409, body: { error: expect.stringContaining("limit is 1") } });
+
+      await api("POST", `/api/bots/${holder.id}/local-computer/stop`, {});
+      await api("PATCH", `/api/bots/${holder.id}`, { localVm: { keepDesktopRunning: true } });
+      expect(await create(taker)).toMatchObject({ status: 409, body: { error: expect.stringContaining("limit is 1") } });
+      await api("PATCH", `/api/bots/${holder.id}`, { localVm: null });
+
+      const withImage = JSON.parse(readFileSync(stateFile, "utf8"));
+      vmState({ ...withImage, imageMissing: true });
+      expect(await create(taker)).toMatchObject({ status: 409, body: { error: expect.stringContaining("Prepare the Cua desktop image") } });
+      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions).toEqual(withImage.actions);
+      vmState({ ...withImage, imageMissing: false });
+
+      const before = JSON.parse(readFileSync(stateFile, "utf8")).actions.length;
+      rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
+      await api("POST", `/api/bots/${taker.id}/messages`, { text: "Use the computer." });
+      expect(JSON.stringify(computer(await dump()))).toContain(`openmausbot-computer-${takerKey.slice(4, 20)}`);
+      writeFileSync(finishFile, "finish");
+      await idle(taker.id);
+      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions.slice(before)).toEqual([
+        { action: "remove", target: held.target_key },
+        { action: "run", target: takerKey },
+      ]);
+      expect(readFileSync(saved, "utf8")).toBe("stays with the holder");
+      expect((await api("GET", "/api/local-computer/instances")).instances.map((vm: any) => vm.name)).toEqual(["Slot taker"]);
+
+      await api("POST", `/api/bots/${taker.id}/local-computer/stop`, {});
+      vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), holdRescue: true });
+      rmSync(stateFile + ".rescue", { force: true });
+      reclaim = create(holder);
+      await until(() => existsSync(stateFile + ".rescue"), Boolean);
+      const paused = JSON.parse(readFileSync(stateFile, "utf8")).actions.length;
+      const take = await fetch(`${base}/api/bots/${taker.id}/computer/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "take" }) });
+      expect({ status: take.status, body: await take.json() }).toMatchObject({ status: 409, body: { error: expect.stringContaining("setup action is still running") } });
+      vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), holdRescue: false });
+      expect(await reclaim).toMatchObject({ status: 200 });
+      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions.slice(paused)).toEqual([
+        { action: "remove", target: takerKey },
+        { action: "run", target: held.target_key },
+      ]);
+
+      vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), replaceableAfterMs: 200 });
+      await new Promise(r => setTimeout(r, 300));
+      await api("PATCH", `/api/bots/${holder.id}`, { localVm: { keepDesktopRunning: true } });
+      expect(await create(taker)).toMatchObject({ status: 409, body: { error: expect.stringContaining("limit is 1") } });
+      await api("PATCH", `/api/bots/${holder.id}`, { localVm: null });
+      expect((await api("GET", "/api/local-computer/instances")).instances).toMatchObject([{ name: "Slot holder", container: "running", inUse: false }]);
+      const idleRunning = JSON.parse(readFileSync(stateFile, "utf8")).actions.length;
+      rmSync(dumpFile, { force: true }); rmSync(finishFile, { force: true });
+      await api("POST", `/api/bots/${taker.id}/messages`, { text: "Use the computer." });
+      expect(JSON.stringify(computer(await dump()))).toContain(`openmausbot-computer-${takerKey.slice(4, 20)}`);
+      writeFileSync(finishFile, "finish");
+      await idle(taker.id);
+      expect(JSON.parse(readFileSync(stateFile, "utf8")).actions.slice(idleRunning)).toEqual([
+        { action: "remove", target: held.target_key },
+        { action: "run", target: takerKey },
+      ]);
+      expect(readFileSync(saved, "utf8")).toBe("stays with the holder");
+    } finally {
+      vmState({ ...JSON.parse(readFileSync(stateFile, "utf8")), holdRescue: false });
+      await reclaim?.catch(() => {});
+      for (const bot of bots) await fetch(`${base}/api/bots/${bot.id}/computer/control`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "release" }) });
+      writeFileSync(finishFile, "finish");
+      for (const bot of bots) {
+        await api("POST", `/api/bots/${bot.id}/interrupt`, {});
+        await idle(bot.id);
+        await api("DELETE", `/api/bots/${bot.id}`);
+      }
+      await api("PATCH", "/api/config", { localVm: { mode: "shared", maxInstances: 2 } });
+      vmState();
+    }
+  });
 });
 
 describe("scheduled Local VM readiness", () => {

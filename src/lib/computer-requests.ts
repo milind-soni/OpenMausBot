@@ -23,3 +23,8 @@ export function jsonPostRequest(url: string, body: unknown): ComputerApiRequest 
     body: JSON.stringify(body),
   }];
 }
+
+/** No bot: the shared desktop. */
+export function localVmWatchingRequest(botId?: string): ComputerApiRequest {
+  return jsonPostRequest(botId ? `/api/bots/${encodeURIComponent(botId)}/local-computer/watching` : "/api/local-computer/watching", {});
+}

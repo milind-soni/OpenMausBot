@@ -41,6 +41,11 @@ export class ComputerIdleTimer {
     this.arm(this.quietAt - at);
   }
 
+  /** When `touch` last ran, in epoch milliseconds; null before the first. */
+  lastActivity(): number | null {
+    return this.lastActivityAt || null;
+  }
+
   cancel(): void {
     this.generation += 1;
     if (this.timer) clearTimeout(this.timer);
