@@ -5,8 +5,8 @@ import { productName } from "@/lib/brand";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
-import { makeHome } from "@/lib/places";
 import type { LocaleKey } from "@/locales";
+import { MakeHomeConfirm } from "../MakeHomeLine";
 import { SETTINGS_INPUT, SettingsField } from "../SettingsPrimitives";
 import { CommandRow } from "./PairCodePanel";
 
@@ -172,9 +172,15 @@ function HostPicker({ hosts, chosen, onChoose, typed, onType, disabled }: { host
 
 const numberOr = (text: string, fallback: number | undefined) => (text.trim() === "" ? fallback : Number(text.trim()));
 
-/** Ready: its name, what to do there next, and the one thing worth knowing about how it keeps running. */
-function Ready({ view, user, onOpen, onDone, homeOffered, onMakeHome, homeProblem }: { view: InstallView; user: string | null; onOpen: () => void; onDone: () => void; homeOffered: boolean; onMakeHome: () => void; homeProblem: string | null }) {
+const userOf = (target: string | undefined) => /^([^@\s]+)@/.exec(target ?? "")?.[1] ?? null;
+
+/** Ready: its name, what to do there next, and the one thing worth knowing about how it keeps running. Without linger it
+ * runs only while something is signed in there, and the account it runs as may not be an admin: an admin runs the command. */
+function Ready({ view, onOpen, onDone, homeOffered, onHomeStarted }: { view: InstallView; onOpen: () => void; onDone: () => void; homeOffered: boolean; onHomeStarted: () => void }) {
   const name = view.result?.name ?? hostOf(view.target);
+  const user = view.machine?.user ?? userOf(view.target);
+  const linger = view.notes.includes("linger");
+  const [asking, setAsking] = useState(false);
   const open = useRef<HTMLButtonElement>(null);
   useEffect(() => { open.current?.focus(); }, []);
   return (
@@ -183,19 +189,19 @@ function Ready({ view, user, onOpen, onDone, homeOffered, onMakeHome, homeProble
         <span aria-hidden="true" className="flex size-5 items-center justify-center rounded-full bg-success"><Check size={12} strokeWidth={2.5} /></span>
         {t("serverSetup.ready", { name })}
       </span>
-      <p className={BODY}>{t("serverSetup.readyLine", { name })}</p>
+      <p data-setup-ready-line="" className={BODY}>{t(linger ? "serverSetup.readyNext" : "serverSetup.readyLine", { name })}</p>
       {view.notes.includes("kept") && view.machine?.installed && <p data-setup-kept="" className={BODY}>{t("serverSetup.keptNewer", { name, app: productName(), version: view.machine.installed })}</p>}
-      {view.notes.includes("linger") && <div data-setup-linger="" className="flex w-full flex-col gap-2">
-        <p className={BODY}>{t("serverSetup.lingerLine", { name })}</p>
-        <CommandRow label="" command={`sudo loginctl enable-linger ${user ?? "$USER"}`} />
+      {linger && <div data-setup-linger="" className="flex w-full flex-col gap-2">
+        <p className={BODY}>{t(user ? "serverSetup.lingerAdmin" : "serverSetup.lingerAdminNoUser", { name })}</p>
+        {user && <CommandRow label="" command={`sudo loginctl enable-linger ${user}`} />}
       </div>}
       <span className="flex flex-wrap items-center gap-2">
         <button ref={open} type="button" data-setup-open="" className="ui-button ui-button-primary" onClick={onOpen}>{t("serverSetup.open", { name })}</button>
-        {homeOffered && <button type="button" data-setup-home="" className="ui-button" onClick={onMakeHome}>{t("rail.makeHome", { name })}</button>}
+        {homeOffered && <button type="button" data-setup-home="" className="ui-button" onClick={() => setAsking(true)}>{t("rail.makeHome", { name })}</button>}
         <button type="button" data-setup-done="" className="settings-quiet cursor-pointer" onClick={onDone}>{t("devices.pair.done")}</button>
       </span>
       {homeOffered && <p data-setup-home-line="" className="text-[12px] leading-4 text-ink-secondary">{t("rail.makeHomeSub", { name })} {t("rail.makeHomeDataStays", { name })}</p>}
-      {homeProblem && <p role="alert" className="text-[13px] leading-[18px] text-danger">{homeProblem}</p>}
+      <MakeHomeConfirm id={view.result?.id ?? null} name={name} open={asking} onCancel={() => setAsking(false)} onStarted={() => { setAsking(false); onHomeStarted(); }} />
     </div>
   );
 }
@@ -223,7 +229,6 @@ export function ServerSetup({ advanced, manual, byHand, onByHand, onFinished }: 
   const [port, setPort] = useState("");
   const [folder, setFolder] = useState("");
   const [homeOffers, setHomeOffers] = useState<string[]>([]);
-  const [homeProblem, setHomeProblem] = useState<string | null>(null);
   const lastInput = useRef<InstallInput | null>(null);
   useEffect(() => bridge?.onState(setView), [bridge]);
   useEffect(() => {
@@ -268,14 +273,10 @@ export function ServerSetup({ advanced, manual, byHand, onByHand, onFinished }: 
     const [what, next] = failure ? FAILURES[failure.code] ?? GENERIC : GENERIC;
     const host = hostOf(view.target);
     if (view.status === "done") {
-      return <Ready view={view} user={view.machine?.user ?? null} homeOffered={Boolean(resultId && homeOffers.includes(resultId))} homeProblem={homeProblem}
+      const finish = () => { const id = view.result?.id ?? null; reset(); onFinished(id); };
+      return <Ready view={view} homeOffered={Boolean(resultId && homeOffers.includes(resultId))}
         onOpen={() => { const id = view.result?.id; reset(); if (id) void window.ogb?.environments?.switch(id); }}
-        onDone={() => { const id = view.result?.id ?? null; reset(); onFinished(id); }}
-        onMakeHome={() => {
-          const id = view.result?.id;
-          setHomeProblem(null);
-          if (id) void makeHome(id).then((outcome) => { if (outcome === true) { reset(); onFinished(id); } else setHomeProblem(outcome); });
-        }} />;
+        onDone={finish} onHomeStarted={finish} />;
     }
     return (
       <div data-setup-progress={view.status} className="flex flex-col gap-4">
