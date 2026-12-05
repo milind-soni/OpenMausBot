@@ -134,6 +134,7 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
       const what = hashOf([kind, options]);
       const known = replay.read(journal, slot, what);
       const answer = (entry: JournalEntry) => {
+        if (!("ok" in entry)) throw Host.fail("StepFailed", `step ${step} has no outcome`);
         if (!entry.ok) throw Host.fail("StepFailed", `step ${step} failed: ${entry.error}`);
         return entry.value;
       };
