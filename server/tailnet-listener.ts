@@ -118,6 +118,8 @@ export function createTailnetShare(options: TailnetShareOptions) {
   const connections = new WeakMap<Server, Set<Socket>>();
   let allowed: ReadonlySet<string> = new Set();
   let error: string | null = null;
+  /** The last error written to the log: the follow loop re-binds every 15 s, so the same failure is logged once. */
+  let loggedError: string | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let applying = Promise.resolve();
   let tellParent: ((answer: object) => void) | null = null;
@@ -200,7 +202,8 @@ export function createTailnetShare(options: TailnetShareOptions) {
     error = config && "addresses" in config && listening().length === 0
       ? failures.length ? `could not listen on the tailnet (${failures.join("; ")})` : "Tailscale's interface has no address on this computer"
       : failures.length ? `could not listen on ${failures.join("; ")}` : null;
-    if (error) log(`tailnet: ${error}`);
+    if (error && error !== loggedError) log(`tailnet: ${error}`);
+    loggedError = error;
   }
 
   function follow(config: TailnetShareConfig | null) {
@@ -256,6 +259,7 @@ export function createTailnetShare(options: TailnetShareOptions) {
       listeners = new Map();
       covered = [];
       allowed = new Set();
+      loggedError = null;
       await Promise.all(open.map(close));
     },
   };

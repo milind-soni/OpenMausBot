@@ -1,4 +1,4 @@
-import { request, type Server } from "node:http";
+import { createServer, request, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -143,6 +143,30 @@ describe("the listeners", () => {
     const again = await open();
     expect(again.line).toContain("101");
     again.client.destroy();
+  });
+
+  it("logs a bind failure once while it lasts, and again when it changes or comes back after a recovery", async () => {
+    const port = await freePortBlock([0]);
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(port, "127.0.0.1", resolve));
+    const lines: string[] = [];
+    share = createTailnetShare({ port, handle: async () => {}, attach: () => {}, interfaces: () => ({}), log: (line) => lines.push(line) });
+    await share.start();
+    const failures = () => lines.filter((line) => line.startsWith("tailnet: could not") || line.includes("has no address"));
+    try {
+      for (let tries = 0; tries < 4; tries++) await share.apply({ name: NAME, addresses: ["127.0.0.1"] });
+      expect(failures()).toHaveLength(1);
+      expect(failures()[0]).toContain("127.0.0.1: EADDRINUSE");
+      for (let tries = 0; tries < 3; tries++) await share.apply({ name: NAME, addresses: "interface" });
+      expect(failures()).toHaveLength(2);
+      expect(failures()[1]).toContain("has no address");
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
+    await share.apply({ name: NAME, addresses: ["127.0.0.1"] });
+    expect(share.state()).toMatchObject({ listening: ["127.0.0.1"], error: null });
+    for (let tries = 0; tries < 3; tries++) await share.apply({ name: NAME, addresses: "interface" });
+    expect(failures()).toHaveLength(3);
   });
 
   it("says why nothing listens, and links to the served HTTPS origin without binding", async () => {
