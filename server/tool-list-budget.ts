@@ -237,7 +237,7 @@ export function fitToolListToShare<T extends ListedTool>(tools: readonly T[], sh
     const nested = withDescriptionLevel(compacted, { ...level, topLevelOnly: false });
     fitted = fitted.map((tool, index) => (PROTECTED_TOOLS.includes(tool.name) ? smallest(nested[index]!) : tool));
     const largestProtected = Math.max(0, ...fitted.filter((tool) => PROTECTED_TOOLS.includes(tool.name)).map(definitionBytes));
-    fitted = fitted.map((tool, index) => (definitionBytes(tool) < largestProtected && definitionBytes(nested[index]!) >= largestProtected ? nested[index]! : tool));
+    fitted = fitted.map((tool, index) => (!PROTECTED_TOOLS.includes(tool.name) && definitionBytes(tool) < largestProtected && definitionBytes(nested[index]!) >= largestProtected ? nested[index]! : tool));
   }
   return { tools: fitted, bytes: definitionListBytes(fitted), from, level, fits };
 }

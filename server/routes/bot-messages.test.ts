@@ -155,6 +155,10 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/messages${suffix}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
+  const respond = async (body: unknown, thread = threadId) => {
+    const response = await fetch(`${base}/api/threads/${thread}/respond`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() as Record<string, any> };
+  };
   const edit = async (messageId: string, body: unknown) => {
     const response = await fetch(`${base}/api/bots/${bot.id}/messages/${messageId}/edit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() as Record<string, any> };
@@ -174,8 +178,44 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/context`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  return { store, bot, threadId, state, post, respond, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
+
+describe("POST /api/threads/:id/respond skill batches", () => {
+  it("routes per-item decisions and reviewed hashes to the skill resolver", async () => {
+    const resolveSkillRequest = vi.fn(() => ({ claimed: true as const, outcome: "allowed-once" as const }));
+    const sendSkillResolution = vi.fn((res, result: { claimed: boolean }) => {
+      if (!result.claimed) return false;
+      json(res, 200, { ok: true });
+      return true;
+    });
+    const f = await fixture({
+      requestBehavior: (value: unknown) => value === "allow" || value === "deny" || value === "answer" ? value : null,
+      answeredIn: (thread: string) => thread,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      resolveAndSendTrust: () => false,
+      resolveSkillRequest,
+      sendSkillResolution,
+    });
+    const items = ["one", "two"].map((name) => ({
+      version: 1 as const, requestId: `batch:${name}`, botId: f.bot.id, threadId: f.threadId, stagedId: name,
+      action: "create" as const, name, gist: "", preview: `skill ${name}`, sha256: `${name.length}${"0".repeat(63)}`,
+      warnings: [], createdAt: 1, status: "pending" as const,
+    }));
+    f.store.appendMessage(f.threadId, {
+      role: "bot", kind: "options",
+      card: { title: "Apply skills?", subtitle: "", options: ["Apply", "Deny"], requestId: "batch", tool: "stage_skill",
+        skillBatch: { version: 1, batchId: "batch", botId: f.bot.id, threadId: f.threadId, items, decisionVersion: 0, createdAt: 1 } },
+    });
+    const decisions = { one: "allow", two: "deny" };
+    const reviewedSha256ByStage = { one: items[0]!.sha256 };
+    expect(await f.respond({ requestId: "batch", behavior: "allow", skillDecisions: decisions, reviewedSha256ByStage })).toEqual({ status: 200, body: { ok: true } });
+    expect(resolveSkillRequest).toHaveBeenCalledWith(expect.objectContaining({
+      botId: f.bot.id, threadId: f.threadId, requestId: "batch", behavior: "allow", decisions, reviewedSha256ByStage,
+    }));
+  });
+});
 
 describe("POST /api/bots/:id/context", () => {
   const counted: ContextBreakdown = { tokens: 6000, window: 200000, categories: [{ id: "messages", kind: "used", tokens: 6000 }] };
