@@ -2318,6 +2318,7 @@
   "settings.vault.connect.secrets.keptHere": "توکن دسترسی به‌صورت رمزگذاری‌شده روی همین کامپیوتر نگه داشته می‌شود. هر زمان خواستی آن را حذف کن، از اینجا یا در Bitwarden.",
   "officeNetwork.title": "شبکه دفتر",
   "devicesPage.note.connecting": "در حال اتصال…",
+  "devicesPage.updateAll.button": "به‌روزرسانی همه",
   "native.sshLaunch.connecting": "در حال اتصال به {name}…",
   "native.sshLaunch.fellBack": "{reason} فعلاً روی این کامپیوتر هستید. وقتی {name} دوباره پاسخ دهد، برنامه به آن برمی‌گردد.",
   "native.sshLaunch.stay": "روی این کامپیوتر بمان",

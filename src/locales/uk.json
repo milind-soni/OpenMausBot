@@ -4689,6 +4689,7 @@
   "serverSetup.setUpAgain": "Налаштувати знову",
   "serverSetup.fail.rolledBack": "Нова версія не запустилася на машині {host}, тому там знову працює попередня.",
   "devicesPage.updateAll.why.sshRow": "Натисніть «Оновити» в його рядку",
+  "devicesPage.updateAll.button": "Оновити все",
   "devices.share.rowTitle": "Поділитися цим комп'ютером",
   "devices.share.rowLine": "Дозвольте іншому комп'ютеру або браузеру користуватися цим.",
   "devices.share.open": "Поділитися…",

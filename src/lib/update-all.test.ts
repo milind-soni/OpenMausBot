@@ -83,7 +83,7 @@ describe("a row's state", () => {
   it("counts the chats a machine waits on, while its engine is in use as before it restarts", () => {
     expect(progressText({ phase: "engines-waiting", since: 0, turns: 1 }, 1, undefined, true).text).toBe("Waiting for 1 chat to finish");
     expect(progressText({ phase: "turns", since: 0, turns: 2 }, 1).text).toBe("Waiting for 2 chats to finish");
-    expect(progressText({ phase: "engines-waiting", since: 0, turns: 0 }, 1, undefined, true).text).toBe("A coding engine is in use: it updates once its chats finish");
+    expect(progressText({ phase: "engines-waiting", since: 0, turns: 0 }, 1, undefined, true).text).toBe("An AI app is in use: it updates once its chats finish");
   });
 
   it("puts a server that cannot hold its chats to the person as a choice, not a failure", () => {
@@ -103,7 +103,7 @@ describe("a row's state", () => {
     expect(failureText({ why: "download" }, undefined, "No network")).toBe("No network");
     expect(failureText({ why: "download" })).toBe("This app couldn't get its update. Try again.");
     expect(failureText({ why: "chats" })).toBe("Not restarted: a chat was still answering there, or it could not say");
-    expect(failureText({ why: "engines" })).toBe("Not restarted: its coding engines did not finish updating");
+    expect(failureText({ why: "engines" })).toBe("Not restarted: its AI apps did not finish updating");
   });
 
   it("finds a device's row by its saved server, and this app's for this computer", () => {

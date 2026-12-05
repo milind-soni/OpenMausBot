@@ -4842,6 +4842,7 @@
   "serverSetup.setUpAgain": "Erneut einrichten",
   "serverSetup.fail.rolledBack": "Die neue Version ist auf {host} nicht gestartet, daher läuft dort wieder die vorherige.",
   "devicesPage.updateAll.why.sshRow": "Nutze „Aktualisieren“ in seiner Zeile",
+  "devicesPage.updateAll.button": "Alle aktualisieren",
   "devices.share.rowTitle": "Diesen Computer teilen",
   "devices.share.rowLine": "Lass einen anderen Computer oder einen Browser diesen hier nutzen.",
   "devices.share.open": "Teilen…",

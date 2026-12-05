@@ -6663,6 +6663,7 @@
   "serverSetup.setUpAgain": "Thiết lập lại",
   "serverSetup.fail.rolledBack": "Phiên bản mới không khởi động được trên {host}, nên máy đã quay về phiên bản trước.",
   "devicesPage.updateAll.why.sshRow": "Dùng \"Cập nhật\" trên hàng của máy đó",
+  "devicesPage.updateAll.button": "Cập nhật tất cả",
   "devices.share.rowTitle": "Chia sẻ máy tính này",
   "devices.share.rowLine": "Cho phép một máy tính khác hoặc trình duyệt dùng máy này.",
   "devices.share.open": "Chia sẻ…",

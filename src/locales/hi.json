@@ -4275,6 +4275,7 @@
   "serverSetup.setUpAgain": "फिर से सेट अप करें",
   "serverSetup.fail.rolledBack": "{host} पर नया वर्शन शुरू नहीं हुआ, इसलिए वह पिछले वर्शन पर लौट आया है।",
   "devicesPage.updateAll.why.sshRow": "उसकी पंक्ति में \"अपडेट करें\" इस्तेमाल करें",
+  "devicesPage.updateAll.button": "सभी अपडेट करें",
   "devices.share.rowTitle": "यह कंप्यूटर शेयर करें",
   "devices.share.rowLine": "किसी दूसरे कंप्यूटर या ब्राउज़र को इसका इस्तेमाल करने दें।",
   "devices.share.open": "शेयर करें…",
