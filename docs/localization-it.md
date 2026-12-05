@@ -28,8 +28,10 @@ logs, developer or CLI errors, emails sent by the control plane, the docs site
   bureaucratic phrasing (`Si prega di…`, `Premere Esc`). When the product or
   company speaks about itself, which is rare, it uses `noi` and `nostro`.
 - **Be calm, direct and professional.** Write the way a competent Italian
-  colleague talks. Avoid slang, filler, exclamation marks and marketing
-  excitement. Neither catalog uses exclamation marks.
+  colleague talks. Avoid slang, filler, marketing excitement and unnecessary
+  exclamation marks. Keep exclamation marks strictly to the few places English
+  uses them (brief greetings such as “Ciao!” and short confirmations such as
+  “Copiato!”).
 - **Avoid English calques and literal machine-translation syntax.**
   - Never translate `could not` / `couldn't` as `non poteva` (“Non poteva
     caricare la storia”). Use **“Impossibile + infinito”** in short errors
@@ -293,10 +295,11 @@ the whole catalog consistently.
 | preview | anteprima | “View” button → `Visualizza` or `Apri`. |
 | private desktop | desktop privato | |
 | provider | provider | Masculine, invariable (`il provider`, `i provider`). Never `fornitore`. |
-| Quit (app menu, tray) | Esci da OpenMausBot | Sentence case, consistent across platforms. |
+| Quit (app menu) | Esci da {app} | `native.role.quitApp` (and `native.role.quit` → “Esci”). |
+| Quit (tray) | Chiudi OpenMausBot | `native.tray.quit` (distinct from the app menu label). |
 | remove | rimuovi | Takes an item out without destroying the underlying object. |
 | retry, try again | Riprova | |
-| room | chat di gruppo | Feminine: “la chat di gruppo”, “le chat di gruppo”. Never `stanza` or bare `room`. |
+| room (group chat) | chat di gruppo | Product rooms only. Feminine: “la chat di gruppo”, “le chat di gruppo”; never `stanza` or bare `room`. When English “room” means space or server capacity (for example `server.room.wait`, “make room”), translate as `spazio` (or `memoria` for RAM). |
 | routine | routine | Feminine, invariable. Distinct from `automazione`. |
 | run | esegui (commands/tools), avvia (jobs/routines) | Noun “a run” → “esecuzione”. Never `correre` or `scappare`. |
 | Screen (panel) | Schermo | “the Screen panel” → “il pannello Schermo”. |
@@ -358,21 +361,26 @@ the whole catalog consistently.
 1. Edit `src/locales/it.json` by hand. Keep every key identical to an English
    key and every placeholder unchanged. Do not add keys that English does not
    have.
-2. Run the locale validator (and only run `--accept` when refreshing stale
-   translations whose English source changed):
+2. Run the locale validator:
 
    ```sh
    pnpm i18n:check
    ```
 
-   If `pnpm i18n:check` flags stale keys that you updated from the new English,
-   refresh their recorded hashes and commit `src/locales/source-hashes.json`
-   together with `src/locales/it.json`:
+   When `pnpm i18n:check` flags stale keys whose English source changed, update
+   **every** flagged Italian translation from the new English first (or remove
+   the key to fall back to English). Only once no flagged key remains
+   unrefreshed, update the recorded hashes and commit
+   `src/locales/source-hashes.json` together with `src/locales/it.json`:
 
    ```sh
    node scripts/generate-locale.mjs it --accept
    pnpm i18n:check
    ```
+
+   `--accept` records the current English hash for **all** keys present in
+   `src/locales/it.json`, so never run it while any flagged key still holds an
+   outdated translation.
 
 3. Run lint and the locale test suite:
 

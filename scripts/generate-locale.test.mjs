@@ -161,7 +161,8 @@ describe("locale draft validation", () => {
 
     const italian = translationPrompt({ first: "One" }, "Italian", "it");
     expect(italian).toContain("AI, provider, skill, and fork unchanged");
-    expect(italian).toContain("room as “chat di gruppo”");
+    expect(italian).toContain("group-chat room as “chat di gruppo”");
+    expect(italian).toContain("capacity “room” as “spazio”");
     expect(italian).toContain("Vault as “Cassaforte”");
 
     expect(translationPrompt({ first: "One" }, "German", "de")).toContain(
