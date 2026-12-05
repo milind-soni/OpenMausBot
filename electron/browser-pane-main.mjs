@@ -43,6 +43,17 @@ export function fromAppWindow(event, window) {
   }
 }
 
+/**
+ * The panel measures its box in CSS pixels; setBounds and the window's content size are in DIPs, which differ by the
+ * app window's zoom. Each edge is scaled, so the box keeps its right and bottom edges where the panel's are.
+ */
+export function panelBoundsInWindow(bounds, factor) {
+  if (!isObject(bounds) || !Number.isFinite(factor) || factor <= 0 || factor === 1) return bounds;
+  const x = Math.round(bounds.x * factor);
+  const y = Math.round(bounds.y * factor);
+  return { x, y, width: Math.round((bounds.x + bounds.width) * factor) - x, height: Math.round((bounds.y + bounds.height) * factor) - y };
+}
+
 const NO_PANEL = Object.freeze({ botId: null, threadId: null, profile: null, wanted: false, bounds: null, browser: null });
 const samePanel = (a, b) => a.botId === b.botId && a.threadId === b.threadId && a.profile === b.profile;
 
@@ -642,7 +653,10 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
       return true;
     },
 
-    /** The Browser panel of `botId` (in `threadId`, on browser profile `profile`) is at `bounds`, shown or not. */
+    /**
+     * The Browser panel of `botId` (in `threadId`, on browser profile `profile`) is at `bounds`, shown or not. A zoom
+     * change resizes the panel's page, so the panel sends its box again and the pane follows.
+     */
     async show(input) {
       if (!isObject(input) || typeof input.botId !== "string" || !BOT.test(input.botId)) throw new Error("Browser pane input is invalid");
       const threadId = typeof input.threadId === "string" && BOT.test(input.threadId) ? input.threadId : null;
@@ -650,7 +664,8 @@ export function createBrowserPanes({ createView, createPopup = null, createParki
       const win = owner();
       if (win && !win.isDestroyed()) watchRenderer(win);
       const wanted = input.visible === true && Boolean(win) && !win.isDestroyed();
-      const bounds = wanted ? normalizeDesktopWorkspaceBounds(input.bounds, win.getContentSize()) : panel.bounds;
+      const zoom = wanted ? Number(win.webContents?.getZoomFactor?.()) : 1;
+      const bounds = wanted ? normalizeDesktopWorkspaceBounds(panelBoundsInWindow(input.bounds, zoom), win.getContentSize()) : panel.bounds;
       const next = { botId: input.botId, threadId, profile };
       panel = samePanel(next, panel) ? { ...panel, wanted, bounds } : { ...next, wanted, bounds, browser: null };
       layout();

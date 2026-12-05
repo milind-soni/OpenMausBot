@@ -215,6 +215,21 @@ describe("buildApplicationMenu", () => {
     expect(zoomIn.filter((entry) => entry.accelerator === "CommandOrControl+=")).toEqual(extra ? [{ role: "zoomIn", label: "Zoom In", accelerator: "CommandOrControl+=", visible: false }] : []);
   });
 
+  it.each([["win32", true], ["linux", true], ["darwin", false]])("routes the View menu's zoom through the app's own zoom on %s, with the roles' keys", (platform, extra) => {
+    const zoom = { zoomIn: vi.fn(), zoomOut: vi.fn(), reset: vi.fn() };
+    const view = build(platform, { zoom }).find((entry) => entry.role === "viewMenu").submenu;
+    const items = view.filter((entry) => entry.click && ["Actual Size", "Zoom In", "Zoom Out"].includes(entry.label));
+    expect(items.map(({ label, accelerator, visible }) => ({ label, accelerator, ...(visible === false ? { visible } : {}) }))).toEqual([
+      { label: "Actual Size", accelerator: "CommandOrControl+0" },
+      { label: "Zoom In", accelerator: "CommandOrControl+Plus" },
+      ...(extra ? [{ label: "Zoom In", accelerator: "CommandOrControl+=", visible: false }] : []),
+      { label: "Zoom Out", accelerator: "CommandOrControl+-" },
+    ]);
+    expect(view.filter((entry) => ["resetZoom", "zoomIn", "zoomOut"].includes(entry.role))).toEqual([]);
+    for (const item of items) item.click();
+    expect([zoom.reset.mock.calls.length, zoom.zoomIn.mock.calls.length, zoom.zoomOut.mock.calls.length]).toEqual([1, extra ? 2 : 1, 1]);
+  });
+
   it("keeps Electron's English labels for every role item in English", () => {
     const english = { close: "Close Window", undo: "Undo", redo: "Redo", cut: "Cut", copy: "Copy", paste: "Paste", pasteAndMatchStyle: "Paste and Match Style",
       delete: "Delete", selectAll: "Select All", showSubstitutions: "Show Substitutions", toggleSmartQuotes: "Smart Quotes", toggleSmartDashes: "Smart Dashes",
