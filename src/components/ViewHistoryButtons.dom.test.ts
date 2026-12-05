@@ -11,6 +11,8 @@ import { ViewHistoryButtons } from "./ViewHistoryButtons";
 
 type Bot = { id: string; threadId: string; switchingTo?: string };
 let state: AppState;
+/** switchTask leaves the bot opening the conversation (`switchingTo`) until the test says how it ends. */
+let slowSwitch = false;
 let host: HTMLDivElement;
 let root: Root;
 const sent: Action[] = [];
@@ -19,9 +21,12 @@ const sent: Action[] = [];
 function dispatch(action: Action): void {
   sent.push(action);
   const bots = state.bots as unknown as Bot[];
-  if (action.type === "select") state = { ...state, activeView: "chat", selectedId: action.id };
-  else if (action.type === "switchTask") state = { ...state, activeView: "chat", selectedId: action.botId, bots: bots.map((bot) => bot.id === action.botId ? { ...bot, threadId: action.threadId } : bot) } as unknown as AppState;
-  else if (action.type === "showRoutines") state = { ...state, activeView: "routines" };
+  if (action.type === "select") state = { ...state, activeView: "chat", selectedId: action.id, newChat: null };
+  else if (action.type === "switchTask") {
+    const opened = (bot: Bot): Bot => slowSwitch ? { ...bot, switchingTo: action.threadId } : { ...bot, threadId: action.threadId };
+    state = { ...state, activeView: "chat", selectedId: action.botId, newChat: null, bots: bots.map((bot) => bot.id === action.botId ? opened(bot) : bot) } as unknown as AppState;
+  } else if (action.type === "newTask") state = { ...state, activeView: "chat", selectedId: action.botId, newChat: { session: 1, botId: action.botId, projectId: action.projectId, held: [] } };
+  else if (action.type === "showRoutines") state = { ...state, activeView: "routines", newChat: null };
   // switchGroupTask: the room's other conversation arrives later (roomShows).
   render();
 }
@@ -48,6 +53,7 @@ beforeEach(() => {
   setLocale("en");
   resetViewHistory();
   sent.length = 0;
+  slowSwitch = false;
   state = { activeView: "chat", selectedId: "a", bots: [{ id: "a", threadId: "t1" }, { id: "b", threadId: "u1" }], groups: [{ id: "room", threadId: "r1" }] } as unknown as AppState;
   host = document.createElement("div");
   document.body.append(host);
@@ -119,4 +125,40 @@ it("waits for a room's conversation to arrive, and keeps the next one opened the
   expect(sent.at(-1)).toEqual({ type: "switchGroupTask", groupId: "room", threadId: "r2" });
   roomShows("r2");
   expect(button("forward").disabled).toBe(false);
+});
+
+it("is off when the only place left to go back to is gone", () => {
+  render();
+  dispatch({ type: "select", id: "b" });
+  expect(button("back").disabled).toBe(false);
+  state = { ...state, bots: (state.bots as unknown as Bot[]).filter((bot) => bot.id !== "a") } as unknown as AppState;
+  render();
+  expect(button("back").disabled).toBe(true);
+});
+
+it("a conversation that fails to open leaves Back and Forward where they were", () => {
+  render();
+  dispatch({ type: "switchTask", botId: "a", threadId: "t2" });
+  dispatch({ type: "showRoutines" });
+  click("back");
+  slowSwitch = true;
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t1" });
+  expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t1");
+  // The server could not open t1: the bot keeps t2.
+  state = { ...state, bots: (state.bots as unknown as Bot[]).map((bot) => ({ ...bot, switchingTo: undefined })) } as unknown as AppState;
+  render();
+  expect(button("back").disabled).toBe(false);
+  expect(button("forward").disabled).toBe(false);
+  click("forward");
+  expect(state.activeView).toBe("routines");
+});
+
+it("goes back to a blank new chat as a blank new chat, not the bot's last conversation", () => {
+  render();
+  dispatch({ type: "newTask", botId: "a", projectId: "p" });
+  dispatch({ type: "showRoutines" });
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "newTask", botId: "a", projectId: "p" });
+  expect(state.newChat?.botId).toBe("a");
 });

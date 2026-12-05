@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { AppState } from "@/state/store";
+import { openPlace } from "@/hooks/use-view-history";
+import { newChatThreadId } from "@/state/new-chat";
+import type { Action, AppState } from "@/state/store";
 import { currentPlace, EMPTY_VIEW_HISTORY, placeOpens, recordPlace, stepIndex, VIEW_HISTORY_LIMIT, type ViewPlace } from "./view-history";
 
 const chat = (id: string, threadId?: string): ViewPlace => ({ view: "chat", id, threadId });
@@ -54,5 +56,29 @@ describe("view history", () => {
     expect(currentPlace({ ...state, activeView: "routines" })).toEqual(routines);
     expect(currentPlace({ ...state, activeView: "web-panel", webPanelId: "p" })).toEqual({ view: "web-panel", id: "p" });
     expect(currentPlace({ ...state, selectedId: "" })).toBeNull();
+  });
+});
+
+describe("view history with a room's feed", () => {
+  const feedState = {
+    activeView: "chat", selectedId: "room", webPanelId: undefined, newChat: null, forkPanel: null, config: { features: { roomFeed: true } },
+    bots: [{ id: "a", threadId: "t1" }], groups: [{ id: "room", threadId: "r1" }],
+  } as unknown as AppState;
+
+  it("names the thread open over the feed, not the room's current one", () => {
+    expect(currentPlace(feedState)).toEqual(chat("room"));
+    const panel = { kind: "group", ownerId: "room", threadId: "r2" } as AppState["forkPanel"];
+    expect(currentPlace({ ...feedState, forkPanel: panel })).toEqual(chat("room", "r2"));
+  });
+
+  it("opens that thread over the feed again, even when it is the room's current one", () => {
+    const sent: Action[] = [];
+    openPlace(feedState, (action) => sent.push(action), chat("room", "r1"));
+    expect(sent).toEqual([{ type: "select", id: "room" }, { type: "switchGroupTask", groupId: "room", threadId: "r1" }]);
+  });
+
+  it("names a bot's blank new chat, with its project", () => {
+    const state = { ...feedState, selectedId: "a", newChat: { session: 1, botId: "a", projectId: "p", held: [] } } as unknown as AppState;
+    expect(currentPlace(state)).toEqual({ view: "chat", id: "a", threadId: newChatThreadId("a"), projectId: "p" });
   });
 });

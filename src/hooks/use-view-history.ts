@@ -1,26 +1,41 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { currentPlace, EMPTY_VIEW_HISTORY, placeKey, placeOpens, recordPlace, stepIndex, type ViewHistory, type ViewPlace } from "@/lib/view-history";
+import { currentPlace, EMPTY_VIEW_HISTORY, placeKey, placeOpens, placeSettled, recordPlace, roomThreadShown, stepIndex, type ViewHistory, type ViewPlace } from "@/lib/view-history";
+import { isNewChatThread } from "@/state/new-chat";
 import type { Action, AppState } from "@/state/store";
 
-type PlaceOwners = Pick<AppState, "bots" | "groups">;
+type PlaceOwners = Pick<AppState, "bots" | "groups" | "forkPanel" | "config">;
 type Dispatch = (action: Action) => void;
+type Steps = { back: boolean; forward: boolean };
+
+const NO_STEPS: Steps = { back: false, forward: false };
 
 let history: ViewHistory = EMPTY_VIEW_HISTORY;
-/** The place a Back or Forward press is opening (`key`), until the screen shows it; `via`: what a room shows meanwhile
- * (the conversation it had: the other one opens when the server answers). */
-let landing: { key: string; via: string | null } | null = null;
+let steps: Steps = NO_STEPS;
+/** The place a Back or Forward press is opening (`key`), until the screen shows it for good. `via`: what the screen shows
+ * if the bot or room keeps the conversation it had (a room meanwhile, until the server answers; a bot when opening the
+ * other one fails). `from`: the index to go back to when it fails. `arrived`: the screen showed `key` while opening. */
+let landing: { key: string; via: string | null; from: number; arrived: boolean } | null = null;
 let latest: { state: PlaceOwners; dispatch: Dispatch } | null = null;
 const listeners = new Set<() => void>();
+
+/** Back and Forward are on only where a press would open something: places whose bot or room is gone don't count. */
+function refreshSteps(): void {
+  const opens = (place: ViewPlace) => !latest || placeOpens(latest.state, place);
+  const back = stepIndex(history, -1, opens) !== null, forward = stepIndex(history, 1, opens) !== null;
+  if (back === steps.back && forward === steps.forward) return;
+  steps = { back, forward };
+  for (const listener of listeners) listener();
+}
 
 function setHistory(next: ViewHistory): void {
   if (next === history) return;
   history = next;
-  for (const listener of listeners) listener();
+  refreshSteps();
 }
 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-const getHistory = () => history;
+const getSteps = () => steps;
 
 /** Opens `place` the way the sidebar and the app's pages do. */
 export function openPlace(state: PlaceOwners, dispatch: Dispatch, place: ViewPlace): void {
@@ -29,12 +44,14 @@ export function openPlace(state: PlaceOwners, dispatch: Dispatch, place: ViewPla
       const room = state.groups.find((group) => group.id === place.id);
       if (room) {
         dispatch({ type: "select", id: room.id });
-        if (place.threadId && place.threadId !== room.threadId) dispatch({ type: "switchGroupTask", groupId: room.id, threadId: place.threadId });
+        // With the feed, the store opens a room's thread beside or over the feed instead of switching the room's thread.
+        if (place.threadId && place.threadId !== roomKeptThread(state, room)) dispatch({ type: "switchGroupTask", groupId: room.id, threadId: place.threadId });
         return;
       }
       const bot = state.bots.find((candidate) => candidate.id === place.id);
       if (!bot) return;
-      if (place.threadId && place.threadId !== (bot.switchingTo ?? bot.threadId)) dispatch({ type: "switchTask", botId: bot.id, threadId: place.threadId });
+      if (isNewChatThread(place.threadId)) dispatch({ type: "newTask", botId: bot.id, ...(place.projectId ? { projectId: place.projectId } : {}) });
+      else if (place.threadId && place.threadId !== (bot.switchingTo ?? bot.threadId)) dispatch({ type: "switchTask", botId: bot.id, threadId: place.threadId });
       else dispatch({ type: "select", id: bot.id });
       return;
     }
@@ -51,6 +68,20 @@ export function openPlace(state: PlaceOwners, dispatch: Dispatch, place: ViewPla
   }
 }
 
+/** The place a bot or room shows when it keeps the conversation it has now. */
+function keptPlace(state: PlaceOwners, place: ViewPlace): string | null {
+  if (place.view !== "chat") return null;
+  const room = state.groups.find((group) => group.id === place.id);
+  if (room) return placeKey({ view: "chat", id: room.id, threadId: roomKeptThread(state, room) });
+  const bot = state.bots.find((candidate) => candidate.id === place.id);
+  return bot && !isNewChatThread(place.threadId) ? placeKey({ view: "chat", id: bot.id, threadId: bot.threadId }) : null;
+}
+
+/** The thread a room shows right after it is selected: none over a feed (selecting closes the open one), else its own. */
+function roomKeptThread(state: PlaceOwners, room: AppState["groups"][number]): string | undefined {
+  return roomThreadShown({ ...state, forkPanel: null }, room);
+}
+
 /** Goes one place back (-1) or forward (1), past places whose bot or room is gone. False when there is none. */
 export function stepViewHistory(step: 1 | -1): boolean {
   if (!latest) return false;
@@ -58,8 +89,7 @@ export function stepViewHistory(step: 1 | -1): boolean {
   const index = stepIndex(history, step, (place) => placeOpens(state, place));
   if (index === null) return false;
   const place = history.entries[index]!;
-  const room = place.view === "chat" ? state.groups.find((group) => group.id === place.id) : undefined;
-  landing = { key: placeKey(place), via: room ? placeKey({ view: "chat", id: room.id, threadId: room.threadId }) : null };
+  landing = { key: placeKey(place), via: keptPlace(state, place), from: history.index, arrived: false };
   setHistory({ ...history, index });
   openPlace(state, dispatch, place);
   return true;
@@ -69,29 +99,39 @@ export function stepViewHistory(step: 1 | -1): boolean {
 export function useRecordViewHistory(state: AppState, dispatch: Dispatch): void {
   const place = currentPlace(state);
   const key = placeKey(place);
+  const settled = placeSettled(state);
   useEffect(() => { latest = { state, dispatch }; });
+  useEffect(() => { refreshSteps(); }, [state.bots, state.groups]);
   useEffect(() => {
     if (!place) return;
     if (landing) {
-      if (landing.key === key) { landing = null; return; }
-      if (landing.via === key) return;
+      if (landing.key === key) {
+        if (settled) landing = null;
+        else landing.arrived = true;
+        return;
+      }
+      if (landing.via === key) {
+        // Opening it failed and the bot kept its conversation: back to where the press came from, nothing new recorded.
+        if (landing.arrived) { const { from } = landing; landing = null; setHistory({ ...history, index: from }); }
+        return;
+      }
       landing = null;
     }
     setHistory(recordPlace(history, place));
     // `key` names the place: a new object for the same place is not a new place.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, settled]);
 }
 
 /** Whether Back and Forward have somewhere to go. */
-export function useViewHistorySteps(): { back: boolean; forward: boolean } {
-  const current = useSyncExternalStore(subscribe, getHistory, getHistory);
-  return { back: current.index > 0, forward: current.index < current.entries.length - 1 };
+export function useViewHistorySteps(): Steps {
+  return useSyncExternalStore(subscribe, getSteps, getSteps);
 }
 
 /** Starts from an empty history (tests). */
 export function resetViewHistory(): void {
   history = EMPTY_VIEW_HISTORY;
+  steps = NO_STEPS;
   landing = null;
   latest = null;
   for (const listener of listeners) listener();
