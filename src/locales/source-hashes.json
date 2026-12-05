@@ -5000,7 +5000,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -12150,7 +12151,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -16726,7 +16728,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -21160,7 +21163,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -33695,6 +33699,7 @@
       "devicesPage.network.line.magicdns": "d7d7b48398911431f180b445d783adf03348b9083a06fb535c921d1a27c8c034",
       "devicesPage.network.line.setUpChecks": "6c0f99f6a04ea2dad50a9b0c2bc4d61d3438f14bd8a8e922ed88c39c908de86a",
       "devicesPage.otherPlaces.title": "e3dcf6263a70619e15addb7522d41c9bb78eb631613c071550b3916a2e835f5d",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8",
       "devicesPage.otherPlaces.line": "e6662ba8c6f59469f02e1de3bcb988fa1915dd2746d116f9392d456d8391352e",
       "servers.pairAgainOther": "dd644bc117e7946481eeb2996e2de090dc9a1b08823357c90d1aad34371b2e0b",
       "devices.reach.privateNetwork": "e26f880af9bf2be173d8b73781fb8e34c102355ec29cbaa8c10dc3ce6e81d20b",
@@ -59715,6 +59720,7 @@
       "devicesPage.network.line.magicdns": "d7d7b48398911431f180b445d783adf03348b9083a06fb535c921d1a27c8c034",
       "devicesPage.network.line.setUpChecks": "6c0f99f6a04ea2dad50a9b0c2bc4d61d3438f14bd8a8e922ed88c39c908de86a",
       "devicesPage.otherPlaces.title": "e3dcf6263a70619e15addb7522d41c9bb78eb631613c071550b3916a2e835f5d",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8",
       "devicesPage.otherPlaces.line": "e6662ba8c6f59469f02e1de3bcb988fa1915dd2746d116f9392d456d8391352e",
       "servers.pairAgainOther": "dd644bc117e7946481eeb2996e2de090dc9a1b08823357c90d1aad34371b2e0b",
       "devices.reach.privateNetwork": "e26f880af9bf2be173d8b73781fb8e34c102355ec29cbaa8c10dc3ce6e81d20b",
@@ -70991,6 +70997,7 @@
       "devicesPage.network.line.magicdns": "d7d7b48398911431f180b445d783adf03348b9083a06fb535c921d1a27c8c034",
       "devicesPage.network.line.setUpChecks": "6c0f99f6a04ea2dad50a9b0c2bc4d61d3438f14bd8a8e922ed88c39c908de86a",
       "devicesPage.otherPlaces.title": "e3dcf6263a70619e15addb7522d41c9bb78eb631613c071550b3916a2e835f5d",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8",
       "devicesPage.otherPlaces.line": "e6662ba8c6f59469f02e1de3bcb988fa1915dd2746d116f9392d456d8391352e",
       "devicesPage.map.phonesOne": "2e0ee1ece09e13224ce10a83ef04e121306f95c0d916b7686e3868f068c2fc10",
       "devicesPage.map.phonesMany": "aeb7112250a661bb2b36ea7e6ec240ab096f3b6404fe020465da8e08d4fac7ed",
@@ -77783,7 +77790,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -84605,7 +84613,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -91247,7 +91256,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -99088,7 +99098,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -106983,7 +106994,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -119206,6 +119218,7 @@
       "devicesPage.network.line.magicdns": "d7d7b48398911431f180b445d783adf03348b9083a06fb535c921d1a27c8c034",
       "devicesPage.network.line.setUpChecks": "6c0f99f6a04ea2dad50a9b0c2bc4d61d3438f14bd8a8e922ed88c39c908de86a",
       "devicesPage.otherPlaces.title": "e3dcf6263a70619e15addb7522d41c9bb78eb631613c071550b3916a2e835f5d",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8",
       "devicesPage.otherPlaces.line": "e6662ba8c6f59469f02e1de3bcb988fa1915dd2746d116f9392d456d8391352e",
       "servers.pairAgainOther": "dd644bc117e7946481eeb2996e2de090dc9a1b08823357c90d1aad34371b2e0b",
       "devices.reach.privateNetwork": "e26f880af9bf2be173d8b73781fb8e34c102355ec29cbaa8c10dc3ce6e81d20b",
@@ -128307,7 +128320,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -140499,6 +140513,7 @@
       "devicesPage.network.line.magicdns": "d7d7b48398911431f180b445d783adf03348b9083a06fb535c921d1a27c8c034",
       "devicesPage.network.line.setUpChecks": "6c0f99f6a04ea2dad50a9b0c2bc4d61d3438f14bd8a8e922ed88c39c908de86a",
       "devicesPage.otherPlaces.title": "e3dcf6263a70619e15addb7522d41c9bb78eb631613c071550b3916a2e835f5d",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8",
       "devicesPage.otherPlaces.line": "e6662ba8c6f59469f02e1de3bcb988fa1915dd2746d116f9392d456d8391352e",
       "servers.pairAgainOther": "dd644bc117e7946481eeb2996e2de090dc9a1b08823357c90d1aad34371b2e0b",
       "devices.reach.privateNetwork": "e26f880af9bf2be173d8b73781fb8e34c102355ec29cbaa8c10dc3ce6e81d20b",
@@ -143267,7 +143282,8 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -155691,6 +155707,7 @@
       "devicesPage.network.line.magicdns": "d7d7b48398911431f180b445d783adf03348b9083a06fb535c921d1a27c8c034",
       "devicesPage.network.line.setUpChecks": "6c0f99f6a04ea2dad50a9b0c2bc4d61d3438f14bd8a8e922ed88c39c908de86a",
       "devicesPage.otherPlaces.title": "e3dcf6263a70619e15addb7522d41c9bb78eb631613c071550b3916a2e835f5d",
+      "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8",
       "devicesPage.otherPlaces.line": "e6662ba8c6f59469f02e1de3bcb988fa1915dd2746d116f9392d456d8391352e",
       "servers.pairAgainOther": "dd644bc117e7946481eeb2996e2de090dc9a1b08823357c90d1aad34371b2e0b",
       "devices.reach.privateNetwork": "e26f880af9bf2be173d8b73781fb8e34c102355ec29cbaa8c10dc3ce6e81d20b",
