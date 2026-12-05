@@ -39,7 +39,7 @@ import { brokerAccess, managedComposioBrokerOff, type BrokerAccess } from "./com
 export { applyManagedBrokerMessage, brokerAccess, setManagedBrokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
 export { prepareProjectSession, trustedSessionMcpUrl } from "./composio-session.ts";
 import { catalogFor, type CatalogPagination, type ToolkitCard } from "./composio-catalog.ts";
-import { forgetInventory, inventoryDiffers, sharedInventory } from "./composio-inventory-cache.ts";
+import { connectionStarted, forgetInventory, inventoryDiffers, sharedInventory } from "./composio-inventory-cache.ts"; export { connectionChanges, connectionStartedAt } from "./composio-inventory-cache.ts";
 export { onCatalogChange, rememberCatalogIn, toolkitCategories, type CatalogPagination, type CatalogStopReason, type ToolkitCard } from "./composio-catalog.ts";
 
 function toolkitBase() {
@@ -879,7 +879,7 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
   const unavailable = managedConnectorUnavailableReason(as ? "managed" : connectionMode(cfg), toolkit);
   if (unavailable) throw inputError(unavailable, 409);
   const apiKey = as ? null : projectApiKey(cfg);
-  connectionsChanged(cfg, as);
+  connectionsChanged(cfg, as); if (!as) connectionStarted();
   if (!apiKey) {
     const request: RequestInit = { method: "POST" };
     if (alias) request.body = JSON.stringify({ alias });

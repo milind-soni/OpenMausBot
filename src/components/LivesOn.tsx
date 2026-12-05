@@ -7,7 +7,6 @@ import { cn } from "@/lib/cn";
 import { ipcErrorText, MY_CLOUD_TEAM } from "@/lib/cloud-send";
 import { t } from "@/lib/i18n";
 import { botMoves, homeOf, livingPlaces, unreachable, type LivingPlace, type LivingPlaceKind, type PageOf } from "@/lib/lives-on";
-import { makeHome } from "@/lib/places";
 import { aiLabel, newBotDifference, newBotInOtherPlace, readNewBotChoice, usePlacesTogether, type NewBotChoice } from "@/lib/places-together";
 import { isPlacedBot } from "@/lib/place-rows";
 import type { SavedServer, SavedServerStatus as ServerStatus } from "@/lib/saved-servers";
@@ -15,6 +14,7 @@ import type { Bot, InstanceInfo } from "@/state/store";
 import { useStoreSelector } from "@/state/store-select";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { engineReady, providerName } from "./EngineLibrary";
+import { MakeHomeConfirm } from "./MakeHomeLine";
 import { MENU_HEADING, MENU_ITEM_SEPARATOR, MENU_SHEET, SIMPLE_MENU_META } from "./menu-recipe";
 import { useMoveToMyCloud } from "./MoveToMyCloud";
 import { ShortcutHint } from "./ShortcutHint";
@@ -222,27 +222,16 @@ export function NewBotItems({ itemClass, advanced, onClose, onNewBot, onChoosing
   </>;
 }
 
-/** Make … my home in Change: one tap starts it, as on the rail; main's own words when it can't. */
-function useMakeHome(onStarted: () => void) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
-  const start = (place: LivingPlace) => {
-    setBusy(place.key); setSaid(null);
-    void makeHome(place.key).then((outcome) => { setBusy(null); if (outcome === true) onStarted(); else setSaid(outcome); });
-  };
-  return { busy, said, start };
-}
-
 /** On the bot: "Lives on this computer · Change", once the person has more than one place. Change holds only the moves
  * that exist today: Move to My Cloud for this bot (its own confirm, as from its menu), and Make … my home for a server,
- * which moves every bot. With none, the line has no Change. */
+ * which moves every bot, asked first as everywhere (MakeHomeConfirm). With none, the line has no Change. */
 export function LivesOnLine({ bot, align = "center" }: { bot: Bot; align?: "center" | "start" }) {
   const [open, setOpen] = useState(false);
   const places = useLivingPlaces({ live: open });
   const move = useMoveToMyCloud();
   const [offers, setOffers] = useState<string[]>([]);
   const ref = useRef<HTMLDivElement>(null);
-  const home = useMakeHome(() => setOpen(false));
+  const [homeAsk, setHomeAsk] = useState<LivingPlace | null>(null);
   usePopoverDismiss(open, ref, () => setOpen(false));
   useEffect(() => {
     const workspaces = ogb()?.workspaces;
@@ -274,12 +263,12 @@ export function LivesOnLine({ bot, align = "center" }: { bot: Bot; align?: "cent
         {moves.map((entry) => entry.kind === "to-cloud"
           ? <PlaceRow key="to-cloud" place={{ ...place, kind: "my-cloud" }} title={t("cloudSend.botMove.menu")} detail={t("livesOn.moveLine", { name: bot.name })}
             data={{ "data-lives-on-row": "to-cloud" }} onClick={() => { setOpen(false); move.ask(bot); }} />
-          : <PlaceRow key={entry.place.key} place={entry.place} title={t("rail.makeHome", { name: placeTitle(entry.place) })} disabled={unreachable(entry.place)} busy={home.busy === entry.place.key}
+          : <PlaceRow key={entry.place.key} place={entry.place} title={t("rail.makeHome", { name: placeTitle(entry.place) })} disabled={unreachable(entry.place)}
             detail={blockLine(entry.place) && unreachable(entry.place) ? blockLine(entry.place) : `${t("livesOn.homeLine", { name: bot.name })} ${t("rail.makeHomeDataStays", { name: placeTitle(entry.place) })}`}
-            data={{ "data-lives-on-row": `home:${entry.place.key}` }} onClick={() => home.start(entry.place)} />)}
-        {home.said && <p role="alert" className="px-2 pb-1 text-[12px] leading-4 text-danger">{home.said}</p>}
+            data={{ "data-lives-on-row": `home:${entry.place.key}` }} onClick={() => { setOpen(false); setHomeAsk(entry.place); }} />)}
       </div>}
       {move.dialog}
+      <MakeHomeConfirm id={homeAsk?.key ?? null} name={homeAsk ? placeTitle(homeAsk) : ""} open={homeAsk !== null} onCancel={() => setHomeAsk(null)} onStarted={() => setHomeAsk(null)} />
     </div>
   );
 }
