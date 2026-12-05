@@ -51,10 +51,27 @@ export function writeListenUrl(url: string, dataDir: string = defaultDataDir(), 
   writeFileAtomic(listenUrlPath(dataDir), `${JSON.stringify(record)}\n`, { mode: 0o600, durable: false });
 }
 
-/** Write only when no other live process owns the record. Returns false when a live foreign owner kept it. */
-function claimListenUrl(url: string, dataDir: string, pid: number): boolean {
+/** True only while the recorded pid is alive and its URL still answers as OpenMausBot (PID reuse alone is not enough). */
+async function listenRecordHeld(record: ListenUrlRecord): Promise<boolean> {
+  if (!pidAlive(record.pid)) return false;
+  try {
+    const origin = new URL(record.url).origin;
+    const response = await fetch(`${origin}/api/health`, {
+      signal: AbortSignal.timeout(500),
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) return false;
+    const health = await response.json() as { app?: unknown };
+    return health?.app === "openmausbot";
+  } catch {
+    return false;
+  }
+}
+
+/** Write only when no other live OpenMausBot owns the record. Returns false when a held foreign owner kept it. */
+async function claimListenUrl(url: string, dataDir: string, pid: number): Promise<boolean> {
   const existing = readListenRecord(dataDir);
-  if (existing && existing.pid !== pid && pidAlive(existing.pid)) return false;
+  if (existing && existing.pid !== pid && await listenRecordHeld(existing)) return false;
   writeListenUrl(url, dataDir, pid);
   return true;
 }
@@ -73,11 +90,16 @@ function clearOwnedListenUrl(dataDir: string, pid: number): void {
 }
 
 /** Also publish under the account data folder so token-only MCP finds a named-environment server. */
-export function publishListenUrl(url: string, dataDir: string = defaultDataDir(), pid: number = process.pid): void {
-  writeListenUrl(url, dataDir, pid);
+export async function publishListenUrl(url: string, dataDir: string = defaultDataDir(), pid: number = process.pid): Promise<void> {
   const discovery = listenDiscoveryDir();
-  if (sameDataDir(dataDir, discovery)) return;
-  if (!claimListenUrl(url, discovery, pid)) {
+  if (sameDataDir(dataDir, discovery)) {
+    if (!await claimListenUrl(url, discovery, pid)) {
+      console.warn("openmausbot: listen-url discovery record is held by another live instance; token-only MCP may not find this server");
+    }
+    return;
+  }
+  writeListenUrl(url, dataDir, pid);
+  if (!await claimListenUrl(url, discovery, pid)) {
     console.warn("openmausbot: listen-url discovery record is held by another live instance; token-only MCP may not find this server");
   }
 }
