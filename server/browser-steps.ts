@@ -432,7 +432,9 @@ export class BrowserSteps {
         ...(ON_TARGET.has(call.tool) && selector ? [{ body: { action: "isenabled", selector } }, ...(TYPING.has(call.tool) ? [{ body: { action: "evaluate", script: PAGE_SCRIPT } }] : [])] : []),
       ] : [],
       after: [
-        { body: { action: "evaluate", script: typing ? TYPED_PAGE_SCRIPT : PAGE_SCRIPT } },
+        // after() reads the typed page only after a fill or type that succeeded: a refused one reads the plain page.
+        ...(typing ? [{ body: { action: "evaluate", script: TYPED_PAGE_SCRIPT } }] : []),
+        { body: { action: "evaluate", script: PAGE_SCRIPT } },
         ...(typing && selector && !/[\r\n]/u.test(text) ? [{ body: { action: "inputvalue", selector } }] : []),
         ...health,
       ],

@@ -376,6 +376,12 @@ describe("around every bot's browser call", () => {
     expect(planned.daemon.actions().filter((action) => action === "evaluate")).toHaveLength(2);
   });
 
+  it("answers the page read after a fill the engine refused from the plan too", async () => {
+    const planned = await setup({ remote: true, act: () => ({ ok: true, at: 0, ms: 1, value: { isError: true, content: [{ type: "text", text: "not_editable: Element #plain (<div>) cannot be filled" }] } }) });
+    await planned.planned("fill", { selector: "#plain", text: "x" });
+    expect(planned.remoteCalls).toEqual([]);
+  });
+
   it("calls an action whose outcome the plan could not tell lost, and leaves no answers behind for the next call", async () => {
     const planned = await setup({ remote: true, act: () => ({ ok: false, at: 0, ms: 10_000, error: "timed out", timedOut: true }) });
     await expect(planned.planned("click", { selector: "#go" })).rejects.toBeInstanceOf(TransportError);
