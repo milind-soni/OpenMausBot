@@ -10,7 +10,8 @@
 //  &map=0|1 (the picture above the list off or on, whatever SHOW_DEVICE_MAP says)
 //  &updates=1 (Update all: the Mac mini and the Hetzner box can update, this app has one downloaded)
 //  &team=1 (a Team Cloud's admin: the Office network section) &office=add|install (its Add form; a connector's set-up steps)
-//  &updateAll=open|running|done (its dialog with the skipped list open; rows mid-run; rows near the end)
+//  &updateAll=open|running|done|older (its dialog with the skipped list open; rows mid-run; rows near the end; a server too
+//  old to hold its chats, with Update anyway)
 //  &share=open|none (Share this computer opened; with none, no address another device can use) &vpsReach=not-running|asleep|…
 //  (why the Hetzner box can't be reached) &shareLink=1 (a link made, then the access list shows it)
 //  &setup=pick|nohosts|running|failed|done (Add a device → Your own server, set up over SSH; Set up walks the steps)
@@ -116,6 +117,8 @@ const updateView = updateAllShot === "running" ? { running: true, rows: {
   lan: { phase: "failed", since: now - MIN, latest: "0.1.175", failure: failedRun },
   "engines:here": { phase: "done", since: now - MIN },
   app: { phase: "restarting", since: now - 10_000 },
+} } : updateAllShot === "older" ? { running: false, rows: {
+  vps: { phase: "failed", since: now - MIN, latest: "0.1.175", failure: { why: "no-hold" } },
 } } : { running: false, rows: {} };
 const updateSurvey = {
   servers: [
@@ -294,7 +297,7 @@ const click = (selector: string) => document.querySelector<HTMLElement>(selector
 const after = (ms: number, run: () => void) => window.setTimeout(run, ms);
 if (params.get("check") === "1") after(900, () => click("[data-network-action]"));
 if (updateAllShot === "open") after(900, () => { click("[data-update-all]"); after(200, () => click("[data-update-all-skipped]")); });
-if (updateAllShot === "running" || updateAllShot === "done") after(900, () => {
+if (updateAllShot === "running" || updateAllShot === "done" || updateAllShot === "older") after(900, () => {
   document.querySelector("[data-settings-block=group-computers]")?.scrollIntoView({ block: "start" });
   document.body.dataset.shotReady = "";
 });
