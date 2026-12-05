@@ -11,6 +11,7 @@ const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   skillBurger: { title: "settings.features.skillBurger", line: "settings.features.skillBurgerLine" },
   threadTabs: { title: "settings.features.threadTabs", line: "settings.features.threadTabsLine" },
   suggestedReplies: { title: "settings.features.suggestedReplies", line: "settings.features.suggestedRepliesLine" },
+  automationCanvas: { title: "settings.features.automationCanvas", line: "settings.features.automationCanvasLine" },
   skillsLibrary: { title: "settings.features.skillsLibrary", line: "settings.features.skillsLibraryLine" },
   promotions: { title: "settings.features.promotions", line: "settings.features.promotionsLine" },
 };
@@ -54,6 +55,7 @@ export function FeaturesPage() {
         <FeatureRow name="skillBurger" />
         <FeatureRow name="threadTabs" />
         <FeatureRow name="suggestedReplies" />
+        <FeatureRow name="automationCanvas" />
         {ctx.advanced && <FeatureRow name="skillsLibrary" />}
         <FeatureRow name="promotions" />
       </SettingsRows>

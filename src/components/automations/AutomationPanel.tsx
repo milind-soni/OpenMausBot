@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Laptop, Pause, Pencil, Play, RotateCw, Trash2, X } from "lucide-react";
+import { Check, Copy, Laptop, Pause, Pencil, Play, RotateCw, Trash2, Workflow, X } from "lucide-react";
 
 import { automationStatus, automationSubtitle, capital, lastReceived, lastWhen, runLine, STATUS_WORD, webhookCalls, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
@@ -17,12 +17,14 @@ const RECENT = 5;
 const BUTTON = "flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-[13px] font-medium disabled:opacity-50";
 
 /** One automation, simply: its sentence, its status, the last five runs plus any failure not yet seen, and what can be done to it. */
-export function AutomationPanel({ automation, sentence, onClose, onEdit, onDeleted, actions: listActions }: {
+export function AutomationPanel({ automation, sentence, onClose, onEdit, onDeleted, onCanvas, actions: listActions }: {
   automation: Automation;
   sentence: string;
   onClose: () => void;
   onEdit: () => void;
   onDeleted: () => void;
+  /** Opens it as a canvas of steps; absent while the Automation canvas switch is off. */
+  onCanvas?: () => void;
   /** The Automations list's actions, so the list and this panel show one latest refusal between them. */
   actions?: AutomationActions;
 }) {
@@ -63,6 +65,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
           <h2 className="text-[16px] font-semibold leading-snug text-ink">{name || sentence}</h2>
           {name && <p className="mt-0.5 text-[13px] text-ink-secondary">{automationSubtitle(automation, botName)}</p>}
         </div>
+        {onCanvas && <button type="button" onClick={onCanvas} data-automation-canvas-open="" className="rounded-full p-1.5 text-ink-secondary hover:bg-raised hover:text-ink" aria-label={t("automations.canvas.open")} title={t("automations.canvas.open")}><Workflow size={16} aria-hidden="true" /></button>}
         <button type="button" onClick={onClose} className="rounded-full p-1.5 text-ink-secondary hover:bg-raised hover:text-ink" aria-label={t("automations.panel.close")}><X size={16} /></button>
       </div>
 
