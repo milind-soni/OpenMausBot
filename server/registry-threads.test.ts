@@ -11,9 +11,11 @@ import { flushLaterSaves } from "./save-batch.ts";
 import { Store } from "./store.ts";
 import { REGISTRY_SELECTION } from "./testing/registry-diff.ts";
 
+/** structuredClone calls made by `run` as production makes them: without the test-mode check that copies every task. */
 const clones = (run: () => void): number => {
+  vi.stubEnv("VITEST", undefined);
   const spy = vi.spyOn(globalThis, "structuredClone");
-  try { run(); return spy.mock.calls.length; } finally { spy.mockRestore(); }
+  try { run(); return spy.mock.calls.length; } finally { spy.mockRestore(); vi.unstubAllEnvs(); }
 };
 
 describe("a registry change names its threads, and its rollback copies only what it edits", () => {
@@ -52,6 +54,19 @@ describe("a registry change names its threads, and its rollback copies only what
     expect(store.bots.find((candidate) => candidate.id === bot.id)!.tasks).toBe(list);
     expect(store.bots.find((candidate) => candidate.id === bot.id)!.threadId).toBe(active);
     expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).toBe(onDisk);
+  });
+
+  it("fails a test when a change edits a thread its save does not name, and puts that thread back", () => {
+    const tasks = [{ threadId: "a", title: "A" }, { threadId: "b", title: "B" }];
+    const record = { name: "Bot", tasks };
+    const save = vi.fn();
+    expect(() => commitRegistryChange(record, "bots.json", "the thread", save, () => { tasks[0]!.title = "A2"; tasks[1]!.title = "B2"; }, undefined, [tasks[0]!]))
+      .toThrow(/edited threads its save does not name \(b\)/);
+    expect(save).not.toHaveBeenCalled();
+    expect(tasks.map((task) => task.title)).toEqual(["A", "B"]);
+    expect(() => commitRegistryChange(record, "bots.json", "the new thread", save, () => { record.tasks.unshift({ threadId: "c", title: "C" }); }, undefined, []))
+      .toThrow(/edited the thread list in place/);
+    expect(record.tasks.map((task) => task.threadId)).toEqual(["a", "b"]);
   });
 
   it("maps every change onto today's JSON calls: an upsert of the owner, or a deletion written now", () => {

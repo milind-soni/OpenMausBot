@@ -7,7 +7,8 @@ import type { RegistryDurability, RegistryOwner, RegistryStore } from "./registr
 type Thread = { threadId: string };
 
 export interface ThreadChange {
-  /** The threads whose records change; empty: only the owner's own record; undefined: its record or any thread. */
+  /** The threads whose records change; empty: only the owner's own record; undefined: its record or any thread. The
+   * owner's record is written with any of them. */
   readonly ids: readonly string[] | undefined;
   /** The tasks the change edits in place; empty: none (it only assigns a new list or the owner's own fields);
    * undefined: any, so the rollback copies every task. */
@@ -22,7 +23,8 @@ export const threadChanged = (task: Thread): ThreadChange => ({ ids: [task.threa
 export const threadsChanged = (tasks: readonly Thread[]): ThreadChange => ({ ids: tasks.map((task) => task.threadId), touched: tasks });
 /** A new thread goes into a new list; no existing task is edited. */
 export const threadAdded = (task: Thread): ThreadChange => ({ ids: [task.threadId], touched: [] });
-/** These threads leave in a new list; no kept task is edited. */
+/** These threads leave in a new list; no kept task is edited. A thread the deletion opens in their place is named
+ * separately (changedInPlace), since it is not known until the change runs. */
 export const threadsGone = (threadIds: readonly string[]): ThreadChange => ({ ids: threadIds, touched: [], gone: true });
 /** Only the owner's own fields change. */
 export const recordChanged: ThreadChange = { ids: [], touched: [] };

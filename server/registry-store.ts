@@ -47,7 +47,8 @@ export interface RegistryStore {
   upsertThread(owner: RegistryOwner & { kind: "bot" }, threadId: string | undefined, durability: RegistryDurability, write: () => void): void;
   upsertThread(owner: RegistryOwner & { kind: "group" }, threadId: string | undefined, durability: Exclude<RegistryDurability, "later">, write: () => void): void;
   /** `upsertThread` for several threads of one owner: `threadIds` names every thread whose record changed (empty: only
-   * the owner's own record; undefined: its record or any of its threads). */
+   * the owner's own record; undefined: its record or any of its threads). The owner's own record is always written
+   * too, whatever ids are given: a thread change often changes it (the active thread's fields are copied into it). */
   upsertThreads(owner: RegistryOwner & { kind: "bot" }, threadIds: readonly string[] | undefined, durability: RegistryDurability, write: () => void): void;
   upsertThreads(owner: RegistryOwner & { kind: "group" }, threadIds: readonly string[] | undefined, durability: Exclude<RegistryDurability, "later">, write: () => void): void;
   /** An owner's record or one of its threads (`threadId`; undefined: any of them) changed in place with no save of its
@@ -55,7 +56,9 @@ export interface RegistryStore {
   changedInPlace(owner: RegistryOwner, threadId?: string): void;
   /** These threads of one owner leave the registry, and the owner's record may change with them (a new active thread);
    * `write` saves the list without them, synced, before it returns. Called inside message-db's deleteThreads, as its
-   * `beforeCommit`, so the transcripts stay unless this succeeds. */
+   * `beforeCommit`, so the transcripts stay unless this succeeds. A thread the deletion adds (deleteTasks opens a fresh
+   * one when nothing open is left) is not in `threadIds`: it is named with changedInPlace before `write` runs, and a
+   * layout that writes rows must write it in the same commit. */
   deleteThreads(owner: RegistryOwner, threadIds: readonly string[], write: () => void): void;
   /** An owner and all its threads leave the registry; `write` saves the list without it, synced, before it returns. */
   deleteOwner(owner: RegistryOwner, write: () => void): void;
