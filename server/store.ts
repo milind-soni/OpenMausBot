@@ -1697,7 +1697,7 @@ export class Store {
     const changes: Array<{ bot: BotRecord; patch: Partial<BotRecord>; tasks: Partial<TaskRecord>[] }> = [];
     const moves: ComputerEngineMove[] = [];
     for (const bot of this.bots) {
-      const patch: Partial<BotRecord> = {};
+      const patch: Partial<BotRecord> = retired(bot.imageModelSelection) ? { imageModelSelection: undefined } : {};
       const tasks = (bot.tasks ?? []).map((): Partial<TaskRecord> => ({}));
       const botMoved = retired(bot.modelSelection);
       const keepsCloud = options.canWorkOnCloud && options.keepCloud(bot);
