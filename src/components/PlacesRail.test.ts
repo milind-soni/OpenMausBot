@@ -595,7 +595,7 @@ it("a Cloud of the person's own that ended says so on its circle, and its menu o
   expect(workspaces.places).toHaveBeenCalled();
 });
 
-it("a server of the person's own that main offers as home: its menu's one tap starts the move and closes; main's own words when it can't", async () => {
+it("a server of the person's own that main offers as home: its menu asks first, and only yes starts the move; main's own words when it can't", async () => {
   const makeHome = vi.fn(async (_id: string): Promise<{ started: true }> => { throw new Error("Error invoking remote method 'workspaces:make-home': Error: Garage server has other people on it, so your bots stay here."); });
   rail = { places: [
     place("home", "This computer", { kind: "computer", active: true, paint: { swatch: null } }),
@@ -616,12 +616,25 @@ it("a server of the person's own that main offers as home: its menu's one tap st
   expect(row?.textContent).toBe("Make Garage server my homeMoves this computer's bots, chats, memory and routines to Garage server, and this computer then works for it. Tables your bots loaded in Data don't move: they stay on this computer, where your bots can't open them once they live on Garage server.");
   await click(row);
   await settle();
-  expect(makeHome).toHaveBeenCalledWith("garage");
-  expect(host.querySelector("[data-rail-menu] [data-rail-make-home] [role='alert']")?.textContent).toBe("Garage server has other people on it, so your bots stay here.");
-  makeHome.mockResolvedValueOnce({ started: true });
-  await click(host.querySelector("[data-rail-menu] [data-rail-make-home-start]"));
+  expect(host.querySelector("[data-rail-menu]"), "asked: the menu gives way to the question").toBeNull();
+  expect(makeHome).not.toHaveBeenCalled();
+  const dialog = document.body.querySelector("[role='alertdialog']");
+  expect(dialog?.querySelector("h2")?.textContent).toBe("Make Garage server my home");
+  expect(dialog?.textContent).toContain("To go back, remove Garage server from that list");
+  const yes = () => [...document.body.querySelectorAll<HTMLButtonElement>("[role='alertdialog'] button")].find((button) => button.textContent === "Move my bots");
+  await click(yes());
   await settle();
-  expect(host.querySelector("[data-rail-menu]"), "started: the menu closes, and the account says how it goes").toBeNull();
+  expect(makeHome).toHaveBeenCalledWith("garage");
+  expect(document.body.querySelector("[role='alertdialog'] [role='alert']")?.textContent).toBe("Garage server has other people on it, so your bots stay here.");
+  makeHome.mockResolvedValueOnce({ started: true });
+  await click(yes());
+  await settle();
+  expect(document.body.querySelector("[role='alertdialog']"), "started: the question closes, and the account says how it goes").toBeNull();
+  await menuOf("garage");
+  await click(host.querySelector("[data-rail-menu] [data-rail-make-home-start]"));
+  await click([...document.body.querySelectorAll<HTMLButtonElement>("[role='alertdialog'] button")].find((button) => button.textContent === "Cancel"));
+  expect(document.body.querySelector("[role='alertdialog']")).toBeNull();
+  expect(makeHome).toHaveBeenCalledTimes(2);
 });
 
 const ALICE = "alice@example.test", BOB = "bob@example.test";

@@ -1,6 +1,6 @@
 // Dev-only gallery of bringing the bots together on a server of the person's own, served at /one-home-preview.html; not in
 // the packaged app. It mounts the real rail and account line over fake bridges, with no server behind them.
-// ?state=menu|moving|failing|cloud-failing|suggest&skin=midnight|daylight&lang=de
+// ?state=menu|moving|failing|cloud-failing|suggest&skin=midnight|daylight&lang=de&advanced=1
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import type { CloudSendNotice } from "../electron/cloud-send.mjs";
@@ -9,6 +9,7 @@ import { PlacesRail } from "@/components/PlacesRail";
 import { SidebarFooter } from "@/components/SidebarFooter";
 import { TwoPlacesCard } from "@/components/TwoPlacesCard";
 import { loadLocale } from "@/lib/i18n";
+import { setAdvancedMode } from "@/lib/interface-mode";
 import { applySkinChoice, SKIN_IDS, type SkinId } from "@/lib/skins";
 import { initialState, StoreContext, type AppState } from "@/state/store";
 import "./styles.css";
@@ -17,6 +18,7 @@ const params = new URLSearchParams(location.search);
 const stateName = params.get("state") ?? "menu";
 const skin = params.get("skin") ?? "midnight";
 applySkinChoice(SKIN_IDS.includes(skin as SkinId) ? (skin as SkinId) : "midnight");
+setAdvancedMode(params.get("advanced") === "1");
 await loadLocale(params.get("lang") ?? "en");
 
 const rail: RailState = { places: [
@@ -44,8 +46,9 @@ function Gallery() {
     if (stateName !== "menu") return;
     const timer = setInterval(() => {
       const circle = document.querySelector('[data-rail-place="garage"]');
-      if (!circle || document.querySelector("[data-rail-menu]")) return;
+      if (!circle) return;
       circle.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      clearInterval(timer);
     }, 100);
     return () => clearInterval(timer);
   }, []);
