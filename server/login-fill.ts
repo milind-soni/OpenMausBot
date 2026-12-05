@@ -2,7 +2,7 @@
 // the engine's loopback relay (never on a command line), and the bot hears what was filled or why not, never a value.
 import { randomBytes } from "node:crypto";
 
-import { loginLabel, loginOriginCheck, loginPageCheck, loginPlace, loginSite, type LoginPlace, type LoginSource } from "../shared/logins.ts";
+import { loginLabel, loginOriginCheck, loginPageCheck, loginPlace, loginSite, type LoginBots, type LoginPlace, type LoginSource } from "../shared/logins.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import type { SecretHold } from "./browser-secret-hold.ts";
 import type { CodeMiss } from "./email-code.ts";
@@ -13,6 +13,10 @@ export interface FillCandidate extends LoginPlace {
   id: string;
   username: string;
   source: LoginSource;
+  /** Which bots may use this login; a value filled from it is masked only in their text. */
+  bots?: LoginBots;
+  /** The bot whose turn is filling it. */
+  botId?: string;
   secrets(): Promise<{ password: string; totp: TotpKey | null }>;
 }
 
@@ -23,7 +27,7 @@ export interface FillLoginDeps {
   press(key: string): Promise<void>;
   /** A real click on the element a CSS selector names. */
   click(selector: string): Promise<void>;
-  remember(value: string, kind: "password" | "code"): void;
+  remember(value: string, kind: "password" | "code", bots?: LoginBots): void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   turnActive?(): boolean;
@@ -57,6 +61,8 @@ export interface FillLoginInput {
   email?: string;
   /** Submit what was filled; false leaves that to the bot. */
   submit?: boolean;
+  /** The bot whose turn is filling it; the outcome text is scrubbed for that bot. */
+  botId?: string;
   candidates(pageHost: string): Promise<FillCandidate[]>;
   available(): Promise<Array<LoginPlace & { username: string }>>;
   /** Why 1Password's logins may be missing just now. */
@@ -394,11 +400,11 @@ export async function fillLogin(input: FillLoginInput, deps: FillLoginDeps): Pro
   const email = input.email?.trim();
   if (email !== undefined && email !== "") {
     if (!ADDRESS.test(email)) return { ok: false, host: pageHost, text: `${JSON.stringify(email.slice(0, 80))} is not an email address. Call fill_login with the person's whole address.` };
-    return new LoginRun(addressOnly(pageHost, email), { ...runOptions, addressOnly: true }).run();
+    return new LoginRun(addressOnly(pageHost, email, input.botId), { ...runOptions, addressOnly: true }).run();
   }
   const all = await input.candidates(pageHost);
   if (!all.length && deps.emailCode) {
-    const run = new LoginRun(addressOnly(pageHost, ""), { ...runOptions, addressOnly: true });
+    const run = new LoginRun(addressOnly(pageHost, "", input.botId), { ...runOptions, addressOnly: true });
     if (await run.onlyWantsACode()) return run.run();
   }
   if (!all.length) {
@@ -429,8 +435,8 @@ export async function fillLogin(input: FillLoginInput, deps: FillLoginDeps): Pro
 const ADDRESS = /^[^\s@<>()",;:]{1,200}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu;
 
 /** A sign-in with no saved password: it fills on the page's own site. */
-function addressOnly(pageHost: string, email: string): FillCandidate {
-  return { ...loginPlace(pageHost), id: "", username: email, source: "settings", secrets: async () => ({ password: "", totp: null }) };
+function addressOnly(pageHost: string, email: string, botId?: string): FillCandidate {
+  return { ...loginPlace(pageHost), id: "", username: email, source: "settings", ...(botId ? { botId } : {}), secrets: async () => ({ password: "", totp: null }) };
 }
 
 interface Found {
@@ -508,7 +514,7 @@ class LoginRun {
   private outcome(ok: boolean, text: string, held?: SecretHold): FillLoginOutcome {
     const hold = held ?? (this.secretUrl ? { url: this.secretUrl, ms: SECRET_HOLD_MS } : undefined);
     const said = `${text}${this.fromMailbox ? FROM_MAILBOX : ""}`;
-    return { ok, host: this.host, ...(this.addressOnly ? {} : { loginId: this.login.id }), filled: [...this.done], ...(hold ? { held: hold } : {}), ...(this.wantsMailbox ? { wantsMailbox: true } : {}), text: scrubHeldSecrets(said) };
+    return { ok, host: this.host, ...(this.addressOnly ? {} : { loginId: this.login.id }), filled: [...this.done], ...(hold ? { held: hold } : {}), ...(this.wantsMailbox ? { wantsMailbox: true } : {}), text: scrubHeldSecrets(said, this.login.botId) };
   }
 
   /** Every password and code this run filled, on whatever document still has them. */
@@ -662,7 +668,7 @@ class LoginRun {
     const typed: Array<[FilledField, string]> = [];
     let moved = false;
     const typeCode = async (code: string) => {
-      this.deps.remember(code, "code");
+      this.deps.remember(code, "code", this.login.bots);
       const boxes = fields.code === 1 ? 1 : Math.min(fields.code, code.length);
       let last = "";
       for (let index = 0; index < boxes && !moved; index++) if (await fill(`code${index}`, boxes === 1 ? code : code[index]!)) last = `code${index}`;
@@ -678,8 +684,8 @@ class LoginRun {
     if (!moved && (fields.password || fields.code > 0)) {
       this.secrets ??= await this.login.secrets();
       this.checkActive();
-      this.deps.remember(this.secrets.password, "password");
-      if (this.secrets.totp) this.deps.remember(this.secrets.totp.secret, "password");
+      this.deps.remember(this.secrets.password, "password", this.login.bots);
+      if (this.secrets.totp) this.deps.remember(this.secrets.totp.secret, "password", this.login.bots);
     }
     if (!moved && fields.password && this.secrets && await fill("password", this.secrets.password)) typed.push(["password", "password"]);
     if (!moved && fields.code > 0 && this.secrets?.totp) {
