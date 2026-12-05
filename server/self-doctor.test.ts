@@ -42,6 +42,13 @@ describe("the doctor in chat", () => {
     expect(selfReportText("0.1.195", report)).toMatch(/^Setup check of OpenMausBot 0\.1\.195\. It only looked: nothing was changed\./);
   });
 
+  it("carries one line for each check, linked computers too when none are linked, and asks for each to be told", async () => {
+    const text = selfReportText("0.1.195", await runSelfDoctor(facts({ engines: () => [{ id: "claude", name: "Claude", state: "available", signedIn: true }], bots: () => [{ id: "kiwi", name: "Kiwi", instanceId: "claude" }], computers: () => [] }), { owner: true }));
+    expect(text).toContain("[ok] Linked computers: No linked computers.");
+    expect(text.split("\n").filter((line) => line.startsWith("["))).toHaveLength(selfChecks().length);
+    expect(text).toMatch(/Nothing wrong found\. Tell the person in plain words, one short line for each check above\.$/);
+  });
+
   it("tells a member only about their own bot, engine and computers, and runs no server-wide check", async () => {
     const report = await runSelfDoctor(facts({ contradictions: () => ["Skill review is on, but bots may not draft skills."] }), { owner: false, botId: "kiwi" });
     const text = selfReportText("0.1.195", report);

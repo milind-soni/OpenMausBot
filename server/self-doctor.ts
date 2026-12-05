@@ -163,7 +163,7 @@ const computersCheck: SelfCheck = {
   id: "computers", title: "Linked computers", scope: "own",
   look(facts) {
     const computers = facts.computers().filter((computer) => computer.lent);
-    if (!computers.length) return { status: "ok", lines: ["No computer of this person's is linked to this place."] };
+    if (!computers.length) return { status: "ok", lines: ["No linked computers."] };
     const now = facts.now();
     const offline = computers.filter((computer) => !computer.online);
     return {
@@ -274,6 +274,6 @@ export function selfReportText(version: string, report: SelfReport): string {
       ...(check.status !== "ok" && check.instruction ? [`  What to do: ${check.instruction}`] : []),
     ].join("\n")),
     ...(report.skipped.length ? [`Not checked here (${report.skipped.join(", ")}): only the owner sees those, in their own conversation.`] : []),
-    problems.length ? `${problems.length} to look at. Tell the person in plain words, most important first, with where to change it; change nothing yourself unless they ask.` : "Nothing wrong found. Say so in one line.",
+    `${problems.length ? `${problems.length} to look at, most important first, with where to change it; change nothing yourself unless they ask.` : "Nothing wrong found."} Tell the person in plain words, one short line for each check above.`,
   ].join("\n");
 }

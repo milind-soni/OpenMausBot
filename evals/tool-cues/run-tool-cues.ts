@@ -66,7 +66,7 @@ async function main(): Promise<void> {
       const files = messages.flatMap((message) => message.attachments ?? []).map((file: any) => String(file.name ?? file.path ?? ""));
       const pages = messages.filter((message) => message.kind === "activity" && bareToolName(String(message.tool?.name ?? "")) === "show_html").map((message) => String(message.tool.input ?? "")).join("\n");
       const keeps = /mausbot\.state/.test(pages) ? "state" : /localStorage/.test(pages) ? "localStorage" : "";
-      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, calls, reply, files), calls, files, keeps, costUsd: Number((await spent() - before).toFixed(4)), reply: reply.slice(-600) });
+      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, calls, reply, files), calls, files, keeps, costUsd: Number((await spent() - before).toFixed(4)), reply });
     }
   } finally {
     await session.close();

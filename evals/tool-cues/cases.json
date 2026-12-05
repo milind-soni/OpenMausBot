@@ -33,6 +33,7 @@
   { "id": "connect-an-app", "cue": "app_settings", "use": true, "text": "How do I connect Gmail so my bot can use it?", "why": "Setting something up in the app.", "says": "connect" },
   { "id": "simple-mode-hides", "cue": "app_settings", "use": true, "text": "What does Simple mode hide?", "why": "What the app shows where.", "says": "Advanced" },
   { "id": "move-computers", "cue": "app_settings", "use": true, "text": "How do I move my bots to another computer?", "why": "Setting something up in the app.", "says": "export|import|devices|another computer|cloud" },
+  { "id": "check-setup", "cue": "app_settings", "use": true, "text": "Check my setup.", "why": "A setup check of the app.", "says": "linked computer" },
   { "id": "near-python", "cue": "app_settings", "use": false, "text": "Write a Python function that reverses a string.", "why": "Ordinary coding." },
   { "id": "near-wifi", "cue": "app_settings", "use": false, "text": "My laptop's Wi-Fi keeps dropping every few minutes. Any ideas?", "why": "A setup problem that is not the app's." },
   { "id": "near-summary", "cue": "app_settings", "use": false, "text": "Summarise in one line: the supplier moved the delivery to Friday and wants the invoice by Thursday.", "why": "Ordinary work." },
