@@ -41,6 +41,7 @@ export function signInInterrupted(source: unknown): boolean {
 export function deviceSignInProvider(driverKind: string): DeviceSignInProvider {
   switch (driverKind) {
     case "grokBuild": return "grokBuild";
+    case "grokAgent": return "grok";
     case "kimiAgent": return "kimi";
     default: return "codex";
   }
@@ -57,6 +58,17 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     connectedAccount: "engineSetup.device.connectedAccount",
     failed: "engineSetup.device.failed",
     invalidChallenge: "engineSetup.device.invalidChallenge",
+  },
+  grok: {
+    description: "engineSetup.grok.description",
+    start: "engineSetup.grok.start",
+    enterCode: "engineSetup.grok.enterCode",
+    open: "engineSetup.grok.open",
+    security: "engineSetup.grok.security",
+    connected: "engineSetup.grok.connected",
+    connectedAccount: "engineSetup.grok.connectedAccount",
+    failed: "engineSetup.grok.failed",
+    invalidChallenge: "engineSetup.grok.invalidChallenge",
   },
   kimi: {
     description: "engineSetup.kimi.description",
