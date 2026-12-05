@@ -4,7 +4,7 @@ import { listTriggers, parseTriggerRequest, triggerTarget } from "./trigger-tool
 import type { Routine, RoutineRun } from "./routines.ts";
 import type { WebhookTrigger } from "./webhooks.ts";
 import type { AppTrigger } from "../shared/app-triggers.ts";
-import { addHeldSecretScrubber, redactSecretsInText } from "./redact.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecretsInText } from "./redact.ts";
 
 const now = Date.parse("2026-10-17T10:00:00Z");
 const routine = (id: string, botId: string, prompt = "Summarize the inbox."): Routine => ({
@@ -48,6 +48,18 @@ describe("listTriggers", () => {
       expect(JSON.stringify(full)).not.toContain(secret);
       expect(JSON.stringify(full)).not.toContain("fixture-password");
       expect(listTriggers(input).triggers![0]!.instructionsRedacted).toBe(true);
+    } finally { remove(); }
+  });
+
+  it("scrubs a stored run for its own bot only", () => {
+    const remove = addHeldSecretScrubber((text, botId) => botId === "bot-a" ? text.replaceAll("cherry", HELD_SECRET_MASK) : text);
+    try {
+      const runA = run("x1", "r1", "bot-a", "The word is cherry.");
+      const runB = run("x2", "r2", "bot-b", "The word is cherry.");
+      const listedA = listTriggers({ botId: "bot-a", routines: [routine("r1", "bot-a")], webhooks: [], runs: [runA, runB], timeZone: "UTC", now });
+      const listedB = listTriggers({ botId: "bot-b", routines: [routine("r2", "bot-b")], webhooks: [], runs: [runA, runB], timeZone: "UTC", now });
+      expect(JSON.stringify(listedA)).not.toContain("cherry");
+      expect(JSON.stringify(listedB)).toContain("The word is cherry.");
     } finally { remove(); }
   });
 

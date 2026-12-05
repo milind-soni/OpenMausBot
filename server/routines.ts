@@ -1293,9 +1293,9 @@ export class RoutineManager {
       }
       this.clock.work(run, this.now());
     } else if (event.type === "item.completed" && event.itemType === "assistant_text") {
-      run.output = keptRunOutput(run.output, redactSecretsInText(event.text).trim(), 2_000);
+      run.output = keptRunOutput(run.output, redactSecretsInText(event.text, run.botId).trim(), 2_000);
     } else if (event.type === "runtime.error") {
-      Object.assign(run, runLineFields("error", event.message, event.text));
+      Object.assign(run, runLineFields("error", event.message, event.text, run.botId));
       this.failureFacts.set(run.id, engineFacts(event));
     } else if (event.type === "turn.completed") {
       if (this.closing && (!event.ok || event.stopReason === "cancelled" || event.stopReason === "interrupted")) return null;
@@ -1352,7 +1352,7 @@ export class RoutineManager {
         ["running", "waiting"].includes(candidate.status),
     );
     if (!run || status === "working") return null;
-    const safeDetail = redactSecretsInText(detail).trim();
+    const safeDetail = redactSecretsInText(detail, run.botId).trim();
     run.goalStatus = status;
     if (status === "failed" || status === "blocked" || status === "limit-reached") {
       this.failRun(
@@ -1393,7 +1393,7 @@ export class RoutineManager {
   }
 
   private failRun(run: RoutineRun, message: string, status: "failed" | "missed" = "failed", alert?: RoutineAlert | null) {
-    Object.assign(run, { status, attention: undefined, error: redactSecretsInText(message).slice(0, 500), finishedAt: this.now() } satisfies Partial<RoutineRun>);
+    Object.assign(run, { status, attention: undefined, error: redactSecretsInText(message, run.botId).slice(0, 500), finishedAt: this.now() } satisfies Partial<RoutineRun>);
     const routine = this.routines.find((candidate) => candidate.id === run.routineId), spaced = status === "failed" ? noStartAlert(routine, this.runs, run) ?? failureSpacingAlert(routine, this.runs, run) : undefined;
     this.saveLater(); this.emitRun(run);
     const repeat = !run.lendingRefused && (failsLikeLastOutcome(this.runs, run) || (run.checkKey !== undefined && outcomesNewestFirst(this.runs, run.routineId, run.id)[0]?.status === "failed"));

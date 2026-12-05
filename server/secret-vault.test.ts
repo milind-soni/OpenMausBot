@@ -85,10 +85,12 @@ describe("secretRef", () => {
     expect(vault.redeem({ env: { K: ref } }, ATLAS, MCP, "env").ok).toBe(true);
   });
 
-  it("masks a live value in any text redaction sees", () => {
+  it("masks a live value only for the bot it was handed to", () => {
     const vault = new SecretVault(clock);
     vault.saveRef(ATLAS, "card-1", "Notion key", "ntn_canary_value");
     expect(vault.scrub("token=ntn_canary_value; url=ntn_canary_value")).not.toContain("ntn_canary_value");
+    expect(vault.scrub("ntn_canary_value", "atlas")).toBe(HELD_SECRET_MASK);
+    expect(vault.scrub("ntn_canary_value", "other")).toBe("ntn_canary_value");
     now += SECRET_FILE_TTL_MS;
     expect(vault.scrub("ntn_canary_value")).toBe("ntn_canary_value");
   });
