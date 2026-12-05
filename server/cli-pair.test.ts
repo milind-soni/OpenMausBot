@@ -186,6 +186,13 @@ describe("the phone-app link `openmausbot pair --phone android` scans", () => {
     expect(await runPair({ ...options, label: "Pixel" })).toBe(0);
     expect(printed()).toContain(`https://proxy.example.test/omb/pair#code=${code}`);
   });
+
+  it("gives the code the admin's --label, which names the person once their phone redeems it", async () => {
+    pairingResponse({ url: null, inviteUrl: null });
+    expect(await runPair({ ...options, phone: "ios", label: "Jessica" })).toBe(0);
+    const posted = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/api/auth/pairing") && init?.method === "POST");
+    expect(JSON.parse(String(posted![1]!.body))).toEqual({ label: "Jessica", scopes: ["client"] });
+  });
 });
 
 describe("pair --ttl", () => {
