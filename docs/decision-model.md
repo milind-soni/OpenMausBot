@@ -141,7 +141,8 @@ timeouts independently. In `config.json`, the fields are
 Each takes whole milliseconds from 50 through 30,000. When omitted, each
 defaults to 5,000 ms on Workers AI and 1,500 ms on other providers. A longer
 timeout gives the model more time to decide but can delay the first reply.
-If Auto effort times out, the turn uses the bot model's default effort.
+If Auto effort times out, the turn sends no effort. A Codex thread or live
+Grok session keeps the effort from the last turn that set one.
 
 A reply whose speaker the decision model picked shows a small line under it:
 *Picked by Jev · 94%*, *Picked by OpenRouter · 94%* or

@@ -1,7 +1,9 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { createSettingsRegistry, type RegistryDeps } from "../app-settings/registry.ts";
 import { CONFIG_PATCH_FIELDS, DATA_DIR, loadConfig } from "../config.ts";
+import { describeDecider } from "../decider/index.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { patchMayChangeEngineStatus } from "./config-engine-effect.ts";
 import { createConfigRoutes, type ConfigRouteDeps } from "./config.ts";
@@ -145,6 +147,29 @@ describe("saving config and the engines' status", () => {
     await expect(save({ decider: { timeouts: { roomRoutingMs: 49 } } })).rejects.toThrow("decider.timeouts.roomRoutingMs");
     expect(cfg.decider?.timeouts).toEqual(timeouts);
     expect(loadConfig().decider?.timeouts).toEqual(timeouts);
+  });
+
+  it("restores the ai.routing Undo snapshot and clears a timeout override it did not contain", async () => {
+    const { cfg, save } = routes();
+    const roomTimeout = { roomRoutingMs: 2_500 };
+    expect(await save({ decider: { timeouts: roomTimeout } })).toEqual([200]);
+    const entry = createSettingsRegistry({
+      cfg: () => cfg,
+      saveConfig: async (patch) => {
+        expect(await save(JSON.parse(JSON.stringify(patch)))).toEqual([200]);
+        return null;
+      },
+    } as RegistryDeps).find((setting) => setting.id === "ai.routing");
+    if (entry?.tier !== "safe") throw new Error("ai.routing is not writable");
+
+    const change = entry.value.parse({ timeouts: { turnEffortMs: 1_000 } });
+    const before = entry.current(change);
+    expect(await entry.write(change)).toBeNull();
+    expect(loadConfig().decider?.timeouts).toEqual({ ...roomTimeout, turnEffortMs: 1_000 });
+
+    expect(await entry.write(before)).toBeNull();
+    expect(loadConfig().decider?.timeouts).toEqual(roomTimeout);
+    expect(describeDecider(cfg).timeouts).toEqual({ ...roomTimeout, turnEffortMs: 1_500 });
   });
 
   it("switches only bots that use the default VPS server when the default SSH alias changes", async () => {

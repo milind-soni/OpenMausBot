@@ -2,7 +2,7 @@ import { userError, type UserError } from "../user-errors.ts";
 import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts.ts";
 // Never throws into a turn: every failure comes back as { ok: false, reason }. The included relay
 // token goes only to the relay's URL, and only with requests the relay accepts.
-import type { AppConfig } from "../config.ts";
+import type { AppConfig, ConfigPatch } from "../config.ts";
 import { deciderCredential } from "../included-services.ts";
 import {
   customAccount, geminiAccount, helpersOn, includedAccount, jevAccount, openrouterAccount, sharedOpenRouterKey, workersAiAccount, type HelperAccount,
@@ -148,11 +148,11 @@ const KEY_FIELDS = ["key", "workersAiToken", "openrouterKey", "customKey"] as co
  * models and their jobs on; clearing the last key with nothing to fall back on switches them off. A save that ends switched on
  * also lifts a `provider: "off"`, which Settings has no control for. */
 export function deciderSavePatch(
-  patch: Partial<DeciderConfig>,
+  patch: NonNullable<ConfigPatch["decider"]>,
   current: DeciderConfig | undefined,
   fallback: DeciderKeyFallback = {},
 ): { ok: true; patch: Partial<DeciderConfig> } | ({ ok: false } & UserError) {
-  const next: Partial<DeciderConfig> = { ...patch };
+  const { replaceTimeouts, ...next } = patch;
   for (const field of [...KEY_FIELDS, "workersAiAccountId"] as const) if (typeof patch[field] === "string") next[field] = patch[field].trim();
   const saving = KEY_FIELDS.some((field) => Boolean(next[field]));
   const clearing = KEY_FIELDS.some((field) => next[field] === "");
@@ -162,7 +162,7 @@ export function deciderSavePatch(
     after("key") || after("openrouterKey") || (after("workersAiToken") && after("workersAiAccountId")) || (after("customKey") && after("customBaseUrl")),
   );
   const fallbackHere = fallback.included === true || fallback.shared === true;
-  if (patch.timeouts) next.timeouts = { ...current?.timeouts, ...patch.timeouts };
+  if (patch.timeouts && !replaceTimeouts) next.timeouts = { ...current?.timeouts, ...patch.timeouts };
   if (patch.openrouterModel !== undefined && patch.openrouterApi === undefined) next.openrouterApi = "chat";
   if (next.workersAiToken && !after("workersAiAccountId")) return { ok: false, ...userError("serverError.decider.accountRequired") };
   if (next.customKey && !customEndpoint(after("customBaseUrl"), CUSTOM_DEFAULT_API)) return { ok: false, ...userError("serverError.decider.baseUrlRequired") };

@@ -445,6 +445,24 @@ describe("DecisionModelSettings", () => {
       expect(render().html).toContain("OpenRouter rejected this key. Check it at openrouter.ai/keys.");
     });
 
+    it("uses the saved timeout for a pending test verdict", async () => {
+      fixture.config = openrouter({ configured: true, enabled: true, timeouts: { roomRoutingMs: 2_500, turnEffortMs: 1_000 } });
+      const pending = Promise.withResolvers<{ ok: true; latencyMs: number }>();
+      fixture.api.mockReturnValueOnce(pending.promise);
+      click(render().test);
+      fixture.api.mockResolvedValueOnce(openrouter({ configured: true, enabled: true, timeouts: { roomRoutingMs: 3_000, turnEffortMs: 1_000 } }));
+      (render().roomTimeout.props.onSave as (ms: number) => void)(3_000);
+      await flush();
+      expect(render().roomTimeout.props.saved).toBe(3_000);
+
+      pending.resolve({ ok: true, latencyMs: 2_700 });
+      await flush();
+      const view = render();
+      expect(view.html).not.toContain("slower than");
+      expect(view.html).toContain("OpenRouter answered in 2700 ms.");
+      expect(view.test.props.disabled).toBe(false);
+    });
+
     describe("with the OpenRouter key from API keys", () => {
       it("uses it with nothing to enter: labelled, linked, switchable, with no key to clear", async () => {
         fixture.config = openrouter(SHARED);

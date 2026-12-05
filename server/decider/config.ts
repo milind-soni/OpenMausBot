@@ -71,6 +71,8 @@ export const deciderConfigSchema = z.object({
   timeouts: z.object({ roomRoutingMs: optionalTimeout, turnEffortMs: optionalTimeout }).optional(),
 });
 
+export const deciderPatchSchema = deciderConfigSchema.extend({ replaceTimeouts: z.boolean().optional() });
+
 /** The decision model; see `deciderConfigSchema`. */
 export interface DeciderConfig {
   enabled?: boolean;

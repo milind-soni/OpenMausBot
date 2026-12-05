@@ -209,7 +209,7 @@ export function DecisionModelSettings() {
   const [switching, setSwitching] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [verdict, setVerdict] = useState<{ ok: boolean; text: string } | null>(null);
+  const [verdict, setVerdict] = useState<{ ok: boolean; text: string; routingLatencyMs?: number } | null>(null);
   const [models, setModels] = useState<ModelList | null>(null);
   const [more, setMore] = useState(false);
   const draft = value.trim();
@@ -292,13 +292,10 @@ export function DecisionModelSettings() {
       setVerdict(result.ok
         ? {
           ok: true,
-          text: openrouter || custom || testingShared || testingGemini
-            ? [
-              t(testingGemini ? "decider.gemini.test.ok" : custom ? "decider.custom.test.ok" : testingShared ? "decider.openrouter.test.okShared" : "decider.openrouter.test.ok", { ms: String(result.latencyMs) }),
-              ...(timeouts && result.latencyMs > timeouts.roomRoutingMs
-                ? [t("decider.test.overRoutingBudget", { ms: timeouts.roomRoutingMs })] : []),
-            ].join(" ")
-            : t("decider.test.ok", { ms: String(result.latencyMs) }),
+          ...(openrouter || custom || testingShared || testingGemini ? {
+            text: t(testingGemini ? "decider.gemini.test.ok" : custom ? "decider.custom.test.ok" : testingShared ? "decider.openrouter.test.okShared" : "decider.openrouter.test.ok", { ms: String(result.latencyMs) }),
+            routingLatencyMs: result.latencyMs,
+          } : { text: t("decider.test.ok", { ms: String(result.latencyMs) }) }),
         }
         : { ok: false, text: testingGemini
           ? t(result.reason === "rejected" ? "decider.gemini.error.rejected" : "decider.error.other")
@@ -311,6 +308,9 @@ export function DecisionModelSettings() {
   };
 
   const keyLabel = t(COPY[provider].keyLabel);
+  const routingWarning = verdict?.routingLatencyMs !== undefined && timeouts && verdict.routingLatencyMs > timeouts.roomRoutingMs
+    ? t("decider.test.overRoutingBudget", { ms: timeouts.roomRoutingMs })
+    : null;
   const keyStatus = included
     ? t("keys.includedWithCloudPro")
     : usingShared
@@ -440,7 +440,7 @@ export function DecisionModelSettings() {
           <SettingsFormFoot status={<span className="flex flex-col gap-1">
             <span role="status" className="flex items-center"><StatusDot tone={configured ? "success" : null} />{!configured && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{keyStatus}</span>
             {error && <span role="alert" className="text-danger">{error}</span>}
-            {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}</span>}
+            {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}{routingWarning && ` ${routingWarning}`}</span>}
           </span>}>
             <button
               type="button"
