@@ -95,7 +95,7 @@ export interface AcpConfig {
 
 /** Per-CLI specifics plugged into the shared ACP runtime; `askTool` is the native tool `questionRequests` come from. */
 export interface AcpSupport extends AcpDriverHooks, QuietHints {
-  questionRequests?: Readonly<Record<string, AcpQuestionRequest>>; askTool?: string;
+  questionRequests?: Readonly<Record<string, AcpQuestionRequest>>; askTool?: string; /** No approval requests: This computer only on a Full access turn. */ localComputerFullAccessOnly?: boolean;
   /** Verified native catalog parameters, applied before both new and restored sessions. */
   toolScopeSessionParams?(turn: SendTurnInput, initializeResult: unknown, hasMcp: boolean,
     context: { config: AcpConfig; env: Record<string, string | undefined>; cwd: string }): Record<string, unknown>;
@@ -858,7 +858,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           ? config
           : { ...config, fullAuto: turn.approvalMode === "full" && supportsApprovalMode(DRIVER_KIND, "full") };
         const controlsHost = turn.integrations?.localComputer?.scope === "local-computer";
-        if (controlsHost && turnConfig.fullAuto && turn.approvalMode !== "full") {
+        if (controlsHost && (turnConfig.fullAuto || support.localComputerFullAccessOnly) && turn.approvalMode !== "full") {
           throw new Error("local computer control requires interactive provider approvals");
         }
         const turnId = retryOf ?? newId();
