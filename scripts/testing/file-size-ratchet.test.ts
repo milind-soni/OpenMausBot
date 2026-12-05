@@ -22,7 +22,7 @@ const LINES: Record<string, number> = {
   "server/store.ts": 2246,
   "src/components/Sidebar.tsx": 1639,
   "server/drivers/claude.ts": 1794,
-  "server/drivers/acp/core.ts": 1531,
+  "server/drivers/acp/core.ts": 1514,
   "server/drivers/codex.ts": 1570,
   "server/routines.ts": 1544,
   "src/components/ComputerPanel.tsx": 1778,
