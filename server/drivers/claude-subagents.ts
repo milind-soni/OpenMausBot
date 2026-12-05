@@ -24,6 +24,7 @@ const usageOf = (usage: any): SubagentUsage | undefined => usage ? ({
 export function createClaudeSubagents(emit: (event: SubagentEvent) => void) {
   const owners = new Map<string, string>();
   const parents = new Map<string, string>();
+  const parentAgents = new Map<string, string>();
   const running = new Set<string>();
   const live = new Map<string, string>();
 
@@ -68,7 +69,10 @@ export function createClaudeSubagents(emit: (event: SubagentEvent) => void) {
         });
         // A child's own Agent/Task call becomes a sibling row under the same main step, with its frames
         // routed to that nested owner instead of this child's transcript.
-        if (block.name === "Agent" || block.name === "Task") start(block, parents.get(agentId) ?? agentId);
+        if (block.name === "Agent" || block.name === "Task") {
+          start(block, parents.get(agentId) ?? agentId);
+          parentAgents.set(block.id, agentId);
+        }
       }
       const model = typeof frame.message?.model === "string" ? frame.message.model : undefined;
       const usage = usageOf(frame.message?.usage);
@@ -91,6 +95,9 @@ export function createClaudeSubagents(emit: (event: SubagentEvent) => void) {
       if (block.tool_use_id === agentId) {
         running.delete(agentId);
         emit({ type: "subagent.completed", agentId, status: block.is_error ? "failed" : "done", ...(output !== undefined ? { output } : {}) });
+        const parent = parentAgents.get(agentId);
+        if (parent) emit({ type: "subagent.updated", agentId: parent, entries: [{ kind: "tool", itemId: agentId, ok: !block.is_error, ...(output !== undefined ? { output } : {}) }] });
+        parentAgents.delete(agentId);
         return;
       }
       const entry: SubagentEntry = {
@@ -113,6 +120,7 @@ export function createClaudeSubagents(emit: (event: SubagentEvent) => void) {
       running.clear();
       owners.clear();
       parents.clear();
+      parentAgents.clear();
       live.clear();
     },
   };

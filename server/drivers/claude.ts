@@ -1162,12 +1162,12 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           clearTimeout(session.turn.continuationSilence);
           session.turn.continuationSilence = null;
         }
-        if (claudeSubagentFrame(subagents, o)) return;
         // Stop asked: nothing the CLI says before it reads the interrupt is shown, as a stopped process said nothing more.
         if (session.turn?.stopRequested && (o.type === "assistant" || o.type === "stream_event")) {
-          for (const b of o.type === "assistant" && Array.isArray(o.message?.content) ? o.message.content : []) if (b?.type === "tool_use") unshownTools.add(b.id);
+          if (!o.parent_tool_use_id) for (const b of o.type === "assistant" && Array.isArray(o.message?.content) ? o.message.content : []) if (b?.type === "tool_use") unshownTools.add(b.id);
           return;
         }
+        if (claudeSubagentFrame(subagents, o)) return;
         switch (o.type) {
           case "system":
             if (o.subtype === "init") {

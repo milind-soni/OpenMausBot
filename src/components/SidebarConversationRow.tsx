@@ -1,8 +1,7 @@
 import { useRef, type ComponentProps } from "react";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOnScreen } from "@/lib/on-screen";
-import { currentTaskBot, type Bot, type InstanceInfo, type Message } from "@/state/store";
-import { useStoreSelector } from "@/state/store-select";
+import { currentTaskBot, visibleMessages, type Bot, type InstanceInfo } from "@/state/store";
 import { useSidebarRecentMessages } from "./bot-panel/Conversations";
 import { lastLine } from "./sidebar-preview";
 import { SidebarThreadRow } from "./SidebarThreadRow";
@@ -14,18 +13,7 @@ type Props = ComponentProps<typeof SidebarThreadRow> & { bot: Bot; instances: In
 export function SidebarConversationRow({ bot, instances, generation, ...props }: Props) {
   return useAdvancedMode()
     ? <PreviewedThreadRow bot={bot} instances={instances} generation={generation} {...props} />
-    : <SimpleThreadRow bot={bot} generation={generation} {...props} />;
-}
-
-export function useWorkingMessages(bot: Bot, visible: readonly Message[]): readonly Message[] {
-  const task = bot.tasks?.find((candidate) => candidate.busy && candidate.threadId !== bot.threadId);
-  const generation = useStoreSelector((state) => task ? state.transcriptGeneration[task.threadId] ?? 0 : 0);
-  return useSidebarRecentMessages(bot, task ?? { threadId: bot.threadId }, Boolean(task), generation) ?? visible;
-}
-
-function SimpleThreadRow({ bot, generation, ...props }: Omit<Props, "instances">) {
-  const messages = useSidebarRecentMessages(bot, props.task, Boolean(props.task.busy), generation);
-  return <SidebarThreadRow {...props} subagentMessages={messages} />;
+    : <SidebarThreadRow {...props} subagentMessages={props.task.threadId === bot.threadId ? visibleMessages(bot) : undefined} />;
 }
 
 function PreviewedThreadRow({ bot, instances, generation, ...props }: Props) {

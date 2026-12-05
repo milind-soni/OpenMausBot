@@ -12,7 +12,7 @@ import { TurnAuthenticationRefusedError, type ProviderInstance, type RuntimeEven
 import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS } from "./claude-background.ts";
-import { claudeSubagentFrame, createClaudeSubagents } from "./claude-subagents.ts";
+import { claudeSubagentFrame, createClaudeSubagents, handleClaudeUserFrame } from "./claude-subagents.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
 import {
   autoCompactWindow,
@@ -544,8 +544,13 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     claudeSubagentFrame(subagents, { type: "stream_event", parent_tool_use_id: "inner", event: { type: "content_block_delta", delta: { type: "text_delta", text: "nested" } } });
     expect(events.filter((event) => event.type === "subagent.updated").at(-1)).toMatchObject({ agentId: "inner", liveText: "nested" });
 
+    handleClaudeUserFrame({ frame: { type: "user", parent_tool_use_id: "outer", message: { content: [{ type: "tool_result", tool_use_id: "inner", content: "inner done" }] } }, subagents, ownScreenToolIds: new Set(), emit: (event) => events.push(event as Record<string, unknown>) });
+    expect(events.filter((event) => event.type === "subagent.updated" && event.agentId === "outer" && event.entries).at(-1)).toMatchObject({ entries: [{ kind: "tool", itemId: "inner", ok: true }] });
+
+    expect(events.find((event) => event.type === "subagent.completed" && event.agentId === "inner")).toMatchObject({ status: "done" });
+    subagents.start({ id: "still-open", name: "Agent", input: { description: "Still open" } });
     subagents.settle("turn-a");
-    expect(events.find((event) => event.type === "subagent.completed" && event.agentId === "inner")).toMatchObject({ turnId: "turn-a", status: "failed" });
+    expect(events.find((event) => event.type === "subagent.completed" && event.agentId === "still-open")).toMatchObject({ turnId: "turn-a", status: "failed" });
   });
 
   it("passes on a running tool's heartbeat as tool activity, so a long tool is not taken for a stall", async () => {

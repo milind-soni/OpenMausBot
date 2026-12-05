@@ -68,7 +68,7 @@ export function SubagentList({ agents }: { agents: readonly SubagentRecord[] }) 
                 ))}
               </section>}
               {agent.liveText && <p dir="auto" aria-live="polite" data-testid="subagent-live-text" className="whitespace-pre-wrap break-words text-ink">{agent.liveText}</p>}
-              {!agent.entries.length && agent.status === "running" && <p className="text-[12px]">{t("subagents.noActivity")}</p>}
+              {!agent.entries.length && !agent.liveText && agent.status === "running" && <p className="text-[12px]">{t("subagents.noActivity")}</p>}
               {agent.output && <section>
                 <h4 className="mb-1 text-[12px] font-medium">{t("subagents.finalReport")}</h4>
                 <pre dir="auto" className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{agent.output}</pre>
