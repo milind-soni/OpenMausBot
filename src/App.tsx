@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Loader2, Menu } from "lucide-react";
 import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { useWelcomeViewer } from "@/components/onboarding/welcome-viewer";
@@ -14,6 +15,7 @@ import { cloudSignInDue, noEnginesDue, spotlightsQuiet, workedEarlier, type Welc
 import { LiveCallHost } from "@/components/LiveCallHost";
 import { ThreadRefsProvider } from "@/components/ThreadRefs";
 import { initAnalytics } from "@/lib/analytics";
+import { serverPrivacyArrived } from "@/lib/usage-data";
 import { useAppLoadSignal } from "@/lib/app-load";
 import { cloudAccountBridge, openCloudOnWeb } from "@/lib/cloud-add-web";
 import { parseComputerHelp } from "@/lib/computer-control";
@@ -69,7 +71,7 @@ import { cloudFirstRun, cloudWelcomeVisible, useCloudWelcome } from "@/lib/cloud
 import { engineReady } from "@/components/EngineLibrary";
 import { CommandPalette } from "@/components/CommandPalette";
 import { t } from "@/lib/i18n";
-import { botCycleStep, shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
+import { botCycleStep, isFocusComposerShortcut, shouldOpenKeyboardShortcuts } from "@/lib/keyboard-shortcuts";
 import { isStartFreshShortcut, startFreshRefusal } from "@/lib/start-fresh";
 import { useThreadCycleKeys } from "@/components/thread-cycle";
 import { effectiveLanguage, useLanguageChoice, usePageLanguage } from "@/lib/language-preference";
@@ -246,6 +248,12 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       if (shouldOpenKeyboardShortcuts(e)) {
         e.preventDefault();
         dispatch({ type: "toggleShortcuts", open: true });
+        return;
+      }
+      if (isFocusComposerShortcut(e)) {
+        // Only when there is a composer to go to: anywhere else the key stays the browser's.
+        const composer = document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea:not([disabled])');
+        if (composer) { e.preventDefault(); requestAnimationFrame(() => composer.focus()); }
         return;
       }
 
@@ -569,6 +577,18 @@ function AppLoadSignal() {
   return null;
 }
 
+/** Tells this page's analytics what the server's privacy switches are, each time its settings arrive. */
+function ServerPrivacy() {
+  const { loaded, sent, offTheGrid, usageData, usageDataForcedBy, dailyCheckin } = useStoreSelector((s) => ({ loaded: s.config !== null, sent: Boolean(s.config?.privacy),
+    offTheGrid: s.config?.privacy?.offTheGrid === true, usageData: s.config?.privacy?.usageData !== false, usageDataForcedBy: s.config?.privacy?.usageDataForcedBy,
+    dailyCheckin: s.config?.privacy?.dailyCheckin !== false }), sameFields);
+  useEffect(() => {
+    if (loaded) serverPrivacyArrived(sent ? { offTheGrid, usageDataChoice: usageData, dailyCheckinChoice: dailyCheckin, usageData, dailyCheckin,
+      ...(usageDataForcedBy ? { usageDataForcedBy } : {}) } : undefined);
+  }, [loaded, sent, offTheGrid, usageData, usageDataForcedBy, dailyCheckin]);
+  return null;
+}
+
 function Application() {
   useEffect(() => {
     initAnalytics();
@@ -578,6 +598,7 @@ function Application() {
     <DesktopCapabilitiesProvider>
       <StoreProvider>
         <AppLoadSignal />
+        <ServerPrivacy />
         <ThreadRefsProvider>
           <Shell viewer={viewer} />
         </ThreadRefsProvider>

@@ -120,19 +120,19 @@ the Gemini voice key. The provider's card says so and offers to remove it.
 Nothing is moved or deleted when you update.
 
 Each key goes only to its own provider; a missing key is never borrowed from
-another one. Signing in to a ChatGPT, Claude, Gemini, Grok or Copilot
+another one. Signing in to a ChatGPT, Claude, Gemini, Grok Build or Copilot
 subscription does not give API access, so it does not configure any of these.
 
 ## Engines with their own image tool
 
-Two engines can make images under the person's own sign-in, with no provider
-set up here. Settings → AI → Images says which signed-in AIs can, one line
+Codex can make images under the person's own sign-in, with no provider set
+up here. Settings → AI → Images says which signed-in AIs can, one line
 each, and which need a provider here.
 
 | Sign-in | Own image tool | Plan |
 | --- | --- | --- |
 | Codex signed in with ChatGPT (`codex login`, or an added ChatGPT account that signs in with a code) | `image_gen.imagegen` | the ChatGPT plan; not on Free |
-| Grok signed in to grok.com | `image_gen`, `image_edit` (and video tools) | needs SuperGrok; a free or X Basic account gets a line asking to upgrade instead of an image |
+| Grok Build | none used yet: OpenMausBot does not attach images Grok Build's SDK makes | |
 | ChatGPT plan ("Continue with ChatGPT" in Settings) | none | |
 | Claude, Gemini, Antigravity | none | |
 | Codex with an API key, a custom endpoint or company billing | none | |
@@ -156,24 +156,14 @@ The same limits hold:
 - **Only for a person**: a turn no person's message started (a routine, a
   check-back, a webhook, an app, a guest, a room goal's coordinator) starts
   the engine with its image tool off (`features.image_generation=false` for
-  Codex; `GROK_IMAGE_GEN`, `GROK_IMAGE_EDIT` and `GROK_VIDEO_GEN` set to
-  `false` for Grok). Titles, suggested replies and other background calls run
-  with them off too.
+  Codex). Titles, suggested replies and other background calls run with it
+  off too.
 - **A day's images**: once today's 50 are made, turns start with the tool off.
 - **Images per reply**: the engine's tool cannot be stopped mid-turn, so an
   image past the limit is already made; it is not attached, and the chat
   shows a line saying why. The same holds for an image from a turn no person
   started, and for one made after the day's cap was reached during the turn.
 - A bot whose person turned off **Images** in its tools gets neither tool.
-
-Grok saves an image under its own session folder
-(`~/.grok/sessions/<folder>/<session>/images/<n>.jpg`) and reports the path.
-OpenMausBot reads it only from an `images` folder there, only a regular JPEG,
-PNG or WebP file up to 10 MB once links are resolved, and attaches it to the
-reply.
-Grok's videos are not attached: the bot is told to copy one into its working
-folder and send it with `attach_file`. A video Grok uploaded to a link
-instead is never fetched.
 
 ## When the backup is used
 

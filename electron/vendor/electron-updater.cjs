@@ -14353,8 +14353,7 @@ var require_AppUpdater = __commonJS({
           this.clientPromise = this.configOnDisk.value.then((it) => (0, providerFactory_1.createClient)(it, this, this.createProviderRuntimeOptions()));
         }
         const client = await this.clientPromise;
-        const stagingUserId = await this.stagingUserIdPromise.value;
-        client.setRequestHeaders(this.computeFinalHeaders({ "x-user-staging-id": stagingUserId }));
+        client.setRequestHeaders(this.computeFinalHeaders({}));
         return {
           info: await client.getLatestVersion(),
           provider: client

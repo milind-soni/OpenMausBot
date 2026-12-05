@@ -5,7 +5,7 @@ import { compactAdvertisedSchema } from "./advertised-schema.ts";
 import { cliDrops } from "./testing/cli-tool-drop.ts";
 import {
   cutText, definitionBytes, withCompactSchemas, withDescriptionLevel, definitionListBytes, fitToolListToShare, PROTECTED_TOOLS, TOOL_DESCRIPTION_FLOOR, TOOL_DESCRIPTION_MIN, toolListShare, toolListShareProfile,
-  toolsForShareProfile, toolsListResultForShareProfile, type ListedTool,
+  toolsForShareProfile, toolsListResultForShareProfile, unfitNote, type ListedTool,
 } from "./tool-list-budget.ts";
 
 type Json = Record<string, unknown>;
@@ -93,17 +93,23 @@ describe("fitting a list into its share", () => {
     });
   });
 
-  it("over its share even at its shortest, keeps every tool and shrinks the protected ones, so the CLI's largest-first drop takes others first", () => {
-    const fitted = fitToolListToShare(agents, 14_000);
-    expect(fitted.fits).toBe(false);
-    expect(names(fitted.tools)).toEqual(names(agents));
+  it("over its share even at its shortest, leaves out its largest other tools until it fits, and keeps every protected one", () => {
+    const share = 14_000;
     const shortest = withDescriptionLevel(withCompactSchemas(agents), { parameters: 0, tools: TOOL_DESCRIPTION_MIN, annotations: true });
-    // Past the largest unprotected tool, trigger (23 named fields) is next: shrinking cannot take it lower without hiding fields.
-    const overBy = 1_000;
-    expect(cliDrops(shortest, definitionListBytes(shortest) - overBy).filter((name) => PROTECTED_TOOLS.includes(name))).not.toEqual([]);
-    const dropped = cliDrops(fitted.tools, fitted.bytes - overBy);
-    expect(dropped.length).toBeGreaterThan(0);
-    expect(dropped.filter((name) => PROTECTED_TOOLS.includes(name))).toEqual([]);
+    // Left to the CLI, the protected tools go first: they are the ones still whole when everything else has shrunk.
+    expect(cliDrops(shortest, share).filter((name) => PROTECTED_TOOLS.includes(name))).toContain("coordinate_bots");
+    const fitted = fitToolListToShare(agents, share);
+    expect(fitted.fits).toBe(false);
+    expect(fitted.bytes).toBeLessThanOrEqual(share);
+    expect(cliDrops(fitted.tools, share)).toEqual([]);
+    expect(fitted.left.length).toBeGreaterThan(0);
+    expect(fitted.left.filter((name) => PROTECTED_TOOLS.includes(name))).toEqual([]);
+    expect(names(fitted.tools)).toEqual(names(agents).filter((name) => !fitted.left.includes(name)));
+    const atLevel = withDescriptionLevel(withCompactSchemas(agents), fitted.level);
+    const size = (name: string) => definitionBytes(atLevel.find((tool) => tool.name === name)!);
+    expect(fitted.left.map(size)).toEqual(fitted.left.map(size).toSorted((a, b) => b - a));
+    for (const name of PROTECTED_TOOLS.filter((name) => names(agents).includes(name))) expect(names(fitted.tools)).toContain(name);
+    expect(unfitNote(fitted, share)).toBe(`tool list is over its ${share}-byte share of the session's tool budget at its shortest: left out ${fitted.left.length} tool(s), largest first (${fitted.left.join(", ")})`);
     // Each protected tool still names every top-level field it takes, its type and choices, and what it requires.
     for (const name of PROTECTED_TOOLS.filter((name) => names(agents).includes(name))) {
       const shown = fitted.tools.find((tool) => tool.name === name)!.inputSchema as Json;
@@ -118,12 +124,23 @@ describe("fitting a list into its share", () => {
     }
   });
 
-  it("keeps a connected-apps entry tool and a bot's way to a secret, so the CLI's drop takes other tools first", () => {
+  it("keeps a connected-apps entry tool and a bot's way to a secret, leaving out other tools to fit", () => {
     const composio = ["COMPOSIO_GET_TOOL_SCHEMAS", "COMPOSIO_REMOTE_BASH_TOOL", "COMPOSIO_WAIT_FOR_CONNECTIONS", "COMPOSIO_SEARCH_SKILLS", "COMPOSIO_USE_SKILL",
       "COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"].map((name) => ({ name, description: name.startsWith("COMPOSIO_") && (name.includes("SEARCH_TOOLS") || name.includes("MULTI_EXECUTE")) ? "Run an app action." : "words ".repeat(80), inputSchema: { type: "object", properties: { q: { type: "string" } } } }));
-    const fitted = fitToolListToShare(composio, 1_200);
-    expect(names(fitted.tools)).toEqual(names(composio));
-    expect(cliDrops(fitted.tools, fitted.bytes - 1).filter((name) => name.includes("SEARCH_TOOLS") || name.includes("MULTI_EXECUTE"))).toEqual([]);
+    const fitted = fitToolListToShare(composio, 400);
+    expect(fitted.fits).toBe(false);
+    expect(fitted.bytes).toBeLessThanOrEqual(400);
+    expect(fitted.left.length).toBeGreaterThan(0);
+    expect(names(fitted.tools)).toEqual(expect.arrayContaining(["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL"]));
+    expect(cliDrops(fitted.tools, 400)).toEqual([]);
+  });
+
+  it("keeps the protected tools even when they alone are over the share, and says by how much", () => {
+    const protectedOnly = agents.filter((tool) => PROTECTED_TOOLS.includes(tool.name));
+    const fitted = fitToolListToShare(protectedOnly, 500);
+    expect(names(fitted.tools)).toEqual(names(protectedOnly));
+    expect(fitted.left).toEqual([]);
+    expect(unfitNote(fitted, 500)).toMatch(new RegExp(`left out 0 tool\\(s\\), largest first \\(none\\); still ${fitted.bytes - 500} bytes over with only protected tools left$`));
   });
 
   it("does nothing without a share, under another engine's profile, or to anything that is not a tool list", () => {
@@ -134,8 +151,9 @@ describe("fitting a list into its share", () => {
     expect(toolsListResultForShareProfile({ error: "x" }, toolListShareProfile(1))).toEqual({ error: "x" });
     const logged: string[] = [];
     const fitted = toolsListResultForShareProfile(result, toolListShareProfile(14_000), (line) => logged.push(line)) as { tools: ListedTool[] };
-    expect(names(fitted.tools)).toEqual(names(agents));
-    expect(logged).toEqual([expect.stringMatching(/^tool list is \d+ bytes at its shortest, \d+ over its 14000-byte share of the session's tool budget$/)]);
+    expect(names(fitted.tools)).toContain("coordinate_bots");
+    expect(fitted.tools.length).toBeLessThan(agents.length);
+    expect(logged).toEqual([expect.stringMatching(/^tool list is over its 14000-byte share of the session's tool budget at its shortest: left out \d+ tool\(s\), largest first \(.+\)$/)]);
     // The same list under the same share again, as every request of a turn builds it: the fitted list reused, no second line.
     expect(toolsForShareProfile(structuredClone(agents), toolListShareProfile(14_000), (line) => logged.push(line))).toBe(fitted.tools);
     expect(logged).toHaveLength(1);

@@ -581,6 +581,7 @@
               "create",
               "update",
               "patch",
+              "rename",
               "import",
               "enable",
               "disable",
@@ -591,6 +592,10 @@
           "skill_name": {
             "type": "string",
             "description": "Every action but create and import: the exact name from skills_list."
+          },
+          "new_name": {
+            "type": "string",
+            "description": "rename: the new name (a-z, 0-9, hyphens)."
           },
           "skill_md": {
             "type": "string",
@@ -636,7 +641,7 @@
           },
           "base_revision": {
             "type": "string",
-            "description": "To update a skill shared with your team: its revision from skills_list."
+            "description": "To update or rename a shared skill: its revision from skills_list."
           },
           "source": {
             "type": "string",
