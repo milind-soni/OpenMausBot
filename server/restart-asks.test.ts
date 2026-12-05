@@ -7,6 +7,7 @@ import type { OptionCardData, WireMessage as Message } from "../shared/wire.ts";
 const START = 1_800_000_000_000;
 const approval: OptionCardData = { requestId: "req-1", requestType: "permission", title: "Run rm -rf build?", subtitle: "Bash", options: ["Allow once", "Deny"] };
 const question: OptionCardData = { requestId: "req-2", requestType: "question", title: "Which folder?", subtitle: "", options: ["build", "dist"] };
+const proposal: OptionCardData = { requestId: "req-3", title: "Add a routine?", subtitle: "Every morning at 9", options: ["Confirm", "Cancel"], tool: "routine" };
 const line = (id: string, at: number, card?: OptionCardData): Message => ({ id, role: card ? "bot" : "user", kind: card ? "card" : "text", at, ...(card ? { card } : { text: "Clean the build" }) }) as Message;
 
 function cutWith(lines: Message[], first: string | null = null) {
@@ -41,6 +42,13 @@ describe("an approval open when OpenMausBot restarted", () => {
     expect(cutWith([line("ask", START - 2_000), line("card", START - 1_000, { ...approval, answered: "allow" })]).cut("t", START - 2_000)).toBeNull();
     expect(cutWith([line("ask", START - 2_000), line("card", START - 1_000, approval)], "froze").cut("t", START - 2_000)).toBe("froze");
     expect(openApproval(question)).toBe(false);
+  });
+
+  it("leaves a routine, profile or model proposal open, since it can still be confirmed after a restart", () => {
+    const { cut, closed } = cutWith([line("ask", START - 2_000), line("card", START - 1_000, proposal)]);
+    expect(cut("t", START - 2_000)).toBeNull();
+    expect(closed).toEqual([]);
+    expect(openApproval(proposal)).toBe(false);
   });
 });
 

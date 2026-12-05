@@ -6,9 +6,10 @@ export const WAITING_AT_RESTART = "Was waiting on you when OpenMausBot restarted
 type Line = Pick<Message, "role" | "at"> & Partial<Pick<Message, "id" | "card">>;
 type RestartCut = (threadId: string, startedAt: number | undefined) => string | null;
 
-/** An approval nobody has answered yet, so a restart leaves it unanswerable. */
+/** A permission approval nobody has answered yet, so a restart leaves it unanswerable. Questions and the routine, profile
+ * and model proposals (a `requestId` with no `requestType`) stay open: they can still be answered after a restart. */
 export function openApproval(card: OptionCardData | undefined): card is OptionCardData {
-  return Boolean(card?.requestId && card.requestType !== "question" && !card.answered && !card.dismissed && !card.expired);
+  return Boolean(card?.requestId && card.requestType === "permission" && !card.answered && !card.dismissed && !card.expired);
 }
 
 /** A card open when OpenMausBot restarted: nobody answered it, so it holds no answer, and nothing can answer it now. */
