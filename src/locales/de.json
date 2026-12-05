@@ -4557,6 +4557,8 @@
   "settings.features.threadTabsLine": "Zeigt die Threads eines Bots als Tabs über dem Chat",
   "settings.features.promotions": "Werbenachrichten",
   "settings.features.promotionsLine": "Upgrade-Angebote und gesponserte Nachrichten anzeigen.",
+  "settings.features.chatgptSignIn": "ChatGPT-Anmeldung",
+  "settings.features.chatgptSignInLine": "Bots und Bilder laufen über das ChatGPT-Konto, mit dem Codex angemeldet ist. Nutzt ChatGPTs eigenen Codex-Endpunkt, den OpenAI nicht als öffentliche API veröffentlicht hat.",
   "settings.features.suggestedReplies": "Antwortvorschläge",
   "settings.features.suggestedRepliesLine": "Schlägt nach einer Bot-Antwort vor, was du als Nächstes schreiben könntest. Die KI des Bots schreibt ihn mit ihrem kleinsten Modell, das verbraucht etwas von deinem Abo oder API-Guthaben.",
   "composer.placeholder.newThread": "Einen Thread in {name} beginnen",

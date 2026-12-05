@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botThreadLimitText, defaultBotThreads, maxConcurrentBotThreads, maxConcurrentChildThreads } from "./bot-thread-limits.ts";
 import type { JsonValue } from "./schema.ts";
 import { imageSlots } from "./image-generation.ts";
+import { imageGenConfigSchema } from "./image-generation-config.ts";
+import { z } from "zod";
+import { IMAGE_PROVIDERS } from "../shared/image-generation.ts";
 
 import { cacheUntilConfigChanges,
   changedInstanceIds,
@@ -231,6 +234,31 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch({ threads: { eventLogRetentionDays: null } })).toEqual({ threads: { eventLogRetentionDays: null } });
     for (const value of [0, -1, 1.5, "30", 3660]) {
       expect(() => parseConfigPatch({ threads: { maxConcurrentPerBot: 2, eventLogRetentionDays: value } })).toThrow("threads.eventLogRetentionDays");
+    }
+  });
+
+  it("saves the ChatGPT sign-in so the release before it still reads the whole config.json", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ profile: { name: "Ada" }, imageGen: { fallback: { provider: "custom", model: "m" }, customUrl: "https://images.example/v1" } }));
+    const previousSlot = z.object({ provider: z.enum(IMAGE_PROVIDERS.filter((provider) => provider !== "chatgpt")), model: z.string().optional() }).strict();
+    const previousImageGen = imageGenConfigSchema.extend({ primary: previousSlot.optional(), fallback: previousSlot.optional() });
+    try {
+      saveConfig({ imageGen: { primary: { provider: "chatgpt" } } });
+      const disk = JSON.parse(readFileSync(path, "utf8"));
+      expect(previousImageGen.parse(disk.imageGen)).toEqual({ fallback: { provider: "custom", model: "m" }, customUrl: "https://images.example/v1" });
+      expect(loadConfig().imageGen).toMatchObject({ primary: { provider: "chatgpt" }, fallback: { provider: "custom", model: "m" } });
+      expect(loadConfig().profile?.name).toBe("Ada");
+      saveConfig({ imageGen: { primary: { provider: "openai" } } });
+      expect(JSON.parse(readFileSync(path, "utf8")).imageGen.chatgpt).toBeUndefined();
+      expect(loadConfig().imageGen?.primary).toEqual({ provider: "openai" });
+      saveConfig({ imageGen: { fallback: { provider: "chatgpt" } } });
+      expect(previousImageGen.safeParse(JSON.parse(readFileSync(path, "utf8")).imageGen).success).toBe(true);
+      expect(loadConfig().imageGen).toMatchObject({ primary: { provider: "openai" }, fallback: { provider: "chatgpt" } });
+      saveConfig({ imageGen: { fallback: null } });
+      expect(loadConfig().imageGen?.fallback).toBeUndefined();
+    } finally {
+      rmSync(path, { force: true });
     }
   });
 
@@ -1009,6 +1037,19 @@ describe("saving the newer sections", () => {
 });
 
 describe("default fleet", () => {
+  it("lists ChatGPT sign-in chat only when the setting turns it on", () => {
+    expect(instanceConfigs({})).not.toHaveProperty("chatgptChat");
+    expect(instanceConfigs({ instances: { codex: { driver: "codex" } } })).not.toHaveProperty("chatgptChat");
+    expect(instanceConfigs({ features: { chatgptSignIn: true } }).chatgptChat).toMatchObject({ driver: "chatgptChat" });
+    const own = { driver: "chatgptChat", config: { account: "chatgpt-second" } };
+    expect(instanceConfigs({ features: { chatgptSignIn: true }, instances: { chatgptChat: own } }).chatgptChat).toMatchObject(own);
+    const saved = { codex: { driver: "codex" }, chatgptChat: own, work: { driver: "chatgptChat" } };
+    expect(Object.keys(instanceConfigs({ instances: saved }))).not.toContain("work");
+    expect(instanceConfigs({ instances: saved })).not.toHaveProperty("chatgptChat");
+    expect(saved).toHaveProperty("work");
+    expect(instanceConfigs({ features: { chatgptSignIn: true }, instances: saved }).work).toMatchObject({ driver: "chatgptChat" });
+  });
+
   it("adds Groq to product fleets and keeps its workspace key away from other accounts", () => {
     const cfg: AppConfig = { groq: { key: "groq-workspace", url: "https://proxy.example.test/openai/v1" }, instances: {
       codex: { driver: "codex" },

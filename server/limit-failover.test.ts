@@ -16,6 +16,15 @@ describe("limitBackupAllowed", () => {
     expect(limitBackupAllowed({ instanceId: "codex", driverKind: "codex" }, { instanceId: "codex-2", driverKind: "codex" })).toBe(false);
   });
 
+  it("treats ChatGPT sign-in chat and Codex as one ChatGPT plan, both ways", () => {
+    const codex = { instanceId: "chatgpt", driverKind: "codex" };
+    const chat = { instanceId: "chatgptChat", driverKind: "chatgptChat" };
+    expect(limitBackupAllowed(codex, chat, {})).toBe(false);
+    expect(limitBackupAllowed(codex, chat, { environment: { OPENAI_API_KEY: "sk-test" } })).toBe(false);
+    expect(limitBackupAllowed(chat, codex, {})).toBe(false);
+    expect(limitBackupAllowed(chat, claude)).toBe(true);
+  });
+
   it("never moves an Antigravity account's turn to another Google account at its limit, whatever that account's environment holds", () => {
     const google = { instanceId: "antigravity", driverKind: "antigravityAgent" };
     const other = { instanceId: "antigravity-work", driverKind: "antigravityAgent" };

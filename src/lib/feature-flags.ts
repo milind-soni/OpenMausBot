@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 
 export interface FeatureFlagConfig {
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean };
+  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; chatgptSignIn?: boolean };
   browserEngine?: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean; installError?: string };
 }
 
@@ -120,6 +120,11 @@ export function suggestedRepliesEnabled(config: FeatureFlagConfig | null | undef
 /** One list of every place that is the person's own (electron/own-places.mjs). Off unless this computer's server says so. */
 export function allPlacesEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.allPlaces === true;
+}
+
+/** A bot's chat and images on the ChatGPT login Codex is signed in to. Off unless this place's server says so. */
+export function chatgptSignInEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return config?.features?.chatgptSignIn === true;
 }
 
 export function threadTabsEnabled(config: FeatureFlagConfig | null | undefined): boolean {

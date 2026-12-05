@@ -7,7 +7,7 @@ import { IMAGE_DEFAULT_MODELS, IMAGE_MAX_PER_TURN_DEFAULT, IMAGE_PROVIDERS } fro
 import type { MediaCardAsk } from "../../shared/media-card.ts";
 import { IMAGE_MAX_REFERENCES, IMAGE_PROMPT_MAX_CHARS } from "../drivers/agents-image-tools.ts";
 import {
-  generateImage, generateImageWith, imageChosenInSettings, imageGenerationReady, imageProviderKey, imageProviderName, imageSlots, markupProblem, pngInfo, shouldUseFallback,
+  generateImage, generateImageWith, imageChosenInSettings, imageGenerationReady, imageProviderKey, imageProviderName, imageSlotConfigured, imageSlots, markupProblem, pngInfo, shouldUseFallback,
   type GeneratedImage, type GeneratedSlotImage, type ImageCredentials, type ImageInput, type ImageRequest, type ImageSlot,
 } from "../image-generation.ts";
 import { ROUTE_TRIES, type MediaRouter } from "../media-router.ts";
@@ -159,7 +159,8 @@ export async function generateImageForTurn(raw: unknown, deps: ImageToolDeps, ed
     ? await deps.router.images(deps.cfg, { prompt, references: referencePaths?.length ?? 0, editOrGif: Boolean(edit || format), ...(named && { provider: named }) })
     : [];
   if (named && deps.router && !routed.length) {
-    if (!imageProviderKey(deps.cfg, named)) return { status: 409, body: { error: `${imageProviderName(named)} is not connected on this computer, so no image was made. Leave provider out to use what is connected.` } };
+    const connected = named === "chatgpt" ? imageSlotConfigured(deps.cfg, { provider: named, model: IMAGE_DEFAULT_MODELS.chatgpt }) : imageProviderKey(deps.cfg, named);
+    if (!connected) return { status: 409, body: { error: `${imageProviderName(named)} is not connected on this computer, so no image was made. Leave provider out to use what is connected.` } };
     // Connected but none of its models makes this (a GIF, a markup edit): its default says why.
     routed = [{ provider: named, model: IMAGE_DEFAULT_MODELS[named] }];
   }

@@ -13,7 +13,7 @@ import { hostTimeZone } from "./turn-clock.ts";
 /** An engine instance with one of these keys bills each use instead of drawing on a subscription's limit. */
 const PAY_PER_USE_KEYS = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "XAI_API_KEY"];
 /** Engines this app signs in only with a subscription account: no key in their environment makes one bill each use. */
-const ACCOUNT_ONLY_DRIVERS: ReadonlySet<string> = new Set(["antigravityAgent"]);
+const ACCOUNT_ONLY_DRIVERS: ReadonlySet<string> = new Set(["antigravityAgent", "chatgptChat"]);
 
 type Engine = { instanceId: string; driverKind: string };
 

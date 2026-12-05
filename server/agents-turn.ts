@@ -20,7 +20,7 @@ export interface AgentsConversation {
   /** `x`: a research credential is held (a treg key or a plan's); `research`: research works for it too; `appHosting`:
    * the plan's included app hosting reaches this server; `teammateSkills`: the server's setting, "off" leaving the
    * Chief's teammates action out. */
-  host: { skillAuthoring: boolean; skillBurger?: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; speech?: boolean; x: boolean; research: boolean; imageGeneration: boolean; videoGeneration?: boolean; meetings?: boolean; appHosting?: boolean; localVm: boolean; board?: boolean; teammateSkills?: TeammateSkillsMode };
+  host: { skillAuthoring: boolean; skillBurger?: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; speech?: boolean; x: boolean; research: boolean; imageGeneration: boolean; chatgptImages?: boolean; videoGeneration?: boolean; meetings?: boolean; appHosting?: boolean; localVm: boolean; board?: boolean; teammateSkills?: TeammateSkillsMode };
 }
 
 /** What one turn may do. Its bearer carries this to the harness, which checks it on every call. */
@@ -55,6 +55,7 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
     ...roleToolEnv(bot),
     OMB_TEAMMATE_SKILLS: flag(host.teammateSkills !== "off"),
     OMB_IMAGE_GENERATION: flag(host.imageGeneration),
+    OMB_CHATGPT_IMAGES: flag(host.chatgptImages === true),
     OMB_VIDEO_GENERATION: flag(host.videoGeneration === true),
     OMB_MEETINGS: flag(host.meetings === true && !conversation.room),
     OMB_APP_HOSTING: flag(host.appHosting === true),

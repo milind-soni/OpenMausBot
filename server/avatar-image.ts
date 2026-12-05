@@ -33,6 +33,7 @@ export function avatarImageStatus(cfg: ImageCredentials) {
     auto: !imageChosenInSettings(cfg),
     maxPerTurn: cfg.imageGen?.maxPerTurn ?? IMAGE_MAX_PER_TURN_DEFAULT,
     complexity: cfg.imageGen?.complexity,
+    chatgptQuality: cfg.imageGen?.chatgptQuality,
     customUrl: customImageUrl(cfg),
     customModel: [primary, fallback].find((slot) => slot?.provider === "custom")?.model ?? "",
     openaiConfigured: Boolean(cfg.imageGen?.key?.trim()),
@@ -40,6 +41,7 @@ export function avatarImageStatus(cfg: ImageCredentials) {
     customKeyConfigured: Boolean(cfg.imageGen?.customApiKey?.trim()),
     geminiConfigured: Boolean(cfg.imageGen?.geminiKey?.trim()),
     openrouterConfigured: Boolean(cfg.openrouter?.key?.trim()),
+    chatgptSignIn: cfg.features?.chatgptSignIn === true,
     connections: connectionStatus(cfg),
   };
 }

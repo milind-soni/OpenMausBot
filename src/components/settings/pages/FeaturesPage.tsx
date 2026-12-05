@@ -13,6 +13,7 @@ const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   suggestedReplies: { title: "settings.features.suggestedReplies", line: "settings.features.suggestedRepliesLine" },
   skillsLibrary: { title: "settings.features.skillsLibrary", line: "settings.features.skillsLibraryLine" },
   promotions: { title: "settings.features.promotions", line: "settings.features.promotionsLine" },
+  chatgptSignIn: { title: "settings.features.chatgptSignIn", line: "settings.features.chatgptSignInLine" },
 };
 
 /** One switch kept in this place's config.json; shown once its server says it knows the switch. */
@@ -56,6 +57,7 @@ export function FeaturesPage() {
         <FeatureRow name="suggestedReplies" />
         {ctx.advanced && <FeatureRow name="skillsLibrary" />}
         <FeatureRow name="promotions" />
+        <FeatureRow name="chatgptSignIn" />
       </SettingsRows>
     </SettingsGroup>
   );

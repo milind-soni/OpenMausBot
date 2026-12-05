@@ -29,14 +29,22 @@ export function codexReadArgs(boxOn = botBox.hardensServerReads()): string[] {
   return boxOn ? [...CODEX_OFFICIAL_READ_ARGS] : ["app-server"];
 }
 
+/** Codex renews its own ChatGPT login in its own auth.json (`account/read` with `refreshToken`, codex-cli 0.171.0), so
+ * a reader of that file never spends the rotating refresh token itself. */
+export async function refreshCodexLogin(cli: string, env: Record<string, string | undefined>, signal?: AbortSignal): Promise<void> {
+  await codexAccountEmail(cli, env, 20_000, true, signal);
+}
+
 /** Unsupported CLIs and uncertain answers stay unnamed; never fall back to a possibly inactive credential file. */
 export async function codexAccountEmail(
   cli: string,
   env: Record<string, string | undefined>,
   timeoutMs = 3_000,
+  refreshToken = false,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const cwd = env.HOME || env.USERPROFILE || homedir();
-  if (!isAbsolute(cwd) || !codexHome(env)) return null;
+  if (!isAbsolute(cwd) || !codexHome(env) || signal?.aborted) return null;
   return new Promise((resolveEmail) => {
     let child: ReturnType<typeof spawnCli>;
     try {
@@ -67,6 +75,7 @@ export async function codexAccountEmail(
     };
     const timer = setTimeout(() => { void finish(null); }, timeoutMs);
     timer.unref();
+    signal?.addEventListener("abort", () => { void finish(null); }, { once: true });
     const send = (message: unknown) => {
       try { child.stdin.write(`${JSON.stringify(message)}\n`); } catch { void finish(null); }
     };
@@ -91,7 +100,7 @@ export async function codexAccountEmail(
           if (message.error || !message.result) { void finish(null); return; }
           initialized = true;
           send({ method: "initialized", params: {} });
-          send({ id: 2, method: "account/read", params: { refreshToken: false } });
+          send({ id: 2, method: "account/read", params: { refreshToken } });
         } else if (initialized && message?.id === 2) {
           const account = message.error ? null : message.result?.account;
           const email = account?.type === "chatgpt" ? account.email : null;

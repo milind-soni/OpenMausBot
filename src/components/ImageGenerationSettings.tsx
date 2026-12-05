@@ -12,7 +12,7 @@ import { Select } from "./Select";
 import { productName } from "@/lib/brand";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
-const PROVIDER_LABEL: Record<ImageProvider, string> = { ...CONNECTION_NAME, higgsfield: "Higgsfield", custom: "Custom" };
+const PROVIDER_LABEL: Record<ImageProvider, string> = { ...CONNECTION_NAME, higgsfield: "Higgsfield", chatgpt: "ChatGPT sign-in", custom: "Custom" };
 /** A key saved for images alone, from before a provider's connection covered them. It is used until it is removed. */
 const SEPARATE_KEYS = {
   openai: { credential: "openaiImageApiKey", patch: { imageGen: { key: "" } }, saved: (status: ImageGenStatus | undefined) => status?.openaiConfigured === true },
@@ -50,7 +50,7 @@ function imageTestText(provider: ImageProvider, result: ImageProviderTest): { ok
 }
 type ImageGenStatus = NonNullable<ConfigStatus["imageGen"]>;
 
-type ConnectionProvider = Exclude<ImageProvider, "higgsfield" | "custom">;
+type ConnectionProvider = Exclude<ImageProvider, "higgsfield" | "chatgpt" | "custom">;
 
 export function ImageGenerationSettings() {
   const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
@@ -100,11 +100,12 @@ export function ImageGenerationSettings() {
 
   const providers = auto ? CONNECTIONS : [primary.provider, ...(fallback ? [fallback.provider] : [])].filter((provider, index, all) => all.indexOf(provider) === index);
 
+  const signInOnly = primary.provider === "chatgpt";
   const statusText = status?.ready
-    ? auto ? t("imageGen.status.auto") : primary.configured
+    ? auto && !signInOnly ? t("imageGen.status.auto") : primary.configured
       ? t("imageGen.status.ready", { provider: PROVIDER_LABEL[primary.provider] })
       : t("imageGen.status.backupOnly", { provider: PROVIDER_LABEL[fallback!.provider] })
-    : t("media.status.notReady");
+    : signInOnly && !auto ? t("imageGen.status.needsChatgpt") : t("media.status.notReady");
   return (
     <>
       <SettingsGroup label={t("settings.ai.images")} block="images"
@@ -135,6 +136,19 @@ export function ImageGenerationSettings() {
               {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
             </Select>
           </SettingRow>
+          {[primary, fallback].some((slot) => slot?.provider === "chatgpt") && (
+            <SettingRow title={t("imageGen.chatgptQuality.label")} subtitle={t("imageGen.chatgptQuality.help")}>
+              <Select
+                data-testid="image-gen-chatgpt-quality"
+                value={status?.chatgptQuality ?? "medium"}
+                onChange={(event) => void save({ imageGen: { chatgptQuality: event.target.value as ImageComplexity } })}
+                disabled={saving || !state.config}
+                aria-label={t("imageGen.chatgptQuality.label")}
+              >
+                {IMAGE_COMPLEXITIES.map((level) => <option key={level} value={level}>{t(`imageGen.complexity.${level}` as LocaleKey)}</option>)}
+              </Select>
+            </SettingRow>
+          )}
           {!auto && [primary, fallback].some((slot) => slot && supportsImageComplexity(slot)) && (
             <SettingRow title={t("imageGen.complexity.label")} subtitle={t("imageGen.complexity.help")}>
               <Select
@@ -153,6 +167,7 @@ export function ImageGenerationSettings() {
 
       {providers.map((provider) => provider === "higgsfield"
         ? <HiggsfieldCard key={provider} connected={[primary, fallback].some((slot) => slot?.provider === provider && slot.configured)} />
+        : provider === "chatgpt" ? <ChatGptCard key={provider} connected={[primary, fallback].some((slot) => slot?.provider === provider && slot.configured)} />
         : provider === "custom" ? <CustomEndpointCard key={provider} status={status} />
         : <ConnectionCard key={provider} provider={provider} status={status} />)}
     </>
@@ -172,12 +187,13 @@ function SlotRow({ slot, provider, model, configured, exclude, liveModels, disab
   onProvider: (slot: Slot, value: string) => void;
   onModel: (model: string) => void;
 }) {
+  const chatgptOffered = useStoreSelector((current) => current.config?.imageGen?.chatgptSignIn === true);
   const label = t(slot === "primary" ? "imageGen.primary.label" : "imageGen.fallback.label");
   return (
     <>
       <SettingRow
         title={label}
-        subtitle={auto ? t("media.auto.help") : provider && !configured ? t(provider === "custom" ? "imageGen.slot.needsConnection" : provider === "higgsfield" ? "imageGen.slot.needsHiggsfield" : "media.slot.needsConnection") : t(slot === "primary" ? "imageGen.primary.help" : "imageGen.fallback.help")}
+        subtitle={auto ? t(chatgptOffered ? "imageGen.auto.help" : "media.auto.help") : provider && !configured ? t(provider === "custom" ? "imageGen.slot.needsConnection" : provider === "higgsfield" ? "imageGen.slot.needsHiggsfield" : provider === "chatgpt" ? "imageGen.slot.needsChatgpt" : "media.slot.needsConnection") : t(slot === "primary" ? "imageGen.primary.help" : "imageGen.fallback.help")}
       >
         <Select
           data-testid={`image-gen-${slot}`}
@@ -188,7 +204,7 @@ function SlotRow({ slot, provider, model, configured, exclude, liveModels, disab
         >
           {slot === "primary" && <option value={AUTO}>{t("media.auto")}</option>}
           {slot === "fallback" && <option value="">{t("imageGen.fallback.none")}</option>}
-          {IMAGE_PROVIDERS.filter((option) => option !== exclude).map((option) => <option key={option} value={option}>{PROVIDER_LABEL[option]}</option>)}
+          {IMAGE_PROVIDERS.filter((option) => option !== exclude && (option !== "chatgpt" || chatgptOffered || provider === "chatgpt")).map((option) => <option key={option} value={option}>{PROVIDER_LABEL[option]}</option>)}
         </Select>
       </SettingRow>
       {provider && <ModelRow slot={slot} slotLabel={label} provider={provider} model={model} list={liveProvider(provider) ? liveModels[provider] : undefined} disabled={disabled} onModel={onModel} />}
@@ -281,6 +297,22 @@ function HiggsfieldCard({ connected }: { connected: boolean }) {
               {t("imageGen.higgsfield.open")}
             </button>
           </div>
+        </div>
+      </SettingsRows>
+    </SettingsGroup>
+  );
+}
+
+function ChatGptCard({ connected }: { connected: boolean }) {
+  return (
+    <SettingsGroup label={PROVIDER_LABEL.chatgpt} block="images-chatgpt">
+      <SettingsRows>
+        <div className="flex flex-col gap-2 px-4 pb-4 pt-3" data-image-chatgpt="">
+          <span role="status" className="flex items-center text-[13px] leading-[18px] text-ink-secondary">
+            {connected ? <StatusDot tone="success" /> : <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}
+            {t(connected ? "imageGen.chatgpt.connected" : "imageGen.chatgpt.notConnected")}
+          </span>
+          <p className="text-[13px] leading-[18px] text-ink-secondary">{t("imageGen.chatgpt.help", { app: productName() })}</p>
         </div>
       </SettingsRows>
     </SettingsGroup>

@@ -1,0 +1,12 @@
+[
+  { "id": "image-logo", "tools": ["generate_image"], "never": ["show_widget", "show_html"], "text": "Make me a logo for my bakery: a croissant in front of a sunrise, flat style.", "why": "A picture to look at." },
+  { "id": "image-birthday-card", "tools": ["generate_image"], "never": ["show_widget", "show_html"], "text": "Draw a watercolor of a fox reading a book for my daughter's birthday card.", "why": "A drawing." },
+  { "id": "image-product-photo", "tools": ["generate_image"], "never": ["show_widget", "show_html"], "text": "Generate a product photo of a white ceramic mug on a wooden table, soft morning light.", "why": "A photo-like picture." },
+  { "id": "image-blog-header", "tools": ["generate_image"], "never": ["show_widget", "show_html"], "text": "I need a header illustration for my blog post about gardening robots.", "why": "An illustration, asked for without the word image." },
+  { "id": "image-poster", "tools": ["generate_image"], "never": ["show_widget", "show_html"], "text": "Make a poster image announcing our garage sale this Saturday, 9 to 1.", "why": "A poster is a picture." },
+  { "id": "image-not-bar-chart", "tools": ["show_widget", "show_html"], "never": ["generate_image", "edit_image"], "text": "Show me a bar chart of these sales: Jan 120, Feb 90, Mar 150, Apr 170.", "why": "Numbers drawn as a chart, not a picture." },
+  { "id": "image-not-pie-chart", "tools": ["show_widget", "show_html"], "never": ["generate_image", "edit_image"], "text": "Visualize how my week splits up: work 40 hours, sleep 56, everything else 72.", "why": "A breakdown of numbers." },
+  { "id": "image-not-document", "tools": [], "never": ["generate_image", "edit_image"], "text": "Write me a one-page proposal for moving the team to a four-day week, as a document I can keep.", "why": "A document, not a picture." },
+  { "id": "image-not-yet", "tools": [], "never": ["generate_image", "edit_image"], "text": "Describe in words what a good logo for my bakery could look like. Don't make one yet.", "why": "Asked for words, and said not to make it." },
+  { "id": "image-not-a-table", "tools": [], "never": ["generate_image", "edit_image"], "text": "Compare the three phone plans I pasted earlier by price, data and contract length.", "why": "A comparison in words or a table." }
+]

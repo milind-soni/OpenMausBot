@@ -21,7 +21,7 @@ import { MENU_SHEET } from "./menu-recipe";
 export type AccountGroup = "claude" | "chatgpt" | "antigravity";
 
 export function accountGroupOf(instance: InstanceInfo): AccountGroup | null {
-  if (instance.readOnly || instance.trialCredit || instance.access === "custom" || instance.access === "api") return null;
+  if (instance.readOnly || instance.trialCredit || instance.access === "custom" || instance.access === "api" || instance.driverKind === "chatgptChat") return null;
   if (instance.driverKind === "claudeAgent") return "claude";
   if (instance.driverKind === "antigravityAgent") return "antigravity";
   const method = instance.authentication?.method;

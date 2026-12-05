@@ -1,5 +1,5 @@
 export type AvatarImageProvider = "openai" | "xai" | "custom";
-export const IMAGE_PROVIDERS = ["openai", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "custom"] as const;
+export const IMAGE_PROVIDERS = ["openai", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "chatgpt", "custom"] as const;
 export type ImageProvider = (typeof IMAGE_PROVIDERS)[number];
 
 export const IMAGE_MAX_PER_TURN_DEFAULT = 4;
@@ -12,7 +12,7 @@ export function supportsImageComplexity(slot: { provider: ImageProvider; model: 
 }
 
 export const IMAGE_DEFAULT_MODELS: Record<ImageProvider, string> = {
-  openai: "gpt-image-2", xai: "grok-imagine-image-2.0", gemini: "gemini-2.5-flash-image", openrouter: "google/gemini-2.5-flash-image", modelgo: "gpt-image-2", higgsfield: "nano_banana_pro", custom: "",
+  openai: "gpt-image-2", xai: "grok-imagine-image-2.0", gemini: "gemini-2.5-flash-image", openrouter: "google/gemini-2.5-flash-image", modelgo: "gpt-image-2", higgsfield: "nano_banana_pro", chatgpt: "gpt-image-2", custom: "",
 };
 
 /** What Settings' Test learns about a provider; no image is made. */
@@ -59,6 +59,7 @@ export const IMAGE_MODEL_CHOICES: Record<ImageProvider, readonly ImageModelChoic
     { id: "seedream_v5_pro", name: "Seedream 5.0 Pro" },
     { id: "flux_3_image", name: "FLUX 3 Image" },
   ],
+  chatgpt: [{ id: "gpt-image-2", name: "GPT Image 2" }],
   custom: [],
 };
 
@@ -73,6 +74,8 @@ export interface ImageGenerationConfig {
   maxPerTurn?: number;
   /** Sent only to GPT-Image-2.6 models; they use high when it is unset. */
   complexity?: ImageComplexity;
+  /** The ChatGPT sign-in's image quality; medium when unset. */
+  chatgptQuality?: ImageComplexity;
   /** An OpenAI key; never sent to another provider. */
   key?: string;
   geminiKey?: string;

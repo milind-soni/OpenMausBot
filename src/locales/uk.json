@@ -4406,6 +4406,8 @@
   "settings.features.threadTabsLine": "Показує гілки бота вкладками над чатом",
   "settings.features.promotions": "Рекламні повідомлення",
   "settings.features.promotionsLine": "Показувати пропозиції перейти на вищий тариф і спонсорські повідомлення.",
+  "settings.features.chatgptSignIn": "Вхід у ChatGPT",
+  "settings.features.chatgptSignInLine": "Боти й зображення працюють через обліковий запис ChatGPT, у який увійшов Codex. Використовує власну точку доступу Codex у ChatGPT, яку OpenAI не публікувала як публічний API.",
   "settings.features.suggestedReplies": "Запропоновані відповіді",
   "settings.features.suggestedRepliesLine": "Після відповіді бота пропонує, що ви можете написати далі. Її пише ШІ самого бота найменшою моделлю, це трохи витрачає ваш тариф або кредит API.",
   "settings.features.error": "Не вдалося зберегти. Перевірте з'єднання і спробуйте ще раз.",

@@ -45,6 +45,7 @@ const ENGINES: Readonly<Record<string, EngineRow>> = {
   greenference: CHAT_ROW,
   modelgo: CHAT_ROW,
   meta: CHAT_ROW,
+  chatgptChat: CHAT_ROW,
 };
 
 export function replaysTranscriptNatively(driverKind: string | undefined): boolean {

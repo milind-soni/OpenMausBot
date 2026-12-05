@@ -6,6 +6,7 @@
 //
 // Each case is one real model turn on your account: never in CI, closed unless OMB_EVAL_LIVE=1. For the bridge, add
 // OMB_AGENTS_TOOL_BRIDGE=1 OMB_EVAL_LIVE_PASS_ENV=OMB_AGENTS_TOOL_BRIDGE. Everything else is a temporary data folder.
+// --cases image-cases.json runs another case file from this folder.
 // --context runs no model: it prints what a Claude turn sends of the agents tools up front, whole against deferred.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -33,7 +34,7 @@ async function main(): Promise<void> {
   }
   const argument = (name: string) => { const at = process.argv.indexOf(name); return at === -1 ? undefined : process.argv[at + 1]; };
   const only = argument("--only")?.split(",");
-  const cases = (JSON.parse(readFileSync(join(HERE, "cases.json"), "utf8")) as ToolChoiceCase[]).filter((item) => !only || only.includes(item.id));
+  const cases = (JSON.parse(readFileSync(join(HERE, argument("--cases") ?? "cases.json"), "utf8")) as ToolChoiceCase[]).filter((item) => !only || only.includes(item.id));
   const instance = loadLiveInstance(process.env);
   const pass = (process.env.OMB_EVAL_LIVE_PASS_ENV ?? "").split(/[:,]/).map((name) => name.trim()).filter(Boolean);
   const session = await spawnLiveServer(process.env, instance, pass);

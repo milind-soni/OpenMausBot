@@ -4,6 +4,7 @@
 import type { Completion, OpenAIChatMessage } from "./openai-chat.ts";
 import type { ChatContentPart } from "./chat-images.ts";
 import type { ChatToolDefinition } from "./chat-mcp-tools.ts";
+import { createHash } from "node:crypto";
 import { ChatProtocolError, ChatToolCalls, object } from "./openai-chat-protocol.ts";
 
 export type ResponseItem = Record<string, unknown>;
@@ -41,15 +42,16 @@ export function isOpenAIAddress(apiUrl: string): boolean {
 
 /** Each model only moves forward (chat, responses, chat-reasoning-off), so a resend can never loop. A call without tools
  * never meets the refusal and stays on Chat Completions. */
-export function createModelRoutes(apiUrl: string) {
+export function createModelRoutes(apiUrl: string, responsesOnly = false) {
   const servesResponses = isOpenAIAddress(apiUrl);
   const routes = new Map<string, ModelRoute>();
   const noSummaries = new Set<string>();
   return {
-    routeFor: (model: string, hasTools: boolean): ModelRoute => hasTools ? routes.get(model) ?? "chat" : "chat",
+    routeFor: (model: string, hasTools: boolean): ModelRoute => responsesOnly ? "responses" : hasTools ? routes.get(model) ?? "chat" : "chat",
     summaries: (model: string) => !noSummaries.has(model),
     /** False when the model has nothing left to try. */
     advance(model: string, refusal: RouteRefusal): boolean {
+      if (responsesOnly && refusal !== "summaries-refused") return false;
       const route = routes.get(model) ?? "chat";
       if (refusal === "summaries-refused") {
         if (noSummaries.has(model)) return false;
@@ -98,18 +100,49 @@ function inputContent(content: ChatContentPart[]) {
     : { type: "input_text", text: part.text });
 }
 
-function inputItems(message: OpenAIChatMessage, replay: ResponseItem[] | undefined): ResponseItem[] {
+// OpenAI's Responses API owns the `tool_search` namespace and refuses a function of that name with HTTP 400 ("Function
+// 'tool_search.tool_search' not allowed in reserved namespace 'tool_search'"), on api.openai.com and the ChatGPT plan
+// route alike. Hermes (agent/transports/codex.py) sends such a tool under an alias and reads its calls back.
+const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(["tool_search"]);
+const RESERVED_ALIAS_PREFIX = "omb_";
+const MAX_CALL_ID_CHARS = 64;
+
+export interface WireToolNames { toWire(name: string): string; fromWire(name: string): string }
+
+/** Every tool goes out as a top-level function; a reserved name goes out as `omb_<name>`, or `omb_<name>_2` when a
+ * listed tool already has that name. */
+export function wireToolNames(tools: readonly ChatToolDefinition[]): WireToolNames {
+  const taken = new Set(tools.map((tool) => tool.function.name));
+  const toWire = new Map<string, string>(), fromWire = new Map<string, string>();
+  for (const name of taken) {
+    if (!RESERVED_TOOL_NAMES.has(name)) continue;
+    let alias = `${RESERVED_ALIAS_PREFIX}${name}`;
+    for (let suffix = 2; taken.has(alias); suffix += 1) alias = `${RESERVED_ALIAS_PREFIX}${name}_${suffix}`;
+    taken.add(alias);
+    toWire.set(name, alias);
+    fromWire.set(alias, name);
+  }
+  return { toWire: (name) => toWire.get(name) ?? name, fromWire: (name) => fromWire.get(name) ?? name };
+}
+
+/** Responses caps `call_id` at 64 characters; a longer id from another engine's history (Codex's app-server namespaces
+ * its MCP call ids past it) goes out as a surrogate that its call and its output share. */
+function wireCallId(id: string | undefined): string | undefined {
+  return id === undefined || id.length <= MAX_CALL_ID_CHARS ? id : `call_${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+}
+
+function inputItems(message: OpenAIChatMessage, replay: ResponseItem[] | undefined, names: WireToolNames): ResponseItem[] {
   if (message.role === "system") return [];
   // A stateless reasoning model needs every output item back untouched, its reasoning and assistant `phase` included:
   // https://developers.openai.com/api/docs/guides/reasoning#keeping-reasoning-items-in-context
   if (replay) return replay;
   if (message.role === "tool") {
-    return [{ type: "function_call_output", call_id: message.tool_call_id, output: typeof message.content === "string" ? message.content : JSON.stringify(message.content) }];
+    return [{ type: "function_call_output", call_id: wireCallId(message.tool_call_id), output: typeof message.content === "string" ? message.content : JSON.stringify(message.content) }];
   }
   const said = Array.isArray(message.content) ? inputContent(message.content) : message.content;
   return [
     ...(said ? [{ role: message.role, content: said }] : []),
-    ...(message.tool_calls ?? []).map((call) => ({ type: "function_call", call_id: call.id, name: call.function.name, arguments: call.function.arguments })),
+    ...(message.tool_calls ?? []).map((call) => ({ type: "function_call", call_id: wireCallId(call.id), name: names.toWire(call.function.name), arguments: call.function.arguments })),
   ];
 }
 
@@ -127,20 +160,21 @@ export function responsesRequest(input: {
 }): Record<string, unknown> {
   const instructions = input.messages.filter((message) => message.role === "system" && typeof message.content === "string")
     .map((message) => message.content).join("\n\n");
+  const names = wireToolNames(input.tools);
   return {
     model: input.model,
     stream: true,
     store: false,
     ...(instructions ? { instructions } : {}),
-    input: input.messages.flatMap((message) => inputItems(message, input.replay(message))),
+    input: input.messages.flatMap((message) => inputItems(message, input.replay(message), names)),
     ...(input.summaries || typeof input.effort === "string" ? { reasoning: {
       ...(typeof input.effort === "string" ? { effort: input.effort } : {}), ...(input.summaries ? { summary: "auto" } : {}),
     } } : {}),
-    tools: input.tools.map(({ function: { name, description, parameters } }) => ({ type: "function", name, description, parameters, strict: false })),
+    tools: input.tools.map(({ function: { name, description, parameters } }) => ({ type: "function", name: names.toWire(name), description, parameters, strict: false })),
   };
 }
 
-const FAILURE_STATUS: Record<string, number> = { rate_limit_exceeded: 429, server_error: 500 };
+const FAILURE_STATUS: Record<string, number> = { rate_limit_exceeded: 429, server_error: 500, subscription_sharing_usage_limit_exceeded: 429, token_expired: 401, invalid_api_key: 401 };
 /** `response.created` and `response.completed` echo the request's instructions and tools. */
 const MAX_FRAME_CHARS = 16_000_000;
 
@@ -156,6 +190,8 @@ function partsText(parts: unknown, ...fields: string[]): string {
  * the same way. */
 export async function readResponsesStream(body: ReadableStream<Uint8Array> | null, handlers: {
   reasoning: boolean;
+  /** The request's tool names, so a call to an aliased tool comes back under the tool's own name. */
+  names?: WireToolNames;
   onBytes(): void;
   onDelta(delta: string, kind: "assistant_text" | "reasoning_text"): void;
   fail(status: number, body: string): Error;
@@ -191,7 +227,8 @@ export async function readResponsesStream(body: ReadableStream<Uint8Array> | nul
     done.set(position, item);
     if (typeof item.id === "string") finishedItems.add(item.id);
     if (item.type === "function_call") {
-      calls.add([{ index: callCount++, id: item.call_id, type: "function", function: { name: item.name, arguments: item.arguments } }], true);
+      const name = typeof item.name === "string" && handlers.names ? handlers.names.fromWire(item.name) : item.name;
+      calls.add([{ index: callCount++, id: item.call_id, type: "function", function: { name, arguments: item.arguments } }], true);
     } else if (item.type === "message" && !streamed.has(item.id)) {
       say(partsText(item.content, "text", "refusal"), item.id);
     } else if (item.type === "reasoning" && !streamed.has(item.id)) {

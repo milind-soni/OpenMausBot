@@ -106,3 +106,29 @@ export function withChatGptPlanDefaults(saved: InstanceConfig | undefined, codex
   const cli = (codex?.config as { cli?: unknown } | undefined)?.cli;
   return { ...defaults, ...saved, config: config.cli || typeof cli !== "string" || !cli ? config : { ...config, cli } };
 }
+
+/** The built-in ChatGPT plan row with its defaults, and the opt-in "ChatGPT sign-in" rows on Codex's ChatGPT login:
+ * every one of them is left out while the setting is off, and comes back as saved when it is turned on. */
+export function withChatGptRows(map: InstanceConfigMap, signInChat: boolean): void {
+  const chatgpt = withChatGptPlanDefaults(map.chatgpt, map.codex);
+  if (chatgpt) map.chatgpt = chatgpt;
+  if (!signInChat) {
+    for (const [id, entry] of Object.entries(map)) if (entry.driver === "chatgptChat") delete map[id];
+    return;
+  }
+  if (!Object.hasOwn(map, "chatgptChat")) map.chatgptChat = { driver: "chatgptChat" };
+  const cli = (map.codex?.config as { cli?: unknown } | undefined)?.cli;
+  if (typeof cli !== "string" || !cli) return;
+  for (const [id, entry] of Object.entries(map)) {
+    const config = (entry.config ?? {}) as Record<string, unknown>;
+    if (entry.driver === "chatgptChat" && config.codexCli === undefined) map[id] = { ...entry, config: { ...config, codexCli: cli } };
+  }
+}
+
+/** Security: a "chatgptChat" instance reads one server-wide ChatGPT sign-in, so on a server where more than one person
+ * runs turns (a Team Cloud, a shared workspace, a server with members) it would spend one person's plan on another's
+ * turn. It stays off there until its credentials belong to the turn's person. */
+export function withoutServerWideSignIns(map: InstanceConfigMap, server: { team: boolean; shared: boolean }): InstanceConfigMap {
+  if (!server.team && !server.shared) return map;
+  return Object.fromEntries(Object.entries(map).filter(([, entry]) => entry.driver !== "chatgptChat"));
+}

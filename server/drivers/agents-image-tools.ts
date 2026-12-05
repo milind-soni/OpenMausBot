@@ -53,3 +53,12 @@ export const IMAGE_TOOL_DEFINITIONS = [
     },
   },
 ];
+
+/** The image tools while `features.chatgptSignIn` is on: edits work there too, and a person may name it. */
+export function withChatGptImages<T extends { name: string; description: string; inputSchema: { properties: Record<string, unknown> } }>(tool: T): T {
+  if (tool.name === "edit_image") return { ...tool, description: tool.description.replace("Needs GPT-Image-2.6 on OpenAI.", "Needs GPT-Image-2.6 on OpenAI or ChatGPT sign-in.") };
+  if (tool.name !== "generate_image") return tool;
+  const provider = tool.inputSchema.properties.provider as { enum: string[] };
+  const enumWith = [...provider.enum.slice(0, -1), "chatgpt", ...provider.enum.slice(-1)];
+  return { ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, provider: { ...provider, enum: enumWith } } } };
+}

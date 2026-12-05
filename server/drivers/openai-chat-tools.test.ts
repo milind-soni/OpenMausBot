@@ -243,6 +243,20 @@ describe("streamed reply messages from an OpenAI-compatible API", () => {
     }, 60_000);
 });
 
+describe("a reply with no words after a tool", () => {
+  it("ends the turn as done when every tool call succeeded, with no retry and no second call", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
+      else answer(response, "");
+    });
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(2);
+    expect(f.effects()).toHaveLength(1);
+    expect(f.recorder.events).not.toContainEqual(expect.objectContaining({ type: "runtime.error" }));
+  });
+});
+
 describe("bounded action announcement recovery", () => {
   const later = `${"The terminal output is absent; the launch receipt only confirms the process. ".repeat(7)}\n\nLet me execute the commands to create the file and read it back.`;
 

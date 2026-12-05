@@ -237,18 +237,20 @@ export function fileCredentialReader(source: CredentialSource): CredentialReader
   };
 }
 
+export function readCredentialFile(path: string): string | null {
+  try {
+    const stat = statSync(path);
+    if (!stat.isFile() || stat.size > CREDENTIAL_READ_MAX_BYTES) return null;
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 export function defaultCredentialReader(env: NodeJS.ProcessEnv = process.env): CredentialReader {
   return fileCredentialReader({
     env,
-    readText(path) {
-      try {
-        const stat = statSync(path);
-        if (!stat.isFile() || stat.size > CREDENTIAL_READ_MAX_BYTES) return null;
-        return readFileSync(path, "utf8");
-      } catch {
-        return null;
-      }
-    },
+    readText: readCredentialFile,
     ...(process.platform === "darwin" && !sealedFixture() ? { readClaudeKeychain: readDarwinClaudeKeychain } : {}),
   });
 }
@@ -673,7 +675,7 @@ async function readClaudeCredential(
   return sawExpired ? expiredCredential() : missingCredential();
 }
 
-function readCodexCredential(
+export function readCodexCredential(
   env: NodeJS.ProcessEnv,
   readText: (path: string) => string | null,
   now: number,

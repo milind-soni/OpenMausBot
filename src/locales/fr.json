@@ -4134,6 +4134,8 @@
   "settings.features.threadTabsLine": "Affiche les fils d'un bot en onglets au-dessus du chat",
   "settings.features.promotions": "Messages promotionnels",
   "settings.features.promotionsLine": "Afficher les offres de changement de forfait et les messages sponsorisés.",
+  "settings.features.chatgptSignIn": "Connexion ChatGPT",
+  "settings.features.chatgptSignInLine": "Fait tourner les bots et crée des images avec le compte ChatGPT connecté à Codex. Utilise le point d'accès Codex de ChatGPT, qu'OpenAI n'a pas publié comme API publique.",
   "settings.features.suggestedReplies": "Réponses suggérées",
   "settings.features.suggestedRepliesLine": "Après la réponse d'un bot, suggère ce que vous pourriez dire ensuite. L'IA du bot l'écrit avec son plus petit modèle, ce qui utilise un peu de votre forfait ou de votre crédit API.",
   "settings.features.error": "Impossible d'enregistrer. Vérifie ta connexion et réessaie.",

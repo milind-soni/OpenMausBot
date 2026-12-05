@@ -1,5 +1,5 @@
 // Loaded with --import in isolated fixtures when OMB_TEST_FAKE_MEDIA=1: the image and clip providers' addresses (Gemini, OpenAI,
-// OpenRouter's images and clips) are answered in this process, so a fixture's keys never leave it and nothing is paid for. Every other address is
+// ChatGPT's Codex images, OpenRouter's images and clips) are answered in this process, so a fixture's keys never leave it and nothing is paid for. Every other address is
 // fetched as usual. OMB_TEST_FAKE_MEDIA_DELAY_MS holds each image answer that long, so a check can see it being made and stop it.
 // Each answered request is written, without its headers, to <data dir>/fake-media-requests.jsonl.
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -13,7 +13,7 @@ if (!dataDir || dataDir !== process.env.HOME || process.env.OMB_TEST_FAKE_MEDIA 
 const delayMs = Number(process.env.OMB_TEST_FAKE_MEDIA_DELAY_MS) || 0;
 const log = join(dataDir, 'fake-media-requests.jsonl');
 const catalog = readFileSync(new URL('./openrouter-video-catalog.json', import.meta.url), 'utf8');
-const HOSTS = new Set(['generativelanguage.googleapis.com', 'api.openai.com', 'openrouter.ai']);
+const HOSTS = new Set(['generativelanguage.googleapis.com', 'api.openai.com', 'chatgpt.com', 'openrouter.ai']);
 
 function chunk(type, data) {
   const length = Buffer.alloc(4);

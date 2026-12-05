@@ -41,6 +41,7 @@ const EXPECTED: Record<string, EngineCapabilities> = {
   greenference: chat,
   modelgo: chat,
   meta: chat,
+  chatgptChat: chat,
 };
 
 describe("engineCapabilities", () => {

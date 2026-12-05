@@ -1,7 +1,8 @@
 import type { ReadableStreamReadResult } from "node:stream/web";
 import { z } from "zod";
 
-import { IMAGE_DEFAULT_MODELS, IMAGE_PROVIDERS, looksLikeApiKey, supportsImageComplexity, normalizeImageGenerationUrl, type ImageGenerationConfig, type ImageProvider } from "../shared/image-generation.ts";
+import { IMAGE_DEFAULT_MODELS, IMAGE_PROVIDERS, looksLikeApiKey, supportsImageComplexity, normalizeImageGenerationUrl, type ImageComplexity, type ImageGenerationConfig, type ImageProvider } from "../shared/image-generation.ts";
+import { CHATGPT_IMAGES_BASE, chatgptImageHeaders, samePersonAfterRenewal, type ChatGptSignIn } from "./chatgpt-image-sign-in.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { generateHiggsfieldImage, higgsfieldReady } from "./higgsfield-mcp.ts";
 import { mediaKey, type ConnectionCredentials, type KeySource } from "./media-connections.ts";
@@ -21,6 +22,7 @@ const geminiResponseSchema = z.object({
 
 export interface ImageCredentials extends ConnectionCredentials {
   imageGen?: ImageGenerationConfig;
+  features?: { chatgptSignIn?: boolean };
 }
 
 export interface ImageSlot {
@@ -39,6 +41,8 @@ export interface ImageRequest {
   prompt: string;
   aspect?: ImageAspect;
   draft?: boolean;
+  /** The ChatGPT sign-in's quality setting. */
+  quality?: ImageComplexity;
   /** An animated GIF, from a GPT-Image-2.6 model only. */
   gif?: { frames?: number; frameDurationMs?: number };
   /** Changes `image` instead of making a new one; `markup` is a transparent PNG of marks drawn over it. GPT-Image-2.6 only. */
@@ -89,7 +93,7 @@ const MODELGO_BODY_MAX_BYTES = 10 * 2 ** 20;
 
 /** How a provider's request carries reference images. */
 interface ReferenceWire {
-  url: (slot: ImageSlot) => string;
+  url: (slot: ImageSlot, request: ImageRequest) => string;
   /** The request body, from the fields a plain generation sends and the references. */
   body: (plain: Record<string, unknown>, references: readonly ImageInput[], request: ImageRequest) => FormData | Record<string, unknown>;
   /** Headers carrying the key, when it is not a bearer token. */
@@ -124,6 +128,24 @@ const geminiGenerateContent = (base: string, auth?: (key: string) => Record<stri
   // A thinking model may also return draft images as thought parts; the final image is the last other one.
   image: (answer) => geminiResponseSchema.safeParse(answer).data?.candidates[0]?.content?.parts.findLast((part) => part.inlineData && !part.thought)?.inlineData?.data,
 });
+
+const chatgptInputs = (request: ImageRequest) => [...request.edit ? [request.edit.image] : [], ...request.references ?? []];
+
+/** The Codex backend's images API under a ChatGPT login: JSON on both routes, the images to change as data URLs. */
+const CHATGPT_IMAGES: ReferenceWire = {
+  url: (_slot, request) => `${CHATGPT_IMAGES_BASE}/${chatgptInputs(request).length ? "edits" : "generations"}`,
+  body: (plain, _references, request) => {
+    const images = chatgptInputs(request);
+    return images.length ? { ...plain, images: images.map((image) => ({ image_url: dataUrl(image) })) } : plain;
+  },
+};
+
+let chatgptSignIn: () => ChatGptSignIn | null = () => null;
+
+/** Where the ChatGPT sign-in provider finds the login; until this is called it finds none. */
+export function useChatGptImageSignIn(lookup: () => ChatGptSignIn | null): void {
+  chatgptSignIn = lookup;
+}
 
 function refuseOverModelgoLimit(bytes: number): void {
   if (bytes > MODELGO_BODY_MAX_BYTES) {
@@ -211,6 +233,15 @@ const PROVIDERS: Record<ImageProvider, ImageProviderEntry> = {
     missing: "Connect Higgsfield in Plugins first",
     url: () => "",
     body: () => ({}),
+  },
+  chatgpt: {
+    name: "ChatGPT sign-in",
+    missing: "Sign in to Codex with ChatGPT first, in Settings → AI → Providers",
+    url: () => `${CHATGPT_IMAGES_BASE}/generations`,
+    body: (request) => ({ size: OPENAI_SIZES[request.aspect ?? "1:1"], quality: request.draft ? "low" : request.quality ?? "medium", n: 1, background: "opaque" }),
+    native: CHATGPT_IMAGES,
+    refusal: (status) => status === 429 ? "Your ChatGPT plan's image limit is reached for now; try again later or use another image provider"
+      : status === 403 ? "ChatGPT refused images for this account (HTTP 403): its plan may not include image generation" : undefined,
   },
   custom: {
     name: "Custom",
@@ -321,8 +352,10 @@ export function imageSlots(cfg: ImageCredentials): { primary: ImageSlot; fallbac
     model: usable(model) || (provider === "custom" ? usable(cfg.imageGen?.customModel) : "") || IMAGE_DEFAULT_MODELS[provider],
   });
   const saved = cfg.imageGen?.primary;
-  const primary = saved ? resolveSlot(saved.provider, saved.model) : resolveSlot(cfg.imageGen?.provider ?? IMAGE_AUTO_ORDER.find((provider) => imageProviderKey(cfg, provider)) ?? "openai");
   const backup = cfg.imageGen?.fallback;
+  const keepsEarlierSetup = Boolean(backup || customImageUrl(cfg) || imageProviderKey(cfg, "custom"));
+  const primary = saved ? resolveSlot(saved.provider, saved.model)
+    : resolveSlot(cfg.imageGen?.provider ?? IMAGE_AUTO_ORDER.find((provider) => imageProviderKey(cfg, provider)) ?? (!keepsEarlierSetup && chatgptSignIn() ? "chatgpt" : "openai"));
   const fallback = backup ? resolveSlot(backup.provider, backup.model) : null;
   const same = fallback && fallback.provider === primary.provider && fallback.model === primary.model;
   return { primary, fallback: same ? null : fallback };
@@ -339,6 +372,7 @@ export function primaryImageSlot(cfg: ImageCredentials): ImageSlot {
 export function imageSlotConfigured(cfg: ImageCredentials, slot: ImageSlot): boolean {
   if (slot.provider === "custom") return Boolean(customImageUrl(cfg) && slot.model);
   if (slot.provider === "higgsfield") return higgsfieldReady() && Boolean(slot.model);
+  if (slot.provider === "chatgpt") return Boolean(chatgptSignIn() && slot.model);
   return Boolean(imageProviderKey(cfg, slot.provider) && slot.model);
 }
 
@@ -425,9 +459,11 @@ export async function generateImageWith(
   const gif = request.gif && {
     output_format: "gif", ...(frames && { frame_count: frames }), ...(frameDurationMs && { frame_duration_ms: frameDurationMs }),
   };
-  if (edit && !(gpt26 && provider.editUrl)) fail("Editing an image needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI", 409, true);
-  const { size: generatedSize, ...params } = provider.body(request);
-  const url = wire ? wire.url(slot) : (edit && provider.editUrl) || provider.url(cfg);
+  const chatgpt = slot.provider === "chatgpt";
+  if (edit && !(gpt26 && provider.editUrl) && !chatgpt) fail("Editing an image needs a GPT-Image-2.6 model (Sunburst or Flare) on OpenAI, or the ChatGPT sign-in", 409, true);
+  if (chatgpt && edit?.markup) fail("The ChatGPT sign-in edits an image from words only; marks drawn over it need a GPT-Image-2.6 model on OpenAI", 409, true);
+  const { size: generatedSize, ...params } = provider.body(chatgpt ? { ...request, quality: cfg.imageGen?.chatgptQuality } : request);
+  const url = wire ? wire.url(slot, request) : (edit && provider.editUrl) || provider.url(cfg);
   const body = {
     model: slot.model, prompt: request.prompt, ...(edit ? params : { ...params, size: generatedSize }),
     ...(complexity && { complexity }), ...gif,
@@ -437,9 +473,17 @@ export async function generateImageWith(
     : body;
   const headers: Record<string, string> = payload instanceof FormData ? {} : { "content-type": "application/json" };
   if (apiKey) Object.assign(headers, wire?.auth ? wire.auth(apiKey) : { authorization: `Bearer ${apiKey}` });
+  let signIn = chatgpt ? chatgptSignIn() : null;
+  if (chatgpt && !signIn) fail(provider.missing, 409, true);
+  if (signIn) Object.assign(headers, chatgptImageHeaders(signIn));
 
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = cancel ? AbortSignal.any([timeoutSignal, cancel]) : timeoutSignal;
   const cancelled = () => cancel?.aborted === true && !timeoutSignal.aborted;
+  const stopIfAborted = () => {
+    if (cancelled()) fail("Image generation was cancelled", 409);
+    if (timeoutSignal.aborted) fail("Image generation timed out", 502);
+  };
   const send = async (content: FormData | Record<string, unknown>): Promise<Response> => {
     try {
       return await fetchImpl(url, {
@@ -447,7 +491,7 @@ export async function generateImageWith(
         headers,
         body: content instanceof FormData ? content : JSON.stringify(content),
         redirect: "error",
-        signal: cancel ? AbortSignal.any([timeoutSignal, cancel]) : timeoutSignal,
+        signal,
       });
     } catch (error) {
       if (cancelled()) fail("Image generation was cancelled", 409);
@@ -456,7 +500,38 @@ export async function generateImageWith(
       fail(`Could not reach ${provider.name} image generation`, 502, unreached(error));
     }
   };
+  if (signIn?.expired) {
+    const before = signIn;
+    await before.refresh(signal).catch(() => undefined);
+    stopIfAborted();
+    const renewed = chatgptSignIn();
+    if (!renewed || renewed.expired || !samePersonAfterRenewal(before, renewed)) {
+      fail("Your ChatGPT sign-in has expired and Codex could not renew it. Sign in to Codex with ChatGPT again, in Settings → AI → Providers", 401, true);
+    }
+    signIn = renewed;
+    Object.assign(headers, chatgptImageHeaders(renewed));
+  }
+  if (signIn) {
+    const confirmed = await signIn.confirm(signal).catch(() => false);
+    stopIfAborted();
+    if (!confirmed) fail("Codex could not confirm that the ChatGPT login in its auth.json is the one it is signed in with now. Sign in to Codex with ChatGPT again, in Settings → AI → Providers", 401, true);
+  }
   let response = await send(payload);
+
+  if (signIn && response.status === 401) {
+    await response.body?.cancel().catch(() => undefined);
+    await signIn.refresh(signal).catch(() => undefined);
+    stopIfAborted();
+    const renewed = chatgptSignIn();
+    if (renewed && !samePersonAfterRenewal(signIn, renewed)) {
+      fail("The ChatGPT login changed to another account while it was being renewed; the image was not sent again. Try again", 401, true);
+    }
+    if (!renewed || renewed.token === signIn.token) {
+      fail("ChatGPT refused the sign-in and Codex could not renew it. Sign in to Codex with ChatGPT again, in Settings → AI → Providers", 401, true);
+    }
+    Object.assign(headers, chatgptImageHeaders(renewed));
+    response = await send(payload);
+  }
 
   // Some Custom gateways accept only size "auto" and reject every exact size, so a failed exact size gets one retry with "auto".
   if (!response.ok && slot.provider === "custom" && !NOT_STARTED_STATUSES.has(response.status)) {
@@ -476,7 +551,10 @@ export async function generateImageWith(
     const answer = await boundedResponseText(response).catch(() => "");
     const refused = provider.refusal?.(response.status, answer, slot.model);
     await response.body?.cancel().catch(() => undefined);
-    fail(refused ?? `${provider.name} image generation failed (HTTP ${response.status}, model ${slot.model})`, response.status === 401 ? 401 : 502,
+    // The Codex backend's id for the request, which its support asks for; never a credential.
+    const requestId = signIn ? response.headers.get("x-codex-imagegen-request-id")?.match(/^[\w-]{1,100}$/)?.[0] : undefined;
+    const reason = refused ?? `${provider.name} image generation failed (HTTP ${response.status}, model ${slot.model})`;
+    fail(requestId ? `${reason} (request ${requestId})` : reason, response.status === 401 ? 401 : 502,
       refusedForModel(response.status, answer, Boolean(refused)));
   }
 

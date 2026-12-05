@@ -133,10 +133,27 @@ describe("Image generation settings", () => {
     expect(view.querySelector('input[type="url"]')).not.toBeNull();
   });
 
-  it("offers every provider but the base as the backup, and None", async () => {
-    const view = await mount({ configured: true, ready: true, primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: null });
-    const options = [...view.querySelectorAll<HTMLOptionElement>('select[aria-label="Backup provider"] option')].map((option) => option.value);
-    expect(options).toEqual(["", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "custom"]);
+  it("reads as the release before it under Automatic while the ChatGPT sign-in switch is off", async () => {
+    const off = await mount({ auto: true, configured: false, ready: false, primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null });
+    expect(off.textContent).toContain("Picks from your connected keys every time.");
+    expect(off.textContent).not.toContain("ChatGPT sign-in");
+    const on = await mount({ auto: true, configured: false, ready: false, chatgptSignIn: true, primary: { provider: "openai", model: "gpt-image-2", configured: false }, fallback: null });
+    expect(on.textContent).toContain("then the ChatGPT sign-in");
+  });
+
+  it("offers every provider but the base as the backup, and None; ChatGPT sign-in only while its switch is on", async () => {
+    const backups = (view: HTMLElement) => [...view.querySelectorAll<HTMLOptionElement>('select[aria-label="Backup provider"] option')].map((option) => option.value);
+    const off = await mount({ configured: true, ready: true, primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: null });
+    expect(backups(off)).toEqual(["", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "custom"]);
+    const on = await mount({ configured: true, ready: true, chatgptSignIn: true, primary: { provider: "openai", model: "gpt-image-2", configured: true }, fallback: null });
+    expect(backups(on)).toEqual(["", "xai", "gemini", "openrouter", "modelgo", "higgsfield", "chatgpt", "custom"]);
+  });
+
+  it("names the ChatGPT sign-in when Automatic resolves to it, and says to sign in to Codex when it is chosen signed out", async () => {
+    const automatic = await mount({ auto: true, configured: true, ready: true, primary: { provider: "chatgpt", model: "gpt-image-2", configured: true }, fallback: null });
+    expect(automatic.querySelector('[data-testid="image-gen-status"]')?.textContent).toBe("Ready · images are made with ChatGPT sign-in");
+    const signedOut = await mount({ configured: false, ready: false, primary: { provider: "chatgpt", model: "gpt-image-2", configured: false }, fallback: null });
+    expect(signedOut.querySelector('[data-testid="image-gen-status"]')?.textContent).toContain("Sign in to Codex with ChatGPT");
   });
 
   it("shows a Higgsfield card with its connection and no key field, and opens Plugins", async () => {

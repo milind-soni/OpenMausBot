@@ -6,7 +6,7 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 
 const INPUT_CLASS = "w-full min-w-0 rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none disabled:opacity-50";
 const GEMINI_KEY_URL = "https://aistudio.google.com/apikey";
-const PROVIDER_LABEL = { openai: "OpenAI", xai: "Grok (xAI)", gemini: "Gemini", openrouter: "OpenRouter", modelgo: "ModelGo", higgsfield: "Higgsfield", custom: "Custom" } as const;
+const PROVIDER_LABEL = { openai: "OpenAI", xai: "Grok (xAI)", gemini: "Gemini", openrouter: "OpenRouter", modelgo: "ModelGo", higgsfield: "Higgsfield", chatgpt: "ChatGPT sign-in", custom: "Custom" } as const;
 
 export function AvatarImageGenerator({
   botLabel,

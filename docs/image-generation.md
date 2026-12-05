@@ -16,7 +16,10 @@ link from the avatar editor opens it in Simple mode too). Choose:
 
 - **Base provider**: used first for every image. Until you choose one, it is
   the first provider you have connected, in this order: OpenAI, Gemini,
-  OpenRouter, Grok (xAI), ModelGo. Your own choice always wins.
+  OpenRouter, Grok (xAI), ModelGo. With none of those connected, no backup
+  saved, no Custom endpoint or key, and Codex signed in with ChatGPT, it is the
+  [ChatGPT sign-in](#chatgpt-sign-in).
+  Your own choice always wins.
 - **Backup provider** (optional): used only when the base could not start.
 - **Model** for each: a list with the recommended models first. For
   OpenRouter, the rest of the list is its live image catalog
@@ -53,7 +56,7 @@ link from the avatar editor opens it in Simple mode too). Choose:
 Bots are shown `generate_image` only while the base or the backup has what it
 needs, so a bot never spends a turn finding out it cannot make images. With no
 base chosen, that is as soon as OpenAI, Gemini, OpenRouter, Grok (xAI) or
-ModelGo is connected.
+ModelGo is connected, or Codex is signed in with ChatGPT.
 
 `edit_image` changes an image the bot already has, from a prompt. It takes two
 paths: the image (PNG, JPEG or WebP, up to 10 MB) and, optionally, a markup: a
@@ -61,7 +64,8 @@ transparent PNG of the same size with marks drawn over the image (circles,
 arrows, scribbles) that point at where to change. Each path is in the bot's
 working folder or is an image attached in the same conversation. It
 calls `/v1/images/edits` and needs a GPT-Image-2.6 model (Sunburst or Flare) on
-OpenAI as the base or the backup. A markup that is not a transparent PNG, or not
+OpenAI as the base or the backup, or the [ChatGPT sign-in](#chatgpt-sign-in),
+which edits from the prompt alone and refuses a markup. A markup that is not a transparent PNG, or not
 the image's size, is refused before any request. It counts toward the images per
 reply and the daily cap like `generate_image`.
 
@@ -95,6 +99,7 @@ Each provider gets the references in its own request shape:
 | Grok (xAI) | `api.x.ai/v1/images/edits`, the references as `images` data URLs |
 | Gemini | `generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`, each reference as an `inlineData` part, because Google's OpenAI-compatible route takes no input images |
 | OpenRouter | `openrouter.ai/api/v1/images`, the references as `input_references` data URLs |
+| ChatGPT sign-in | `chatgpt.com/backend-api/codex/images/edits`, the references as `images` data URLs |
 | ModelGo | on its OpenAI Images API, `api.modelgo.ai/v1/images/edits`, each reference as an `image[]` part; on its Gemini API, `api.modelgo.ai/v1beta/models/<model>:generateContent`, each reference as an `inlineData` part; on its unified image API, `api.modelgo.ai/v1/modelgo/images`, the references as `input_references` data URIs. ModelGo takes a request of up to 10 MiB, references included, so larger references are refused before anything is sent |
 
 Higgsfield and Custom cannot take references. When the base is one of them,
@@ -111,6 +116,7 @@ never dropped silently.
 | Gemini | your Gemini key (Google AI Studio): the one saved for voices (`tts.geminiKey`), else the one saved for images | `gemini-2.5-flash-image` | `generativelanguage.googleapis.com/v1beta/openai/images/generations` |
 | OpenRouter | your OpenRouter connection (`openrouter.key`) | `google/gemini-2.5-flash-image` | `openrouter.ai/api/v1/images` |
 | ModelGo | your ModelGo connection (`modelgo.key`, `OMB_MODELGO_API_KEY`) | `gpt-image-2` | `api.modelgo.ai/v1/images/generations`, `/v1beta/models/<model>:generateContent` or `/v1/modelgo/images` (see [ModelGo](#modelgo)) |
+| ChatGPT sign-in | none: Codex's own ChatGPT login | `gpt-image-2` | `chatgpt.com/backend-api/codex/images/generations` |
 | Custom | optional, in this section | none: enter one | `<base URL>/images/generations` |
 
 A key saved for images alone still wins: an OpenAI image key
@@ -122,6 +128,48 @@ Nothing is moved or deleted when you update.
 Each key goes only to its own provider; a missing key is never borrowed from
 another one. Signing in to a ChatGPT, Claude, Gemini, Grok Build or Copilot
 subscription does not give API access, so it does not configure any of these.
+The one exception is the ChatGPT sign-in below.
+
+## ChatGPT sign-in
+
+**ChatGPT sign-in** makes and edits images with the ChatGPT account Codex is
+signed in to, with no API key, on the endpoint Codex's own image tool uses
+(`chatgpt.com/backend-api/codex/images/generations` and `/edits`). Each image
+counts against that ChatGPT plan; ChatGPT Free may not include it.
+
+- **Which login**: the first Codex account whose login is on disk, in its
+  `auth.json`: Codex's own (`codex login`, `~/.codex` or `CODEX_HOME`), or an
+  added ChatGPT account that signs in with a code. A ChatGPT plan signed in
+  with **Continue with ChatGPT** is never used: OpenAI's terms for that sign-in
+  leave image generation out. The file is used only when Codex keeps its
+  login in it (`cli_auth_credentials_store` unset or `"file"` in that Codex
+  home's `config.toml`; `"keyring"` or `"auto"` can leave an older login in
+  the file), its `auth_mode` is ChatGPT, and, before each image, Codex itself
+  (`codex app-server`, `account/read`) names the same account as the file's
+  ID token. Otherwise nothing is sent. A hosted workspace or Team Cloud never
+  uses the host's login.
+- **The token** is read from that file for each request, sent only to
+  `chatgpt.com` with the account and residency headers Codex sends, and never
+  logged, shown or written anywhere.
+- **On HTTP 401** OpenMausBot asks Codex to renew its own login
+  (`codex app-server`, `account/read` with `refreshToken`) and sends the request
+  once more with the new token, only under the same Codex home and account:
+  when the renewed login is another account, nothing is sent again. Cancel and
+  the image timeout stop the renewal. OpenMausBot never spends the refresh
+  token itself, so it cannot sign Codex out by racing it. When the token does
+  not change, the bot is told to sign in to Codex with ChatGPT again.
+- **HTTP 429** reads as the plan's image limit; **HTTP 403** as a plan that may
+  not include images. Both come before any work, so the backup is tried. Any
+  other failure names the status and the backend's request id, never its body.
+- **Edits** take the image and any references as data URLs; a markup is
+  refused. Animated GIFs need GPT-Image-2.6 on OpenAI. A bot can name it
+  (`provider: "chatgpt"`) when the person asks for it.
+- Settings' card for it says whether Codex is signed in with ChatGPT on this
+  computer.
+- **Going back a version**: `config.json` keeps the choice as
+  `imageGen.chatgpt` (`{"slot": "primary" | "fallback"}`), never as a slot's
+  provider. The release before this one ignores that key and shows Automatic;
+  the rest of the file loads as it was.
 
 ## Engines with their own image tool
 
@@ -141,7 +189,9 @@ Codex offers `image_gen.imagegen` (read in codex-cli 0.146.0 and 0.167.0) only o
 provider with its own ChatGPT login. The ChatGPT plan sign-in runs Codex on a
 custom provider, which Codex refuses the tool, and OpenAI's terms for that
 sign-in leave image generation out; OpenMausBot turns the feature off there
-too. OpenMausBot never calls an image endpoint with a subscription's token.
+too. Apart from the [ChatGPT sign-in](#chatgpt-sign-in) provider, which uses
+Codex's own login only when the person chose it or has no image key,
+OpenMausBot never calls an image endpoint with a subscription's token.
 
 When no picture provider or key is set up here but the bot's engine has its
 own tool, the bot is told to use that tool, that it is counted against the

@@ -15,7 +15,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
 import { toolBudgetOf } from "../tool-budgets.ts";
 import { isOpenAIChatModel, OpenAICompatDriver } from "./openai-compat.ts";
-import { createModelRoutes, isOpenAIAddress, responsesRequest, routeRefusal } from "./openai-responses.ts";
+import { createModelRoutes, isOpenAIAddress, readResponsesStream, responsesRequest, routeRefusal, wireToolNames } from "./openai-responses.ts";
 
 const OPENAI = "https://api.openai.com/v1";
 const MODEL = "gpt-6.1-sol";
@@ -227,6 +227,34 @@ describe("the Responses request", () => {
         { type: "function_call_output", call_id: "call_9", output: '{"ok":true}' },
       ],
     });
+  });
+
+  it("sends a tool named like OpenAI's own tool search under another name, and reads its call back under its own", async () => {
+    const tool = (name: string) => ({ type: "function" as const, function: { name, description: name, parameters: { type: "object" } } });
+    const tools = [tool("tool_search"), tool("omb_tool_search"), tool("audit_write")];
+    const longId = `mcp__agents__list_bots::${"x".repeat(80)}`;
+    const body = responsesRequest({
+      model: MODEL, summaries: false, replay: () => undefined, tools,
+      messages: [
+        { role: "user", content: "Find it" },
+        { role: "assistant", content: null, tool_calls: [{ id: longId, type: "function", function: { name: "tool_search", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: longId, content: "found" },
+      ],
+    });
+    expect((body.tools as Array<{ name: string }>).map((entry) => entry.name)).toEqual(["omb_tool_search_2", "omb_tool_search", "audit_write"]);
+    const [, call, output] = body.input as Array<Record<string, string>>;
+    expect(call).toMatchObject({ type: "function_call", name: "omb_tool_search_2" });
+    expect(call!.call_id).toMatch(/^call_[0-9a-f]{32}$/);
+    expect(output).toMatchObject({ type: "function_call_output", call_id: call!.call_id });
+
+    const frames = [
+      { type: "response.output_item.done", output_index: 0, item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "omb_tool_search_2", arguments: "{\"q\":\"a\"}" } },
+      { type: "response.output_item.done", output_index: 1, item: { type: "function_call", id: "fc_2", call_id: "call_2", name: "omb_tool_search", arguments: "{}" } },
+      { type: "response.completed", response: { output: [] } },
+    ];
+    const stream = new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("")).body;
+    const reply = await readResponsesStream(stream, { reasoning: false, names: wireToolNames(tools), onBytes: () => {}, onDelta: () => {}, fail: (status, text) => new Error(`${status} ${text}`) });
+    expect(reply.toolCalls.map((entry) => entry.function.name)).toEqual(["tool_search", "omb_tool_search"]);
   });
 });
 
