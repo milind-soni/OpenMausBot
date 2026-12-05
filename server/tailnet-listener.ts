@@ -7,9 +7,11 @@ import { networkInterfaces } from "node:os";
 import { IDLE_HTTP_SERVER } from "./due-timer.ts";
 import { bareAddress, inTailscaleRange, isNodeName, isTailnetName, tailnetHosts, tailnetInterfaceAddresses, tailnetOrigin } from "../electron/tailnet.mjs";
 
-/** `addresses: "interface"` follows whatever Tailscale's own interface carries. `customDomain` marks a Headscale / custom MagicDNS suffix. */
+/** `addresses: "interface"` follows whatever Tailscale's own interface carries. `customDomain` marks a Headscale / custom MagicDNS suffix.
+ * A share served on a port other than 443 may also listen on the interface, so `http://<name>:<port>` addresses reach this
+ * server too. */
 export type TailnetShareConfig =
-  | { name: string; served: string; customDomain?: boolean }
+  | { name: string; served: string; addresses?: string[] | "interface"; customDomain?: boolean }
   | { name: string; addresses: string[] | "interface"; customDomain?: boolean };
 
 export interface TailnetShareState {
@@ -49,7 +51,9 @@ export function readTailnetShare(
   const domainTag = customDomain ? { customDomain: true as const } : {};
   if (raw.served !== undefined) {
     const served = servedOrigin(name, raw.served);
-    return served ? { name, served, ...domainTag } : null;
+    if (!served) return null;
+    const alsoListen = raw.addresses === "interface" && new URL(served).port !== "" ? { addresses: "interface" as const } : {};
+    return { name, served, ...alsoListen, ...domainTag };
   }
   if (raw.addresses === undefined || raw.addresses === "interface") return { name, addresses: "interface", ...domainTag };
   if (!Array.isArray(raw.addresses) || raw.addresses.length === 0 || raw.addresses.length > 8) return null;
@@ -167,7 +171,7 @@ export function createTailnetShare(options: TailnetShareOptions) {
     const primary = options.primaryAddress?.();
     const wildcard = primary && typeof primary === "object" && primary.port === options.port && primary.address === "0.0.0.0";
     const currentInterfaces: ReturnType<typeof networkInterfaces> = config && "addresses" in config && (config.addresses === "interface" || wildcard) ? interfaces() : {};
-    const wanted = config && "addresses" in config ? (config.addresses === "interface" ? tailnetInterfaceAddresses(currentInterfaces) : config.addresses) : [];
+    const wanted = config && "addresses" in config && config.addresses ? (config.addresses === "interface" ? tailnetInterfaceAddresses(currentInterfaces) : config.addresses) : [];
     const local = Object.values(currentInterfaces).flatMap((entries) => (entries ?? []).map((entry) => bareAddress(entry.address)));
     covered = primary && typeof primary === "object" && primary.port === options.port
       ? wanted.filter((address) => primary.address === address || (wildcard && isIP(address) === 4 && local.includes(address))) : [];
