@@ -2187,6 +2187,20 @@ body {
   -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
   mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
 }
+@media (max-width: 767.98px) {
+  .glass-bar[data-glass-fade] {
+    --glass-fade: 12px;
+  }
+  .glass-bar:where([data-glass-bar="top"])[data-glass-fade]::before {
+    background: linear-gradient(to bottom, var(--color-app) calc(100% - var(--glass-fade)), transparent);
+  }
+  .glass-bar:where([data-glass-bar="bottom"])[data-glass-fade]::before {
+    background: linear-gradient(to top, var(--color-app) calc(100% - var(--glass-fade)), transparent);
+  }
+  .glass-scroller[data-top-fade] {
+    --top-fade: 12px;
+  }
+}
 /* A room's feed of threads: its header is plain words, so nothing that scrolls under it shows through. Rows fade in over
    the last --feed-fade above the bar's edge, where the top row rests; a mask, so any skin's ground shows. */
 .glass-scroller[data-feed-fade] {
