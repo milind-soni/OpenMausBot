@@ -23,6 +23,8 @@ process.env.OMB_DISABLE_MODEL_MANIFEST_FETCH = "1";
 delete process.env.HERMES_HOME;
 // A ChatGPT-plan turn links the person's Codex home ($CODEX_HOME or ~/.codex) into its own: keep it in the throwaway home.
 delete process.env.CODEX_HOME;
+// The Grok (SuperGrok) engine reads $GROK_HOME before ~/.grok: keep it in the throwaway home too.
+delete process.env.GROK_HOME;
 // Pi turns copy from the person's Pi agent folder ($PI_CODING_AGENT_DIR or ~/.pi/agent): keep it in the throwaway home.
 delete process.env.PI_CODING_AGENT_DIR;
 // The canonical event log's bounds are server settings; a developer's shell must not shrink a test bus's queue.
