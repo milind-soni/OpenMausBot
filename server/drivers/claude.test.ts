@@ -2962,7 +2962,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(JSON.stringify(seen.argv)).not.toContain("mcp-secret-upstream");
     expect(seen.mcpConfig.mcpServers.composio).toBeTruthy();
     expect(seen.argv[seen.argv.indexOf("--settings") + 1]).toBe(join(dirname(configPath), "settings.json"));
-    expect(seen.settingsMode).toBe(0o600);
+    if (process.platform !== "win32") expect(seen.settingsMode).toBe(0o600); // Windows keeps no POSIX mode
     await vi.waitFor(() => expect(existsSync(dirname(configPath))).toBe(false));
   });
 
