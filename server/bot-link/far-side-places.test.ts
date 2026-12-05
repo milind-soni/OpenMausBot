@@ -309,5 +309,6 @@ describe("how this server is told what it is", () => {
     expect(index).toContain("linkLimits.farRoot(operation.farSide)");
     expect(index).toContain("botLink.rooms.memberTurn(group, threadId, bot, hop, operation?.farSide)");
     expect(index).toContain("acceptRefusal: (bot, peer) => linkLimits.acceptRefusal(bot, peer)");
+    expect(index).toContain("roomStays: (threadId) => notOwnersWork({ othersSignIn: !botLink.accepts(), outside: outsideDrivenThread(threadId), guest: cloudGuestDriven(threadId), api: botApiThread(threadId) })");
   });
 });

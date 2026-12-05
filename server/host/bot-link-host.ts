@@ -33,6 +33,7 @@ export interface BotLinkHostDeps {
   /** The room's lines as a member reads them, and who stands behind a room thread's words when it is not the person. */
   roomWindow: LinkedRoomsDeps["window"];
   roomOpener?: LinkedRoomsDeps["opener"];
+  roomStays?: LinkedRoomsDeps["stays"];
   /** A room's far members can be reached now, or no longer can: the app hears the room again. */
   roomChanged?(groupId: string): void;
   coordinator(): Coordinator;
@@ -102,7 +103,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
   /** What the app was last told of each room's far members. */
   const farTold = new Map<string, string>();
   const rooms = createLinkedRooms({ dataDir: deps.dataDir, store, coordinator: deps.coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person, peer) => link.wanted(person, peer),
-    personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}) });
+    personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}), ...(deps.roomStays ? { stays: deps.roomStays } : {}) });
   const link = createBotLink({
     dataDir: deps.dataDir, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); endGrants(); }, revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
     bots: () => store.bots, bot: (id) => store.bot(id),

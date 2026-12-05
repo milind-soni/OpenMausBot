@@ -19,7 +19,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
-import { LINK_NOT_PASSED_ON } from "../bot-link/owner-lineage.ts";
+import { LINK_NOT_PASSED_ON, inARoom } from "../bot-link/owner-lineage.ts";
 import { isLinkedId, parseLinked } from "../bot-link/protocol.ts";
 import type { Coordinator, HandoffOpener, HandoffView } from "../coordinator.ts";
 import { workOrigin } from "../peer-provenance.ts";
@@ -87,6 +87,9 @@ export interface LinkedRoomsDeps {
   opener?(botId: string, threadId: string): HandoffOpener | undefined;
   /** After a member's answer is in the room: the members it names take their turns, as after any member's answer. */
   follow?(groupId: string, threadId: string, speaker: BotRecord, text: string, hop: number): void;
+  /** Security: why what is said in this room thread now is not the owner's own to send to another place
+   * (server/bot-link/owner-lineage.ts), or null. A room's turn for a far member never goes while it answers. */
+  stays?(threadId: string): string | null;
   maxHops?: number;
   now?: () => number;
   log?(line: string): void;
@@ -201,10 +204,8 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
      */
     memberTurn(group: GroupRecord, threadId: string, member: BotRecord, hop: number, from?: string): boolean {
       const address = parseLinked(member.id);
-      if (from !== undefined && address && address.peer !== from) {
-        note(threadId, member.id, "server.rooms.linkedNotSent", { output: LINK_NOT_PASSED_ON });
-        return true;
-      }
+      const stays = from !== undefined && address && address.peer !== from ? LINK_NOT_PASSED_ON : deps.stays?.(threadId);
+      if (stays) { note(threadId, member.id, "server.rooms.linkedNotSent", { output: inARoom(stays) }); return true; }
       // It stays a member while it cannot be reached, and takes no turn: the room says why.
       if (member.home?.gone || !deps.on() || !address || !deps.linked(address.peer)) {
         note(threadId, member.id, member.home?.gone === "missing" ? "server.rooms.linkedMissing" : "server.rooms.linkedGone");

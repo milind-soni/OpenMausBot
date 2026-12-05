@@ -134,7 +134,7 @@ export interface CoordinateContext {
   problem?: string;
   /** Security: this conversation's work did not start with the person who owns these places (a webhook, a Bot API key,
    * someone else's sign-in): it is never sent to another place. */
-  notOwners?: boolean;
+  notOwners?: string | null;
   handed(nodeId: string): void;
 }
 
@@ -561,7 +561,7 @@ export function createBotLink(deps: BotLinkDeps) {
     const rootId = (context.parentId ? coordinator.node(context.parentId)?.rootId : undefined) ?? context.generation;
     for (const remote of targets) {
       const place = placeName(remote.peer), linked = linkedId(remote.peer, remote.bot.id);
-      const unsupported = unsupportedHere(call, context, place) ?? (context.notOwners ? LINK_NOT_OWNERS : staysHere(rootId, remote.peer));
+      const unsupported = unsupportedHere(call, context, place) ?? context.notOwners ?? staysHere(rootId, remote.peer);
       if (unsupported) { refused.push(unsupported); receipts.push(receipt(remote, "failed", unsupported)); continue; }
       const threadId = `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
       try {

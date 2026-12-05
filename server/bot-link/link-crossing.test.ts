@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { HandoffOpener } from "../coordinator.ts";
 import { createLinkedRooms } from "../host/bot-link-rooms.ts";
-import { LINK_NOT_OWNERS, LINK_NOT_PASSED_ON, notOwnersSource, notOwnersWork } from "./owner-lineage.ts";
+import { LINK_NOT_OWNERS, LINK_NOT_PASSED_ON, LINK_OTHERS_SIGN_IN, inARoom, notOwnersSource, notOwnersWork } from "./owner-lineage.ts";
 import { BRIEF_MAX, linkedId } from "./protocol.ts";
 import { closePlaces, keyOf, OTHER, place, until } from "./testing/places.ts";
 
@@ -18,7 +18,7 @@ describe("work that did not start with the person who owns these places", () => 
   it("is not sent when its conversation is not the owner's, and is sent when it is", async () => {
     const computer = place("computer");
     computer.asks("cloud", ATLAS);
-    const refused = await computer.coordinate(["Atlas"], "Count the orders.", { notOwners: true });
+    const refused = await computer.coordinate(["Atlas"], "Count the orders.", { notOwners: LINK_NOT_OWNERS });
     expect(JSON.stringify(refused.body)).toContain(LINK_NOT_OWNERS);
     await settle();
     expect(computer.handoffsTo("cloud")).toEqual([]);
@@ -32,12 +32,15 @@ describe("work that did not start with the person who owns these places", () => 
 
   it("is judged by evidence that it was not the owner's, never by the lack of a typed line", () => {
     const owners = { othersSignIn: false, outside: false, guest: false, api: false };
-    expect(notOwnersWork(owners)).toBe(false);
-    expect(notOwnersWork({ ...owners, source: "chat" })).toBe(false);
-    expect(notOwnersWork({ ...owners, source: "routine" })).toBe(false);
-    expect(notOwnersWork({ ...owners, source: "peer" })).toBe(false);
-    for (const fact of ["othersSignIn", "outside", "guest", "api"] as const) expect(notOwnersWork({ ...owners, [fact]: true }), fact).toBe(true);
-    for (const source of ["webhook", "guest", "api", "external_runtime", "relay"]) { expect(notOwnersWork({ ...owners, source }), source).toBe(true); expect(notOwnersSource(source)).toBe(true); }
+    expect(notOwnersWork(owners)).toBeNull();
+    expect(notOwnersWork({ ...owners, source: "chat" })).toBeNull();
+    expect(notOwnersWork({ ...owners, source: "routine" })).toBeNull();
+    expect(notOwnersWork({ ...owners, source: "peer" })).toBeNull();
+    for (const fact of ["outside", "guest", "api"] as const) expect(notOwnersWork({ ...owners, [fact]: true }), fact).toBe(LINK_NOT_OWNERS);
+    // While someone else can sign in, the owner's own work stays too, and is told that, not that a webhook sent it.
+    expect(notOwnersWork({ ...owners, othersSignIn: true })).toBe(LINK_OTHERS_SIGN_IN);
+    expect(notOwnersWork({ ...owners, othersSignIn: true, outside: true })).toBe(LINK_NOT_OWNERS);
+    for (const source of ["webhook", "guest", "api", "external_runtime", "relay"]) { expect(notOwnersWork({ ...owners, source }), source).toBe(LINK_NOT_OWNERS); expect(notOwnersSource(source)).toBe(true); }
     expect(notOwnersSource(undefined)).toBe(false);
   });
 
@@ -115,8 +118,9 @@ describe("work that came in from one place", () => {
     const group = { id: "news-room", name: "News", threadId: "news-thread", memberIds: ["writer", atlas, orion], dm: false };
     const lines: Array<{ id: string; role: string; kind: string; text?: string; tool?: { name: string; output?: string } }> = [{ id: "line-1", role: "user", kind: "text", text: "@Orion what changed?" }];
     const member = (id: string) => { const far = computer.link.linked().find((one) => one.id === id); return far ? { id, name: far.bot.name, color: "blue", home: { place: far.peer, placeName: far.place.name, botId: far.bot.id } } : computer.bots.find((bot) => bot.id === id) ?? null; };
+    let stays: string | null = null;
     const rooms = createLinkedRooms({
-      dataDir: computer.dir, coordinator: () => computer.coordinator, on: () => true, linked: (peer) => computer.link.has(peer), online: () => true, linkedBots: () => computer.link.linked(), selfName: () => "Here",
+      stays: () => stays, dataDir: computer.dir, coordinator: () => computer.coordinator, on: () => true, linked: (peer) => computer.link.has(peer), online: () => true, linkedBots: () => computer.link.linked(), selfName: () => "Here",
       wanted: () => {}, personName: () => "Sam", line: (_threadId, key, params) => `${key} ${params.bot}`, window: () => ({ lines: [], order: [], readable: [] }),
       store: { bot: member, groups: [group], group: () => group, groupTaskByThread: () => ({}), activePath: () => lines, messagesFor: () => lines, markGroupThreadUnread: () => null, patchGroup: () => group,
         appendMessage: (_threadId: string, message: object) => { lines.push({ id: `line-${lines.length + 1}`, ...message } as never); return lines.at(-1); } } as never,
@@ -125,7 +129,17 @@ describe("work that came in from one place", () => {
     // Orion, on the server, answered and named Atlas, on the Cloud: there the turn would arrive as the computer's own.
     expect(rooms.memberTurn(group as never, group.threadId, member(atlas) as never, 1, server)).toBe(true);
     expect(queued()).toEqual([]);
-    expect(lines.at(-1)).toMatchObject({ kind: "activity", tool: { name: "server.rooms.linkedNotSent Atlas", output: LINK_NOT_PASSED_ON } });
+    expect(lines.at(-1)).toMatchObject({ kind: "activity", tool: { name: "server.rooms.linkedNotSent Atlas", output: inARoom(LINK_NOT_PASSED_ON) } });
+    // A room thread that is not the owner's to send (a webhook's post in it, a guest's line, someone else signed in)
+    // gives no far member a turn, even for a line that names it directly.
+    for (const why of [LINK_NOT_OWNERS, LINK_OTHERS_SIGN_IN]) {
+      stays = why;
+      expect(rooms.memberTurn(group as never, group.threadId, member(orion) as never, 0)).toBe(true);
+      expect(queued()).toEqual([]);
+      expect(lines.at(-1)).toMatchObject({ kind: "activity", tool: { name: "server.rooms.linkedNotSent Orion", output: inARoom(why) } });
+      expect(inARoom(why)).not.toMatch(/Finish what you can/u);
+    }
+    stays = null;
     // The same words may bring in another member of Orion's own place, and the person's own line brings in anyone.
     expect(rooms.memberTurn(group as never, group.threadId, member(orion) as never, 1, server)).toBe(true);
     expect(rooms.memberTurn(group as never, group.threadId, member(atlas) as never, 0)).toBe(true);
