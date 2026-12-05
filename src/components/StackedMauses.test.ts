@@ -21,12 +21,15 @@ describe("StackedMauses", () => {
     expect(html).not.toContain("data-stacked-count");
   });
 
-  it("gives a multi-face stack a wider column and a readable +N chip", () => {
+  it("keeps a multi-face stack in the same avatar column with a readable +N chip", () => {
     const members = [bot("a"), bot("b"), bot("c"), bot("d")];
     const html = renderToStaticMarkup(createElement(StackedMauses, { members, density: "comfortable", large: true }));
     expect(html).toContain('data-stacked-count="4"');
-    expect(html).toContain("w-12");
+    expect(html).toContain("size-9");
+    expect(html).not.toContain("w-12");
     expect(html).toContain("+2");
-    expect(html).toContain("min-w-5");
+    expect(html).toContain("min-w-4");
+    expect(html).toContain("text-[10px]");
+    expect(html).toContain("-space-x-2.5");
   });
 });

@@ -5,7 +5,6 @@ import type { Bot } from "@/state/store";
 import { BotAvatar } from "./Avatar";
 
 const slotFor = (density: SidebarDensity, large: boolean) => density === "icons" ? "size-12" : large ? "size-9" : "size-8";
-const stackSlotFor = (density: SidebarDensity, large: boolean) => density === "icons" ? "w-14" : large ? "w-12" : "w-11";
 
 export function RoomMark({ density, large = false }: { density: SidebarDensity; large?: boolean }) {
   return (
@@ -29,13 +28,13 @@ export function StackedMauses({ members, density, large = false }: { members: Bo
   const shown = members.slice(0, 2);
   const extra = members.length - shown.length;
   return (
-    <div data-stacked-mauses="" data-stacked-count={members.length} className={cn("flex shrink-0 items-center justify-center", stackSlotFor(density, large))}>
-      <div className="flex items-center -space-x-2">
+    <div data-stacked-mauses="" data-stacked-count={members.length} className={cn("flex shrink-0 items-center justify-center", slotFor(density, large))}>
+      <div className="flex items-center -space-x-2.5">
         {shown.map((b) => (
           <BotAvatar key={b.id} bot={b} state="happy" size={iconOnly ? 30 : large ? 26 : 20} animated={false} />
         ))}
         {extra > 0 && (
-          <span className="z-10 flex h-5 min-w-5 items-center justify-center rounded-full border border-hairline/40 bg-raised px-1 text-[10px] font-medium tabular-nums text-ink-secondary">
+          <span className="z-10 flex h-4 min-w-4 items-center justify-center rounded-full border border-hairline/40 bg-raised px-0.5 text-[10px] font-medium tabular-nums text-ink-secondary">
             +{extra}
           </span>
         )}
