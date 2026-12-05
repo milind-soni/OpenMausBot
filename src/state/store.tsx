@@ -2737,8 +2737,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               dispatch({ type: "taskSwitched", bot: r.bot });
               if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
               else if (action.type === "switchTask" && action.focusWait && selectionRevision.current === selectedAtStart)
-                focusSwitchedWait(rawDispatch, store.getState(), action.botId, action.threadId,
-                  action.whole ? undefined : () => dispatch({ type: "switchTask", botId: action.botId, threadId: action.threadId, whole: true, focusWait: true }));
+                focusSwitchedWait(rawDispatch, store.getState(), action.botId, action.threadId, action.whole ? undefined : dispatch);
             })
             .catch((error) => {
               if (action.type === "switchTask" && navigation.get(action.botId) === revision) {

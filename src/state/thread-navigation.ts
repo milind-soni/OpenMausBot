@@ -125,14 +125,14 @@ function waitingMessageId(bot: BotRow): string | undefined {
 }
 
 /** After a switch to a waiting thread: focuses its wait, or, when the page that came back does not reach it and older
- * messages remain, calls `loadWhole` to fetch the whole thread once and look again. */
-export function focusSwitchedWait(dispatch: (action: Action) => void, state: AppState, botId: string, threadId: string, loadWhole?: () => void): void {
+ * messages remain, sends `loadWhole` a switch that fetches the whole thread once and looks again. */
+export function focusSwitchedWait(dispatch: (action: Action) => void, state: AppState, botId: string, threadId: string, loadWhole?: (action: Action) => void): void {
   if (state.selectedId !== botId || state.activeView !== "chat" || state.forkPanel) return;
   const bot = state.bots.find((candidate) => candidate.id === botId && candidate.threadId === threadId);
   if (!bot || !waitingThread(bot, threadId)) return;
   const messageId = waitingMessageId(bot);
   if (messageId) dispatch({ type: "focusMessage", threadId, messageId });
-  else if (bot.hasMore === true) loadWhole?.();
+  else if (bot.hasMore === true) loadWhole?.({ type: "switchTask", botId, threadId, whole: true, focusWait: true });
 }
 
 /** With threads hidden the switch alone selects the bot, so the thread left behind keeps its unread mark. */
