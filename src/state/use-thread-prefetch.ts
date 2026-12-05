@@ -63,7 +63,9 @@ export function usePrefetchedSwitch(bot: Bot | undefined): Bot | undefined {
   const page = useSyncExternalStore(threadPrefetch.subscribe, () => (target ? threadPrefetch.peek(target) : undefined), () => undefined);
   useEffect(() => (target ? threadPrefetch.want(target) : undefined), [target]);
   return useMemo(() => (bot && target && page
-    ? { ...bot, threadId: target, messages: page.messages, hasMore: Boolean(page.hasMore), activeLeafId: page.activeLeafId ?? null }
+    ? { ...bot, threadId: target, messages: page.messages, hasMore: Boolean(page.hasMore), activeLeafId: page.activeLeafId ?? null,
+        // The page says nothing of the previous conversation's turn: draw the target idle, as newChatBot does.
+        busy: false, activity: undefined, turnStartedAt: null, waitingForTeammates: false, pinnedMessageId: undefined }
     : bot), [bot, target, page]);
 }
 

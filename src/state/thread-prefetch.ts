@@ -1,6 +1,6 @@
 import type { Message } from "./store";
 
-export const PREFETCH_DELAY_MS = 50;
+export const PREFETCH_DELAY_MS = 120;
 export const PREFETCH_AT_ONCE = 2;
 export const PREFETCH_KEEP_MS = 30_000;
 export const PREFETCH_MAX_PAGES = 20;
@@ -96,16 +96,6 @@ export function createThreadPrefetch(host: ThreadPrefetchHost) {
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
-    },
-    /** Drops everything: the page's place or person changed. */
-    clear() {
-      for (const cancel of waiting.values()) cancel();
-      for (const controller of reading.values()) controller.abort();
-      waiting.clear();
-      reading.clear();
-      queued.length = 0;
-      kept.clear();
-      changed();
     },
     reading: () => reading.size,
   };
