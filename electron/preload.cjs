@@ -85,7 +85,7 @@ function leaveRailRoom() {
   railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; }`;
   if (!railRoom.isConnected) (document.head ?? document.documentElement).append(railRoom);
 }
-const RAIL_ACTIONS = new Set(["plan", "announcements", "shortcuts", "about"]);
+const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about"]);
 const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
 ipcRenderer.on("rail:beside", (_event, width) => { railBeside = Math.max(0, Math.min(200, Number(width) || 0)); leaveRailRoom(); });
 // The rail's own page keeps its size whatever the zoom of this app's page: Chromium gives every page of a host the same
