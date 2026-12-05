@@ -93,6 +93,7 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
         username,
         ...(email ? { email } : {}),
         submit: rawSubmit !== false,
+        botId: bot.id,
         candidates: (host) => deps.logins.candidates(bot.id, host),
         available: async () => deps.logins.sitesFor(bot.id),
         trouble: deps.onePasswordTrouble,
@@ -110,7 +111,7 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
         return { ok: false, text: "The person is using this browser right now. Wait for them to hand it back, then call fill_login again." };
       }
       const reason = error instanceof Error ? error.message : String(error);
-      return { ok: false, text: `Could not fill the login: ${redactSecretsInText(reason)} Call request_sign_in if it keeps failing.` };
+      return { ok: false, text: `Could not fill the login: ${redactSecretsInText(reason, bot.id)} Call request_sign_in if it keeps failing.` };
     }
   }
 
