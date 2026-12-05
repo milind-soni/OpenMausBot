@@ -12,16 +12,22 @@
 // (move-back.ts keeps what was done, to be told). A bot is never live in two places and nothing of it is deleted.
 //
 // A hold that asks to lapse (`lapse`) lets the bot go on by itself unless it is held again within HOLD_LAPSE_MS: the
-// computer that runs a move may sleep half-way, and the bot then goes on working where it is. Only My Cloud's own hold of
-// a bot leaving it lapses: My Cloud is the side that switches first on the way to a computer, so before its switch the bot
-// is live there and nowhere else. A computer's hold, and a returning hold anywhere, never lapses: by the time it would,
-// the other side may already have switched, and letting go then would make two live copies, or none.
+// computer that runs a move may sleep half-way, and the bot then goes on working where it is. Only the hold of a bot
+// leaving My Cloud or a server of the person's own lapses, and such a place is the side that switches first, so before
+// its switch the bot is live there and nowhere else. A computer's hold, and a returning hold anywhere, never lapses: by
+// the time it would, the other side may already have switched, and letting go then would make two live copies, or none.
+//
+// A server only its one owner signs in to holds and takes one bot too (`selfKind: "server"`), named `place-s<8 hex>` by
+// the key the bot link knows it by. A move with such a server at either end asks with states of its own
+// (routes/bot-moves.ts), and no place begins one while someone else can sign in there (`takesMove`). After a bot went on
+// from the place a line names to a third, the line is pointed at where it lives now (`repoint`).
 //
 // The invariant, at every point of any order of holds, copies, switches, arrivals, lapses, crashes and retries the two
 // sides can see: the bot is never live in two places. It is live in none only while a move holds it: paused at its place
 // until the move goes on or (My Cloud's hold) lapses, or between the two switch steps, from where the move only goes
 // forward. Between moves it is live in exactly one, and a try always finishes (bot-moves.test.ts, "the invariant").
 import type { BotMovedTo } from "../shared/wire.ts";
+import { peerKey } from "./bot-link/protocol.ts";
 import type { AppTriggerManager } from "./app-triggers.ts";
 import type { Arrivals, ArrivedFacts, MovedAutomation, StaysOnCloud } from "./move-back.ts";
 import type { RoutineManager } from "./routines.ts";
@@ -34,8 +40,15 @@ export const MY_CLOUD_TEAM = "my-cloud";
 /** The "team" a bot moving from My Cloud to one of the person's computers goes to: `computer-<installation>`, as several
  * computers share one Cloud. A team's own id is the Admin's UUID, never this shape. */
 export const COMPUTER_TEAM_PREFIX = "computer-";
-/** A place of the person's own: My Cloud, or one of their computers. */
-export const personalTeam = (id: string) => id === MY_CLOUD_TEAM || (id.startsWith(COMPUTER_TEAM_PREFIX) && id.length > COMPUTER_TEAM_PREFIX.length);
+/** The "team" a bot moving to a server of the person's own goes to: `place-` and that server's place key
+ * (shared/place-ids.ts), `s` and the 8 hex the bot link knows it by. */
+export const SERVER_TEAM_PREFIX = "place-";
+const SERVER_TEAM = /^place-s[0-9a-f]{8}$/u;
+export const serverTeam = (id: string) => SERVER_TEAM.test(id);
+/** A place of the person's own: My Cloud, one of their computers, or a server only they sign in to. */
+export const personalTeam = (id: string) => id === MY_CLOUD_TEAM || (id.startsWith(COMPUTER_TEAM_PREFIX) && id.length > COMPUTER_TEAM_PREFIX.length) || serverTeam(id);
+/** Why a place takes no part in a move of one bot between the person's places. */
+export const NOT_ONE_OWNER = "Other people can sign in here, so bots don't move to or from this place.";
 /** How long a hold that asked to lapse holds without being asked again. */
 export const HOLD_LAPSE_MS = 30 * 60_000;
 
@@ -49,9 +62,14 @@ export interface BotMovesDeps {
   /** A turn or a routine run of this bot is going. */
   busy(botId: string): boolean;
   now?: () => number;
-  /** This server is one of the person's computers, not My Cloud: what arrives here keeps webhooks, app events and new
-   * command MCP servers off. */
-  computer?: boolean;
+  /** What this server is: My Cloud (the default), one of the person's computers, or a server of their own. On a computer
+   * or a server what arrives keeps webhooks, app events and new command MCP servers off; only a computer's hold never
+   * lapses. */
+  selfKind?: "computer" | "server" | "cloud";
+  /** Nobody but its one owner can sign in here (own-home.ts takesMove). Read on every ask. */
+  takesMove?(): boolean;
+  /** This server's environment id: a move never names the place it is asked at. */
+  self?: string;
   /** The MCP servers this server mounts for the bot, and which run a command here (move-back.ts mcpServersHere). */
   mcp?(botId: string): { all: string[]; command: string[] };
   /** Where what each arrival did is kept (move-back.ts arrivalsFile). */
@@ -102,6 +120,10 @@ export function assertBotHere(bot: Pick<BotRecord, "name"> & { movedTo?: BotMove
 
 export function createBotMoves(deps: BotMovesDeps) {
   const now = deps.now ?? Date.now;
+  const selfKind = deps.selfKind ?? "cloud";
+  /** A computer or a server of the person's own runs what it mounts as the person: what arrives is switched on with care. */
+  const guarded = selfKind !== "cloud";
+  const selfTeam = deps.self ? `${SERVER_TEAM_PREFIX}s${peerKey(deps.self)}` : null;
   let closed = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   const automations = (botId: string) => [
@@ -199,14 +221,23 @@ export function createBotMoves(deps: BotMovesDeps) {
     const routines = named(deps.routines()?.listRoutines(), bot.id, keys, "routine");
     const webhooks = named(deps.webhooks()?.list(), bot.id, keys, "webhook");
     const appEvents = named(deps.appEvents()?.list(), bot.id, keys, "app-event");
-    const mcpServers = deps.computer ? newCommandServers(bot, held.had) : [];
-    const computer = deps.computer === true;
-    return { v: 1, from: held.team, hold: held.at, at: now(), place: computer ? "computer" : "cloud",
-      on: { routines, webhooks: computer ? [] : webhooks, appEvents: computer ? [] : appEvents },
-      offHere: { webhooks: computer ? webhooks : [], appEvents: computer ? appEvents : [], mcpServers } };
+    const mcpServers = guarded ? newCommandServers(bot, held.had) : [];
+    return { v: 1, from: held.team, hold: held.at, at: now(), place: selfKind,
+      on: { routines, webhooks: guarded ? [] : webhooks, appEvents: guarded ? [] : appEvents },
+      offHere: { webhooks: guarded ? webhooks : [], appEvents: guarded ? appEvents : [], mcpServers } };
   }
 
   const moves = {
+    selfKind,
+    /** Why no move between the person's places begins here now, or null: someone else can sign in. */
+    refusal: (): string | null => (deps.takesMove?.() ? null : NOT_ONE_OWNER),
+    /** Why a bot from that place is not made here by a move (POST /api/bots `arriving`), or null. My Cloud takes one
+     * from a computer whoever else has a link to it, as it always did, and none from a server yet. */
+    arrivalRefusal(teamId: string): string | null {
+      if (teamId === selfTeam) return "A bot does not move to the place it is in.";
+      if (selfKind === "cloud") return serverTeam(teamId) ? "My Cloud does not take a bot from a server yet." : null;
+      return moves.refusal();
+    },
     /** The bot stops here for the move: no turns, its automations off and its waits cancelled. Busy while it answers; a
      * bot already moved stays moved. Holding it again keeps what the first hold switched off, and renews a lapsing hold.
      * `back`: it is coming back here instead (holdReturning). */
@@ -218,11 +249,12 @@ export function createBotMoves(deps: BotMovesDeps) {
       const bot = deps.store.bot(botId);
       if (!bot) return { refused: "This bot is no longer here." };
       if (bot.defaultBot) return { refused: `${bot.name} stays here: everyone on a team gets their own.` };
+      if (team.id === selfTeam) return { refused: "A bot does not move to the place it is in." };
       // Past its time, a hold is let go of first: holding again is a new hold, with a new `at`.
       if (lapsed(movedOf(bot)) && ready(movedOf(bot)!.held ?? [])) await moves.release(botId);
       const held = movedOf(deps.store.bot(botId) ?? bot);
       if (back) return holdReturning(deps.store.bot(botId) ?? bot, held, team);
-      lapse &&= !deps.computer;
+      lapse &&= selfKind !== "computer";
       if (held?.back) return { refused: botMoveRefusal(bot)! };
       if (held?.state === "moved") return held.team.id === team.id ? { movedTo: held } : { refused: botMoveRefusal(bot)! };
       if (held && held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
@@ -300,9 +332,23 @@ export function createBotMoves(deps: BotMovesDeps) {
       if (!personalTeam(held.team.id)) return { refused: botMoveRefusal(bot)! };
       // A try to bring it back that stopped left the newer side's fields on its line: command servers it did not use here
       // before stay off.
-      if (deps.computer) switchOffServers(bot, newCommandServers(bot, held.had));
+      if (guarded) switchOffServers(bot, newCommandServers(bot, held.had));
       set(botId, undefined, { hidden: false });
       return { released: true };
+    },
+    /** The bot went on from the place this line names (`from`) to another of the person's: the line names that one now,
+     * and is otherwise as it was. Only a line that says where the bot lives; never a hold, a bot coming back, or a bot
+     * that went into a team. Asked again, the same answer; asked late, after the line was pointed on, refused. */
+    repoint(botId: string, from: string, team: Team): { movedTo: Held } | { refused: string } {
+      const bot = deps.store.bot(botId);
+      const held = movedOf(bot);
+      if (!bot) return { refused: "This bot is no longer here." };
+      if (!held || held.state !== "moved" || held.back) return { refused: `${bot.name} is not a line that says where it lives.` };
+      if (!personalTeam(held.team.id) || !personalTeam(team.id) || team.id === selfTeam) return { refused: "A line is pointed only at another place of your own." };
+      if (held.team.id === team.id) return { movedTo: held };
+      if (held.team.id !== from) return { refused: botMoveRefusal(bot)! };
+      set(botId, { ...held, team });
+      return { movedTo: movedOf(deps.store.bot(botId))! };
     },
     /** The bot's hold, or its line, as this server keeps it (`holding`: a hold or line that still holds), and what its last
      * arrival here did. */
