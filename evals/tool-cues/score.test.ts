@@ -19,10 +19,12 @@ describe("tool cue cases", () => {
   });
 
   it("passes a request only when its tool ran, and a drawn answer only without a table of the same data", () => {
-    expect(scoreCue({ cue: "show_widget", use: true }, ["ToolSearch", "mcp__agents__show_widget"], "Up 15% a month.")).toEqual({ pass: true, used: true, table: false });
+    expect(scoreCue({ cue: "show_widget", use: true }, ["ToolSearch", "mcp__agents__show_widget"], "Up 15% a month.")).toEqual({ pass: true, used: true, table: false, file: false });
     expect(scoreCue({ cue: "show_widget", use: true }, ["mcp__agents__show_widget"], "Going well.\n\n| Month | Signups |\n|---|---:|\n| Jan | 120 |")).toMatchObject({ pass: false, table: true });
     expect(scoreCue({ cue: "attach_file", use: true }, ["Write", "mcp__agents__attach_file"], "| a | b |\n|---|---|")).toMatchObject({ pass: true });
     expect(scoreCue({ cue: "start_thread", use: true }, ["Read"])).toMatchObject({ pass: false, used: false });
+    expect(scoreCue({ cue: "show_html", use: true }, ["mcp__agents__show_html"], "Here it is.", ["tip-calculator.zip"])).toMatchObject({ pass: false, used: true, file: true });
+    expect(scoreCue({ cue: "show_html", use: true }, ["mcp__agents__show_html"], "Here it is.", ["photo.png"])).toMatchObject({ pass: true, file: false });
   });
 
   it("fails a near-miss that used its tool, or drew when nothing should be drawn", () => {
