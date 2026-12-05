@@ -15218,7 +15218,7 @@ describe("instance CLI override API", () => {
     const res = await api("POST", "/api/cli-test", { cli: "/no/such/binary-anywhere", driver: "claudeAgent" });
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(false);
-    expect(res.body.message).toContain("isn't installed");
+    expect(res.body.message).toMatch(/^omb:engine-cli:cli-not-installed\|/);
     expect(res.body.install?.docsUrl).toBe("https://claude.com/claude-code");
   });
 
