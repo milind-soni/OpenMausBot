@@ -515,8 +515,7 @@ import {
   guardTurnDispatch,
   isTurnEventQuarantined, TURN_ENDED_REFUSAL,
 } from "./turn-dispatch-guard.ts";
-import { createGracefulShutdown } from "./graceful-shutdown.ts";
-import { openApproval, restartCutAsks, restartedCard, resumedLineTool } from "./restart-asks.ts";
+import { createGracefulShutdown } from "./graceful-shutdown.ts"; import { closeApprovalsCutByShutdown, restartCutAsks, restartedCard, resumedLineTool } from "./restart-asks.ts";
 import { acquireDataDirLeaseForProcess, releaseOnceAtExit } from "./data-dir-lease.ts"; import { markEngineRunClean, startEngineRecords } from "./engine-records.ts";
 import { createWorkspaceAccess, describeEdition, editionForSettings, editionStatus, entitled, hostedWorkspaceConfiguration, hostedWorkspaceConfigured, licenseWarning, sharedWorkspaceFullAccessConfigured, licenseRefreshWanted, loadEnterpriseLayer, refreshLicense, workspaceMembership, type WorkspaceAccess } from "./enterprise.ts"; import { licensePlace, startLicenseRefresh } from "./license-source.ts";
 import { environmentDescriptor, loadEnvironmentId, OWNER_LENDING, serverInstall, serverVersion } from "./environment.ts"; import { checkinSilenced, createDailyCheckin } from "./daily-checkin.ts"; import { dataFormatAtStart } from "./data-format.ts"; import { doctorAtStart } from "./doctor/start.ts";
@@ -15069,14 +15068,6 @@ function noteTurnsCutByShutdown(): void {
   }
 }
 
-function closeApprovalsCutByShutdown(): void {
-  for (const [key, messageId] of askMessageByRequest) {
-    const threadId = key.slice(0, key.indexOf(":"));
-    const card = store.messagesFor(threadId).find((line) => line.id === messageId)?.card;
-    if (openApproval(card)) store.patchMessage(threadId, messageId, { card: restartedCard(card) });
-  }
-}
-
 function runtimeHoldsRoot(threadId: string): boolean {
   return coordinator.active().some((n) => !n.parentId && n.threadId === threadId && !ENDED.has(n.status));
 }
@@ -15088,7 +15079,7 @@ const gracefulShutdown = createGracefulShutdown({
       companyShutdown = true;
       // Before any provider is torn down, so what the teardown fails stays cut for the next start.
       coordinator.close(); botLink.close(); checkpointSeeds.stop(); checkpoints.stopCollections();
-      closeApprovalsCutByShutdown(); noteTurnsCutByShutdown(); signInTrace?.stopping();
+      closeApprovalsCutByShutdown(askMessageByRequest, (threadId, messageId) => store.messagesFor(threadId).find((line) => line.id === messageId)?.card, (threadId, messageId, card) => store.patchMessage(threadId, messageId, { card })); noteTurnsCutByShutdown(); signInTrace?.stopping();
       if (workspaceAccessTimer) clearInterval(workspaceAccessTimer);
       // Invalidate turn bearers before any cleanup reaches an await: child MCP processes and the listener may outlive it.
       revokeAllInternalCapabilities();

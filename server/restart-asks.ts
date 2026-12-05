@@ -42,3 +42,12 @@ export function restartCutAsks(deps: {
 export function resumedLineTool() {
   return runtimeNoticeTool({ message: chatNotice("chat.notice.resumingAfterRestart"), text: { key: "chat.notice.resumingAfterRestart" } });
 }
+
+/** At shutdown, an approval still open (held only in memory) reads Not answered with Retry instead of waiting forever. */
+export function closeApprovalsCutByShutdown(asks: Iterable<[string, string]>, cardOf: (threadId: string, messageId: string) => OptionCardData | undefined, close: (threadId: string, messageId: string, card: OptionCardData) => void): void {
+  for (const [key, messageId] of asks) {
+    const threadId = key.slice(0, key.indexOf(":"));
+    const card = cardOf(threadId, messageId);
+    if (openApproval(card)) close(threadId, messageId, restartedCard(card));
+  }
+}
