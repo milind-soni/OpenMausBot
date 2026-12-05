@@ -757,7 +757,7 @@ export function PluginsPanel() {
               </AppsSection>
               {signedOut.length > 0 && (
                 <details data-apps-signed-out className="px-0">
-                  <summary className="mb-1.5 flex min-h-7 cursor-pointer items-center px-2 text-[14px] font-semibold leading-5 text-ink">{t("apps.section.signedOut", { count: signedOut.length })}</summary>
+                  <summary className="mb-1.5 min-h-7 cursor-pointer px-2 text-[14px] font-semibold leading-7 text-ink">{t("apps.section.signedOut", { count: signedOut.length })}</summary>
                   <div className="grid grid-cols-1 items-start gap-x-6 gap-y-1 @xl:grid-cols-2">{signedOut.map((card) => renderTile(card))}</div>
                 </details>
               )}
