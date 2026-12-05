@@ -23,3 +23,6 @@ export function threadRowsSwitch(options: { env?: NodeJS.ProcessEnv; version: st
   if (off) return { mode: "off", source: "remote flag" };
   return { mode: THREAD_ROWS_RELEASE_DEFAULT, source: "release default" };
 }
+
+/** The environment says rows are off: the remote flag then decides nothing here, so nothing asks for it. */
+export const threadRowsEnvOff = (env: NodeJS.ProcessEnv = process.env): boolean => env[THREAD_ROWS_ENV]?.trim().toLowerCase() === "off";

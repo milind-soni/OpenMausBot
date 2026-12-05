@@ -6,16 +6,18 @@ const { activeThreadRows } = await import("../registry-dual.ts");
 const { rowFaults } = await import("../registry-rows.ts");
 const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 const mode = process.argv[2];
+// Windows ends a process a moment after the call returns: nothing may run (the COMMIT least of all) in that moment.
+const die = (): never => { process.kill(process.pid, "SIGKILL"); for (;;) {} };
 const store = new Store(selection);
 if (mode === "backfill") {
-  rowFaults.beforeCommit = () => process.kill(process.pid, "SIGKILL");
+  rowFaults.beforeCommit = die;
   activeThreadRows()!.startNow();
 } else {
   const rows = activeThreadRows()!;
   rows.startNow();
   const bot = store.bots[0]!, [first, second] = bot.tasks!.map((task) => task.threadId);
   const before = rows.health().commits ?? 0;
-  rowFaults.beforeCommit = () => process.kill(process.pid, "SIGKILL");
+  rowFaults.beforeCommit = die;
   store.renameTask(bot.id, first!, "Renamed just before the crash");
   if (mode === "saves") {
     // Three saves in one turn: their rows are one transaction, committed in a later turn (the one killed).

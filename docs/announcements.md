@@ -240,7 +240,7 @@ the list newest first and moves `updatedAt` forward. Read the diff, then merge i
 - **`OMB_DISABLE_ANNOUNCEMENTS=1`** in the server's environment stops the download and every remote card on that server's
   pages, the bundled ones included, and the release notes with them. It also stops the hourly ask for the thread-rows
   switch (`announcements/thread-rows.json`, server/thread-rows/flag.ts), which a server otherwise makes on its own timer
-  while thread rows are on (not with `OMB_THREAD_ROWS=off`); that switch can only turn the rows off. For a self-hosted server or an open-source build that should never show them. The
+  while thread rows are on (with `OMB_THREAD_ROWS=off` it is never asked for); that switch can only turn the rows off. For a self-hosted server or an open-source build that should never show them. The
   desktop app's own server inherits the app's environment, so it holds there when the app is started with it set.
 - **No in-app switch governs these cards.** The app has no setting for promotional popups: the product-updates question is
   about email, and the usage-analytics switch only stops the counting. A person closes a card with Not now or the X, and
