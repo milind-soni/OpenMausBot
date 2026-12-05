@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type DragEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type RefObject } from "react";
 import type { DepartmentOrder } from "./bot-sections";
 import { FOLDER_DRAG_TYPE } from "@/lib/folder-order";
+import { holdOnScreen } from "@/lib/hold-on-screen";
 import { t } from "@/lib/i18n";
 import {
   departmentsIn,
@@ -52,6 +53,12 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
   const drag = useRef<{ from: string | null; over: { id: string; place: SectionDropPlace } | null }>({ from: null, over: null });
   const interactive = sidebarLayoutInteractive(density, query);
   const ownOrder = simple || rail;
+  const headingHeld = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    const restore = headingHeld.current;
+    headingHeld.current = null;
+    restore?.();
+  });
   const shared = (ids: string[]) => (departments ? withDepartmentOrder(ids, departments.order) : ids);
 
   // Once per start: the order this device shows (Simple's in Simple or the rail) is offered to the workspace, which
@@ -87,6 +94,9 @@ export function useSidebarSections({ simple, rail, density, query, label, sideba
     toggle: (id: string) => {
       if (!interactive && id !== TOOLS_SECTION_ID) return;
       const next = toggleCollapsedSection(collapsedIds, id);
+      const section = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("[data-sidebar-section-id]") ?? [])].find((element) => element.dataset.sidebarSectionId === id);
+      const header = section?.querySelector<HTMLElement>("[data-section]");
+      headingHeld.current = header ? holdOnScreen(header) : null;
       setCollapsedIds(next);
       saveCollapsedSections(next);
     },
