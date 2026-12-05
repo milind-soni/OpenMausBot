@@ -46,6 +46,10 @@ describe("continueComposerList", () => {
     expect(continueComposerList("- ", 2)).toEqual({ text: "", caret: 0 });
   });
 
+  it("keeps indent when ending an indented empty item", () => {
+    expect(continueComposerList("  - ", 4)).toEqual({ text: "  ", caret: 2 });
+  });
+
   it("splits mid-line content onto the next numbered item", () => {
     const text = "1. hello world";
     const caret = "1. hello".length;
@@ -59,6 +63,12 @@ describe("continueComposerList", () => {
     expect(continueComposerList("plain", 5)).toBeNull();
     expect(continueComposerList("1.first", 7)).toBeNull();
     expect(continueComposerList("note: item", 10)).toBeNull();
+  });
+
+  it("does not continue when the caret is before the item body", () => {
+    expect(continueComposerList("- item", 0)).toBeNull();
+    expect(continueComposerList("- item", 1)).toBeNull();
+    expect(continueComposerList("  - item", 2)).toBeNull();
   });
 
   it("applyComposerListEnter prevents default only when a list edit applies", () => {

@@ -911,7 +911,7 @@ export function Composer({
                 return;
               }
               send(followUpFor(alternateSend(e.nativeEvent, sendKey)));
-            } else if (applyComposerListEnter(e, text, caret, (n) => { editText(n.text); setCaret(n.caret); requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(n.caret, n.caret); }); })) return;
+            } else if (applyComposerListEnter(e, text, caret, (n) => { if (recording) stopDictation(); editText(n.text); setCaret(n.caret); requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(n.caret, n.caret); }); })) return;
             if (e.key !== "Escape") return;
             if (recording) stopDictation();
             else if (!e.defaultPrevented) {

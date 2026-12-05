@@ -12,8 +12,11 @@ export function continueComposerList(text: string, caret: number): ComposerListE
   const match = LIST_LINE.exec(text.slice(lineStart, lineEnd));
   if (!match) return null;
   const [, indent = "", marker, gap = " ", body = ""] = match;
+  const bodyStart = lineStart + indent.length + marker.length + gap.length;
+  // Caret inside the marker prefix would turn the marker into item text; leave that to the native newline.
+  if (body.trim() !== "" && at < bodyStart) return null;
   if (body.trim() === "") {
-    return { text: `${text.slice(0, lineStart)}${text.slice(lineEnd)}`, caret: lineStart };
+    return { text: `${text.slice(0, lineStart)}${indent}${text.slice(lineEnd)}`, caret: lineStart + indent.length };
   }
   const inserted = `\n${indent}${nextListMarker(marker)}${gap}`;
   return { text: `${text.slice(0, at)}${inserted}${text.slice(at)}`, caret: at + inserted.length };
