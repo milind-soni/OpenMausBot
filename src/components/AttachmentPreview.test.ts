@@ -64,6 +64,22 @@ describe("a picture in a sent message", () => {
     act(() => root.unmount());
     host.remove();
   });
+
+  it("keeps the picture's own shape in the message, so a wide, a tall or a tiny one is never cropped", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const shapes: Array<[number, number]> = [[108, 37], [800, 120], [40, 400], [12, 9]];
+    for (const [width, height] of shapes) {
+      await act(async () => root.render(createElement(AttachmentThumbnail, { key: `${width}`, image: { src: `blob:${width}`, name: "pick.png" }, onPreview: () => undefined, whole: true })));
+      const img = host.querySelector("img")!;
+      Object.defineProperty(img, "naturalWidth", { value: width });
+      Object.defineProperty(img, "naturalHeight", { value: height });
+      await act(async () => { img.dispatchEvent(new Event("load")); });
+      expect(Number(/aspect-ratio: ([\d.]+)/.exec((host.firstElementChild as HTMLElement).getAttribute("style") ?? "")?.[1])).toBeCloseTo(width / height, 6);
+    }
+    act(() => root.unmount());
+    host.remove();
+  });
 });
 
 describe("attachment download filenames", () => {

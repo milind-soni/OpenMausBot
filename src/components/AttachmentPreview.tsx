@@ -432,12 +432,15 @@ export function AttachmentThumbnail({
   className,
   eager = false,
   explainRefusal = false,
+  whole = false,
 }: {
   image: PreviewImage;
   onPreview: () => void;
   className?: string;
   eager?: boolean;
   explainRefusal?: boolean;
+  /** The box takes the picture's own shape, so none of it is cropped. */
+  whole?: boolean;
 }) {
   // Callers key this by src: resetting in an effect races a cached image's onLoad, which can fire before the effect
   // runs.
@@ -513,7 +516,7 @@ export function AttachmentThumbnail({
             onLoad={(event) => {
               const { naturalWidth, naturalHeight } = event.currentTarget;
               if (naturalWidth > 0 && naturalHeight > 0) {
-                setRatio(Math.min(Math.max(naturalWidth / naturalHeight, 0.6), 2.4));
+                setRatio(whole ? naturalWidth / naturalHeight : Math.min(Math.max(naturalWidth / naturalHeight, 0.6), 2.4));
                 setSize({ width: naturalWidth, height: naturalHeight });
               }
               setState("ready");
