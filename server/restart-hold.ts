@@ -1,8 +1,6 @@
 // The hold an update takes on this server just before it restarts it: taken only while nothing runs here, it refuses every
 // new turn from then until the restart ends this process. An update that does not go ahead lets it go, or it ends by
-// itself unless renewed. Adapted from T3 Code (MIT): apps/server/src/cloud/selfUpdate.ts (one update in flight, released
-// on error, announced before the handoff) and apps/server/src/provider/ProviderInstallationGate.ts (admission closes
-// before the drain is checked).
+// itself unless renewed.
 
 /** How long a hold lasts unless its updater asks again. */
 export const RESTART_HOLD_MS = 10 * 60_000;

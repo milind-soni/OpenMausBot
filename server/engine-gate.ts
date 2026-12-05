@@ -1,6 +1,5 @@
-// Keeps a turn from starting an engine while the copy it would run is being switched for a new one. Adapted from T3
-// Code (MIT): apps/server/src/provider/ProviderInstallationGate.ts, whose turnstile shuts out new work before the update
-// waits for the work already let in.
+// Keeps a turn from starting an engine while the copy it would run is being switched for a new one: new starts are shut
+// out first, then the switch waits for the starts already let in.
 import type { ProviderInstance } from "./contracts.ts";
 
 export interface EngineGate {
