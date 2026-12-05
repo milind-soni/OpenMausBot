@@ -85,7 +85,10 @@ function stepEvents(turn: BurgerTurn, open: Map<string, Set<string>>): RunDeps["
   };
 }
 
-export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; host?: BurgerHostDeps; executors?: (turn: BurgerTurn) => StepExecutors }) {
+export function createSkillBurgerRuns(deps: {
+  dataDir: string; root?: string; host?: BurgerHostDeps; executors?: (turn: BurgerTurn) => StepExecutors;
+  ran?: (use: { name: string; botId: string; threadId: string }) => void;
+}) {
   const states = createRunStates(join(deps.dataDir, "skill-burger-runs"));
   const history = createRunHistory(join(deps.dataDir, "skill-burger-runs"));
   const open = new Map<string, Set<string>>();
@@ -112,6 +115,7 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
       if (!parsed.success) return json(res, 400, { error: "run_workflow needs the Skill Burger's name." });
       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
       if (!found) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
+      deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
       const envelope = await startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, runDeps(turn, controller.signal));
       return json(res, 200, finished(turn, parsed.data.name, envelope));
     }

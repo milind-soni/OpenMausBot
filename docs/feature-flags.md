@@ -61,6 +61,12 @@ text and extra work can increase token usage.
 | `usbPhoneTakeover` | Off | Shows the server's USB Android phone live in the Screen panel and lets a person take it over from the bots. | Not offered on a Cloud home or a hosted workspace. The first use downloads the scrcpy server (734 KB) from GitHub. |
 | `allPlaces` | Off | In the desktop app, this computer's page is given every place that is the person's own (My Cloud, servers they connected or set up that say they are the one owner, and their computers at home) with each one's bots, for one list. | Read from this computer's own `config.json` only; other servers need no setting. While it and "together" are on, the app asks each such server for its bots once a minute while its window is in use, and keeps their names in `places-seen.json`. |
 
+With `skillsLibrary` on, every time a bot loads a library skill (a `Skill` call
+naming it, a read of its `SKILL.md` by its full path, or a saved workflow it
+starts with `run_workflow`, in a chat, a routine or a hand-off) its use count,
+time and bot are written to `<data>/skills-library/usage.json`, once per bot per
+turn; Settings shows them on each skill. Renaming a skill keeps its count.
+
 With `skillsLibrary` on, the every-bot skills a bot was taken off live in
 `<data>/skill-state/<bot id>/library-opt-out.json`. If that file is there but
 can't be read or isn't a list of names, the bot keeps every every-bot skill and
