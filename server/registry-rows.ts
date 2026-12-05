@@ -556,6 +556,9 @@ export class RowRegistry {
   private *repairWork(kind: OwnerKind, id: string, makeText: () => Sliced<OwnerText | null>, base: () => OwnerText | undefined, done?: (error?: unknown) => void): Sliced<void> {
     if (this.state !== "ready") { done?.(new Error("the rows are not ready")); return; }
     try {
+      // The file's text of the owner when the repair begins: the repair serializes memory over several turns, and a save
+      // may change the file meanwhile.
+      const startBase = base();
       // null: memory no longer has the owner, so its rows go.
       const text = yield* makeText();
       const key = `${kind}:${id}`;
@@ -566,8 +569,11 @@ export class RowRegistry {
       this.begin();
       yield* this.runSliced(ops);
       this.end([]);
+      // `base` lets a flush leave the owner alone while the file still has the text it had when the rows were written
+      // from memory. If a save changed the file during the repair, no base: the next flush diffs the file's new text
+      // against what the repair wrote, so a row is never left behind the file under a matching identity.
       const fileText = base();
-      if (text) this.held.set(key, { source: text, seqs, ...(fileText ? { base: fileText } : {}) });
+      if (text) this.held.set(key, { source: text, seqs, ...(fileText && fileText === startBase ? { base: fileText } : {}) });
       else this.held.delete(key);
       done?.();
     } catch (error) {

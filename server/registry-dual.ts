@@ -256,10 +256,11 @@ export function createRegistry(memory: RegistryMemory): RegistryStore {
 
 /** After the server listens: the rows start in a later turn, never on the way to listening. */
 export function startThreadRows(): void {
-  // The remote switch is refreshed on its own timer too, so a server nobody opens still gets it; one that turns rows off
-  // for this version stops them at once.
-  startThreadRowsFlagRefresh(threadRowsFlagStore, Math.random, applyThreadRowsSwitch);
   const registry = active?.registry;
+  // The remote switch is refreshed on its own timer too, so a server nobody opens still gets it; one that turns rows off
+  // for this version stops them at once. Only while rows are on (the flag can only turn them off), and never with
+  // OMB_DISABLE_ANNOUNCEMENTS, which stops every download of these files.
+  if (registry && !threadRowsFlagStore().disabled) startThreadRowsFlagRefresh(threadRowsFlagStore, Math.random, applyThreadRowsSwitch);
   // A few seconds after listening, so the start misses the health probes of a fresh boot; its work is sliced anyway.
   if (registry) setTimeout(() => { if (active?.registry === registry) registry.start(); }, THREAD_ROWS_START_DELAY_MS).unref?.();
 }
