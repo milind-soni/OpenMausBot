@@ -208,6 +208,10 @@ nsis:
   # STABLE filename, so ship a second copy named OpenMausBot-setup.exe on the
   # release — the same trick as OpenMausBot.dmg beside OpenMausBot-${version}.dmg.
   artifactName: OpenMausBot-${version}-setup.${ext}
+  # Custom NSIS script: grants ALL (RESTRICTED) APPLICATION PACKAGES RX on the
+  # install root so Electron's sandbox can read it (issue #8592 — without the
+  # grant the app aborts with 0x80000003 at launch and leaves no logs).
+  include: build/installer.nsh
 
 linux:
   target:
