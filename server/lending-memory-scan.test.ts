@@ -43,6 +43,8 @@ type Memory = {
   reviewInfo(botId: string): { needed: boolean; token: string; changed: string[] };
   review(botId: string, foreignRunning: boolean, token: string): { ok: boolean };
   trustedWrite<T>(botId: string, write: () => T): T | Promise<T>;
+  /** Settled once the record is on disk. */
+  written?: () => Promise<void>;
 };
 type Make = (bot: Fleet, record: string, locked: (botId: string) => void) => Memory;
 
@@ -62,6 +64,7 @@ const scanned = (scan: Scan = worker.scan): Make => (bot, record, locked) => {
     reviewInfo: (botId) => memory.reviewInfo(botId),
     review: (botId, running, token) => memory.review(botId, running, token),
     trustedWrite: (botId, write) => memory.trustedWriteLater(botId, write),
+    written: () => memory.written(),
   };
 };
 
@@ -130,6 +133,7 @@ async function transcript(root: string, make: Make, seed: number, steps: number,
     } else lines.push(await call());
     await new Promise((resolve) => setTimeout(resolve, 0));
     await nextTick();
+    await memory.written?.();
     lines.push({ step, locks, record: existsSync(record) ? JSON.parse(readFileSync(record, "utf8")) : null });
   }
   return lines;

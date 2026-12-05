@@ -3,18 +3,18 @@ import { Worker } from "node:worker_threads";
 import type { MemoryInputs, MemorySnapshot } from "./lending-memory.ts";
 
 /** A snapshot of a bot's memory read in a worker thread of its own, so thousands of conversation folders never hold the
- * event loop. The worker keeps its own caches, judged as the calling thread's are. It reads one snapshot at a time; one
- * that fails, or runs past `timeoutMs` once started, rejects, and the caller reads it itself. */
-export function createMemoryScanWorker(timeoutMs = 120_000) {
+ * event loop. The worker keeps its own caches, judged as the calling thread's are, and reads one snapshot at a time,
+ * however long that takes: a slow read is waited for, never cut short to be read again on the calling thread. Only a
+ * worker that fails or exits rejects its read, and the caller reads it itself. A read nobody wants any more is skipped. */
+export function createMemoryScanWorker() {
   let worker: Worker | undefined;
-  type Request = { inputs: MemoryInputs; described: boolean; resolve: (snapshot: MemorySnapshot) => void; reject: (error: Error) => void };
+  type Request = { inputs: MemoryInputs; described: boolean; wanted: () => boolean; resolve: (snapshot: MemorySnapshot) => void; reject: (error: Error) => void };
   const queue: Request[] = [];
-  let current: { request: Request; timer: ReturnType<typeof setTimeout> } | undefined;
+  let current: Request | undefined;
   const settle = (answer: (request: Request) => void) => {
-    if (!current) return;
-    const { request, timer } = current;
+    const request = current;
+    if (!request) return;
     current = undefined;
-    clearTimeout(timer);
     answer(request);
     next();
   };
@@ -38,17 +38,21 @@ export function createMemoryScanWorker(timeoutMs = 120_000) {
   };
   const next = () => {
     if (current) return;
-    const request = queue.shift();
+    let request = queue.shift();
+    while (request && !request.wanted()) { request.reject(new Error("no longer wanted")); request = queue.shift(); }
     if (!request) { worker?.unref(); return; }
     let running: Worker;
     try { running = worker ??= start(); } catch (error) { request.reject(error as Error); next(); return; }
     running.ref();
-    current = { request, timer: setTimeout(() => stop(running), timeoutMs) };
+    current = request;
     try { running.postMessage({ inputs: request.inputs, described: request.described }); } catch { stop(running); }
   };
   return {
-    scan(inputs: MemoryInputs, opts: { described?: boolean } = {}): Promise<MemorySnapshot> {
-      return new Promise((resolve, reject) => { queue.push({ inputs, described: opts.described === true, resolve, reject }); next(); });
+    scan(inputs: MemoryInputs, opts: { described?: boolean; wanted?: () => boolean } = {}): Promise<MemorySnapshot> {
+      return new Promise((resolve, reject) => {
+        queue.push({ inputs, described: opts.described === true, wanted: opts.wanted ?? (() => true), resolve, reject });
+        next();
+      });
     },
     close() {
       for (const request of queue.splice(0)) request.reject(new Error("the memory scan stopped"));

@@ -246,6 +246,8 @@ export function createLentMcp(deps: LentMcpDeps) {
 
     /** A turn's servers that run on a lent computer it may use now, as servers at this server's address. One it can't
      * reach is left out, and lines() says why. */
+    /** Whether mounts() asks the lending gates for this bot: it has a server on another computer. */
+    elsewhere(bot: Bot): boolean { return Object.keys(servers(bot)).length > 0; },
     mounts(bot: Bot, turn: Turn): Record<string, McpServerSpec> {
       const elsewhere = Object.entries(servers(bot));
       const principal = elsewhere.length ? deps.principal(turn) : null;

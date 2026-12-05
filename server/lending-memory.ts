@@ -1,10 +1,11 @@
 // Known open risks: a foreign write racing trustedWrite in the same moment cannot be told apart, and a
 // guest-driven shell can still write after the pending window or edit this record (Full access owns the machine).
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, opendirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { open, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { writeFileAtomic } from "./atomic.ts";
+import { renameWithRetry, writeFileAtomic } from "./atomic.ts";
 
 export const WORKING_FOLDER_FILES = [".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md"] as const;
 export const WORKING_FOLDER_DIRS = [".claude/skills", ".claude/agents", ".claude/commands", ".agents/skills", ".grok/skills"] as const;
@@ -23,14 +24,24 @@ const ROOT_ENTRY_CAP = 5_000;
  * read is used but never remembered: the next look reads again, until the clock has moved well past the stamp. A stamp
  * ahead of this clock is never remembered either. */
 const RACY_STAMP_MS = 2_000;
-/** Each conversation's folder holds about seven listings: a cap below that times the conversations empties the cache before
- * a snapshot ends, and every snapshot reads every folder again. */
-const CACHE_CAP = 1_000_000;
+/** About 650 bytes an entry. Past the cap nothing new is remembered (dropping what is there would read every folder again
+ * at every snapshot); what no snapshot has looked at for an hour, a deleted conversation's folder, is let go. */
+let cacheCap = 20_000, clock = 0, swept = 0;
+const ENTRY_BYTES = 650, SWEEP_EVERY_MS = 10 * 60_000, UNSEEN_MS = 60 * 60_000;
+/** The worker thread's caches, the warm ones: up to a thirty-second of the machine's memory each. */
+export function holdWarmCaches(totalMemory: number): void { cacheCap = Math.max(cacheCap, Math.floor(totalMemory / 32 / ENTRY_BYTES)); }
+type Kept<T> = Map<string, { value: T; seen: number }>;
+const keep = <T,>(cache: Kept<T>, name: string, value: T) => { if (cache.size < cacheCap || cache.has(name)) cache.set(name, { value, seen: clock }); };
+function sweep(): void {
+  if (clock - swept < SWEEP_EVERY_MS) return;
+  swept = clock;
+  for (const cache of [contentCache, listingCache] as Kept<unknown>[]) for (const [name, entry] of cache) if (entry.seen < clock - UNSEEN_MS) cache.delete(name);
+}
 const settled = (stat: { mtimeNs: bigint; ctimeNs: bigint }, now: number) =>
   (stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs) / 1_000_000n < BigInt(Math.floor(now) - RACY_STAMP_MS);
 
 /** Cached by identity, size and ctime, which no process can set back. */
-const contentCache = new Map<string, { key: string; hash: string }>();
+const contentCache: Kept<{ key: string; hash: string }> = new Map();
 function describe(file: string): string | undefined {
   let stat;
   try { stat = lstatSync(file, { bigint: true, throwIfNoEntry: false }); } catch { return undefined; }
@@ -39,21 +50,20 @@ function describe(file: string): string | undefined {
   if (!link && !stat.isFile()) return `other:${stat.mode}`;
   const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   const cached = contentCache.get(file);
-  if (cached?.key === key) return cached.hash;
-  const keep = settled(stat, Date.now());
+  if (cached?.value.key === key) { cached.seen = clock; return cached.value.hash; }
+  const remembered = settled(stat, Date.now());
   let hash: string;
   // A link's text is set when it is made and never edited in place.
   if (link) { try { hash = `link:${readlinkSync(file)}`; } catch { return "link:"; } }
   else { try { hash = `file:${createHash("sha256").update(readFileSync(file)).digest("hex")}`; } catch { hash = "file:unreadable"; } }
-  if (!keep) { contentCache.delete(file); return hash; }
-  if (contentCache.size > CACHE_CAP) contentCache.clear();
-  contentCache.set(file, { key, hash });
+  if (!remembered) { contentCache.delete(file); return hash; }
+  keep(contentCache, file, { key, hash });
   return hash;
 }
 
 /** Adding, removing or renaming an entry moves a folder's mtime and ctime; editing a file in place does not. */
 type Listing = { key: string; names: ReadonlySet<string>; overflow: boolean; link?: true };
-const listingCache = new Map<string, Listing>();
+const listingCache: Kept<Listing> = new Map();
 function listing(dir: string, cap: number, through = false): Listing | undefined {
   let stat;
   try { stat = lstatSync(dir, { bigint: true, throwIfNoEntry: false }); } catch { return undefined; }
@@ -67,8 +77,8 @@ function listing(dir: string, cap: number, through = false): Listing | undefined
   const key = `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}`;
   const cacheKey = `${cap}\u0000${dir}`;
   const cached = listingCache.get(cacheKey);
-  if (cached?.key === key) return cached;
-  const keep = settled(stat, Date.now());
+  if (cached?.value.key === key) { cached.seen = clock; return cached.value; }
+  const remembered = settled(stat, Date.now());
   const names = new Set<string>();
   let overflow = false;
   try {
@@ -85,9 +95,8 @@ function listing(dir: string, cap: number, through = false): Listing | undefined
     return { key: `${key}:unreadable`, names: new Set(), overflow: true };
   }
   const listed = { key, names, overflow };
-  if (!keep) { listingCache.delete(cacheKey); return listed; }
-  if (listingCache.size > CACHE_CAP) listingCache.clear();
-  listingCache.set(cacheKey, listed);
+  if (!remembered) { listingCache.delete(cacheKey); return listed; }
+  keep(listingCache, cacheKey, listed);
   return listed;
 }
 
@@ -121,6 +130,7 @@ export interface HarnessSkillLinks {
 export const isMemoryEntry = (name: string) => name === "MEMORY.md" || name === "memory" || name.startsWith("memory/");
 
 export function workspaceMemoryFiles(workspace: string): Record<string, string> {
+  clock = Date.now();
   const files: Record<string, string> = {};
   const add = (name: string, file: string) => {
     const described = describe(file);
@@ -199,6 +209,7 @@ export function memoryFiles(workspace: string, workingFolders: readonly string[]
     const named = join(resolve(workspace), ".claude", "skills", name, "SKILL.md");
     add(files[named] === undefined ? named : `${named}, the skill`, join(target, "SKILL.md"));
   }
+  sweep();
   return files;
 }
 
@@ -281,7 +292,7 @@ export type LendingMemoryDeps = {
 } & (
   | { files: (botId: string) => Record<string, string>; inputs?: never; scan?: never }
   /** `scan`: the same snapshot taken off this thread (lending-memory-worker.ts), for the calls that may wait for it. */
-  | { inputs: (botId: string) => MemoryInputs; scan?: (inputs: MemoryInputs, opts: { described: boolean }) => Promise<MemorySnapshot>; files?: never }
+  | { inputs: (botId: string) => MemoryInputs; scan?: (inputs: MemoryInputs, opts: { described: boolean; wanted: () => boolean }) => Promise<MemorySnapshot>; files?: never }
 );
 
 /** One step of a call: what it answers once given each snapshot it asks for, `cached` when one taken this tick will do.
@@ -319,13 +330,46 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
       try { save(); } catch {}
     }
   };
-  const save = () => writeFileAtomic(file, JSON.stringify({ version: 1, bots, ...(unknownFlagged.size ? { unknownFlagged: [...unknownFlagged] } : {}) }), { mode: 0o600 });
+  const contents = () => JSON.stringify({ version: 1, bots, ...(unknownFlagged.size ? { unknownFlagged: [...unknownFlagged] } : {}) });
+  let saves = 0, dirty = false, writing: Promise<void> | null = null;
+  const save = () => { saves++; dirty = false; writeFileAtomic(file, contents(), { mode: 0o600 }); };
+  /** A change made by a call that waits, written off this thread, the latest only. A crash first leaves the record before
+   * it: a judgement a turn's end made is made again from the pending record, a baseline the owner's write moved at worst
+   * flags that write. A turn someone else starts waits until its pending record is on disk (noteForeignTurnLater). */
+  const saveSoon = () => {
+    dirty = true;
+    writing ??= (async () => {
+      while (dirty) {
+        dirty = false;
+        const at = saves, data = contents(), tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+        try {
+          const handle = await open(tmp, "w", 0o600);
+          try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); }
+          // A save made at once meanwhile holds a later record.
+          if (at === saves) renameWithRetry(tmp, file); else await unlink(tmp);
+        } catch (error) {
+          await unlink(tmp).catch(() => {});
+          log(`lending: the record of bots' memory could not be saved: ${(error as Error).message}`);
+        }
+      }
+    })().finally(() => { writing = null; });
+  };
+  const written = async () => { while (writing) await writing; };
+  const sameFiles = (a: Record<string, string> | undefined, b: Record<string, string> | undefined) => {
+    if (!a || !b) return a === b;
+    const names = Object.keys(a);
+    return names.length === Object.keys(b).length && names.every((name) => a[name] === b[name]);
+  };
   const set = (botId: string, next: Record_) => {
-    const before = JSON.stringify(bots[botId] ?? null);
+    const before = bots[botId];
     bots = { ...bots, [botId]: next };
     const known = unknownFlagged.delete(botId);
-    if (known || JSON.stringify(next) !== before) save();
+    const judged = known || !before || before.pending !== next.pending || before.flagged !== next.flagged;
+    if (!judged && before.trusted === next.trusted && sameFiles(before.files, next.files)) return;
+    // A call that answers at once has its change on disk before it returns, as it always had.
+    if (answeringAtOnce > 0) save(); else saveSoon();
   };
+  let answeringAtOnce = 0;
   let readHere = 0;
   const memo = new Map<string, MemorySnapshot>();
   /** Bots whose latest snapshot this tick is the one prime() read for the checks that follow it. */
@@ -413,17 +457,26 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
   // Every call on a bot takes effect in the order it was made. One that waits for its snapshots holds back the bot's later
   // calls; a call that answers at once first finishes those still waiting, reading their snapshots here.
   // A call made from inside one still running (a write it makes for the owner) answers in the middle of it, as it always did.
-  const waiting = new Map<string, { start: () => void; finish: () => void; running: () => boolean }[]>();
-  const settle = (botId: string) => { for (let queue = waiting.get(botId); queue?.length && !queue[0]!.running();) queue[0]!.finish(); };
-  const at = <R>(botId: string, step: Step<R>): R => {
-    settle(botId);
-    let next = step.next();
-    while (!next.done) next = step.next(now(botId, next.value.cached));
-    return next.value;
+  const waiting = new Map<string, { start: () => void; finish: () => void; running: () => boolean; started: () => boolean }[]>();
+  const settle = (botId: string) => {
+    answeringAtOnce++;
+    try { for (let queue = waiting.get(botId); queue?.length && !queue[0]!.running();) queue[0]!.finish(); } finally { answeringAtOnce--; }
   };
+  const at = <R>(botId: string, step: Step<R>): R => {
+    answeringAtOnce++;
+    try {
+      settle(botId);
+      let next = step.next();
+      while (!next.done) next = step.next(now(botId, next.value.cached));
+      return next.value;
+    } finally {
+      answeringAtOnce--;
+    }
+  };
+  const primes = new Map<string, { entry: { started: () => boolean }; promise: Promise<void> }>();
   const later = <R>(botId: string, step: Step<R>): Promise<R> => new Promise<R>((resolve, reject) => {
     const scan = deps.scan;
-    let started = false, ended = false, running = false, ticket = 0;
+    let started = false, ended = false, running = false, ticket = 0, asked: Ask | undefined;
     const queue = waiting.get(botId) ?? [];
     waiting.set(botId, queue);
     const end = () => {
@@ -440,16 +493,19 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
       let next: IteratorResult<Ask, R> | undefined, failure: { error: unknown } | undefined;
       try {
         next = resume();
+        asked = undefined;
         while (!next.done) {
           const memoed = next.value.cached ? memo.get(botId) : undefined;
           if (!memoed && (here || !scan) && next.value.optional) { next = step.return(undefined as R); continue; }
           if (memoed || here || !scan) { next = step.next(memoed ?? fresh(botId)); continue; }
           const mine = ticket, inputs = deps.inputs!(botId), { optional, described } = next.value;
-          const resumeWith = (resume: () => IteratorResult<Ask, R>) => { if (!ended && mine === ticket) run(resume, false); };
+          const current = () => !ended && mine === ticket;
+          asked = next.value;
           // A scan that fails is read here instead: never taken as nothing having changed.
-          scan(inputs, { described: described === true }).then((snap) => resumeWith(() => step.next(remember(botId, snap))), (error: Error) => {
+          scan(inputs, { described: described === true, wanted: current }).then((snap) => { if (current()) run(() => step.next(remember(botId, snap)), false); }, (error: Error) => {
+            if (!current()) return;
             log(`lending: a memory snapshot could not be read in its worker (${error.message})${optional ? "" : "; reading it on the server's thread"}`);
-            resumeWith(optional ? () => step.return(undefined as R) : () => step.next(fresh(botId)));
+            run(optional ? () => step.return(undefined as R) : () => step.next(fresh(botId)), false);
           });
           return;
         }
@@ -464,8 +520,9 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     };
     queue.push({
       start: () => { if (!started && !ended) run(() => step.next(), false); },
-      finish: () => { if (!ended) run(started ? () => step.next(fresh(botId)) : () => step.next(), true); },
+      finish: () => { if (!ended) run(!started ? () => step.next() : asked?.optional ? () => step.return(undefined as R) : () => step.next(fresh(botId)), true); },
       running: () => running,
+      started: () => started,
     });
     if (queue.length === 1) queue[0]!.start();
   });
@@ -473,20 +530,30 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
   return {
     noteForeignTurn(botId: string): void { at(botId, noteForeignTurn(botId)); },
     /** The same, its snapshot read off this thread when a `scan` is given: settled before a turn it notes may act. */
-    noteForeignTurnLater(botId: string): Promise<void> { return later(botId, noteForeignTurn(botId)); },
+    noteForeignTurnLater(botId: string): Promise<void> { return later(botId, noteForeignTurn(botId)).then(written); },
     reconcile(botId: string, foreignRunning: boolean, opts: { cached?: boolean } = {}): { changedBySomeoneElse: boolean } {
       return at(botId, reconcile(botId, foreignRunning, opts.cached === true));
     },
     reconcileLater(botId: string, foreignRunning: boolean): Promise<{ changedBySomeoneElse: boolean }> {
       return later(botId, reconcile(botId, foreignRunning, false));
     },
-    /** Waits for this bot's calls, then takes a snapshot off this thread that a cached reconcile in the same tick reuses. */
+    /** Waits for this bot's calls, then takes a snapshot off this thread that a cached reconcile in the same tick reuses.
+     * A prime still waiting last in line serves every caller that asks meanwhile. */
     prime(botId: string): Promise<void> {
-      return later(botId, (function* (): Step<void> { yield { cached: false, optional: true }; primed.add(botId); })());
+      const waitingPrime = primes.get(botId);
+      if (waitingPrime && waiting.get(botId)?.at(-1) === waitingPrime.entry && !waitingPrime.entry.started()) return waitingPrime.promise;
+      const promise = later(botId, (function* (): Step<void> { yield { cached: false, optional: true }; primed.add(botId); })());
+      const entry = waiting.get(botId)?.at(-1);
+      if (entry && !entry.started()) {
+        primes.set(botId, { entry, promise });
+        void promise.finally(() => { if (primes.get(botId)?.promise === promise) primes.delete(botId); }).catch(() => {});
+      }
+      return promise;
     },
     reviewInfo(botId: string): { needed: boolean; token: string; changed: string[] } { return at(botId, reviewInfo(botId)); },
     needsReview(botId: string): boolean { settle(botId); load(); return needs(botId); },
     review(botId: string, foreignRunning: boolean, token: string): { ok: boolean } { return at(botId, review(botId, foreignRunning, token)); },
+    reviewLater(botId: string, foreignRunning: boolean, token: string): Promise<{ ok: boolean }> { return later(botId, review(botId, foreignRunning, token)); },
     trustedWrite<T>(botId: string, write: () => T): T { return at(botId, trustedWrite(botId, write)); },
     /** The same, the write made once the snapshot before it is read off this thread. */
     trustedWriteLater<T>(botId: string, write: () => T): Promise<T> { return later(botId, trustedWrite(botId, write)); },
@@ -499,5 +566,12 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     },
     /** Snapshots read on the calling thread so far. */
     readHere: () => readHere,
+    /** Settled once every change so far is on disk. */
+    written,
+    /** At shutdown: every call still waiting is finished here, and the record written at once. */
+    close() {
+      for (const botId of waiting.keys()) settle(botId);
+      if (dirty || writing) save();
+    },
   };
 }
