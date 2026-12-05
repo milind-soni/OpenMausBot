@@ -125,6 +125,14 @@ describe("SidebarSectionHeader as a Simple-mode line", () => {
     name: "Work", collapsed: false, onToggle: () => {}, reorderable: true, dragging: false, line: true, ...props,
   }) as ReactElement<Props>;
 
+  it("parks a section count on the trailing edge after the name", () => {
+    const html = renderToStaticMarkup(line({ count: 10, reorderable: false }));
+    expect(html).toContain('data-section-count=""');
+    expect(html).toContain("ms-auto");
+    expect(html.indexOf(">Work</span>")).toBeLessThan(html.indexOf("data-section-count"));
+    expect(html.indexOf("data-section-count")).toBeLessThan(html.indexOf("lucide-chevron-down"));
+  });
+
   it("draws a quiet 13px name with no hairline, and a ⋯ team menu button that shows on hover, with no trash or grip", () => {
     const onMenu = vi.fn();
     const element = line({ onMenu, onDelete: () => {} });

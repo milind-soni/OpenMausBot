@@ -82,7 +82,7 @@ export function SidebarSectionHeader({
       : t("sidebar.section.collapse", { name });
 
   const counted = count !== undefined;
-  const size = counted && <span data-section-count="" className={cn("shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary", line && "me-auto")}>{count}</span>;
+  const size = counted && <span data-section-count="" className="ms-auto shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary">{count}</span>;
   const dropMark = dropInto ? "bg-accent/10 outline outline-2 -outline-offset-2 outline-accent/70" : undefined;
 
   if (line) {
@@ -119,17 +119,17 @@ export function SidebarSectionHeader({
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
           >
             {mark}
-            <span className={cn("min-w-0 truncate", nameType, !counted && "flex-1")}>{name}</span>
-            {size}
+            <span className={cn("min-w-0 truncate", nameType, "flex-1")}>{name}</span>
             {collapsed && <SectionAttention attention={attention} label={attentionLabel} alert={alert} />}
+            {size}
             {tail}
           </button>
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {mark}
-            <span className={cn("min-w-0 truncate", nameType, !counted && "flex-1")}>{name}</span>
-            {size}
+            <span className={cn("min-w-0 truncate", nameType, "flex-1")}>{name}</span>
             {attentionLabel && <span className="sr-only">{attentionLabel}</span>}
+            {size}
             {tail}
           </div>
         )}
@@ -165,21 +165,21 @@ export function SidebarSectionHeader({
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-raised/50"
         >
           {mark}
-          <span className={cn("truncate", nameType)}>
+          <span className={cn("min-w-0 flex-1 truncate", nameType)}>
             {name}
           </span>
-          {size}
           <Chevron size={12} className="shrink-0 text-ink-secondary" aria-hidden="true" />
           <SectionAttention attention={attention} label={attentionLabel} alert={alert} />
+          {size}
         </button>
       ) : (
         <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5">
           {mark}
-          <span className={cn("truncate", nameType)}>
+          <span className={cn("min-w-0 flex-1 truncate", nameType)}>
             {name}
           </span>
-          {size}
           {attentionLabel && <span className="sr-only">{attentionLabel}</span>}
+          {size}
         </div>
       )}
       {onShare && !naming && (
