@@ -107,20 +107,25 @@ const updates = params.get("updates") === "1" || params.has("updateAll");
 const updateAllShot = params.get("updateAll");
 const failedRun = { why: "run", status: { mode: "button", current: "0.1.171", available: true, activeTurns: 0, run: { outcome: "rolled-back", from: "0.1.171", at: now - 3 * MIN } } };
 const updateView = updateAllShot === "running" ? { running: true, rows: {
-  vps: { phase: "restarting", since: now - MIN, latest: "0.1.175" },
-  lan: { phase: "updating", since: now - MIN, latest: "0.1.175" },
-  app: { phase: "waiting", since: now - 3 * MIN },
+  "engines:vps": { phase: "updating", since: now - MIN },
+  "engines:here": { phase: "engines-waiting", since: now - MIN, turns: 1 },
+  app: { phase: "turns", since: now - MIN, turns: 1 },
 } } : updateAllShot === "done" ? { running: true, rows: {
+  "engines:vps": { phase: "failed", since: now - 4 * MIN, failure: { why: "engine", engine: "Codex", reason: "npm could not reach the registry" } },
   vps: { phase: "done", since: now - MIN, latest: "0.1.175", version: "0.1.175" },
   lan: { phase: "failed", since: now - MIN, latest: "0.1.175", failure: failedRun },
+  "engines:here": { phase: "done", since: now - MIN },
   app: { phase: "restarting", since: now - 10_000 },
 } } : { running: false, rows: {} };
 const updateSurvey = {
   servers: [
     { id: "mini", plan: { updates: false, why: "by-hand", current: "0.1.171", latest: "0.1.175", command: "npm install -g openmausbot@0.1.175" } },
-    { id: "vps", plan: { updates: true, current: "0.1.170", latest: "0.1.175", activeTurns: 1 } },
-    { id: "lan", plan: { updates: true, current: "0.1.171", latest: "0.1.175", activeTurns: 0 } },
+    { id: "vps", plan: { updates: true, current: "0.1.170", latest: "0.1.175", activeTurns: 1 },
+      engines: [{ driverKind: "claudeAgent", name: "Claude Code", current: "2.1.301", latest: "2.1.319" }, { driverKind: "codex", name: "Codex", current: "0.160.0", latest: "0.167.0" }] },
+    { id: "lan", plan: { updates: true, current: "0.1.171", latest: "0.1.175", activeTurns: 0 },
+      engines: [{ driverKind: "codex", name: "Codex", current: "0.161.2", latest: "0.167.0" }] },
   ],
+  here: [{ driverKind: "geminiAgent", name: "Gemini CLI", current: "0.66.1", latest: "0.67.0" }],
   app: { version: "0.1.182", handoff: false }, view: updateView,
 };
 const setupShot = params.get("setup");

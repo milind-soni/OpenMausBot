@@ -569,7 +569,8 @@ const __APP_VERSION__: string;
        * addresses and targets itself. Absent in older desktop builds and on any other page. */
       updateAll?: {
         survey(fresh?: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllSurvey>;
-        start(ids: string[], withApp: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
+        /** `engines`: the saved servers' ids whose engines update first, and "here" for this computer's. */
+        start(ids: string[], withApp: boolean, engines?: string[]): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         retry(id: string): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         onState(cb: (view: import("../../electron/update-all-run.mjs").UpdateAllView) => void): () => void;
       };
