@@ -299,8 +299,9 @@ export interface ProviderAdapter {
     queueing?: boolean;
     /** steer() delivers `images` as structured input; requires queueing and nativeImageInput. */
     steerImages?: boolean;
-    /** True only when local MCP calls can reach the human approval channel; full-auto/bypass instances must leave this false. */
-    localComputerMcp?: boolean;
+    /** True only when local MCP calls can reach the human approval channel; full-auto/bypass instances must leave this false.
+     * "full-access": the engine raises no approval requests, so only a bot at Full access may control this computer. */
+    localComputerMcp?: boolean | "full-access";
     /** The driver mounts integrations.custom. */
     customMcp?: boolean;
     /** A resumeCursor turn runs in that exact native session, or fails, or starts a new one from recoveryText (session.started says

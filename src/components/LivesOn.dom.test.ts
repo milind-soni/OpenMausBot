@@ -183,7 +183,7 @@ it("on My Cloud's page the Cloud is here and This computer is the other place", 
   expect(q("[data-lives-on-change]")).toBeNull();
 });
 
-it("the bot says where it lives, and Change holds only the moves that exist", async () => {
+it("the bot says where it lives, and Change holds only the moves that exist; Make … my home asks first", async () => {
   await renderLine();
   expect(q("[data-lives-on]")!.textContent).toBe("Lives on this computer·Change");
   await act(async () => q("[data-lives-on-change]")!.click());
@@ -193,8 +193,24 @@ it("the bot says where it lives, and Change holds only the moves that exist", as
   expect(q("[data-lives-on-row='home:mini']")!.textContent).toMatch(/^Make Mac mini my homeMoves every bot on this computer there, not only Scout\./);
   await act(async () => q("[data-lives-on-row='home:mini']")!.click());
   await settle();
+  expect(q("[data-lives-on-menu]"), "the menu gives way to the question").toBeNull();
+  expect(workspaces.makeHome).not.toHaveBeenCalled();
+  const dialog = document.body.querySelector("[role=alertdialog]");
+  expect(dialog?.querySelector("h2")?.textContent).toBe("Make Mac mini my home");
+  expect(dialog?.textContent).toContain("To go back, remove Mac mini from that list");
+  const button = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((one) => one.textContent === label)!;
+  await act(async () => button("Cancel").click());
+  await settle();
+  expect(document.body.querySelector("[role=alertdialog]")).toBeNull();
+  expect(workspaces.makeHome).not.toHaveBeenCalled();
+  await act(async () => q("[data-lives-on-change]")!.click());
+  await settle();
+  await act(async () => q("[data-lives-on-row='home:mini']")!.click());
+  await settle();
+  await act(async () => button("Move my bots").click());
+  await settle();
   expect(workspaces.makeHome).toHaveBeenCalledWith("mini");
-  expect(q("[data-lives-on-menu]")).toBeNull();
+  expect(document.body.querySelector("[role=alertdialog]")).toBeNull();
 });
 
 it("Move to My Cloud asks first, in the same confirm as the bot's own menu", async () => {
