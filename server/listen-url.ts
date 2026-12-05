@@ -1,7 +1,7 @@
 // The loopback origin this process is listening on, written so local clients (MCP, CLI) can find a
 // desktop fallback port without probing and sending a bearer token to whoever answers.
-import { mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
 import { dataHome, defaultDataDir } from "./data-dir.ts";
 
@@ -21,40 +21,18 @@ export function listenUrlPath(dataDir: string = defaultDataDir()): string {
   return join(dataDir, LISTEN_URL_FILE);
 }
 
+/** Same directory only when both exist and share device+inode. Fail toward "different" so the discovery mirror is kept. */
 function sameDataDir(a: string, b: string): boolean {
-  const canon = (path: string) => {
-    let real = resolve(path);
-    try { real = realpathSync(real); } catch { /* missing is fine */ }
-    return process.platform === "linux" ? real : real.toLowerCase();
-  };
-  return canon(a) === canon(b);
+  try {
+    const left = statSync(a);
+    const right = statSync(b);
+    return left.isDirectory() && right.isDirectory() && left.dev === right.dev && left.ino === right.ino;
+  } catch {
+    return false;
+  }
 }
 
-export function writeListenUrl(url: string, dataDir: string = defaultDataDir(), pid: number = process.pid): void {
-  mkdirSync(dataDir, { recursive: true });
-  const record: ListenUrlRecord = { url, pid };
-  writeFileAtomic(listenUrlPath(dataDir), `${JSON.stringify(record)}\n`, { mode: 0o600, durable: false });
-}
-
-/** Also publish under the account data folder so token-only MCP finds a named-environment server. */
-export function publishListenUrl(url: string, dataDir: string = defaultDataDir(), pid: number = process.pid): void {
-  writeListenUrl(url, dataDir, pid);
-  const discovery = listenDiscoveryDir();
-  if (!sameDataDir(dataDir, discovery)) writeListenUrl(url, discovery, pid);
-}
-
-export function clearListenUrl(dataDir: string = defaultDataDir()): void {
-  try { unlinkSync(listenUrlPath(dataDir)); } catch { /* already gone */ }
-}
-
-export function unpublishListenUrl(dataDir: string = defaultDataDir()): void {
-  clearListenUrl(dataDir);
-  const discovery = listenDiscoveryDir();
-  if (!sameDataDir(dataDir, discovery)) clearListenUrl(discovery);
-}
-
-/** The URL recorded by a live OpenMausBot on this machine, or null when missing/stale/unreadable. */
-export function readListenUrl(dataDir: string = defaultDataDir(), alive: (pid: number) => boolean = pidAlive): string | null {
+function readListenRecord(dataDir: string): ListenUrlRecord | null {
   let raw: string;
   try { raw = readFileSync(listenUrlPath(dataDir), "utf8"); } catch { return null; }
   let record: unknown;
@@ -63,8 +41,62 @@ export function readListenUrl(dataDir: string = defaultDataDir(), alive: (pid: n
   const url = (record as { url?: unknown }).url;
   const pid = (record as { pid?: unknown }).pid;
   if (typeof url !== "string" || !url.trim()) return null;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || !alive(pid)) return null;
-  return url.trim();
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
+  return { url: url.trim(), pid };
+}
+
+export function writeListenUrl(url: string, dataDir: string = defaultDataDir(), pid: number = process.pid): void {
+  mkdirSync(dataDir, { recursive: true });
+  const record: ListenUrlRecord = { url, pid };
+  writeFileAtomic(listenUrlPath(dataDir), `${JSON.stringify(record)}\n`, { mode: 0o600, durable: false });
+}
+
+/** Write only when no other live process owns the record. Returns false when a live foreign owner kept it. */
+function claimListenUrl(url: string, dataDir: string, pid: number): boolean {
+  const existing = readListenRecord(dataDir);
+  if (existing && existing.pid !== pid && pidAlive(existing.pid)) return false;
+  writeListenUrl(url, dataDir, pid);
+  return true;
+}
+
+/** Remove the record only while this pid still owns it (re-check inode so a replacement mid-cleanup is left alone). */
+function clearOwnedListenUrl(dataDir: string, pid: number): void {
+  const path = listenUrlPath(dataDir);
+  let before;
+  try { before = statSync(path); } catch { return; }
+  const record = readListenRecord(dataDir);
+  if (!record || record.pid !== pid) return;
+  let after;
+  try { after = statSync(path); } catch { return; }
+  if (before.dev !== after.dev || before.ino !== after.ino) return;
+  try { unlinkSync(path); } catch { /* already gone */ }
+}
+
+/** Also publish under the account data folder so token-only MCP finds a named-environment server. */
+export function publishListenUrl(url: string, dataDir: string = defaultDataDir(), pid: number = process.pid): void {
+  writeListenUrl(url, dataDir, pid);
+  const discovery = listenDiscoveryDir();
+  if (sameDataDir(dataDir, discovery)) return;
+  if (!claimListenUrl(url, discovery, pid)) {
+    console.warn("openmausbot: listen-url discovery record is held by another live instance; token-only MCP may not find this server");
+  }
+}
+
+export function clearListenUrl(dataDir: string = defaultDataDir()): void {
+  try { unlinkSync(listenUrlPath(dataDir)); } catch { /* already gone */ }
+}
+
+export function unpublishListenUrl(dataDir: string = defaultDataDir(), pid: number = process.pid): void {
+  clearOwnedListenUrl(dataDir, pid);
+  const discovery = listenDiscoveryDir();
+  if (!sameDataDir(dataDir, discovery)) clearOwnedListenUrl(discovery, pid);
+}
+
+/** The URL recorded by a live OpenMausBot on this machine, or null when missing/stale/unreadable. */
+export function readListenUrl(dataDir: string = defaultDataDir(), alive: (pid: number) => boolean = pidAlive): string | null {
+  const record = readListenRecord(dataDir);
+  if (!record || !alive(record.pid)) return null;
+  return record.url;
 }
 
 function pidAlive(pid: number): boolean {

@@ -156,6 +156,6 @@ export function reportedBaseUrl(): string {
 }
 
 export async function request(path: string, options: RequestInit = {}, baseUrl?: string) {
-  const target = baseUrl ? validateBaseUrl(baseUrl) : await resolveBaseUrl(defaultDataDir(), { signal: options.signal });
+  const target = baseUrl ? validateBaseUrl(baseUrl) : await resolveBaseUrl(defaultDataDir(), { signal: options.signal ?? undefined });
   return fetchJson(`${target}${path}`, options);
 }

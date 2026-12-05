@@ -33,3 +33,25 @@ it("publishListenUrl mirrors into the account data folder so MCP can find a name
   expect(readListenUrl(dir)).toBeNull();
   expect(readListenUrl(discovery)).toBeNull();
 });
+
+it("does not clear a discovery record owned by another live pid", () => {
+  const discovery = listenDiscoveryDir();
+  const other = process.pid;
+  publishListenUrl("http://127.0.0.1:11111", dir, other + 100_000);
+  writeListenUrl("http://127.0.0.1:22222", discovery, other);
+  unpublishListenUrl(dir, other + 100_000);
+  expect(readListenUrl(dir)).toBeNull();
+  expect(readListenUrl(discovery)).toBe("http://127.0.0.1:22222");
+  clearListenUrl(discovery);
+});
+
+it("does not replace a live foreign discovery record on publish", () => {
+  const discovery = listenDiscoveryDir();
+  writeListenUrl("http://127.0.0.1:33333", discovery, process.pid);
+  publishListenUrl("http://127.0.0.1:44444", dir, process.pid + 100_000);
+  expect(JSON.parse(readFileSync(listenUrlPath(dir), "utf8"))).toEqual({ url: "http://127.0.0.1:44444", pid: process.pid + 100_000 });
+  expect(readListenUrl(discovery)).toBe("http://127.0.0.1:33333");
+  clearListenUrl(dir);
+  clearListenUrl(discovery);
+});
+
