@@ -1,10 +1,10 @@
 // Settings' switches for the person's own places, while every place is listed (`features.allPlaces`): each place's name
 // and the one line under it, and the call that turns one place off or back on by itself.
-import type { OwnPlace } from "../../electron/places-together.mjs";
 import { intlLocale, t } from "./i18n";
 import { relativeTime } from "./memory";
+import type { PlacesTogetherState } from "./places-together";
 
-export type { OwnPlace };
+export type OwnPlace = NonNullable<PlacesTogetherState["places"]>[number];
 
 export function ownPlaceName(place: Pick<OwnPlace, "kind" | "name">): string {
   return place.kind === "my-cloud" ? t("cloudSetup.myCloud") : place.kind === "this-computer" ? t("place.local") : place.name ?? "";
