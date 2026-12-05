@@ -800,8 +800,9 @@ private chat goes to that person instead), and it retries their threads and chan
 chat with it is their inbox (below). A crowned bot nobody owns stays its department's Chief, as on any other server.
 On a team only admins crown a bot directly: **Make Chief of Staff** in its sidebar menu (never offered for a person's
 MausBot, `offersChief` in src/state/team-people.ts), or the API (`PATCH /api/bots/<id>` with `chiefOfStaff`). A Chief of
-Staff can also propose crowning a bot it is in charge of with `propose_team_setup` (`chiefOfStaff`), like its other set-up
-changes; so a User asks an admin or a Chief to crown a bot that reports to them.
+Staff can also propose crowning a bot in its own department, or in a department it was put in charge of
+(`managedSections`), with `propose_team_setup` (`chiefOfStaff`), like its other set-up changes; a bot elsewhere is refused
+(`hasTeamAuthority`, server/team-setup-requests.ts). So a User asks an admin, or that department's Chief, to crown a bot.
 
 **A person's MausBot hands work to the bots they can use.** A member's MausBot is not crowned and has no authority over any
 bot, but from a chat private to its person, with their own request behind the turn, it can hand work to any team bot that
@@ -936,7 +937,7 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   someone, make them a User and also remove them from the bot's people added: access is matched by email, so an entry
   stays after the role change, and an `@domain` entry matching their address still lets them in (remove it and add
   back anyone else it covered). A department's people see every bot in it (department-access.ts), so also take them
-  off the bot's department or move the bot to another one. Whoever looks after the bot keeps it, so hand it to someone
+  off the bot's department or move the bot to one whose people don't include them. Whoever looks after the bot keeps it, so hand it to someone
   else first. A person's own MausBot is the exception: it is theirs alone, and no other admin sees it.
 - **Bot access** (its own Settings page, for a team's admins): one row per team bot (each person's own MausBot stays
   out, and the page says why: it is theirs alone, hidden from admins too) with its owner, what everyone gets and the
