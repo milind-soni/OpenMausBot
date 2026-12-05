@@ -63,12 +63,13 @@ function untouched(record: { tasks?: object[] }, touched: readonly object[], act
   const tasks = record.tasks, contents = tasks ? [...tasks] : [];
   const others = contents.filter((task) => !touched.includes(task)).map((task) => ({ task, before: structuredClone(task) }));
   return () => {
+    // Both are put back before either error, so a change that did both leaves nothing behind.
+    const edited = others.filter(({ task, before }) => !isDeepStrictEqual(task, before));
+    for (const { task, before } of edited) restore(task, before);
     if (tasks && (tasks.length !== contents.length || tasks.some((task, index) => task !== contents[index]))) {
       tasks.splice(0, tasks.length, ...contents);
       throw new Error(`${action}: the change edited the thread list in place; assign a new list, or name every thread (ownerChanged)`);
     }
-    const edited = others.filter(({ task, before }) => !isDeepStrictEqual(task, before));
-    for (const { task, before } of edited) restore(task, before);
     if (edited.length) throw new Error(`${action}: the change edited threads its save does not name (${edited.map(({ task }) => (task as { threadId?: unknown }).threadId).join(", ")}); add them to its ThreadChange`);
   };
 }

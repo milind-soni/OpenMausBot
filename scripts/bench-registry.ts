@@ -142,12 +142,16 @@ async function runCell(bots: number, threadsPerBot: number, askedSamples: number
   gc?.();
   const heapAfterSaveMb = (process.memoryUsage().heapUsed - heapBefore) / 1024 / 1024;
   const serialize = measure(samples, () => { JSON.stringify(store.bots); });
+  // Each call changes all four values whatever the thread held before (the batched and unbatched passes pick the same
+  // threads), so each saves four times unbatched: the other engine, a new session, new hand-off, a later ask.
+  let turns = 0;
   const turn = (i: number, tag: string) => {
     const { botId, threadId } = pick(i);
-    store.markTaskDispatched(botId, threadId, i % 2 ? "codex" : "claude");
+    turns++;
+    store.markTaskDispatched(botId, threadId, store.taskByThread(botId, threadId)?.lastInstanceId === "claude" ? "codex" : "claude");
     store.setResumeCursor(botId, "claude", `${tag}-${i}`, threadId);
     store.setHandedMessages(botId, threadId, "claude", { session: `${tag}-${i}`, ids: [String(i)] } as never);
-    store.setTaskAskedAt(botId, threadId, now + i);
+    store.setTaskAskedAt(botId, threadId, now + 1_000_000 + turns);
   };
   const ops: Record<string, OpResult> = {};
   // A durable change: the thread's title, saved at once with fsync.
@@ -177,8 +181,10 @@ async function runCell(bots: number, threadsPerBot: number, askedSamples: number
   };
 }
 
-function gateFailures(results: Result[], baseFile: string): string[] {
-  const base = JSON.parse(readFileSync(baseFile, "utf8")) as { results: Result[] };
+type Baseline = { file: string; results: Result[] };
+
+function gateFailures(results: Result[], { file: baseFile, results: baseResults }: Baseline): string[] {
+  const base = { results: baseResults };
   const failures: string[] = [];
   for (const result of results) {
     const before = base.results.find((r) => r.bots === result.bots && r.threadsPerBot === result.threadsPerBot);
@@ -199,6 +205,10 @@ function parent(cells: string[], options: { samples?: number; save?: string; gat
   for (const cell of cells) if (!CELL.test(cell)) throw new Error(`not a cell: ${cell} (want BOTSxTHREADS, e.g. 34x200)`);
   if (!LAYOUTS.includes(options.layout)) throw new Error(`layout ${options.layout} does not exist yet; only ${LAYOUTS.join(", ")} (the rows layouts come with stage (b) of docs/design/threads-in-sqlite.md)`);
   const cpu = cpus()[0]?.model ?? "unknown";
+  // The baseline is read before anything runs or is saved: a missing one fails at once, and --save naming the same file
+  // cannot replace it before the comparison.
+  const baseline: Baseline | undefined = options.gate === undefined ? undefined
+    : { file: options.gate, results: (JSON.parse(readFileSync(options.gate, "utf8")) as { results: Result[] }).results };
   const header = { benchmark: "registry-save", layout: options.layout, node: process.version, platform: platform(), arch: arch(), cpu,
     memoryGb: Math.round(totalmem() / 1024 ** 3),
     scope: "Real Store, synthetic bots and threads (about 1 KB each) cloned from records the Store wrote; one room per ten bots. Not a full turn." };
@@ -231,15 +241,22 @@ function parent(cells: string[], options: { samples?: number; save?: string; gat
   console.log(`|---|${names.map(() => "---").join("|")}|`);
   for (const r of results) console.log(`| ${r.bots} × ${r.threadsPerBot} | ${names.map((name) => ms(r.ops[name]!)).join(" | ")} |`);
   if (options.save) writeFileSync(options.save, `${JSON.stringify({ ...header, results }, null, 1)}\n`);
-  if (options.gate) {
-    const failures = gateFailures(results, options.gate);
+  if (baseline) {
+    const failures = gateFailures(results, baseline);
     for (const failure of failures) console.error(`gate: ${failure}`);
     if (failures.length) process.exit(1);
     console.log(`\ngate: every operation within ${options.gate} (bytes and fsyncs per op no more, median CPU per op at most ${CPU_SLACK.ratio}x + ${CPU_SLACK.ms} ms)`);
   }
 }
 
-const flag = (name: string) => { const at = process.argv.indexOf(name); return at === -1 ? undefined : process.argv[at + 1]; };
+/** An option's value; undefined when the option is absent, and an error when it is given without one. */
+const flag = (name: string) => {
+  const at = process.argv.indexOf(name);
+  if (at === -1) return undefined;
+  const value = process.argv[at + 1];
+  if (value === undefined || value.startsWith("-")) throw new Error(`${name} needs a value`);
+  return value;
+};
 const samplesFlag = flag("--samples");
 const samples = samplesFlag === undefined ? undefined : Number(samplesFlag);
 if (samples !== undefined && !(Number.isSafeInteger(samples) && samples > 0)) throw new Error("--samples needs a positive whole number");

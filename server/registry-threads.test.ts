@@ -67,6 +67,14 @@ describe("a registry change names its threads, and its rollback copies only what
     expect(() => commitRegistryChange(record, "bots.json", "the new thread", save, () => { record.tasks.unshift({ threadId: "c", title: "C" }); }, undefined, []))
       .toThrow(/edited the thread list in place/);
     expect(record.tasks.map((task) => task.threadId)).toEqual(["a", "b"]);
+    expect(() => commitRegistryChange(record, "bots.json", "both", save, () => {
+      tasks[0]!.title = "A2";
+      tasks[1]!.title = "B2";
+      record.tasks.unshift({ threadId: "c", title: "C" });
+    }, undefined, [tasks[0]!])).toThrow(/edited the thread list in place/);
+    expect(save).not.toHaveBeenCalled();
+    expect(tasks.map((task) => task.title), "the unnamed edit is put back too").toEqual(["A", "B"]);
+    expect(record.tasks.map((task) => task.threadId)).toEqual(["a", "b"]);
   });
 
   it("maps every change onto today's JSON calls: an upsert of the owner, or a deletion written now", () => {
