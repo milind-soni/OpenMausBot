@@ -178,12 +178,51 @@ it("opening the conversation on screen while Back is still opening another keeps
   slowSwitch = true;
   click("back");
   expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t2");
-  // Before t2 arrives, the person opens t3 again from the sidebar; nothing failed.
+  // Before t2 arrives, the person opens t3 again from the sidebar's activity list, which switches even to the
+  // conversation on screen; that replaces the pending t2 request, and nothing failed.
   dispatch({ type: "switchTask", botId: "a", threadId: "t3" });
   finishSwitch();
   slowSwitch = false;
+  expect((state.bots as unknown as Bot[])[0]!.threadId).toBe("t3");
   click("back");
   expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t2" });
+});
+
+it("selecting the bot of the conversation on screen while Back is still opening another lets that one arrive", () => {
+  render();
+  dispatch({ type: "switchTask", botId: "a", threadId: "t2" });
+  dispatch({ type: "switchTask", botId: "a", threadId: "t3" });
+  slowSwitch = true;
+  click("back");
+  // The sidebar's thread row only selects the bot when its thread is the one on screen; t2 is still on its way.
+  dispatch({ type: "select", id: "a" });
+  finishSwitch();
+  slowSwitch = false;
+  expect((state.bots as unknown as Bot[])[0]!.threadId).toBe("t2");
+  click("back");
+  expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t1" });
+  click("forward");
+  expect(sent.at(-1)).toEqual({ type: "switchTask", botId: "a", threadId: "t2" });
+});
+
+it("a failed open whose retry lands on the place on screen starts the next press from there", () => {
+  render();
+  // History t1, t2, t3, t2, on the last t2; t1 and t3 are deleted, the bot is still there.
+  dispatch({ type: "switchTask", botId: "a", threadId: "t2" });
+  dispatch({ type: "switchTask", botId: "a", threadId: "t3" });
+  dispatch({ type: "switchTask", botId: "a", threadId: "t2" });
+  slowSwitch = true;
+  click("back");
+  expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t3");
+  // t3 fails; the press goes on to the earlier t2, which is already on screen.
+  failSwitch();
+  click("back");
+  expect((state.bots as unknown as Bot[])[0]!.switchingTo).toBe("t1");
+  failSwitch();
+  slowSwitch = false;
+  // t1 is dropped too: the history is the two t2 entries, on the first one, so Forward still has a place.
+  expect(button("back").disabled).toBe(true);
+  expect(button("forward").disabled).toBe(false);
 });
 
 it("a second press while the first is still opening goes back to the last place shown if it fails", () => {

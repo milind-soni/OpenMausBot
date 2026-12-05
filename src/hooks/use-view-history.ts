@@ -93,7 +93,8 @@ function stepFrom(base: ViewHistory, step: 1 | -1, from: number): boolean {
   const index = stepIndex(base, step, (place) => placeOpens(state, place));
   if (index === null) return false;
   const place = base.entries[index]!;
-  landing = { key: placeKey(place), via: keptPlace(state, place), to: index, from, step, arrived: false };
+  // A place already on screen and settled opens nothing new: it is where the next press starts from.
+  landing = seen === `true:${placeKey(place)}` ? null : { key: placeKey(place), via: keptPlace(state, place), to: index, from, step, arrived: false };
   setHistory({ ...base, index });
   openPlace(state, dispatch, place);
   return true;
