@@ -63,6 +63,13 @@ export function preloadConnectedApps(force = false, background = false): Promise
   return connectorStatusRequest;
 }
 
+/** The next read asks the server afresh: the Composio key changed, so the list held here is another account's. */
+export function forgetConnectedApps(): void {
+  cachedConnectorStatus = null;
+  cachedConnectorStatusAt = 0;
+  connectorStatusRequest = null;
+}
+
 /** What the Apps panel starts from: the last answer this page holds, if any. */
 export function connectorStatusMemory(): { services: Record<string, ConnectorStatus>; authoritative: boolean } | null {
   return cachedConnectorStatus === null ? null : { services: cachedConnectorStatus, authoritative: cachedConnectorStatusAuthoritative };
