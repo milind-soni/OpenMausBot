@@ -24,6 +24,9 @@ describe("one ranking of the AIs a new person has", () => {
     expect(ids(rankAis([grok, kimi, droid, claude, codex, chatgpt, antigravity, openCodeFree])))
       .toEqual(["claude", "codex", "chatgpt", "antigravity", "grok", "kimi", "droid", "opencodeGo"]);
     expect(ids(rankAis([xai, gemini, kimi]))).toEqual(["gemini", "xai", "kimi"]);
+    expect(ids(rankAis([kimi, row("grokCli", "grokAgent"), gemini]))).toEqual(["gemini", "grokCli", "kimi"]);
+    // A saved fleet can list the Grok CLI before Grok Build: Grok Build still comes first.
+    expect(ids(rankAis([row("grokCli", "grokAgent"), kimi, grok]))).toEqual(["grok", "grokCli", "kimi"]);
   });
 
   it("keeps OpenCode on free models only last, and a signed-in OpenCode among the rest", () => {

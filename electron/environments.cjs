@@ -14,15 +14,17 @@ const cleanTeam = (value) => (value && typeof value === "object" && typeof value
   ? { id: value.id, role: value.role } : null);
 /** A Cloud of the person's own besides My Cloud is listed by the verified session too (`cloud`: its id and their role). */
 /** A server this app set up and reaches over ssh: the ssh target, the server's port there, this computer's end of the
- * tunnel (the entry's origin) and the install folder under that machine's home. */
+ * tunnel (the entry's origin), the install folder under that machine's home and (`install`) a hash naming that install
+ * and user, so another name for the same one finds this entry. */
 const cleanSsh = (value) => {
   if (!value || typeof value !== "object") return null;
   const port = (n, min) => (Number.isInteger(n) && n >= min && n <= 65535 ? n : null);
   const target = typeof value.target === "string" && /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}@)?(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}|[0-9A-Fa-f:]{2,39})$/.test(value.target) ? value.target : null;
   const remotePort = port(value.remotePort, 1024), localPort = port(value.localPort, 1024), sshPort = value.sshPort === undefined ? undefined : port(value.sshPort, 1);
   const folder = typeof value.folder === "string" && /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(value.folder) && !value.folder.split("/").some((part) => part === "." || part === "..") ? value.folder : null;
+  const install = typeof value.install === "string" && /^[0-9a-f]{32}$/.test(value.install) ? value.install : null;
   if (!target || !remotePort || !localPort || !folder || sshPort === null) return null;
-  return { target, ...(sshPort ? { sshPort } : {}), remotePort, localPort, folder };
+  return { target, ...(sshPort ? { sshPort } : {}), remotePort, localPort, folder, ...(install ? { install } : {}) };
 };
 const cleanCloud = (value) => (value && typeof value === "object" && typeof value.id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value.id) && TEAM_ROLES.includes(value.role)
   ? { id: value.id, role: value.role } : null);
@@ -370,7 +372,8 @@ function withSsh(state, input, makeId) {
   const ssh = cleanSsh(input?.ssh);
   const origin = ssh ? `http://127.0.0.1:${ssh.localPort}` : null;
   if (!ssh || normalizeOrigin(input?.origin) !== origin) return state;
-  const existing = state.environments.find((e) => e.id === input.id) ?? state.environments.find((e) => e.origin === origin);
+  const existing = state.environments.find((e) => e.id === input.id) ?? state.environments.find((e) => e.origin === origin)
+    ?? (ssh.install ? state.environments.find((e) => e.ssh?.install === ssh.install && e.ssh.folder === ssh.folder) : undefined);
   if (existing) {
     const environments = state.environments.map((e) => (e === existing ? { ...e, kind: "remote", origin, name: cleanName(input?.name, e.name), ssh } : e));
     return { ...state, environments };
