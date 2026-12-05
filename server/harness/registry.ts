@@ -138,7 +138,7 @@ const MANIFEST_REBUILT_DRIVERS = new Set(["claudeAgent", "grokAgent", "kimiAgent
 
 /** Engines this version no longer has: an instance saved with one stays listed, unavailable, saying what took its place. */
 const RETIRED_DRIVERS: Readonly<Record<string, { name: string; reason: string }>> = {
-  cursorAgent: { name: "Cursor", reason: "Grok and Cursor are now one engine, Grok Build. Set up Grok Build in Settings → AI, then choose it for this bot." },
+  cursorAgent: { name: "Cursor", reason: "Cursor is now part of Grok Build. Set up Grok Build in Settings → AI, then choose it for this bot." },
 };
 
 export class ProviderRegistry {

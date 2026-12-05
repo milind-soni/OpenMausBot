@@ -445,7 +445,7 @@ describe("Grok CLI turns (fake CLI)", () => {
     const completed = await recorder.until((e) => e.type === "turn.completed" && e.turnId === ack.turnId);
     const errors = recorder.events.filter((e) => e.type === "runtime.error" && e.turnId === ack.turnId);
     expect(errors).toEqual([expect.objectContaining({
-      message: 'Your Grok account is out of credits (Grok says: "Grok Build us…"). Add credits with Grok, then run it again.',
+      message: 'Your Grok (SuperGrok) account is out of credits (Grok (SuperGrok) says: "Grok Build us…"). Add credits with Grok (SuperGrok), then run it again.',
       setup: true,
     })]);
     expect(completed).toMatchObject({ ok: false, stopReason: "auth_required" });
