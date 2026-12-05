@@ -96,14 +96,14 @@ export function createSelfHelpHost(deps: SelfHelpHostDeps) {
   });
 
   return {
-    about(topic?: string): string {
+    about(topic?: string, settings: readonly string[] = []): string {
       const guide = deps.guide();
       const name = topic?.trim() ? routePage(guideRoutes(guide), topic) : null;
       let text: string | null = null;
       if (name && deps.docsDir) {
         try { text = readFileSync(join(deps.docsDir, name), "utf8").slice(0, PAGE_CHARS); } catch {}
       }
-      return selfHelpAbout(deps.version, guide, selfHelpFeatureLines(deps.cfg()), name ? { name, text } : undefined);
+      return selfHelpAbout(deps.version, guide, selfHelpFeatureLines(deps.cfg()), { topic, settings, ...(name && text ? { page: { name, text } } : name ? { unshipped: name } : {}) });
     },
     async doctor(turn: Turn): Promise<string> {
       const viewer: Viewer = deps.owner(turn) ? { owner: true } : { owner: false, botId: turn.botId };

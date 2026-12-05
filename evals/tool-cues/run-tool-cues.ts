@@ -18,7 +18,7 @@ import { scoreCue, type CueCase, type CueScore } from "./score.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-interface Row { id: string; cue: string; use: boolean; score: CueScore; calls: string[]; files: string[]; keeps: string; costUsd: number; reply: string }
+interface Row { id: string; cue: string; use: boolean; score: CueScore; calls: string[]; files: string[]; keeps: string; seconds: number; costUsd: number; reply: string }
 
 async function main(): Promise<void> {
   if (process.env.OMB_EVAL_LIVE !== "1") {
@@ -52,6 +52,7 @@ async function main(): Promise<void> {
     for (const item of cases) {
       const before = await spent();
       const { task } = await call("POST", `/api/bots/${bot.id}/tasks`, { title: item.id, select: false });
+      const started = Date.now();
       await call("POST", `/api/bots/${bot.id}/messages`, { text: item.text, threadId: task.threadId });
       const deadline = Date.now() + 420_000;
       let messages: any[] = [], done = false;
@@ -61,23 +62,27 @@ async function main(): Promise<void> {
         const state = (await call("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id);
         done = !state?.busy && messages.some((message) => message.role === "bot" && (message.kind === "text" || message.kind === "widget") && (message.text ?? "").trim());
       }
+      const seconds = Math.round((Date.now() - started) / 100) / 10;
       const calls = messages.filter((message) => message.kind === "activity" && message.tool?.name).map((message) => String(message.tool.name));
       const reply = messages.filter((message) => message.role === "bot" && message.kind === "text").map((message) => String(message.text ?? "")).join("\n");
       const files = messages.flatMap((message) => message.attachments ?? []).map((file: any) => String(file.name ?? file.path ?? ""));
       const pages = messages.filter((message) => message.kind === "activity" && bareToolName(String(message.tool?.name ?? "")) === "show_html").map((message) => String(message.tool.input ?? "")).join("\n");
       const keeps = /mausbot\.state/.test(pages) ? "state" : /localStorage/.test(pages) ? "localStorage" : "";
-      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, calls, reply, files), calls, files, keeps, costUsd: Number((await spent() - before).toFixed(4)), reply });
+      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, calls, reply, files), calls, files, keeps, seconds, costUsd: Number((await spent() - before).toFixed(4)), reply });
     }
   } finally {
     await session.close();
   }
-  console.log("| case | tool | should use | used | table in words | file sent | keeps with | pass | $ |");
-  console.log("|---|---|---|---|---|---|---|---|---|");
+  console.log("| case | tool | should use | used | table in words | file sent | keeps with | tool calls | seconds | pass | $ |");
+  console.log("|---|---|---|---|---|---|---|---|---|---|---|");
   for (const row of rows) {
-    console.log(`| ${row.id} | ${row.cue || "none"} | ${row.use ? "yes" : "no"} | ${row.score.used ? "yes" : "no"} | ${row.score.table ? "yes" : "no"} | ${row.files.join(" ") || "none"} | ${row.keeps || "none"} | ${row.score.pass ? "pass" : "MISS"} | ${row.costUsd} |`);
+    console.log(`| ${row.id} | ${row.cue || "none"} | ${row.use ? "yes" : "no"} | ${row.score.used ? "yes" : "no"} | ${row.score.table ? "yes" : "no"} | ${row.files.join(" ") || "none"} | ${row.keeps || "none"} | ${row.calls.length} | ${row.seconds} | ${row.score.pass ? "pass" : "MISS"} | ${row.costUsd} |`);
   }
   const firsts = rows.filter((row) => !row.id.includes("#"));
   const count = (pick: (row: Row) => boolean) => `${firsts.filter((row) => pick(row) && row.score.pass).length}/${firsts.filter(pick).length}`;
+  const asked = firsts.filter((row) => row.use);
+  const middle = (values: number[]) => values.length ? [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)] : 0;
+  console.log(`requests: tool calls median ${middle(asked.map((row) => row.calls.length))}, highest ${Math.max(0, ...asked.map((row) => row.calls.length))}; seconds median ${middle(asked.map((row) => row.seconds))}, highest ${Math.max(0, ...asked.map((row) => row.seconds))}`);
   console.log(`requests ${count((row) => row.use)}, near-misses ${count((row) => !row.use)}, $${rows.reduce((sum, row) => sum + row.costUsd, 0).toFixed(4)}`);
   const out = argument("--out");
   if (out) {

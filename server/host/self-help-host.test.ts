@@ -115,8 +115,17 @@ describe("about with a topic on this server", () => {
     const docsDir = join(import.meta.dirname, "..", "..", "docs");
     const { host } = fixture({ docsDir, guide: () => readFileSync(join(import.meta.dirname, "..", "..", "skills", "openmausbot-docs", "SKILL.md"), "utf8") });
     const text = host.about("How do approval levels work here?");
-    expect(text.startsWith("This version's page approval-levels.md; answer from it:")).toBe(true);
+    expect(text.startsWith("From this version's page approval-levels.md:")).toBe(true);
     expect(text).toContain("Sending on your behalf");
+    expect(text).not.toMatch(/https?:\/\//);
+  });
+
+  it("names the page without a link where the install ships no docs", () => {
+    const { host } = fixture({ guide: () => readFileSync(join(import.meta.dirname, "..", "..", "skills", "openmausbot-docs", "SKILL.md"), "utf8") });
+    const text = host.about("How do approval levels work here?", ["Approval (Bot settings → Approval): what a bot may do without asking."]);
+    expect(text.startsWith("The docs page for this is approval-levels.md; this install does not ship its docs.")).toBe(true);
+    expect(text).toContain("- Approval (Bot settings → Approval): what a bot may do without asking.");
+    expect(text).not.toMatch(/https?:\/\//);
   });
 });
 
