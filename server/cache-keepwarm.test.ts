@@ -95,20 +95,46 @@ describe("cache keep-warm", () => {
     expect(h.liveTimers()).toBe(0);
   });
 
-  it("stops when a ping reads nothing or writes a tenth of what it read", async () => {
+  it("stops when a ping writes a tenth of what it read", async () => {
     expect(pingWasWarm(150_000, 14_999)).toBe(true);
     expect(pingWasWarm(150_000, 15_000)).toBe(false);
+    const h = harness();
+    h.reply({ ...WARM, cacheRead: 100_000, cacheWrite: 10_000 });
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    await h.advance(3 * 60 * MIN);
+    expect(h.pings).toHaveLength(1);
+    expect(h.booked).toHaveLength(1);
+    expect(h.keepWarm.status("t1")).toMatchObject({ state: "stopped", stopped: expect.stringContaining("the cache was already gone") });
+    expect(h.holds.at(-1)).toBeNull();
+  });
+
+  it("retries once when a ping reads and writes nothing before declaring the cache cold", async () => {
     expect(pingWasWarm(0, 0)).toBe(false);
-    for (const cold of [{ ...WARM, cacheRead: 0, cacheWrite: 0 }, { ...WARM, cacheRead: 100_000, cacheWrite: 10_000 }]) {
-      const h = harness();
-      h.reply(cold as KeepWarmPingResult);
-      h.keepWarm.noteTurnCompleted(T, BIG);
-      await h.advance(3 * 60 * MIN);
-      expect(h.pings).toHaveLength(1);
-      expect(h.booked).toHaveLength(1);
-      expect(h.keepWarm.status("t1")).toMatchObject({ state: "stopped", stopped: expect.stringContaining("the cache was already gone") });
-      expect(h.holds.at(-1)).toBeNull();
-    }
+    const h = harness();
+    h.reply({ ...WARM, cacheRead: 0, cacheWrite: 0 }, { ...WARM, cacheRead: 0, cacheWrite: 0 });
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    await h.advance(PING_AFTER_MS);
+    expect(h.pings).toHaveLength(1);
+    expect(h.keepWarm.status("t1")).toMatchObject({ state: "warm", nextPingAt: 1_000_000 + PING_AFTER_MS + BUSY_RETRY_MS });
+    await h.advance(BUSY_RETRY_MS);
+    expect(h.pings).toHaveLength(2);
+    expect(h.keepWarm.status("t1")).toMatchObject({ state: "stopped", stopped: expect.stringContaining("the cache was already gone") });
+    expect(h.holds.at(-1)).toBeNull();
+  });
+
+  it("keeps pinging after a failed ping that recovers, and forgets the retry after a real turn", async () => {
+    const h = harness();
+    h.reply({ ...WARM, cacheRead: 0, cacheWrite: 0 }, WARM);
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    await h.advance(PING_AFTER_MS + BUSY_RETRY_MS);
+    expect(h.pings).toHaveLength(2);
+    expect(h.keepWarm.status("t1")).toMatchObject({ state: "warm" });
+    // A fresh turn resets the retry budget: a second zero ping gets its own retry.
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    h.reply({ ...WARM, cacheRead: 0, cacheWrite: 0 }, { ...WARM, cacheRead: 0, cacheWrite: 0 });
+    await h.advance(PING_AFTER_MS + BUSY_RETRY_MS);
+    expect(h.pings).toHaveLength(4);
+    expect(h.keepWarm.status("t1")).toMatchObject({ state: "stopped", stopped: expect.stringContaining("the cache was already gone") });
   });
 
   it("stops on a failed ping and on the account's usage limit, booking nothing", async () => {
