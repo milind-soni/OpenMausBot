@@ -52,7 +52,7 @@ export interface PhonesDeps {
   nudge(frame: { kind: "device.job"; phone: string; id: string }): void;
   /** Mints the turn's device capability. */
   mint(botId: string, turn: { threadId: string; generation: string }): string;
-  harnessUrl: string;
+  harnessUrl(): string;
   active(turn: Turn): boolean;
 }
 
@@ -137,7 +137,7 @@ export function createPhones(deps: PhonesDeps) {
     },
     /** Mounted whenever the bot could use the owner's phones; each call is still decided for its own turn. */
     integration(bot: BotRecord, turn: { threadId: string; generation: string }) {
-      return host.integration(bot, turnOwner({ botId: bot.id, ...turn }) ?? owner(), () => deps.mint(bot.id, turn), deps.harnessUrl);
+      return host.integration(bot, turnOwner({ botId: bot.id, ...turn }) ?? owner(), () => deps.mint(bot.id, turn), deps.harnessUrl());
     },
     /** A turn's phone parts: what it may use and where the person is, or why the owner's phone is not the turn's to use. */
     promptParts(bot: PhoneBot, input: { mounted: boolean; offered: boolean; turn: Turn; place: PhonePlace }): PromptPart[] {

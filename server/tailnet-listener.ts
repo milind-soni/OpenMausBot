@@ -94,7 +94,7 @@ export function hostAllowed(host: string | string[] | undefined, allowed: Readon
 type Handle = (req: IncomingMessage, res: ServerResponse) => Promise<unknown>;
 
 export interface TailnetShareOptions {
-  port: number;
+  port(): number;
   /** The existing primary server's live address, for reusing its listener. */
   primaryAddress?: () => ReturnType<Server["address"]>;
   handle: Handle;
@@ -159,7 +159,7 @@ export function createTailnetShare(options: TailnetShareOptions) {
     });
     return new Promise((resolve, reject) => {
       server.once("error", reject);
-      server.listen({ port: options.port, host: address, ipv6Only: address.includes(":") }, () => {
+      server.listen({ port: options.port(), host: address, ipv6Only: address.includes(":") }, () => {
         server.off("error", reject);
         server.on("error", (failure) => log(`tailnet: ${address} ${failure.message}`));
         resolve(server);
@@ -169,11 +169,11 @@ export function createTailnetShare(options: TailnetShareOptions) {
 
   async function bind(config: TailnetShareConfig | null): Promise<void> {
     const primary = options.primaryAddress?.();
-    const wildcard = primary && typeof primary === "object" && primary.port === options.port && primary.address === "0.0.0.0";
+    const wildcard = primary && typeof primary === "object" && primary.port === options.port() && primary.address === "0.0.0.0";
     const currentInterfaces: ReturnType<typeof networkInterfaces> = config && "addresses" in config && (config.addresses === "interface" || wildcard) ? interfaces() : {};
     const wanted = config && "addresses" in config && config.addresses ? (config.addresses === "interface" ? tailnetInterfaceAddresses(currentInterfaces) : config.addresses) : [];
     const local = Object.values(currentInterfaces).flatMap((entries) => (entries ?? []).map((entry) => bareAddress(entry.address)));
-    covered = primary && typeof primary === "object" && primary.port === options.port
+    covered = primary && typeof primary === "object" && primary.port === options.port()
       ? wanted.filter((address) => primary.address === address || (wildcard && isIP(address) === 4 && local.includes(address))) : [];
     for (const [address, server] of listeners) {
       if (!wanted.includes(address) || covered.includes(address)) {
@@ -186,13 +186,13 @@ export function createTailnetShare(options: TailnetShareOptions) {
       if (listeners.has(address) || covered.includes(address)) continue;
       try {
         listeners.set(address, await open(address));
-        log(`tailnet: listening on ${address.includes(":") ? `[${address}]` : address}:${options.port} for ${config!.name}`);
+        log(`tailnet: listening on ${address.includes(":") ? `[${address}]` : address}:${options.port()} for ${config!.name}`);
       } catch (failure) {
         failures.push(`${address}: ${(failure as NodeJS.ErrnoException).code ?? (failure as Error).message}`);
       }
     }
     allowed = config
-      ? tailnetHosts({ name: config.name, addresses: listening(), port: options.port, allowCustomDomain: config.customDomain === true })
+      ? tailnetHosts({ name: config.name, addresses: listening(), port: options.port(), allowCustomDomain: config.customDomain === true })
       : new Set();
     error = config && "addresses" in config && listening().length === 0
       ? failures.length ? `could not listen on the tailnet (${failures.join("; ")})` : "Tailscale's interface has no address on this computer"
@@ -229,7 +229,7 @@ export function createTailnetShare(options: TailnetShareOptions) {
     origin(): string | null {
       if (!desired) return null;
       if ("served" in desired) return desired.served;
-      return listening().length ? tailnetOrigin(desired.name, options.port) : null;
+      return listening().length ? tailnetOrigin(desired.name, options.port()) : null;
     },
     state(): TailnetShareState {
       return { origin: share.origin(), listening: listening(), error: desired && "served" in desired ? null : error };
