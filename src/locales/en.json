@@ -4332,7 +4332,7 @@
   "keys.composio.users.connectHint": "Already connected your apps in Composio's own app? Sign in with Composio Connect under Apps to use them.",
   "keys.composio.users.unattributed": "Composio did not say whose some connections are, so they can't be offered here.",
   "keys.composio.keyLabel": "Composio key",
-  "keys.composio.note": "Easiest: Sign in with Composio below. Or paste a key you have: a personal key (uak_), for example from Composio's CLI after composio login, or a project key (ak_) from Settings → API Keys of a project on composio.dev. The consumer MCP key (ck_) doesn't work here.",
+  "keys.composio.note": "Easiest: Sign in with Composio below. Or paste a key you have: a personal key (uak_), for example from Composio's CLI after composio login, or a project key (ak_) from the API Keys page of a project's settings on composio.dev. The consumer MCP key (ck_) doesn't work here.",
   "keys.composio.signIn.button": "Sign in with Composio",
   "keys.composio.signIn.waiting": "Waiting for you in the browser: approve OpenMausBot on composio.dev.",
   "keys.composio.signIn.saving": "Signed in. Finding your Composio For You apps…",
