@@ -69,7 +69,11 @@ export interface ConfigStatus {
   fleet?: { available: boolean };
   budgets?: { monthlyUsd?: number; warnAtPercent?: number };
   billing?: { currency?: string; prices?: Record<string, { inputPerMillion: number; outputPerMillion: number; cachedInputPerMillion?: number }> };
-  composio: SavedKey & { mode?: "managed" | "self-hosted" | "unavailable" };
+  /** `personal`: the saved key is a personal one (uak_), opening the Composio For You apps of `orgName`; `held` while
+   * several people share this server, and `choose` while its organisation is still to be chosen: nothing uses it then.
+   * Absent from older servers. */
+  composio: SavedKey & { mode?: "managed" | "self-hosted" | "unavailable"; personal?: { orgName: string; held?: boolean; choose?: boolean };
+    /** No personal key is used or fetched here: several people share this server. */ personalKeysOff?: boolean };
   /** `included`: cloud computers come with Cloud Pro, no key is saved. */
   box: SavedKey & { included?: boolean; /** A pasted API key is saved (`configured` is also true for a sign-in alone). */ keySaved?: boolean; signIn?: import("../../shared/boat-sign-in").BoatSignInStatus };
   /** `servers`: named servers for the per-bot picker; empty for client sessions, missing from an older server. */
