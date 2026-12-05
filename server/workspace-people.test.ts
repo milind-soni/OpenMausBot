@@ -1,34 +1,55 @@
 import { describe, expect, it } from "vitest";
 
-import { isMultiPersonWorkspace, LOOPBACK_REACTOR, workspaceReactor, type WorkspacePeople } from "./workspace-people.ts";
+import { HERE_SPEAKER, isMultiPersonWorkspace, speakerViewer, workspaceReactor, type Requester, type WorkspacePeople } from "./workspace-people.ts";
 
-const nobody: WorkspacePeople = { shared: false, signIn: false, chatOnly: false, guests: false };
+const nobody: WorkspacePeople = { shared: false, signIn: false, others: false };
+const here: Requester = { kind: "here" };
+const service: Requester = { kind: "service" };
+const ownerLaptop: Requester = { kind: "session", key: "p_owner", name: "Ada's laptop", owner: true };
+const phone: Requester = { kind: "session", key: "p_phone", name: "Kitchen phone", owner: false };
 
 describe("who shares this server", () => {
-  it("is one person only when none of the four ways another person may reach it is open", () => {
+  it("is one person only when nobody else may reach it", () => {
     expect(isMultiPersonWorkspace(nobody)).toBe(false);
-    for (const one of ["shared", "signIn", "chatOnly", "guests"] as const) {
+    for (const one of ["shared", "signIn", "others"] as const) {
       expect(isMultiPersonWorkspace({ ...nobody, [one]: true }), one).toBe(true);
     }
-  });
-
-  it("counts several people when more than one way is open", () => {
-    expect(isMultiPersonWorkspace({ shared: true, signIn: true, chatOnly: true, guests: true })).toBe(true);
   });
 });
 
 describe("whose reactions a request is", () => {
-  it("is everyone's shared \"user\" where one person uses the server", () => {
-    expect(workspaceReactor(false, LOOPBACK_REACTOR, "Owner")).toEqual({ by: "user" });
+  it("keeps the server's own person on \"user\" wherever they are, whoever else signs in", () => {
+    for (const team of [false, true]) {
+      expect(workspaceReactor(here, team)).toEqual({ by: "user" });
+      expect(workspaceReactor(service, team)).toEqual({ by: "user" });
+    }
+    expect(workspaceReactor(ownerLaptop, false)).toEqual({ by: "user" });
   });
 
-  it("keys each person apart where several use it, naming them when the name is known", () => {
-    expect(workspaceReactor(true, "p_ada", "Ada")).toEqual({ by: "p_ada", name: "Ada" });
-    expect(workspaceReactor(true, LOOPBACK_REACTOR)).toEqual({ by: "loopback" });
+  it("keys anyone else apart, naming them when the name is known", () => {
+    expect(workspaceReactor(phone, false)).toEqual({ by: "p_phone", name: "Kitchen phone" });
+    expect(workspaceReactor({ ...phone, name: "   " }, false)).toEqual({ by: "p_phone" });
   });
 
-  it("leaves a blank name off rather than sending an empty one", () => {
-    expect(workspaceReactor(true, "p_ada", "   ")).toEqual({ by: "p_ada" });
-    expect(workspaceReactor(true, "p_ada", "")).toEqual({ by: "p_ada" });
+  it("keys every session apart on a team's server, as before", () => {
+    expect(workspaceReactor(ownerLaptop, true)).toEqual({ by: "p_owner", name: "Ada's laptop" });
+  });
+});
+
+describe("the id on the viewer's own lines", () => {
+  it("is none where one person uses the server, so nothing is labelled", () => {
+    expect(speakerViewer(here, false, false)).toBeNull();
+    expect(speakerViewer(ownerLaptop, false, false)).toBeNull();
+  });
+
+  it("is given where others use it, while the owner's reaction key stays \"user\"", () => {
+    expect(speakerViewer(here, true, false)).toBe(HERE_SPEAKER);
+    expect(speakerViewer(ownerLaptop, true, false)).toBe("p_owner");
+    expect(workspaceReactor(ownerLaptop, false)).toEqual({ by: "user" });
+  });
+
+  it("is a keyed person's own key, and none for a bot's shell", () => {
+    expect(speakerViewer(phone, false, false)).toBe("p_phone");
+    expect(speakerViewer(service, true, true)).toBeNull();
   });
 });

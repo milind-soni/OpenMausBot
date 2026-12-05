@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canWriteIn, currentReactor, reactorOf, refreshReactor } from "./cloud-guest";
+import { canWriteIn, currentReactor, reactorOf, refreshReactor, speakerOf } from "./cloud-guest";
 import { readSessionState, type SessionState } from "./session";
 import { forgetSharedSession, onSharedSessionForgotten } from "./session-reuse";
 
@@ -21,11 +21,11 @@ describe("where a device may write on an OMB Cloud home", () => {
 });
 
 describe("whose reactions the viewer's are", () => {
-  it("takes the key a session or a shared server's person at this computer was given", async () => {
+  it("takes the key a session was given, and keeps the person at this computer on \"user\" though others share the server", async () => {
     const session = await readSessionState(answer({ kind: "session", id: "s1", label: "Phone", scopes: ["client"], expiresAt: 1, reactor: "p_ada" }));
     expect(reactorOf(session)).toBe("p_ada");
-    const atThisComputer = await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], reactor: "loopback" }));
-    expect(reactorOf(atThisComputer)).toBe("loopback");
+    const atThisComputer = await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], speaker: "loopback" }));
+    expect(reactorOf(atThisComputer)).toBeNull();
   });
 
   it("names none where the server names none, and for a bot's shell, a signed-out or unreachable page", async () => {
@@ -39,12 +39,24 @@ describe("whose reactions the viewer's are", () => {
     ]) expect(reactorOf(state)).toBeNull();
   });
 
-  it("refreshes the current reactor in both directions, including back to user when sharing ends", async () => {
-    await refreshReactor(answer({ kind: "loopback", scopes: ["admin", "client"] }));
+  it("takes the id on the viewer's own lines only where the server sends one", async () => {
+    expect(speakerOf(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], speaker: "loopback" })))).toBe("loopback");
+    expect(speakerOf(await readSessionState(answer({ kind: "session", id: "s1", label: "Laptop", scopes: ["admin", "client"], expiresAt: 1, speaker: "p_ada" })))).toBe("p_ada");
+    expect(speakerOf(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"] })))).toBeNull();
+    expect(speakerOf(await readSessionState(answer({ kind: "loopback", scopes: ["client"], trust: "service", speaker: "loopback" })))).toBeNull();
+    expect(speakerOf(null)).toBeNull();
+  });
+
+  it("refreshes the current reactor in both directions, including back to user", async () => {
+    const signedIn = (extra: Record<string, unknown>) => answer({ kind: "session", id: "s1", label: "Phone", scopes: ["client"], expiresAt: 1, ...extra });
+    await refreshReactor(signedIn({}));
     expect(currentReactor()).toBe("user");
-    await refreshReactor(answer({ kind: "loopback", scopes: ["admin", "client"], reactor: "loopback" }));
-    expect(currentReactor()).toBe("loopback");
-    await refreshReactor(answer({ kind: "loopback", scopes: ["admin", "client"] }));
+    await refreshReactor(signedIn({ reactor: "p_ada" }));
+    expect(currentReactor()).toBe("p_ada");
+    await refreshReactor(signedIn({}));
+    expect(currentReactor()).toBe("user");
+    // Labels may come and go at this computer; its key stays "user".
+    await refreshReactor(answer({ kind: "loopback", scopes: ["admin", "client"], speaker: "loopback" }));
     expect(currentReactor()).toBe("user");
 
     let forgotten = 0;

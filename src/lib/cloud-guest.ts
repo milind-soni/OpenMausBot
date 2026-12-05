@@ -37,26 +37,34 @@ export function useCanWriteIn(threadId: string, level?: string): boolean | null 
   return level === "view" ? false : allowed;
 }
 
-/** The key the server gives this viewer's reactions, or null where it names none (a server one person uses). A device
- * at this computer has no session, but a shared server still keys it apart from everyone else's. */
+/** The key the server gives this viewer's reactions, or null where it names none: the server's own person reacts as
+ * "user" wherever they are, so their earlier reactions stay theirs as other people come and go. */
 export function reactorOf(state: SessionState | null): string | null {
+  return state?.kind === "session" ? state.reactor ?? null : null;
+}
+
+/** The id on this viewer's own lines where several people use the server, so the chat names everyone else's; null
+ * where nobody else does. The person at this computer has no session but still gets one. */
+export function speakerOf(state: SessionState | null): string | null {
   if (!state || (state.kind !== "session" && state.kind !== "loopback")) return null;
-  return state.reactor ?? null;
+  return state.speaker ?? null;
 }
 
 let reactor = "user";
+let speaker: string | null = null;
 let reactorRead: Promise<void> | null = null;
 let stopWatchingReactor: (() => void) | null = null;
 const reactorListeners = new Set<() => void>();
 
 function applyReactor(state: SessionState | null): void {
-  const next = reactorOf(state) ?? "user";
-  if (next === reactor) return;
+  const next = reactorOf(state) ?? "user", nextSpeaker = speakerOf(state);
+  if (next === reactor && nextSpeaker === speaker) return;
   reactor = next;
+  speaker = nextSpeaker;
   for (const notify of reactorListeners) notify();
 }
 
-/** Re-reads the server's current reactor key and syncs subscribers in both directions (including back to "user"). */
+/** Re-reads the server's current reactor key and speaker id and syncs subscribers in both directions. */
 export function refreshReactor(fetchImpl?: typeof fetch): Promise<void> {
   const request = (fetchImpl ? readSessionState(fetchImpl) : read(true))
     .catch(() => null)
@@ -92,6 +100,11 @@ export function currentReactor(): string {
 /** Whose reactions in the chat are this viewer's: "user" unless the server keys each person of a shared workspace. */
 export function useReactor(): string {
   return useSyncExternalStore(subscribeReactor, () => reactor, () => "user");
+}
+
+/** The id on this viewer's own lines, which otherSpeaker needs to name everyone else's; null labels nothing. */
+export function useSpeakerViewer(): string | null {
+  return useSyncExternalStore(subscribeReactor, () => speaker, () => null);
 }
 
 /** True once the server says this device is a guest on someone's My Cloud; false for its owner and everywhere else. */
