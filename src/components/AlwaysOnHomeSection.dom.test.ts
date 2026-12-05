@@ -203,10 +203,17 @@ describe("on the main computer", () => {
     expect($("[data-always-on-move]")?.textContent).toBe("Make Mac mini my home");
     expect(text()).toContain("Make Mac mini my home moves this computer's bots, chats, memory and routines there");
     flushSync(() => $<HTMLButtonElement>("[data-always-on-move]")!.click());
+    const dialog = document.body.querySelector("[role=alertdialog]");
+    expect(dialog?.querySelector("h2")?.textContent, "asks first, as Your computers does").toBe("Make Mac mini my home");
+    expect(dialog?.textContent).toContain("To go back, remove Mac mini from that list");
+    expect(makeHome).not.toHaveBeenCalled();
+    const yes = [...document.body.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((button) => button.textContent === "Move my bots")!;
+    flushSync(() => yes.click());
     await vi.waitFor(() => expect(makeHome).toHaveBeenCalledWith("mini"));
+    await vi.waitFor(() => expect(document.body.querySelector("[role=alertdialog]")).toBeNull());
   });
 
-  it("says main's own words when it can't move there", async () => {
+  it("says main's own words in the question when it can't move there", async () => {
     const env = environments([{ id: "mini", name: "Mac mini", kind: "remote", origin: "http://mini.tail1234.ts.net:8799" }]);
     const makeHome = vi.fn(async () => { throw new Error("This server can't be your bots' home."); });
     (globalThis as { ogb?: unknown }).ogb = { platform: "darwin", environments: env, workspaces: { probe: vi.fn(), makeHome, places: vi.fn(async () => ({ places: [], add: {} })), homeOffers: vi.fn(async () => ["mini"]) } };
@@ -214,7 +221,8 @@ describe("on the main computer", () => {
     await unfold();
     await vi.waitFor(() => expect($("[data-always-on-move]")).not.toBeNull());
     flushSync(() => $<HTMLButtonElement>("[data-always-on-move]")!.click());
-    await vi.waitFor(() => expect($("[role=alert]")?.textContent).toBe("This server can't be your bots' home."));
+    flushSync(() => [...document.body.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((button) => button.textContent === "Move my bots")!.click());
+    await vi.waitFor(() => expect(document.body.querySelector("[role=alertdialog] [role=alert]")?.textContent).toBe("This server can't be your bots' home."));
   });
 
   it("a server main doesn't offer it for (or no longer, once the move is done): no Make … my home; the fold stays closed until asked", async () => {

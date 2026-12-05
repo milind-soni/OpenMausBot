@@ -713,6 +713,9 @@ const tools = [...new Set([...(toolsFlag ? toolsFlag.split(",") : ["Bash", "Read
   ...(process.env.FAKE_CLAUDE_KEEP_BASH === "1" ? ["Bash"] : [])])];
 let launchFiles: Record<string, unknown> | null = null;
 let turnRunning = false;
+/** Counts the interrupts that ended a running turn: work a turn began before one (a scripted room agent's next step,
+ * started after the interrupt cleared the timers it had) never speaks for it, as Claude Code stops the turn outright. */
+let interrupts = 0;
 let lateContextAnswer: object | true | null = null;
 let steered: string[] = [];
 let steeredMessages: JsonValue[] = [];
@@ -1213,18 +1216,20 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
   }
 
   if (process.env.FAKE_CLAUDE_ROOM_PLAN) {
-    const progress = (text: string) => out({ type: "assistant", message: { content: [{ type: "text", text }] } });
+    const interrupted = interrupts, current = () => interrupts === interrupted;
+    const progress = (text: string) => { if (current()) out({ type: "assistant", message: { content: [{ type: "text", text }] } }); };
     void runRoomHandoffAgent(roomArgv(), process.env.FAKE_CLAUDE_ROOM_PLAN, prompt, undefined, progress, () => steered, {
       sdkServers: sdkState.sdkServers, sdkToolCall: sdkMcpCall, ...(usesStdioPermissions() ? { askPermission } : {}),
     }).then(text => {
+      if (!current()) return;
       replaySteered();
       const contextTokens = Number(process.env.FAKE_CLAUDE_CONTEXT_TOKENS);
       const usage = Number.isSafeInteger(contextTokens) && contextTokens > 0 ? { input_tokens: contextTokens, output_tokens: 5 } : undefined;
       out({ type: "assistant", message: { content: [{ type: "text", text }], ...(usage ? { usage } : {}) } });
       out({ type: "result", is_error: false, stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } });
     }).catch(error => {
-      out({ type: "result", is_error: true, result: String(error), stop_reason: "error" });
-    }).finally(() => { turnRunning = false; finishIfDone(); });
+      if (current()) out({ type: "result", is_error: true, result: String(error), stop_reason: "error" });
+    }).finally(() => { if (current()) { turnRunning = false; finishIfDone(); } });
     return;
   }
 
@@ -1636,6 +1641,7 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
         for (const timer of turnTimers) { clearTimeout(timer); clearInterval(timer); }
         turnTimers.clear();
         if (process.env.FAKE_CLAUDE_INTERRUPT_LOG) appendFileSync(process.env.FAKE_CLAUDE_INTERRUPT_LOG, `${process.pid}\n`);
+        interrupts++;
         out({ type: "result", subtype: "error_during_execution", is_error: true, stop_reason: null, terminal_reason: "aborted_streaming", session_id: sessionId, total_cost_usd: runningCost.total, result: "" });
         turnRunning = false;
       }
