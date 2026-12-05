@@ -51,7 +51,7 @@ export interface RoomDispatchInput {
 export interface RoomDispatch {
   mode: "legacy" | "start" | "resume";
   text: string;
-  send: { sessionReset?: true; resumeCursor?: string; recoveryText?: string; ephemeral?: true };
+  send: { sessionReset?: true; resumeCursor?: string; recoveryText?: string; ephemeral?: true; resumeRefreshesPrompt?: boolean };
 }
 
 export interface RoomSessions {
@@ -314,7 +314,7 @@ export function createRoomSessions(deps: RoomSessionsDeps): RoomSessions {
     return {
       mode: "resume",
       text: input.wrap(renderRoomDelta(delta.lines) + input.tail),
-      send: { resumeCursor: delta.session, recoveryText: full },
+      send: { resumeCursor: delta.session, recoveryText: full, resumeRefreshesPrompt: instance.driverKind === "claudeAgent" },
     };
   }
 
