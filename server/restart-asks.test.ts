@@ -49,6 +49,7 @@ describe("an approval open when OpenMausBot restarted", () => {
     expect(cut("t", START - 2_000)).toBeNull();
     expect(closed).toEqual([]);
     expect(openApproval(proposal)).toBe(false);
+    expect(openApproval({ requestId: "req-4", title: "Send on your behalf?", subtitle: "", options: ["Allow", "Deny"], outboundRequest: { tool: "gmail_send", app: "Gmail" } })).toBe(true);
   });
 });
 
