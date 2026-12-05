@@ -41,6 +41,8 @@ export interface EmailHeader {
   app?: MailApp;
   /** Outlook's own web address for the message. */
   link?: string;
+  /** False once the person has read it; left out when the app did not say. */
+  unread?: boolean;
 }
 
 export interface ThreadMessage {
@@ -48,6 +50,7 @@ export interface ThreadMessage {
   at: number;
   /** The sender's lower-case address, or "" when the answer named none. */
   from: string;
+  unread?: boolean;
 }
 
 const SIGNED_OUT = /\b(?:unauthori[sz]ed|unauthenticated|invalid[_ ]grant|expired|re-?connect|not connected|no connected account|not active|initiated|initializing|permission denied|forbidden|401|403)\b/i;
@@ -98,7 +101,7 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 export const isAddress = (value: string): boolean => ADDRESS.test(value);
 
 /** The tool itself answered that it failed, as opposed to the relay or Composio failing around it. */
-class ToolAnswerError extends Error {}
+export class ToolAnswerError extends Error {}
 /** The connected-apps service sends an answer past its size limit as a short preview with no data: the read must ask for less. */
 class ShortenedAnswerError extends Error {}
 
@@ -139,7 +142,7 @@ export function toolData(slug: string, frame: Record<string, unknown> | null): u
     throw new Error(`${slug}: the answer was not JSON`);
   }
   if (!body) throw new Error(`${slug}: the answer was not an object`);
-  if (body.successful === false) throw new Error(String(body.error ?? `${slug} failed`).slice(0, 300));
+  if (body.successful === false) throw new ToolAnswerError(String(body.error ?? `${slug} failed`).slice(0, 300));
   const results = record(body.data)?.results;
   if (Array.isArray(results)) {
     const response = record(results.map(record).find((item) => item?.tool_slug === slug)?.response);
@@ -183,7 +186,8 @@ function oneLine(value: unknown, max: number): string {
   return Array.from(flat(typeof value === "string" ? value.replace(/[^\P{C}\s]/gu, "") : "")).slice(0, max).join("").trim();
 }
 
-function addressIn(sender: string): string {
+/** The lower-case address in a From line, or "" when it holds none. */
+export function addressIn(sender: string): string {
   const candidate = (/<([^<>\s]+)>/.exec(sender)?.[1] ?? sender).trim().toLowerCase();
   return ADDRESS.test(candidate) ? candidate : "";
 }
@@ -256,6 +260,11 @@ function messageId(item: Record<string, unknown> | undefined): string | undefine
   return typeof id === "string" && id ? id : undefined;
 }
 
+/** Gmail's read state from the message's labels; nothing when the answer carried no labels. */
+function gmailUnread(item: Record<string, unknown>): { unread?: boolean } {
+  return Array.isArray(item.labelIds) ? { unread: item.labelIds.includes("UNREAD") } : {};
+}
+
 function emailHeader(raw: unknown): EmailHeader | null {
   const item = record(raw);
   const id = messageId(item);
@@ -268,6 +277,7 @@ function emailHeader(raw: unknown): EmailHeader | null {
     from: senderOf(item),
     subject: flat(item.subject ?? preview?.subject ?? headerValue(item, "subject")),
     preview: flat(preview?.body ?? item.snippet ?? item.messageText).slice(0, PREVIEW_MAX),
+    ...gmailUnread(item),
   };
 }
 
@@ -336,6 +346,7 @@ function outlookHeader(raw: unknown): EmailHeader | null {
     preview: flat(item.bodyPreview).slice(0, PREVIEW_MAX),
     app: "outlook",
     ...(typeof item.webLink === "string" && item.webLink ? { link: item.webLink } : {}),
+    ...(typeof item.isRead === "boolean" ? { unread: !item.isRead } : {}),
   };
 }
 
@@ -368,7 +379,7 @@ export function threadFromData(data: unknown): ThreadMessage[] {
   const messages = list.flatMap((raw): ThreadMessage[] => {
     const item = record(raw);
     const id = messageId(item);
-    return item && id ? [{ id, at: sentAt(item), from: addressIn(senderOf(item)) }] : [];
+    return item && id ? [{ id, at: sentAt(item), from: addressIn(senderOf(item)), ...gmailUnread(item) }] : [];
   });
   if (list.length > 0 && messages.length === 0) throw new Error("none of the thread's messages could be read");
   return messages;
@@ -419,8 +430,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () =
 type AppAccounts = Partial<Record<ReadApp, string>>;
 
 export interface ConnectedReadDeps {
-  /** Null when connected apps are not set up here; else which of the read apps are connected. */
-  connected(): Promise<Partial<Record<ReadApp, boolean>> | null>;
+  /** Null when connected apps are not set up here; else which of the read apps are connected, or "pending" while one is
+   * being connected and cannot be read yet. */
+  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** The account to read for each app with several connected (Composio refuses a read that names none then); an app
    *  with one is left out, and its reads name no account. Asked once per session, with the bot the session reads for. */
   accounts?(botId?: string): Promise<AppAccounts>;
@@ -458,7 +470,7 @@ export interface MailBodySession extends ReadSession {
 }
 
 export interface ConnectedReads {
-  connected(): Promise<Partial<Record<ReadApp, boolean>> | null>;
+  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** `botId`: the bot the reads are for, so an account limit of its own picks the account. */
   session(botId?: string): ReadSession;
 }
@@ -629,7 +641,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
         for (;;) {
           const data = await call(OUTLOOK_LIST_TOOL, {
             user_id: "me", folder: "inbox", top: size, received_date_time_ge: new Date(sinceMs).toISOString(),
-            select: ["id", "subject", "from", "receivedDateTime", "bodyPreview", "conversationId", "webLink"],
+            select: ["id", "subject", "from", "receivedDateTime", "bodyPreview", "conversationId", "webLink", "isRead"],
           }, { shortened: size > GMAIL_PAGE_MIN, pin });
           if (data === SHORTENED) {
             size = Math.max(GMAIL_PAGE_MIN, Math.floor(size / 2));
@@ -640,7 +652,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
       },
       async outlookMessage(id) {
         const data = await call(OUTLOOK_MESSAGE_TOOL, {
-          user_id: "me", message_id: id, select: ["id", "subject", "from", "receivedDateTime", "bodyPreview", "conversationId", "webLink"],
+          user_id: "me", message_id: id, select: ["id", "subject", "from", "receivedDateTime", "bodyPreview", "conversationId", "webLink", "isRead"],
         }, { gone: messageGone });
         return data === GONE ? null : parsed("outlook", () => outlookMessageFromData(data));
       },

@@ -253,6 +253,16 @@ const api = async (method: string, path: string, body?: unknown): Promise<{ stat
   return { status: res.status, body: await res.json() };
 };
 
+/** A conversation's saved title: a bot's main thread shows as Main on the wire until a person names it. */
+const storedTitle = (botId: string, threadId: string): string | undefined => {
+  try {
+    const bots = JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>;
+    return bots.find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+  } catch {
+    return undefined;
+  }
+};
+
 const releaseTurn = async (botId: string) => {
   writeFileSync(fakeClaudeRelease, "release");
   try {
@@ -1453,9 +1463,9 @@ describe("harness HTTP API", () => {
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(true);
 
       const dump = z.object({
-        mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }),
+        askSocket: z.string(),
       }).parse(await readJsonFileWhenReady(isolatedDump));
-      questionSocket = connect(dump.mcpConfig.mcpServers.ogb.args[1]!);
+      questionSocket = connect(dump.askSocket);
       questionSocket.on("data", (chunk) => {
         socketBuffer += chunk.toString();
         const newline = socketBuffer.indexOf("\n");
@@ -1487,8 +1497,8 @@ describe("harness HTTP API", () => {
       writeFileSync(isolatedFinishGate, "finish");
       await expect.poll(async () => (await isolatedApi("GET", "/api/bots?messages=0")).body.bots
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(false);
-      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "answer" });
-      expect(providerReply?.message).toContain("turn is ending");
+      // The turn ended with the question open: Claude gets it back with no answer filled in, never one made up.
+      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "allow", updatedInput: { answers: {} } });
       const settled = (await isolatedApi("GET", `/api/threads/${bot.threadId}/messages`)).body.messages
         .find((message: { id: string }) => message.id === cardId)?.card;
       expect(settled).toMatchObject({ requestType: "question", requestId });
@@ -1758,8 +1768,8 @@ describe("harness HTTP API", () => {
     try {
       const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
         // On Windows without wmic the lease reads the other server's start time through Windows PowerShell, whose first
-        // start on a CI runner takes several seconds.
-        const timer = setTimeout(() => reject(new Error("competing server did not exit")), process.platform === "win32" ? 30_000 : 5_000);
+        // start on a CI runner takes several seconds. Elsewhere the server's own start is the wait: over 5 s on a busy runner.
+        const timer = setTimeout(() => reject(new Error("competing server did not exit")), process.platform === "win32" ? 30_000 : 20_000);
         timer.unref?.();
         contender.once("close", (code, signal) => {
           clearTimeout(timer);
@@ -2266,8 +2276,9 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("replaces a first-message snippet title with a generated one once the one-shot answers", async () => {
+  it("replaces a first-message snippet title after the bot replies, using both excerpts", async () => {
     writeFileSync(oneShotTextFile, "Fix login timeout\n");
+    rmSync(oneShotTextDump, { force: true });
     const created = await api("POST", "/api/bots", {
       modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
       requireAvailableModel: true,
@@ -2279,13 +2290,69 @@ describe("harness HTTP API", () => {
         text: "every login hangs after the session expires",
       });
       expect(sent.status).toBe(202);
-      await expect.poll(async () => {
-        const state = (await api("GET", "/api/bots?messages=0")).body.bots.find(
-          (candidate: { id: string }) => candidate.id === bot.id,
-        );
-        return state?.tasks?.find((task: { threadId: string }) => task.threadId === sent.body.threadId)?.title;
-      }, { timeout: 5_000 }).toBe("Fix login timeout");
+      await releaseTurn(bot.id);
+      await expect.poll(() => storedTitle(bot.id, sent.body.threadId), { timeout: 5_000 }).toBe("Fix login timeout");
+      const state = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id);
+      expect(state.tasks.find((task: { threadId: string }) => task.threadId === sent.body.threadId).title).toBe("Main");
+      const { prompt } = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
+      expect(prompt).toContain("every login hangs after the session expires");
+      expect(prompt).toContain("Bot: released");
     } finally {
+      await api("POST", `/api/bots/${bot.id}/interrupt`).catch(() => undefined);
+      await api("DELETE", `/api/bots/${bot.id}`);
+      rmSync(oneShotTextFile, { force: true });
+    }
+  });
+
+  it("validates and saves the title model without losing the follow-up setting", async () => {
+    try {
+      expect((await api("PATCH", "/api/config", { threadTitles: { model: { instanceId: "missing", model: "missing" } } })).status).toBe(400);
+      const model = { instanceId: "claude", model: "claude-sonnet-5" };
+      expect((await api("PATCH", "/api/config", { threadTitles: { model } })).status).toBe(200);
+      const configured = await api("PATCH", "/api/config", { threadTitles: { followUp: true } });
+      expect(configured.status).toBe(200);
+      expect(configured.body.threadTitles).toMatchObject({ model, followUp: true });
+      expect((await api("GET", "/api/config")).body.threadTitles).toMatchObject({ model, followUp: true });
+      expect((await api("PATCH", "/api/config", { threadTitles: { model: null } })).body.threadTitles).toMatchObject({ model: null, followUp: true });
+    } finally {
+      await api("PATCH", "/api/config", { threadTitles: { model: null, followUp: false } });
+    }
+  });
+
+  it("only updates a generated title on follow-up when enabled, and keeps a manual rename", async () => {
+    writeFileSync(oneShotTextFile, "Login | timeout fix\n");
+    const created = await api("POST", "/api/bots", { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true });
+    expect(created.status).toBe(201);
+    const bot = created.body.bot;
+    const title = async () => storedTitle(bot.id, bot.threadId);
+    try {
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Fix the login timeout" })).status).toBe(202);
+      await releaseTurn(bot.id);
+      await expect.poll(title, { timeout: 5_000 }).toBe("Login | timeout fix");
+      writeFileSync(oneShotTextFile, "Billing | tax export\n");
+      rmSync(oneShotTextDump, { force: true });
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Now fix the tax export" })).status).toBe(202);
+      await releaseTurn(bot.id);
+      expect(existsSync(oneShotTextDump)).toBe(false);
+      expect(await title()).toBe("Login | timeout fix");
+      expect((await api("PATCH", "/api/config", { threadTitles: { followUp: true } })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Now fix the tax export" })).status).toBe(202);
+      await releaseTurn(bot.id);
+      await expect.poll(title, { timeout: 5_000 }).toBe("Billing | tax export");
+      const generated = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
+      expect(generated.prompt).toContain("Current title: Login | timeout fix");
+      expect(generated.prompt).toContain("Bot: released");
+      expect((await api("PATCH", `/api/bots/${bot.id}/tasks/${bot.threadId}`, { title: "Billing | tax export" })).status).toBe(200);
+      writeFileSync(oneShotTextFile, "Unwanted title\n");
+      rmSync(oneShotTextDump, { force: true });
+      expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Also check invoices" })).status).toBe(202);
+      await releaseTurn(bot.id);
+      expect(existsSync(oneShotTextDump)).toBe(false);
+      expect(await title()).toBe("Billing | tax export");
+      const named = (await api("GET", "/api/bots?messages=0")).body.bots.find((candidate: { id: string }) => candidate.id === bot.id);
+      expect(named.tasks.find((task: { threadId: string }) => task.threadId === bot.threadId).title).toBe("Billing | tax export");
+    } finally {
+      await api("PATCH", "/api/config", { threadTitles: { followUp: false } }).catch(() => undefined);
       await api("POST", `/api/bots/${bot.id}/interrupt`).catch(() => undefined);
       await api("DELETE", `/api/bots/${bot.id}`);
       rmSync(oneShotTextFile, { force: true });
@@ -2305,18 +2372,14 @@ describe("harness HTTP API", () => {
       rmSync(oneShotTextDump, { force: true });
       const sent = await api("POST", `/api/bots/${bot.id}/messages`, { text: firstMessage });
       expect(sent.status).toBe(202);
+      await releaseTurn(bot.id);
       await expect.poll(() => existsSync(oneShotTextDump), { timeout: 5_000 }).toBe(true);
       const seen = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
-      const outputAt = seen.argv.indexOf("--output-format");
-      expect(outputAt).toBeGreaterThan(-1);
-      expect(seen.argv[outputAt + 1]).toBe("text");
+      expect(seen.argv).toContain("--no-session-persistence");
+      expect(seen.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("512");
       expect(seen.prompt).toContain("Name the conversation");
       await new Promise((resolve) => setTimeout(resolve, 150));
-      const state = (await api("GET", "/api/bots?messages=0")).body.bots.find(
-        (candidate: { id: string }) => candidate.id === bot.id,
-      );
-      expect(state.tasks.find((task: { threadId: string }) => task.threadId === sent.body.threadId).title)
-        .toBe(firstMessage);
+      await expect.poll(() => storedTitle(bot.id, sent.body.threadId), { timeout: 5_000 }).toBe(firstMessage);
     } finally {
       await api("POST", `/api/bots/${bot.id}/interrupt`).catch(() => undefined);
       await api("DELETE", `/api/bots/${bot.id}`);
@@ -2341,6 +2404,7 @@ describe("harness HTTP API", () => {
         text: "every login hangs after the session expires",
       });
       expect(sent.status).toBe(202);
+      writeFileSync(fakeClaudeRelease, "release");
       await expect.poll(async () => {
         const state = (await api("GET", "/api/bots?messages=0")).body.groups.find(
           (candidate: { id: string }) => candidate.id === room.id,
@@ -2348,6 +2412,47 @@ describe("harness HTTP API", () => {
         return state?.tasks?.find((task: { threadId: string }) => task.threadId === room.threadId)?.title;
       }, { timeout: 5_000 }).toBe("Fix login timeout");
     } finally {
+      rmSync(fakeClaudeRelease, { force: true });
+      await api("POST", `/api/groups/${room.id}/interrupt`, {}).catch(() => undefined);
+      await api("DELETE", `/api/groups/${room.id}`);
+      await api("DELETE", `/api/bots/${member.id}`);
+      rmSync(oneShotTextFile, { force: true });
+    }
+  });
+
+  it("keeps a room's manual title when follow-up renames are enabled", async () => {
+    writeFileSync(oneShotTextFile, "Login | timeout fix\n");
+    const created = await api("POST", "/api/bots", { modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, requireAvailableModel: true });
+    expect(created.status).toBe(201);
+    const member = created.body.bot;
+    const room = (await api("POST", "/api/groups", { name: "Titles", memberIds: [member.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: member.id } } })).body.group;
+    const title = async () => (await api("GET", "/api/bots?messages=0")).body.groups.find((candidate: { id: string }) => candidate.id === room.id)
+      .tasks.find((task: { threadId: string }) => task.threadId === room.threadId).title;
+    try {
+      expect((await api("PATCH", "/api/config", { threadTitles: { followUp: true } })).status).toBe(200);
+      expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Fix the login timeout" })).status).toBe(202);
+      writeFileSync(fakeClaudeRelease, "release");
+      await expect.poll(title, { timeout: 5_000 }).toBe("Login | timeout fix");
+      await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.groups.find((candidate: { id: string }) => candidate.id === room.id)?.working, { timeout: 10_000 }).toBe(false);
+      rmSync(fakeClaudeRelease, { force: true });
+      const pinned = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { pinned: true, title: "Login | timeout fix" });
+      expect(pinned.body.task).toMatchObject({ pinned: true, title: "Login | timeout fix", titleMode: "automatic" });
+      const unpinned = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { pinned: false });
+      expect(unpinned.body.task).toMatchObject({ title: "Login | timeout fix", titleMode: "automatic" });
+      expect(unpinned.body.task.pinned).toBeUndefined();
+      const renamed = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Login | timeout fix" });
+      expect(renamed.status).toBe(200);
+      expect(renamed.body.task).toMatchObject({ title: "Login | timeout fix", titleMode: "manual" });
+      writeFileSync(oneShotTextFile, "Unwanted title\n");
+      rmSync(oneShotTextDump, { force: true });
+      expect((await api("POST", `/api/groups/${room.id}/messages`, { text: "Now check the tax export" })).status).toBe(202);
+      writeFileSync(fakeClaudeRelease, "release");
+      await expect.poll(async () => (await api("GET", "/api/bots?messages=0")).body.groups.find((candidate: { id: string }) => candidate.id === room.id)?.working, { timeout: 10_000 }).toBe(false);
+      expect(existsSync(oneShotTextDump)).toBe(false);
+      expect(await title()).toBe("Login | timeout fix");
+    } finally {
+      rmSync(fakeClaudeRelease, { force: true });
+      await api("PATCH", "/api/config", { threadTitles: { followUp: false } }).catch(() => undefined);
       await api("POST", `/api/groups/${room.id}/interrupt`, {}).catch(() => undefined);
       await api("DELETE", `/api/groups/${room.id}`);
       await api("DELETE", `/api/bots/${member.id}`);
@@ -2385,6 +2490,7 @@ describe("harness HTTP API", () => {
       rmSync(oneShotTextDump, { force: true });
       const sent = await api("POST", `/api/groups/${room.id}/messages`, { text });
       expect(sent.status).toBe(202);
+      writeFileSync(fakeClaudeRelease, "release");
       await expect.poll(() => existsSync(oneShotTextDump), { timeout: 5_000 }).toBe(true);
       const seen = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
       expect(seen.prompt).toContain(firstMessage);
@@ -2396,6 +2502,7 @@ describe("harness HTTP API", () => {
       expect(state.tasks.find((task: { threadId: string }) => task.threadId === room.threadId).title)
         .toBe(firstMessage);
     } finally {
+      rmSync(fakeClaudeRelease, { force: true });
       await api("POST", `/api/groups/${room.id}/interrupt`, {}).catch(() => undefined);
       await api("DELETE", `/api/groups/${room.id}`);
       await api("DELETE", `/api/bots/${member.id}`);
@@ -2502,6 +2609,22 @@ describe("harness HTTP API", () => {
       expect((await api("DELETE", `/api/groups/${room.id}/tasks/${originalThread}`)).status).toBe(400);
       expect((await api("POST", `/api/groups/${room.id}/tasks/missing-thread`)).status).toBe(404);
       expect((await api("POST", `/api/groups/${room.id}/tasks`, { title: 42 })).status).toBe(400);
+    } finally {
+      await api("DELETE", `/api/groups/${room.id}`);
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it.each([true, false])("sets a room thread's pinned state to %s and renames it in the same PATCH", async (pinned) => {
+    const bot = (await api("POST", "/api/bots")).body.bot;
+    const room = (await api("POST", "/api/groups", { name: "Room", memberIds: [bot.id] })).body.group;
+    const path = `/api/groups/${room.id}/tasks/${room.threadId}`;
+    try {
+      expect((await api("PATCH", path, { pinned: !pinned })).status).toBe(200);
+      const updated = await api("PATCH", path, { pinned, title: "Release plan" });
+      expect(updated.status).toBe(200);
+      expect(updated.body.task).toMatchObject({ title: "Release plan", titleMode: "manual" });
+      expect(updated.body.task.pinned).toBe(pinned ? true : undefined);
     } finally {
       await api("DELETE", `/api/groups/${room.id}`);
       await api("DELETE", `/api/bots/${bot.id}`);
@@ -7584,10 +7707,10 @@ describe("harness HTTP API", () => {
         expect(finished.status).toBe(201);
         expect(current.tasks).toHaveLength(2);
       } else {
-        expect(finished.status).toBe(409);
-        expect(finished.body.error).toMatch(/running/i);
+        // A person may rename a thread while its turn runs; the turn's own titles leave that name alone.
+        expect(finished.status).toBe(200);
         expect(current.tasks).toHaveLength(1);
-        expect(running.title).not.toBe("Delayed task");
+        expect(running).toMatchObject({ title: "Delayed task", titleMode: "manual" });
       }
     } finally {
       held.close();
@@ -8402,7 +8525,7 @@ describe("harness HTTP API", () => {
     }
   });
 
-  it("saves the Fish Audio model and keeps it across provider switches", async () => {
+  it("saves Fish Audio synthesis settings and keeps them across provider switches", async () => {
     try {
       const fish = await api("PUT", "/api/config", { tts: { provider: "fish" } });
       expect(fish.status).toBe(200);
@@ -8413,14 +8536,21 @@ describe("harness HTTP API", () => {
       expect(free.body.tts).toMatchObject({ provider: "fish", fishModel: "s2.1-pro-free" });
       expect((await api("PUT", "/api/config", { tts: { fishModel: "s1" } })).status).toBe(400);
 
+      const fishSynthesis = { temperature: 0.6, speed: 1.5 };
+      const tuned = await api("PUT", "/api/config", { tts: { fishModel: "drama-3", fishSynthesis } });
+      expect(tuned.status).toBe(200);
+      expect(tuned.body.tts).toMatchObject({ fishModel: "drama-3", fishSynthesis });
       const away = await api("PUT", "/api/config", { tts: { provider: "elevenlabs" } });
       expect(away.body.tts).not.toHaveProperty("fishModel");
+      expect(away.body.tts).not.toHaveProperty("fishSynthesis");
       const back = await api("PUT", "/api/config", { tts: { provider: "fish" } });
-      expect(back.body.tts).toMatchObject({ provider: "fish", fishModel: "s2.1-pro-free" });
+      expect(back.body.tts).toMatchObject({ provider: "fish", fishModel: "drama-3", fishSynthesis });
       const disk = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
-      expect(disk.tts).toMatchObject({ provider: "fish", fishModel: "s2.1-pro-free" });
+      expect(disk.tts).toMatchObject({ provider: "fish", fishModel: "drama-3", fishSynthesis });
+      const reset = await api("PUT", "/api/config", { tts: { fishSynthesis: {} } });
+      expect(reset.body.tts.fishSynthesis).toEqual({});
     } finally {
-      await api("PUT", "/api/config", { tts: { provider: "elevenlabs", voice: "", fishModel: "s2.1-pro" } }).catch(() => undefined);
+      await api("PUT", "/api/config", { tts: { provider: "elevenlabs", voice: "", fishModel: "s2.1-pro", fishSynthesis: {} } }).catch(() => undefined);
     }
   });
 
@@ -9040,7 +9170,7 @@ describe("harness HTTP API", () => {
       expect(created.status).toBe(201);
       expect(created.body.servers).toEqual([{
         name: "corp", type: "http", url, headerKeys: [], enabled: false, apps: true, scope: "team",
-        oauth: { clientId: "corp-app", scopes: ["mcp", "offline_access"], clientSecretConfigured: true, redirectUri: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp-oauth\/callback$/) },
+        oauth: { clientId: "corp-app", scopes: ["mcp", "offline_access"], clientSecretConfigured: true, redirectUri: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp-oauth\/callback$/), redirectUriDefault: true },
       }]);
 
       expect((await api("POST", "/api/mcp/servers/corp/test")).body.auth).toBe("required");
@@ -9287,9 +9417,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "count my notes" })).status).toBe(202);
       const dump = z.object({
-        mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }),
+        askSocket: z.string(),
       }).parse(await readJsonFileWhenReady(fakeClaudeDump));
-      const socketPath = dump.mcpConfig.mcpServers.ogb.args[1];
+      const socketPath = dump.askSocket;
       const raise = async (
         id: string,
         command: string,
@@ -9298,7 +9428,7 @@ describe("harness HTTP API", () => {
       ) => {
         const conn = connect(socketPath);
         conns.push(conn);
-        const answered = new Promise<{ behavior: string; always?: boolean }>((resolve) => {
+        const answered = new Promise<{ behavior: string; updatedPermissions?: unknown[] }>((resolve) => {
           let buf = "";
           conn.on("data", (chunk) => {
             buf += chunk;
@@ -9332,7 +9462,7 @@ describe("harness HTTP API", () => {
       expect(notices[0].tool!.name).toContain("asks before each action");
 
       expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: card.requestId, behavior: "allow", always: true })).status).toBe(200);
-      await expect(first).resolves.toMatchObject({ behavior: "allow", always: true });
+      await expect(first).resolves.toMatchObject({ behavior: "allow", updatedPermissions: [expect.objectContaining({ behavior: "allow" })] });
 
       const second = raise("ask-ls", "ls memory");
       await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "ls memory")?.card?.title).toBe("Approval needed");
@@ -9341,7 +9471,7 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: secondCard.requestId, behavior: "allow" })).status).toBe(200);
       const plain = await second;
       expect(plain).toMatchObject({ behavior: "allow" });
-      expect(plain).not.toHaveProperty("always");
+      expect(plain).not.toHaveProperty("updatedPermissions");
 
       const firstLinear = raise("ask-linear-list-1", "list KAT issues", { team: "KAT" }, "mcp__linear__list_issues");
       const linearCard = await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "list KAT issues")?.card).toBeTruthy()
@@ -9360,6 +9490,29 @@ describe("harness HTTP API", () => {
       const repeatedLinear = raise("ask-linear-list-2", "list KAT issues again", { team: "KAT" }, "mcp__linear__list_issues");
       await expect(repeatedLinear).resolves.toMatchObject({ behavior: "allow" });
       expect((await messages()).find((m) => m.card?.subtitle === "list KAT issues again")).toBeUndefined();
+
+      // An ACP engine can report an MCP call as a generic "other" ask with the tool's name only in the summary.
+      const genericSaved = raise("ask-generic-saved", "Run mcp_linear_list_issues", { team: "KAT" }, "other");
+      await expect(genericSaved).resolves.toMatchObject({ behavior: "allow" });
+      expect((await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_list_issues")).toBeUndefined();
+
+      const firstGeneric = raise("ask-generic-1", "Run mcp_linear_get_issue", { issue: "KAT-1" }, "other");
+      await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue")?.card).toBeTruthy();
+      const genericCard = (await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue")!.card!;
+      expect(genericCard.allowKey).toMatch(/^provider-tool:claude:linear:get_issue:/);
+      expect((await api("POST", `/api/bots/${bot.id}/always-allow`, { threadId: bot.threadId, allowKey: genericCard.allowKey })).status).toBe(200);
+      expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: genericCard.requestId, behavior: "allow" })).status).toBe(200);
+      await expect(firstGeneric).resolves.toMatchObject({ behavior: "allow" });
+      const repeatedGeneric = raise("ask-generic-2", "Run mcp_linear_get_issue for KAT-2", { issue: "KAT-2" }, "other");
+      await expect(repeatedGeneric).resolves.toMatchObject({ behavior: "allow" });
+      expect((await messages()).find((m) => m.card?.subtitle === "Run mcp_linear_get_issue for KAT-2")).toBeUndefined();
+
+      const genericSend = raise("ask-generic-send", "Run mcp_composio_GMAIL_SEND_EMAIL", {}, "other");
+      await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "Run mcp_composio_GMAIL_SEND_EMAIL")?.card).toBeTruthy();
+      const genericSendCard = (await messages()).find((m) => m.card?.subtitle === "Run mcp_composio_GMAIL_SEND_EMAIL")!.card!;
+      expect(genericSendCard.allowKey).toBeUndefined();
+      expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: genericSendCard.requestId, behavior: "deny" })).status).toBe(200);
+      await expect(genericSend).resolves.toMatchObject({ behavior: "deny" });
 
       const linearWrite = raise("ask-linear-create", "create KAT issue", { team: "KAT" }, "mcp__linear__create_issue");
       await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "create KAT issue")?.card?.title).toBe("Approval needed");
@@ -9433,9 +9586,9 @@ describe("harness HTTP API", () => {
       expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-haiku-4-5" }, approvalMode: "auto" })).status).toBe(200);
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "read my ledger" })).status).toBe(202);
-      const dump = z.object({ mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }) }).parse(await readJsonFileWhenReady(fakeClaudeDump));
+      const dump = z.object({ askSocket: z.string() }).parse(await readJsonFileWhenReady(fakeClaudeDump));
       const raise = async (id: string, summary: string, tool: string) => {
-        const conn = connect(dump.mcpConfig.mcpServers.ogb.args[1]);
+        const conn = connect(dump.askSocket);
         conns.push(conn);
         const answered = new Promise<{ behavior: string }>((resolve) => {
           let buf = "";
@@ -10000,7 +10153,7 @@ describe("harness HTTP API", () => {
   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
     const before = await api("GET", "/api/config");
     expect(before.status).toBe(200);
-    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
     const untouched = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     expect(untouched.features?.skillAuthoring).toBeUndefined();
     expect(untouched.features?.skillReview).toBeUndefined();
@@ -10010,12 +10163,16 @@ describe("harness HTTP API", () => {
       features: { skillAuthoring: false },
     });
     expect(saved.status).toBe(200);
-    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const disk = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
     expect(disk.features).toEqual({ ...untouched.features, skillAuthoring: false });
 
+    const resume = await api("PATCH", "/api/config", { features: { continueAfterLimit: true } });
+    expect(resume.body.features.continueAfterLimit).toBe(true);
+    expect(JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8")).features.continueAfterLimit).toBe(true);
+    await api("PATCH", "/api/config", { features: { continueAfterLimit: false } });
     // The room feed has no switch: an older client's roomFeed is dropped, never saved, and the feed stays reported.
     const burger = await api("PATCH", "/api/config", { features: { skillBurger: false, threadTabs: true, roomFeed: false } });
     expect(burger.body.features).toMatchObject({ skillBurger: false, threadTabs: true, roomFeed: true });
@@ -10028,7 +10185,7 @@ describe("harness HTTP API", () => {
 
     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
     expect(tools.status).toBe(200);
-    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
@@ -11361,7 +11518,7 @@ describe("harness HTTP API", () => {
 
       const immediate = (await api("GET", "/api/bots?messages=0")).body;
       expect(immediate.groups.find((group: { id: string }) => group.id === room.id)?.working).toBe(true);
-      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Too soon" })).status).toBe(409);
+      expect((await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { title: "Mid turn" })).status).toBe(200);
       expect((await api("PATCH", `/api/groups/${room.id}`, { memberIds: [first.id] })).status).toBe(409);
 
       const interrupted = await api("POST", `/api/groups/${room.id}/interrupt`, {
@@ -12654,7 +12811,10 @@ describe("harness HTTP API", () => {
       const asMember = await fetch(`${BASE}/api/bots/${bot.id}/connector-cards/${cardId}/authorize`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${memberToken}` }, body: JSON.stringify({ threadId: bot.threadId }),
       });
-      expect({ status: asMember.status, body: await asMember.json() }).toEqual({ status: 403, body: { error: "forbidden: this session lacks the admin scope" } });
+      expect({ status: asMember.status, body: await asMember.json() }).toEqual({
+        status: 403,
+        body: { error: "forbidden: this session lacks the admin scope", errorKey: "serverError.auth.lacksScope", errorParams: { scope: "admin" } },
+      });
       expect(connectorLinkRequests).toHaveLength(before);
       expect(await cardNow()).toEqual(untouched);
     } finally {
@@ -13289,9 +13449,10 @@ describe("harness HTTP API", () => {
       });
       expect(saved.status).toBe(200);
       expect(saved.body.imageGen).toEqual({ provider: "custom", configured: true, model: "local/image",
-        primary: { provider: "custom", model: "local/image", configured: true }, fallback: null, ready: true, maxPerTurn: 4,
+        primary: { provider: "custom", model: "local/image", configured: true }, fallback: null, ready: true, auto: false, maxPerTurn: 4,
         customUrl: "http://127.0.0.1:4321/v1", customModel: "local/image",
-        openaiConfigured: true, xaiConfigured: false, customKeyConfigured: true, geminiConfigured: false, openrouterConfigured: false });
+        openaiConfigured: true, xaiConfigured: false, customKeyConfigured: true, geminiConfigured: false, openrouterConfigured: false,
+        connections: { openai: false, gemini: false, openrouter: false, xai: false, modelgo: false } });
       for (const secret of ["openai-avatar-fixture", "custom-avatar-fixture"]) {
         expect(JSON.stringify(saved.body)).not.toContain(secret);
         expect(readFileSync(join(home, ".openmausbot", "config.json"), "utf8")).not.toContain(secret);

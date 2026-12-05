@@ -7,8 +7,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PROVIDER_CREDENTIAL_ENV, stripWorkspaceCredentialEnv } from "../config.ts";
-import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
+import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
+import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { augmentedPath } from "../env-path.ts";
 import { describeSpawnFailure, execCliBoxed, killCliTree, spawnCli } from "../procs.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
@@ -47,7 +47,7 @@ import {
 } from "./local-inject.ts";
 import { appendNative } from "./native.ts";
 import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
-import { buildMcpServers } from "./pi-mcp-servers.ts";
+import { buildMcpServers, piToolMenu, piToolTitle } from "./pi-mcp-servers.ts";
 import { piSessionDir, piSessionPath, piTurnArgs } from "./pi-session.ts";
 import { piAgentDir, readPiDefaultModel, withOwnPiAgentDir } from "./pi-agent-dir.ts";
 import { noticeFailure } from "../chat-notices.ts";
@@ -290,7 +290,7 @@ function piEnvironment(source: Record<string, string | undefined>): Record<strin
   // pi reads provider keys from its env: an inherited key would flip billing, and workspace
   // credentials are the harness's secrets.
   stripWorkspaceCredentialEnv(env);
-  for (const key of PROVIDER_CREDENTIAL_ENV) delete env[key];
+  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
   return env;
 }
 
@@ -370,7 +370,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
     });
 
     const sendTurn = async (turn: SendTurnInput) => {
-      if (startupModelRefresh) await startupModelRefresh;
+      if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
       const { threadId } = turn;
       const selection = parseToolScope(turn.toolScope);
       if (!selection.ok) throw new Error(selection.error);
@@ -410,7 +410,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       const mcpTempDir = mkdtempSync(join(tmpdir(), "omb-pi-mcp-"));
       const scopeReadyPath = toolScope !== undefined ? join(mcpTempDir, "scope-ready.json") : undefined;
       try {
-        writeFileSync(join(mcpTempDir, "mcp.json"), JSON.stringify({ mcpServers: mcpServers ?? {}, toolScope, scopeReadyPath, approvalMode: turn.approvalMode, askUser }), { mode: 0o600 });
+        writeFileSync(join(mcpTempDir, "mcp.json"), JSON.stringify({ mcpServers: mcpServers ?? {}, toolScope, scopeReadyPath, approvalMode: turn.approvalMode, askUser, menu: piToolMenu(turn, models.options.find((option) => option.id === turn.model)?.contextWindow) }), { mode: 0o600 });
       } catch (err) {
         // A partial file could still hold credentials.
         try {
@@ -439,7 +439,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let compactionObserved = false;
       const responseWaiters = new Map<string, { resolve: (data: unknown) => void; reject: (err: Error) => void; timer?: NodeJS.Timeout }>();
       // Steers correlate by a unique id, so concurrent steers never share or overwrite a waiter.
-      let steerSeq = 0;
+      let steerSeq = 0, promptAccepted = false;
       const rejectWaiters = (err: Error) => {
         for (const waiter of responseWaiters.values()) {
           clearTimeout(waiter.timer);
@@ -532,10 +532,10 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         return settle(true, "cancelled");
       };
 
-      // pi queues a steer into the running agent without aborting the step, answers success only after
-      // session.steer() accepted it, and echoes each frame's id.
+      // pi queues a steer into the running agent without aborting the step, answers success only after session.steer()
+      // accepted it and echoes each frame's id. Before this turn's prompt is accepted a steer would start its own run.
       const steerActiveTurn = async (text: string): Promise<SteerOutcome> => {
-        if (settled || child.exitCode !== null || child.signalCode !== null) return "refused";
+        if (!promptAccepted || settled || child.exitCode !== null || child.signalCode !== null) return "refused";
         let ack: Promise<unknown>;
         try {
           const id = `steer:${++steerSeq}`;
@@ -586,7 +586,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               type: "item.started",
               itemType: "tool",
               itemId: evt.toolCallId,
-              title: String(evt.toolName ?? "tool").slice(0, 80),
+              title: piToolTitle(evt.toolName, evt.args),
               summary: commandSummary(evt.args),
               input: toolDetailPreview(evt.args),
             });
@@ -869,7 +869,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       }
       try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
-        const accepted = awaitResponse("prompt", 120_000);
+        const accepted = awaitResponse("prompt", 120_000).then(() => { promptAccepted = true; });
         send({ type: "prompt", message, ...(images.length ? { images } : {}) });
         void accepted.then(
           () => {

@@ -524,6 +524,39 @@ describe("prime", () => {
     expect(userGit(shadow, "show", `${second}:file0.txt`)).toBe("edited");
     expect(Number(/^packs: (\d+)$/m.exec(userGit(shadow, "count-objects", "-v"))?.[1])).toBe(1);
   });
+
+  it("drops pack files an interrupted repack left behind, and keeps one a git is still writing", async () => {
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "kept");
+    await snapshot(bot, cwd, "before the leftover");
+    const pack = join(shadow, ".git", "objects", "pack");
+    mkdirSync(pack, { recursive: true });
+    const stale = join(pack, "tmp_pack_dead");
+    const fresh = join(pack, "tmp_pack_live");
+    const real = join(pack, "pack-kept.pack");
+    writeFileSync(stale, "leftover");
+    writeFileSync(fresh, "in progress");
+    writeFileSync(real, "kept pack");
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    utimesSync(stale, old, old);
+    writeFileSync(join(cwd, "a.txt"), "next");
+    const turn = await snapshot(bot, cwd, "after the leftover");
+    expect(existsSync(stale)).toBe(false);
+    expect(readFileSync(fresh, "utf8")).toBe("in progress");
+    expect(readFileSync(real, "utf8")).toBe("kept pack");
+    expect(userGit(shadow, "show", `${turn}:a.txt`)).toBe("next");
+  });
+
+  it("leaves installers and disk images out of the snapshot by default", async () => {
+    const { bot, cwd } = workspace();
+    writeFileSync(join(cwd, "app.apk"), "installer");
+    writeFileSync(join(cwd, "tool.exe"), "installer");
+    writeFileSync(join(cwd, "disk.qcow2"), "image");
+    writeFileSync(join(cwd, "notes.txt"), "kept");
+    const turn = await snapshot(bot, cwd, "turn");
+    expect(userGit(shadowOf(bot, cwd), "ls-tree", "-r", "--name-only", turn!)).toBe("notes.txt\n");
+  });
 });
 
 describe("a restart in the middle of a snapshot", () => {
@@ -552,6 +585,23 @@ describe("a restart in the middle of a snapshot", () => {
     expect(existsSync(join(shadow, ".git", "index.lock"))).toBe(true);
     expect(existsSync(join(shadow, ".git", "index"))).toBe(false);
     expect(() => userGit(shadow, "fsck", "--connectivity-only", "--no-dangling")).not.toThrow();
+  });
+
+  it("sweeps pack temps the process before it left behind, even when no snapshot runs", async () => {
+    const { bot, cwd } = workspace();
+    const shadow = shadowOf(bot, cwd);
+    writeFileSync(join(cwd, "a.txt"), "one");
+    await snapshot(bot, cwd, "turn X");
+    const pack = join(shadow, ".git", "objects", "pack");
+    mkdirSync(pack, { recursive: true });
+    const stale = join(pack, "tmp_pack_dead");
+    writeFileSync(stale, "leftover");
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    utimesSync(stale, old, old);
+    vi.resetModules();
+    const fresh = await import("./checkpoints.ts");
+    await fresh.prime(bot, cwd);
+    expect(existsSync(stale)).toBe(false);
   });
 
   it("finds a shadow git never finished making, and makes it again", async () => {

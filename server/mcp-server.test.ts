@@ -326,6 +326,15 @@ describe("MCP tool execution", () => {
     }, fetcher)).rejects.toThrow("OpenMausBot did not return the renamed task");
   });
 
+  it("returns the created task and a retry warning when the server ignores send_id", async () => {
+    const fetcher = vi.fn(async () => ({ task: { threadId: "legacy-thread" } }));
+    const result = await handleToolCall("create_task", {
+      target_type: "bot", target_id: "bot-1", send_id: "retry-new-task-01",
+    }, fetcher);
+    expect(result).toMatchObject({ success: true, task: { taskId: "legacy-thread" }, retryWarning: expect.stringMatching(/another conversation/) });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("searches with encoded, bounded parameters", async () => {
     const fetcher = vi.fn(async () => ({ hits: [{ messageId: "m1" }] }));
     const result: any = await handleToolCall("search_messages", { query: "release notes", task_id: "task-1", limit: 100 }, fetcher);
@@ -675,12 +684,12 @@ describe("waiting on a conversation's job", () => {
       sent.push(JSON.parse(String(init?.body)));
       return path.startsWith("/api/bots/")
         ? { ok: true, threadId: "task-1", message: { id: "msg-1", at: 1234, text: "Go" } }
-        : { ok: true, queued: true, queueId: "q-1", threadId: "room-1" };
+        : { ok: true, queued: true, queueId: "q-1", threadId: "room-1", at: 1235 };
     });
     expect(await handleToolCall("send_bot_message", { bot_id: "bot-1", text: "Go", send_id: "run-0123456789abcdef" }, fetcher))
       .toEqual({ success: true, botId: "bot-1", taskId: "task-1", messageId: "msg-1", at: 1234 });
     expect(await handleToolCall("send_channel_message", { channel_id: "channel-1", text: "Go", send_id: "run-0123456789abcdef" }, fetcher))
-      .toEqual({ success: true, channelId: "channel-1", taskId: "room-1", queued: true, queueId: "q-1" });
+      .toEqual({ success: true, channelId: "channel-1", taskId: "room-1", queued: true, queueId: "q-1", at: 1235 });
     expect(sent).toEqual([{ text: "Go", threadId: "task-1", sendId: "run-0123456789abcdef" }, { text: "Go", threadId: "room-1", sendId: "run-0123456789abcdef" }]);
     await expect(handleToolCall("send_bot_message", { bot_id: "bot-1", text: "Go", send_id: "short" }, fetcher)).rejects.toThrow("send_id must be");
     expect(sent).toHaveLength(2);

@@ -1,6 +1,9 @@
 // The desktop app's launch, stage by stage, for usage analytics: the app's pages can count only launches that got as
-// far as a page, so main says how far each launch got. It honours the same Usage analytics switch as the pages.
+// far as a page, so main says how far each launch got. It honours the same "Share usage data and fetch website icons"
+// switch as the pages. Every event goes under this install's analytics id (desktop-prefs.mjs), the one this computer's
+// own page sends under.
 import { randomUUID } from "node:crypto";
+import { desktopPrivacy, usageDataForced } from "./desktop-privacy.mjs";
 import { readLastRunVersion } from "./startup-cache-eviction.mjs";
 
 // The app's own PostHog project; the phc_ token is a write-only public key, the same one the app's pages send with.
@@ -32,50 +35,90 @@ function atLeast(version, minimum) {
   return true;
 }
 
+/** A run that sends no analytics whatever its switch says: a development build, the smoke tests, CI. Main keeps to it
+ * here, and the pages this desktop shows are told the switch is off (desktop-prefs.mjs). */
+export function analyticsSilenced({ packaged, env }) {
+  return !packaged || env.OMB_SMOKE_TEST === "1" || Boolean(env.CI);
+}
+
 /**
- * Security: main sends only where the pages would. The switch says so (`true`), or no choice was kept (`null`) and either
- * this is the computer's first launch or its last launch ran a version whose page had already moved any opt-out kept
- * only in the page's storage into the switch. Packaged builds only, never under the smoke tests or CI.
+ * Security: main sends only where the pages would. "send": the switch says so (`true`), or no choice was kept (`null`),
+ * the workspace's welcome has finished, and either this is the computer's first launch or its last launch ran a version
+ * whose page had already moved any opt-out kept only in the page's storage into the switch. "hold": no choice was kept
+ * and the welcome, which asks, has not finished: the stages wait in memory for the answer. "drop" otherwise, and always
+ * with usage data off in the workspace or forced off by main's environment. Packaged builds only, never under the smoke
+ * tests or CI.
  */
-export function launchAnalyticsAllowed({ choice, firstLaunch, lastVersion, packaged, env }) {
-  if (!packaged || env.OMB_SMOKE_TEST === "1" || env.CI) return false;
-  if (choice === true) return true;
-  if (choice !== null) return false;
-  return firstLaunch || atLeast(lastVersion, OPT_OUT_KEPT_SINCE);
+export function launchAnalyticsVerdict({ choice, onboarded, usageData = true, firstLaunch, lastVersion, packaged, env }) {
+  if (analyticsSilenced({ packaged, env }) || usageDataForced(env) || !usageData) return "drop";
+  if (choice === true) return "send";
+  if (choice !== null) return "drop";
+  if (!onboarded) return "hold";
+  return firstLaunch || atLeast(lastVersion, OPT_OUT_KEPT_SINCE) ? "send" : "drop";
 }
 
 const allowed = (value, list) => (typeof value === "string" && list.includes(value) ? value : "other");
 
+/** One event to the app's analytics; resolves true once it was taken. Security: no address, no URL, no person. */
+export function sendDesktopEvent(fetch, { event, id, at, properties }) {
+  try {
+    return Promise.resolve(fetch(ENDPOINT, {
+      method: "POST", headers: { "content-type": "application/json" }, credentials: "omit", cache: "no-store",
+      body: JSON.stringify({ api_key: TOKEN, event, distinct_id: id, timestamp: new Date(at).toISOString(), properties: { ...properties, $process_person_profile: false } }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    })).then(response => response?.ok === true, () => false);
+  } catch { return Promise.resolve(false); }
+}
+export const desktopOs = platform => OS[platform] ?? "other";
+
 /**
- * One `desktop_launch` event per stage reached, under a random id made for this launch alone and kept nowhere: it ties
- * the stages of one launch together, never one launch to another, to a page's id or to a person.
+ * One `desktop_launch` event per stage reached, under the install's analytics id (`installId()`, null while there is
+ * none to send under) and marked `telemetry: "launch"`, so a launch is never counted as a person using the app.
+ * `launch_id`, random and kept nowhere, ties the stages of one launch together. `privacy()`: the workspace's switch and
+ * whether its welcome finished (desktop-privacy.mjs). A stage reached while the answer is awaited is held with its own
+ * time and sent, or dropped, once `settled()` finds the answer.
  */
-export function createLaunchAnalytics({ fetch, choice, lastVersion, version, platform, packaged, env, now = Date.now, id = randomUUID() }) {
+export function createLaunchAnalytics({ fetch, choice, privacy = () => ({ usageData: true, onboarded: true }), installId, lastVersion, version, platform, packaged, env, now = Date.now, id = randomUUID() }) {
   const startedAt = now();
   const firstLaunch = lastVersion === null;
   const updated = !firstLaunch && lastVersion !== version;
   const reached = new Set();
+  let held = [];
   let serverFailure = null;
+  const verdict = () => {
+    const { usageData, onboarded } = privacy();
+    return launchAnalyticsVerdict({ choice: choice(), onboarded, usageData, firstLaunch, lastVersion, packaged, env });
+  };
+  const send = ({ properties, at }) => {
+    const install = installId();
+    if (install) void sendDesktopEvent(fetch, { event: "desktop_launch", id: install, at, properties });
+  };
   const stage = (name, { reason, hidden } = {}) => {
     if (!LAUNCH_STAGES.includes(name) || reached.has(name)) return;
     reached.add(name);
-    if (!launchAnalyticsAllowed({ choice: choice(), firstLaunch, lastVersion, packaged, env })) return;
+    const verdictNow = verdict();
+    if (verdictNow === "drop") return;
     const why = reason ?? (name === "server_failed" ? serverFailure : undefined);
     const properties = {
       stage: name, ms: Math.max(0, Math.round(now() - startedAt)), first_launch: firstLaunch, updated,
       ...(typeof hidden === "boolean" ? { hidden } : {}), ...(why === undefined || why === null ? {} : { reason: allowed(why, LAUNCH_REASONS) }),
-      app_version: version, platform: "desktop", surface: "main", $os: OS[platform] ?? "other", $process_person_profile: false,
+      telemetry: "launch", launch_id: id, app_version: version, platform: "desktop", surface: "main", $os: desktopOs(platform),
     };
-    try {
-      void Promise.resolve(fetch(ENDPOINT, {
-        method: "POST", headers: { "content-type": "application/json" }, credentials: "omit", cache: "no-store",
-        body: JSON.stringify({ api_key: TOKEN, event: "desktop_launch", distinct_id: id, timestamp: new Date(now()).toISOString(), properties }),
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-      })).catch(() => {});
-    } catch {}
+    if (verdictNow === "hold") held.push({ properties, at: now() });
+    else send({ properties, at: now() });
   };
   return {
     stage,
+    /** Whether this launch may send now: the id to send under, or null. Security: none is made while it may not. */
+    installId: () => (verdict() === "send" ? installId() : null),
+    /** The person answered, or the welcome finished: what waited goes when the answer allows it, and is dropped otherwise. */
+    settled() {
+      const verdictNow = verdict();
+      if (verdictNow === "hold") return;
+      const waiting = held;
+      held = [];
+      if (verdictNow === "send") for (const event of waiting) send(event);
+    },
     /** The latest reason a server child did not come up; sent with `server_failed`. */
     serverFailed(outcome) { serverFailure = outcome; },
     /** A recorded crash: only the main window's page counts. */
@@ -85,10 +128,11 @@ export function createLaunchAnalytics({ fetch, choice, lastVersion, version, pla
   };
 }
 
-/** This app's launch: Electron's own `app` and `session`, and the desktop's kept choices. */
-export function desktopLaunchAnalytics({ app, session, prefs, env = process.env }) {
+/** This app's launch: Electron's own `app` and `session`, the desktop's kept choices and its workspace's config.json. */
+export function desktopLaunchAnalytics({ app, session, prefs, readConfig, env = process.env }) {
   return createLaunchAnalytics({
-    fetch: (...args) => session.defaultSession.fetch(...args), choice: () => prefs.analytics(), lastVersion: readLastRunVersion(app.getPath("userData")),
+    fetch: (...args) => session.defaultSession.fetch(...args), choice: () => prefs.analytics(), privacy: () => desktopPrivacy(readConfig, env),
+    installId: () => prefs.analyticsId(), lastVersion: readLastRunVersion(app.getPath("userData")),
     version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, env,
   });
 }

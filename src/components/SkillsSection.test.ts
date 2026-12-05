@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import { filterLibrarySkills, LibrarySkillMeta } from "./SkillsSection";
+import { filterLibrarySkills, LibrarySkillMeta, unassignedBots } from "./SkillsSection";
 import type { SkillsLibrarySkillWire } from "../../shared/wire";
 
 afterEach(() => setLocale("en"));
@@ -60,5 +60,14 @@ describe("LibrarySkillMeta", () => {
     const html = renderToStaticMarkup(createElement(LibrarySkillMeta, { skill: skill() }));
     expect(html).toContain("No version");
     expect(html).not.toContain("Version ");
+  });
+});
+
+describe("unassignedBots", () => {
+  const bots = [{ id: "a", name: "A" }, { id: "b", name: "B" }, { id: "c", name: "C" }];
+
+  it("offers only the bots a skill is not assigned to", () => {
+    expect(unassignedBots(skill({ assignedBots: [{ id: "b", name: "B" }] }), bots).map((bot) => bot.id)).toEqual(["a", "c"]);
+    expect(unassignedBots(skill({ assignedBots: bots }), bots)).toEqual([]);
   });
 });

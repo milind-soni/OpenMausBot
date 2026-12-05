@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { reopenSavedServer, serverAnswers, serverOpens } from "./saved-server.mjs";
+import { reopenSavedServer, reopenSavedServerAtLaunch, savedServerLook, serverAnswers, serverOpens } from "./saved-server.mjs";
 
 const office = { id: "vps", name: "pro cloud", origin: "https://omb-u-gone.fly.dev" };
 const answering = (status) => async () => new Response("{}", { status });
@@ -59,4 +59,49 @@ test("the way back opens a saved server that answers, and gives up on one that l
   const left = () => { looks += 1; return looks === 1 ? [entry] : []; };
   assert.equal(await reopenSavedServer({ origin: office.origin }, { saved: left, fetch: answering(200), opened: (found) => { opened = found; return true; } }), false, "forgotten while it was asked");
   assert.equal(opened, null, "never opened the environment that is now active");
+});
+
+/** A server at `office.origin`: its descriptor's id, and what its session check says to this app's request. */
+function server({ id = "env-office", session = { status: 401, body: { error: "unauthorized: this browser is not signed in" } }, down = false } = {}) {
+  const asked = [];
+  const fetch = async (url, init) => {
+    asked.push([new URL(url).pathname, init.credentials]);
+    if (down) throw new TypeError("fetch failed");
+    if (url.endsWith("/.well-known/openmausbot/environment")) return Response.json({ environmentId: id, label: "DESKTOP-1" });
+    return Response.json(session.body, { status: session.status });
+  };
+  return { asked, fetch };
+}
+const own = (id) => async () => id;
+
+test("at launch a saved server is in only with this app's session there; this computer's own and a pairing page are not", async () => {
+  const signedIn = server({ session: { status: 200, body: { kind: "session", id: "s-1", environmentId: "env-office" } } });
+  assert.equal(await savedServerLook(office.origin, { fetch: signedIn.fetch, ownEnvironmentId: own("env-mine") }), "in");
+  assert.deepEqual(signedIn.asked.sort(), [["/.well-known/openmausbot/environment", "omit"], ["/api/auth/session", "include"]], "the session check carries this app's cookie");
+  assert.equal(await savedServerLook(office.origin, { fetch: server().fetch, ownEnvironmentId: own("env-mine") }), "sign-in", "the sign-in gate");
+  assert.equal(await savedServerLook(office.origin, { fetch: server({ session: { status: 403, body: { error: "forbidden: loopback host required" } } }).fetch, ownEnvironmentId: own("env-mine") }), "sign-in");
+  const loopback = server({ session: { status: 200, body: { kind: "loopback", environmentId: "env-other" } } });
+  assert.equal(await savedServerLook(office.origin, { fetch: loopback.fetch, ownEnvironmentId: own("env-mine") }), "sign-in",
+    "another server on this machine lets this process in as loopback, but the window's page would still have to pair");
+  assert.equal(await savedServerLook(office.origin, { fetch: server({ id: "env-mine" }).fetch, ownEnvironmentId: own("env-mine") }), "own", "this computer's own, by its descriptor");
+  const mineSignedIn = server({ id: "env-mine", session: { status: 200, body: { kind: "session", id: "s-2", environmentId: "env-mine" } } });
+  assert.equal(await savedServerLook(office.origin, { fetch: mineSignedIn.fetch, ownEnvironmentId: own("env-mine") }), "own", "even with a session there, it is never a place of its own");
+  assert.equal(await savedServerLook(office.origin, { fetch: server({ id: "env-mine" }).fetch, ownEnvironmentId: async () => { throw new Error("not ready"); } }), "sign-in",
+    "this computer's server not ready: not known as its own, still not opened unasked");
+  assert.equal(await savedServerLook(office.origin, { fetch: server({ down: true }).fetch, ownEnvironmentId: own("env-mine") }), "gone");
+  assert.equal(await savedServerLook(office.origin, { fetch: answering(503), ownEnvironmentId: own("env-mine") }), "gone");
+});
+
+test("the launch opens a saved server only where it is in; otherwise it says why, after main puts the window back on This computer", async () => {
+  const saved = () => [office];
+  const run = async (fetch, list = saved) => {
+    const said = [];
+    const result = await reopenSavedServerAtLaunch(office, { saved: list, fetch, ownEnvironmentId: own("env-mine"), opened: async (entry) => { said.push(`opened:${entry.id}`); return true; }, declined: () => said.push("declined") });
+    return { result, said };
+  };
+  assert.deepEqual(await run(server({ session: { status: 200, body: { kind: "session", id: "s-1" } } }).fetch), { result: true, said: ["opened:vps"] });
+  assert.deepEqual(await run(server().fetch), { result: "sign-in", said: ["declined"] });
+  assert.deepEqual(await run(server({ id: "env-mine" }).fetch), { result: "own", said: ["declined"] });
+  assert.deepEqual(await run(server({ down: true }).fetch), { result: false, said: [] }, "nothing answers: the old fallback");
+  assert.deepEqual(await run(server().fetch, () => []), { result: false, said: [] }, "forgotten meanwhile");
 });

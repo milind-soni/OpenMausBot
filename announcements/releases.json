@@ -1,8 +1,86 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2026-11-27T20:55:17Z",
+  "updatedAt": "2026-11-30T16:45:15Z",
   "releases": [
+    {
+      "version": "0.1.187",
+      "date": "2026-11-29T07:01:49Z",
+      "sections": [
+        {
+          "title": "Chats and rooms",
+          "items": [
+            "**Clicking a room reopens the thread you last read there,** beside its feed.",
+            "**⌘⇧K / Ctrl+Shift+K starts fresh** in the current conversation.",
+            "**Type `/compact` or `/context`** in a bot conversation to compact it or see its context, without sending a message.",
+            "**After a conversation is compacted,** a bot that was waiting on a check-back carries on with its work instead of answering a message nobody sent.",
+            "**PDFs open in a preview beside the chat,** with Download.",
+            "**A bot's page card can be used right in the chat;** a button in its footer opens it whole.",
+            "**Bots can make chat folders** and move their own chats into them.",
+            "**The thread panel can be dragged wider** beside the open Inbox.",
+            "**Room feeds** with only a few threads show them at the top.",
+            "**The image preview zooms around the pointer,** and the chat behind it stays still.",
+            "**Long chats:** scrolling no longer freezes on a tall reply, and long file paths and chips stay inside the bubble.",
+            "**A teammate's question about handed-on work** shows one card, not two."
+          ]
+        },
+        {
+          "title": "Teams and bots",
+          "items": [
+            "**A Chief of Staff can turn skills on or off for several teammates at once,** with one Undo. It can also change bots in its departments that are shared with other people.",
+            "**Bots can send a follow-up task** to a teammate that already finished, hand work to a teammate that's waiting on them from another conversation, and send a notice back to the bot that delegated to them.",
+            "**Members can steer a bot's running turn,** as admins can.",
+            "**Remove an imported skill from one bot,** or clear an old import whose folder is gone.",
+            "**Undo on a paused or resumed automation** puts back the state it had before."
+          ]
+        },
+        {
+          "title": "Cloud",
+          "items": [
+            "**More reliable outbound connections on a Cloud.** Name lookups now have a time limit and reuse recent answers, and a connection that gets no answer fails in 20 seconds with a clear error instead of hanging. This fixes bursts where calls to services such as GitHub timed out together.",
+            "**An automation a bot creates or edits in its own \"check back later\" follow-up keeps its shell on a Cloud.** Automations already affected need one save in the Routines editor.",
+            "**When a shell command hits its time limit,** the bot is told the outcome is unknown and to check before running it again."
+          ]
+        },
+        {
+          "title": "Models and providers",
+          "items": [
+            "**Plan usage shows per-model weekly limits,** such as Fable's.",
+            "**Antigravity:** a file Google can't read no longer breaks the conversation.",
+            "**Pi:** bots keep their teammate tools when the agents server starts slowly.",
+            "**OpenCode:** a usage limit pauses only the provider that hit it.",
+            "**Claude:** a tool server that didn't connect is connected again on the next turn.",
+            "**Command Code works in Cloud boxes.**",
+            "**MCP sign-in works with servers** that only accept confidential clients."
+          ]
+        },
+        {
+          "title": "Desktop, files and safety",
+          "items": [
+            "**Drop files over the upload limits** on the desktop, and the bot reads the originals in place.",
+            "**Export works** when part of the data folder was moved to another drive.",
+            "**Ctrl+, opens Settings** on Windows and Linux.",
+            "**A server you added by hand reopens at launch,** even when you're signed out of Cloud.",
+            "**Safer files:** more key formats are refused as outside files, and attachment names and deletes stay inside the attachments folder.",
+            "**Bots can't move a provider's address** once its key is saved."
+          ]
+        },
+        {
+          "title": "Email and brief",
+          "items": [
+            "**Gmail:** a reply a bot drafts stays in its email thread.",
+            "**Your brief:** mail you've read and no-reply senders leave the card, and a thread you already wrote in no longer says \"Waiting on your reply\"."
+          ]
+        },
+        {
+          "title": "Fixes",
+          "items": [
+            "**Smaller fixes:** the fast decisions switch turning back on; sign-in cards clearing once the bot goes on with the site; phone sign-ins finishing by themselves; faster checks on long histories; fewer routine-file rewrites; a saved browser proxy showing as saved; history paging with long notes; text from outside apps keeping its joiners.",
+            "**Translations:** the Chinese translation is complete, and Vietnamese covers the chat."
+          ]
+        }
+      ]
+    },
     {
       "version": "0.1.186",
       "date": "2026-11-27T20:54:59Z",
@@ -431,8 +509,7 @@
             "**Linux:** the Open/Quit tray icon shows, as on Windows. rpm updates install through dnf so their dependencies resolve.",
             "**Spelling:** text fields' right-click menu has a Check Spelling option.",
             "**Obsidian:** a link to an Obsidian note in chat opens the note.",
-            "**iPhone:** Safari's browser bar follows your skin.",
-            "**Boat:** when the browser can't open the Boat offer, its address is shown to copy."
+            "**iPhone:** Safari's browser bar follows your skin."
           ]
         },
         {
@@ -1201,82 +1278,6 @@
             "**An OpenCode Go limit is scoped to current prices,** so free models aren't held back.",
             "**Simplified and Traditional Chinese** are filled in further.",
             "**When asked for a claude.ai Artifact, a bot says it isn't available** and offers its own page."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.155",
-      "date": "2026-11-13T11:33:22Z",
-      "sections": [
-        {
-          "title": "Usage bars are back",
-          "items": [
-            "**The usage bars next to the model name show your Claude plan again,** in Simple and Advanced, with the 5-hour and weekly figures at the top of the model menu. Codex, Grok and OpenCode Go keep theirs."
-          ]
-        },
-        {
-          "title": "Cloud computers",
-          "items": [
-            "**A cloud computer that stops answering is no longer shown as ready.** MausBot restarts it once when that is safe, tells you and the bot plainly, and the computer panel has **Restart computer** and **Replace computer**.",
-            "**A cloud computer that fails to start can be reset** from the same panel.",
-            "**A lent computer's menu names the bot using it.**"
-          ]
-        },
-        {
-          "title": "Rooms and chats",
-          "items": [
-            "**Drag rooms into the order you want** in the sidebar.",
-            "**Room messages show who is speaking to whom,** with the sender's name in the bot's colour.",
-            "**Long bot-to-bot requests fold to one line,** with a side view of the whole exchange.",
-            "**A bot can post one message into an existing thread.**",
-            "**Attach archives** (.zip,.tar.gz,.7z and others) as plain files.",
-            "**A typed reply closes a bot's earlier questions,** so the \"Waiting\" badge clears.",
-            "**Restart turn and Stop and send say they also stop work handed to other bots.**"
-          ]
-        },
-        {
-          "title": "Settings",
-          "items": [
-            "**Import & export** has its own page, in Simple and Advanced.",
-            "**Pairing and settings hints point at the pages that exist now** (AI › Other services, Routing and extraction)."
-          ]
-        },
-        {
-          "title": "Team Cloud",
-          "items": [
-            "**No flash of a team bot's shared chat on start-up,** and the phone's bot list stays open at start.",
-            "**The Chief says which department a refusal is about** and which setting unlocks it."
-          ]
-        },
-        {
-          "title": "Automations",
-          "items": [
-            "**Webhook triggers can filter on a field in the payload.**",
-            "**Webhook and app-event automations can keep one conversation** instead of starting a new one each time."
-          ]
-        },
-        {
-          "title": "Engines and computers",
-          "items": [
-            "**OMP engine.**",
-            "**Take over a bot's USB-connected Android phone** from the Android tab (experimental).",
-            "**Fish Audio for live calls.**",
-            "**VPS: an optional wake script** resumes a host that pauses when idle.",
-            "**1Password access can be granted item by item.**",
-            "**An OpenCode Go limit no longer blocks the free OpenCode models** on the same sign-in."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "**A chat you followed from a notification is marked read once,** not twice.",
-            "**Windows-1252 Markdown files open in the preview.**",
-            "**A replayed image is marked as already sent,** so the model doesn't treat it as new.",
-            "**Copilot keeps MCP servers out of the reserved browser and computer names.**",
-            "**A system stop is no longer counted as your stop.**",
-            "**A read-only HighLevel grant lets HighLevel's reads through.**",
-            "**A paired client shows and opens the host's Local VM** for a bot that runs there."
           ]
         }
       ]

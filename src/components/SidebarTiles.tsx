@@ -6,8 +6,7 @@ import { t } from "@/lib/i18n";
 import { useLiveMedia } from "@/lib/live-call-media";
 import { stateForBot } from "@/lib/mascot";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { api, openBotRow, useStore, type Bot } from "@/state/store";
-import { useChiefStepOpen } from "@/lib/default-bot";
+import { api, openBotRow, type Bot } from "@/state/store";
 
 import { BotAvatar } from "./Avatar"; import { useMotionBeat } from "./mascot-beat";
 import { botTooltip } from "./BotModelBadge";
@@ -126,14 +125,6 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
     </div>
   );
 });
-
-/** The sidebar while the first run's Chief step is open over an app with no bots of the person's own yet. */
-export function SidebarNoBots() {
-  const { state } = useStore();
-  const chiefStep = useChiefStepOpen();
-  if (!chiefStep || state.bots.some((bot) => !bot.hidden && !bot.defaultBot)) return null;
-  return <p data-sidebar-empty="" className="px-5 pt-4 text-[13px] leading-[18px] text-ink-tertiary">{t("onboarding.shell.noBots")}</p>;
-}
 
 /** How much of the grid's right end Search and New take in a framed window's corner (Sidebar's corner row). */
 const CORNER_CLEAR = 60;

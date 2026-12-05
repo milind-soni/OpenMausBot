@@ -12,7 +12,7 @@ import { licenseEverOffered, licenseFilesUsed, licenseProofMatch, licenseState, 
 import { CONNECTOR_HEADER, LICENSE_PROOF_HEADER } from "../license-proof.ts";
 import { seatDomains, seatsInUse } from "../license-seats.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
-import { PASS, type RouteContext } from "./table.ts";
+import { PASS, type RouteContext } from "./pass.ts";
 
 export const LICENSE_PATH = "/api/license";
 /** The connector reads every 30 seconds; a licence it read this recently came from MausBot and is renewed by it. */

@@ -144,6 +144,7 @@ one of its conversations.
 | `bots pause BOTS`, `bots resume BOTS` | Pauses bots: their work stops and nothing new starts, across restarts, until resumed. `--team` pauses the team itself, so bots added to it later are paused too; `--all` pauses every bot. |
 | `stop BOTS` (or `bots stop`) | Stops the work these bots are doing now, and pauses nothing: a new message or routine starts them again. |
 | `threads list BOT`, `threads clear BOT`, `threads delete BOT THREAD…` | A bot's conversations; `clear` deletes all of them and the bot starts one new, empty one. A conversation that is working is kept. |
+| `threads archive BOT THREAD…`, `threads unarchive BOT THREAD…` | Archives conversations by id, as the app's Archive does, or brings them back. `threads list` marks archived ones. |
 | `computers list`, `computers start BOT`, `computers sleep BOT` | Where each bot works and its cloud computer's state; create or wake a bot's cloud computer (the bot must be set to Cloud computer), or put it to sleep. |
 | `messages TARGET [--limit 30]` | The latest messages of a conversation. |
 | `send TARGET TEXT` | Sends one message and returns at once, to the conversation the bot or room has open. `--task new` starts a new conversation for it (`--title` names it, else the message's first line), and `--task ID` picks one. It says which conversation it went to. `--send-id ID` makes a retry safe: the same id never sends twice. |
@@ -161,6 +162,12 @@ one of its conversations.
 
 The message for `send` and `run` can be the next word, `--text TEXT`,
 `--message-file FILE`, or `-` to read it from stdin.
+
+For a script that opens a new conversation, choose one `--send-id` per work item.
+Retry with the same caller, bot or room, message and ID. As long as the conversation
+still exists, `send --task new` and `run` reuse it, even after a server restart.
+If an older server creates the conversation without recording the ID, the CLI
+stops before sending. Retry with the printed `--task ID` and the same `--send-id`.
 
 BOTS is one or more bot names or ids, `--team NAME`, or `--all`. The commands
 that delete or stop many things (`bots delete`, `threads clear`, `threads

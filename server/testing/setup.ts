@@ -23,6 +23,8 @@ process.env.OMB_DISABLE_MODEL_MANIFEST_FETCH = "1";
 delete process.env.HERMES_HOME;
 // A ChatGPT-plan turn links the person's Codex home ($CODEX_HOME or ~/.codex) into its own: keep it in the throwaway home.
 delete process.env.CODEX_HOME;
+// The Grok (SuperGrok) engine reads $GROK_HOME before ~/.grok: keep it in the throwaway home too.
+delete process.env.GROK_HOME;
 // Pi turns copy from the person's Pi agent folder ($PI_CODING_AGENT_DIR or ~/.pi/agent): keep it in the throwaway home.
 delete process.env.PI_CODING_AGENT_DIR;
 // The canonical event log's bounds are server settings; a developer's shell must not shrink a test bus's queue.
@@ -34,6 +36,8 @@ process.env.OMB_COMPANION_DIR = join(home, ".openmausbot-companion");
 
 // Product code follows navigator.language; pin it so English assertions do not depend on the host locale.
 Object.defineProperty(globalThis.navigator, "language", { value: "en", configurable: true });
+// Page tests drive the live feed through a fake EventSource; without this a direct page would open a real socket first.
+if ("window" in globalThis) Reflect.deleteProperty(globalThis, "WebSocket");
 
 // Windows will not remove a directory holding an open SQLite database: close it before the reset.
 const { closeMessageDb } = await import("../message-db.ts");

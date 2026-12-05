@@ -17,9 +17,9 @@ const row = (extra: Partial<FeedRowData> = {}): FeedRowData => ({
 });
 
 let root: Root | null = null;
-const render = (data: FeedRowData, onOpen = vi.fn(), open = false, actions?: FeedRowActions) => {
+const render = (data: FeedRowData, onOpen = vi.fn(), open = false, actions?: FeedRowActions, yourPicture?: string) => {
   root = createRoot(document.body.appendChild(document.createElement("ol")));
-  act(() => root!.render(createElement(RoomFeedRow, { row: data, groupId: "room", bots: BOTS, you: "Sam", now: NOW, open, onOpen, actions })));
+  act(() => root!.render(createElement(RoomFeedRow, { row: data, groupId: "room", bots: BOTS, you: "Sam", yourPicture, now: NOW, open, onOpen, actions })));
   return onOpen;
 };
 const roomActions = (deletable = true): FeedRowActions => ({ onRename: vi.fn(), onDelete: vi.fn(), onPin: vi.fn(), onArchive: vi.fn(), onSetClosed: vi.fn(), deletable });
@@ -60,6 +60,18 @@ describe("a room feed row", () => {
     expect(item().textContent).toContain("Sam");
   });
 
+  it("draws your profile photo on your own lines and among the repliers, and initials for other people", () => {
+    const photo = "/api/attachments/5f0c2b1e-8a43-4c1d-9e7a-2b6f1d3c4e5a.webp";
+    render(row({ speaker: { person: {} }, replies: 3, lastReplyAt: NOW, repliers: [{ person: { id: "ana@example.test", name: "Ana" } }, { person: { name: "Lee" } }, { person: {} }] }), vi.fn(), false, undefined, photo);
+    const [speaker, ...repliers] = [...item().querySelectorAll<HTMLElement>("[data-avatar-kind=person]")];
+    expect(speaker.getAttribute("data-avatar")).toBe("picture");
+    expect(speaker.getAttribute("src")).toBe(photo);
+    expect(repliers.map((face) => [face.getAttribute("data-avatar"), face.getAttribute("src")])).toEqual([["initials", null], ["initials", null], ["picture", photo]]);
+    act(() => root!.unmount());
+    render(row({ speaker: { person: {} } }));
+    expect(item().querySelector("[data-avatar-kind=person]")?.getAttribute("data-avatar")).toBe("initials");
+  });
+
   it("marks a thread waiting on the person over unread, and says a bot is answering", () => {
     render(row({ mark: "waiting" }));
     expect(item().querySelector("[data-feed-mark]")?.getAttribute("data-feed-mark")).toBe("waiting");
@@ -92,6 +104,11 @@ describe("a room feed row", () => {
     expect(item().querySelector("[data-feed-work]")?.textContent).toBe("Kiwi working");
   });
 
+  it("does not clip short previews that wrap onto extra lines", () => {
+    render(row({ text: "A preview that can wrap onto several lines on a narrow screen." }));
+    expect(item().querySelector<HTMLElement>(".chat-text")!.className).not.toContain("overflow-hidden");
+  });
+
   it("fades a long line, ends a clipped one with an ellipsis, and names an attachment-only line", () => {
     render(row({ text: "word ".repeat(80), clipped: true }));
     const body = item().querySelector<HTMLElement>(".chat-text")!;
@@ -100,6 +117,29 @@ describe("a room feed row", () => {
     act(() => root!.unmount());
     render(row({ text: '<attached-image path="/tmp/omb-uploads/a.png" name="a.png" />' }));
     expect(item().textContent).toContain("An attachment");
+  });
+
+  it("shows the name a person gave the thread above its first line, so a rename stays on the row", () => {
+    render(row({ title: "Trip 109", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")?.textContent).toBe("Trip 109");
+    expect(item().textContent).toContain("Plan the launch");
+    expect(item().querySelector("button")!.getAttribute("aria-label")).toBe("Trip 109, Ana, Plan the launch, No replies yet");
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Plan the launch", named: true, text: "Plan the launch\nDetails" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "Trip 109", named: true, speaker: { botId: "pip" }, text: "**Trip 109**\nDetails" }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")).toBeNull();
+    act(() => root!.unmount());
+    render(row({ title: "New thread", named: true }), vi.fn(), false, roomActions());
+    expect(item().querySelector("[data-feed-title]")?.textContent).toBe("New thread");
+    expect(item().querySelector('button[aria-label="Actions for New thread"]')).not.toBeNull();
   });
 
   it("shows the row whose thread is open beside the feed as current", () => {

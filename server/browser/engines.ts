@@ -53,6 +53,7 @@ export interface ChromeEngineOptions {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   egressPort(key: string): Promise<number>;
+  releaseEgress?(key: string, options?: { forget?: boolean }): Promise<void> | void;
   idleMs(): number;
   held?(session: string): boolean;
   egressNotice(key: string): string | null;
@@ -136,6 +137,7 @@ export class ChromeEngine {
       idleMs: options.idleMs,
       held: options.held,
       egressNotice: options.egressNotice,
+      ...(options.releaseEgress ? { releaseEgress: options.releaseEgress } : {}),
       ...(options.log ? { log: options.log } : {}),
     });
     this.live = new LiveV1({ service: this.service, target: (session) => this.target(session) });
@@ -324,7 +326,7 @@ export class RuntimeRouter {
     } : beforeDispatch;
     let result: unknown;
     try {
-      result = await (target ? this.#chrome.service.agentRpc(target, method, params, dispatch) : this.#old.agentRpc(session, spec, method, params, dispatch, ctx));
+      result = await (target ? this.#chrome.service.agentRpc(target, method, params, dispatch, ctx?.botId) : this.#old.agentRpc(session, spec, method, params, dispatch, ctx));
     } catch (error) {
       if (error instanceof ClaimRefused) return refuse(error.message);
       const reason = botReason(error instanceof Error ? error.message : "");
