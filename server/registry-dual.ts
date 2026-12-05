@@ -1,0 +1,219 @@
+// Stage (b) of docs/design/threads-in-sqlite.md: bots.json and groups.json written exactly as before (JsonRegistry, the
+// only truth), and after each successful write the threads whose text changed written to registry.db as rows
+// (registry-rows.ts), compared in the background with memory (registry-verify.ts). Nothing reads the rows yet. The rows
+// start after the server listens (startThreadRows); before that, and when the switch says off (thread-rows-switch.ts),
+// this is today's layout and registry.db is never opened.
+import { readFileSync } from "node:fs";
+
+import { fileText, foldIdentity, textsOfFile, type OwnerText } from "./bots-text.ts";
+import { DATA_DIR } from "./config.ts";
+import { serverVersion } from "./environment.ts";
+import { BOT_PERSISTENCE, BOTS_FILE, GROUPS_FILE, JsonRegistry, ROOM_PERSISTENCE, type RegistryDurability, type RegistryOwner, type RegistryStore } from "./registry-store.ts";
+import { ROW_KIND, RowRegistry, type FileTexts, type RowCounts, type RowFile } from "./registry-rows.ts";
+import { RowVerifier, type VerifyCounts } from "./registry-verify.ts";
+import { saveLater } from "./save-batch.ts";
+import type { BotRecord, GroupRecord } from "./store.ts";
+import { checkNamedSave, checkRowsEqualFile } from "./thread-rows/checks.ts";
+import { threadRowsFlagStore } from "./thread-rows/flag.ts";
+import { THREAD_ROWS_CHECK_ENV, threadRowsSwitch, type ThreadRowsSwitch } from "./thread-rows-switch.ts";
+import { traceTasks } from "./thread-rows/trace.ts";
+
+export type RegistryMemory = () => { bots: readonly BotRecord[]; groups: readonly GroupRecord[] };
+
+const FILE_PATH: Record<RowFile, string> = { bots: BOTS_FILE, groups: GROUPS_FILE };
+/** The whole pass a verifier repair asks for has its own key: it must not supersede, or be superseded by, a waiting
+ * thread save. */
+const REPAIR_PASS = `${BOTS_FILE}:rows-repair`;
+
+export type ThreadRowsHealth = { mode: "off" | "shadow"; source: ThreadRowsSwitch["source"] } & Partial<RowCounts> & Partial<Omit<VerifyCounts, "lastPassAt" | "lastCleanAt">>;
+
+export class DualRegistry extends JsonRegistry {
+  readonly rows: RowRegistry;
+  readonly verifier: RowVerifier;
+  private readonly memory: RegistryMemory;
+  private readonly checks: "" | "1" | "trace";
+  private started = false;
+  private readonly parsedFiles: Record<RowFile, boolean> = { bots: false, groups: false };
+  /** Each file's owners' texts as last written, and their identity once asked for. */
+  private readonly latest: Partial<Record<RowFile, { owners: readonly OwnerText[]; identity?: string }>> = {};
+  /** The identity of a file as read at load, until its first write. */
+  private readonly loadedTexts: Partial<Record<RowFile, FileTexts | null>> = {};
+  private botsWrite: (() => void) | null = null;
+  /** A save routed through upsertThread(s) is running: in tests, its whole text must hold no thread change it did not
+   * name (check 2). */
+  private namedSave = false;
+
+  constructor(memory: RegistryMemory, options: { dataDir?: string; version?: string; checks?: string } = {}) {
+    super();
+    this.memory = memory;
+    const checks = options.checks ?? process.env[THREAD_ROWS_CHECK_ENV] ?? "";
+    this.checks = checks === "trace" ? "trace" : checks === "1" ? "1" : "";
+    const dataDir = options.dataDir ?? DATA_DIR;
+    this.rows = new RowRegistry(dataDir, { file: (file) => this.fileTexts(file), parsed: (file) => this.parsedFiles[file] }, { version: options.version ?? serverVersion() });
+    this.verifier = new RowVerifier(this.rows, {
+      memory: (file) => (file === "bots" ? this.memory().bots : this.memory().groups) as never,
+      persistence: (file) => (file === "bots" ? BOT_PERSISTENCE : ROOM_PERSISTENCE) as never,
+      pending: (file, ownerId, threadId) => (file === "bots" ? this.botsText : this.roomsText).isNamed(ownerId, threadId),
+      latest: (file) => this.latest[file]?.owners,
+      wholePass: (file) => { if (file === "bots" && this.botsWrite) saveLater(REPAIR_PASS, this.botsWrite); },
+    });
+    this.rows.onReady = () => this.verifier.start();
+  }
+
+  loadBots(): BotRecord[] {
+    this.parsedFiles.bots = false;
+    const bots = super.loadBots();
+    this.parsedFiles.bots = Array.isArray(bots);
+    delete this.loadedTexts.bots;
+    delete this.latest.bots;
+    if (this.checks === "trace") traceTasks(bots);
+    return bots;
+  }
+
+  loadGroups(): GroupRecord[] {
+    this.parsedFiles.groups = false;
+    const groups = super.loadGroups();
+    this.parsedFiles.groups = Array.isArray(groups);
+    delete this.loadedTexts.groups;
+    delete this.latest.groups;
+    return groups;
+  }
+
+  /** Starts the rows: registry.db opened, backfilled or checked against the files, then the verifier. Called once the
+   * server listens; never throws. */
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    this.botsText.dedupe = this.roomsText.dedupe = true;
+    this.rows.start();
+  }
+
+  close(): void {
+    this.verifier.stop();
+    this.rows.close();
+  }
+
+  /** A newer Store took over (tests, a restart in process): this one's rows stop for good. */
+  retire(): void {
+    this.verifier.stop();
+    this.rows.retire();
+  }
+
+  health(): Omit<ThreadRowsHealth, "mode" | "source"> {
+    const { lastPassAt: _lastPassAt, lastCleanAt: _lastCleanAt, ...verify } = this.verifier.counts;
+    // Counts only: why the rows stopped (free text that can hold a path) stays in the log.
+    const { reason: _reason, ...rows } = this.rows.snapshot();
+    return { ...rows, ...verify };
+  }
+
+  writeBots(bots: readonly BotRecord[], current: boolean): void {
+    if (this.checks && this.namedSave && current && this.botsText.canNarrow(bots)) checkNamedSave(this.botsText, bots, this.checks === "trace");
+    super.writeBots(bots, current);
+    if (this.checks === "trace" && current) traceTasks(bots);
+  }
+
+  protected written(file: RowFile, owners: readonly OwnerText[]): void {
+    const latest: { owners: readonly OwnerText[]; identity?: string } = { owners };
+    this.latest[file] = latest;
+    this.loadedTexts[file] = null; // the file is this write's now; what was read at load is let go of
+    if (!this.started) return;
+    try {
+      this.rows.flush(file, owners, () => latest.identity ??= foldIdentity(owners));
+    } catch (error) {
+      // The JSON is on disk: nothing of the rows may throw to the save that wrote it.
+      this.rows.unexpected(file, error);
+      return;
+    }
+    if (this.checks && this.rows.ready && !this.rows.snapshot().stale) checkRowsEqualFile(this.rows, ROW_KIND[file], FILE_PATH[file], (file === "bots" ? BOT_PERSISTENCE : ROOM_PERSISTENCE) as never, fileText(owners));
+  }
+
+  upsertThread(owner: RegistryOwner, threadId: string | undefined, durability: RegistryDurability, write: () => void): void {
+    super.upsertThread(owner as never, threadId, durability as never, this.remember(owner, write));
+  }
+
+  upsertThreads(owner: RegistryOwner, threadIds: readonly string[] | undefined, durability: RegistryDurability, write: () => void): void {
+    super.upsertThreads(owner as never, threadIds, durability as never, this.remember(owner, write));
+  }
+
+  /** Rooms are always written whole, so naming one changes nothing in its text: it marks the room's change as not on disk
+   * yet (a batched room save that failed is retried by the next one), which the verifier skips. */
+  protected name(owner: RegistryOwner, threadId: string | readonly string[] | undefined): void {
+    super.name(owner, threadId);
+    if (owner.kind === "group") this.roomsText.name(owner.id, threadId);
+  }
+
+  /** The file's text as this registry last wrote it (or read it), or undefined: what the rows follow. After a save that
+   * failed just after its rename, the disk is ahead of it until the next write (atomic.ts OwnedFile). */
+  writtenText(file: RowFile): string | undefined {
+    const texts = this.fileTexts(file);
+    return texts && fileText(texts.owners);
+  }
+
+  /** Keeps the Store's save of bots.json (for a repair's whole pass), and in tests marks the save as one that names what
+   * it changed. */
+  private remember(owner: RegistryOwner, write: () => void): () => void {
+    if (owner.kind !== "bot") return write;
+    this.botsWrite = write;
+    if (!this.checks) return write;
+    return () => {
+      const was = this.namedSave;
+      this.namedSave = true;
+      try { write(); } finally { this.namedSave = was; }
+    };
+  }
+
+  /** What the file holds now: the texts of its last write, else of the text read at load (serialized again, once). */
+  private fileTexts(file: RowFile): FileTexts | undefined {
+    const latest = this.latest[file];
+    if (latest) return { owners: latest.owners, identity: latest.identity ??= foldIdentity(latest.owners) };
+    if (!(file in this.loadedTexts)) {
+      const text = this.loaded[file];
+      try {
+        const owners = text === undefined ? null : textsOfFile(text, (file === "bots" ? BOT_PERSISTENCE : ROOM_PERSISTENCE) as never);
+        this.loadedTexts[file] = owners && { owners, identity: foldIdentity(owners) };
+      } catch {
+        this.loadedTexts[file] = null;
+      }
+    }
+    return this.loadedTexts[file] ?? undefined;
+  }
+}
+
+let active: { registry: DualRegistry | null; switch: ThreadRowsSwitch } | null = null;
+
+/** The Store's registry: rows beside the JSON unless the switch says off. The newest Store's is the one the server
+ * starts and reports. */
+export function createRegistry(memory: RegistryMemory): RegistryStore {
+  const version = serverVersion();
+  const decided = threadRowsSwitch({ version, remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v) });
+  active?.registry?.retire();
+  const registry = decided.mode === "shadow" ? new DualRegistry(memory, { version }) : null;
+  active = { registry, switch: decided };
+  return registry ?? new JsonRegistry();
+}
+
+/** After the server listens: the rows start in a later turn, never on the way to listening. */
+export function startThreadRows(): void {
+  const registry = active?.registry;
+  if (registry) setImmediate(() => registry.start());
+}
+
+/** The maintenance flush and shutdown: registry.db is let go of (and opened again, checked, at the next save). */
+export function closeThreadRows(): void {
+  active?.registry?.close();
+}
+
+/** The health report's `threadRows` counts (cloud-health.ts), beside `dataFormat`. */
+export function threadRowsHealth(): ThreadRowsHealth | null {
+  if (!active) return null;
+  return { mode: active.switch.mode, source: active.switch.source, ...active.registry?.health() };
+}
+
+/** Reads a file this module may have to compare with (tests). */
+export const readRegistryFile = (file: RowFile): string => readFileSync(FILE_PATH[file], "utf8");
+
+// The test setup lets go of registry.db after each test (Windows will not remove a folder holding an open database).
+if (process.env.VITEST !== undefined) (globalThis as { ombCloseThreadRows?: () => void }).ombCloseThreadRows = closeThreadRows;
+
+/** The newest Store's rows registry, or null when rows are off (tests, the doctor). */
+export const activeThreadRows = (): DualRegistry | null => active?.registry ?? null;
