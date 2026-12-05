@@ -49,9 +49,10 @@ export interface LinkLines { commandsOff: string; engineRefusal: string; actionD
 const CLOUD_ON_COMPUTER: LinkLines = { commandsOff: LINK_COMMANDS_OFF, engineRefusal: LINK_ENGINE_REFUSAL, actionDenied: LINK_ACTION_DENIED, appWriteRefusal: LINK_APP_WRITE_REFUSAL, routeRefusal: LINK_ROUTE_REFUSAL };
 /** Security: a place names itself, so its name is kept to plain words before a bot reads it in a line of the app's own. */
 const plainName = (name: string | undefined): string => (name ?? "").replace(/[^\p{L}\p{N} ._'-]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 60) || "another of the person's places";
-/** The lines for work from `place`, a `source`, on a place that is `self`. A Cloud's work keeps the words it always had. */
+/** The lines for work from `place`, a `source`, on a place that is `self`. A Cloud's work on a computer keeps the words
+ * it always had. */
 export function linkLines(self: PlaceKind, source: PlaceKind | undefined, place?: string): LinkLines {
-  if (source === "cloud") return CLOUD_ON_COMPUTER;
+  if (self === "computer" && source === "cloud") return CLOUD_ON_COMPUTER;
   const from = plainName(place), here = self === "computer" ? "this computer" : self === "cloud" ? "this Cloud" : "this server";
   const allow = `let ${from} run commands on ${here} in Settings`;
   return {
@@ -132,11 +133,9 @@ export const farRoot = (rootId: string): boolean => rootId.startsWith(LINK_PREFI
 /** The place such a root names itself, when it was made here for a far member's words. */
 export const farRootPeer = (rootId: string): string | undefined => FAR_ROOT.exec(rootId)?.[1];
 
-/** Whether coordinated work traces to the far side: its root is one link.ts opened for a hand-off it took. */
+/** Whether coordinated work traces to the far side: its root is one for work that came in from another place. */
 export function fromFarSide(nodeId: string | undefined, node: LinkLimitsDeps["node"]): boolean {
-  if (!nodeId) return false;
-  const rootId = node(nodeId)?.rootId ?? nodeId;
-  return rootId.startsWith(LINK_PREFIX);
+  return Boolean(nodeId) && farRoot(node(nodeId!)?.rootId ?? nodeId!);
 }
 
 /** The one rule. `source` undefined: the place the work came from is not known. `granted`: the person let that place

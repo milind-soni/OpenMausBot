@@ -7,6 +7,7 @@ import { mascotBodyColorSchema, mascotMaterialSchema } from "../../shared/bot-av
 import { createDialer, createDialers, type Dialer } from "../bot-link/dial.ts";
 import { createBotLink } from "../bot-link/link.ts";
 import { createLinkGrants } from "../bot-link/link-grants.ts";
+import type { OwnerLineage } from "../bot-link/owner-lineage.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
 import type { createPlacesElsewhere, Explained } from "../places-elsewhere.ts";
 import { redactSecretsInText } from "../redact.ts";
@@ -33,7 +34,8 @@ export interface BotLinkHostDeps {
   /** The room's lines as a member reads them, and who stands behind a room thread's words when it is not the person. */
   roomWindow: LinkedRoomsDeps["window"];
   roomOpener?: LinkedRoomsDeps["opener"];
-  roomStays?: LinkedRoomsDeps["stays"];
+  /** What is kept from crossing where the person's places work together (server/bot-link/owner-lineage.ts). */
+  lineage?: OwnerLineage;
   /** A room's far members can be reached now, or no longer can: the app hears the room again. */
   roomChanged?(groupId: string): void;
   coordinator(): Coordinator;
@@ -103,9 +105,9 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
   /** What the app was last told of each room's far members. */
   const farTold = new Map<string, string>();
   const rooms = createLinkedRooms({ dataDir: deps.dataDir, store, coordinator: deps.coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person, peer) => link.wanted(person, peer),
-    personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}), ...(deps.roomStays ? { stays: deps.roomStays } : {}) });
+    personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}), ...(deps.lineage ? { stays: deps.lineage.room } : {}) });
   const link = createBotLink({
-    dataDir: deps.dataDir, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); endGrants(); }, revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
+    dataDir: deps.dataDir, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); endGrants(); }, ...(deps.lineage ? { lineage: deps.lineage } : {}), linked: (peer) => commands.forget(peer), revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
     bots: () => store.bots, bot: (id) => store.bot(id),
     refusal: (bot) => deps.refusal(bot as BotRecord),
     acceptRefusal: (bot, peer) => deps.acceptRefusal?.(bot as BotRecord, peer) ?? null,
@@ -149,7 +151,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
   });
   /** Which of the person's other places may run commands here, on a server or a Cloud (server/bot-link/link-grants.ts). */
   const commands = createLinkGrants({ dataDir: deps.dataDir, log: deps.log });
-  /** Security: a place's grant ends with its link, so a place linked again starts with none. */
+  /** Security: a place's grant ends with its link, and a place linked again starts with none (`linked`). */
   const endGrants = () => { for (const peer of commands.list()) if (!link.has(peer)) commands.forget(peer); };
   const dialer = createDialer({ link, log: deps.log });
   /** The dialer of each place this one asks beyond the first link's, by that place's key. */
@@ -193,6 +195,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
     /** Once the server is up. Off: nothing. On, on the computer: it starts asking the Cloud. */
     start(): void {
       // Off: nothing, unless a room here still has a member from another place, which is then found and shown as away.
+      endGrants();
       if (!link.on()) { if (rooms.any()) { syncStandIns(); watchRooms(); } return; }
       syncStandIns();
       watch();

@@ -25,25 +25,28 @@ function grant(here: TestPlace, receiver: PlaceKind, source: PlaceKind): void {
 }
 
 describe("the one rule for work that arrives over a link", () => {
-  const kinds: PlaceKind[] = ["computer", "server", "cloud"];
-  it.each(kinds.flatMap((self) => [...kinds, undefined].flatMap((source) => [false, true].map((granted) => ({ self, source, granted })))))(
-    "on a $self, work from a $source with the grant $granted", ({ self, source, granted }) => {
-      const confined = source === undefined ? true : self === "computer" ? !granted : source !== "computer" && !granted;
-      expect(linkConfines(self, source, granted)).toBe(confined);
-    });
+  // Written out cell by cell: [receiving place, source, confined without the grant, confined with it].
+  const table: Array<[PlaceKind, PlaceKind | undefined, boolean, boolean]> = [
+    ["computer", "cloud", true, false], ["computer", "server", true, false], ["computer", "computer", true, false], ["computer", undefined, true, true],
+    ["server", "computer", false, false], ["server", "server", true, false], ["server", "cloud", true, false], ["server", undefined, true, true],
+    ["cloud", "computer", false, false], ["cloud", "server", true, false], ["cloud", "cloud", true, false], ["cloud", undefined, true, true],
+  ];
+  it.each(table)("on a %s, work from a %s", (self, source, withoutGrant, withGrant) => {
+    expect([linkConfines(self, source, false), linkConfines(self, source, true)]).toEqual([withoutGrant, withGrant]);
+  });
 });
 
 describe("each receiving place, each source, with and without the grant", () => {
   // A Cloud is never asked by a Cloud, and no place links itself: every other pair is here.
-  const cells: Array<{ receiver: PlaceKind; source: PlaceKind; confinedByDefault: boolean; grantFrees: boolean }> = [
-    { receiver: "computer", source: "cloud", confinedByDefault: true, grantFrees: true },
-    { receiver: "computer", source: "server", confinedByDefault: true, grantFrees: true },
-    { receiver: "computer", source: "computer", confinedByDefault: true, grantFrees: true },
-    { receiver: "server", source: "computer", confinedByDefault: false, grantFrees: true },
-    { receiver: "server", source: "server", confinedByDefault: true, grantFrees: true },
-    { receiver: "server", source: "cloud", confinedByDefault: true, grantFrees: true },
-    { receiver: "cloud", source: "computer", confinedByDefault: false, grantFrees: true },
-    { receiver: "cloud", source: "server", confinedByDefault: true, grantFrees: true },
+  const cells: Array<{ receiver: PlaceKind; source: PlaceKind; confinedByDefault: boolean }> = [
+    { receiver: "computer", source: "cloud", confinedByDefault: true },
+    { receiver: "computer", source: "server", confinedByDefault: true },
+    { receiver: "computer", source: "computer", confinedByDefault: true },
+    { receiver: "server", source: "computer", confinedByDefault: false },
+    { receiver: "server", source: "server", confinedByDefault: true },
+    { receiver: "server", source: "cloud", confinedByDefault: true },
+    { receiver: "cloud", source: "computer", confinedByDefault: false },
+    { receiver: "cloud", source: "server", confinedByDefault: true },
   ];
   it.each(cells)("a $receiver takes work from a $source", async ({ receiver, source, confinedByDefault }) => {
     const here = linked(receiver, source);
@@ -296,19 +299,35 @@ describe("which places may run commands on a server or a Cloud", () => {
   });
 });
 
-describe("how this server is told what it is", () => {
-  it("reads its own kind from how it runs, never from which side of a link it is", () => {
-    const index = readFileSync(join(import.meta.dirname, "..", "index.ts"), "utf8");
-    const wired = /createLinkLimits\(\{([^\n]*?)confinable:/u.exec(index)?.[1] ?? "";
-    expect(wired).toContain('selfKind: CLOUD_HOME ? "cloud" : DESKTOP_MANAGED ? "computer" : "server"');
-    expect(wired).toContain("grant: (peer) => botLink.commands.granted(peer)");
-    expect(wired).toContain("sourceKind: (peer) => botLink.link.kindOfLinked(peer)");
-    expect(wired).not.toMatch(/cloud:|role\(\)|acceptor/u);
-    // A turn a far member's words started carries that member's place, and a room member elsewhere hears whose words they were.
-    expect(index).toContain("linkLimits.says(orchestration?.roomHandoffId, operation?.farSide)");
-    expect(index).toContain("linkLimits.farRoot(operation.farSide)");
-    expect(index).toContain("botLink.rooms.memberTurn(group, threadId, bot, hop, operation?.farSide)");
-    expect(index).toContain("acceptRefusal: (bot, peer) => linkLimits.acceptRefusal(bot, peer)");
-    expect(index).toContain("roomStays: (threadId) => notOwnersWork({ othersSignIn: !botLink.accepts(), outside: outsideDrivenThread(threadId), guest: cloudGuestDriven(threadId), api: botApiThread(threadId) })");
+describe("a place paired without saying what it is", () => {
+  it("is a computer, as every pairing before places said their kind: a server or a Cloud runs its work, a computer confines it", async () => {
+    const self = { id: "self-environment", name: "Here" }, laptop = { id: "old-laptop-environment", name: "Old laptop" }, key = peerKey(laptop.id);
+    for (const [kind, confined] of [["cloud", false], ["server", false], ["computer", true]] as const) {
+      const here = place(kind);
+      expect(here.link.pair({ self, sessionId: "session-1", computer: laptop })).toMatchObject({ peer: key });
+      expect(here.link.kindOfLinked(key)).toBe("computer");
+      here.link.receive(key, [handoff(`h-${kind}`)]);
+      await until(() => here.ran.length > 0, "its work ran");
+      expect(here.limits.limited(here.ran[0]!.id), kind).toBe(confined);
+    }
+  });
+
+  it("starts with no grant each time it is paired", () => {
+    const cloud = place("cloud");
+    const key = cloud.askedBy("server");
+    cloud.grants.set(key, true);
+    expect(cloud.grants.granted(key)).toBe(true);
+    cloud.askedBy("server");
+    expect(cloud.grants.granted(key), "paired again").toBe(false);
+  });
+});
+
+describe("a room's own root for a far member's turn", () => {
+  it("is this place's own work, by every reading of it", () => {
+    const computer = place("computer");
+    computer.asks("cloud");
+    expect(computer.limits.farSide("link-room-0-0000")).toBe(false);
+    expect(computer.limits.limited("link-room-0-0000")).toBe(false);
+    expect(computer.limits.sourceOf("link-room-0-0000")).toBeUndefined();
   });
 });

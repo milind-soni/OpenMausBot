@@ -20,9 +20,10 @@
 // connected apps and Email only read; it writes no memory, schedules nothing, changes no setting, answers nothing for
 // the person and leaves no words in another conversation; an engine that can't be held to that refuses it.
 //
-// What is sent: only work whose lineage started with the person (owner-lineage.ts); work that came in from one place
-// never goes on to another, where it would arrive as this place's own; and briefs and results cross with the secrets in
-// them masked. Still open: what comes back (results, files, a far member's line in a room) is read by the person's own
+// What is sent: work that came in from one place never goes on to another, where it would arrive as this place's own.
+// Where the person's places work together (`lineage`, owner-lineage.ts; off, sending is as it always was), only work
+// whose lineage started with the person is sent, and briefs and results cross with the secrets in them masked, which the
+// words themselves then say. Still open: what comes back (results, files, a far member's line in a room) is read by the person's own
 // turns at their level, and a grant is read when each turn starts. Turning the link off on the computer ends all of it.
 import type { CoordinateBotsCall, Coordinator, CoordinatorHost, HandoffView, HostTurnResult } from "../coordinator.ts";
 import type { PassedFile } from "../host/handoff-files.ts";
@@ -31,7 +32,7 @@ import type { Level } from "../runtime/types.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { receiveFrames } from "./ack-batch.ts"; import { bothPlaces } from "./both-places.ts";
 import { FAR_ROOT_ID, farRoot, farRootPeer } from "./far-side.ts";
-import { LINK_NOT_OWNERS, LINK_NOT_PASSED_ON, notOwnersSource } from "./owner-lineage.ts";
+import { LINK_NOT_PASSED_ON, type OwnerLineage } from "./owner-lineage.ts";
 import { armBackground, BACKGROUND_WAIT_MS, backgroundWaitNote, cloudUnreachableTooLong, neverSent } from "./away.ts";
 import { FILE_TRIES, createLinkFiles, isGone, metaOf, said } from "./link-files.ts";
 import { DAY_MS, createLinkPeers, movedAway, type LocalBot, type Remote } from "./link-peers.ts";
@@ -50,6 +51,9 @@ const TELL_AFTER_MS = 250;
 /** Under changes that do not stop, the other places still hear at least this often. */
 const TELL_WITHIN_MS = 1_500;
 const GONE = "The result is no longer kept.";
+/** Said in words that crossed with a secret masked, and to the bot that sent them. */
+const MASKED = "(Something here read as a secret, so it was masked before this crossed to the other place.)";
+const MASKED_TOLD = "Something in it read as a secret (a key, a token, a password), so it was masked before it was sent: the other place did not get it. If the work needs it, say so to the person.";
 
 export type { EndedLink, LinkState } from "./link-state.ts";
 export { SPOOL_KEEP_MS, SPOOL_MAX_BYTES, type FileTransfer } from "./link-files.ts";
@@ -121,6 +125,10 @@ export interface BotLinkDeps {
   tellWithinMs?: number;
   /** The person paused this bot, or the plan keeps it asleep: it takes no work now. */
   paused?(bot: LocalBot): boolean;
+  /** What is kept from crossing where the person's places work together (owner-lineage.ts). Absent, or off: nothing is. */
+  lineage?: Pick<OwnerLineage, "on" | "recorded">;
+  /** A place was linked, or linked again. */
+  linked?(peer: string): void;
 }
 
 export interface CoordinateContext {
@@ -132,8 +140,7 @@ export interface CoordinateContext {
   external: boolean;
   /** Why this conversation may not hand work on at all (it left its room, its task is gone), as for any hand-off. */
   problem?: string;
-  /** Security: this conversation's work did not start with the person who owns these places (a webhook, a Bot API key,
-   * someone else's sign-in): it is never sent to another place. */
+  /** Security: why this conversation's work is not sent to another place (owner-lineage.ts `turn`), or null. */
   notOwners?: string | null;
   handed(nodeId: string): void;
 }
@@ -219,14 +226,23 @@ export function createBotLink(deps: BotLinkDeps) {
     alive.unref?.();
   }
 
-  /** Words as they cross: secrets in them masked first, then cut to what a frame carries (a frame over its size is
-   * dropped whole by the place that reads it). */
-  const crossing = (text: string, max: number): string => redactSecretsInText(text).slice(0, max);
+  const masks = () => deps.lineage?.on() === true;
+  /** Words as they cross. Where the person's places work together, secrets in them are masked first and the words say
+   * so; then they are cut to what a frame carries (a frame over its size is dropped whole by the place that reads it). */
+  const crossing = (text: string, max: number, says = true): string => {
+    const masked = masks() ? redactSecretsInText(text) : text;
+    return masked === text || !says ? masked.slice(0, max) : `${masked.slice(0, max - MASKED.length - 2)}\n\n${MASKED}`;
+  };
   /** The place work running here under `rootId` came from, by this place's own records; undefined for its own work. */
   const cameFrom = (rootId: string): string | undefined => (farRoot(rootId) ? state?.work[handoffOfRoot(rootId)]?.peer ?? farRootPeer(rootId) ?? "" : undefined);
   /** Security: work that came in from one place goes on only to that place. Sent to another it would arrive as this
    * place's own work, at whatever that place lets this one do. Why not, or null. */
-  const staysHere = (rootId: string, to: string): string | null => { const from = cameFrom(rootId); return from !== undefined && from !== to ? LINK_NOT_PASSED_ON : null; };
+  const staysHere = (rootId: string, to: string): string | null => {
+    // With one link there is no other place: what came over it only ever goes back over it.
+    if (Object.keys(state?.peers ?? {}).length < 2) return null;
+    const from = cameFrom(rootId);
+    return from !== undefined && from !== to ? LINK_NOT_PASSED_ON : null;
+  };
 
   /** The requester's side of one hand-off: sent now and again at every new session until its result is here. */
   function runRemote(node: HandoffView, signal: AbortSignal): Promise<HostTurnResult> {
@@ -239,13 +255,13 @@ export function createBotLink(deps: BotLinkDeps) {
     const origin = record?.origin;
     // Security: every hand-off leaves through here, whoever queued it (a bot's call, a room's turn), so this is where
     // work that is not the person's own, or that came in from a third place, is kept from going.
-    const stays = staysHere(node.rootId, address.peer) ?? (notOwnersSource(origin?.source) ? LINK_NOT_OWNERS : null);
+    const stays = staysHere(node.rootId, address.peer) ?? deps.lineage?.recorded(origin?.source, coordinator.node(node.rootId)?.threadId) ?? null;
     if (stays) { resulted.add(node.id); return Promise.resolve({ ok: false, text: stays }); }
     const frame: HandoffFrame = {
       t: "handoff", id: node.id, to: address.botId,
       from: { botId: parent?.botId ?? "unknown", name: (sender?.name ?? "Teammate").slice(0, 120), threadId: parent?.threadId ?? node.threadId },
       thread: node.threadId, text: crossing(node.text, BRIEF_MAX), mode: node.mode,
-      origin: { kind: origin?.kind ?? "outside", ...(origin?.kind === "person" && origin.quote ? { quote: crossing(origin.quote, 2_000) } : {}) },
+      origin: { kind: origin?.kind ?? "outside", ...(origin?.kind === "person" && origin.quote ? { quote: crossing(origin.quote, 2_000, false) } : {}) },
       ...(parent && deps.personName(parent.threadId) ? { person: deps.personName(parent.threadId)!.slice(0, 120) } : {}),
       ...(record?.doneWhen ? { doneWhen: crossing(record.doneWhen, 2_000) } : {}),
     };
@@ -566,8 +582,10 @@ export function createBotLink(deps: BotLinkDeps) {
       const threadId = `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
       try {
         // Masked here, before the runtime cuts the brief to its own size: a secret cut in half is no longer known as one.
-        const { node, duplicate } = coordinator.enqueue(context.address, context.generation, context.parentId, { botId: linked, threadId }, redactSecretsInText(call.message), {
-          mode, reply: call.reply === "none" ? "none" : "resume", thread: call.thread === "new" ? "new" : "standing", rework: call.rework, ...(call.doneWhen ? { doneWhen: redactSecretsInText(call.doneWhen) } : {}) });
+        const brief = masks() ? redactSecretsInText(call.message) : call.message, doneWhen = call.doneWhen && masks() ? redactSecretsInText(call.doneWhen) : call.doneWhen;
+        const masked = brief !== call.message || doneWhen !== call.doneWhen ? ` ${MASKED_TOLD}` : "";
+        const { node, duplicate } = coordinator.enqueue(context.address, context.generation, context.parentId, { botId: linked, threadId }, brief, {
+          mode, reply: call.reply === "none" ? "none" : "resume", thread: call.thread === "new" ? "new" : "standing", rework: call.rework, ...(doneWhen ? { doneWhen } : {}) });
         const returns = mode === "notify" ? "nothing comes back from it" : "its result will resume you";
         if (!duplicate && call.files?.length) deps.files?.crossed(node.id, "sent", { botId: context.sender.id, name: context.sender.name }, call.files);
         const files = call.files?.length && !deps.files ? " Its files were not sent: files do not cross to the other place here, so put what it needs in the message." : "";
@@ -581,7 +599,7 @@ export function createBotLink(deps: BotLinkDeps) {
         const told = !online && waking.has(remote.peer) ? `Finish your turn and tell the person ${place} is waking up for it.` : `Finish your turn and tell the person it waits for ${place}.`;
         receipts.push(receipt(remote, duplicate && node.status !== "queued" ? "injected" : "queued",
           duplicate ? `already sent to ${remote.bot.name} on ${place}: it is ${node.status === "queued" ? "queued" : "under way"} and ${returns}`
-            : online ? `sent to ${remote.bot.name} on ${place}; ${returns}.${files}` : `${offlineNote(remote.peer, person)}; ${returns} then. ${told}${files}`,
+            : online ? `sent to ${remote.bot.name} on ${place}; ${returns}.${files}${masked}` : `${offlineNote(remote.peer, person)}; ${returns} then. ${told}${files}${masked}`,
           { requestId: node.id }));
         if (!duplicate) {
           context.handed(node.id);
@@ -754,6 +772,7 @@ export function createBotLink(deps: BotLinkDeps) {
         state.peers[key] = known;
       } else state.peers[key] = { ...known, kind, link: { role: "dialer", ...asks, ...(input.via ? { via: input.via } : {}) } };
       save();
+      if (!same) deps.linked?.(key);
       deps.kick();
       deps.directoryChanged?.();
       return null;
@@ -771,6 +790,7 @@ export function createBotLink(deps: BotLinkDeps) {
       state.peers[key] = { place: input.computer, bots: known?.place.id === input.computer.id ? known.bots : [], sessionId: input.sessionId, seenAt: now(),
         ...(own || (input.kind && input.kind !== "computer") ? { kind: input.kind ?? "computer" } : {}), ...(own ? { link: { role: "acceptor" as const } } : {}) };
       save();
+      deps.linked?.(key);
       deps.kick();
       deps.directoryChanged?.();
       return { peer: key, ...(known?.sessionId ? { replaced: known.sessionId } : {}) };

@@ -9,6 +9,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { createLinkLimits } from "../far-side.ts";
 import { createLinkGrants } from "../link-grants.ts";
 import { createBotLink, type BotLink, type BotLinkDeps, type CoordinateContext } from "../link.ts";
+import { createOwnerLineage, type StartingLine } from "../owner-lineage.ts";
 import { peerKey, type Frame, type PlaceKind } from "../protocol.ts";
 
 const dirs: string[] = [];
@@ -55,13 +56,18 @@ export function place(selfKind: PlaceKind, options: { confinable?: (botId: strin
   type Run = (node: HandoffView) => HostTurnResult | void | Promise<HostTurnResult | void>;
   let onRun: Run = () => {};
   const grants = createLinkGrants({ dataDir: dir });
+  /** What this place's own records say, as index.ts reads them: the flag, who can sign in, each conversation's run,
+   * guest and key, and a room thread's lines. */
+  const facts = { together: false, single: true, runs: new Map<string, { triggerSource: "webhook" | "schedule"; eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person" }>(), guests: new Set<string>(), keys: new Set<string>(), lines: new Map<string, StartingLine[]>() };
+  const lineage = createOwnerLineage({ on: () => facts.together, single: () => facts.single, run: (threadId) => facts.runs.get(threadId) as never, guest: (threadId) => facts.guests.has(threadId), api: (threadId) => facts.keys.has(threadId),
+    lastLine: (threadId) => facts.lines.get(threadId)?.findLast((line) => line.kind === "text") });
   const limits = createLinkLimits({
     selfKind, grant: (peer) => grants.granted(peer), sourceKind: (peer) => link.kindOfLinked(peer), source: (id) => link.sourceOf(id), placeName: (peer) => link.placeName(peer),
     node: (id) => coordinator.node(id), confinable: (bot) => options.confinable?.(bot.id) ?? true,
   });
   const link: BotLink = createBotLink({
     dataDir: dir, kind: selfKind, coordinator: () => coordinator, bots: () => bots, bot: (id) => bots.find((bot) => bot.id === id), level: () => "full",
-    acceptRefusal: (bot, peer) => limits.acceptRefusal(bot, peer),
+    acceptRefusal: (bot, peer) => limits.acceptRefusal(bot, peer), lineage, linked: (peer) => grants.forget(peer),
     openThread: (bot) => { const id = `${bot.id}-work-${threads.size + 1}`; threads.add(id); return id; },
     hasThread: (_botId, threadId) => threads.has(threadId), personName: () => "Sam",
     sentRow: () => {}, resultRow: () => {}, kick: () => { queueMicrotask(() => { try { coordinator.tick(); } catch { /* closed */ } }); },
@@ -80,7 +86,7 @@ export function place(selfKind: PlaceKind, options: { confinable?: (botId: strin
   const sent = (kind: PlaceKind) => link.outgoing(keyOf(kind), 0).map((entry) => entry.frame);
 
   return {
-    dir, link, coordinator, limits, grants, ran, bots,
+    dir, link, coordinator, limits, grants, ran, bots, facts, lineage,
     setRun: (next: Run) => { onRun = next; },
     /** This place asks a place of that kind, as the app links it; the place is connected. */
     asks(kind: PlaceKind, bot?: { id: string; name: string }): string {
@@ -113,9 +119,10 @@ export function place(selfKind: PlaceKind, options: { confinable?: (botId: strin
     coordinate(botIds: string[], message: string, more: Partial<CoordinateContext> & { call?: Partial<CoordinateBotsCall>; under?: HandoffView } = {}) {
       const { call: callMore, under, ...context } = more;
       const generation = under?.rootId ?? context.generation ?? `turn-${ran.length}-${Math.random().toString(36).slice(2)}`;
-      const address = under ? { botId: under.botId, threadId: under.threadId } : { botId: "writer", threadId: "writer-chat" };
+      const address = under ? { botId: under.botId, threadId: under.threadId } : context.address ?? { botId: "writer", threadId: "writer-chat" };
       if (!under && !coordinator.node(generation)) coordinator.beginTurn({ id: generation, address, brief: message, level: "full", origin: { kind: "user", request: message.slice(0, 400) } });
-      return link.coordinate(call(botIds, message, callMore), { sender: bots.find((bot) => bot.id === address.botId)!, address, generation, ...(under ? { parentId: under.id } : {}), external: false, handed: () => {}, ...context },
+      return link.coordinate(call(botIds, message, callMore), { sender: bots.find((bot) => bot.id === address.botId)!, address, generation, ...(under ? { parentId: under.id } : {}), external: false, handed: () => {},
+        notOwners: lineage.turn({ threadId: address.threadId, ...(under ? { handoffId: under.id } : {}) }), ...context },
         async () => ({ status: 404, body: { error: "no such bot here" } }));
     },
   };

@@ -153,7 +153,7 @@ export function createLinkedRooms(deps: LinkedRoomsDeps) {
     const lines: string[] = [];
     let size = 0;
     for (const entry of window.lines.filter((one) => since.has(one.id)).slice(-LINES_MAX).reverse()) {
-      const line = redactSecretsInText(entry.text.trim()).slice(0, LINE_MAX);
+      const line = entry.text.trim().slice(0, LINE_MAX);
       if (lines.length > 0 && size + line.length > WORDS_MAX) break;
       lines.unshift(line);
       size += line.length;
