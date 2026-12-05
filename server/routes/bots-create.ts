@@ -65,6 +65,8 @@ export interface BotCreateRouteDeps {
   /** The request may make a bot that arrives by a move (`arriving`): the app's own main process on this computer, or My
    * Cloud's owner on My Cloud (index.ts cloudSendOwner); never on a team's Cloud. */
   movesIn?(auth: RequestAuth): boolean;
+  /** Why a move makes no bot from that place here now, or null (bot-moves.ts arrivalRefusal). */
+  arrivalRefusal?(teamId: string): string | null;
 }
 
 const arrivingSchema = z.object({ team: z.object({ id: z.string().regex(/^[\w-]{1,128}$/u).refine(personalTeam), name: z.string().trim().min(1).max(80) }) }).strict();
@@ -126,6 +128,8 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         if (!deps.movesIn?.(auth)) return json(res, 403, { error: "forbidden: only a move makes a bot that arrives" });
         const parsed = arrivingSchema.safeParse(askedArrival);
         if (!parsed.success || typeof unmarked.id !== "string") return json(res, 400, { error: "send arriving: { team: { id, name } } with the bot's own id" });
+        const refusal = deps.arrivalRefusal?.(parsed.data.team.id);
+        if (refusal) return json(res, 409, { error: refusal });
         arriving = parsed.data;
         // It brings its own settings; nothing of this place's New bot defaults (a routine, say) is added to it.
         body = { ...unmarked, useDefaults: false };
