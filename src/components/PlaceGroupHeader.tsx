@@ -9,6 +9,7 @@ import type { PlaceHealthLine } from "@/lib/place-list";
 import type { RailPlace } from "@/lib/places";
 import { readPlaceOnRail } from "@/lib/places-together";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
+import { MakeHomeConfirm } from "./MakeHomeLine";
 import { PlaceMenu } from "./PlacesRail";
 
 /** Reachable: a quiet filled dot (green stays a bot's "working"). Not answering: a hollow ring, never an alarm colour.
@@ -44,6 +45,7 @@ export interface PlaceGroupHeaderProps {
 export function PlaceGroupHeader({ place, name, health, count, collapsed, onToggle, simple, onNewBot, onAct, first }: PlaceGroupHeaderProps) {
   const [circle, setCircle] = useState<RailPlace | null>(null);
   const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
+  const [homeAsk, setHomeAsk] = useState<RailPlace | null>(null);
   const root = useRef<HTMLDivElement>(null), opener = useRef<HTMLButtonElement>(null), sheet = useRef<HTMLDivElement>(null);
   const read = () => readPlaceOnRail(place).then((next) => { setCircle(next); return next; });
   useEffect(() => {
@@ -94,8 +96,9 @@ export function PlaceGroupHeader({ place, name, health, count, collapsed, onTogg
         ? <button type="button" data-place-health="" onClick={onAct} className={cn(line, "mx-2 mb-1 rounded-[6px] py-0.5 text-start hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus", simple ? "ps-3" : "ps-4")}>{health.line}</button>
         : <p role="status" data-place-health="" className={cn(line, "mx-2 mb-1 py-0.5", simple ? "ps-3" : "ps-4")}>{health.line}</p>)}
       {menu && offers(circle) && <div data-place-menu={place} className="fixed z-50 size-0" style={{ left: menu.left, top: menu.top }}>
-        <div ref={sheet} className="absolute left-0 top-0 size-0"><PlaceMenu place={circle} top={0} onClose={close} /></div>
+        <div ref={sheet} className="absolute left-0 top-0 size-0"><PlaceMenu place={circle} top={0} onClose={close} onMakeHome={(asked) => { close(); setHomeAsk(asked); }} /></div>
       </div>}
+      <MakeHomeConfirm id={homeAsk?.id ?? null} name={homeAsk?.name ?? ""} open={homeAsk !== null} onCancel={() => setHomeAsk(null)} onStarted={() => setHomeAsk(null)} />
     </div>
   );
 }
