@@ -652,8 +652,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           error: "Auto mode on this computer requires confirming the warning first (acknowledgeLocalAuto)",
         });
       }
-      // Grok Build and some ACP engines only drive This computer on Full access. A sticky local place
-      // from a previous AI would fail every turn with "this bot's AI can't use this computer".
+      // Engines with localComputerMcp: "full-access" refuse This computer outside Full access.
       const modelOrApprovalChanged = normalizedSelection !== undefined
         || body.approvalMode !== undefined
         || body.autoApprove !== undefined;
