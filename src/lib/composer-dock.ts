@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useState, type CSSProperties, type RefObject } from "react";
 
 /** Must equal Tailwind `gap-3` on the transcript stack. */
 export const TRANSCRIPT_GAP = "0.75rem";
@@ -33,5 +33,8 @@ export function useComposerDockPad(ref: RefObject<HTMLElement | null>) {
     return () => observer.disconnect();
   }, [ref]);
   const measured = height > 0 ? height : FALLBACK_COMPOSER_PX;
-  return { pad: transcriptEndPad(measured), height: measured, box: box > 0 ? box : measured };
+  const top = box > 0 ? box : measured;
+  // The scroller's props for a skin that cuts the transcript off at the composer's top edge: the mark and the edge go together.
+  const cut = (style?: CSSProperties) => ({ "data-composer-cut": "", style: { "--composer-top": `${top}px`, ...style } as CSSProperties });
+  return { pad: transcriptEndPad(measured), height: measured, box: top, cut };
 }

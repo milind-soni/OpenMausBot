@@ -1051,7 +1051,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
         ref={scrollRef}
         className="glass-scroller h-full overflow-x-hidden overflow-y-auto overscroll-y-contain px-4 [overflow-anchor:none]" data-top-fade={simpleHead && !headTabs ? "" : undefined}
         // Simple mode's composer sits on plain canvas, so a row scrolled into view stops clear of it.
-        style={advanced ? undefined : { scrollPaddingBottom: composerDock.pad }}
+        {...composerDock.cut(advanced ? undefined : { scrollPaddingBottom: composerDock.pad })}
         {...scrollHandlers}
       >
         <div
