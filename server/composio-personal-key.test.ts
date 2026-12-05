@@ -329,7 +329,7 @@ describe("saving a personal key", () => {
   });
 
   it("says which key is needed and where it comes from when the dashboard's consumer MCP key or another key is pasted", async () => {
-    for (const [key, start] of [["ck_dashboard_consumer", /consumer MCP key \(ck_\)/u], ["sk-something-else", /isn't a Composio key/u]] as const) {
+    for (const [key, start] of [["ck_dashboard_consumer", /consumer MCP key \(ck_\)/u], ["sk-something-else", /start with ak_ \(a project key\) or uak_/u]] as const) {
       const { replies } = await saveKey(key);
       expect(replies).toEqual([{ status: 400, body: { error: expect.stringMatching(start), code: "composio_key_kind" } }]);
       expect(replies[0]!.body.error).toMatch(/Sign in with Composio.*personal key \(uak_\).*project key \(ak_\)/u);

@@ -332,7 +332,7 @@ const KEY_SOURCES = "To use the apps on your composio.dev, press Sign in with Co
 export function composioKeyKindRefusal(key: string): string | null {
   const trimmed = key.trim();
   if (trimmed.startsWith("ak_") || isPersonalKey(trimmed)) return null;
-  return `${trimmed.startsWith("ck_") ? "This is Composio's consumer MCP key (ck_), which is for MCP clients and doesn't work here." : "This isn't a Composio key OpenMausBot can use."} ${KEY_SOURCES}`;
+  return `${trimmed.startsWith("ck_") ? "This is Composio's consumer MCP key (ck_), which is for MCP clients and doesn't work here." : "Composio keys OpenMausBot can use start with ak_ (a project key) or uak_ (a personal key)."} ${KEY_SOURCES}`;
 }
 
 export const PERSONAL_KEY_SHARED_REFUSAL = "On a computer several people share, a personal Composio key would give everyone's bots your own apps, so it isn't used here. Save a project key (it starts with ak_) instead.";
