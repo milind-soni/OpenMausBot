@@ -6,7 +6,7 @@
 import { closeSync, constants, lstatSync, mkdirSync, openSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from "node:path";
 
-import { STDERR_TAIL_CHARS, STDOUT_TAIL_CHARS, UNKNOWN_PROCESS } from "../cloud-computer-background.ts";
+import { OTHER_COMPUTER, STDERR_TAIL_CHARS, STDOUT_TAIL_CHARS, UNKNOWN_PROCESS } from "../cloud-computer-background.ts";
 import { appToolCall } from "../connector-app-tools.ts";
 import { toolData } from "../connected-reads.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
@@ -288,9 +288,10 @@ function createJobs(context: ExecutorContext): JobExecutors {
       if (progress?.status === "running") return { state: "running" };
       const finished = progress?.status === "finished" ? finishedOf(progress) : null;
       if (finished) return finished;
-      // Ended without a known exit code, lost, or forgotten (the computer restarted): the job's folder says how it ended.
+      // Ended without a known exit code, lost, forgotten (the computer restarted), or started on a computer since replaced:
+      // the job's folder says how it ended, and on another computer there is none, so the job was lost.
       const said = callText(answer.body);
-      const gone = progress?.status === "finished" || progress?.status === "lost" || (!said.ok && said.error.startsWith(UNKNOWN_PROCESS));
+      const gone = progress?.status === "finished" || progress?.status === "lost" || (!said.ok && (said.error.startsWith(UNKNOWN_PROCESS) || said.error.startsWith(OTHER_COMPUTER)));
       return gone ? fromDisk(dir, signal) : { state: "unreachable", error: said.ok ? "The cloud computer gave an unreadable answer about the job." : said.error };
     },
   };

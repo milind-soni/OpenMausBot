@@ -104,7 +104,8 @@ async function jobEnds(waiting: Waiting[], exec: StepExecutors, seconds: number,
     const request = record(one.request);
     const status = await exec.job!.status({ processId: String(request.processId ?? ""), dir: String(request.dir ?? ""), waitSeconds: seconds, signal })
       .catch((error: unknown) => ({ state: "unreachable" as const, error: error instanceof Error ? error.message : String(error) }));
-    if (status.state === "finished" || status.state === "lost") ends[one.key] = status;
+    // By key, and by slot for a replay, whose calls get new keys.
+    if (status.state === "finished" || status.state === "lost") { ends[one.key] = status; ends[one.slot] = status; }
     else if (status.state === "unreachable") note = `The cloud computer couldn't be asked this time (${clip(redactSecretsInText(status.error), 200)}).`;
   }));
   signal.throwIfAborted();
@@ -123,8 +124,7 @@ export function createScriptBurgers(runs: ScriptRuns) {
 
   /** The run's answer. A waiting run is saved first (its file is what a resume takes, once), then, while it waits on jobs
    * alone, they are checked on for up to JOB_CHECK_SECONDS: the run is taken back and goes on as each ends. */
-  async function settle(outcome: ScriptOutcome, base: Omit<ScriptRun, "waiting" | "snapshot" | "journal" | "createdAt">, journal: Journal, turn: ScriptTurn, deps: ScriptDeps): Promise<RunEnvelope> {
-    const deadline = Date.now() + JOB_CHECK_SECONDS * 1_000;
+  async function settle(outcome: ScriptOutcome, base: Omit<ScriptRun, "waiting" | "snapshot" | "journal" | "createdAt">, journal: Journal, turn: ScriptTurn, deps: ScriptDeps, deadline = Date.now() + JOB_CHECK_SECONDS * 1_000): Promise<RunEnvelope> {
     for (;;) {
       const envelope = { protocolVersion: 1 as const, run: base.id, steps: stepsOf(journal) };
       if (outcome.status === "cancelled") return { ...envelope, ok: true, status: "cancelled" };
@@ -163,8 +163,11 @@ export function createScriptBurgers(runs: ScriptRuns) {
     async resume(run: ScriptRun, response: string, turn: ScriptTurn): Promise<RunEnvelope> {
       const base = { id: run.id, name: run.name, botId: run.botId, threadId: turn.threadId, source: run.source, args: run.args };
       if (!run.waiting.length) return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: "This run has nothing to resume." } };
-      // Kept until it goes on: a cancelled turn, or a check the cloud computer doesn't answer, leaves it resumable.
-      runs.save({ ...run, createdAt: Date.now() });
+      // Kept until it goes on: a cancelled turn, or a check the cloud computer doesn't answer, leaves it resumable. Its day
+      // runs from when it last went on, so a job the computer never answers about doesn't keep it forever.
+      runs.save(run);
+      const deadline = Date.now() + JOB_CHECK_SECONDS * 1_000;
+      const handed = (note?: string): RunEnvelope => ({ protocolVersion: 1, ok: true, status: "needs_input", run: run.id, steps: stepsOf(journalOf(run.journal)), requiresInput: asked(run, note) });
       const ask = openAsk(run.waiting);
       const answers: Record<string, unknown> = {};
       if (ask) {
@@ -184,14 +187,15 @@ export function createScriptBurgers(runs: ScriptRuns) {
       try {
         checked = await jobEnds(run.waiting, turn.exec, ask ? 0 : JOB_CHECK_SECONDS, turn.signal);
       } catch {
-        if (!ask) return { protocolVersion: 1, ok: true, status: "needs_input", run: run.id, steps: stepsOf(journalOf(run.journal)), requiresInput: asked(run) };
+        // The turn was cancelled while checking: the run stays as it was, its job running on.
       }
-      if (!ask && !Object.keys(checked.ends).length) return { protocolVersion: 1, ok: true, status: "needs_input", run: run.id, steps: stepsOf(journalOf(run.journal)), requiresInput: asked(run, checked.note) };
+      if (turn.signal.aborted) return handed();
+      if (!ask && !Object.keys(checked.ends).length) return handed(checked.note);
       const taken = runs.take(run.id, run.botId);
       if (!taken) return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: "This run was resumed somewhere else meanwhile." } };
       const journal = journalOf(taken.journal);
       const deps = depsFor(turn, run.id, run.name, journal);
-      return settle(await goOn(taken, { ...answers, ...checked.ends }, deps), base, journal, turn, deps);
+      return settle(await goOn(taken, { ...answers, ...checked.ends }, deps), base, journal, turn, deps, deadline);
     },
   };
 }
