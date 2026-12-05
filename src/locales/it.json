@@ -1404,7 +1404,7 @@
   "settings.licence.pasteLine": "Senza connessione a MausBot, scarica la licenza dal tuo account MausBot ed esegui questo sul server. Ha effetto entro un minuto.",
   "settings.licence.pasteCopy": "Copia comando",
   "settings.licence.banner": "Questo server conta {used} persone, più dei {seats} posti del piano. I nuovi inviti restano in attesa finché non aggiungi posti dal tuo account MausBot. Nessuno viene disconnesso.",
-  "settings.licence.bannerDomains": "Chiunque abbia un indirizzo su {domains} può ancora accedere e viene conteggiato una volta entrato.",
+  "settings.licence.bannerDomains": "Chiunque abbia un indirizzo di {domains} può ancora accedere, e viene contato dopo il primo accesso.",
   "settings.noMatch": "Niente corrisponde a «{query}»",
   "settings.section.general": "Generale",
   "settings.section.organization": "Organizzazione",
