@@ -133,8 +133,8 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   /** Time spent in status `running` since its current start, added up pass by pass: what the default run limit counts (routine-bounds.ts). */
   workedMs?: number;
   triggerSource?: RoutineRunTrigger;
-  /** "app": a connected-app event started it; "wait": a wait's follow-up did (its triggerSource stays "webhook", an outside event). sameConversation: its trigger keeps one conversation (routine-same-conversation.ts). */
-  eventSource?: "app" | "wait"; /** Security invariant: harness-set only, on the follow-up of a wait a person's own turn set (waits.ts setBy): that run is theirs, not an outside event's. */ waitSetBy?: "owner" | "person"; sameConversation?: true; /** A person's own "Run now" test of its webhook started it: a usage cap treats it as a run started by hand. */ byPerson?: true;
+  /** "app": a connected-app event started it; "wait": a wait's follow-up did; "background-work": a detached worker completion woke its thread. sameConversation: its trigger keeps one conversation (routine-same-conversation.ts). */
+  eventSource?: "app" | "wait" | "background-work"; /** Security invariant: harness-set only, on the follow-up of a wait a person's own turn set (waits.ts setBy): that run is theirs, not an outside event's. */ waitSetBy?: "owner" | "person"; sameConversation?: true; /** A person's own "Run now" test of its webhook started it: a usage cap treats it as a run started by hand. */ byPerson?: true;
   webhookId?: string;
   deliveryId?: string;
   sourceThreadId?: string; computer?: RoutineComputer;
@@ -239,7 +239,7 @@ export interface RoutineManagerOptions {
   now?: () => number;
   /** Every payload must be `{ kind, … }`: the server numbers and replays frames by it. */
   emit?: (payload: Record<string, unknown>) => void;
-  botState: (botId: string) => "ready" | "busy" | "missing"; /** The bot works on its team's computer, which every one of its turns uses. */ teamComputer?: (botId: string) => boolean;
+  botState: (botId: string) => "ready" | "busy" | "missing"; threadState?: (botId: string, threadId: string) => "ready" | "busy" | "missing"; /** The bot works on its team's computer, which every one of its turns uses. */ teamComputer?: (botId: string) => boolean;
   /** Why this bot takes no runs now (or not `run`), in the person's words; null when it does. */ pausedText?: (botId: string, run?: RoutineRun) => string | null; /** The person paused this bot: its runs are let go quietly, not failed into To review. */ held?: (botId: string) => boolean; /** A reached usage cap (host/usage-cap-gate.ts): `capSkip` for a scheduled occurrence, which is counted on one `missed` row per cap and period and never switches the routine off; `capText` for a run already queued. */ capSkip?: (botId: string, routineId: string) => { behind: string; resetsAt: number; words(count: number): RoutineLine } | null; capText?: (botId: string, trigger: RoutineRunTrigger) => string | null;
   goalState?: (groupId: string | undefined, coordinatorBotId: string) => "ready" | "busy" | "missing";
   createTask: (botId: string, title: string, run?: RoutineRun) => { threadId: string } | null;
@@ -303,7 +303,7 @@ export interface RoutineManagerOptions {
   /** The machine this runs on, so a run another machine holds a lease on is told from one this machine left behind; and whether it is a Cloud home, for the words of a missed run. */
   home?: { machine?: string; cloud?: boolean };
   /** Whether the run's conversation has a turn working or about to start; null when that cannot be told. Without it no run is taken for lost. */
-  turnLive?: (run: RoutineRun) => boolean | null;
+  turnLive?: (run: RoutineRun) => boolean | null; turnRunId?: (threadId: string) => string | undefined;
 }
 
 const WAKE_HORIZON_MS = 60 * 60_000;
@@ -538,17 +538,17 @@ export class RoutineManager {
     );
   }
 
-  runForThread(threadId: string): RoutineRun | null {
-    const run = this.runs.findLast((candidate) => candidate.threadId === threadId && ["running", "waiting"].includes(candidate.status)) ??
-      this.runs.findLast((candidate) => candidate.threadId === threadId);
-    return run ? cloneRun(run) : null;
-  }
+  runForThread(threadId: string): RoutineRun | null { const run = this.activeThreadRun(threadId) ?? this.runs.findLast((candidate) => candidate.threadId === threadId); return run ? cloneRun(run) : null; }
+  private activeThreadRun(threadId: string): RoutineRun | undefined { const ownerRunId = this.options.turnRunId?.(threadId); const owned = ownerRunId ? this.runs.findLast((c) => c.id === ownerRunId && c.threadId === threadId && ["running", "waiting"].includes(c.status)) : undefined; return owned ?? this.runs.findLast((c) => c.threadId === threadId && c.status === "running") ?? this.runs.findLast((c) => c.threadId === threadId && c.status === "waiting"); }
+  hasDedicatedRoutineRun(threadId: string): boolean { return this.runs.some((candidate) => candidate.threadId === threadId && candidate.eventSource !== "wait" && candidate.eventSource !== "background-work"); }
+  releaseWebhookReceipt(webhookId: string, deliveryId: string): void { const r = this.webhookRunReceipts.find((c) => c.webhookId === webhookId && c.deliveryId === deliveryId && c.retained); if (r) { delete r.retained; this.saveLater(); } }
+  reconcileRetainedReceipts(prefix: string, keepDeliveryIds: ReadonlySet<string>): void { let changed = false; for (const r of this.webhookRunReceipts) { if (r.retained && r.webhookId.startsWith(prefix) && !keepDeliveryIds.has(r.deliveryId)) { delete r.retained; changed = true; } } if (changed) this.saveLater(); }
 
   noteReport(id: string, report: RoutineRunReport | undefined): RoutineRun | null {
     const run = this.runs.find((candidate) => candidate.id === id);
     if (!run) return null;
     const newPost = report?.state === "posted" && !(run.report?.state === "posted" && run.report.messageId === report.messageId);
-    if (newPost && run.webhookId && run.eventSource !== "wait") this.options.rememberEventReport?.(run, report.threadId);
+    if (newPost && run.webhookId && run.eventSource !== "wait" && run.eventSource !== "background-work") this.options.rememberEventReport?.(run, report.threadId);
     if (newPost && this.options.rememberReportedThread && !run.webhookId) {
       const routine = this.routines.find((candidate) => candidate.id === run.routineId && candidate.botId === run.botId && candidate.target === "bot");
       if (routine && routine.lastReportedThreadId !== report.threadId) {
@@ -774,34 +774,31 @@ export class RoutineManager {
   }
 
   webhookRunReceipt(webhookId: string, deliveryId: string): { id: string } | null {
-    const receipt = this.webhookRunReceipts.find((candidate) =>
-      candidate.webhookId === webhookId && candidate.deliveryId === deliveryId &&
-      candidate.acceptedAt >= this.now() - EVENT_RETRY_WINDOW_MS);
+    const receipt = this.webhookRunReceipts.find((candidate) => candidate.webhookId === webhookId && candidate.deliveryId === deliveryId && (candidate.retained || candidate.acceptedAt >= this.now() - EVENT_RETRY_WINDOW_MS));
     if (receipt) return { id: receipt.runId };
-    const active = this.runs.find((run) => run.webhookId === webhookId && run.deliveryId === deliveryId &&
-      ["queued", "running", "waiting"].includes(run.status));
+    const active = this.runs.find((run) => run.webhookId === webhookId && run.deliveryId === deliveryId && ["queued", "running", "waiting"].includes(run.status));
     return active ? { id: active.id } : null;
   }
 
   enqueueWebhook(input: {
     webhookId: string; webhookName: string; prompt: string; botId: string; runOn: RoutineRunOn; deliveryId: string; receivedAt: number;
-    eventSource?: "app" | "wait"; waitSetBy?: "owner" | "person"; sameConversation?: boolean; byPerson?: boolean;
+    eventSource?: "app" | "wait" | "background-work"; waitSetBy?: "owner" | "person"; sameConversation?: boolean; byPerson?: boolean; threadId?: string; retainReceipt?: boolean;
     /** Where the run reports, instead of the event's own results chat. */
     resultsThreadId?: string;
   }): { id: string } {
     this.assertWritable();
     const existing = this.webhookRunReceipt(input.webhookId, input.deliveryId);
     if (existing) return existing;
-    if (this.options.botState(input.botId) === "missing") {
+    if (this.options.botState(input.botId) === "missing" || (input.threadId && this.options.threadState?.(input.botId, input.threadId) === "missing")) {
       throw Object.assign(new Error("The assigned MAUS no longer exists"), { status: 410 });
     }
     const run: RoutineRun = {
       id: randomUUID(), routineId: input.webhookId, routineName: input.webhookName, prompt: input.prompt, target: "bot",
       botId: input.botId, runOn: input.runOn, scheduledFor: input.receivedAt, status: "queued", manual: false,
       triggerSource: "webhook", webhookId: input.webhookId, deliveryId: input.deliveryId, attachments: [], createdAt: this.now(),
-      resultsThreadId: input.resultsThreadId ?? this.options.eventResultsThread?.(input), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
+      resultsThreadId: input.resultsThreadId ?? (input.eventSource === "background-work" ? undefined : this.options.eventResultsThread?.({ webhookId: input.webhookId, webhookName: input.webhookName, botId: input.botId, eventSource: input.eventSource, waitSetBy: input.waitSetBy })), ...(input.threadId ? { threadId: input.threadId } : {}), ...(input.eventSource ? { eventSource: input.eventSource } : {}), ...(input.eventSource === "wait" && input.waitSetBy ? { waitSetBy: input.waitSetBy } : {}), ...(input.sameConversation ? { sameConversation: true } : {}), ...(input.byPerson ? { byPerson: true } : {}),
     };
-    this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); });
+    this.commitEvent(run, input.deliveryId, () => { this.runs.push(run); }, undefined, input.retainReceipt);
     return cloneRun(run);
   }
 
@@ -819,12 +816,12 @@ export class RoutineManager {
     return { id: run.id };
   }
 
-  private commitEvent(run: RoutineRun, deliveryId: string, apply: () => void, revert?: () => void): void {
+  private commitEvent(run: RoutineRun, deliveryId: string, apply: () => void, revert?: () => void, retainReceipt?: boolean): void {
     const previousReceipts = this.webhookRunReceipts;
-    const receipts = previousReceipts.filter((receipt) => receipt.acceptedAt >= this.now() - EVENT_RETRY_WINDOW_MS);
+    const receipts = previousReceipts.filter((receipt) => receipt.retained || receipt.acceptedAt >= this.now() - EVENT_RETRY_WINDOW_MS);
     // Never evict a promised retry identity to admit fresh work.
     if (receipts.length >= MAX_EVENT_RECEIPTS) throw Object.assign(new Error("Webhook retry history is full; try again later"), { status: 429 });
-    receipts.push({ webhookId: run.webhookId!, deliveryId, runId: run.id, acceptedAt: this.now() });
+    receipts.push({ webhookId: run.webhookId!, deliveryId, runId: run.id, acceptedAt: this.now(), ...(retainReceipt ? { retained: true as const } : {}) });
     const previousRuns = this.runs.slice();
     apply();
     this.webhookRunReceipts = receipts;
@@ -863,6 +860,7 @@ export class RoutineManager {
   async cancelRun(id: string, reason?: string): Promise<RoutineRun | null> {
     const run = this.runs.find((r) => r.id === id);
     if (!run || !["queued", "running", "waiting"].includes(run.status)) return null;
+    const wasQueued = run.status === "queued";
     run.status = "cancelled";
     if (run.target === "room-goal") run.goalStatus = "stopped";
     run.attention = undefined;
@@ -870,12 +868,11 @@ export class RoutineManager {
     if (reason) run.error = reason;
     this.saveLater();
     this.emitRun(run);
-    if (run.threadId) {
-      if (run.target === "room-goal") {
-        await this.options.interruptGoal?.(run.groupId, run.threadId).catch(() => {});
-      } else {
-        await this.options.interruptTurn?.(run.botId, run.threadId).catch(() => {});
-      }
+    if (run.threadId && !wasQueued) {
+      const ownerRunId = this.options.turnRunId?.(run.threadId);
+      const staleAfterRestart = this.options.turnRunId !== undefined && !ownerRunId && this.options.routineTurn?.(run.threadId) === false && ((run.startedAt ?? 0) < this.bootedAt || run.eventSource === "background-work" || run.eventSource === "wait");
+      if (run.target === "room-goal") await this.options.interruptGoal?.(run.groupId, run.threadId).catch(() => {});
+      else if (!this.options.personTurn?.(run.threadId) && (!ownerRunId || ownerRunId === run.id) && !staleAfterRestart) await this.options.interruptTurn?.(run.botId, run.threadId).catch(() => {});
     }
     queueMicrotask(() => this.tickInBackground());
     return cloneRun(run);
@@ -1151,7 +1148,7 @@ export class RoutineManager {
           else if (busy.changed) this.saveLater();
           continue;
         }
-        if (state === "missing") { this.failRun(run, this.missingTargetMessage(run.target)); continue; }
+        if (state === "missing") { this.failRun(run, run.threadId && this.options.botState(run.botId) !== "missing" ? "The assigned conversation no longer exists" : this.missingTargetMessage(run.target)); continue; }
         const paused = run.target === "room-goal" ? null : this.options.pausedText?.(run.botId, run);
         if (!this.ledger.ready(run)) continue; if (this.ledger.startedElsewhere(run)) { const line = codedLine("error", "routines.server.duplicate"); Object.assign(run, line.codes); void this.cancelRun(run.id, line.text); continue; }
         if (paused) { if (triggerSource !== "manual" && this.options.held?.(run.botId)) void this.cancelRun(run.id, paused); else this.failRun(run, paused); continue; } const startedBy = run.byPerson ? "manual" : triggerSource, capped = this.options.capText?.(run.botId, startedBy); if (capped) { if (startedBy === "manual") this.failRun(run, capped); else void this.cancelRun(run.id, capped); continue; } const gated = triggerSource === "manual" ? false : this.gate.hold(run); if (gated === true) { if (this.options.preparing && run.attention !== this.options.preparing) { run.attention = this.options.preparing; this.emitRun(run); } continue; } if (gated) { const again = wakeRetry(run, gated, definition, this.now()); if (again === true) { this.save(); this.emitRun(run); } else this.failRun(run, again); continue; }
@@ -1268,9 +1265,10 @@ export class RoutineManager {
   }
 
   handleRuntimeEvent(event: RuntimeEvent): RoutineRun | null {
-    const run = this.runs.find((r) => r.threadId === event.threadId && ["running", "waiting"].includes(r.status));
+    const run = this.activeThreadRun(event.threadId);
     if (event.type === "turn.completed") this.slowStops.confirmed(event.threadId); this.watch.seen(event.threadId);
-    if (!run || (run.target === "bot" && run.status === "waiting" && !run.asked && this.options.routineTurn?.(event.threadId) === false)) return null;
+    const ownerRunId = this.options.turnRunId?.(event.threadId);
+    if (!run || (ownerRunId && ownerRunId !== run.id) || (run.target === "bot" && run.status === "waiting" && (this.options.personTurn?.(event.threadId) === true || (!run.asked && this.options.routineTurn?.(event.threadId) === false)))) return null;
     if (event.type === "turn.started" || event.type === "turn.completed") settleAsk(run, undefined, this.now());
     // A room goal's orchestrator owns its result (finishGoalRun); a member's completion is intermediate.
     if (
@@ -1327,7 +1325,7 @@ export class RoutineManager {
   }
 
   failThread(threadId: string, message: string, facts: RoutineFailureFacts = {}) {
-    const run = this.runs.find((r) => r.threadId === threadId && ["running", "waiting"].includes(r.status));
+    const run = this.activeThreadRun(threadId);
     if (run) this.settleFailure(run, message, facts);
   }
 
@@ -1414,12 +1412,12 @@ export class RoutineManager {
     }
   }
 
-  private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId">): "ready" | "busy" | "missing" {
+  private targetState(target: Pick<RoutineRun, "target" | "groupId" | "botId"> & { threadId?: string }): "ready" | "busy" | "missing" {
     if (target.target === "room-goal") {
       if (!this.options.goalState) return "missing";
       return this.options.goalState(target.groupId, target.botId);
     }
-    return this.options.botState(target.botId);
+    return target.threadId && this.options.threadState ? this.options.threadState(target.botId, target.threadId) : this.options.botState(target.botId);
   }
 
   private missingTargetMessage(target: RoutineTarget): string {
