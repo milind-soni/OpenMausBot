@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { personKey } from "../person-key.ts";
 import { personOf } from "../replies.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { cleanDisplayName, createPersonNames } from "./person-names.ts";
+import { cleanDisplayName, createPersonNames, seedFromPairing } from "./person-names.ts";
 
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await removeTempDir(dir); });
@@ -62,5 +62,47 @@ describe("a name a person chooses on a self-hosted server", () => {
     expect(personOf(lineNames, { sender: { name: "Grace", id: personKey({ id: "", email: "grace@example.test" }) } })).toBe("Grace");
     expect(personOf(lineNames, { sender: { name: "Chrome on Mac", id: personKey({ id: "s9" }) } })).toBe("Ada Lovelace");
     expect(personOf(lineNames, {})).toBe("Ada Lovelace");
+  });
+});
+
+describe("the name an admin gives a pairing code", () => {
+  const client = { id: "phone-1", scopes: ["client" as const] };
+
+  it("names the person a chat-only device opens for, while the session keeps its device label", () => {
+    const names = createPersonNames(dataDir());
+    seedFromPairing(names, client, " Jessica ");
+    expect(names.of(client)).toBe("Jessica");
+  });
+
+  it("seeds nothing for an empty, blank, or control-character label", () => {
+    for (const label of ["", "   ", "Jessi\nca", "Jessica\u0007", "x".repeat(61)]) {
+      const names = createPersonNames(dataDir());
+      seedFromPairing(names, client, label);
+      expect(names.of(client)).toBeNull();
+    }
+  });
+
+  it("never names an admin, whose name is the server profile's", () => {
+    const names = createPersonNames(dataDir());
+    seedFromPairing(names, { id: "owner", scopes: ["admin", "client"] }, "Ada Lovelace");
+    expect(names.of({ id: "owner" })).toBeNull();
+  });
+
+  it("never seeds by address: a signed-in person is called by their own name", () => {
+    const names = createPersonNames(dataDir());
+    seedFromPairing(names, { id: "laptop", email: "grace@example.test", scopes: ["client"] }, "Grace");
+    expect(names.of({ id: "phone", email: "grace@example.test" })).toBeNull();
+  });
+
+  it("keeps a name the person already chose", () => {
+    const names = createPersonNames(dataDir());
+    names.save(client, "Jessica Alba");
+    seedFromPairing(names, client, "Jessica");
+    expect(names.of(client)).toBe("Jessica Alba");
+  });
+
+  it("logs and does not throw when saving the seeded name fails", () => {
+    const failing = { ...createPersonNames(dataDir()), save() { throw new Error("disk full"); } };
+    expect(() => seedFromPairing(failing, client, "Jessica")).not.toThrow();
   });
 });
