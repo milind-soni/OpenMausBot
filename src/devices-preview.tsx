@@ -108,8 +108,8 @@ const updates = params.get("updates") === "1" || params.has("updateAll");
 const updateAllShot = params.get("updateAll");
 const failedRun = { why: "run", status: { mode: "button", current: "0.1.171", available: true, activeTurns: 0, run: { outcome: "rolled-back", from: "0.1.171", at: now - 3 * MIN } } };
 const updateView = updateAllShot === "running" ? { running: true, rows: {
-  "engines:vps": { phase: "updating", since: now - MIN },
-  "engines:here": { phase: "engines-waiting", since: now - MIN, turns: 1 },
+  "engines:vps": { phase: "engines-waiting", since: now - MIN, turns: 1 },
+  "engines:here": { phase: "updating", since: now - MIN },
   app: { phase: "turns", since: now - MIN, turns: 1 },
 } } : updateAllShot === "done" ? { running: true, rows: {
   "engines:vps": { phase: "failed", since: now - 4 * MIN, failure: { why: "engine", engine: "Codex", reason: "npm could not reach the registry" } },
