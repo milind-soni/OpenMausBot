@@ -431,6 +431,16 @@ describe("the held-secret scrubber", () => {
     expect(held.scrub("alice signed in")).toBe("alice signed in");
   });
 
+  it("does not hold a short common-word password, whatever bot the login is scoped to", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.create({ ...at("example.com"), username: "alice", password: "test", source: "settings", bots: ["pepper"] });
+    store.create({ ...at("other.com"), username: "bob", password: "test4me", source: "settings", bots: "all" });
+    const held = new HeldSecrets(store);
+    expect(store.secretValues()).toEqual(["test4me"]);
+    expect(held.scrub("the test passed")).toBe("the test passed");
+    expect(held.scrub("test4me").includes("••••••")).toBe(true);
+  });
+
   it("masks a password a submitted form carried in a URL, with ! ' ( ) ~ percent-encoded", () => {
     const store = new VaultStore({ dataDir: dir });
     store.create({ ...at("example.com"), username: "alice", password: "Hunter2!(x)~", source: "settings", bots: "all" });

@@ -590,7 +590,14 @@ export class VaultStore {
     const data = this.read();
     return [
       ...Object.values(data.github ?? {}).map((saved) => saved.token),
-      ...data.logins.flatMap((login) => [login.password, ...(login.totp ? [login.totp.secret] : [])]),
+      ...data.logins.flatMap((login) => {
+        // A password that is a short common word would be scrubbed from every bot's text, including bots the
+        // login is not scoped to. Scrubbing it everywhere costs more than it protects, so it is not held.
+        const held: string[] = [];
+        if (heldPassword(login.password)) held.push(login.password);
+        if (login.totp) held.push(login.totp.secret);
+        return held;
+      }),
       ...(data.onePassword ? [data.onePassword.token] : []),
       ...(data.bitwarden ? [data.bitwarden.clientSecret, data.bitwarden.password] : []),
       ...(data.bitwardenSecrets ? [data.bitwardenSecrets.accessToken] : []),
@@ -603,6 +610,14 @@ export class VaultStore {
 // transcript. A screenshot cannot be scrubbed.
 
 const MIN_SECRET = 4;
+
+/** A saved password that is only letters, shorter than what a real password would be, is very likely a common
+ * word: holding it would mask that word in every bot's text, whatever bot the login is scoped to. Anything with
+ * a digit, a symbol or non-ASCII, or long enough to not be one, is still held. */
+function heldPassword(value: string): boolean {
+  return value.length >= 8 || !/^[a-z]+$/iu.test(value);
+}
+
 const CODE_MEMORY_MS = 5 * 60_000;
 const FILLED_LIMIT = 500;
 
