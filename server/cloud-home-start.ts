@@ -73,6 +73,11 @@ const SERVER_ENV_NAMES = new Set([
   "OMB_IDLE_RECLAIM",
   // The full tool results' day-old sweep (server/host/tool-results-sweep.ts), off unless the Admin sets it.
   "OMB_TOOL_RESULTS_SWEEP",
+  // Memory limits the Admin may tune per plan, each unset by default (the box's own size decides): browsers at once, idle
+  // engines, one-off helper engines and the transcript cache. Operator switches only.
+  "OMB_BROWSER_MAX_RUNNING", "OMB_IDLE_ENGINES_MAX", "OMB_BACKGROUND_TEXT_MAX", "OMB_THREAD_CACHE_MB",
+  // The per-bot memory cap (server/bot-memory-cap.ts): watch only unless the Admin sets a number of MB for a home.
+  "OMB_BOT_MEMORY_MAX_MB",
 ]);
 export function serverEnvironmentAllowed(name: string): boolean {
   return SERVER_ENV_NAMES.has(name) || name.startsWith("LC_");
