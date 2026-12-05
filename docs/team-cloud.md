@@ -798,8 +798,10 @@ exactly the bots that person owns, in every department: they are its team in its
 to it (into a notices chat of the person's own, "Problems to look at"; a notice from someone else's
 private chat goes to that person instead), and it retries their threads and changes their setup. The person's private
 chat with it is their inbox (below). A crowned bot nobody owns stays its department's Chief, as on any other server.
-On a team only admins crown a bot: **Make Chief of Staff** in its sidebar menu (never offered for a person's MausBot,
-`offersChief` in src/state/team-people.ts), or the API (`PATCH /api/bots/<id>` with `chiefOfStaff`).
+On a team only admins crown a bot directly: **Make Chief of Staff** in its sidebar menu (never offered for a person's
+MausBot, `offersChief` in src/state/team-people.ts), or the API (`PATCH /api/bots/<id>` with `chiefOfStaff`). A Chief of
+Staff can also propose crowning a bot it is in charge of with `propose_team_setup` (`chiefOfStaff`), like its other set-up
+changes; so a User asks an admin or a Chief to crown a bot that reports to them.
 
 **A person's MausBot hands work to the bots they can use.** A member's MausBot is not crowned and has no authority over any
 bot, but from a chat private to its person, with their own request behind the turn, it can hand work to any team bot that
@@ -932,8 +934,10 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   and edits every team bot, so a second admin sees a bot one admin keeps to themselves. The dialog says so ("Only the
   people above and the team's admins can find it.", "Admins can always see and edit every bot."). To keep a bot from
   someone, make them a User and also remove them from the bot's people added: access is matched by email, so an entry
-  stays after the role change, and whoever looks after the bot keeps it, so hand it to someone else first. A person's
-  own MausBot is the exception: it is theirs alone, and no admin sees it.
+  stays after the role change, and an `@domain` entry matching their address still lets them in (remove it and add
+  back anyone else it covered). A department's people see every bot in it (department-access.ts), so also take them
+  off the bot's department or move the bot to another one. Whoever looks after the bot keeps it, so hand it to someone
+  else first. A person's own MausBot is the exception: it is theirs alone, and no other admin sees it.
 - **Bot access** (its own Settings page, for a team's admins): one row per team bot (each person's own MausBot stays
   out, and the page says why: it is theirs alone, hidden from admins too) with its owner, what everyone gets and the
   faces of those added; a row opens that bot's Share dialog.
