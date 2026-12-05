@@ -297,6 +297,22 @@ function setStoredSendId(store: Store, draftId: string, send: RestoredSend | und
   }
 }
 
+/** Something else the person was writing in a conversation, kept beside the composer's drafts so a reload keeps it. */
+export function storedDraftPart(key: string, id: string): unknown {
+  return read(getStore(), key)[id];
+}
+
+export function storeDraftPart(key: string, id: string, value: unknown): void {
+  const store = getStore();
+  const values = read(store, key);
+  if (value === undefined) delete values[id];
+  else values[id] = value;
+  try {
+    store?.setItem(key, JSON.stringify(values));
+  } catch {
+  }
+}
+
 export function restoreComposerDraft(id: string, draft: DraftRestore): void {
   const store = getStore();
   setDraft(store, id, draft.text);
