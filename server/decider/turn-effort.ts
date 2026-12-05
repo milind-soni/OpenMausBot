@@ -1,4 +1,4 @@
-import { offeredEffortLevels, type EffortLevel, type ModelSelection } from "../../shared/wire.ts";
+import { isEffortLevel, offeredEffortLevels, type EffortLevel, type ModelSelection } from "../../shared/wire.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import type { AppConfig } from "../config.ts";
 import type { Message } from "../store.ts";
@@ -20,7 +20,7 @@ export function turnEffortMessage(text: string): Pick<TurnEffortSignals, "text" 
   return { text: text.replace(/<attached-(?:image|file|video)\b[^>]*?(?:\/>|>[\s\S]*?<\/attached-(?:image|file|video)>)/g, " ").replace(/\s+/g, " ").trim(), attachments };
 }
 
-type EffortInstance = Pick<ProviderInstance, "models" | "adapter">;
+type EffortInstance = Pick<ProviderInstance, "driverKind" | "models" | "adapter">;
 
 /** The previous bot turn used tools: activity after the last ask, ignoring the ask now being answered. */
 export function priorTurnUsedTools(path: readonly Pick<Message, "id" | "role" | "kind">[], currentMessageId?: string): boolean {
@@ -60,10 +60,24 @@ export async function decideTurnEffort(
   }
 }
 
+/** Devin discovers each model's effort ladder as `thought_level` variants, not effortLevels. Only Devin's effort-named
+ * variants stand in for the ladder, here and in effortAsVariant, so every other engine keeps today's levels. */
+function devinVariantEfforts(instance: EffortInstance, model: string | undefined): readonly EffortLevel[] {
+  if (instance.driverKind !== "devinAgent" || instance.adapter.capabilities.modelVariants !== true) return [];
+  const option = model ? instance.models.options.find((candidate) => candidate.id === model) : undefined;
+  return option?.variants?.map((variant) => variant.id).filter(isEffortLevel) ?? [];
+}
+
 export function turnEffortLevels(config: AppConfig, selection: Pick<ModelSelection, "model" | "effort" | "variant">, instance: EffortInstance): readonly EffortLevel[] | undefined {
-  const levels = offeredEffortLevels(instance, selection.model);
+  const offered = offeredEffortLevels(instance, selection.model);
+  const levels = offered.length ? offered : devinVariantEfforts(instance, selection.model);
   // Switched on in Helpers (off unless chosen), with an account the included relay does not stand in for.
   return deciderReady(config, "turnEffort") && autoEffortEligible(selection, levels) ? levels : undefined;
+}
+
+/** Devin carries reasoning effort as its `thought_level` variant, so a decided effort only reaches the wire as a variant the model advertises. */
+export function effortAsVariant(model: string | undefined, effort: EffortLevel | undefined, instance: EffortInstance): string | undefined {
+  return effort !== undefined && devinVariantEfforts(instance, model).includes(effort) ? effort : undefined;
 }
 
 /** undefined keeps today's behaviour: no effort flag, so a timeout, an error or an uncertain answer never changes the turn. */

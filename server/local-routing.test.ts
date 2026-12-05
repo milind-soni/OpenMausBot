@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { newBotWorksOn, shouldMountLocalComputer } from "./local-routing.ts";
+import { localComputerAllowed, newBotWorksOn, shouldMountLocalComputer } from "./local-routing.ts";
 
 describe("local computer routing", () => {
+  it("lets an engine without approval requests control this computer only at Full access", () => {
+    expect(localComputerAllowed("full-access", "full")).toBe(true);
+    expect(localComputerAllowed("full-access", "auto")).toBe(false);
+    expect(localComputerAllowed("full-access", "ask")).toBe(false);
+    expect(localComputerAllowed(true, "ask")).toBe(true);
+    expect(localComputerAllowed(false, "full")).toBe(false);
+    expect(localComputerAllowed(undefined, "full")).toBe(false);
+  });
+
   it("never lets Linux Auto fall back to the user's desktop", () => {
     expect(
       shouldMountLocalComputer({
