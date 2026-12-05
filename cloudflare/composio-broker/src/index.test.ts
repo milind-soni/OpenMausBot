@@ -13,7 +13,19 @@ import worker, {
   requestAlias,
   sha256,
 } from "./index";
-import { streamedBody } from "./test-harness";
+import { brokerHarness, streamedBody } from "./test-harness";
+
+it("rotates an installation token in place, so a leaked one does not cost the connected apps", async () => {
+  const harness = brokerHarness();
+  const owner = await harness.install();
+  expect((await harness.call(owner, "/v1/me")).status).toBe(200);
+  const rotated = await harness.call(owner, "/v1/installation/rotate-token", { method: "POST" });
+  expect(rotated.status).toBe(201);
+  const { token } = await rotated.json() as { token: string };
+  expect(token).not.toBe(owner.token);
+  expect((await harness.call(owner, "/v1/me")).status).toBe(401);
+  expect((await harness.call({ ...owner, token }, "/v1/me")).status).toBe(200);
+});
 
 const multiAccount = {
   enable: true,
