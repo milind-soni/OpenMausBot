@@ -8,7 +8,8 @@ export function instanceSupportsLocalComputer(
   const capabilities = instances.find(
     (instance) => instance.instanceId === bot.modelSelection.instanceId,
   )?.capabilities;
-  return capabilities?.localComputerMcp === true || capabilities?.computerMcp === true;
+  const local = capabilities?.localComputerMcp;
+  return local === true || local === "full-access" || capabilities?.computerMcp === true;
 }
 
 export function pageOnRemoteServer(capabilities: DesktopCapabilities): boolean {

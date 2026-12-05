@@ -36,6 +36,12 @@ describe("local computer UI eligibility", () => {
         bot,
       ),
     ).toBe(true);
+    expect(
+      instanceSupportsLocalComputer(
+        [{ ...instances[0], capabilities: { localComputerMcp: "full-access" } }] as InstanceInfo[],
+        bot,
+      ),
+    ).toBe(true);
   });
 
   it("keeps This computer selectable on macOS before CUA is granted", () => {
