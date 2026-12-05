@@ -134,6 +134,13 @@ function meteredOrSlowConnection(): boolean {
   return Boolean(conn?.saveData || conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g");
 }
 
+/** Fetches one screen now, on the same terms as the sweep below: a Cloud page that isn't on a metered link. For the
+ * screen an early tap on an always-shown control opens, which the sweep might not have reached yet. */
+export function preloadOverNetwork(screen: { preload: () => Promise<unknown> }, hostname = location.hostname): void {
+  if (LOCAL_HOSTS.has(hostname) || meteredOrSlowConnection()) return;
+  void screen.preload().catch(() => {});
+}
+
 export function preloadScreens(hostname = location.hostname): () => void {
   if (LOCAL_HOSTS.has(hostname) || meteredOrSlowConnection()) return () => {};
   let stopped = false;

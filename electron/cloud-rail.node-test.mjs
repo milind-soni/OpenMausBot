@@ -367,7 +367,7 @@ function preload(origin, { activation = false } = {}) {
 
 test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle, ＋ and checkout open only from the person's click", async () => {
   const page = preload(HOME);
-  assert.deepEqual(Object.keys(page.bridge.workspaces), ["state", "menu", "line", "places", "open", "add", "probe", "tailscalePeers", "thisComputer", "look", "color", "recolor", "remove", "rename", "makeHome", "homeOffers", "together", "onChanged", "local", "onNewLocal"]);
+  assert.deepEqual(Object.keys(page.bridge.workspaces), ["state", "menu", "line", "places", "open", "add", "probe", "tailscalePeers", "thisComputer", "look", "color", "recolor", "remove", "rename", "makeHome", "homeOffers", "settingsPlaces", "settingsMenu", "together", "onChanged", "local", "onNewLocal"]);
   assert.deepEqual(Object.keys(page.bridge.cloudAdd), ["state", "start", "reopen", "copyLink", "open", "interest", "sheet", "organization"]);
   await page.bridge.workspaces.places();
   await page.bridge.cloudAdd.state();
@@ -381,6 +381,7 @@ test("a Cloud's page gets the rail and the add sheet's narrow bridges; a circle,
   await assert.rejects(page.bridge.workspaces.color("rose"), /Choose a color/, "a page changes its place's colour only from the person's click");
   await assert.rejects(page.bridge.workspaces.recolor("vps", "rose"), /Choose a color/);
   await assert.rejects(page.bridge.workspaces.together(true), /Show bots together/, "a Cloud's page turns Show bots together only from the person's click");
+  await assert.rejects(page.bridge.workspaces.settingsMenu("ai"), /Choose a place/, "a Cloud's page shows the places menu only from the person's click");
   await assert.rejects(page.bridge.workspaces.remove("old"), /Choose Remove from list/, "Remove from list only from the person's click");
   await assert.rejects(page.bridge.workspaces.rename("vps", "Office"), /Choose Rename/, "Rename only from the person's click");
   await assert.rejects(page.bridge.workspaces.makeHome("vps"), /Choose Make my home/, "a move starts only from the person's click");
@@ -554,4 +555,18 @@ test("Back to This computer, from a saved server's sign-in page: always this com
   const none = rail({ ask, places: () => [] });
   await none.call("workspaces:this-computer");
   assert.deepEqual(none.opened, ["local"], "no rail: still This computer");
+});
+
+test("a server saved by hand says why it can't be used, as a code, once this computer's checks found it; never its address", () => {
+  const status = { vps: { id: "vps", state: "cantReach", cause: "refused", since: 0, version: null, behind: false, install: null } };
+  const places = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session(), reach: (id) => status[id] ?? null });
+  const office = places.find(place => place.id === "vps");
+  assert.equal(office.reach, "not-running");
+  assert.equal(office.offline, true);
+  assert.equal(JSON.stringify(places).includes("bots.example.test"), false);
+  status.vps = { ...status.vps, state: "signedOut" };
+  const removed = railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session(), reach: (id) => status[id] ?? null }).find(place => place.id === "vps");
+  assert.equal(removed.reach, "access-removed");
+  assert.equal(removed.offline, undefined, "it answers; only its sign-in ended");
+  assert.equal(railPlaces({ saved: saved(), home: HOME, mine: HOME, state: session() }).find(place => place.id === "vps").reach, undefined, "nothing checked yet, nothing said");
 });

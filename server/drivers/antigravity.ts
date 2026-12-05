@@ -51,6 +51,7 @@ import {
   installAntigravityRuntime,
   refuseAntigravityTooOld,
   resolveAntigravityRuntime,
+  AntigravitySetupError,
   type AntigravityRuntime,
 } from "./antigravity-runtime.ts";
 import { acpFileEditWithin } from "./permission-command.ts";
@@ -309,7 +310,7 @@ const support: AcpSupport = {
       if (runtime.harnessPath === null) {
         // A CLI that could not answer leaves `authenticated` out, which no caller reads as signed out.
         const authenticated = await nativeSignedIn(instanceId, runtime, profile).catch(() => undefined);
-        return { state: "available", version: runtime.version, nativeCli: true, ...(authenticated === undefined ? {} : { authenticated }) };
+        return { state: "available", version: runtime.version, nativeCli: true, ...(runtime.source === "path" ? { ownCli: true } : {}), ...(authenticated === undefined ? {} : { authenticated }) };
       }
       return {
         state: "available",
@@ -317,7 +318,7 @@ const support: AcpSupport = {
         authenticated: await antigravityProfileAuthenticated(profile),
       };
     } catch (error) {
-      return { state: "unavailable", reason: error instanceof Error ? error.message : String(error) };
+      return { state: "unavailable", reason: error instanceof Error ? error.message : String(error), ...(error instanceof AntigravitySetupError && error.missing ? { missing: true, ...(error.old ? { oldCli: error.old } : {}) } : {}) };
     }
   },
 
@@ -445,7 +446,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         // The engine updater (or another account's card) is installing a runtime here now.
         if (snapshot.state === "unavailable" && antigravityInstallRunning()) return { ...snapshot, installing: true };
         return snapshot.state === "unavailable" && installFailure
-          ? { ...snapshot, reason: installFailure }
+          ? { ...snapshot, reason: installFailure, missing: undefined, oldCli: undefined }
           : snapshot;
       },
       ...(antigravityManagedInstallAvailable()

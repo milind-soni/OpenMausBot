@@ -11,7 +11,8 @@ import { DATA_DIR } from "./config.ts";
 import * as composio from "./composio.ts";
 import { forgetProjectAuthConfigs } from "./composio-project.ts";
 import { forgetUserChoices } from "./composio-user-choice.ts";
-import { DISCOVERY_PAGES, decideUser, discoverUsers, personalKeyRefusal, switchUser, userForSavedKey, usersState } from "./composio-users.ts";
+import { DISCOVERY_PAGES, DISCOVERY_TTL_MS, decideUser, discoverUsers, forgetDiscoveries, offersChoice, sharedProject, rediscoverUser, switchUser, userForSavedKey, usersState } from "./composio-users.ts";
+import { saveConfig } from "./config.ts";
 import { createComposioUserRoutes } from "./routes/composio-users.ts";
 import { createConfigRoutes, type ConfigRouteDeps } from "./routes/config.ts";
 
@@ -25,6 +26,8 @@ interface FakeAccount {
   toolkit: { slug: string };
   auth_config?: { id: string; is_composio_managed: boolean };
   updated_at: string;
+  /** Composio API v3.1 `experimental.account_type`; the listing returns PRIVATE ones only unless `account_type` says otherwise. */
+  experimental?: { account_type: "PRIVATE" | "SHARED" };
 }
 
 let api: Server;
@@ -32,6 +35,7 @@ let accounts: FakeAccount[] = [];
 let authConfigs: Array<Record<string, unknown>> = [];
 let pageSize = 50;
 let refuseLimits = false;
+let holdAccounts: Promise<void> | null = null;
 const accountQueries: URLSearchParams[] = [];
 const sessions = new Map<string, Record<string, unknown>>();
 const sessionPosts: Array<Record<string, unknown>> = [];
@@ -75,9 +79,12 @@ beforeAll(async () => {
     }
     if (req.method === "GET" && path === "/connected_accounts") {
       accountQueries.push(url.searchParams);
+      if (holdAccounts) await holdAccounts;
       const users = url.searchParams.get("user_ids")?.split(",");
       const slugs = url.searchParams.get("toolkit_slugs")?.split(",");
-      const matching = accounts.filter((account) => (!users || users.includes(account.user_id ?? "")) && (!slugs || slugs.includes(account.toolkit.slug)));
+      const kind = url.searchParams.get("account_type") ?? "PRIVATE";
+      const matching = accounts.filter((account) => (!users || users.includes(account.user_id ?? "")) && (!slugs || slugs.includes(account.toolkit.slug))
+        && (kind === "ALL" || (account.experimental?.account_type ?? "PRIVATE") === kind));
       const start = Number(url.searchParams.get("cursor") ?? 0);
       // What Composio sends carries the account's credentials; none of it may reach a client.
       const items = matching.slice(start, start + pageSize).map((account) => ({ ...account, state: { val: { access_token: SECRET } }, data: { access_token: SECRET } }));
@@ -134,10 +141,12 @@ beforeEach(() => {
   rmSync(join(DATA_DIR, "composio-users.json"), { force: true });
   rmSync(join(DATA_DIR, "composio-auth-configs.json"), { force: true });
   forgetUserChoices();
+  forgetDiscoveries();
   accounts = [];
   authConfigs = [];
   pageSize = 50;
   refuseLimits = false;
+  holdAccounts = null;
   for (const list of [accountQueries, sessionPosts, deletes, configPatches, links]) list.length = 0;
   sessions.clear();
 });
@@ -153,20 +162,22 @@ async function installed(userId: string): Promise<AppConfig> {
 
 const usedUsers = () => [...new Set(accountQueries.flatMap((query) => query.get("user_ids") ? [query.get("user_ids")!] : []))];
 
-function routes(cfg: AppConfig, shared = false) {
+function routes(cfg: AppConfig, shared: boolean | (() => boolean) = false) {
   const switched: number[] = [];
+  const isShared = typeof shared === "function" ? shared : () => shared;
   const handler = createComposioUserRoutes({
     cfg: () => cfg,
-    shared: () => shared,
+    shared: isShared,
     mode: composio.connectionMode,
     state: usersState,
-    switchUser,
+    switchUser: (current, userId) => switchUser(current, userId, { shared: isShared }),
+    rediscover: (current) => rediscoverUser(current, { shared: isShared }),
     switched: () => { switched.push(1); },
   });
-  const call = async (method: "GET" | "POST", body?: unknown) => {
+  const call = async (method: "GET" | "POST", body?: unknown, path = "/api/connectors/composio-users") => {
     const replies: Array<{ status: number; body: unknown }> = [];
     await handler({
-      req: {}, res: {}, url: new URL("http://host/api/connectors/composio-users"), path: "/api/connectors/composio-users", method, auth: {},
+      req: {}, res: {}, url: new URL(`http://host${path}`), path, method, auth: {},
       json: (_res: unknown, status: number, value: unknown) => { replies.push({ status, body: value }); },
       readBody: async () => body,
     } as unknown as Parameters<typeof handler>[0]);
@@ -178,7 +189,7 @@ function routes(cfg: AppConfig, shared = false) {
 async function saveKeyThroughConfigRoute(key: string, current: AppConfig["composio"], shared = false) {
   const replies: Array<{ status: number; body: unknown }> = [];
   const deps = {
-    sharedMembership: () => shared,
+    composioProjectShared: () => shared,
     cfg: { composio: current },
     hostedModels: false,
     cloudHome: false,
@@ -226,10 +237,11 @@ describe("one Composio user holds the project's apps", () => {
 });
 
 describe("several Composio users hold apps", () => {
-  it("adopts none, lists both with default first, and the one chosen is what every call uses", async () => {
+  it("guesses none at a key save, lists each with its apps, and the one chosen is what every call uses", async () => {
     accounts = [account("pg-test-member", "notion"), account("pg-test-member", "linear"), account("pg-test-member", "figma"), account("default", "gmail")];
-    const chosen = await userForSavedKey(KEY, undefined);
-    expect(chosen).toEqual({ current: undefined, discovered: true });
+    expect(await userForSavedKey(KEY, undefined)).toEqual({ current: undefined, discovered: true });
+    accounts.push(account("pg-test-other", "slack"));
+    forgetDiscoveries();
 
     const cfg = await installed("openmausbot_this");
     const { call, switched } = routes(cfg);
@@ -238,7 +250,8 @@ describe("several Composio users hold apps", () => {
     expect(listed.body).toMatchObject({
       available: true,
       current: { userId: "openmausbot_this", apps: [], foreign: false },
-      others: [{ userId: "default", apps: ["gmail"], accounts: 1 }, { userId: "pg-test-member", apps: ["figma", "linear", "notion"], accounts: 3 }],
+      others: [{ userId: "pg-test-member", apps: ["figma", "linear", "notion"], accounts: 3 }, { userId: "default", apps: ["gmail"], accounts: 1 }, { userId: "pg-test-other" }],
+      choose: true,
     });
 
     const picked = await call("POST", { userId: "pg-test-member" });
@@ -289,11 +302,180 @@ describe("an installation whose own user already has apps", () => {
     expect((await routes(cfg).call("GET")).body).toMatchObject({ current: { userId: "openmausbot_mine", apps: ["gmail"] }, others: [{ userId: "default" }] });
   });
 
-  it("prefers the one earlier installation of this app over the person's other users", () => {
-    const users = [{ userId: "default", apps: ["gmail"], accounts: 1, overCap: [] }, { userId: "openmausbot_earlier", apps: ["slack"], accounts: 1, overCap: [] }];
-    expect(decideUser({ users, truncated: false, unattributed: 0 }, "openmausbot_new")).toEqual({ kind: "adopt", userId: "openmausbot_earlier" });
+  it("adopts no one while several users hold apps, and only from a complete listing", () => {
+    const users = [{ userId: "pg-test-1", apps: ["gmail"], accounts: 1, overCap: [] }, { userId: "openmausbot_earlier", apps: ["slack"], accounts: 1, overCap: [] }];
+    expect(decideUser({ users, truncated: false, unattributed: 0 }, "openmausbot_new")).toEqual({ kind: "ask" });
+    expect(decideUser({ users: users.slice(0, 1), truncated: false, unattributed: 0 }, "openmausbot_new")).toEqual({ kind: "adopt", userId: "pg-test-1" });
     expect(decideUser({ users: users.slice(0, 1), truncated: true, unattributed: 0 }, undefined)).toEqual({ kind: "ask" });
     expect(decideUser({ users: users.slice(0, 1), truncated: false, unattributed: 2 }, undefined)).toEqual({ kind: "ask" });
+  });
+});
+
+describe("the dashboard's user, default", () => {
+  const listed = (...ids: string[]) => ids.map((userId) => ({ userId, apps: ["gmail"], accounts: 1, overCap: [] }));
+
+  it("is no more preferred than any other user that holds apps", () => {
+    expect(decideUser({ users: listed("default", "openmausbot_earlier", "pg-test-1"), truncated: false, unattributed: 0 }, undefined)).toEqual({ kind: "ask" });
+    expect(decideUser({ users: listed("default"), truncated: true, unattributed: 4 }, undefined)).toEqual({ kind: "ask" });
+    expect(decideUser({ users: listed("default"), truncated: false, unattributed: 0 }, undefined)).toEqual({ kind: "adopt", userId: "default" });
+  });
+
+  it("never replaces a current user that holds apps, one the person picked, or one whose apps a cut-short listing may have missed", () => {
+    expect(decideUser({ users: listed("default", "openmausbot_mine"), truncated: false, unattributed: 0 }, "openmausbot_mine")).toEqual({ kind: "keep" });
+    expect(decideUser({ users: listed("default"), truncated: false, unattributed: 0 }, "openmausbot_mine", "openmausbot_mine")).toEqual({ kind: "keep" });
+    expect(decideUser({ users: listed("default"), truncated: true, unattributed: 0 }, "openmausbot_mine")).toEqual({ kind: "ask" });
+    expect(decideUser({ users: listed("default"), truncated: false, unattributed: 1 }, "openmausbot_mine")).toEqual({ kind: "ask" });
+  });
+
+  it("asks on the Apps page only while other users hold apps and the person has not picked the current one", () => {
+    const users = listed("default", "openmausbot_mine");
+    expect(offersChoice({ users }, "openmausbot_mine", undefined)).toBe(true);
+    expect(offersChoice({ users }, "openmausbot_mine", "openmausbot_mine")).toBe(false);
+    expect(offersChoice({ users }, "default", undefined)).toBe(false);
+    expect(offersChoice({ users: listed("default", "pg-test-1") }, "openmausbot_empty", undefined)).toBe(true);
+    expect(offersChoice({ users: listed("openmausbot_mine") }, "openmausbot_mine", undefined)).toBe(false);
+  });
+
+  it("is not picked at a key save while another user holds apps too", async () => {
+    accounts = [account("default", "gmail"), account("openmausbot_earlier", "slack")];
+    const replies = await saveKeyThroughConfigRoute(KEY, undefined);
+    expect(replies[0]?.status).not.toBe(400);
+    expect(sessionPosts.map((post) => post.user_id)).toEqual([expect.stringMatching(/^openmausbot_/u)]);
+  });
+
+  it("is listed on the Apps page with its apps beside the others, and one click switches, keeping the old one to go back to", async () => {
+    accounts = [account("openmausbot_mine", "slack"), account("default", "gmail"), account("default", "github"), account("pg-test-1", "notion")];
+    const cfg = await installed("openmausbot_mine");
+    const { call, switched } = routes(cfg);
+    const opened = await call("POST", undefined, "/api/connectors/composio-users/refresh");
+    expect(opened.body).toMatchObject({
+      current: { userId: "openmausbot_mine", apps: ["slack"] },
+      others: [{ userId: "default", apps: ["github", "gmail"], accounts: 2 }, { userId: "pg-test-1", apps: ["notion"], accounts: 1 }],
+      choose: true,
+    });
+    expect(cfg.composio?.userId).toBe("openmausbot_mine");
+    expect(switched).toEqual([]);
+    const used = await call("POST", { userId: "default" });
+    expect(used.body).toMatchObject({ current: { userId: "default", apps: ["github", "gmail"] }, previous: "openmausbot_mine", choose: false });
+    expect(accounts.filter((held) => held.user_id === "openmausbot_mine")).toHaveLength(1);
+    expect(deletes).toEqual([]);
+  });
+
+  it("is offered, never switched to, when the Apps page opens after apps were connected on the dashboard, and used once chosen", async () => {
+    const cfg = await installed("openmausbot_empty");
+    const { call, switched } = routes(cfg);
+    expect((await call("POST", undefined, "/api/connectors/composio-users/refresh")).body).toMatchObject({ current: { userId: "openmausbot_empty", apps: [] } });
+    accounts = [account("default", "gmail")];
+    forgetDiscoveries();
+    const opened = await call("POST", undefined, "/api/connectors/composio-users/refresh");
+    expect(opened.body).toMatchObject({ current: { userId: "openmausbot_empty", apps: [] }, others: [{ userId: "default", apps: ["gmail"] }], choose: true });
+    expect(opened.body).not.toHaveProperty("adopted");
+    expect(cfg.composio?.userId).toBe("openmausbot_empty");
+    expect(switched).toEqual([]);
+    expect((await call("POST", { userId: "default" })).status).toBe(200);
+    expect(cfg.composio?.userId).toBe("default");
+    expect(switched).toEqual([1]);
+  });
+});
+
+describe("an install upgraded from v0.1.195", () => {
+  it("keeps its own Composio user with no apps at every restart read and Apps open, while another user holds the only apps", async () => {
+    accounts = [account("someone-else", "gmail"), account("someone-else", "slack")];
+    const cfg = await installed("openmausbot_mine");
+    sessionPosts.length = 0;
+    for (let open = 0; open < 3; open += 1) {
+      forgetDiscoveries();
+      const state = await rediscoverUser(cfg);
+      expect(state.current.userId).toBe("openmausbot_mine");
+      expect(state.choose).toBe(true);
+    }
+    expect(cfg.composio?.userId).toBe("openmausbot_mine");
+    expect(sessionPosts).toEqual([]);
+    expect(usedUsers()).not.toContain("someone-else");
+  });
+});
+
+describe("a switch", () => {
+  it("is not undone by the next Apps refresh after the person switches back to a user with no apps", async () => {
+    accounts = [account("default", "gmail")];
+    const cfg = await installed("openmausbot_empty");
+    const { call } = routes(cfg);
+    expect((await call("POST", { userId: "default" })).status).toBe(200);
+    expect(cfg.composio?.userId).toBe("default");
+    expect((await call("POST", { userId: "openmausbot_empty" })).status).toBe(200);
+    forgetUserChoices();
+    forgetDiscoveries();
+    const opened = await call("POST", undefined, "/api/connectors/composio-users/refresh");
+    expect(opened.body).not.toHaveProperty("adopted");
+    expect(cfg.composio?.userId).toBe("openmausbot_empty");
+  });
+
+  it("reads shared accounts, and keeps a current user that holds only a shared one", async () => {
+    accounts = [account("default", "gmail"), account("openmausbot_mine", "slack", { experimental: { account_type: "SHARED" } })];
+    const cfg = await installed("openmausbot_mine");
+    await rediscoverUser(cfg);
+    expect(accountQueries.find((query) => !query.has("user_ids"))?.get("account_type")).toBe("ALL");
+    expect(cfg.composio?.userId).toBe("openmausbot_mine");
+  });
+
+  it("is never saved when another key was saved while it waited on Composio", async () => {
+    accounts = [account("default", "gmail")];
+    const cfg = await installed("openmausbot_empty");
+    let release!: () => void;
+    holdAccounts = new Promise<void>((resolve) => { release = resolve; });
+    const pending = switchUser(cfg, "default");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    saveConfig({ composio: { apiKey: "ak_newer", userId: "openmausbot_newer", sessionId: "trs_newer" } });
+    cfg.composio = { apiKey: "ak_newer", userId: "openmausbot_newer", sessionId: "trs_newer" };
+    holdAccounts = null;
+    release();
+    await expect(pending).rejects.toMatchObject({ status: 409 });
+    expect(cfg.composio).toEqual({ apiKey: "ak_newer", userId: "openmausbot_newer", sessionId: "trs_newer" });
+  });
+
+  it("runs one at a time, each from the user the one before left", async () => {
+    accounts = [account("default", "gmail"), account("pg-test-1", "slack")];
+    const cfg = await installed("openmausbot_this");
+    const first = switchUser(cfg, "default");
+    const second = switchUser(cfg, "pg-test-1");
+    await expect(first).resolves.toMatchObject({ current: { userId: "default" } });
+    await expect(second).resolves.toMatchObject({ current: { userId: "pg-test-1" }, previous: "default" });
+    expect(cfg.composio?.userId).toBe("pg-test-1");
+  });
+
+  it("is not saved when the server became one several people sign in to while it waited on Composio", async () => {
+    accounts = [account("default", "gmail")];
+    const cfg = await installed("openmausbot_empty");
+    let shared = false;
+    let release!: () => void;
+    holdAccounts = new Promise<void>((resolve) => { release = resolve; });
+    const pending = routes(cfg, () => shared).call("POST", { userId: "default" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    shared = true;
+    holdAccounts = null;
+    release();
+    expect((await pending).status).toBe(403);
+    expect(cfg.composio?.userId).toBe("openmausbot_empty");
+  });
+});
+
+describe("discovery", () => {
+  it("is read at most once per few minutes by startup and the Apps page, and afresh by a key save or a switch", async () => {
+    accounts = [account("default", "gmail")];
+    await discoverUsers(KEY, { now: 1_000 });
+    await discoverUsers(KEY, { now: 1_000 + DISCOVERY_TTL_MS - 1 });
+    expect(accountQueries).toHaveLength(1);
+    await discoverUsers(KEY, { now: 1_000 + DISCOVERY_TTL_MS });
+    expect(accountQueries).toHaveLength(2);
+    await userForSavedKey(KEY, undefined);
+    expect(accountQueries.length).toBeGreaterThan(2);
+  });
+
+  it("keeps no failed read", async () => {
+    await expect(discoverUsers("ak_wrong")).rejects.toThrow();
+    accounts = [account("default", "gmail")];
+    await expect(discoverUsers("ak_wrong")).rejects.toThrow();
+    expect((await discoverUsers(KEY)).users.map((user) => user.userId)).toEqual(["default"]);
   });
 });
 
@@ -390,7 +572,7 @@ describe("limits", () => {
 
   it("reads a bounded number of pages, and adopts no one from a listing it cut short", async () => {
     pageSize = 2;
-    accounts = Array.from({ length: 2 * DISCOVERY_PAGES + 6 }, (_, n) => account("default", `app${n}`));
+    accounts = Array.from({ length: 2 * DISCOVERY_PAGES + 6 }, (_, n) => account("pg-test-1", `app${n}`));
     const discovery = await discoverUsers(KEY);
     expect(accountQueries).toHaveLength(DISCOVERY_PAGES);
     expect(discovery.truncated).toBe(true);
@@ -398,13 +580,13 @@ describe("limits", () => {
   });
 
   it("offers no user Composio did not name, or whose id it could not name back, and says some went unlisted", async () => {
-    accounts = [account(undefined, "gmail"), account("a,b", "slack"), account("default", "notion")];
+    accounts = [account(undefined, "gmail"), account("a,b", "slack"), account("pg-test-1", "notion")];
     const discovery = await discoverUsers(KEY);
-    expect(discovery.users.map((user) => user.userId)).toEqual(["default"]);
+    expect(discovery.users.map((user) => user.userId)).toEqual(["pg-test-1"]);
     expect(discovery.unattributed).toBe(2);
     expect((await userForSavedKey(KEY, undefined)).current).toBeUndefined();
     const cfg = await installed("openmausbot_this");
-    expect((await routes(cfg).call("GET")).body).toMatchObject({ unattributed: true, others: [{ userId: "default" }] });
+    expect((await routes(cfg).call("GET")).body).toMatchObject({ unattributed: true, others: [{ userId: "pg-test-1" }] });
   });
 
   it("never sends an account's credentials to the client", async () => {
@@ -421,6 +603,19 @@ describe("limits", () => {
 });
 
 describe("where it is off", () => {
+  it("counts a server with a second admin, or an admin for a whole domain, as shared", () => {
+    expect(sharedProject(false, { admins: ["boss@example.test"], members: [] })).toBe(false);
+    expect(sharedProject(false, { admins: ["boss@example.test", "cto@example.test"], members: [] })).toBe(true);
+    expect(sharedProject(false, { admins: ["@example.test"], members: [] })).toBe(true);
+    expect(sharedProject(true, { admins: [], members: [] })).toBe(true);
+  });
+
+  it("never looks for users at a key save on a server with two admins", async () => {
+    accounts = [account("default", "gmail")];
+    await saveKeyThroughConfigRoute(KEY, undefined, true);
+    expect(accountQueries).toEqual([]);
+  });
+
   it("refuses on a server several people share, before any call to Composio", async () => {
     accounts = [account("default", "gmail")];
     const cfg = await installed("openmausbot_this");
@@ -443,11 +638,15 @@ describe("where it is off", () => {
     }
   });
 
-  it("explains a personal Composio key instead of saving it", async () => {
-    expect(personalKeyRefusal("uak_personal")).toMatch(/Composio Connect/u);
-    expect(personalKeyRefusal(KEY)).toBeNull();
-    const replies = await saveKeyThroughConfigRoute("uak_personal", undefined);
-    expect(replies).toEqual([{ status: 400, body: { error: expect.stringMatching(/personal Composio key/u), code: "composio_personal_key" } }]);
-    expect(sessionPosts).toEqual([]);
+  it("refuses a key with a line break without echoing it, in a save, a refresh and a switch", async () => {
+    const broken = "ak_secret_part\nX-Injected: 1";
+    const replies = await saveKeyThroughConfigRoute(broken, undefined);
+    expect(replies).toEqual([{ status: 400, body: { error: expect.stringMatching(/line break/u) } }]);
+    const { call } = routes({ composio: { apiKey: broken, userId: "openmausbot_this" } });
+    for (const reply of [await call("POST", undefined, "/api/connectors/composio-users/refresh"), await call("POST", { userId: "default" }), await call("GET")]) {
+      expect(reply.status).toBe(400);
+      expect(JSON.stringify(reply.body)).not.toContain("secret_part");
+    }
+    expect(accountQueries).toEqual([]);
   });
 });

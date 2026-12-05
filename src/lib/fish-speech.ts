@@ -2,6 +2,7 @@
 // the harness sends each clip to Fish Audio. It speaks the same five-method contract as window.ogb's speech bridge.
 import { api, ApiError } from "@/state/api";
 import { t } from "./i18n";
+import { createScreenWake } from "./screen-wake";
 
 /** `maxMs`: the longest one manual recording runs before it is heard; call turns keep their own cap. */
 type StartOptions = { endpointMs?: number; maxMs?: number };
@@ -112,6 +113,8 @@ const endListeners = new Set<(info: End) => void>();
 // Every start, stop and finish bumps this, so a late mic grant or upload can never speak for the next session.
 let generation = 0;
 let session: Session = { phase: "idle" };
+// A phone that locks itself mid-recording stops the microphone and loses the clip, so the screen stays awake while it listens.
+const screenWake = createScreenWake();
 
 const levelListeners = new Set<(rms: number) => void>();
 
@@ -138,6 +141,7 @@ function teardown() {
   if (session.phase === "listening") release(session.mic);
   if (session.phase === "transcribing") session.abort.abort();
   session = { phase: "idle" };
+  screenWake.release();
 }
 
 function micFailure(error: unknown): End {
@@ -158,12 +162,14 @@ async function upload(gen: number, frames: Float32Array[], abort: AbortControlle
     });
     if (gen !== generation) return;
     session = { phase: "idle" };
+    screenWake.release();
     // An empty final would make a call listen twice: once for it, once for the end.
     if (text?.trim()) emitTranscript({ partial: false, text });
     emitEnd(completed());
   } catch (error) {
     if (gen !== generation) return;
     session = { phase: "idle" };
+    screenWake.release();
     emitEnd({ code: 1, reason: "transcribe-failed", ...(error instanceof ApiError ? { message: error.message } : {}) });
   }
 }
@@ -174,6 +180,7 @@ function finishCapture(gen: number) {
   release(mic);
   if (!clip.spoke) {
     session = { phase: "idle" };
+    screenWake.release();
     return emitEnd(completed());
   }
   const abort = new AbortController();
@@ -222,6 +229,7 @@ export const fishSpeech: SpeechBridge = {
     mic.processor.connect(mic.context.destination);
     void mic.context.resume().catch(() => {});
     session = { phase: "listening", mic, clip };
+    screenWake.acquire();
   },
   async speechStop() {
     teardown();

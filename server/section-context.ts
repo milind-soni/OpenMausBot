@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { reorderNamesIfMoved } from "../shared/bot-order.ts";
+import { MAX_MCP_SERVERS_TOTAL } from "./mcp-registry.ts";
 import {
   DEFAULT_DEPARTMENT_COORDINATION,
   DEPARTMENT_REACHES,
@@ -71,7 +72,7 @@ const departmentBotDefaultsSchema = z.object({
     effort: z.enum(["low", "medium", "high", "max", "xhigh"]).optional(),
   }).optional(),
   approvalMode: z.enum(["ask", "auto"]).optional(),
-  mcpServers: z.array(z.string().min(1)).max(50).optional(),
+  mcpServers: z.array(z.string().min(1)).max(MAX_MCP_SERVERS_TOTAL).optional(),
   soul: z.string().max(12_000).optional(),
 });
 const sectionContextFileSchema = z.object({

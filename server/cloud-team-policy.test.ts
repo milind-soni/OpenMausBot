@@ -100,10 +100,10 @@ describe("the fetch", () => {
     timers.pop()!.run();
     await client.settled();
     expect(applied.at(-1)).toMatchObject({ allowedEngines: ["claudeAgent"] });
-    document = doc({ allowedEngines: ["grokAgent"] });
+    document = doc({ allowedEngines: ["grokBuild"] });
     client.nudge();
     await client.settled();
-    expect(applied.at(-1)).toMatchObject({ allowedEngines: ["grokAgent"] });
+    expect(applied.at(-1)).toMatchObject({ allowedEngines: ["grokBuild"] });
   });
 
   it("a kept copy applies before any answer, and an Admin that can't be reached never lapses it", async () => {
