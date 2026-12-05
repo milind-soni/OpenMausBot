@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { dataFolder, NOW, UUID } from "../testing/doctor-folders.ts";
+import { ENV_URL_VARIABLES } from "./checks/env-urls.ts";
 import { dataDoctorOutcome } from "./command.ts";
 import { runDoctor } from "./run.ts";
 import { DOCTOR_STATE_FILE, doctorAtStart, doctorSummary } from "./start.ts";
@@ -17,6 +18,15 @@ const stray = (data: string) => {
 };
 
 describe("the doctor at start", () => {
+  // The doctor reads these from the environment, so a shell that exports one must not decide a test's result.
+  const saved = new Map<string, string | undefined>();
+  beforeEach(() => {
+    for (const name of ENV_URL_VARIABLES) { saved.set(name, process.env[name]); delete process.env[name]; }
+  });
+  afterEach(() => {
+    for (const [name, value] of saved) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+  });
+
   it("runs on the first start of a version, fixes, logs a line each, records the version, and keeps a summary", () => {
     const data = dataFolder();
     const temp = stray(data);
@@ -27,7 +37,7 @@ describe("the doctor at start", () => {
     expect(doctorSummary()).toEqual(summary);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^\[doctor\] temp-files: 1 temp file .* Fixed: Moved 1 into the backup\.$/);
-    expect(lines.at(-1)).toMatch(/^\[doctor\] first start of 1\.2\.3: 9 checks, 1 fixed, 0 need a person; what was changed was copied to .*doctor-backups/);
+    expect(lines.at(-1)).toMatch(/^\[doctor\] first start of 1\.2\.3: 10 checks, 1 fixed, 0 need a person; what was changed was copied to .*doctor-backups/);
     expect(JSON.parse(readFileSync(join(data, DOCTOR_STATE_FILE), "utf8"))).toMatchObject({ version: "1.2.3" });
     // The summary names checks and counts, never a path.
     expect(JSON.stringify(summary)).not.toContain(data);
