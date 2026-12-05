@@ -6,7 +6,7 @@
 // engine says it: a TransportError for a tool call, a RelayTimeout for a read, so a lost call is latched as before.
 import { RelayTimeout, type RelayAnswer } from "./browser-relay.ts";
 import { TransportError } from "./browser-runtime.ts";
-import { RunnerRefused, type RunnerClient, type RunnerResult } from "./cloud-browser/runner.ts";
+import { RunnerRefused, type RunnerClient, type RunnerResult, type RunnerStep } from "./cloud-browser/runner.ts";
 
 /** The session's engine when it runs beside its Chrome elsewhere, else null: the home's own engine. */
 export type RemoteOf = (session: string) => RemoteEngine | null;
@@ -22,6 +22,8 @@ export interface RemoteEngine {
   screenshot(quality: number, timeoutMs: number): Promise<Buffer>;
   /** fill_login's two engine reads (`get url`, `eval <script>`), answered as inRunningBrowser answers; null for others. */
   loginEngine(args: string[]): Promise<Record<string, unknown> | null>;
+  /** A whole plan in one request (browser-plan.ts), each step's result. Throws TransportError when whether it ran is unknown. */
+  plan(steps: readonly RunnerStep[], deadlineMs: number): Promise<RunnerResult[]>;
 }
 
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null);
@@ -29,7 +31,18 @@ const UNKNOWN = "The browser did not answer in time.";
 /** The runner's own word that the engine beside Chrome exited mid-call: as the home's engine closing its connection. */
 const ENGINE_STOPPED = "the browser engine stopped";
 
-function answerOf(value: unknown): RelayAnswer {
+/** A step whose outcome is not known: skipped at the deadline, timed out, or the engine beside Chrome stopped mid-call. */
+export const lostStep = (result: RunnerResult): boolean => "skipped" in result ? result.skipped === "deadline" : result.timedOut === true || result.error === ENGINE_STOPPED;
+
+/** A tool step's result as the home's engine would give it: its MCP result, a TransportError when unknown, else its error. */
+export function stepOutcome(result: RunnerResult): unknown {
+  if (lostStep(result) || "skipped" in result) throw new TransportError(UNKNOWN);
+  if (!result.ok) throw new Error(result.error || "Browser request failed.");
+  return result.value;
+}
+
+/** A daemon command's answer in a plan's results, as relay() answers it. */
+export function answerOf(value: unknown): RelayAnswer {
   const parsed = record(value);
   const data = record(parsed?.data);
   return {
@@ -42,33 +55,31 @@ function answerOf(value: unknown): RelayAnswer {
 
 export function runnerEngine(client: RunnerClient): RemoteEngine {
   /** One step's result; `unknown` builds the error for a plan whose outcome is not known. */
-  async function one(step: Parameters<RunnerClient["plan"]>[0][number], timeoutMs: number, unknown: (message: string) => Error): Promise<Extract<RunnerResult, { ok: boolean }>> {
-    let results: RunnerResult[];
+  async function run(steps: readonly RunnerStep[], deadlineMs: number, unknown: (message: string) => Error): Promise<RunnerResult[]> {
     try {
-      results = await client.plan([step], { deadlineMs: timeoutMs });
+      return await client.plan(steps, { deadlineMs });
     } catch (error) {
       // Refused before anything ran: a plain failure. Unreachable or busy: what ran is not known.
       if (error instanceof RunnerRefused) throw new Error(error.status === 409 ? "The browser is not running. Open the page again." : `The browser refused the request: ${error.message}`);
       throw unknown(UNKNOWN);
     }
-    const result = results[0]!;
-    if ("skipped" in result || result.timedOut || result.error === ENGINE_STOPPED) throw unknown(UNKNOWN);
+  }
+  async function one(step: RunnerStep, timeoutMs: number, unknown: (message: string) => Error): Promise<Extract<RunnerResult, { ok: boolean }>> {
+    const result = (await run([step], timeoutMs, unknown))[0]!;
+    if (lostStep(result) || "skipped" in result) throw unknown(UNKNOWN);
     return result;
   }
-  const run = async (body: Record<string, unknown>, timeoutMs: number, unknown: (message: string) => Error): Promise<RelayAnswer> => {
+  const daemon = async (body: Record<string, unknown>, timeoutMs: number, unknown: (message: string) => Error): Promise<RelayAnswer> => {
     const result = await one({ kind: "command", body, timeoutMs }, timeoutMs, unknown);
     if (!result.ok && result.value === undefined) return { success: false, data: null, error: result.error ?? "The browser could not do that.", launched: false };
     return answerOf(result.value);
   };
-  const command = (body: Record<string, unknown>, timeoutMs: number) => run(body, timeoutMs, (message) => new RelayTimeout(message));
+  const command = (body: Record<string, unknown>, timeoutMs: number) => daemon(body, timeoutMs, (message) => new RelayTimeout(message));
   return {
-    async tool(name, args, timeoutMs) {
-      const result = await one({ kind: "tool", name, arguments: args, timeoutMs }, timeoutMs, (message) => new TransportError(message));
-      if (!result.ok) throw new Error(result.error || "Browser request failed.");
-      return result.value;
-    },
+    tool: async (name, args, timeoutMs) => stepOutcome(await one({ kind: "tool", name, arguments: args, timeoutMs }, timeoutMs, (message) => new TransportError(message))),
     command,
-    callCommand: (body, timeoutMs) => run(body, timeoutMs, (message) => new TransportError(message)),
+    callCommand: (body, timeoutMs) => daemon(body, timeoutMs, (message) => new TransportError(message)),
+    plan: (steps, deadlineMs) => run(steps, deadlineMs, (message) => new TransportError(message)),
     async screenshot(quality, timeoutMs) {
       let results: RunnerResult[];
       try {
