@@ -87,11 +87,21 @@ describe("Grok Build policy", () => {
 });
 
 describe("Grok Build engine", () => {
+  it("controls this computer only on a Full access turn", async () => {
+    await start();
+    const localComputer = { command: "/cua-driver", args: ["mcp"], env: {}, platform: "linux" as const, scope: "local-computer" as const };
+    for (const approvalMode of ["ask", "auto"] as const) {
+      await expect(instance!.adapter.sendTurn({ threadId: `t-${approvalMode}`, text: "click", cwd: scratch, approvalMode, integrations: { localComputer } }))
+        .rejects.toThrow(/interactive provider approvals/);
+    }
+    expect(log()).toEqual([]);
+  });
+
   it("reports signed out without a key, and refuses a turn before starting an engine", async () => {
     await start();
     const snapshot = await instance!.snapshot();
     expect(snapshot).toMatchObject({ state: "available", authenticated: false });
-    expect(instance!.adapter.capabilities.localComputerMcp).toBe(false);
+    expect(instance!.adapter.capabilities.localComputerMcp).toBe("full-access");
     const { turnId } = await instance!.adapter.sendTurn({ threadId: "t", text: "hi", cwd: scratch, approvalMode: "full" });
     await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed");
     const error = recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error");
