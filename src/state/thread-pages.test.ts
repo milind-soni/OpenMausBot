@@ -152,13 +152,32 @@ describe("the fork panel on a long thread", () => {
     let state = reduceForkPanel(opened(), actions[0] as never);
     expect(state.forkPanel?.olderPending).toBe(true);
     state = reduceForkPanel(state, { type: "forkPanelMessage", threadId: "t", message: { ...message(3), text: "patched" }, patch: true });
+    expect(ids(state.forkPanel!.messages)).toEqual(["m4", "m5"]);
     release();
     await done;
     for (const action of actions.slice(1)) state = reduceForkPanel(state, action as never);
     expect(ids(state.forkPanel!.messages)).toEqual(["m0", "m1", "m2", "m3", "m4", "m5"]);
     expect(state.forkPanel!.messages.find((row) => row.id === "m3")?.text).toBe("patched");
-    expect(state.forkPanel?.olderPending).toBe(false);
+    expect(state.forkPanel).toMatchObject({ olderPending: false, heldPatches: undefined });
     state = reduceForkPanel(state, { type: "forkPanelMessage", threadId: "t", message: { ...message(8), text: "elsewhere" }, patch: true });
     expect(state.forkPanel!.messages).toHaveLength(6);
+  });
+
+  it("lets go of a patch whose row never came in, but not of a new reply", async () => {
+    apiMock.mockResolvedValueOnce({ messages: [message(4), message(5)], hasMore: true, activeLeafId: "m5" } as never);
+    let fail!: (error: Error) => void;
+    apiMock.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }) as never);
+    const actions: Action[] = [];
+    const done = loadForkPanel("t", "load-1", (action) => actions.push(action), () => {});
+    await vi.waitFor(() => expect(actions).toHaveLength(1));
+    let state = reduceForkPanel(opened(), actions[0] as never);
+    state = reduceForkPanel(state, { type: "forkPanelMessage", threadId: "t", message: { ...message(1), text: "patched" }, patch: true });
+    state = reduceForkPanel(state, { type: "forkPanelMessage", threadId: "t", message: { ...message(9), parentId: "m5" } });
+    expect(ids(state.forkPanel!.messages)).toEqual(["m4", "m5", "m9"]);
+    fail(new Error("offline"));
+    await done;
+    for (const action of actions.slice(1)) state = reduceForkPanel(state, action as never);
+    expect(ids(state.forkPanel!.messages)).toEqual(["m4", "m5", "m9"]);
+    expect(state.forkPanel).toMatchObject({ olderPending: false, heldPatches: undefined });
   });
 });
