@@ -114,9 +114,12 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
         <ServiceIcon card={card} className="size-10 shrink-0 rounded-[8px]" />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[14px] font-semibold leading-5 text-ink">{card.label}</span>
+            <span className="min-w-0 break-words text-[14px] font-semibold leading-5 text-ink">{card.label}</span>
             {connected && !pending && (
               <Check size={13} strokeWidth={2.5} className="shrink-0 text-success" aria-label={t("apps.connected")} />
+            )}
+            {accounts.length > 1 && (
+              <span data-app-accounts={card.slug} className="shrink-0 text-[12px] leading-5 text-ink-secondary">{t("apps.accountCount", { count: accounts.length })}</span>
             )}
             {serviceStatus?.own && connected && (
               <span data-app-own={card.slug} className="shrink-0 text-[12px] leading-5 text-ink-secondary">{t("apps.onlyYou")}</span>

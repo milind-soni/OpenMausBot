@@ -326,6 +326,13 @@ describe("Apps pop-up", () => {
     if (typeof cleanup === "function") cleanup();
   });
 
+  it("gives a connected app the catalog doesn't list its own tile, counted in the header", () => {
+    fixture.overrides.set(CARDS, [card("gmail")]);
+    const { html, nodes: tree } = render();
+    expect(tree.some((node) => node.props["data-app-tile"] === "slack")).toBe(true);
+    expect(html).toContain("1 connected");
+  });
+
   it("shows an app whose only account expired as signed out, and reconnects that account under its own label", async () => {
     fixture.overrides.set(STATUS, { gmail: { connected: true, pending: false, status: "EXPIRED", accounts: [{ id: "ca_old", alias: "work", status: "EXPIRED" }] } });
     vi.mocked(api).mockClear();
@@ -700,6 +707,7 @@ describe("Apps pop-up", () => {
   });
 
   it("caps the unsearched catalog so the MCP servers stay a short scroll away", () => {
+    fixture.overrides.set(STATUS, {});
     fixture.overrides.set(CARDS, Array.from({ length: APPS_PREVIEW_COUNT + 5 }, (_, index) => card(`app${index}`)));
     const { html } = render();
     expect(html.match(/data-app-tile=/g)).toHaveLength(APPS_PREVIEW_COUNT);
