@@ -613,6 +613,25 @@ export function parseAntigravityAuthorizationUrl(authorizationUrl: string): {
   return { authorizationUrl, redirectUri, state };
 }
 
+/** The callback URL for what the person pasted. Google ends on the redirect page, but when that redirect cannot land —
+ * the browser is on another machine, or accounts were signed out and Google shows the code itself — the person is left
+ * holding only the authorization code. A bare code is turned into this sign-in's own callback address, code and state
+ * included; anything that already looks like an address is passed through. */
+export function antigravityPastedCallbackUrl(
+  pending: { redirectUri: string; state: string },
+  pasted: string,
+): string {
+  const text = pasted.trim();
+  if (/^https?:\/\//iu.test(text)) return text;
+  if (!text || text.length > 2_048 || !/^[\w./~+=%-]+$/u.test(text)) {
+    throw new Error("Paste the sign-in code Google shows, or the full address of the page Google ends on.");
+  }
+  const callback = new URL(pending.redirectUri);
+  callback.searchParams.set("code", text);
+  callback.searchParams.set("state", pending.state);
+  return callback.href;
+}
+
 export function validateAntigravityCallbackUrl(
   pending: { redirectUri: string; state: string },
   callbackUrl: string,
