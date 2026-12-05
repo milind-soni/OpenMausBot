@@ -316,6 +316,7 @@
   "server.teammates.repliedInRoom": "{bot} đã trả lời · {room}",
   "server.teammates.failed": "{bot}: thất bại: {detail}",
   "server.teammates.cancelled": "{bot}: đã hủy: {detail}",
+  "server.teammates.stopped": "{bot} — đã dừng",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "Đồng đội",
   "server.teammates.room": "Phòng",

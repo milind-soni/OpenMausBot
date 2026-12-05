@@ -647,6 +647,7 @@ describe("agents-proxy MCP surface", () => {
       "list_room_targets",
       "coordinate_bots",
       "assignment_status",
+      "handoff",
       "list_bots",
       "usage_limits",
       "list_rooms",

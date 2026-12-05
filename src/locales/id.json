@@ -515,6 +515,7 @@
   "server.teammates.repliedInRoom": "{bot} membalas · {room}",
   "server.teammates.failed": "{bot} — gagal: {detail}",
   "server.teammates.cancelled": "{bot} — dibatalkan: {detail}",
+  "server.teammates.stopped": "{bot} — dihentikan",
   "server.teammates.other": "{bot} — {status}: {detail}",
   "server.teammates.teammate": "Rekan tim",
   "server.teammates.room": "Ruang",

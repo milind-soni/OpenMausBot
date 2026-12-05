@@ -530,6 +530,7 @@
   "server.teammates.repliedInRoom": "{bot} replied · {room}",
   "server.teammates.failed": "{bot} — failed: {detail}",
   "server.teammates.cancelled": "{bot} — cancelled: {detail}",
+  "server.teammates.stopped": "{bot} — stopped",
   "server.teammates.other": "{bot} — {status}: {detail}",
   "server.teammates.teammate": "Teammate",
   "server.teammates.room": "Room",

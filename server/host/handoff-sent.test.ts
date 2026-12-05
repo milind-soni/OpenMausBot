@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import "../server-line-packs.ts";
 import { createDepartmentWall } from "../department-wall.ts";
 import { setDepartmentWall } from "../peer-roster.ts";
-import { outsideRoomNote, refusedRow, sentRow } from "./handoff-sent.ts";
+import { outsideRoomNote, refusedRow, sentRow, teammateResultRow } from "./handoff-sent.ts";
 
 const sender = { id: "chief", name: "Chief", color: "blue" };
 const recipient = { id: "buyer", name: "Buyer Research", color: "green" };
@@ -71,5 +72,13 @@ describe("a refused hand-off's row", () => {
     setDepartmentWall(createDepartmentWall({ bots: () => [atlas, finder], coordination: () => ({ enabled: false, mode: "all" }), rules: () => ({ bots: { atlas: { never: ["finder"] } } }) }));
     expect(refusedRow(undefined, atlas, finder).handoffRefused).toEqual({ botId: "finder", name: "Finder", reason: "rules" });
     setDepartmentWall(null);
+  });
+});
+
+describe("teammateResultRow", () => {
+  it("says a stopped teammate was stopped, and keeps the reason for any other cancellation", () => {
+    expect(teammateResultRow("en", { status: "cancelled", outcome: "stopped", result: "Stopped by user" }, "Writer", undefined, undefined)).toBe("Writer — stopped");
+    expect(teammateResultRow("pt-br", { status: "cancelled", outcome: "stopped", result: "Stopped by user" }, "Writer", undefined, undefined)).toBe("Writer — interrompido");
+    expect(teammateResultRow("en", { status: "cancelled", outcome: "failed", result: "Its room closed" }, "Writer", undefined, undefined)).toBe("Writer — cancelled: Its room closed");
   });
 });

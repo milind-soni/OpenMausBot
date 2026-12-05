@@ -106,6 +106,32 @@
       }
     },
     {
+      "name": "handoff",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "stop",
+              "continue"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "follow_up": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "id"
+        ]
+      }
+    },
+    {
       "name": "list_bots",
       "inputSchema": {
         "type": "object",
