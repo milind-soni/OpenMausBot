@@ -927,8 +927,13 @@ allow, folders), where it runs, its department, whom it answers to or directs, c
   until they are removed, so the levels keep working underneath for a finer switch later. Someone who can only view a
   bot sees "You can view Payroll, not chat with it." where the composer would be (and in a room with that bot), opens
   its main chat rather than a new one of their own, and is offered no New conversation. Off a team none of this shows.
+- **Who "Only people added" leaves out.** It narrows a bot for Users only: every admin, the Owner included, still sees
+  and edits every team bot, so a second admin sees a bot one admin keeps to themselves. The dialog says so ("Only the
+  people above and the team's admins can find it.", "Admins can always see and edit every bot."). To keep a bot from
+  someone, make them a User. A person's own MausBot is the exception: it is theirs alone, and no admin sees it.
 - **Bot access** (its own Settings page, for a team's admins): one row per team bot (each person's own MausBot stays
-  out) with its owner, what everyone gets and the faces of those added; a row opens that bot's Share dialog.
+  out, and the page says why: it is theirs alone, hidden from admins too) with its owner, what everyone gets and the
+  faces of those added; a row opens that bot's Share dialog.
   Everyone's access reads as one column, "Everyone can use it" or "Only people added". By person lists each User, and
   opening one shows their bots, each with Remove where they were added. The same sharing as the Share dialog, applied at
   once with Undo. Editing a bot stays with admins and its owner; "Ask Ada to chat" stays (below).
