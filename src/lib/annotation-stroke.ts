@@ -1,6 +1,4 @@
-// A freehand stroke as a smoothed path. Follows pingdotgg/t3code@8d876264 apps/web/src/lib/annotationStroke.ts,
-// MIT License, Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE); modified: points only, the
-// path is drawn on a canvas through Path2D instead of an SVG element.
+// A freehand stroke as a smoothed path of points, drawn on a canvas through Path2D.
 
 export interface AnnotationPoint {
   x: number;

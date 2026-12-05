@@ -10,7 +10,6 @@ import { useSettingsShell } from "../settings-shell";
 const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
   skillBurger: { title: "settings.features.skillBurger", line: "settings.features.skillBurgerLine" },
   threadTabs: { title: "settings.features.threadTabs", line: "settings.features.threadTabsLine" },
-  browserAnnotate: { title: "settings.features.browserAnnotate", line: "settings.features.browserAnnotateLine" },
   suggestedReplies: { title: "settings.features.suggestedReplies", line: "settings.features.suggestedRepliesLine" },
   skillsLibrary: { title: "settings.features.skillsLibrary", line: "settings.features.skillsLibraryLine" },
   promotions: { title: "settings.features.promotions", line: "settings.features.promotionsLine" },
@@ -54,7 +53,6 @@ export function FeaturesPage() {
       <SettingsRows>
         <FeatureRow name="skillBurger" />
         <FeatureRow name="threadTabs" />
-        <FeatureRow name="browserAnnotate" />
         <FeatureRow name="suggestedReplies" />
         {ctx.advanced && <FeatureRow name="skillsLibrary" />}
         <FeatureRow name="promotions" />

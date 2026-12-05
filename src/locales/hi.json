@@ -3990,8 +3990,6 @@
   "settings.features.skillBurgerLine": "किसी बॉट के रन को ऐसे चरणों के रूप में सहेजें जिन्हें आप फिर से चला सकें",
   "settings.features.threadTabs": "थ्रेड टैब",
   "settings.features.threadTabsLine": "चैट के ऊपर बॉट के थ्रेड टैब के रूप में दिखाएँ",
-  "settings.features.browserAnnotate": "ब्राउज़र पर दिखाएं",
-  "settings.features.browserAnnotateLine": "बॉट के ब्राउज़र पेज के किसी हिस्से को दिखाएं, कोई क्षेत्र चिह्नित करें या उस पर बनाएं, और उसे अपने अगले संदेश के साथ भेजें",
   "browser.annotate.open": "पेज पर दिखाएं",
   "browser.annotate.toolbar": "दिखाने के टूल",
   "browser.annotate.pen": "पेन",

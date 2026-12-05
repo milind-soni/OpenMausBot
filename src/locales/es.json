@@ -6715,8 +6715,6 @@
   "settings.features.skillBurgerLine": "Guarda la ejecución de un bot como pasos que puedes volver a ejecutar",
   "settings.features.threadTabs": "Pestañas de hilos",
   "settings.features.threadTabsLine": "Muestra los hilos de un bot como pestañas sobre el chat",
-  "settings.features.browserAnnotate": "Señalar en el navegador",
-  "settings.features.browserAnnotateLine": "Señala una parte de la página del navegador del bot, marca un área o dibuja sobre ella y envíala con tu próximo mensaje",
   "browser.annotate.open": "Señalar en la página",
   "browser.annotate.toolbar": "Herramientas para señalar",
   "browser.annotate.pen": "Lápiz",

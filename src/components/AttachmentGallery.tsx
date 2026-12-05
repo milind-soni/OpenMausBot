@@ -21,6 +21,7 @@ import {
 import { useRevealOriginalMenu } from "./RevealOriginalMenu";
 import { WhatChangedButton } from "./WhatChangedButton";
 import { useEditSources } from "@/lib/use-edit-sources";
+import { isPickPicture } from "./browser/annotation-target";
 
 export interface GalleryFile extends TranscriptFileAttachment {
   linked?: boolean;
@@ -552,7 +553,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
         <div className={cn("grid gap-2", media.length === 1 ? "grid-cols-1" : "grid-cols-2")}>
           {media.map((item) => item.kind === "image" ? (
             <div key={item.key} className="min-w-0" title={item.image.name} {...reveal.targetProps(item.source)}>
-              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={() => setSelected(item.image)} whole className="max-h-[min(var(--image-h,18rem),18rem)] max-w-[var(--image-w,100%)] rounded-2xl border-0 bg-transparent" />
+              <AttachmentThumbnail key={item.image.src} image={item.image} eager={eager} onPreview={() => setSelected(item.image)} {...(isPickPicture(item.image.name) ? { whole: true, className: "max-h-[min(var(--image-h,18rem),18rem)] max-w-[var(--image-w,100%)] rounded-2xl border-0 bg-transparent" } : { className: "max-h-72 rounded-2xl border-0 bg-transparent" })} />
             </div>
           ) : item.kind === "video" && message ? (
             <span key={`${message.threadId}:${message.messageId}:${item.key}`} className="contents" {...reveal.targetProps(item.source)}><VideoAttachment file={item.file} message={message} /></span>

@@ -12552,8 +12552,6 @@
   "settings.features.skillBurgerLine": "ボットの実行を、もう一度実行できる手順として保存します",
   "settings.features.threadTabs": "スレッドのタブ",
   "settings.features.threadTabsLine": "ボットのスレッドをチャットの上にタブで表示します",
-  "settings.features.browserAnnotate": "ブラウザを指し示す",
-  "settings.features.browserAnnotateLine": "ボットのブラウザページの一部を指し示したり、範囲を囲んだり、上に描いたりして、次のメッセージと一緒に送ります",
   "browser.annotate.open": "ページを指し示す",
   "browser.annotate.toolbar": "指し示すツール",
   "browser.annotate.pen": "ペン",

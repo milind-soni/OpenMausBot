@@ -12632,8 +12632,6 @@
   "settings.features.skillBurgerLine": "Salva a execução de um bot como etapas que você pode executar de novo",
   "settings.features.threadTabs": "Abas de conversas",
   "settings.features.threadTabsLine": "Mostra as conversas de um bot como abas acima do chat",
-  "settings.features.browserAnnotate": "Apontar no navegador",
-  "settings.features.browserAnnotateLine": "Aponte uma parte da página do navegador do bot, marque uma área ou desenhe nela e envie com sua próxima mensagem",
   "browser.annotate.open": "Apontar na página",
   "browser.annotate.toolbar": "Ferramentas para apontar",
   "browser.annotate.pen": "Caneta",

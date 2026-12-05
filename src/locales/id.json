@@ -12441,8 +12441,6 @@
   "settings.features.skillBurgerLine": "Simpan eksekusi bot sebagai langkah-langkah yang dapat Anda jalankan lagi",
   "settings.features.threadTabs": "Tab percakapan",
   "settings.features.threadTabsLine": "Tampilkan percakapan bot sebagai tab di atas obrolan",
-  "settings.features.browserAnnotate": "Tunjuk di browser",
-  "settings.features.browserAnnotateLine": "Tunjuk bagian halaman browser bot, tandai area, atau gambar di atasnya, lalu kirim bersama pesan berikutnya",
   "browser.annotate.open": "Tunjuk di halaman",
   "browser.annotate.toolbar": "Alat tunjuk",
   "browser.annotate.pen": "Pena",

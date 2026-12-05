@@ -7924,8 +7924,6 @@
   "settings.features.skillBurgerLine": "봇의 실행을 다시 실행할 수 있는 단계로 저장해요",
   "settings.features.threadTabs": "스레드 탭",
   "settings.features.threadTabsLine": "봇의 스레드를 채팅 위에 탭으로 보여줘요",
-  "settings.features.browserAnnotate": "브라우저 가리키기",
-  "settings.features.browserAnnotateLine": "봇의 브라우저 페이지 일부를 가리키거나 영역을 표시하거나 그 위에 그린 뒤 다음 메시지와 함께 보내세요",
   "browser.annotate.open": "페이지 가리키기",
   "browser.annotate.toolbar": "가리키기 도구",
   "browser.annotate.pen": "펜",

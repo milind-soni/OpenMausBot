@@ -4132,8 +4132,6 @@
   "settings.features.skillBurgerLine": "Enregistre l'exécution d'un bot en étapes que tu peux relancer",
   "settings.features.threadTabs": "Onglets de fils",
   "settings.features.threadTabsLine": "Affiche les fils d'un bot en onglets au-dessus du chat",
-  "settings.features.browserAnnotate": "Montrer dans le navigateur",
-  "settings.features.browserAnnotateLine": "Montrez une partie de la page du navigateur du bot, marquez une zone ou dessinez dessus, et envoyez-la avec votre prochain message",
   "browser.annotate.open": "Montrer sur la page",
   "browser.annotate.toolbar": "Outils pour montrer",
   "browser.annotate.pen": "Stylo",

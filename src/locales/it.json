@@ -12240,8 +12240,6 @@
   "settings.features.skillBurgerLine": "Salva l'esecuzione di un bot come passaggi da rieseguire",
   "settings.features.threadTabs": "Schede dei thread",
   "settings.features.threadTabsLine": "Mostra i thread di un bot come schede sopra la chat",
-  "settings.features.browserAnnotate": "Indica nel browser",
-  "settings.features.browserAnnotateLine": "Indica una parte della pagina del browser del bot, segna un'area o disegnaci sopra e inviala con il tuo prossimo messaggio",
   "browser.annotate.open": "Indica sulla pagina",
   "browser.annotate.toolbar": "Strumenti per indicare",
   "browser.annotate.pen": "Penna",

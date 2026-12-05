@@ -25,7 +25,6 @@ import { useNativeViewObscured } from "@/lib/native-view-obscured";
 import { CookieImportDialog, cookieImportAvailable, siteOfAddress } from "./browser/cookie-import";
 import { AnnotateLayer } from "./browser/AnnotateLayer";
 import { givePick, pagePickFrom, useAnnotationTarget } from "./browser/annotation-target";
-import { useFeature } from "@/lib/use-feature";
 import { randomUuid } from "@/lib/random-uuid";
 import type { PagePick } from "../../shared/browser-pick";
 
@@ -87,7 +86,6 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const [showTyping, setShowTyping] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const annotation = useAnnotationTarget(bot.id, bot.threadId);
-  const annotateOn = useFeature("browserAnnotate");
   const [masked, setMasked] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -375,7 +373,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const typingReady = connected && you;
   const obscured = useNativeViewObscured(showProfiles || showTyping || showImport, paneMode);
   const profile = state.config?.browserProfiles?.find((candidate) => candidate.id === bot.browserProfile);
-  const annotatable = annotateOn && shown && connected && !pageNotFromFrames.current && !asleep && !gone && !starting && !heldElsewhere;
+  const annotatable = shown && connected && !pageNotFromFrames.current && !asleep && !gone && !starting && !heldElsewhere;
   const importable = cookieImportAvailable(state.config) && bot.browserProfile !== "guest"
     && !(profile?.browser === "chrome" && state.config?.browserEngine?.myChrome === true);
   // A page's alert, confirm or prompt is answered in the panel's own card, under where the native pane would be.

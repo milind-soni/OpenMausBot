@@ -7460,8 +7460,6 @@
   "settings.features.skillBurgerLine": "Сохраняет работу бота как шаги, которые можно запустить снова",
   "settings.features.threadTabs": "Вкладки веток",
   "settings.features.threadTabsLine": "Показывает ветки бота вкладками над чатом",
-  "settings.features.browserAnnotate": "Указывать в браузере",
-  "settings.features.browserAnnotateLine": "Укажите часть страницы в браузере бота, отметьте область или нарисуйте на ней и отправьте со следующим сообщением",
   "browser.annotate.open": "Указать на странице",
   "browser.annotate.toolbar": "Инструменты указания",
   "browser.annotate.pen": "Перо",

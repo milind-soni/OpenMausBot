@@ -7,11 +7,10 @@ import { addStrokePoint, startStroke, strokePath } from "@/lib/annotation-stroke
 import { addBrowserPick, attachedNames, browserPicksFor, removeBrowserPick, takeAllPointed, takeBrowserPicks } from "@/lib/browser-picks";
 import { addPointedChip, takePointedChips } from "@/lib/pointed-chips";
 import { useDraftFileOffers } from "@/lib/drafts";
-import { browserAnnotateEnabled } from "@/lib/feature-flags";
 import type { BrowserPick, PagePick } from "../../../shared/browser-pick";
 import { PointedChips } from "../app/PointedChips";
 import { AnnotateLayer, cropFrame, fractionOf, PICTURE_MAX, type AskPage } from "./AnnotateLayer";
-import { givePick, pictureName, useAnnotationTarget } from "./annotation-target";
+import { givePick, isPickPicture, pictureName, useAnnotationTarget } from "./annotation-target";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -36,14 +35,6 @@ const layerProps = (overrides: Partial<Parameters<typeof AnnotateLayer>[0]> = {}
 
 const AREA: BrowserPick = { kind: "browser", what: "area", pageUrl: PAGE.url, title: "", viewport: { width: 1280, height: 800 }, rect: { x: 0, y: 0, width: 10, height: 10 } };
 
-describe("the Point at the browser switch", () => {
-  it("is off unless config.json turns it on", () => {
-    expect(browserAnnotateEnabled(null)).toBe(false);
-    expect(browserAnnotateEnabled({ features: {} })).toBe(false);
-    expect(browserAnnotateEnabled({ features: { browserAnnotate: true } })).toBe(true);
-  });
-});
-
 describe("annotation strokes", () => {
   it("smooths through the middle of each pair of points and ends on the last one", () => {
     const stroke = startStroke({ x: 0, y: 0 });
@@ -57,6 +48,9 @@ describe("a pick's picture", () => {
   it("is named by the page's site and what was picked, and nothing for an address that is not one", () => {
     expect(pictureName({ what: "element", pageUrl: "https://example.com/a?b" }, "ab12")).toBe("example.com-element-ab12.png");
     expect(pictureName({ what: "drawing", pageUrl: "not a url" }, "x")).toBe("page-drawing-x.png");
+    expect(isPickPicture(pictureName({ what: "area", pageUrl: "https://example.com/" }, "0a1b2c3d"))).toBe(true);
+    expect(isPickPicture("holiday.png")).toBe(false);
+    expect(isPickPicture(undefined)).toBe(false);
   });
 
   it("is cut from the frame no larger than reading it needs, and its canvas lets its pixels go at once", async () => {

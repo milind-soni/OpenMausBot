@@ -12209,8 +12209,6 @@
   "settings.features.skillBurgerLine": "บันทึกรอบการทำงานของบอทเป็นขั้นตอนที่เรียกใช้ซ้ำได้",
   "settings.features.threadTabs": "แท็บเธรด",
   "settings.features.threadTabsLine": "แสดงเธรดของบอทเป็นแท็บเหนือแชต",
-  "settings.features.browserAnnotate": "ชี้ตำแหน่งในเบราว์เซอร์",
-  "settings.features.browserAnnotateLine": "ชี้ส่วนหนึ่งของหน้าเบราว์เซอร์ของบอท ทำเครื่องหมายพื้นที่ หรือวาดลงไป แล้วส่งไปพร้อมข้อความถัดไป",
   "browser.annotate.open": "ชี้ตำแหน่งบนหน้า",
   "browser.annotate.toolbar": "เครื่องมือชี้ตำแหน่ง",
   "browser.annotate.pen": "ปากกา",

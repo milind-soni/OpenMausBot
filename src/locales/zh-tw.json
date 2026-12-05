@@ -10545,8 +10545,6 @@
   "settings.features.skillBurgerLine": "把機器人的一次執行儲存為可再次執行的步驟",
   "settings.features.threadTabs": "對話分頁",
   "settings.features.threadTabsLine": "在聊天上方以分頁顯示機器人的對話",
-  "settings.features.browserAnnotate": "在瀏覽器中指出",
-  "settings.features.browserAnnotateLine": "指出機器人瀏覽器頁面的某一部分、框出區域或在上面繪圖，並隨下一則訊息傳送",
   "browser.annotate.open": "在頁面上指出",
   "browser.annotate.toolbar": "指出工具",
   "browser.annotate.pen": "畫筆",

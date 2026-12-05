@@ -47,7 +47,7 @@ export function MoreMenu({ stream, ready, typing, setting, zoom, pip, onViewport
   onSecret: () => void;
   /** Only where this app can import a sign-in into this bot's browser. */
   onImport?: () => void;
-  /** Only while drawing on the page is turned on and the page shows as streamed pictures. */
+  /** Only while the page shows as streamed pictures. */
   onAnnotate?: () => void;
   onReconnect: () => void;
   onRestart: () => void;

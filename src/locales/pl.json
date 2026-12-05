@@ -7406,8 +7406,6 @@
   "settings.features.skillBurgerLine": "Zapisuje przebieg pracy bota jako kroki, które można uruchomić ponownie",
   "settings.features.threadTabs": "Karty wątków",
   "settings.features.threadTabsLine": "Pokazuje wątki bota jako karty nad czatem",
-  "settings.features.browserAnnotate": "Wskazywanie w przeglądarce",
-  "settings.features.browserAnnotateLine": "Wskaż część strony w przeglądarce bota, zaznacz obszar lub rysuj na niej i wyślij to z następną wiadomością",
   "browser.annotate.open": "Wskaż na stronie",
   "browser.annotate.toolbar": "Narzędzia wskazywania",
   "browser.annotate.pen": "Pióro",

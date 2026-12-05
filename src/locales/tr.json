@@ -6208,8 +6208,6 @@
   "settings.features.skillBurgerLine": "Bir botun çalışmasını yeniden çalıştırabileceğin adımlar olarak kaydeder",
   "settings.features.threadTabs": "Konuşma sekmeleri",
   "settings.features.threadTabsLine": "Bir botun konuşmalarını sohbetin üstünde sekmeler olarak gösterir",
-  "settings.features.browserAnnotate": "Tarayıcıda göster",
-  "settings.features.browserAnnotateLine": "Botun tarayıcı sayfasının bir bölümünü göster, bir alanı işaretle ya da üzerine çiz ve sonraki mesajınla gönder",
   "browser.annotate.open": "Sayfada göster",
   "browser.annotate.toolbar": "Gösterme araçları",
   "browser.annotate.pen": "Kalem",

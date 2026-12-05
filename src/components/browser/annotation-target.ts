@@ -20,6 +20,9 @@ export function pictureName(pick: Pick<BrowserPick, "what" | "pageUrl">, unique:
   return `${site || "page"}-${pick.what}-${unique}.png`;
 }
 
+/** Whether an attachment is a pick's picture as givePick names it: a sent message shows it whole, in its own shape. */
+export const isPickPicture = (name: string | undefined): boolean => /^[\w.-]+-(?:element|area|drawing)-[0-9a-f]{8}\.png$/.test(name ?? "");
+
 /** Puts a pick in its conversation's message box as a chip, its picture beside it as an attachment. False when no
  * message box shows that conversation, and then nothing is left behind. */
 export function givePick(target: AnnotationTarget, pick: BrowserPick, picture: Blob | null): boolean {

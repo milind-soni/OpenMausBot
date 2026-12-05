@@ -12683,8 +12683,6 @@
   "settings.features.skillBurgerLine": "Save a bot's run as steps you can run again",
   "settings.features.threadTabs": "Thread tabs",
   "settings.features.threadTabsLine": "Show a bot's threads as tabs above the chat",
-  "settings.features.browserAnnotate": "Point at the browser",
-  "settings.features.browserAnnotateLine": "Point at a part of the bot's browser page, mark an area or draw on it, and send it with your next message",
   "browser.annotate.open": "Point at page",
   "browser.annotate.toolbar": "Pointing tools",
   "browser.annotate.pen": "Pen",

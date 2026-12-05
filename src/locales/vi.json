@@ -6207,8 +6207,6 @@
   "settings.features.skillBurgerLine": "Lưu một lần chạy của bot thành các bước bạn có thể chạy lại",
   "settings.features.threadTabs": "Thẻ luồng",
   "settings.features.threadTabsLine": "Hiển thị các luồng của bot thành thẻ phía trên khung chat",
-  "settings.features.browserAnnotate": "Chỉ vào trình duyệt",
-  "settings.features.browserAnnotateLine": "Chỉ vào một phần trang trình duyệt của bot, đánh dấu một vùng hoặc vẽ lên đó, rồi gửi kèm tin nhắn tiếp theo",
   "browser.annotate.open": "Chỉ vào trang",
   "browser.annotate.toolbar": "Công cụ chỉ",
   "browser.annotate.pen": "Bút",

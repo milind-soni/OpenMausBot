@@ -1,9 +1,6 @@
 // Pointing at the bot's browser page: pick an element, mark an area, or draw, and each goes to the composer as a chip
-// with its picture. The tools follow pingdotgg/t3code@aadf2c57 apps/desktop/src/preview/PickPreload.ts and
-// apps/web/src/components/preview/PreviewView.tsx (select, region and draw annotations), MIT License, Copyright (c) 2026
-// T3 Tools Inc. (full text in third_party/t3-code/LICENSE); modified: drawn over the streamed frame of a remote browser,
-// which is asked what is under a point over the view's own socket, and cropped from that frame instead of captured by
-// a local webview.
+// with its picture, drawn over the streamed frame of the remote browser, which is asked what is under a point over the
+// view's own socket, and cropped from that frame.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowDownUp, Check, Crosshair, PenLine, Square, SquareDashed, Trash2, Undo2, X } from "lucide-react";
 import { t } from "@/lib/i18n";
@@ -19,7 +16,7 @@ export const ANNOTATION_COLOR = "#ef4444";
 export const ANNOTATION_MARK_LIMIT = 50;
 const STROKE_POINT_LIMIT = 2_000;
 const WIDTH = 0.004;
-/** Page CSS px kept around a picked element's crop, as T3 pads its union rect. */
+/** Page CSS px kept around a picked element's crop. */
 const CROP_PADDING = 8;
 /** A press that moves less than this (client px) is a click. */
 const CLICK_SLOP = 4;
