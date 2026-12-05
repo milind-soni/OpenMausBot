@@ -11,6 +11,7 @@ import { HELD_SECRET_MASK } from "../shared/redact.ts";
 import { LOGIN_FIELD_MAX, LOGIN_HOSTS_MAX, loginMatchesHost, loginPlace, loginSite, loginUsableBy, type BitwardenCredentials, type BitwardenSecretsCredentials, type LoginBots, type LoginPlace, type LoginSummary } from "../shared/logins.ts";
 import { VAULT_SECRET_NAME_MAX, vaultNameKey, type VaultSecret } from "../shared/vault.ts";
 import { writeFileAtomic } from "./atomic.ts";
+import { baseBotId } from "./audience.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import type { TotpKey } from "./totp.ts";
 import { STORED_VAULT_VALUE_MAX_BYTES, VAULT_VALUE_MAX_BYTES } from "./vault/value-limits.ts";
@@ -634,7 +635,8 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-const visibleTo = (bots: LoginBots, botId?: string): boolean => !botId || loginUsableBy({ bots }, botId);
+// A room or member memory layer belongs to its base bot, so a scoped value follows that bot into the layer.
+const visibleTo = (bots: LoginBots, botId?: string): boolean => !botId || loginUsableBy({ bots }, baseBotId(botId));
 const widen = (bots: LoginBots | undefined, more: LoginBots): LoginBots => bots === undefined ? more : bots === "all" || more === "all" ? "all" : [...new Set([...bots, ...more])];
 
 export class HeldSecrets {
@@ -653,8 +655,10 @@ export class HeldSecrets {
   remember(value: string, kind: "password" | "code", bots: LoginBots = "all"): void {
     if (!value) return;
     if (kind === "code") {
+      const now = this.now();
       const previous = this.codes.get(value);
-      this.codes.set(value, { until: this.now() + CODE_MEMORY_MS, bots: widen(previous?.bots, bots) });
+      const stillHeld = previous && previous.until > now ? previous.bots : undefined;
+      this.codes.set(value, { until: now + CODE_MEMORY_MS, bots: widen(stillHeld, bots) });
       return;
     }
     if (value.length < MIN_SECRET) return;

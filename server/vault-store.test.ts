@@ -478,6 +478,19 @@ describe("the held-secret scrubber", () => {
     expect(held.scrub("x fake-scoped-pass y")).toBe(`x ${HELD_SECRET_MASK} y`);
   });
 
+  it("reads a room or member memory layer as the bot that owns it", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.create({ ...at("example.com"), username: "alice", password: "fake-layered-pass", source: "settings", bots: ["bot-a"] });
+    expect(store.secretValuesFor("bot-a--room-r1")).toContain("fake-layered-pass");
+    expect(store.secretValuesFor("bot-b--member-p1")).not.toContain("fake-layered-pass");
+
+    const held = new HeldSecrets(store);
+    expect(held.scrub("x fake-layered-pass y", "bot-a--room-r1")).toBe(`x ${HELD_SECRET_MASK} y`);
+    expect(held.scrub("x fake-layered-pass y", "bot-b--member-p1")).toBe("x fake-layered-pass y");
+    held.remember("fake-filled-pass", "password", ["bot-a"]);
+    expect(held.scrub("x fake-filled-pass y", "bot-a--member-p1")).toBe(`x ${HELD_SECRET_MASK} y`);
+  });
+
   it("remembers a filled password or code only for the bots its login is kept to, and a later broader fill widens it", () => {
     const held = new HeldSecrets(new VaultStore({ dataDir: dir }));
     held.remember("fake-filled-pass", "password", ["bot-a"]);
@@ -492,6 +505,16 @@ describe("the held-secret scrubber", () => {
     held.remember("492039", "code", "all");
     expect(held.scrub("x fake-filled-pass y", "bot-b")).toBe(`x ${HELD_SECRET_MASK} y`);
     expect(held.scrub("Code 492039 accepted", "bot-b")).toBe(`Code ${HELD_SECRET_MASK} accepted`);
+  });
+
+  it("drops an expired code's earlier bot scope when the code is remembered again", () => {
+    let now = 0;
+    const held = new HeldSecrets(new VaultStore({ dataDir: dir }), () => now);
+    held.remember("492039", "code", ["bot-a"]);
+    now = 6 * 60_000;
+    held.remember("492039", "code", ["bot-b"]);
+    expect(held.scrub("Code 492039 accepted", "bot-b")).toBe(`Code ${HELD_SECRET_MASK} accepted`);
+    expect(held.scrub("Code 492039 accepted", "bot-a")).toBe("Code 492039 accepted");
   });
 
   it("scrubs a bot-authored message for the bot whose text it is", () => {

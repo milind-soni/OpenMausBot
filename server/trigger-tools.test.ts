@@ -100,6 +100,13 @@ describe("listTriggers", () => {
     expect(listTriggers({ botId: "bot-b", triggerId: "r1", routines: [routine("r1", "bot-a")], webhooks: [], runs, timeZone: "UTC", now }).error)
       .toContain("No trigger with that id belongs to this bot");
   });
+
+  it("does not show a moved routine's runs from its previous bot", () => {
+    const runs = [run("x1", "r1", "bot-a", "new bot output"), run("x0", "r1", "bot-b", "old bot output")];
+    const one = listTriggers({ botId: "bot-a", triggerId: "r1", routines: [routine("r1", "bot-a")], webhooks: [], runs, timeZone: "UTC", now });
+    expect(one.trigger!.recentFires!.map((fire) => fire.id)).toEqual(["x1"]);
+    expect(JSON.stringify(one)).not.toContain("old bot output");
+  });
 });
 
 describe("parseTriggerRequest", () => {
