@@ -4,6 +4,7 @@ import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared
 import { normalizeConnectorScopes, widensConnectorScopes } from "../../shared/connector-scopes.ts";
 import { isBotLiveVoice } from "../../shared/live-call.ts";
 import { normalizeOutboundPolicy } from "../../shared/outbound.ts";
+import { sameModelSelection } from "../../shared/thread-model.ts";
 import { normalizePhoneApps } from "../../shared/phone-apps.ts";
 import { parseToolScope, toolScopeWidens } from "../../shared/tool-scope.ts";
 import type { MemoryModelSelection } from "../../shared/memory-model.ts";
@@ -243,6 +244,29 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         }
       }
       if (normalizedSelection) patch.modelSelection = normalizedSelection;
+      if (body.imageModelSelection !== undefined) {
+        if (body.imageModelSelection === null) patch.imageModelSelection = undefined;
+        else {
+          const checked = checkedModelSelection(body.imageModelSelection);
+          if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+          const imageInstance = registry.get(checked.selection.instanceId);
+          if (!imageInstance) return json(res, 400, { error: `image engine "${checked.selection.instanceId}" is not available` });
+          if (imageInstance.adapter.capabilities.images !== true || imageInstance.adapter.capabilities.nativeImageInput !== true) {
+            return json(res, 400, { error: "This AI cannot receive images." });
+          }
+          const primarySelection = normalizedSelection ?? existingBot?.modelSelection;
+          const primaryInstance = primarySelection ? registry.get(primarySelection.instanceId) : null;
+          const incompatible = primaryInstance && recoveryCapabilityError(
+            { driverKind: primaryInstance.driverKind, capabilities: primaryInstance.adapter.capabilities },
+            { driverKind: imageInstance.driverKind, capabilities: imageInstance.adapter.capabilities },
+          );
+          if (incompatible) return json(res, 400, { error: incompatible });
+          if (existingBot && !supportsApprovalMode(checked.selection, approvalModeFor(existingBot))) {
+            return json(res, 400, { error: "This image AI does not support this bot's approval level." });
+          }
+          patch.imageModelSelection = sameModelSelection(checked.selection, primarySelection) ? undefined : checked.selection;
+        }
+      }
       // null/"" clears; the id is not checked against the transcript.
       if (body.pinnedMessageId !== undefined) {
         if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;
