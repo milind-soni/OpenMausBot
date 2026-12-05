@@ -67,6 +67,14 @@ describe("a click on a bot's row or tile", () => {
     ]);
   });
 
+  it("reloads the thread instead of focusing another branch's wait when the page lacks the selected branch", () => {
+    const bot = { ...waiting, hasMore: true, activeLeafId: "branch-question", messages: [{ ...question, id: "other-branch", at: 2 }] };
+    expect(opened(bot, false, true)).toEqual([
+      { type: "select", id: "cos" },
+      { type: "switchTask", botId: "cos", threadId: "main", focusWait: true },
+    ]);
+  });
+
   it("does not jump to an answered question or one the person wrote past", () => {
     const answered: Message = { ...question, id: "answered", card: { ...question.card!, answered: "Weekly" } };
     const reply: Message = { id: "reply", at: 3, role: "user", kind: "text", text: "Send me the weekly report." };

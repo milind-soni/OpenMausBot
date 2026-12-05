@@ -115,8 +115,11 @@ function waitingThread(bot: BotRow, threadId: string): boolean {
   return (task ? task.activity : threadId === bot.threadId ? bot.activity : undefined) === "waiting-on-you";
 }
 
+/** The wait to focus on the loaded page, or none when older messages remain and the page lacks the selected branch's leaf:
+ * such a page would be read as one flat branch, so the caller fetches the whole thread first. */
 function waitingMessageId(bot: BotRow): string | undefined {
   if (!bot.messages) return undefined;
+  if (bot.hasMore === true && !!bot.activeLeafId && !bot.messages.some((message) => message.id === bot.activeLeafId)) return undefined;
   const path = visibleMessages({ messages: bot.messages, activeLeafId: bot.activeLeafId });
   const task = bot.tasks?.find((candidate) => candidate.threadId === bot.threadId);
   const openWait = task ? task.busy : bot.busy;
@@ -130,9 +133,7 @@ export function focusSwitchedWait(dispatch: (action: Action) => void, state: App
   if (state.selectedId !== botId || state.activeView !== "chat" || state.forkPanel) return;
   const bot = state.bots.find((candidate) => candidate.id === botId && candidate.threadId === threadId);
   if (!bot || !waitingThread(bot, threadId)) return;
-  // A page without the selected branch's leaf would be read as one flat branch, so fetch the whole thread first.
-  const branchOffPage = bot.hasMore === true && !!bot.activeLeafId && !bot.messages.some((message) => message.id === bot.activeLeafId);
-  const messageId = branchOffPage ? undefined : waitingMessageId(bot);
+  const messageId = waitingMessageId(bot);
   if (messageId) dispatch({ type: "focusMessage", threadId, messageId });
   else if (bot.hasMore === true) loadWhole?.({ type: "switchTask", botId, threadId, whole: true, focusWait: true });
 }
