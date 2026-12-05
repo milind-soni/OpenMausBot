@@ -10,6 +10,7 @@ import { join } from "node:path";
 
 import { SECRET_VALUE_MAX_BYTES } from "../shared/vault.ts";
 import { loginUsableBy, type LoginBots } from "../shared/logins.ts";
+import { baseBotId } from "./audience.ts";
 import { vaultPointer } from "./vault/mcp-keys.ts";
 import { secretForms } from "./vault-store.ts";
 import { HELD_SECRET_MASK } from "./redact.ts";
@@ -268,13 +269,15 @@ export class SecretVault {
     this.held = this.held.filter((entry) => entry.until > now);
   }
 
-  /** Held values in `text`. With a bot id, only values that bot may use are masked; without one, every held value. */
+  /** Held values in `text`. With a bot id, only values that bot may use are masked; without one, every held value.
+   * A room or member memory layer belongs to its base bot, so a value kept to that bot is masked there too. */
   scrub(text: string, botId?: string): string {
     if (!text || this.held.length === 0) return text;
     const now = this.now();
+    const viewer = botId ? baseBotId(botId) : undefined;
     let out = text;
     for (const entry of this.held) {
-      if (entry.until <= now || (botId !== undefined && !loginUsableBy({ bots: entry.bots }, botId))) continue;
+      if (entry.until <= now || (viewer !== undefined && !loginUsableBy({ bots: entry.bots }, viewer))) continue;
       for (const form of entry.forms) if (out.includes(form)) out = out.split(form).join(HELD_SECRET_MASK);
     }
     return out;

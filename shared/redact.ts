@@ -137,12 +137,22 @@ export function addHeldSecretScrubber(scrub: (text: string, botId?: string) => s
   return () => { heldSecretScrubbers.delete(scrub); };
 }
 
-/** Held values in `text`. `botId` is whose text it is, so a value kept to other bots stays as it is; without one,
- * every held value is masked. */
+let heldSecretMates: (botId: string) => readonly string[] = () => [];
+
+/** Bots that share a bot's browser read the pages each other filled or typed on, so a value held for any of them is
+ * masked in that bot's text too. Returns its removal. */
+export function setHeldSecretMates(mates: (botId: string) => readonly string[]): () => void {
+  heldSecretMates = mates;
+  return () => { if (heldSecretMates === mates) heldSecretMates = () => []; };
+}
+
+/** Held values in `text`. `botId` is whose text it is, so a value kept to other bots (and not to a bot sharing its
+ * browser) stays as it is; without one, every held value is masked. */
 export function scrubHeldSecrets(text: string, botId?: string): string {
   if (!text || heldSecretScrubbers.size === 0) return text;
+  const viewers: Array<string | undefined> = botId ? [...new Set([botId, ...heldSecretMates(botId)])] : [undefined];
   let out = text;
-  for (const scrub of heldSecretScrubbers) out = scrub(out, botId);
+  for (const scrub of heldSecretScrubbers) for (const viewer of viewers) out = scrub(out, viewer);
   return out;
 }
 

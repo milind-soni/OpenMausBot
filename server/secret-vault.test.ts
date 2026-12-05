@@ -91,6 +91,10 @@ describe("secretRef", () => {
     expect(vault.scrub("token=ntn_canary_value; url=ntn_canary_value")).not.toContain("ntn_canary_value");
     expect(vault.scrub("ntn_canary_value", "atlas")).toBe(HELD_SECRET_MASK);
     expect(vault.scrub("ntn_canary_value", "other")).toBe("ntn_canary_value");
+    // A room or member memory layer of the bot is a wider audience, so it is masked there too.
+    expect(vault.scrub("ntn_canary_value", "atlas--room-r1")).toBe(HELD_SECRET_MASK);
+    expect(vault.scrub("ntn_canary_value", "atlas--member-p1")).toBe(HELD_SECRET_MASK);
+    expect(vault.scrub("ntn_canary_value", "other--room-r1")).toBe("ntn_canary_value");
     now += SECRET_FILE_TTL_MS;
     expect(vault.scrub("ntn_canary_value")).toBe("ntn_canary_value");
   });
