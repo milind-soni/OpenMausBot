@@ -47557,7 +47557,11 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "skills.request.scanWarningsTitle": "2cf2d8d8859ccef81094b4f81f132fdf2e798f7eb6bbb77e0490e54bf88f2e82",
+      "skills.scanWarning.base64Blob": "4aea907af8638377a7db1249b094476491db42c4053eed264476158e99a420e4",
+      "skills.scanWarning.curlPipeSh": "88323465aee6d53534ae4af352f671ad356706b12db1a028aa136ac9bc5c3716",
+      "skills.scanWarning.invisibleUnicode": "d4676e06a4a204bc3b2e25453b026ec51afa5e0ccc709b794db8969f7203248e"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -60191,7 +60195,11 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "skills.request.scanWarningsTitle": "2cf2d8d8859ccef81094b4f81f132fdf2e798f7eb6bbb77e0490e54bf88f2e82",
+      "skills.scanWarning.base64Blob": "4aea907af8638377a7db1249b094476491db42c4053eed264476158e99a420e4",
+      "skills.scanWarning.curlPipeSh": "88323465aee6d53534ae4af352f671ad356706b12db1a028aa136ac9bc5c3716",
+      "skills.scanWarning.invisibleUnicode": "d4676e06a4a204bc3b2e25453b026ec51afa5e0ccc709b794db8969f7203248e"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -72930,7 +72938,11 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "skills.request.scanWarningsTitle": "2cf2d8d8859ccef81094b4f81f132fdf2e798f7eb6bbb77e0490e54bf88f2e82",
+      "skills.scanWarning.base64Blob": "4aea907af8638377a7db1249b094476491db42c4053eed264476158e99a420e4",
+      "skills.scanWarning.curlPipeSh": "88323465aee6d53534ae4af352f671ad356706b12db1a028aa136ac9bc5c3716",
+      "skills.scanWarning.invisibleUnicode": "d4676e06a4a204bc3b2e25453b026ec51afa5e0ccc709b794db8969f7203248e"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -119943,7 +119955,11 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "skills.request.scanWarningsTitle": "2cf2d8d8859ccef81094b4f81f132fdf2e798f7eb6bbb77e0490e54bf88f2e82",
+      "skills.scanWarning.base64Blob": "4aea907af8638377a7db1249b094476491db42c4053eed264476158e99a420e4",
+      "skills.scanWarning.curlPipeSh": "88323465aee6d53534ae4af352f671ad356706b12db1a028aa136ac9bc5c3716",
+      "skills.scanWarning.invisibleUnicode": "d4676e06a4a204bc3b2e25453b026ec51afa5e0ccc709b794db8969f7203248e"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -140958,7 +140974,11 @@
       "settings.vault.connect.secrets.paste": "470d6705152a9f9d272df0e14fce95314aeaddfa986f3fea1dd8ac54cb36131e",
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
-      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee"
+      "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "skills.request.scanWarningsTitle": "2cf2d8d8859ccef81094b4f81f132fdf2e798f7eb6bbb77e0490e54bf88f2e82",
+      "skills.scanWarning.base64Blob": "4aea907af8638377a7db1249b094476491db42c4053eed264476158e99a420e4",
+      "skills.scanWarning.curlPipeSh": "88323465aee6d53534ae4af352f671ad356706b12db1a028aa136ac9bc5c3716",
+      "skills.scanWarning.invisibleUnicode": "d4676e06a4a204bc3b2e25453b026ec51afa5e0ccc709b794db8969f7203248e"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",

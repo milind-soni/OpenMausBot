@@ -12,6 +12,7 @@ import { Layer } from "./Layer";
 import { Select } from "./Select";
 import { serverFetch } from "@/lib/relay-server";
 import { SKILL_FILE_ACCEPT, skillFilesOf } from "@/lib/skill-files";
+import { joinSkillScanWarnings } from "@/lib/skill-scan-warning";
 
 export function filterLibrarySkills(
   skills: readonly SkillsLibrarySkillWire[],
@@ -410,7 +411,7 @@ export function SkillsSection() {
                     />
                   </div>
                   {skill.warnings.length > 0 && (
-                    <div className="mt-1 text-[12px] text-warning">{skill.warnings.join(" · ")}</div>
+                    <div className="mt-1 text-[11px] text-warning">{joinSkillScanWarnings(skill.warnings)}</div>
                   )}
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-secondary">
                     {skill.assignedBots.length === 0 ? (
@@ -625,7 +626,7 @@ function SkillSourceDialog({ viewing, error, working, onClose, onEnable }: {
               </button>
             </div>
             {viewing.review && <LibrarySkillMeta skill={viewing.skill} />}
-            {viewing.skill.warnings.length > 0 && <div className="mt-2 text-[12px] text-warning">{viewing.skill.warnings.join(" · ")}</div>}
+            {viewing.skill.warnings.length > 0 && <div className="mt-2 text-[12px] text-warning">{joinSkillScanWarnings(viewing.skill.warnings)}</div>}
             <pre
               tabIndex={0}
               aria-label={`${t("skills.library.view", { skill: viewing.skill.name })}`}

@@ -1,5 +1,6 @@
 import { reviewedSkillSha256, type SkillRequestAction, type SkillRequestCardData } from "../../shared/skill-request";
 import { t } from "@/lib/i18n";
+import { joinSkillScanWarnings } from "@/lib/skill-scan-warning";
 import type { LocaleKey } from "@/locales";
 
 const REVIEW: Record<SkillRequestAction, readonly [LocaleKey, LocaleKey]> = {
@@ -36,6 +37,12 @@ export function SkillRequestPreview({ request }: { request: SkillRequestCardData
         </span>
       </div>
       <div className="mt-1 break-all text-[11px] text-ink-secondary">{t("skills.source", { source: request.source || t("skills.sourceUnknown") })}</div>
+      {request.warnings.length > 0 && (
+        <div className="mt-2 rounded-lg bg-warning/10 px-3 py-2 text-[12px] text-warning">
+          <div className="font-semibold">{t("skills.request.scanWarningsTitle")}</div>
+          <div className="mt-1">{joinSkillScanWarnings(request.warnings)}</div>
+        </div>
+      )}
       <pre
         tabIndex={0}
         aria-label={t("skills.fullSkill", { name: request.name })}
