@@ -21,6 +21,8 @@ export interface RichTableProps {
   headless?: boolean;
   /** Simple mode draws a reply's table as a card; a table inside a card of its own (a widget) opts out. */
   card?: boolean;
+  /** False where the file itself is saved from elsewhere, so the table offers no CSV download of its own. */
+  downloadable?: boolean;
 }
 
 /** The native modal supplies focus containment, Escape, an inert background and focus restoration. */
@@ -54,7 +56,7 @@ const TABLE_CARD = "group/table relative w-fit min-w-[min(100%,20rem)] max-w-ful
 
 const SEARCH_FIELD = "flex min-w-24 flex-1 items-center gap-2 rounded-lg ring-1 ring-inset ring-transparent focus-within:ring-focus";
 
-export function RichTable({ columns, rows, name = t("table.title"), expanded = false, direction = "ltr", headless = false, card: asCard = true }: RichTableProps) {
+export function RichTable({ columns, rows, name = t("table.title"), expanded = false, direction = "ltr", headless = false, card: asCard = true, downloadable = true }: RichTableProps) {
   const simple = !useAdvancedMode();
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
@@ -90,7 +92,7 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
     <div data-table-card className={TABLE_CARD} dir="ltr">
       <div className="table-plate absolute end-1.5 top-1.5 z-20 flex items-center gap-0.5 rounded-full bg-composer p-0.5 opacity-0 ring-[0.5px] ring-ink/10 transition-opacity focus-within:opacity-100 group-hover/table:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[input:focus]/table:not-hover:opacity-0 touch:end-1 touch:top-0 touch:bg-transparent touch:p-0 touch:opacity-100 touch:ring-0">
         <button type="button" className="table-action !rounded-full" aria-label={t("table.copyPlain")} title={t("table.copyPlain")} onClick={() => void copy()}>{copyState === "copied" ? <Check size={14} /> : <Copy size={14} />}</button>
-        <button type="button" className="table-action !rounded-full" aria-label={t("table.download")} title={t("table.download")} onClick={download}><Download size={14} /></button>
+        {downloadable && <button type="button" className="table-action !rounded-full" aria-label={t("table.download")} title={t("table.download")} onClick={download}><Download size={14} /></button>}
         <button type="button" className="table-action !rounded-full" aria-label={t("table.expand")} title={t("table.expand")} onClick={(event) => { trigger.current = event.currentTarget; setOpen(true); }}><Maximize2 size={14} /></button>
       </div>
       {rows.length > SMALL_TABLE_ROWS && (
@@ -109,7 +111,7 @@ export function RichTable({ columns, rows, name = t("table.title"), expanded = f
     const actions = <>
         {!small && <button type="button" className="table-action" aria-label={t("table.wrap")} title={t("table.wrap")} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><WrapText size={14} /></button>}
         <button type="button" className="table-action" aria-label={t("table.copy")} title={t("table.copy")} onClick={() => void copy()}>{copyState === "copied" ? <Check size={14} /> : <Copy size={14} />}</button>
-        <button type="button" className="table-action" aria-label={t("table.download")} title={t("table.download")} onClick={download}><Download size={14} /></button>
+        {downloadable && <button type="button" className="table-action" aria-label={t("table.download")} title={t("table.download")} onClick={download}><Download size={14} /></button>}
         {!large && <button type="button" className="table-action" aria-label={t("table.expand")} title={t("table.expand")} onClick={(event) => { trigger.current = event.currentTarget; setOpen(true); }}><Maximize2 size={14} /></button>}
     </>;
     return (
