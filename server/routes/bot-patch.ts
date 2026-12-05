@@ -75,7 +75,7 @@ export interface BotPatchRouteDeps {
   threadBusy(botId: string, threadId: string): boolean;
   activeGroupTurnForBot(botId: string): { group: GroupRecord; threadId: string } | null;
   groupTurnsForBot(botId: string): { group: GroupRecord; threadId: string }[];
-  checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean): ModelSelectionCheck;
+  checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean, namedByBot?: boolean, forImage?: boolean): ModelSelectionCheck;
   engineSwitchNeedsAsk(mode: ApprovalMode, from: ModelSelection, to: ModelSelection): boolean;
   currentBrowserSession(botId: string, profile: string | undefined): string;
   interruptAllDirectThreads(botId: string): Promise<void>;
@@ -159,10 +159,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (!Object.keys(body).length) return json(res, 200, { bot: wireBot(existingBot) } satisfies BotUpdateResponse);
       }
       const rawSelection = (body as Record<string, unknown>).modelSelection;
-      if (body.threadId !== undefined && rawSelection === undefined) {
+      if (body.threadId !== undefined && rawSelection === undefined && body.imageModelSelection === undefined) {
         return json(res, 400, { error: "threadId goes with modelSelection" });
       }
-      if (rawSelection !== undefined) requirePinnedClientThread(m[1], body.threadId);
+      if (rawSelection !== undefined || body.imageModelSelection !== undefined) requirePinnedClientThread(m[1], body.threadId);
       const selectedTask = existingBot ? requestedTaskBot(existingBot.id, body.threadId) : null;
       const beforeProfile = existingBot ? profileSnapshot(existingBot) : undefined;
       const beforeVisibility = existingBot?.visibility;
@@ -181,11 +181,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         store.taskByThread(selectedTask.id, selectedTask.threadId)?.modelSelection !== undefined) ? selectedTask : null;
       if (
         existingBot?.approvalGrant &&
-        (rawSelection !== undefined || body.approvalMode !== undefined || body.autoApprove !== undefined)
+        (rawSelection !== undefined || body.imageModelSelection !== undefined || body.approvalMode !== undefined || body.autoApprove !== undefined)
       ) {
         return json(res, 409, { error: "wait for the approval-level change to finish before changing this setting" });
       }
-      if (body.requireAvailableModel === true && rawSelection === undefined) {
+      if (body.requireAvailableModel === true && rawSelection === undefined && body.imageModelSelection === undefined) {
         return json(res, 400, { error: "requireAvailableModel requires modelSelection" });
       }
       let normalizedSelection: ModelSelection | undefined;
@@ -209,6 +209,20 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       const patch: Record<string, unknown> = {};
       Object.assign(patch, profile.patch);
+      if (body.imageModelSelection !== undefined) {
+        if (body.imageModelSelection === null) patch.imageModelSelection = undefined;
+        else {
+          const checked = checkedModelSelection(body.imageModelSelection,
+            movedTask ? { selection: movedTask.imageModelSelection ?? movedTask.modelSelection, busy: threadBusy(movedTask.id, movedTask.threadId) } : undefined,
+            body.requireAvailableModel === true, false, true);
+          if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+          patch.imageModelSelection = checked.selection;
+          if (existingBot && activeGroupTurnForBot(existingBot.id)) {
+            const groupChecked = checkedModelSelection(checked.selection, { selection: existingBot.imageModelSelection ?? existingBot.modelSelection, busy: true }, false, false, true);
+            if (!groupChecked.ok) return json(res, groupChecked.status, refusalBody(groupChecked));
+          }
+        }
+      }
       let section: string | undefined | null;
       if (body.section !== undefined) {
         if (body.section === null) section = null;

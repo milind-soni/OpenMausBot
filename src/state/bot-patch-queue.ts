@@ -51,7 +51,6 @@ export type BotUpdatePatch = Partial<
     | "checkWork"
     | "mcpServers"
     | "modelSelection"
-    | "imageModelSelection"
   >
 > & {
   computer?: Bot["computer"] | null;
@@ -69,6 +68,8 @@ export type BotUpdatePatch = Partial<
   threadId?: string;
   /** The conversation to make main ("Set as main thread"); null clears it. Body only: the bot shows it as mainThreadId. */
   mainThreadChoice?: string | null;
+  /** null clears the bot's image route back to its text model. */
+  imageModelSelection?: Bot["imageModelSelection"] | null;
 };
 
 export type BotStatePatch = Omit<
@@ -76,6 +77,7 @@ export type BotStatePatch = Omit<
   "computer" | "connectorTools" | "connectorScopes" | "phoneApps" | "liveOverride" | "defaultBot" | "acknowledgeLocalAuto" | "applyToAllThreads" | "keepThreadModels" | "threadId" | "mainThreadChoice"
 > & {
   mainThreadId?: string;
+  imageModelSelection?: Bot["imageModelSelection"];
   computer?: Bot["computer"];
   connectorTools?: Bot["connectorTools"];
   connectorScopes?: Bot["connectorScopes"];
@@ -142,9 +144,11 @@ const stateOverlay = (patch: BotUpdatePatch): BotStatePatch => {
     phoneApps,
     liveOverride,
     defaultBot,
+    imageModelSelection,
     ...fields
   } = patch;
   const normalized: BotStatePatch = { ...fields };
+  if (imageModelSelection !== undefined) normalized.imageModelSelection = imageModelSelection ?? undefined;
   if (computer === null) normalized.computer = undefined;
   else if (computer !== undefined) normalized.computer = computer;
   if (defaultBot === null) normalized.defaultBot = undefined;
@@ -254,6 +258,7 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
       // Execution-boundary edits skip the debounce: work must never start under stale permissions or revoked tools.
       const immediate = Object.prototype.hasOwnProperty.call(patch, "approvalMode") ||
         Object.prototype.hasOwnProperty.call(patch, "modelSelection") ||
+        Object.prototype.hasOwnProperty.call(patch, "imageModelSelection") ||
         Object.prototype.hasOwnProperty.call(patch, "connectorTools");
       if (immediate) {
         if (entry.timer !== null) clearTimeout(entry.timer);

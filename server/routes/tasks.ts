@@ -21,6 +21,7 @@ import type { MessagePage } from "./channels.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { sameModelSelection } from "../../shared/thread-model.ts";
 import { madeThread, sawThread } from "../thread-presence.ts";
 import { refusalBody, userError } from "../user-errors.ts";
 import { sideActor, type SideConversations } from "../side-conversations.ts";
@@ -65,7 +66,7 @@ export interface TaskRouteDeps {
   wireTask(task: TaskRecord, botModel: ModelSelection): WireTask;
   pageSize(raw: string | null): number | null | undefined;
   messagePage(threadId: string, limit: number | undefined): MessagePage;
-  checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean):
+  checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean, namedByBot?: boolean, forImage?: boolean):
     | { ok: true; selection: ModelSelection }
     | ({ ok: false; status: number } & ServerErrorBody);
   checkedTaskModelSwitch(current: BotRecord, raw: unknown, updateBotDefault: boolean, resetApprovalToAsk: boolean, requireAvailableModel?: boolean):
@@ -298,7 +299,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
       const current = store.projectBotForTask(m[1], m[2]);
       if (!current) return json(res, 404, { error: "no such task" });
-      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "refreshPermissions", "link"]);
+      const allowed = new Set(["title", "projectId", "modelSelection", "imageModelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "refreshPermissions", "link"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported thread setting" });
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
@@ -314,7 +315,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       for (const key of ["requireAvailableModel", "acknowledgeLocalAuto", "updateBotDefault", "resetApprovalToAsk"] as const) {
         if (body[key] !== undefined && typeof body[key] !== "boolean") return json(res, 400, { error: `${key} must be a boolean` });
       }
-      if (body.requireAvailableModel === true && body.modelSelection === undefined) return json(res, 400, { error: "requireAvailableModel requires modelSelection" });
+      if (body.requireAvailableModel === true && body.modelSelection === undefined && body.imageModelSelection === undefined) return json(res, 400, { error: "requireAvailableModel requires modelSelection" });
       if (body.updateBotDefault === true && body.modelSelection === undefined) return json(res, 400, { error: "updateBotDefault requires modelSelection" });
       if (body.resetApprovalToAsk === true && (body.modelSelection === undefined ||
         (body.approvalMode !== undefined && body.approvalMode !== "ask") || body.autoApprove === true)) {
@@ -408,6 +409,19 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         const checked = checkedModelSelection(body.modelSelection, { selection: current.modelSelection, busy: threadBusy(current.id, current.threadId) }, body.requireAvailableModel === true);
         if (!checked.ok) return json(res, checked.status, refusalBody(checked));
         patch.modelSelection = checked.selection;
+      }
+      if (body.imageModelSelection !== undefined) {
+        if (current.approvalGrant) return json(res, 409, { error: "the bot's approval mode is still being confirmed" });
+        if (body.imageModelSelection === null) patch.imageModelSelection = undefined;
+        else {
+          const checked = checkedModelSelection(body.imageModelSelection,
+            { selection: current.imageModelSelection ?? current.modelSelection, busy: threadBusy(current.id, current.threadId) },
+            body.requireAvailableModel === true, false, true);
+          if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+          const profile = store.bot(current.id)!;
+          const inherited = profile.imageModelSelection ?? patch.modelSelection ?? current.modelSelection;
+          patch.imageModelSelection = sameModelSelection(checked.selection, inherited) ? undefined : checked.selection;
+        }
       }
       if (body.approvalMode !== undefined || body.autoApprove !== undefined) {
         if (body.autoApprove !== undefined && typeof body.autoApprove !== "boolean") return json(res, 400, { error: "autoApprove must be a boolean" });

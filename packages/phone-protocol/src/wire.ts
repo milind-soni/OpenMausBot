@@ -157,6 +157,8 @@ export interface WireTask extends InboxTask, HandoffStatusField, TaskCreation {
   /** The thread's own model when a person picked one in it, else its bot's.
    * Always the effective one on the wire. */
   modelSelection?: ModelSelection;
+  /** A turn whose initial input already contains images or video may use this instead of modelSelection. */
+  imageModelSelection?: ModelSelection;
   /** true: the thread runs on its bot's model and moves with it; false: a
    * person picked this thread's model. Derived at projection, never stored. */
   followsBotModel?: boolean;

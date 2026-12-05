@@ -137,6 +137,19 @@ describe("what a row records", () => {
     expect(botChangeRows({ id: "b" }, off, off)).toEqual([]);
   });
 
+  it("records choosing and clearing a bot's image model route", () => {
+    const before = botAuditSnapshot({ id: "b", modelSelection: { instanceId: "text", model: "general" } });
+    const routed = botAuditSnapshot({ id: "b", modelSelection: { instanceId: "text", model: "general" }, imageModelSelection: { instanceId: "vision", model: "sees" } });
+    expect(botChangeRows({ id: "b" }, before, routed)).toEqual([
+      { category: "bot", action: "bot.update", target: { kind: "bot", id: "b" }, changed: ["imageModelSelection"],
+        before: { imageModelSelection: null }, after: { imageModelSelection: { instanceId: "vision", model: "sees" } } },
+    ]);
+    expect(botChangeRows({ id: "b" }, routed, before).map((row) => [row.changed, row.before, row.after])).toEqual([
+      [["imageModelSelection"], { imageModelSelection: { instanceId: "vision", model: "sees" } }, { imageModelSelection: null }],
+    ]);
+    expect(botChangeRows({ id: "b" }, before, before)).toEqual([]);
+  });
+
   it("records that a Team bot's instructions changed without keeping their text", () => {
     const before = botAuditSnapshot({ id: "b", soul: "Keep the vault code 4242 secret." }, TEAM_BOT_AUDIT_FIELDS);
     const after = botAuditSnapshot({ id: "b", soul: "Be brief." }, TEAM_BOT_AUDIT_FIELDS);

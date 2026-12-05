@@ -68,6 +68,12 @@ export function DetailsTab({ bot, derived, onOpen }: {
             label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
           />
         </div>
+        <div data-panel-row="image-model" className={cn(rowCls, "rounded-[8px]")}>
+          <ModelPicker bot={bot} contained route="image" label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.imageModel")} /></span>} />
+        </div>
+        <div data-panel-row="thread-image-model" className={cn(rowCls, "rounded-[8px]")}>
+          <ModelPicker bot={thread} contained threadId={thread.threadId} route="image" label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.threadImageModel")} /></span>} />
+        </div>
         {/* The picker hides its own reasoning row when contained, so this tab draws it as its own row. */}
         <EffortRow
           bot={thread}

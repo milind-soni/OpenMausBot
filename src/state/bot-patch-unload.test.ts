@@ -13,6 +13,30 @@ const bot: BotAnnouncement = {
 };
 afterEach(() => { initialState.bots = []; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it("persists image route changes to the requested bot or thread scope", async () => {
+  vi.useFakeTimers();
+  initialState.bots = [{ ...bot, messages: [] }];
+  const patches: Array<[string, Record<string, unknown>]> = [];
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (path, init) => {
+    if (init?.method === "PATCH") patches.push([String(path), JSON.parse(String(init.body))]);
+    return new Response(JSON.stringify(path === "/api/bots/bot" ? { bot } : { bot, task: bot.tasks?.[0] }));
+  }));
+  let dispatch!: Dispatch<Action>;
+  function Capture() { dispatch = useStore().dispatch; return null; }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(createElement(StoreProvider, null, createElement(Capture))));
+  const selection = { instanceId: "vision", model: "image" };
+  act(() => dispatch({ type: "updateBot", botId: "bot", patch: { imageModelSelection: selection, threadId: "thread" } }));
+  await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+  act(() => dispatch({ type: "updateTask", botId: "bot", threadId: "thread", patch: { imageModelSelection: selection } }));
+  await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+  expect(patches).toEqual([
+    ["/api/bots/bot", { imageModelSelection: selection, threadId: "thread" }],
+    ["/api/bots/bot/tasks/thread", { imageModelSelection: selection }],
+  ]);
+  act(() => root.unmount());
+});
+
 it("saves an Instructions edit at once when the page is left before the save's pause ends", async () => {
   vi.useFakeTimers();
   initialState.bots = [{ ...bot, messages: [] }];

@@ -172,6 +172,19 @@ describe("independent bot threads", () => {
     expect(updated.bots[0]?.tasks?.[1]).toEqual(bot.tasks?.[1]);
   });
 
+  it("keeps image route inheritance independent of the text model", () => {
+    const image = { instanceId: "vision", model: "image-default" };
+    const own = { instanceId: "vision", model: "image-thread" };
+    const defaulted = reducer(start(), { type: "updateBot", botId: bot.id, patch: { imageModelSelection: image } });
+    expect(defaulted.bots[0]).toMatchObject({ modelSelection: bot.modelSelection, imageModelSelection: image });
+    const picked = reducer(defaulted, { type: "updateTask", botId: bot.id, threadId: "first", patch: { imageModelSelection: own } });
+    expect(picked.bots[0]?.tasks?.[0]?.imageModelSelection).toEqual(own);
+    expect(picked.bots[0]?.tasks?.[1]?.imageModelSelection).toBeUndefined();
+    const cleared = reducer(picked, { type: "updateTask", botId: bot.id, threadId: "first", patch: { imageModelSelection: null } });
+    expect(cleared.bots[0]?.tasks?.[0]?.imageModelSelection).toBeUndefined();
+    expect(currentTaskBot(cleared.bots[0]!, "first").imageModelSelection).toEqual(image);
+  });
+
   it("moves following threads with a default-only model change and leaves own picks alone", () => {
     const following = { threadId: "third", title: "Third", createdAt: 3, modelSelection: bot.modelSelection, followsBotModel: true };
     const own = { ...bot.tasks![0]!, followsBotModel: false };
@@ -1676,6 +1689,24 @@ describe("VPS alias announcements", () => {
     });
     expect(next.bots[0]?.vpsAlias).toBeUndefined();
     expect(next.bots[0]?.messages).toEqual(bot.messages);
+  });
+});
+
+describe("image route announcements", () => {
+  it.each(["botPatched", "taskSwitched", "botPatchedSwitch"] as const)("clears the image route when a complete frame omits it via %s", (kind) => {
+    const bot: Bot = {
+      id: "image-bot", threadId: "image-thread", name: "Ziggy", title: "", description: "",
+      notifications: true, color: "green", unread: false,
+      modelSelection: { instanceId: "codex", model: "default" },
+      imageModelSelection: { instanceId: "vision", model: "image" },
+      messages: [{ id: "message", role: "user", kind: "text", at: 1, text: "Keep this conversation" }],
+    };
+    const { imageModelSelection: _image, ...announcement } = bot;
+    const next = reducer({ ...initialState, bots: [bot] }, {
+      type: kind === "taskSwitched" ? "taskSwitched" : "botPatched",
+      bot: { ...announcement, threadId: kind === "botPatchedSwitch" ? "replacement-thread" : bot.threadId, messages: bot.messages },
+    });
+    expect(next.bots[0]?.imageModelSelection).toBeUndefined();
   });
 });
 

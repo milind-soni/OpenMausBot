@@ -38,6 +38,7 @@ let container: HTMLDivElement;
 let creates: Array<{ projectId?: string }>;
 let sends: Array<{ threadId?: string; text: string }>;
 let taskPatches: string[];
+let taskPatchBodies: Array<Record<string, unknown>>;
 let createAnswer: Promise<Response> | null;
 let rejectMessage: boolean;
 let switchAnswer: Promise<Response> | null;
@@ -51,6 +52,7 @@ beforeEach(async () => {
   creates = [];
   sends = [];
   taskPatches = [];
+  taskPatchBodies = [];
   createAnswer = null;
   rejectMessage = false;
   switchAnswer = null;
@@ -75,6 +77,7 @@ beforeEach(async () => {
     }
     if (/^\/api\/bots\/bot\/tasks\/[^/]+$/.test(path) && init?.method === "PATCH") {
       taskPatches.push(path);
+      taskPatchBodies.push(JSON.parse(String(init?.body)));
       if (patchAnswer) return patchAnswer;
     }
     if (path === "/api/bots/bot/tasks/a") return json({ bot: bot("a", ["a"]) });
@@ -221,6 +224,34 @@ describe("a new conversation opens blank and is made by its first send", () => {
     await vi.waitFor(() => expect(sends).toHaveLength(1));
     expect(pepper().tasks?.find((task) => task.threadId === "made")?.modelSelection).toEqual(picked);
     await vi.waitFor(() => expect(taskPatches).toEqual(["/api/bots/bot/tasks/made"]));
+  });
+
+  it("keeps an image route picked in the blank chat for the conversation the first send makes", async () => {
+    openBlank();
+    const picked = { instanceId: "vision", model: "image-picked" };
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { imageModelSelection: picked } }));
+    await settle();
+
+    expect(taskPatches).toEqual([]);
+    expect(newChatBot(pepper(), state.newChat).imageModelSelection).toEqual(picked);
+    expect(newChatBot(pepper(), state.newChat).modelSelection).toEqual(bot("a", ["a"]).modelSelection);
+
+    send("Go");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(pepper().tasks?.find((task) => task.threadId === "made")?.imageModelSelection).toEqual(picked);
+    await vi.waitFor(() => expect(taskPatches).toEqual(["/api/bots/bot/tasks/made"]));
+    expect(taskPatchBodies.at(-1)).toMatchObject({ imageModelSelection: picked });
+  });
+
+  it("restores the bot's image default when a blank chat clears its image route", async () => {
+    const imageDefault = { instanceId: "vision", model: "image-default" };
+    flushSync(() => dispatch({ type: "botPatched", bot: { ...pepper(), imageModelSelection: imageDefault } }));
+    openBlank();
+    const picked = { instanceId: "vision", model: "image-picked" };
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { imageModelSelection: picked } }));
+    expect(newChatBot(pepper(), state.newChat).imageModelSelection).toEqual(picked);
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { imageModelSelection: null } }));
+    expect(newChatBot(pepper(), state.newChat).imageModelSelection).toEqual(imageDefault);
   });
 
   it("keeps the conversation the person moved to while the first send was making one, and still sends into the new one", async () => {

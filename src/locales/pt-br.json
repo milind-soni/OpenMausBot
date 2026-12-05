@@ -3341,6 +3341,8 @@
   "model.blurb.fastest": "O mais rápido e barato. Tarefas simples.",
   "model.blurb.light": "Rápido e leve.",
   "model.simple.model": "Modelo",
+  "model.simple.imageModel": "Modelo padrão para imagens",
+  "model.simple.threadImageModel": "Modelo da conversa para imagens",
   "model.simple.manage": "Gerenciar contas de IA",
   "model.simple.needsSetup": "É preciso configurar {name} antes de usar.",
   "model.simple.setUp": "Configurar",

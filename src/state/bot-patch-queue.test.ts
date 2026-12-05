@@ -37,7 +37,7 @@ describe("bot patch queue", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("starts approval, model and connector grant changes immediately instead of debouncing execution settings", async () => {
+  it("starts approval, model, image route and connector grant changes immediately instead of debouncing execution settings", async () => {
     const send = vi.fn(async () => bot());
     const queue = createBotPatchQueue({
       send,
@@ -66,6 +66,17 @@ describe("bot patch queue", () => {
     expect(send).toHaveBeenLastCalledWith(
       "bot-1",
       { modelSelection: { instanceId: "codex", model: "gpt-5.6-sol" } },
+      expect.any(AbortSignal),
+      expect.objectContaining({ id: "bot-1" }),
+      false,
+    );
+
+    await queue.flush("bot-1");
+    queue.enqueue("bot-1", { imageModelSelection: { instanceId: "vision", model: "image" } }, bot());
+    await vi.runAllTicks();
+    expect(send).toHaveBeenLastCalledWith(
+      "bot-1",
+      { imageModelSelection: { instanceId: "vision", model: "image" } },
       expect.any(AbortSignal),
       expect.objectContaining({ id: "bot-1" }),
       false,
@@ -160,6 +171,7 @@ describe("bot patch queue", () => {
         sent.push(patch);
         return bot({
           ...patch,
+          imageModelSelection: patch.imageModelSelection ?? undefined,
           computer: patch.computer ?? undefined,
           connectorTools: patch.connectorTools ?? undefined,
           connectorScopes: patch.connectorScopes ?? undefined,

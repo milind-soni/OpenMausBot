@@ -114,14 +114,14 @@ function bot(effort?: EffortLevel, instanceId = "claude", model = "claude-opus-5
   };
 }
 
-function render(forBot: Bot, options: { contained?: boolean; thread?: boolean } = {}) {
+function render(forBot: Bot, options: { contained?: boolean; thread?: boolean; route?: ComponentProps<typeof ModelPicker>["route"] } = {}) {
   fixture.values.length = Math.min(fixture.values.length, fixture.own);
   let tree: ReactNode = null;
   function Capture() {
     fixture.index = 0;
     tree = options.contained
-      ? ModelPicker({ bot: forBot, contained: true, label: "Default model", ...(options.thread ? { threadId: forBot.threadId } : {}) })
-      : ModelPicker({ bot: forBot, threadId: forBot.threadId });
+      ? ModelPicker({ bot: forBot, contained: true, label: "Default model", route: options.route, ...(options.thread ? { threadId: forBot.threadId } : {}) })
+      : ModelPicker({ bot: forBot, threadId: forBot.threadId, route: options.route });
     fixture.own = fixture.index;
     return tree;
   }
@@ -129,7 +129,7 @@ function render(forBot: Bot, options: { contained?: boolean; thread?: boolean } 
   return { html, nodes: nodes(tree) };
 }
 
-function open(forBot: Bot, options: { contained?: boolean; thread?: boolean } = {}) {
+function open(forBot: Bot, options: { contained?: boolean; thread?: boolean; route?: ComponentProps<typeof ModelPicker>["route"] } = {}) {
   const trigger = render(forBot, options).nodes.find((node) => node.props["data-tour"] === "model")!;
   (trigger.props.onClick as () => void)();
   return render(forBot, options);
@@ -529,6 +529,30 @@ describe("the model picker in Simple mode", () => {
       type: "setModel", botId: "scout", threadId: "thread-scout", updateBotDefault: true,
       selection: expect.objectContaining({ model: "claude-haiku-4-5-20251001" }),
     }));
+  });
+
+  it("writes an image route to its own bot or thread scope", () => {
+    const forBot = open(bot(), { contained: true, route: "image" });
+    pane(forBot)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({
+      type: "updateBot", botId: "scout", patch: { imageModelSelection: { instanceId: "claude", model: "claude-sonnet-5-5" }, threadId: "thread-scout" },
+    });
+
+    const forThread = open(bot(), { route: "image" });
+    pane(forThread)!.props.onPick(instance("claude"), "claude-haiku-4-5-20251001");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({
+      type: "updateTask", botId: "scout", threadId: "thread-scout",
+      patch: { imageModelSelection: { instanceId: "claude", model: "claude-haiku-4-5-20251001" } },
+    });
+  });
+
+  it("names the bot's image route, not its text model, in the image picker", () => {
+    const vision = { ...claude(), instanceId: "vision", displayName: "Vision", models: { default: "image-v1", options: [{ id: "image-v1", label: "Image V1" }] } };
+    fixture.instances = [claude(), vision];
+    const routed = { ...bot(), imageModelSelection: { instanceId: "vision", model: "image-v1" } };
+    const opened = open(routed, { route: "image" });
+    expect(pane(opened)!.props.botModel).toMatchObject({ label: expect.stringContaining("Image V1"), title: expect.stringContaining("Image V1") });
+    expect(pane(opened)!.props.botModel.label).not.toContain("Opus");
   });
 
   it("lets a contained Antigravity picker return a named variant to the session setting", () => {

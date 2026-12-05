@@ -40,8 +40,8 @@ export function newChatBot(bot: Bot, open: NewChat | null | undefined): Bot {
   for (const held of open.held) {
     if (held.type === "setModel") shown = { ...shown, modelSelection: held.selection };
     else {
-      const { modelSelection, approvalMode, autoApprove } = held.patch;
-      shown = { ...shown, ...(modelSelection ? { modelSelection } : {}), ...(approvalMode ? { approvalMode } : {}), ...(autoApprove === undefined ? {} : { autoApprove }) };
+      const { modelSelection, imageModelSelection, approvalMode, autoApprove } = held.patch;
+      shown = { ...shown, ...(modelSelection ? { modelSelection } : {}), ...(imageModelSelection === undefined ? {} : { imageModelSelection: imageModelSelection ?? bot.imageModelSelection }), ...(approvalMode ? { approvalMode } : {}), ...(autoApprove === undefined ? {} : { autoApprove }) };
     }
   }
   return shown;
