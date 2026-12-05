@@ -59,6 +59,7 @@ text and extra work can increase token usage.
 | `agentsToolBridge` | Off, except eligible local-model turns | Lists a smaller tool catalog with `find_tool` and `use_tool`. | Tool lookup can add model calls; smaller initial context is not a guaranteed saving. See [Agents tool bridge](agents-tool-bridge.md) for eligibility and measurements. |
 | `savedSteps` | On | Allows saving and repeating computer tasks from their steps on a supported host. | Currently requires a Mac server. Enabling it does not add host support. |
 | `usbPhoneTakeover` | Off | Shows the server's USB Android phone live in the Screen panel and lets a person take it over from the bots. | Not offered on a Cloud home or a hosted workspace. The first use downloads the scrcpy server (734 KB) from GitHub. |
+| `allPlaces` | Off | In the desktop app, this computer's page is given every place that is the person's own (My Cloud, servers they connected or set up that say they are the one owner, and their computers at home) with each one's bots, for one list. | Read from this computer's own `config.json` only; other servers need no setting. While it and "together" are on, the app asks each such server for its bots once a minute while its window is in use, and keeps their names in `places-seen.json`. |
 
 With `skillsLibrary` on, the every-bot skills a bot was taken off live in
 `<data>/skill-state/<bot id>/library-opt-out.json`. If that file is there but

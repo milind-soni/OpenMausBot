@@ -36,6 +36,7 @@ export const SETTINGS_PLACES = [
   {"id":"page:appearance","path":"Settings → Appearance","words":["appearance","theme","skin","looks","dark mode","light mode","font","chat width","layout","threads","pins"]},
   {"id":"page:privacy","path":"Settings → Privacy","words":["privacy","off the grid","stealth","analytics","usage analytics","usage data","telemetry","tracking","website icons","favicons","@devs","check-in"]},
   {"id":"add-device","path":"Settings → Devices → Add a device","words":["add a device","add device","new device","add a computer","add a server","add a phone","connect a device"]},
+  {"id":"office-network","path":"Settings → Devices → Office network","words":["office network","connector","office","intranet","internal sites"],"only":"a team's or a self-hosted server's Settings, for admins"},
   {"id":"private-network","path":"Settings → Devices → Private network","words":["tailscale","tailnet","private network","vpn"],"only":"the desktop app, on this computer's own page"},
   {"id":"pair","path":"Settings → Devices → Phones and tablets → Add a phone","words":["phone","pair","pairing","qr","iphone","android","this server","pair a device","connect your phone","code","mobile","tablet","companion","get the phone app"]},
   {"id":"paired","path":"Settings → Devices → Phones and tablets","words":["paired","phones","remove","revoke","pair again"]},

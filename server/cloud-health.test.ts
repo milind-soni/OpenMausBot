@@ -15,6 +15,7 @@ import { noteStartFailure } from "./engine-start-failures.ts";
 import { DATA_DIR, EVENTS_DIR } from "./config.ts";
 import { memoryStallText, memoryStopText } from "./engine-memory.ts";
 import type { RuntimeEvent } from "./contracts.ts";
+import { DATA_FORMAT } from "./data-format.ts";
 import { doctorAtStart } from "./doctor/start.ts";
 import { toolFailureMessage } from "./drivers/tool-failure.ts";
 import { STORAGE_HEALTH_MAX_BYTES, type StorageReport } from "./perf/disk-usage.ts";
@@ -122,6 +123,20 @@ describe("the doctor in a Cloud home's health report", () => {
     const { doctor } = world().health.report(undefined);
     expect(doctor).toMatchObject({ at: START, version: "0.1.120", fixed: expect.arrayContaining(["temp-files"]), problems: [], thisStart: true });
     expect(JSON.stringify(doctor)).not.toContain(DATA_DIR);
+  });
+});
+
+describe("the data format in a Cloud home's health report", () => {
+  it("carries the folder's marker beside what this version reads and writes, without the path, and never throws on a bad marker", () => {
+    const report = () => world().health.report(undefined).dataFormat;
+    expect(report()).toEqual({ marker: 1, reads: DATA_FORMAT.reads, writes: DATA_FORMAT.writes });
+    writeFileSync(join(DATA_DIR, "data-format.json"), JSON.stringify({ format: 2, writtenBy: "0.1.178", writtenAt: "2026-11-23T01:00:00.000Z" }));
+    expect(report()).toEqual({ marker: 2, reads: DATA_FORMAT.reads, writes: DATA_FORMAT.writes });
+    expect(JSON.stringify(report())).not.toContain(DATA_DIR);
+    for (const broken of ["", "\0\0\0", "{\"format\":\"two\"}", "[]"]) {
+      writeFileSync(join(DATA_DIR, "data-format.json"), broken);
+      expect(report(), JSON.stringify(broken)).toEqual({ marker: null, reads: DATA_FORMAT.reads, writes: DATA_FORMAT.writes });
+    }
   });
 });
 
