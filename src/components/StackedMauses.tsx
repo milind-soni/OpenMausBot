@@ -5,7 +5,6 @@ import type { Bot } from "@/state/store";
 import { BotAvatar } from "./Avatar";
 
 const slotFor = (density: SidebarDensity, large: boolean) => density === "icons" ? "size-12" : large ? "size-9" : "size-8";
-/** Two faces plus a +N chip need a wider column than a single avatar so the title stays clear. */
 const stackSlotFor = (density: SidebarDensity, large: boolean) => density === "icons" ? "w-14" : large ? "w-12" : "w-11";
 
 export function RoomMark({ density, large = false }: { density: SidebarDensity; large?: boolean }) {

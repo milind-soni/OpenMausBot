@@ -82,7 +82,7 @@ export function SidebarSectionHeader({
       : t("sidebar.section.collapse", { name });
 
   const counted = count !== undefined;
-  const size = counted && <span data-section-count="" className="ms-auto shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary">{count}</span>;
+  const size = counted && <span data-section-count="" className="shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary">{count}</span>;
   const dropMark = dropInto ? "bg-accent/10 outline outline-2 -outline-offset-2 outline-accent/70" : undefined;
 
   if (line) {
