@@ -57,11 +57,14 @@ export async function checkServer(origin, fetchImpl, timeoutMs = RECONNECT.timeo
  * Keeps one timer per saved server. A reachable one is looked at again each minute; a passing problem retries with
  * `reconnectDelay` and reads "Can't reach" after two minutes; a blocked one waits for the person. `retry()` (a network
  * change, the app coming to the front) looks at once at every server with a passing problem; `retry(id)` (Try now,
- * after Pair again) looks at that one whatever its state. `entries()`: the saved servers, `{ id, origin }`.
+ * after Pair again) looks at that one whatever its state. `recheck(id)`: something here just changed that server (an
+ * install or an update finished, its tunnel opened), so it is looked at now, once checks have started at all.
+ * `entries()`: the saved servers, `{ id, origin }`.
  */
 export function createServerStatus({ entries, check, appVersion, onChange = () => {}, random = Math.random, now = Date.now, setTimeout: later = setTimeout, clearTimeout: cancel = clearTimeout }) {
   const rows = new Map();
   let stopped = false;
+  let started = false;
   let lastRefocus = -Infinity;
 
   const schedule = (row, ms) => {
@@ -96,9 +99,10 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
 
   const failing = (row) => row.state === "reconnecting" || row.state === "cantReach";
 
-  return {
+  const status = {
     sync() {
       if (stopped) return;
+      started = true;
       const wanted = new Map(entries().filter((entry) => entry.origin).map((entry) => [entry.id, entry.origin]));
       for (const [id, row] of rows) {
         if (wanted.get(id) === row.origin) continue;
@@ -122,6 +126,12 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
       lastRefocus = now();
       for (const row of rows.values()) if (failing(row)) void look(row);
     },
+    recheck(id) {
+      if (!started || stopped) return;
+      const known = rows.has(id);
+      status.sync();
+      if (known) status.retry(id);
+    },
     /** The saved servers it checks, `{ id, origin }`, whether or not they were looked at yet. */
     saved() {
       return entries().filter((entry) => entry.origin).map(({ id, origin }) => ({ id, origin }));
@@ -140,6 +150,7 @@ export function createServerStatus({ entries, check, appVersion, onChange = () =
       rows.clear();
     },
   };
+  return status;
 }
 
 /**

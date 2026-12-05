@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectorScopes } from "../../shared/connector-scopes.ts";
 import type { AppConfig } from "../config.ts";
+import { CHECK_WAKE_MS, UNSEEN_CHECK_WAKE_MS } from "../routine-due.ts";
 import { RoutineManager } from "../routines.ts";
 import { Store } from "../store.ts";
 import { createProactive, WATCH_NAME } from "./proactive.ts";
@@ -15,9 +16,9 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-type Services = Record<string, { connected: boolean; accounts?: Array<{ id: string; status: string }> }>;
+type Services = Record<string, { connected: boolean; pending?: boolean; accounts?: Array<{ id: string; status: string }> }>;
 
-function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services> } = {}) {
+function setup(options: { team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number; connectionStartedAt?: () => number | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-proactive-"));
   dirs.push(dir);
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -34,7 +35,7 @@ function setup(options: { team?: boolean; driver?: string; configured?: () => bo
   let routines: RoutineManager | null = null;
   const make = () => createProactive({
     store, cfg: {} as AppConfig, dataDir: dir, team: options.team ?? false, routines: () => routines,
-    composio: { configured: options.configured ?? (() => true), connectedServices: options.connectedServices ?? (async () => options.services ?? { gmail: { connected: true }, googlecalendar: { connected: true } }), relayMcp: relay },
+    composio: { configured: options.configured ?? (() => true), connectedServices: options.connectedServices ?? (async () => options.services ?? { gmail: { connected: true }, googlecalendar: { connected: true } }), relayMcp: relay, ...(options.connectionChanges ? { connectionChanges: options.connectionChanges } : {}), ...(options.connectionStartedAt ? { connectionStartedAt: options.connectionStartedAt } : {}) },
     registry: { get: () => ({ driverKind: options.driver ?? "claudeAgent", adapter: {} as never }) },
     mainThread: (botId) => store.bot(botId)?.threadId, threadBusy: () => false, notify: () => {}, engineName: () => "Claude", needsYou: () => [],
     hostTimeZone: () => "UTC", decide: () => {}, stale: () => false, release: () => {}, owned: () => {},
@@ -174,6 +175,66 @@ describe("the watch's checks", () => {
       checks: ["mail"], deliver: "brief" });
     expect(await s.proactive.checks.check(routine, { manual: true })).toEqual({});
     expect(s.reads).toEqual([]);
+  });
+});
+
+describe("a sleeping Cloud's wake for the watch", () => {
+  it("is hourly only while a mail or calendar app is connected or being connected, else six-hourly, and hourly again once a connection changes", async () => {
+    let services: Services = {};
+    let changes = 0;
+    const s = setup({ connectedServices: async () => services, connectionChanges: () => changes });
+    const watch = s.proactive.ensureWatch()!;
+    const dueWithin = (every: number) => {
+      const before = Date.now(), due = s.routines().nextDueAt()!, after = Date.now();
+      expect(due).toBeGreaterThanOrEqual(Math.max(before + every, watch.nextRunAt!));
+      expect(due).toBeLessThanOrEqual(Math.max(after + every, watch.nextRunAt!));
+    };
+    await s.proactive.checks.check(watch, { manual: false });
+    expect(s.proactive.checks.sleepReads!(watch)).toBe("unconnected");
+    dueWithin(UNSEEN_CHECK_WAKE_MS);
+    services = { gmail: { connected: true } };
+    changes += 1;
+    dueWithin(CHECK_WAKE_MS);
+    await s.proactive.checks.check(watch, { manual: false });
+    expect(s.proactive.checks.sleepReads!(watch)).toBe("connected");
+    dueWithin(CHECK_WAKE_MS);
+  });
+
+  it("counts a pending sign-in as connected only within 30 minutes of starting it here", async () => {
+    const pendingSince = async (startedAt: number | null) => {
+      const s = setup({ services: { gmail: { connected: false, pending: true } }, connectionStartedAt: () => (startedAt === null ? null : Date.now() - startedAt) });
+      const watch = s.proactive.ensureWatch()!;
+      await s.proactive.checks.check(watch, { manual: false });
+      const before = Date.now(), due = s.routines().nextDueAt()!;
+      return Math.round((due - before) / 60_000);
+    };
+    expect(await pendingSince(10 * 60_000)).toBe(60);
+    expect(await pendingSince(40 * 60_000)).toBe(6 * 60);
+    expect(await pendingSince(null)).toBe(6 * 60);
+  });
+
+  it("is never dropped for an install whose connected apps were not set up when it last looked", async () => {
+    let configured = false;
+    const s = setup({ configured: () => configured });
+    configured = true;
+    const watch = s.proactive.ensureWatch()!;
+    configured = false;
+    await s.proactive.checks.check(watch, { manual: false });
+    expect(s.proactive.checks.sleepReads!(watch)).toBe("local");
+    configured = true;
+    expect(s.proactive.checks.sleepReads!(watch)).toBe("connected");
+  });
+
+  it("is never asked for a routine whose checks read nothing: a team's, or another bot's brief", async () => {
+    const team = setup({ team: true });
+    const routine = team.routines().create({ name: "Brief", prompt: "Watch.", botId: team.chief.id, schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 },
+      checks: ["mail", "runs"], deliver: "brief" });
+    expect(team.proactive.checks.sleepReads!(routine)).toBe("nothing");
+    const s = setup();
+    const other = s.store.createBot({ name: "Scout" });
+    const scout = s.routines().create({ name: "Scout brief", prompt: "Watch.", botId: other.id, schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 },
+      checks: ["mail", "runs"], deliver: "brief" });
+    expect(s.proactive.checks.sleepReads!(scout)).toBe("nothing");
   });
 });
 
