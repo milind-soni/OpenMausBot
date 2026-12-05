@@ -12,7 +12,7 @@ import { PHONE_TOOLS } from "../phones/tools.ts";
 import type { HarnessMcpKind } from "../harness-mcp-request.ts";
 import { TOOL_SCHEMA_PROFILE_ENV } from "../tool-schema-profile.ts";
 import {
-  definitionListBytes, descriptionLevelFor, toolListShareProfile, withCompactSchemas, withDescriptionLevel, type ListedTool,
+  definitionListBytes, descriptionLevelFor, TOOL_KEEP_HEADROOM, toolListShareProfile, withCompactSchemas, withDescriptionLevel, type ListedTool,
 } from "../tool-list-budget.ts";
 import { agentsToolList } from "./agents-mcp.ts";
 import { ownMcpOverHttp, type AcpMcpServer } from "./turn-mcp.ts";
@@ -33,16 +33,27 @@ export interface SessionShares {
 }
 
 /** Shares of `budget` for `lists`: each list's bytes at the least cut that fits them all, plus its part of the rest. A
- * number stands for a list known only by the bytes set aside for it, which no cut changes. With no cut that fits, each
- * gets its part of the budget by its size at its shortest, and fits what it can. */
-export function sessionToolShares(lists: ReadonlyArray<readonly ListedTool[] | number>, budget: number): SessionShares {
+ * number stands for a list known only by the bytes set aside for it, which no cut changes. With no cut that fits, every
+ * list is at its shortest and the shares split `keep` instead, what the lists may hold before one leaves out tools to fit
+ * (fitToolListToShare): a list marked in `yields` then takes that loss first, the others keeping their size at their
+ * shortest while the yielding ones' part of what is left still holds something. Otherwise each gets its part of `keep` by
+ * its size at its shortest. */
+export function sessionToolShares(lists: ReadonlyArray<readonly ListedTool[] | number>, budget: number, yields: readonly boolean[] = [], keep: number = budget + TOOL_KEEP_HEADROOM): SessionShares {
   const reserved = lists.reduce<number>((sum, list) => sum + (typeof list === "number" ? list : 0), 0);
   const compacted = lists.map((tools) => (typeof tools === "number" ? [] : withCompactSchemas(tools)));
   const { level, fits } = descriptionLevelFor(compacted.flat(), budget - reserved);
   const sizes = lists.map((list, index) => (typeof list === "number" ? list : definitionListBytes(withDescriptionLevel(compacted[index]!, level))));
   const bytes = sizes.reduce((sum, size) => sum + size, 0);
   if (bytes === 0) return { shares: sizes, bytes, fits };
-  const room = fits ? budget - bytes : budget;
+  if (!fits) {
+    const yielding = sizes.reduce((sum, size, index) => sum + (yields[index] === true ? size : 0), 0);
+    const kept = bytes - yielding;
+    if (yielding > 0 && kept < keep) {
+      const shares = sizes.map((size, index) => (yields[index] === true ? Math.floor((keep - kept) * (size / yielding)) : size));
+      return { shares, bytes, fits };
+    }
+  }
+  const room = fits ? budget - bytes : keep;
   const shares = sizes.map((size) => Math.floor((fits ? size : 0) + room * (size / bytes)));
   return { shares, bytes, fits };
 }
@@ -76,9 +87,9 @@ export function withSessionToolShares(servers: AcpMcpServer[], budget: number, l
   const own = servers.map((server) => ({ server, tools: ownServerToolList(server) })).filter((entry) => entry.tools !== null);
   if (!own.length) return servers;
   const { shares, bytes, fits } = sessionToolShares(own.map(({ tools }) => tools!), budget);
-  if (!fits) {
+  if (!fits && bytes > budget + TOOL_KEEP_HEADROOM) {
     const others = servers.filter((server) => !own.some((entry) => entry.server === server)).map((server) => server.name);
-    log(`[mcp] this session's own MCP tools (${own.map(({ server }) => server.name).join(", ")}) come to ${bytes} bytes at their shortest, ${bytes - budget} over the ${budget}-byte tool budget; the engine leaves out its largest tools first${others.length ? ` (${others.join(", ")} not counted)` : ""}`);
+    log(`[mcp] this session's own MCP tools (${own.map(({ server }) => server.name).join(", ")}) come to ${bytes} bytes at their shortest, ${bytes - budget} over the ${budget}-byte tool budget; each server leaves out its largest tools, never a protected one${others.length ? ` (${others.join(", ")} not counted)` : ""}`);
   }
   const shareOf = new Map(own.map(({ server }, index) => [server, shares[index]!]));
   return servers.map((server) => {
