@@ -121,7 +121,8 @@ describe("the fork panel on a long thread", () => {
     apiMock.mockRejectedValueOnce(new Error("offline"));
     const partial: Action[] = [];
     await loadForkPanel("t", "load-1", (action) => partial.push(action), () => {});
-    expect(partial.map((action) => action.type)).toEqual(["forkPanelLoaded"]);
+    expect(partial.map((action) => action.type)).toEqual(["forkPanelLoaded", "forkPanelLoaded"]);
+    expect(partial.map((action) => (action as Extract<Action, { type: "forkPanelLoaded" }>).olderPending)).toEqual([true, false]);
   });
 
   it("shows the pages it already has when a later page fails", async () => {
@@ -134,5 +135,30 @@ describe("the fork panel on a long thread", () => {
     expect(actions.map((action) => action.type)).toEqual(["forkPanelLoaded", "forkPanelLoaded"]);
     expect(ids((actions.at(-1) as Extract<Action, { type: "forkPanelLoaded" }>).messages)).toEqual(["m2", "m3", "m4", "m5"]);
     expect(errors).toHaveLength(1);
+  });
+
+  it("keeps a live patch to a row whose page is loaded but not shown yet", async () => {
+    serveThread(6);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const first = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.includes("before=m2")) await held;
+      return first(path);
+    });
+    const actions: Action[] = [];
+    const done = loadForkPanel("t", "load-1", (action) => actions.push(action), () => {});
+    await vi.waitFor(() => expect(apiMock.mock.calls.some(([path]) => path.includes("before=m2"))).toBe(true));
+    let state = reduceForkPanel(opened(), actions[0] as never);
+    expect(state.forkPanel?.olderPending).toBe(true);
+    state = reduceForkPanel(state, { type: "forkPanelMessage", threadId: "t", message: { ...message(3), text: "patched" }, patch: true });
+    release();
+    await done;
+    for (const action of actions.slice(1)) state = reduceForkPanel(state, action as never);
+    expect(ids(state.forkPanel!.messages)).toEqual(["m0", "m1", "m2", "m3", "m4", "m5"]);
+    expect(state.forkPanel!.messages.find((row) => row.id === "m3")?.text).toBe("patched");
+    expect(state.forkPanel?.olderPending).toBe(false);
+    state = reduceForkPanel(state, { type: "forkPanelMessage", threadId: "t", message: { ...message(8), text: "elsewhere" }, patch: true });
+    expect(state.forkPanel!.messages).toHaveLength(6);
   });
 });
