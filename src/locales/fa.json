@@ -2327,5 +2327,18 @@
   "native.sshLaunch.reason.down": "این کامپیوتر الان نمی‌تواند از طریق SSH به آن برسد.",
   "native.sshLaunch.reason.noServer": "دستگاه پاسخ می‌دهد، اما سرور روی آن اجرا نمی‌شود.",
   "native.sshLaunch.reason.slow": "به‌موقع پاسخ نداد.",
-  "native.sshLaunch.pickPlace": "جای دیگری را در سمت چپ انتخاب کنید، یا وقتی برگشت دوباره آن را از منوی سرور انتخاب کنید."
+  "native.sshLaunch.pickPlace": "جای دیگری را در سمت چپ انتخاب کنید، یا وقتی برگشت دوباره آن را از منوی سرور انتخاب کنید.",
+  "places.all": "همه مکان‌ها",
+  "places.filter.aria": "ربات‌های نمایش‌داده‌شده: {place}",
+  "places.filter.menu": "مکان‌ها",
+  "places.newBotOn": "ربات تازه روی {name}",
+  "places.actions": "کارهای {name}",
+  "places.empty": "هنوز رباتی اینجا نیست.",
+  "places.add": "افزودن رایانه یا سرور",
+  "places.health.asleep": "در خواب است. برای بیدار کردنش یک ربات را باز کنید.",
+  "places.health.waking": "در حال بیدار شدن…",
+  "places.health.offline": "آفلاین",
+  "places.health.offlineSeen": "آفلاین · آخرین بار {when} دیده شد",
+  "places.health.signedOut": "از حساب خارج شده‌اید. برای ورود دوباره {name} را باز کنید.",
+  "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید."
 }

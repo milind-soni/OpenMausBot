@@ -12761,5 +12761,18 @@
   "settings.vault.connect.secrets.paste": "貼上存取權杖",
   "settings.vault.connect.onePassword.keptHere": "金鑰會加密保存在這台電腦上。你隨時可以在這裡或在 1Password 中將它移除。",
   "settings.vault.connect.bitwarden.keptHere": "API 金鑰和主密碼會加密保存在這台電腦上。你隨時可以中斷連線。",
-  "settings.vault.connect.secrets.keptHere": "存取權杖會加密保存在這台電腦上。你隨時可以在這裡或在 Bitwarden 中將它移除。"
+  "settings.vault.connect.secrets.keptHere": "存取權杖會加密保存在這台電腦上。你隨時可以在這裡或在 Bitwarden 中將它移除。",
+  "places.all": "所有位置",
+  "places.filter.aria": "顯示的機器人：{place}",
+  "places.filter.menu": "位置",
+  "places.newBotOn": "在 {name} 新增機器人",
+  "places.actions": "{name} 的操作",
+  "places.empty": "這裡還沒有機器人。",
+  "places.add": "新增電腦或伺服器",
+  "places.health.asleep": "休眠中，開啟任一機器人即可喚醒。",
+  "places.health.waking": "正在喚醒…",
+  "places.health.offline": "離線",
+  "places.health.offlineSeen": "離線 · 上次出現於 {when}",
+  "places.health.signedOut": "已登出。開啟 {name} 以重新登入。",
+  "places.health.outdated": "需要更新才能在這裡顯示它的機器人。開啟「裝置」以更新 {name}。"
 }

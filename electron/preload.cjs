@@ -709,8 +709,9 @@ const bridge = {
     state: () => ipcRenderer.invoke("places-together:state"),
     set: (on, from) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:set", on === true, ...(from === "notice" ? ["notice"] : [])) : Promise.reject(new Error("Turn the switch to list both places' bots.")),
-    open: botId => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("places-together:open", String(botId)) : Promise.reject(new Error("Choose a bot to open it.")),
+    open: (botId, place) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("places-together:open", String(botId), ...(typeof place === "string" ? [place] : [])) : Promise.reject(new Error("Choose a bot to open it.")),
+    placeOnRail: key => (isLocalPage ? ipcRenderer.invoke("places-together:place-on-rail", String(key)) : Promise.resolve(null)),
     // A My Cloud bot opened in this computer's window (main readies the session this computer's server forwards it with).
     setPlace: (key, on) => (isLocalPage ? ipcRenderer.invoke("places-together:place", String(key), on === true) : Promise.reject(new Error("Turn a place on or off from this computer's page."))),
     cloudAwake: () => (isLocalPage ? ipcRenderer.invoke("places-together:cloud-awake") : Promise.resolve(false)),
@@ -728,8 +729,8 @@ const bridge = {
     setCommands: on => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:commands", on === true) : Promise.reject(new Error("Turn the switch to let My Cloud's bots run commands.")),
     newBotChoice: () => ipcRenderer.invoke("places-together:new-bot-choice"),
-    newBot: () => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("places-together:new-bot") : Promise.reject(new Error("Choose where the new bot lives.")),
+    newBot: place => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("places-together:new-bot", ...(typeof place === "string" ? [place] : [])) : Promise.reject(new Error("Choose where the new bot lives.")),
     onNewBot: cb => {
       newBotListeners.add(cb);
       if (pendingNewBotAt !== null && Date.now() - pendingNewBotAt <= NEW_BOT_HELD_MS) hearNewBot();

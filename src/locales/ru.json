@@ -7918,5 +7918,18 @@
   "native.sshLaunch.reason.down": "Этот компьютер сейчас не может подключиться к нему по SSH.",
   "native.sshLaunch.reason.noServer": "Машина отвечает, но сервер на ней не запущен.",
   "native.sshLaunch.reason.slow": "Он не ответил вовремя.",
-  "native.sshLaunch.pickPlace": "Выберите другое место слева или выберите его снова в меню «Сервер», когда он вернётся."
+  "native.sshLaunch.pickPlace": "Выберите другое место слева или выберите его снова в меню «Сервер», когда он вернётся.",
+  "places.all": "Все места",
+  "places.filter.aria": "Показаны боты: {place}",
+  "places.filter.menu": "Места",
+  "places.newBotOn": "Новый бот в {name}",
+  "places.actions": "Действия для {name}",
+  "places.empty": "Здесь пока нет ботов.",
+  "places.add": "Добавить компьютер или сервер",
+  "places.health.asleep": "В режиме сна. Откройте бота, чтобы разбудить.",
+  "places.health.waking": "Пробуждение…",
+  "places.health.offline": "Не в сети",
+  "places.health.offlineSeen": "Не в сети · последняя активность: {when}",
+  "places.health.signedOut": "Вы вышли из системы. Откройте {name}, чтобы войти снова.",
+  "places.health.outdated": "Нужно обновление, чтобы показывать его ботов здесь. Откройте «Устройства», чтобы обновить {name}."
 }

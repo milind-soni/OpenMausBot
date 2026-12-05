@@ -4599,5 +4599,18 @@
   "native.sshLaunch.reason.down": "Cet ordinateur ne peut pas le joindre par SSH pour le moment.",
   "native.sshLaunch.reason.noServer": "La machine répond, mais le serveur n'y tourne pas.",
   "native.sshLaunch.reason.slow": "Il n'a pas répondu à temps.",
-  "native.sshLaunch.pickPlace": "Choisissez un autre endroit à gauche, ou choisissez-le de nouveau dans le menu Serveur quand il sera de retour."
+  "native.sshLaunch.pickPlace": "Choisissez un autre endroit à gauche, ou choisissez-le de nouveau dans le menu Serveur quand il sera de retour.",
+  "places.all": "Tous les lieux",
+  "places.filter.aria": "Bots affichés : {place}",
+  "places.filter.menu": "Lieux",
+  "places.newBotOn": "Nouveau bot sur {name}",
+  "places.actions": "Actions pour {name}",
+  "places.empty": "Pas encore de bots ici.",
+  "places.add": "Ajouter un ordinateur ou un serveur",
+  "places.health.asleep": "En veille. Ouvrez un bot pour le réveiller.",
+  "places.health.waking": "Réveil en cours…",
+  "places.health.offline": "Hors ligne",
+  "places.health.offlineSeen": "Hors ligne · vu pour la dernière fois {when}",
+  "places.health.signedOut": "Déconnecté. Ouvrez {name} pour vous reconnecter.",
+  "places.health.outdated": "Une mise à jour est nécessaire pour afficher ses bots ici. Ouvrez Appareils pour mettre à jour {name}."
 }

@@ -8384,5 +8384,18 @@
   "native.sshLaunch.reason.down": "지금 이 컴퓨터에서 SSH로 연결할 수 없어요.",
   "native.sshLaunch.reason.noServer": "컴퓨터는 응답하지만 서버가 실행되고 있지 않아요.",
   "native.sshLaunch.reason.slow": "제때 응답하지 않았어요.",
-  "native.sshLaunch.pickPlace": "왼쪽에서 다른 곳을 고르거나, 돌아오면 서버 메뉴에서 다시 고르세요."
+  "native.sshLaunch.pickPlace": "왼쪽에서 다른 곳을 고르거나, 돌아오면 서버 메뉴에서 다시 고르세요.",
+  "places.all": "모든 위치",
+  "places.filter.aria": "표시 중인 봇: {place}",
+  "places.filter.menu": "위치",
+  "places.newBotOn": "{name}에 새 봇",
+  "places.actions": "{name} 작업",
+  "places.empty": "아직 여기에 봇이 없습니다.",
+  "places.add": "컴퓨터 또는 서버 추가",
+  "places.health.asleep": "절전 중입니다. 봇을 열면 깨어납니다.",
+  "places.health.waking": "깨어나는 중…",
+  "places.health.offline": "오프라인",
+  "places.health.offlineSeen": "오프라인 · 마지막 접속 {when}",
+  "places.health.signedOut": "로그아웃되었습니다. 다시 로그인하려면 {name}을(를) 여세요.",
+  "places.health.outdated": "여기에 봇을 표시하려면 업데이트가 필요합니다. 기기를 열어 {name}을(를) 업데이트하세요."
 }

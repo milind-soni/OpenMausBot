@@ -12982,5 +12982,18 @@
   "settings.vault.connect.secrets.paste": "Incolla il token di accesso",
   "settings.vault.connect.onePassword.keptHere": "La chiave è conservata cifrata su questo computer. Rimuovila quando vuoi, qui o in 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "La chiave API e la password principale sono conservate cifrate su questo computer. Disconnetti quando vuoi.",
-  "settings.vault.connect.secrets.keptHere": "Il token di accesso è conservato cifrato su questo computer. Rimuovilo quando vuoi, qui o in Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Il token di accesso è conservato cifrato su questo computer. Rimuovilo quando vuoi, qui o in Bitwarden.",
+  "places.all": "Tutti i luoghi",
+  "places.filter.aria": "Bot mostrati: {place}",
+  "places.filter.menu": "Luoghi",
+  "places.newBotOn": "Nuovo bot su {name}",
+  "places.actions": "Azioni per {name}",
+  "places.empty": "Qui non ci sono ancora bot.",
+  "places.add": "Aggiungi un computer o un server",
+  "places.health.asleep": "In sospensione. Apri un bot per riattivarlo.",
+  "places.health.waking": "Riattivazione…",
+  "places.health.offline": "Offline",
+  "places.health.offlineSeen": "Offline · visto l'ultima volta {when}",
+  "places.health.signedOut": "Disconnesso. Apri {name} per accedere di nuovo.",
+  "places.health.outdated": "Serve un aggiornamento per mostrare qui i suoi bot. Apri Dispositivi per aggiornare {name}."
 }

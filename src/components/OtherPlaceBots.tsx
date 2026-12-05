@@ -6,6 +6,7 @@
 import { Cloud, CloudMoon, CloudOff, MonitorOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { placesListed } from "@/lib/place-list";
 import { oneListOn } from "@/lib/place-rows";
 import { usePlacesTogetherPart, type PlacesTogetherState } from "@/lib/places-together";
 import type { LocaleKey } from "@/locales";
@@ -21,7 +22,8 @@ const SAID: Record<Said, { icon: typeof Cloud; words: LocaleKey; opens?: true }>
 };
 
 function saidOf(state: PlacesTogetherState | null): Said | null {
-  const other = oneListOn(state) ? state!.other : null;
+  // Grouped by place, each place's own header says how it is doing.
+  const other = oneListOn(state) && !placesListed(state) ? state!.other : null;
   if (!other || other.bots.length) return null;
   const said = `${other.home}:${other.state}`;
   return said in SAID ? said as Said : null;

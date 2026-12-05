@@ -236,8 +236,8 @@ function MakeHomeRow({ place, onAsk }: { place: RailPlace; onAsk: (place: RailPl
 
 /** A place's own menu on the window's rail: its name and its colour, in the six swatches, saved by main for every place
  * whatever its server runs (on the Admin for a Cloud), and Remove from list for a Cloud its owner may take off their list.
- * A team member sees who may change its colour. */
-function PlaceMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
+ * A team member sees who may change its colour. The sidebar's place headers open it too (PlaceGroupHeader.tsx). */
+export function PlaceMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
   if (place.profile) return <LocalMenu place={place} top={top} onClose={onClose} />;
   return <ListedMenu place={place} top={top} onClose={onClose} onMakeHome={onMakeHome} />;
 }

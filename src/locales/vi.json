@@ -6845,5 +6845,18 @@
   "native.sshLaunch.reason.down": "Máy tính này hiện không kết nối được tới nó qua SSH.",
   "native.sshLaunch.reason.noServer": "Máy có phản hồi, nhưng máy chủ trên đó không chạy.",
   "native.sshLaunch.reason.slow": "Nó không phản hồi kịp.",
-  "native.sshLaunch.pickPlace": "Chọn nơi khác ở bên trái, hoặc chọn lại từ menu Máy chủ khi nó trở lại."
+  "native.sshLaunch.pickPlace": "Chọn nơi khác ở bên trái, hoặc chọn lại từ menu Máy chủ khi nó trở lại.",
+  "places.all": "Tất cả các nơi",
+  "places.filter.aria": "Bot đang hiển thị: {place}",
+  "places.filter.menu": "Các nơi",
+  "places.newBotOn": "Bot mới trên {name}",
+  "places.actions": "Thao tác cho {name}",
+  "places.empty": "Chưa có bot nào ở đây.",
+  "places.add": "Thêm máy tính hoặc máy chủ",
+  "places.health.asleep": "Đang ngủ. Mở một bot để đánh thức.",
+  "places.health.waking": "Đang thức dậy…",
+  "places.health.offline": "Ngoại tuyến",
+  "places.health.offlineSeen": "Ngoại tuyến · hoạt động lần cuối {when}",
+  "places.health.signedOut": "Đã đăng xuất. Mở {name} để đăng nhập lại.",
+  "places.health.outdated": "Cần cập nhật để hiển thị các bot của nó ở đây. Mở Thiết bị để cập nhật {name}."
 }
