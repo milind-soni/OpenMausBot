@@ -31,7 +31,7 @@ import { readSessionReport } from "./session-reports.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
 import { advertisedCommands, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
 import { pickSessionModel, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts"; import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
-import { notThisCli, versionFromProbe } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts"; import { formatEngineCliReason } from "../../../shared/engine-cli-reason.ts";
+import { notThisCli, notThisCliCode, versionFromProbe } from "./version-probe.ts"; import type { EngineCliReason } from "../../../shared/engine-cli-reason.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
 
 export function skipSubscriptionAuthForLocalInject(model: string | undefined): boolean {
   return Boolean(decodeInjectId(model));
@@ -1396,26 +1396,26 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       const snapshot = async (): Promise<ProviderSnapshot> => {
         const env = childEnv();
         if (support.snapshot) return support.snapshot(env, config, instanceId);
-        const probe = await new Promise<{ version?: string; reason?: string; other?: true }>((resolve) => {
+        const probe = await new Promise<{ version?: string; reason?: string; reasonCode?: EngineCliReason; other?: true }>((resolve) => {
           execCliProbe(config.cli, ["--version"], { timeout: 8000, env }, (err, stdout, stderr) => {
             if (err) {
-              const failure = err as NodeJS.ErrnoException & { killed?: boolean };
+              const failure = err as NodeJS.ErrnoException & { killed?: boolean }, cli = config.cli, reasonCode: EngineCliReason = failure.code === "ENOENT" ? { code: "cli-not-installed-recheck", params: { cli } } : failure.code === "EACCES" || failure.code === "EPERM" ? { code: "cli-not-executable-recheck", params: { cli } } : failure.killed && failure.code == null ? { code: "cli-version-timeout", params: { cli, seconds: 8 } } : { code: "cli-version-check-failed", params: { cli } };
               const reason = failure.code === "ENOENT"
-                ? formatEngineCliReason("cli-not-installed-recheck", { cli: config.cli })
+                ? `\`${config.cli}\` isn't installed, or isn't on this app's PATH. Install it for the user running OpenMausBot or use Set CLI, then check again.`
                 : failure.code === "EACCES" || failure.code === "EPERM"
-                  ? formatEngineCliReason("cli-not-executable-recheck", { cli: config.cli })
+                  ? `\`${config.cli}\` isn't executable. Check its file permissions, then check again.`
                   : failure.killed && failure.code == null
-                    ? formatEngineCliReason("cli-version-timeout", { cli: config.cli, seconds: 8 })
-                    : formatEngineCliReason("cli-version-check-failed", { cli: config.cli });
+                    ? `\`${config.cli}\` version check timed out after 8 seconds. Check it in a terminal on the server, then try again.`
+                    : `\`${config.cli}\` version check failed. Run it with --version on the server to diagnose the installation, then check again.`;
               // Do not echo arbitrary CLI output or its environment into Settings.
-              resolve({ reason, ...inconclusiveMark(err) }); // `busy`: the check could not finish, which says nothing about the install
+              resolve({ reason, reasonCode, ...inconclusiveMark(err) }); // `busy`: the check could not finish, which says nothing about the install
               return;
             }
             const version = versionFromProbe(stdout, stderr);
-            resolve(!version ? { reason: formatEngineCliReason("cli-version-empty-recheck", { cli: config.cli }) } : support.cliVersion && !support.cliVersion.test(version) ? { reason: notThisCli(config.cli, support.displayName), other: true } : { version });
+            resolve(!version ? { reason: `\`${config.cli}\` returned no version. Check the configured executable with --version, then try again.`, reasonCode: { code: "cli-version-empty-recheck", params: { cli: config.cli } } } : support.cliVersion && !support.cliVersion.test(version) ? { reason: notThisCli(config.cli, support.displayName), reasonCode: notThisCliCode(config.cli, support.displayName), other: true } : { version });
           });
         });
-        if (!probe.version) return { state: "unavailable", reason: probe.reason, ...(probe.other ? { notEngineCli: true } : {}), ...busyOf(probe) };
+        if (!probe.version) return { state: "unavailable", reason: probe.reason, ...(probe.reasonCode ? { reasonCode: probe.reasonCode } : {}), ...(probe.other ? { notEngineCli: true } : {}), ...busyOf(probe) };
         const authenticated = await support.isAuthenticated(env, config, instanceId, instanceEnvNames(input.environment, env)); return { state: "available", version: probe.version, authenticated, ...apiKeyAccount(env, support.credentialEnv, authenticated) };
       };
 

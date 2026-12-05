@@ -4,7 +4,6 @@
 import { accessSync, constants, readFileSync, statfsSync } from "node:fs";
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { failedTurnCause } from "../shared/failed-turn.ts";
-import { parseEngineCliReason } from "../shared/engine-cli-reason.ts";
 import { PLACE_STATES } from "../shared/place-view.ts";
 import { trialCreditKind } from "../shared/trial-credit.ts";
 import type { BoxReport } from "./bot-box/box.ts";
@@ -84,10 +83,6 @@ interface Pending { at: number; botId: string | null; engine: string | null; fal
 
 /** A cause the server words itself, or the trial credit's refusal: its code needs no stop reason. */
 export function fixedCode(cause: string): string | null {
-  const cliReason = parseEngineCliReason(cause);
-  if (!("legacy" in cliReason) && (cliReason.code === "cli-not-installed" || cliReason.code === "cli-not-installed-recheck")) {
-    return START_CODES.notInstalled;
-  }
   for (const [pattern, code] of FIXED_CAUSES) if (pattern.test(cause)) return code;
   const trial = trialCreditKind(cause);
   return trial ? `trial_${trial}` : null;

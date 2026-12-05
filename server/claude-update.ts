@@ -3,7 +3,6 @@ import { dirname } from "node:path";
 
 import { enginesBinDir, installNpmEngine } from "./engine-install.ts";
 import { findCliCandidates } from "./env-path.ts";
-import { describeEngineCliReason } from "../shared/engine-cli-reason.ts";
 import { describeSpawnFailure, execCli } from "./procs.ts";
 
 type ExecCli = (
@@ -70,7 +69,7 @@ function updateFailure(error: unknown, cli: string): Error {
     return new Error(`Claude update produced too much output. ${FALLBACK}`);
   }
   if (typeof processError.code === "string") {
-    return new Error(`${describeEngineCliReason(describeSpawnFailure(processError, cli).message)}. ${FALLBACK}`);
+    return new Error(`${describeSpawnFailure(processError, cli).message}. ${FALLBACK}`);
   }
   if (processError.killed) {
     return new Error(`Claude update timed out after 3 minutes. ${FALLBACK}`);

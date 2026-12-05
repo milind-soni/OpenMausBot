@@ -30,8 +30,7 @@ import { processBudget } from "./process-room.ts";
 import { shortageCode } from "./process-shortage.ts";
 import { inconclusiveMark } from "./harness/probe-hold.ts";
 import { unboxedGitCredential } from "./github/git-credential.ts";
-import { formatEngineCliReason } from "../shared/engine-cli-reason.ts";
-export { formatEngineCliReason };
+import type { EngineCliReason } from "../shared/engine-cli-reason.ts";
 
 export function resolveCli(cli: string, args: string[] = [], env?: NodeJS.ProcessEnv): ResolvedSpawn {
   return resolveCliSpawn(cli, args, env);
@@ -567,8 +566,9 @@ function cutOffError(cli: string, timeout: number | undefined): Error {
 
 export const CLI_VERSION_TIMEOUT_MS = 30_000;
 
-/** `busy`: the check could not finish (probe-hold.ts), which says nothing about whether the CLI is installed. */
-export function cliVersionReader(cli: string): (err: Error | null, stdout: string) => { version: string } | { reason: string; busy?: true } {
+/** `busy`: the check could not finish (probe-hold.ts), which says nothing about whether the CLI is installed.
+ * `reasonCode`: the English `reason` as a code the desktop app translates. */
+export function cliVersionReader(cli: string): (err: Error | null, stdout: string) => { version: string } | { reason: string; reasonCode?: EngineCliReason; busy?: true } {
   let last: string | null = null;
   return (err, stdout) => {
     const version = err ? "" : stdout.trim();
@@ -577,22 +577,17 @@ export function cliVersionReader(cli: string): (err: Error | null, stdout: strin
     const timedOut = failure?.killed === true && typeof failure.code !== "string";
     if (failure?.code === "ENOENT") {
       last = null;
-      return { reason: formatEngineCliReason("cli-not-found", { cli }) };
+      return { reason: `\`${cli}\` CLI not found`, reasonCode: { code: "cli-not-found", params: { cli } } };
     }
     if (failure?.code === "EACCES" || failure?.code === "EPERM") {
       last = null;
-      return { reason: formatEngineCliReason("cli-version-permission", { cli }) };
+      return { reason: `\`${cli}\` could not run --version. Check its file permissions.`, reasonCode: { code: "cli-version-permission", params: { cli } } };
     }
     if (last && (timedOut || !err || typeof failure?.code === "number")) return { version: last };
-  const seconds = CLI_VERSION_TIMEOUT_MS / 1000;
-    return {
-      reason: timedOut
-        ? formatEngineCliReason("cli-version-slow", { cli, seconds })
-        : !err
-          ? formatEngineCliReason("cli-version-empty", { cli })
-          : formatEngineCliReason("cli-version-no-report", { cli }),
-      ...inconclusiveMark(err),
-    };
+    return { reason: timedOut
+      ? `\`${cli}\` took longer than ${CLI_VERSION_TIMEOUT_MS / 1000} seconds to answer --version. The machine may be busy; check again.`
+      : !err ? `\`${cli}\` returned no version. Check again.` : `\`${cli}\` could not report its version. Check that it starts in a terminal, then check again.`,
+    reasonCode: timedOut ? { code: "cli-version-slow", params: { cli, seconds: CLI_VERSION_TIMEOUT_MS / 1000 } } : { code: !err ? "cli-version-empty" : "cli-version-no-report", params: { cli } }, ...inconclusiveMark(err) };
   };
 }
 
@@ -603,17 +598,17 @@ export function describeSpawnFailure(err: NodeJS.ErrnoException, cli: string, cw
   const shortage = shortageCode(err);
   if (shortage) return { ...noticeFailure("chat.notice.outOfProcesses", { code: shortage }), setup: false };
   if (err.code === "ENOENT") {
-    if (cwd && !existsSync(cwd)) {
-      return { message: formatEngineCliReason("working-folder-missing", { folder: cwd }), setup: false };
-    }
-    return { message: formatEngineCliReason("cli-not-installed", { cli }), setup: true };
+    if (cwd && !existsSync(cwd))
+      return { message: `This chat's working folder no longer exists: ${cwd}. Choose another folder in the bot's settings, or create it again.`, setup: false };
+    return { message: `\`${cli}\` isn't installed, or isn't on this app's PATH`, setup: true };
   }
-  if (err.code === "EACCES" || err.code === "EPERM") {
-    return { message: formatEngineCliReason("cli-not-executable", { cli }), setup: true };
-  }
-  if (err.code === "ENAMETOOLONG") {
-    return { message: formatEngineCliReason("cli-spawn-ename-toolong", { cli }), setup: false };
-  }
+  if (err.code === "EACCES" || err.code === "EPERM")
+    return { message: `\`${cli}\` isn't executable — check its file permissions`, setup: true };
+  if (err.code === "ENAMETOOLONG")
+    return {
+      message: `\`${cli}\` received too much launch data for Windows; update this provider or pass its prompt through stdin/a file`,
+      setup: false,
+    };
   return { message: `spawn failed: ${err.message}`, setup: false };
 }
 

@@ -18,7 +18,6 @@ import type {
 } from "../contracts.ts";
 import { newEventId, newId } from "../contracts.ts";
 import { augmentedPath } from "../env-path.ts";
-import { describeEngineCliReason, formatEngineCliReason } from "../../shared/engine-cli-reason.ts";
 import { describeSpawnFailure, execCli, killCliTree, spawnCli, type CliOwner } from "../procs.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { answersAlone } from "./permission-command.ts";
@@ -321,9 +320,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         return host;
       } catch (error) {
         await connection.close().catch(() => {});
-        throw spawnError
-          ? new Error(describeEngineCliReason(describeSpawnFailure(spawnError, config.cli, cwd).message))
-          : error;
+        throw spawnError ? new Error(describeSpawnFailure(spawnError, config.cli, cwd).message) : error;
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -762,7 +759,7 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
         version ??= await probeVersion();
         if (version === null) {
           version = undefined;
-          return { state: "unavailable", reason: formatEngineCliReason("cli-not-installed", { cli: config.cli }), authenticated: false };
+          return { state: "unavailable", reason: "Muse Code isn't installed on this computer.", authenticated: false };
         }
         if (!signedIn()) {
           return { state: "unavailable", reason: "Sign in to Muse Code: run `muse login` in a terminal.", authenticated: false, version };

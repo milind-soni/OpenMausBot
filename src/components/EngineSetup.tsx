@@ -4,7 +4,7 @@ import { api, ApiError, type InstanceInfo, useStore } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useSignInStarted } from "@/lib/connect-ai-events";
 import { intlLocale, t } from "@/lib/i18n";
-import { formatEngineCliReasonForLocale } from "@/lib/engine-cli-reason";
+import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import { engineDisplayName } from "@/lib/engine-name";
 import { copyText } from "@/lib/copy-text";
 import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
@@ -23,8 +23,8 @@ import { KeyRow, SavedKeyLine } from "./keys/KeyRow";
 import { OllamaStatusLine } from "./OllamaStatusLine";
 import { keyOnlyEngine } from "../../shared/engine-sign-in";
 
-function localizedEngineReason(reason: string | undefined): string | undefined {
-  return reason ? formatEngineCliReasonForLocale(reason) : undefined;
+function localizedEngineReason(snapshot: InstanceInfo["snapshot"] | undefined): string | undefined {
+  return snapshot?.reason ? localizedEngineCliReason(snapshot.reason, snapshot.reasonCode) : undefined;
 }
 
 export function needsSignIn(instance: InstanceInfo | undefined): boolean {
@@ -179,7 +179,7 @@ function ServerEngineInstall({ instance, mode, command, quiet = false }: { insta
       if (instances) dispatch({ type: "instances", instances });
       if (installed?.snapshot.state !== "available") {
         throw new Error(t("engineSetup.installNotVerified", {
-          reason: localizedEngineReason(installed?.snapshot.reason) ?? t("engineSetup.noReason"),
+          reason: localizedEngineReason(installed?.snapshot) ?? t("engineSetup.noReason"),
         }));
       }
       setDone(true);
@@ -480,7 +480,7 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
         {!managed.sizeUnknown && !installing && <p className="mt-1.5 text-center text-[11px] text-ink-tertiary">
           {t("engineSetup.downloadNote", { mb: Math.ceil(managed.downloadBytes / 1024 / 1024) })}
         </p>}
-        {error && !installing && error !== localizedEngineReason(instance.snapshot.reason) && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}
+        {error && !installing && error !== instance.snapshot.reason && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}
       </div>
     );
   }
@@ -756,7 +756,7 @@ export function EngineSetup({
         {instance.snapshot.ollama
           ? <div className="mt-1 flex flex-col items-start gap-2"><OllamaStatusLine status={instance.snapshot.ollama} /><CheckEnginesAgain /></div>
           : <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">
-              {instance.snapshot.authenticationUnavailableReason ?? localizedEngineReason(instance.snapshot.reason) ?? t("engineSetup.noReason")}
+              {instance.snapshot.authenticationUnavailableReason ?? localizedEngineReason(instance.snapshot) ?? t("engineSetup.noReason")}
             </p>}
       </div>
     );
@@ -784,11 +784,11 @@ export function EngineSetup({
       {instance.snapshot.state === "unavailable" && instance.snapshot.reason && !cloudReasonHidden && !instance.snapshot.missing && !instance.snapshot.installing && (quiet ? (
         <details data-engine-setup-reason className="mt-2 text-[12px] leading-4 text-ink-tertiary">
           <summary className="cursor-pointer select-none hover:text-ink-secondary">{t("engineSetup.details")}</summary>
-          <p className="mt-1 whitespace-pre-wrap">{localizedEngineReason(instance.snapshot.reason)}</p>
+          <p className="mt-1 whitespace-pre-wrap">{localizedEngineReason(instance.snapshot)}</p>
         </details>
       ) : (
         <p role="alert" className="mt-2 text-[12px] leading-relaxed text-danger">
-          {localizedEngineReason(instance.snapshot.reason)}
+          {localizedEngineReason(instance.snapshot)}
         </p>
       ))}
 

@@ -1,5 +1,4 @@
 import { offersSignIn } from "@/components/EngineSetup";
-import { formatEngineCliReasonForLocale } from "@/lib/engine-cli-reason";
 import { t } from "@/lib/i18n";
 import { plainErrorLine } from "@/lib/plain-error";
 import type { Bot, InstanceInfo, Message } from "@/state/store";
@@ -36,9 +35,7 @@ export function failedTurnNotice(tool: ActivityTool): { cause: string; notice: s
 }
 
 export function failedTurnText(tool: ActivityTool, cause: string): string {
-  if (isNoticeCode(tool.nameCode)) return activityText(tool, cause);
-  const localized = formatEngineCliReasonForLocale(cause);
-  return plainErrorLine(localized) ?? localized;
+  return isNoticeCode(tool.nameCode) ? activityText(tool, cause) : plainErrorLine(cause) ?? cause;
 }
 
 export function activityPreview(tool: ActivityTool, engine: InstanceInfo | undefined, dataResult?: Message["dataResult"], advanced = false): string {

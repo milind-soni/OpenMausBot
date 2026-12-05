@@ -22,7 +22,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { productName } from "../../brand.ts";
-import { formatEngineCliReason } from "../../../shared/engine-cli-reason.ts";
 import type { ModelCatalog } from "../../contracts.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
 import { discoverAcpModels } from "./custom-model-catalog.ts";
@@ -172,7 +171,7 @@ export const mistralVibeSupport: AcpSupport = {
     failure(stage, detail) {
       switch (stage) {
         case "start": return detail === "ENOENT"
-          ? formatEngineCliReason("cli-not-installed-recheck", { cli: "mistral-vibe" })
+          ? `Mistral Vibe isn't installed where ${productName()} runs. Install it on this card, then try again.`
           : "Mistral Vibe did not start a sign-in in time. Update the CLI on this card, then try again.";
         case "initialize": return "Mistral Vibe did not answer its sign-in handshake in time. Update the CLI on this card, then try again.";
         case "authenticate": return "The Mistral sign-in did not finish. It may have been cancelled in the browser; start it again to retry.";
