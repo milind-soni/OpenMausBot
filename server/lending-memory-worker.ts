@@ -7,7 +7,7 @@ import type { MemoryInputs, MemorySnapshot } from "./lending-memory.ts";
  * that fails, or runs past `timeoutMs` once started, rejects, and the caller reads it itself. */
 export function createMemoryScanWorker(timeoutMs = 120_000) {
   let worker: Worker | undefined;
-  type Request = { inputs: MemoryInputs; resolve: (snapshot: MemorySnapshot) => void; reject: (error: Error) => void };
+  type Request = { inputs: MemoryInputs; described: boolean; resolve: (snapshot: MemorySnapshot) => void; reject: (error: Error) => void };
   const queue: Request[] = [];
   let current: { request: Request; timer: ReturnType<typeof setTimeout> } | undefined;
   const settle = (answer: (request: Request) => void) => {
@@ -44,11 +44,11 @@ export function createMemoryScanWorker(timeoutMs = 120_000) {
     try { running = worker ??= start(); } catch (error) { request.reject(error as Error); next(); return; }
     running.ref();
     current = { request, timer: setTimeout(() => stop(running), timeoutMs) };
-    try { running.postMessage(request.inputs); } catch { stop(running); }
+    try { running.postMessage({ inputs: request.inputs, described: request.described }); } catch { stop(running); }
   };
   return {
-    scan(inputs: MemoryInputs): Promise<MemorySnapshot> {
-      return new Promise((resolve, reject) => { queue.push({ inputs, resolve, reject }); next(); });
+    scan(inputs: MemoryInputs, opts: { described?: boolean } = {}): Promise<MemorySnapshot> {
+      return new Promise((resolve, reject) => { queue.push({ inputs, described: opts.described === true, resolve, reject }); next(); });
     },
     close() {
       for (const request of queue.splice(0)) request.reject(new Error("the memory scan stopped"));

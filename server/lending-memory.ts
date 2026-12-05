@@ -117,7 +117,10 @@ export interface HarnessSkillLinks {
   imported: ReadonlyMap<string, string>;
 }
 
-export function memoryFiles(workspace: string, workingFolders: readonly string[] = [], alsoAbove: readonly string[] = [], skillLinks?: HarnessSkillLinks): Record<string, string> {
+/** MEMORY.md and memory/**: the only entries the harness writes for the owner (trustedWrite), named relative to the workspace. */
+export const isMemoryEntry = (name: string) => name === "MEMORY.md" || name === "memory" || name.startsWith("memory/");
+
+export function workspaceMemoryFiles(workspace: string): Record<string, string> {
   const files: Record<string, string> = {};
   const add = (name: string, file: string) => {
     const described = describe(file);
@@ -130,6 +133,16 @@ export function memoryFiles(workspace: string, workingFolders: readonly string[]
     add(`memory/${folder}`, join(workspace, "memory", folder));
     for (const name of [...listing(join(workspace, "memory", folder), Infinity)?.names ?? []].sort()) add(`memory/${folder}/${name}`, join(workspace, "memory", folder, name));
   }
+  for (const folder of ["memory", "memory/log", "memory/threads"]) if (files[folder]?.startsWith("other:")) delete files[folder];
+  return files;
+}
+
+export function memoryFiles(workspace: string, workingFolders: readonly string[] = [], alsoAbove: readonly string[] = [], skillLinks?: HarnessSkillLinks): Record<string, string> {
+  const files: Record<string, string> = workspaceMemoryFiles(workspace);
+  const add = (name: string, file: string) => {
+    const described = describe(file);
+    if (described !== undefined) files[name] = described;
+  };
   const present = (dir: string, wanted: readonly string[], listed = listing(dir, ROOT_ENTRY_CAP)) =>
     listed ? wanted.filter((name) => listed.overflow || listed.names.has(name)) : [];
   const harnessLink = (entry: string, path: string) =>
@@ -180,7 +193,6 @@ export function memoryFiles(workspace: string, workingFolders: readonly string[]
     const top = listedRoots.get(dir);
     for (const name of top ? present(dir, ANCESTOR_FILES, top) : ANCESTOR_FILES) add(join(dir, name), join(dir, name));
   }
-  for (const folder of ["memory", "memory/log", "memory/threads"]) if (files[folder]?.startsWith("other:")) delete files[folder];
   // Named as the link in the bot's own folder would name it, so a record from before these links stopped counting still
   // matches; under a name of its own if something else stands there, so neither hides the other.
   for (const [name, target] of skillLinks?.own ?? []) {
@@ -232,8 +244,10 @@ function digests(files: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(files).map(([name, described]) => [name, createHash("sha256").update(described).digest("hex").slice(0, 24)]));
 }
 
-export type MemorySnapshot = { files: Record<string, string>; hash: string };
-export const snapshotOf = (files: Record<string, string>): MemorySnapshot => ({ files: digests(files), hash: fingerprintOf(files) });
+/** `described`: what each entry was read as, kept when a trusted write builds the snapshot after it from this one. */
+export type MemorySnapshot = { files: Record<string, string>; hash: string; described?: Record<string, string> };
+export const snapshotOf = (files: Record<string, string>, keep = false): MemorySnapshot =>
+  ({ files: digests(files), hash: fingerprintOf(files), ...(keep ? { described: files } : {}) });
 
 /** A skill in a bot's own or a conversation's folder. Its going away plants nothing: the harness takes back a link it no
  * longer wants this way, a thread's folder goes with the thread, and older records list the harness's own links. */
@@ -267,12 +281,12 @@ export type LendingMemoryDeps = {
 } & (
   | { files: (botId: string) => Record<string, string>; inputs?: never; scan?: never }
   /** `scan`: the same snapshot taken off this thread (lending-memory-worker.ts), for the calls that may wait for it. */
-  | { inputs: (botId: string) => MemoryInputs; scan?: (inputs: MemoryInputs) => Promise<MemorySnapshot>; files?: never }
+  | { inputs: (botId: string) => MemoryInputs; scan?: (inputs: MemoryInputs, opts: { described: boolean }) => Promise<MemorySnapshot>; files?: never }
 );
 
 /** One step of a call: what it answers once given each snapshot it asks for, `cached` when one taken this tick will do.
  * `optional`: the call is done without it rather than read it on the calling thread. */
-type Ask = { cached: boolean; optional?: true };
+type Ask = { cached: boolean; optional?: true; described?: true };
 type Step<R> = Generator<Ask, R, MemorySnapshot>;
 
 export function createLendingMemory(deps: LendingMemoryDeps) {
@@ -322,7 +336,21 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
     primed.delete(botId);
     return snap;
   };
-  const fresh = (botId: string) => { readHere++; return remember(botId, snapshotOf(read(botId))); };
+  const fresh = (botId: string) => { readHere++; return remember(botId, snapshotOf(read(botId), true)); };
+  /** The snapshot after a trusted write: MEMORY.md and memory/** read again here, at once, and every other entry as it was
+   * before the write, which writes nothing else. Security invariant: whatever someone else changes outside memory while
+   * the write runs, or while a snapshot after it would have waited for the worker, is never adopted as the owner's. */
+  const writtenOver = (botId: string, before: Record<string, string>) => {
+    const inputs = deps.files ? undefined : deps.inputs(botId);
+    const memory = deps.files ? deps.files(botId) : inputs ? workspaceMemoryFiles(inputs.workspace) : {};
+    const files = Object.fromEntries([
+      ...Object.entries(before).filter(([name]) => !isMemoryEntry(name)),
+      ...Object.entries(memory).filter(([name]) => isMemoryEntry(name)),
+    ]);
+    memo.delete(botId);
+    primed.delete(botId);
+    return snapshotOf(files);
+  };
   const now = (botId: string, cached = false) => (cached && memo.get(botId)) || fresh(botId);
   const first = (botId: string, current: MemorySnapshot, pending: boolean): Record_ =>
     ({ trusted: current.hash, files: current.files, ...(unknownFlagged.has(botId) ? { flagged: true as const } : {}), ...(pending ? { pending: true as const } : {}) });
@@ -374,9 +402,9 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
   function* trustedWrite<T>(botId: string, write: () => T): Step<T> {
     load();
     const current = bots[botId];
-    const before = yield { cached: false };
+    const before = yield { cached: false, described: true };
     const result = write();
-    const after = yield { cached: false };
+    const after = writtenOver(botId, before.described ?? read(botId));
     if (!current) set(botId, first(botId, after, false));
     else if (!current.flagged && unchanged(current, before)) set(botId, { ...current, trusted: after.hash, files: after.files });
     return result;
@@ -416,10 +444,10 @@ export function createLendingMemory(deps: LendingMemoryDeps) {
           const memoed = next.value.cached ? memo.get(botId) : undefined;
           if (!memoed && (here || !scan) && next.value.optional) { next = step.return(undefined as R); continue; }
           if (memoed || here || !scan) { next = step.next(memoed ?? fresh(botId)); continue; }
-          const mine = ticket, inputs = deps.inputs!(botId), optional = next.value.optional;
+          const mine = ticket, inputs = deps.inputs!(botId), { optional, described } = next.value;
           const resumeWith = (resume: () => IteratorResult<Ask, R>) => { if (!ended && mine === ticket) run(resume, false); };
           // A scan that fails is read here instead: never taken as nothing having changed.
-          scan(inputs).then((snap) => resumeWith(() => step.next(remember(botId, snap))), (error: Error) => {
+          scan(inputs, { described: described === true }).then((snap) => resumeWith(() => step.next(remember(botId, snap))), (error: Error) => {
             log(`lending: a memory snapshot could not be read in its worker (${error.message})${optional ? "" : "; reading it on the server's thread"}`);
             resumeWith(optional ? () => step.return(undefined as R) : () => step.next(fresh(botId)));
           });
