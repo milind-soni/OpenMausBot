@@ -887,6 +887,7 @@
   "approval.status.byReaction": "반응으로",
   "approval.status.expired": "만료됨 — 새 제안을 요청하세요",
   "approval.status.timedOut": "제때 응답이 없어 실행되지 않았어요",
+  "approval.status.restarted": "응답 없음: OpenMausBot이 다시 시작되었습니다. 실행되지 않았습니다",
   "approval.status.waitingConfirmation": "아래에서 확인을 기다리는 중",
   "approval.status.waitingAnswer": "아래에서 답변을 기다리는 중",
   "approval.status.modelChanged": "기본 모델 변경됨",

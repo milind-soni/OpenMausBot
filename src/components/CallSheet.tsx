@@ -34,7 +34,9 @@ function stepStatus(state: LineState): string | null {
 
 function lineText(line: CallRecordLine): string {
   if (line.kind === "step") return activityStepLabel(line.tool);
-  const outcome = line.card.expired === true
+  const outcome = line.card.restarted
+    ? t("approval.status.restarted")
+    : line.card.expired === true
     ? t("chat.callRecord.expired")
     : approvalCardOutcome(line.card) ?? t("chat.callRecord.waiting");
   const text = t("chat.callRecord.approval", { outcome, action: toolLabel(line.card.tool) });

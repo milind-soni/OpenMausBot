@@ -1157,6 +1157,7 @@
   "approval.status.byReaction": "melalui reaksi",
   "approval.status.expired": "Kedaluwarsa. Minta usulan baru.",
   "approval.status.timedOut": "Tidak ada jawaban hingga batas waktu. Tindakan ini tidak dijalankan",
+  "approval.status.restarted": "Tidak dijawab: OpenMausBot dimulai ulang. Tidak dijalankan",
   "approval.status.waitingConfirmation": "Menunggu konfirmasi Anda di bawah",
   "approval.status.waitingAnswer": "Menunggu jawaban Anda di bawah",
   "approval.status.modelChanged": "Model bawaan diubah",
