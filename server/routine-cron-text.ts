@@ -17,10 +17,10 @@ const NTH_WEEKEND: Record<Nth, ServerLineKey> = {
 /** A Chinese line must name its weekday, the month and the zone in Chinese: the table inside `presetText` has no
  * Chinese entry, so those words came out in English. */
 const lineLocale = (language: string | undefined) =>
-  byLanguage({ en: "en-US", de: "de-DE", "pt-br": "pt-BR", zh: "zh-CN", "zh-tw": "zh-TW" }, language);
+  byLanguage({ en: "en-US", de: "de-DE", it: "it-IT", "pt-br": "pt-BR", zh: "zh-CN", "zh-tw": "zh-TW" }, language);
 
 function presetText(preset: CronPreset, language: string | undefined): string {
-  const locale = byLanguage({ en: "en-US", de: "de-DE", "pt-br": "pt-BR", "zh-tw": "zh-TW" }, language);
+  const locale = byLanguage({ en: "en-US", de: "de-DE", it: "it-IT", "pt-br": "pt-BR", "zh-tw": "zh-TW" }, language);
   const time = locale === "en-US" ? preset.time.replace(/^0(?=\d:)/, "") : preset.time;
   const weekdayName = (day: number) => new Intl.DateTimeFormat(lineLocale(language), { weekday: "long", timeZone: "UTC" }).format(Date.UTC(2023, 0, 1 + day));
   // Chinese writes the month with its marker ("3月") rather than the word ("三月"), which is what the line expects.
