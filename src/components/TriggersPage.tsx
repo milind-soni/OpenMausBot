@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, Plus, Search, Zap } from "lucide-react";
 
 import { automationsFrom, automationSentence, automationStatus, orderAutomations, runLine, statusLine, type Automation } from "@/lib/automations";
@@ -12,6 +12,7 @@ import { useBotsApartFromTurns } from "@/state/apart-from-turns";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useAppTriggers } from "@/lib/app-triggers";
 import { useMinuteTick } from "@/lib/minute-tick";
+import { useFeature } from "@/lib/use-feature";
 import { AppEventEditor } from "./automations/AppEventEditor";
 import { type AutomationActions, SET_ALL_BUSY, useAllAutomationActions } from "./automations/app-actions";
 import { AutomationPanel } from "./automations/AutomationPanel";
@@ -28,6 +29,8 @@ import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "./To
 import { UndoToast, useUndoToast } from "./UndoToast";
 import { WebhookEditor } from "./WebhookTrigger";
 import { schedulableBots, useTeamPeople } from "@/state/team-people";
+
+const AutomationCanvas = lazy(() => import("./automations/canvas/AutomationCanvas"));
 
 /** The bot filter earns its place only on a long list shared by several bots; the search box only on a long list. */
 const FILTER_FROM = 9;
@@ -51,6 +54,8 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const [search, setSearch] = useState("");
   const [newText, setNewText] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ kind: SetUpKind; id?: string; botId?: string } | null>(null);
+  const canvasOn = useFeature("automationCanvas");
+  const [canvasId, setCanvasId] = useState<string | null>(null);
   const routinesOnly = window.ogb?.remoteClient?.active === true;
   const visibleBots = bots.filter((bot) => !bot.hidden);
   // An editor reads each bot's threads, so while one is open the page follows every change to the bots.
@@ -63,6 +68,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
     setBotFilter(focus?.botId ?? "all");
     // "Open" from a chat card or a notice names the automation: open its panel.
     if (focus?.routineId && focus.section !== "logs") setOpenId(focus.routineId);
+    setCanvasId(null);
   }, [focus]);
   useEffect(() => { backButtonRef.current?.focus({ preventScroll: true }); }, []);
 
@@ -87,6 +93,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const emptyShown = view === "list" && listed.length === 0 && !query && !state.routinesUnreadable && (all.length > 0 || (state.routinesLoadState !== "loading" && state.hydrated));
   const groups = groupByBot(listed, botName);
   const open = all.find((automation) => automation.id === openId) ?? null;
+  const canvas = canvasOn ? all.find((automation) => automation.id === canvasId) ?? null : null;
   const setAll = usePauseAll(view === "list" ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query]), actions);
 
   const editRoutine = editing?.kind === "schedule" ? state.routines.find((routine) => routine.id === editing.id) : undefined;
@@ -130,7 +137,11 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
       </ToolPageHeader>
 
       <div className="relative flex min-h-0 flex-1">
-        {view === "calendar" ? <AutomationsCalendar botFilter={botFilter} department={activeDepartment} selectedAutomationId={openId} onOpenAutomation={setOpenId} onOpenRoom={onOpenRoom} /> : (
+        {canvas ? (
+          <Suspense fallback={null}>
+            <AutomationCanvas key={canvas.id} automation={canvas} automations={orderAutomations(all)} botName={botName} onBack={() => { setOpenId(canvas.id); setCanvasId(null); }} onOpen={setCanvasId} />
+          </Suspense>
+        ) : view === "calendar" ? <AutomationsCalendar botFilter={botFilter} department={activeDepartment} selectedAutomationId={openId} onOpenAutomation={setOpenId} onOpenRoom={onOpenRoom} /> : (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-3xl p-4 sm:p-6">
               <LimitWarnings botFilter={showFilter ? botFilter : "all"} />
@@ -202,9 +213,10 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
             </div>
           </div>
         )}
-        {open && (
+        {open && !canvas && (
           <div className="absolute inset-y-0 right-0 z-30 flex shadow-2xl lg:static lg:shadow-none">
-            <AutomationPanel key={open.id} automation={open} sentence={sentenceOf(open)} actions={actions} onClose={() => setOpenId(null)} onDeleted={() => setOpenId(null)} onEdit={() => setEditing({ kind: open.kind, id: open.id })} />
+            <AutomationPanel key={open.id} automation={open} sentence={sentenceOf(open)} actions={actions} onClose={() => setOpenId(null)} onDeleted={() => setOpenId(null)} onEdit={() => setEditing({ kind: open.kind, id: open.id })}
+              {...(canvasOn ? { onCanvas: () => setCanvasId(open.id) } : {})} />
           </div>
         )}
       </div>

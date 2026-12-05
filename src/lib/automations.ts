@@ -11,6 +11,7 @@ import { appProblem, appStatusParts, appWhen, skippedToday } from "@/lib/app-aut
 import { limitResetWhen } from "@/lib/limit-resets";
 import { routineLineText } from "@/lib/activity-text";
 import { partlyDone } from "@/lib/routine-display";
+import { plainPreviewText } from "@/lib/plain-preview";
 import type { OptionCardData } from "@/state/store";
 
 export type AutomationKind = "schedule" | "webhook" | "app";
@@ -342,7 +343,7 @@ export function runLine(run: RoutineRun, now = Date.now()): { when: string; mark
       const reason = short(firstLine(run.error && routineLineText(run.errorCode, run.error, run.errorParams)));
       return { when, mark: "!", text: t("automations.run.partial", { reason }) };
     }
-    return { when, mark: "✓", text: run.report?.state === "quiet" ? t("automations.run.nothingNew") : short(firstLine(run.output)) || t("automations.run.done") };
+    return { when, mark: "✓", text: run.report?.state === "quiet" ? t("automations.run.nothingNew") : short(plainPreviewText(firstLine(run.output))) || t("automations.run.done") };
   }
   if (run.status === "waiting") return waitsOnTeammates(run) ? { when, mark: "…", text: t("automations.run.waitingOnTeam") } : { when, mark: "!", text: t("automations.reason.answer") };
   if (run.status === "running" || run.status === "queued") return { when, mark: "…", text: t("automations.runningNow") };

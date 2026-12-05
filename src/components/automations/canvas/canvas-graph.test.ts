@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+
+import { runLine } from "@/lib/automations";
+import type { RoutineRun } from "@/lib/routines";
+import { matchingSteps, pickableRuns, runStates, STEP_EDGES, STEP_WIDTH, tidyPositions } from "./canvas-graph";
+
+const run = (patch: Partial<RoutineRun>): RoutineRun => ({
+  id: "run-1", routineId: "r1", routineName: "Morning brief", target: "bot", botId: "b1", runOn: "maus",
+  scheduledFor: 1, status: "completed", manual: false, createdAt: 1, ...patch,
+});
+
+describe("the canvas of an automation", () => {
+  it("joins its trigger to its bot and its bot to its results, left to right without overlap", () => {
+    expect(STEP_EDGES.map((edge) => `${edge.source}>${edge.target}`)).toEqual(["trigger>bot", "bot>result"]);
+    const at = tidyPositions();
+    expect(at.bot.x - at.trigger.x).toBeGreaterThan(STEP_WIDTH);
+    expect(at.result.x - at.bot.x).toBeGreaterThan(STEP_WIDTH);
+  });
+
+  it("shows nothing on the steps before a run", () => {
+    expect(runStates(undefined)).toEqual({});
+  });
+
+  it("shows what one run did at each step", () => {
+    expect(runStates(run({ status: "queued" }))).toEqual({ trigger: "waiting" });
+    expect(runStates(run({ status: "running" }))).toEqual({ trigger: "done", bot: "running" });
+    expect(runStates(run({ status: "completed", report: { state: "posted", threadId: "t", messageId: "m" } }))).toEqual({ trigger: "done", bot: "done", result: "done" });
+    expect(runStates(run({ status: "completed", report: { state: "pending" } }))).toEqual({ trigger: "done", bot: "done", result: "running" });
+    expect(runStates(run({ status: "completed", report: { state: "quiet" } }))).toEqual({ trigger: "done", bot: "done", result: "done" });
+    expect(runStates(run({ status: "failed" }))).toEqual({ trigger: "done", bot: "failed", result: "skipped" });
+    expect(runStates(run({ status: "failed", report: { state: "posted", threadId: "t", messageId: "m" } }))).toEqual({ trigger: "done", bot: "failed", result: "skipped" });
+    expect(runStates(run({ status: "waiting" }))).toEqual({ trigger: "done", bot: "running" });
+    expect(runStates(run({ status: "missed" }))).toEqual({ trigger: "skipped" });
+  });
+
+  it("offers every run that started, never a row that only counts skipped occurrences", () => {
+    const counted = run({ id: "counted", status: "missed", skipped: { count: 3, firstAt: 1, lastAt: 2 } });
+    const told = run({ id: "told", status: "missed", skipped: { count: 1, firstAt: 1, lastAt: 1, told: true } });
+    expect(pickableRuns({ runs: [run({}), counted, told] }).map((one) => one.id)).toEqual(["run-1", "told"]);
+  });
+
+  it("finds a step by every word of a search, in canvas order", () => {
+    const texts = { trigger: "Every weekday at 9 AM", bot: "Find news about AI and startups Scout", result: "Same thread as last time" };
+    expect(matchingSteps("news ai", texts)).toEqual(["bot"]);
+    expect(matchingSteps("weekday", texts)).toEqual(["trigger"]);
+    expect(matchingSteps("  ", texts)).toEqual([]);
+    expect(matchingSteps("time", texts)).toEqual(["result"]);
+  });
+
+  it("reads a run's result as text in a one-line row, never with its markdown marks", () => {
+    const reply = "**Draft One Fresh Scene Today**\n\n- a list item with a [link](https://example.com) and `code`";
+    expect(runLine(run({ output: reply })).text).toBe("Draft One Fresh Scene Today");
+    expect(runLine(run({ output: "Use `npm test`, see [the docs](https://example.com) and **ship**" })).text).toBe("Use npm test, see the docs and ship");
+  });
+});
