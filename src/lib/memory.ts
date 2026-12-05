@@ -247,6 +247,11 @@ export function capacityStatus(index: MemoryCapacity): CapacityStatus {
   return { level, lineShare, byteShare, sentence, warning };
 }
 
+export function memoryLimitLabel(index: MemoryCapacity): string | null {
+  const status = capacityStatus(index);
+  return status.level === "over" ? status.warning : null;
+}
+
 export function fileLabel(path: string): string {
   if (path === MEMORY_INDEX) return "MEMORY.md";
   if (path.startsWith("memory/log/")) return path.slice("memory/log/".length).replace(/\.md$/, "");
