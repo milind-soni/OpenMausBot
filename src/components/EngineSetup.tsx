@@ -436,7 +436,6 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
     const started = await ensureFlow();
     if (started && opensLinkLater()) await openLink(started.authorizationUrl);
   });
-  });
 
   const copyLoginLink = async (): Promise<string> => {
     if (flow) return flow.authorizationUrl;

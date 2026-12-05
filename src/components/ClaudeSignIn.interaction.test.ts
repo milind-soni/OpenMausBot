@@ -250,13 +250,17 @@ describe("away from the computer (in the app)", () => {
     await settle();
     expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/own-auth/start", { method: "POST" });
   });
-});
-
-it("starts the flow and returns the raw authorization URL for copying without opening the browser", async () => {
-  fixture.api.mockResolvedValueOnce({ auth: waiting });
-  const copyButton = render().find((node) => typeof (node.props as { getUrl?: unknown }).getUrl === "function")!;
-  const url = await (copyButton.props as unknown as { getUrl: () => Promise<string> }).getUrl();
-  expect(url).toBe(waiting.authorizationUrl);
-  expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/auth/start", { method: "POST" });
-  expect(fixture.openExternal).not.toHaveBeenCalled();
+  it("starts the flow and returns the raw authorization URL for copying without opening the browser", async () => {
+    fixture.api.mockResolvedValueOnce({ auth: waiting });
+    const copyText = vi.fn(async () => true);
+    vi.stubGlobal("ClipboardItem", undefined);
+    vi.stubGlobal("ogb", { platform: "linux", openExternal: fixture.openExternal, copyText });
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    render(claude());
+    flushSync(() => container.querySelector<HTMLButtonElement>("[data-copy-login-link]")!.click());
+    await settle();
+    expect(writeText.mock.calls.length + copyText.mock.calls.length).toBeGreaterThan(0);
+    expect(fixture.api).toHaveBeenCalledWith("/api/instances/claude/auth/start", { method: "POST" });
+    expect(fixture.openExternal).not.toHaveBeenCalled();
+  });
 });

@@ -94,9 +94,18 @@ describe("CopyLoginLinkButton preserves feedback across auth state transitions",
       authResponse({ phase: "waiting", flowId: "flow-c1", authorizationUrl: waitingUrl, expiresAt }),
     ));
 
+    const claudeInstance = {
+      instanceId: "claude",
+      driverKind: "claudeAgent",
+      displayName: "Claude",
+      access: "subscription",
+      snapshot: { state: "available", authenticated: false },
+      models: { default: "", options: [] },
+    } as unknown as Parameters<typeof ClaudeSignIn>[0]["instance"];
+
     flushSync(() => root.render(createElement(BotEditorStore, {
       value: store,
-      children: createElement(ClaudeSignIn, { instanceId: "claude" }),
+      children: createElement(ClaudeSignIn, { instance: claudeInstance }),
     })));
 
     const initialCopyButton = host.querySelector<HTMLButtonElement>("[data-copy-login-link]")!;

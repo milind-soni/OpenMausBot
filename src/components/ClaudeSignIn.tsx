@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { cn } from "@/lib/cn";
-import { opensLinkLater, SignInPlaceNote } from "./SignInPlace";
+import { opensLinkLater, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import {
   claudeRenewalDue, claudeRenewalText, claudeSignInCommand, claudeSignInEndsText, claudeSignInWay, claudeWayFor, watchTerminalSignIn, type ClaudeSignInWay,
