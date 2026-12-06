@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a disposable home before config.ts loads.
 import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, refusalReason, release, serializeWorktree, snapshot } from "./checkpoints.ts";
+import { dropYielded, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const scratchDirs: string[] = [];
@@ -849,5 +850,55 @@ describe("shared workspace serialization", () => {
     ]);
     expect(hashA).toMatch(/^[0-9a-f]{40}$/);
     expect(hashB).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("keeps yielded sibling collections paused until all overlapping foreground ops finish", () => {
+    const { cwd } = workspace();
+    const shadowA = shadowOf("overlap-bot-a", cwd);
+    const shadowB = shadowOf("overlap-bot-b", cwd);
+    const shadowC = shadowOf("overlap-bot-c", cwd);
+    let aborted = 0;
+    trackCollection(shadowC, cwd);
+    try {
+      yieldSiblings(shadowA, cwd, (other) => {
+        if (other !== shadowC) return false;
+        aborted += 1;
+        return true;
+      });
+      // Overlapping foreground op B starts before A finishes; A releasing must keep C paused for B.
+      yieldSiblings(shadowB, cwd, () => false);
+      expect(aborted).toBe(1);
+      expect(takeYielded(cwd)).toEqual([]);
+      expect(takeYielded(cwd)).toEqual([shadowC]);
+    } finally {
+      untrackCollection(shadowC);
+    }
+  });
+
+  it("drops pending sibling resumes for a quiescing bot and ignores already-aborted collections", () => {
+    const { cwd } = workspace();
+    const shadowA = shadowOf("quiet-bot-a", cwd);
+    const shadowB = shadowOf("quiet-bot-b", cwd);
+    const shadowC = shadowOf("quiet-bot-c", cwd);
+    trackCollection(shadowB, cwd);
+    trackCollection(shadowC, cwd);
+    try {
+      const live = new Set([shadowB, shadowC]);
+      yieldSiblings(shadowA, cwd, (other) => {
+        if (!live.has(other)) return false;
+        live.delete(other);
+        return true;
+      });
+      // quiet(quiet-bot-b) aborts B and clears any pending resume before draining tails.
+      dropYielded((shadow) => shadow === shadowB);
+      expect(takeYielded(cwd)).toEqual([shadowC]);
+
+      // Subsequent yield must not re-record B since its controller is already aborted (abort returns false).
+      yieldSiblings(shadowA, cwd, (other) => live.has(other));
+      expect(takeYielded(cwd)).toEqual([]);
+    } finally {
+      untrackCollection(shadowB);
+      untrackCollection(shadowC);
+    }
   });
 });

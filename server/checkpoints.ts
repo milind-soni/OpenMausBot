@@ -16,7 +16,7 @@ import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { DATA_DIR } from "./config.ts";
-import { clearYielded, serializeWorktree, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
+import { clearYielded, dropYielded, serializeWorktree, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { serializeWorktree } from "./checkpoints-worktree.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
@@ -290,13 +290,7 @@ const chains = new Map<string, Promise<void>>();
 function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const tail = chains.get(key) ?? Promise.resolve();
   const run = tail.then(fn);
-  chains.set(
-    key,
-    run.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
+  chains.set(key, run.then(() => undefined, () => undefined));
   return run;
 }
 
@@ -730,10 +724,7 @@ function releaseCollection(shadow: string, worktree: string): void {
       pendingCollections.delete(shadow);
       await collect(stop);
     } finally {
-      if (collecting.get(shadow) === stop) {
-        collecting.delete(shadow);
-        untrackCollection(shadow);
-      }
+      if (collecting.get(shadow) === stop) { collecting.delete(shadow); untrackCollection(shadow); }
     }
   }).catch(() => {});
 }
@@ -741,7 +732,12 @@ function releaseCollection(shadow: string, worktree: string): void {
 /** Nobody's message or digest waits for a collection: one queued or running makes way, and is held again. */
 function yieldCollection(shadow: string, worktree: string): void {
   collecting.get(shadow)?.abort();
-  yieldSiblings(shadow, worktree, (other) => collecting.get(other)?.abort());
+  yieldSiblings(shadow, worktree, (other) => {
+    const stop = collecting.get(other);
+    if (!stop || stop.signal.aborted) return false;
+    stop.abort();
+    return true;
+  });
 }
 
 function resumeYieldedCollections(worktree: string): void {
@@ -919,12 +915,14 @@ export async function prime(botId: string, cwd: string, signal?: AbortSignal): P
  * A collection queued or running there is stopped first. */
 export async function quiet(botId: string): Promise<void> {
   const mine = (shadow: string) => shadow.startsWith(join(CHECKPOINTS_DIR, botId) + sep);
+  dropYielded(mine);
   for (const [shadow, stop] of collecting) if (mine(shadow)) stop.abort();
   await Promise.all([...chains].filter(([shadow]) => mine(shadow)).map(([, tail]) => tail));
 }
 
 /** At shutdown: no collection is left running behind the server. */
 export function stopCollections(): void {
+  dropYielded();
   for (const stop of collecting.values()) stop.abort();
 }
 

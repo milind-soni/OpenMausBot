@@ -46,6 +46,7 @@ export function serializeWorktree<T>(worktree: string, signal: AbortSignal | und
 
 const collectingWorktrees = new Map<string, string>();
 const yieldedBySibling = new Map<string, Set<string>>();
+const activeForeground = new Map<string, number>();
 
 /** Removes any pending sibling-resume mark when `shadow` releases its own collection on `worktree`. */
 export function clearYielded(shadow: string, worktree: string): void {
@@ -54,6 +55,18 @@ export function clearYielded(shadow: string, worktree: string): void {
   if (!yielded) return;
   yielded.delete(shadow);
   if (yielded.size === 0) yieldedBySibling.delete(wtKey);
+}
+
+/** Drops queued sibling-resume entries (matching `match`, or all entries) when quiescing or shutting down. */
+export function dropYielded(match?: (shadow: string) => boolean): void {
+  if (!match) {
+    yieldedBySibling.clear();
+    return;
+  }
+  for (const [wtKey, yielded] of yieldedBySibling) {
+    for (const shadow of yielded) if (match(shadow)) yielded.delete(shadow);
+    if (yielded.size === 0) yieldedBySibling.delete(wtKey);
+  }
 }
 
 /** Records `shadow` as actively collecting on `worktree` so sibling snapshots can yield it. */
@@ -66,12 +79,14 @@ export function untrackCollection(shadow: string): void {
   collectingWorktrees.delete(shadow);
 }
 
-/** Aborts sibling collections queued or running on the same workspace and records them for later resume. */
-export function yieldSiblings(shadow: string, worktree: string, abort: (other: string) => void): void {
+/** Aborts active sibling collections on `worktree` (`abort` returns true when it aborted a live controller)
+ * and holds their resumption until all overlapping foreground operations on `worktree` finish. */
+export function yieldSiblings(shadow: string, worktree: string, abort: (other: string) => boolean): void {
   const wtKey = worktreeKey(worktree);
+  activeForeground.set(wtKey, (activeForeground.get(wtKey) ?? 0) + 1);
   for (const [other, entryKey] of collectingWorktrees) {
     if (other === shadow || entryKey !== wtKey) continue;
-    abort(other);
+    if (!abort(other)) continue;
     let set = yieldedBySibling.get(wtKey);
     if (!set) {
       set = new Set();
@@ -81,9 +96,15 @@ export function yieldSiblings(shadow: string, worktree: string, abort: (other: s
   }
 }
 
-/** Returns and clears sibling shadow paths previously yielded on `worktree`. */
+/** Releases one foreground hold on `worktree` and returns sibling shadow paths to resume once none remain. */
 export function takeYielded(worktree: string): string[] {
   const wtKey = worktreeKey(worktree);
+  const remaining = (activeForeground.get(wtKey) ?? 1) - 1;
+  if (remaining > 0) {
+    activeForeground.set(wtKey, remaining);
+    return [];
+  }
+  activeForeground.delete(wtKey);
   const siblings = yieldedBySibling.get(wtKey);
   if (!siblings) return [];
   yieldedBySibling.delete(wtKey);
