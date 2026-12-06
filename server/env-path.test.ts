@@ -402,7 +402,7 @@ describe("augmentedPath", () => {
   });
 
   it.skipIf(process.platform !== "win32")("finds Devin CLI installed after launch without a refreshed user PATH", () => {
-    const previous = process.env.LOCALAPPDATA;
+    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
     const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
     try {
       process.env.LOCALAPPDATA = localAppData;
@@ -414,8 +414,10 @@ describe("augmentedPath", () => {
       expect(augmentedPath().split(delimiter)).toContain(devinBin);
       expect(findCliCandidates("devin")).toContain(join(devinBin, "devin.exe"));
     } finally {
-      if (previous === undefined) delete process.env.LOCALAPPDATA;
-      else process.env.LOCALAPPDATA = previous;
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       resetPathCacheForTests();
       rmSync(localAppData, { recursive: true, force: true });
     }
