@@ -426,7 +426,7 @@ import { gatedLocalComputer } from "./local-computer.ts";
 import { desktopComputer, thisComputerNotReadyError } from "./desktop-computer.ts";
 import { askToUseYourComputer, cancelYourComputerAsks, claimWithYourComputerConsent, dismissStaleYourComputerCards, yourComputerCallFrom, yourComputerWaiting, type YourComputerBus } from "./your-computer-consent.ts";
 import { createComputerAsksHost } from "./host/computer-asks-host.ts";
-import { discoverExistingPerBotLocalVms, localVmInventoryEntry } from "./local-vm-inventory.ts";
+import { discoverExistingPerBotLocalVms, localVmInventoryEntry } from "./local-vm-inventory.ts"; import { createPerBotLocalVmRoom } from "./host/per-bot-local-vm-room.ts";
 import { createLocalVmUpdater, LOCAL_VM_UPDATING_PROBLEM, recoverLocalVms, VPS_OUTDATED_HINT, vpsDesktopOutdated, withoutHostWhileUpdating } from "./desktop-updates.ts";
 import { keepInstalledAppsBeforeRemove } from "./local-vm-profiles.ts";
 import { localVmStopReason, recordLocalVmIdleStop } from "./local-vm-stop-reason.ts"; import { stopIdleLocalVm } from "./local-vm-idle-stop.ts";
@@ -2739,7 +2739,7 @@ const store = new Store(
 ); // A value a bot filled or typed in a browser it shares stays masked for the bots that read that browser too:
 setHeldSecretMates((botId) => browserMatesOf(store.bots, baseBotId(botId))); const sharedVm = createSharedVmControl({ control: computerControl, store, mode: () => CLOUD_HOME ? null : localVmMode(cfg), botForThread, turnBots: directTurnBots,
   teamTurns: teamComputerTurns, teamComputer: (bot) => inheritedTeamComputer(bot)?.id, place: (bot, threadId) => turnSurfacePlan(bot, undefined, threadId).computer,
-  turnVmTargets: { get: (threadId) => localVmThreadTargets.get(threadId) }, busy: () => localVmModeChangeBusy || localVmImageBusy || localVmLifecycleBusy.has(SHARED_LOCAL_VM_TARGET.key) });
+  turnVmTargets: { get: (threadId) => localVmThreadTargets.get(threadId) }, busy: () => localVmModeChangeBusy || localVmImageBusy || localVmLifecycleBusy.has(SHARED_LOCAL_VM_TARGET.key), lifecycleBusy: { has: (key) => localVmLifecycleBusy.has(key) } });
 const outsideLineage = createOutsideLineage({
   home: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), solo: () => cloudHome?.solo() === true, store,
   confinedNow: (threadId) => guestDrivenTurns.has(threadId), activeRun: activeRoutineRunForThread,
@@ -5580,6 +5580,8 @@ const localVmUpdates = createLocalVmUpdater({
     : "none",
   log: (message) => console.warn(message),
 });
+const perBotLocalVmRoom = createPerBotLocalVmRoom({ cfg: () => cfg, bots: () => store.bots, lifecycleBusy: localVmLifecycleBusy, removed: (target) => localVmIdleFor(target).cancel(), lastActivity: (target) => localVmIdles.get(target.key)?.lastActivity() ?? null,
+  held: (target) => localVmImageBusy || localVmModeChangeBusy || localVmActiveThreads.has(target.key) || localVmLeaseFor(target).current(localVmOwnerBusy) !== null || sharedVm.heldOnTarget(target) || desktopViewer.watching(target.key) || Boolean(target.botId && store.bot(target.botId)?.localVm?.keepDesktopRunning) });
 /** A turn that needs its desktop waits out the one-time update with one plain line, rather than fail or move elsewhere. */
 function waitForLocalVmUpdate(target: LocalVmTarget, threadId: string, isCurrent: () => boolean, from?: Message["from"]): Promise<void> {
   return localVmUpdates.waitFor(target, { isCurrent, cancelled: () => new DirectTurnSetupCancelled("turn stopped while its desktop was being updated"),
@@ -11474,7 +11476,7 @@ async function readyLocalVmForTurn(botId: string, target: LocalVmTarget, isCurre
     if (status.ready || !status.runtime) return status;
     if (!action) return waitForRunning ? waitForLocalVmDesktop(status, () => containerComputerStatus(undefined, undefined, target), isCurrent) : status;
     if (action === "run" && target.key.startsWith("bot:")) {
-      const limit = perBotLocalVmLimitProblem(cfg, await existingPerBotLocalVmCount(status.runtime));
+      const limit = ownsProvision ? await perBotLocalVmRoom.problem(status.runtime, isCurrent) : perBotLocalVmLimitProblem(cfg, await perBotLocalVmRoom.count(status.runtime));
       if (!isCurrent() || limit) return { ...status, problem: limit ?? status.problem };
     }
 
@@ -11497,10 +11499,6 @@ async function readyLocalVmForTurn(botId: string, target: LocalVmTarget, isCurre
   return waitForLocalVmDesktop(status, () => containerComputerStatus(undefined, undefined, target), isCurrent);
 }
 
-async function existingPerBotLocalVmCount(runtime: Runtime) {
-  return (await discoverExistingPerBotLocalVms(store.bots, runtime)).length;
-}
-
 async function perBotLocalVmCountForModeChange(): Promise<number | null> {
   const targets = [...new Map(store.bots.map((bot) => {
     const target = perBotLocalVmTarget(bot.id);
@@ -11511,7 +11509,7 @@ async function perBotLocalVmCountForModeChange(): Promise<number | null> {
   if (!runtime.runtime || !runtime.daemonUp) {
     return targets.some((target) => existsSync(target.workspaceDir)) ? null : 0;
   }
-  return existingPerBotLocalVmCount(runtime.runtime);
+  return perBotLocalVmRoom.count(runtime.runtime);
 }
 
 function configStatus() {
@@ -12205,7 +12203,7 @@ ROUTES.push(createComputerRoutes({
   localVmProvisionBusy: { get: () => localVmProvisionBusy, set: (busy) => { localVmProvisionBusy = busy; } },
   localVmModeChangeBusy: { get: () => localVmModeChangeBusy },
   localVmOwnerBusy, localVmIdleMs, localVmLeaseFor, localVmIdleFor, localVmTargetForBot, localVmTargetForStatus,
-  localVmPayload, localVmInventoryPayload, existingPerBotLocalVmCount, teamComputersPayload, teamComputerInUse,
+  localVmPayload, localVmInventoryPayload, perBotLocalVmRoomProblem: perBotLocalVmRoom.problem, teamComputersPayload, teamComputerInUse,
   managedBoatOwners, providerTransitionMessage, botHasActiveTurn, localVmLeaseKey: sharedVm.leaseKey, botComputerControlSnapshot: sharedVm.snapshot,
   computerPreviewBot, computerPreviewSurface, claimTeamComputerLifecycle, claimBotComputerLifecycle,
   claimBoatInventoryRequest, claimManagedBoatMutation, claimManagedVpsMutation, cloudComputerUsed: owner => cloudComputerPower.used(owner), boatRecovery, cloudComputerOwner: botComputerControlKey, browserPageUrl,

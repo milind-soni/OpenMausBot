@@ -21,6 +21,7 @@ type Fixture = {
   /** threadId → the Local VM its running turn works on */
   vmTurns?: Record<string, LocalVmTarget>;
   busy?: boolean;
+  lifecycleBusy?: string[];
 };
 
 function fixture(f: Fixture = {}) {
@@ -49,6 +50,7 @@ function fixture(f: Fixture = {}) {
     place: (bot, threadId) => { places++; return f.tasks?.[threadId]?.[1] ?? bot.computer; },
     turnVmTargets: { get: (threadId) => f.vmTurns?.[threadId] },
     busy: () => f.busy ?? false,
+    lifecycleBusy: new Set(f.lifecycleBusy),
   });
   const bot = (id: string) => bots.find(candidate => candidate.id === id)!;
   return { control, vm, bot, setMode: (next: typeof mode) => { mode = next; }, places: () => places };
@@ -345,6 +347,14 @@ describe("what a hold on the shared desktop reaches", () => {
     expect(fixture({ busy: true }).vm.takeRefusal(DESK)).toMatch(/being updated or changed/);
     expect(fixture({ busy: true }).vm.takeRefusal("ada")).toBeNull();
     expect(fixture().vm.takeRefusal(DESK)).toBeNull();
+  });
+
+  it("refuses a take on a per-bot desktop while a lifecycle action runs on it", () => {
+    const busy = [perBotLocalVmTarget("ada").key];
+    expect(fixture({ mode: "per-bot", lifecycleBusy: busy }).vm.takeRefusal("ada")).toMatch(/setup action is still running/);
+    expect(fixture({ mode: "per-bot", lifecycleBusy: busy }).vm.takeRefusal(teamComputerOwner("box"))).toBeNull();
+    expect(fixture({ mode: "shared", lifecycleBusy: busy }).vm.takeRefusal("ada")).toBeNull();
+    expect(fixture({ mode: "per-bot" }).vm.takeRefusal("ada")).toBeNull();
   });
 
   it("keeps the held desktop, or a per-bot VM held through its bot, in use, and keeps a new turn off the shared VM", () => {

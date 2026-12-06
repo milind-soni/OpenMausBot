@@ -208,3 +208,22 @@ export function readyLocalVmViewerUrl(raw: JsonValue): string | null {
   if (!value || !sanitizeLocalVmWorkspaceStatus(raw).ready) return null;
   return value.viewer_url ?? null;
 }
+
+export const LOCAL_VM_WATCHING_EVERY_MS = 30_000;
+
+type WatchedPage = Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
+
+/** Returns the stop. A hidden page skips its beats, since nobody watches a minimized window, and beats again the moment
+ * it is shown. */
+export function keepLocalVmWatched(report: () => Promise<unknown>, page: WatchedPage): () => void {
+  const beat = () => {
+    if (page.visibilityState !== "hidden") void report().catch(() => {});
+  };
+  beat();
+  const timer = setInterval(beat, LOCAL_VM_WATCHING_EVERY_MS);
+  page.addEventListener("visibilitychange", beat);
+  return () => {
+    clearInterval(timer);
+    page.removeEventListener("visibilitychange", beat);
+  };
+}

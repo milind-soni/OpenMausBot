@@ -430,3 +430,13 @@ it("keeps the session and scope checks ahead of the lease, and closes a session'
   expect(viewer.closeForOwner(admin.session.id)).toBe(2);
   await rest;
 });
+
+it("counts a desktop as watched only while a viewer is open on it", async () => {
+  const bot = perBotLocalVmTarget("test-bot");
+  expect(viewer.watching(bot.key)).toBe(false);
+  const socket = (await open(`/api/desktop-viewer/${viewerTargetId(bot)}/websockify`)).socket!;
+  expect(viewer.watching(bot.key)).toBe(true);
+  expect(viewer.watching(SHARED_LOCAL_VM_TARGET.key)).toBe(false);
+  socket.destroy();
+  await expect.poll(() => viewer.watching(bot.key)).toBe(false);
+});

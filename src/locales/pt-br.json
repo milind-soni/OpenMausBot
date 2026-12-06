@@ -5161,6 +5161,7 @@
   "vm.isolation.perBot": "Por bot",
   "vm.isolation.max": "Máximo de desktops individuais",
   "vm.isolation.maxDetail": "Limita o armazenamento e o uso de recursos do computador anfitrião; cada desktop em execução pode usar até os seus limites de memória e CPU: 4 GB e 2 CPUs, a menos que o config.json defina outros.",
+  "vm.isolation.maxReclaim": "Quando todas as vagas estão ocupadas, um bot que precisa de um desktop substitui primeiro um parado; se não houver, o que está ocioso há mais tempo. Um desktop em uso, sendo assistido ou mantido em execução nunca é substituído. Os arquivos na pasta durável dele são mantidos.",
   "vm.isolation.maxAria": "Máximo de desktops individuais",
   "vm.idle.label": "Parar desktops sem atividade após",
   "vm.idle.detail": "Vale para desktops compartilhados e por bot. Um desktop com uma sessão em andamento nunca é parado. O desligamento por inatividade mantém os arquivos e os apps instalados.",

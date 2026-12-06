@@ -17,6 +17,20 @@ describe("ComputerIdleTimer", () => {
     expect(suspend).toHaveBeenCalledOnce();
   });
 
+  it("reports when it last saw activity, and none before the first", async () => {
+    const idle = new ComputerIdleTimer(1_000, () => false, async () => {});
+
+    expect(idle.lastActivity()).toBeNull();
+    idle.touch();
+    const first = Date.now();
+    expect(idle.lastActivity()).toBe(first);
+    await vi.advanceTimersByTimeAsync(400);
+    idle.touch(5_000);
+    expect(idle.lastActivity()).toBe(first + 400);
+    idle.cancel();
+    expect(idle.lastActivity()).toBe(first + 400);
+  });
+
   it("renews the deadline on activity", async () => {
     const suspend = vi.fn(async () => {});
     const idle = new ComputerIdleTimer(1_000, () => false, suspend);
