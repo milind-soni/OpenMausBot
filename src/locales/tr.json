@@ -6320,6 +6320,7 @@
   "skills.scanWarning.base64Blob": "Uzun, base64 benzeri bir blok içerir — gizli talimatlar veya yükler (payload) için yaygın bir sarmalayıcıdır",
   "skills.scanWarning.curlPipeSh": "Bir indirmeyi doğrudan kabuğa (shell) aktarır (curl|sh) — nedenini anlamadan asla etkinleştirmeyin",
   "skills.scanWarning.invisibleUnicode": "Görünmez Unicode karakterleri içerir (sıfır genişlikli veya bidi denetimleri) — göremediğiniz metin",
+  "skills.request.scanWarningsTitle": "Güvenlik taraması uyarıları",
   "githubSignIn.pitch": "Botlar sizin adınıza kod gönderir ve pull request açar.",
   "githubSignIn.download": "Bağlanırken önce GitHub'ın komut satırı aracı indirilir (yaklaşık 15 MB).",
   "githubSignIn.connectGithub": "GitHub'ı bağla",

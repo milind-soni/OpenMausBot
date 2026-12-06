@@ -9704,6 +9704,7 @@
   "vault.choices.error": "それを使えませんでした。もう一度試すか、下に入力してください。",
   "skills.request.legacyUpdate": "この提案は古いビルドで作成されたため、安全に適用できません。拒否してから、ボットにもう一度更新を提案するよう頼んでください。",
   "skills.request.legacyCreate": "この提案は古いビルドで作成されたため、安全に適用できません。拒否してから、ボットにもう一度スキルを作成するよう頼んでください。",
+  "skills.request.scanWarningsTitle": "安全スキャンの警告",
   "skills.request.reviewEnable": "有効にする前に SKILL.md 全体を確認してください",
   "skills.request.reviewEnableRefs": "有効にする前に SKILL.md 全体と参照ファイルを確認してください",
   "skills.request.reviewReplace": "現在のバージョンを置き換える前に SKILL.md 全体を確認してください",

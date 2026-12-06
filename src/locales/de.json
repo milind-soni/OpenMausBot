@@ -4690,6 +4690,7 @@
   "sidebar.menu.role.owner": "Inhaber",
   "sidebar.menu.role.admin": "Admin",
   "sidebar.menu.role.member": "Mitglied",
+  "skills.request.scanWarningsTitle": "Warnungen der Sicherheitsprüfung",
   "skills.request.reviewTeammates": "Prüfe jede Änderung, bevor du sie anwendest",
   "skills.scanWarning.base64Blob": "Enthält einen langen Base64-ähnlichen Datenblock — häufig als Hülle für versteckte Anweisungen oder Payloads genutzt",
   "skills.scanWarning.curlPipeSh": "Leitet einen Download direkt in eine Shell weiter (curl|sh) — niemals aktivieren, ohne zu verstehen, warum",

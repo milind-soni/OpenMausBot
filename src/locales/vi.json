@@ -6499,6 +6499,7 @@
   "skills.scanWarning.base64Blob": "Chứa một khối dài trông giống base64 — vỏ bọc phổ biến cho các hướng dẫn ẩn hoặc payload",
   "skills.scanWarning.curlPipeSh": "Chuyển thẳng nội dung tải xuống vào shell (curl|sh) — không bao giờ bật nếu chưa hiểu rõ lý do",
   "skills.scanWarning.invisibleUnicode": "Chứa các ký tự Unicode vô hình (độ rộng bằng không hoặc điều khiển bidi) — văn bản bạn không thể nhìn thấy",
+  "skills.request.scanWarningsTitle": "Cảnh báo quét an toàn",
   "githubSignIn.pitch": "Bot đẩy mã và mở pull request thay bạn.",
   "githubSignIn.download": "Khi kết nối, công cụ dòng lệnh của GitHub sẽ được tải xuống trước (khoảng 15 MB).",
   "githubSignIn.connectGithub": "Kết nối GitHub",
