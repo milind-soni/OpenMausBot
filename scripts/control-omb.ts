@@ -169,6 +169,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     OMB_DISABLE_MODEL_MANIFEST_FETCH: "1",
     // A save of bots.json that serializes only the bots it names is checked against the whole serialization.
     OMB_BOTS_SAVE_CHECK: "1",
+    // Thread rows beside the JSON are checked after each write, and a save that misses a thread change it made throws.
+    OMB_THREAD_ROWS_CHECK: "1",
   });
   // The fake engines' knobs are the one thing a caller may script into the child.
   for (const [key, value] of Object.entries(parentEnv)) {

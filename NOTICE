@@ -62,6 +62,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 The secure phone credential transport uses @hpke/core and @hpke/common from
 hpke-js, Copyright 2023-2024 Ajitomi Daisuke, used under the MIT License.
 
+Script Skill Burgers (server/skill-burger/script/) run in psychoscript,
+Copyright (c) 2026 Anomaly, used under the MIT License
+(third_party/psychoscript/psychoscript-LICENSE.txt), which parses programs with
+acorn, Copyright (C) 2012-2022 by various contributors (see AUTHORS), used under the MIT License
+(third_party/psychoscript/acorn-LICENSE.txt).
+
 The Android companion app bundles a prebuilt WebRTC library for Live calls
 (io.github.webrtc-sdk:android), built from the WebRTC project, Copyright (c)
 2011, The WebRTC project authors, used under the BSD 3-Clause License. WebRTC
