@@ -168,4 +168,12 @@ describe("Simple mode's floating chat header", () => {
     expect(rule("[data-chathead-float]")).toContain("pointer-events: none");
     expect(css).toContain('[data-chathead-float] > :not([data-look="chat-header"]),\n[data-chathead-float] :is([data-chathead-identity], [data-chathead-controls]) > * {\n  pointer-events: auto;');
   });
+
+  it("hides scrolled rows behind phone bars' controls and fades each edge inward over 12px", () => {
+    const phone = css.match(/@media \(max-width: 767\.98px\) \{\n  \.glass-bar\[data-glass-fade\][^]*?\n\}/)?.[0] ?? "";
+    expect(phone).toContain(".glass-bar[data-glass-fade] {\n    --glass-fade: 12px;\n  }");
+    expect(phone).toContain('.glass-bar:where([data-glass-bar="top"])[data-glass-fade]::before {\n    background: linear-gradient(to bottom, var(--color-app) calc(100% - var(--glass-fade)), transparent);\n  }');
+    expect(phone).toContain('.glass-bar:where([data-glass-bar="bottom"])[data-glass-fade]::before {\n    background: linear-gradient(to top, var(--color-app) calc(100% - var(--glass-fade)), transparent);\n  }');
+    expect(phone).toContain(".glass-scroller[data-top-fade] {\n    --top-fade: 12px;\n  }");
+  });
 });

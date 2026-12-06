@@ -9,9 +9,15 @@ import { createAcpDriver, type AcpSupport } from "./drivers/acp/core.ts";
 import { createOpenCodeDriver } from "./drivers/acp/opencode-go.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
 import * as procs from "./procs.ts";
-import { holdUntilFirstEngineRead } from "./first-engine-read.ts";
+import { holdUntilFirstEngineRead, holdUntilStartupRead } from "./first-engine-read.ts";
 import { CodexDriver } from "./drivers/codex.ts";
-import { openStartupModelCatalog, readStartupModelCache, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
+import { openStartupModelCatalog, readStartupModelCache, startupRefreshNow, startupRefreshTurn, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
+
+/** A box above the small line, whatever machine runs the tests: the small box's own paths are tested with explicit sizes. */
+vi.mock("./box-memory.ts", async (original) => ({
+  ...await original<typeof import("./box-memory.ts")>(),
+  boxMemory: () => ({ bytes: 16 * 1024 ** 3, cgroupLimit: null }),
+}));
 
 const CACHED: ModelCatalog = {
   default: "cached-model",
@@ -447,5 +453,144 @@ describe("startup model catalogs", () => {
     await expect(unknown).rejects.toThrow("spawned");
     expect(instance.models).toEqual(FRESH);
     await instance.dispose();
+  });
+});
+
+describe("refreshing saved lists at start on a small box", () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const refreshes = (count: number, small: boolean, wait = 30_000) => {
+    const started: number[] = [], finish: Array<() => void> = [];
+    const turns = Array.from({ length: count }, (_, index) => startupRefreshTurn(() => new Promise<void>((resolve) => {
+      started.push(index);
+      finish[index] = resolve;
+    }), small, wait));
+    return { started, finish, turns };
+  };
+
+  it("waits for the start-up status read and runs the refreshes one at a time", async () => {
+    const firstRead = holdUntilFirstEngineRead(), startupRead = holdUntilStartupRead();
+    const { started, finish, turns } = refreshes(2, true);
+    firstRead();
+    await tick();
+    expect(started).toEqual([]);
+    startupRead();
+    await tick();
+    expect(started).toEqual([0]);
+    finish[0]!();
+    await tick();
+    expect(started).toEqual([0, 1]);
+    finish[1]!();
+    await Promise.all(turns);
+  });
+
+  it("waits for the start-up read no longer than its bound", async () => {
+    const firstRead = holdUntilFirstEngineRead();
+    holdUntilStartupRead();
+    const { started, finish, turns } = refreshes(1, true, 20);
+    firstRead();
+    await tick();
+    expect(started).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(started).toEqual([0]);
+    finish[0]!();
+    await Promise.all(turns);
+  });
+
+  it("waits on a refresh queued before it no longer than its bound", async () => {
+    holdUntilFirstEngineRead()();
+    holdUntilStartupRead()();
+    const { started, finish, turns } = refreshes(2, true, 20);
+    await tick();
+    expect(started).toEqual([0]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(started).toEqual([0, 1]);
+    for (const done of finish) done();
+    await Promise.all(turns);
+  });
+
+  it("on a slow start, still starts the refreshes one at a time once its bound is past, not all together", async () => {
+    const firstRead = holdUntilFirstEngineRead();
+    holdUntilStartupRead();
+    const { started, finish, turns } = refreshes(3, true, 30);
+    firstRead();
+    await new Promise((resolve) => setTimeout(resolve, 45));
+    expect(started).toEqual([0]);
+    finish[0]!();
+    await tick();
+    expect(started).toEqual([0, 1]);
+    finish[1]!();
+    await tick();
+    expect(started).toEqual([0, 1, 2]);
+    finish[2]!();
+    await Promise.all(turns);
+  });
+
+  it("starts the refresh a turn waits on at once, ahead of other engines' queued refreshes, and keeps the rest one at a time", async () => {
+    const firstRead = holdUntilFirstEngineRead(), startupRead = holdUntilStartupRead();
+    const { started, finish, turns } = refreshes(3, true, 30_000);
+    firstRead();
+    await tick();
+    expect(started).toEqual([]);
+    turns[2]!.now();
+    await tick();
+    expect(started).toEqual([2]);
+    finish[2]!();
+    await turns[2];
+    expect(started).toEqual([2]);
+    startupRead();
+    await tick();
+    expect(started).toEqual([2, 0]);
+    finish[0]!();
+    await tick();
+    expect(started).toEqual([2, 0, 1]);
+    finish[1]!();
+    await Promise.all(turns);
+  });
+
+  it("runs refreshes several turns ask for at once one at a time, beside the queue", async () => {
+    const firstRead = holdUntilFirstEngineRead(), startupRead = holdUntilStartupRead();
+    const { started, finish, turns } = refreshes(3, true, 30_000);
+    firstRead();
+    await tick();
+    turns[1]!.now();
+    turns[2]!.now();
+    await tick();
+    expect(started).toEqual([1]);
+    finish[1]!();
+    await tick();
+    expect(started).toEqual([1, 2]);
+    finish[2]!();
+    startupRead();
+    await tick();
+    expect(started).toEqual([1, 2, 0]);
+    finish[0]!();
+    await Promise.all(turns);
+  });
+
+  it("lets a turn's await jump the queue through the pending list it was given", async () => {
+    seedBots();
+    writeStartupModelCache("jumper", CACHED, STALE);
+    const firstRead = holdUntilFirstEngineRead(), startupRead = holdUntilStartupRead();
+    let refreshed = false;
+    const opened = await openStartupModelCatalog({ instanceId: "jumper", use: () => {}, current: () => CACHED, refresh: async () => { refreshed = true; }, small: true });
+    firstRead();
+    await tick();
+    expect(refreshed).toBe(false);
+    await startupRefreshNow(opened!.pending);
+    expect(refreshed).toBe(true);
+    startupRead();
+  });
+
+  it("starts every refresh once the first engine is read above the small line, as before", async () => {
+    const firstRead = holdUntilFirstEngineRead(), startupRead = holdUntilStartupRead();
+    const { started, finish, turns } = refreshes(2, false);
+    await tick();
+    expect(started).toEqual([]);
+    firstRead();
+    await tick();
+    expect(started).toEqual([0, 1]);
+    for (const done of finish) done();
+    startupRead();
+    await Promise.all(turns);
   });
 });
