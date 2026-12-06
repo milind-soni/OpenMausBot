@@ -6746,5 +6746,18 @@
   "native.sshLaunch.reason.slow": "Zamanında yanıt vermedi.",
   "native.sshLaunch.pickPlace": "Soldan başka bir yer seçin ya da geri geldiğinde Sunucu menüsünden yeniden seçin.",
   "together.inPlace.modelsOf": "{place} modelleri, kendi oturumlarıyla",
-  "together.inPlace.modelThere": "Bu botun modeli {place} sayfasında değiştirilir."
+  "together.inPlace.modelThere": "Bu botun modeli {place} sayfasında değiştirilir.",
+  "places.all": "Tüm yerler",
+  "places.filter.aria": "Gösterilen botlar: {place}",
+  "places.filter.menu": "Yerler",
+  "places.newBotOn": "{name} üzerinde yeni bot",
+  "places.actions": "{name} için işlemler",
+  "places.empty": "Burada henüz bot yok.",
+  "places.add": "Bilgisayar veya sunucu ekle",
+  "places.health.asleep": "Uykuda. Uyandırmak için bir bot açın.",
+  "places.health.waking": "Uyanıyor…",
+  "places.health.offline": "Çevrimdışı",
+  "places.health.offlineSeen": "Çevrimdışı · son görülme: {when}",
+  "places.health.signedOut": "Oturum kapandı. Yeniden oturum açmak için {name} yerini açın.",
+  "places.health.outdated": "Botlarını burada göstermek için güncelleme gerekiyor. {name} yerini güncellemek için Cihazlar'ı açın."
 }

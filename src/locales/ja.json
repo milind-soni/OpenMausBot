@@ -13231,5 +13231,18 @@
   "settings.vault.connect.bitwarden.keptHere": "APIキーとマスターパスワードはこのコンピューターに暗号化して保存されます。いつでも接続を解除できます。",
   "settings.vault.connect.secrets.keptHere": "アクセストークンはこのコンピューターに暗号化して保存されます。ここでもBitwardenでも、いつでも削除できます。",
   "together.inPlace.modelsOf": "{place} のモデル（サインインは別です）",
-  "together.inPlace.modelThere": "このボットのモデルは {place} のページで変更します。"
+  "together.inPlace.modelThere": "このボットのモデルは {place} のページで変更します。",
+  "places.all": "すべての場所",
+  "places.filter.aria": "表示中のボット：{place}",
+  "places.filter.menu": "場所",
+  "places.newBotOn": "{name} に新しいボット",
+  "places.actions": "{name} の操作",
+  "places.empty": "ここにはまだボットがありません。",
+  "places.add": "コンピューターまたはサーバーを追加",
+  "places.health.asleep": "スリープ中です。ボットを開くと起動します。",
+  "places.health.waking": "起動中…",
+  "places.health.offline": "オフライン",
+  "places.health.offlineSeen": "オフライン · 最後に確認：{when}",
+  "places.health.signedOut": "サインアウトしています。{name} を開いてもう一度サインインしてください。",
+  "places.health.outdated": "ここにボットを表示するにはアップデートが必要です。デバイスを開いて {name} をアップデートしてください。"
 }

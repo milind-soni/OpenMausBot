@@ -4946,5 +4946,18 @@
   "native.sshLaunch.reason.slow": "Він не відповів вчасно.",
   "native.sshLaunch.pickPlace": "Виберіть інше місце ліворуч або виберіть його знову в меню «Сервер», коли він повернеться.",
   "together.inPlace.modelsOf": "Моделі «{place}», із власними входами в акаунти",
-  "together.inPlace.modelThere": "Модель цього бота змінюється на сторінці «{place}»."
+  "together.inPlace.modelThere": "Модель цього бота змінюється на сторінці «{place}».",
+  "places.all": "Усі місця",
+  "places.filter.aria": "Показано ботів: {place}",
+  "places.filter.menu": "Місця",
+  "places.newBotOn": "Новий бот у {name}",
+  "places.actions": "Дії для {name}",
+  "places.empty": "Тут ще немає ботів.",
+  "places.add": "Додати комп'ютер або сервер",
+  "places.health.asleep": "У режимі сну. Відкрийте бота, щоб розбудити.",
+  "places.health.waking": "Пробудження…",
+  "places.health.offline": "Не в мережі",
+  "places.health.offlineSeen": "Не в мережі · остання поява {when}",
+  "places.health.signedOut": "Ви вийшли із системи. Відкрийте {name}, щоб увійти знову.",
+  "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}."
 }

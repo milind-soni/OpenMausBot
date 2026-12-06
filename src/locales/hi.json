@@ -4532,5 +4532,18 @@
   "native.sshLaunch.reason.slow": "उसने समय पर जवाब नहीं दिया।",
   "native.sshLaunch.pickPlace": "बाईं ओर कोई दूसरी जगह चुनें, या वापस आने पर उसे सर्वर मेन्यू से फिर से चुनें।",
   "together.inPlace.modelsOf": "{place} के मॉडल, उसके अपने साइन-इन के साथ",
-  "together.inPlace.modelThere": "इस बॉट का मॉडल {place} के पेज पर बदला जाता है।"
+  "together.inPlace.modelThere": "इस बॉट का मॉडल {place} के पेज पर बदला जाता है।",
+  "places.all": "सभी जगहें",
+  "places.filter.aria": "दिखाए जा रहे बॉट: {place}",
+  "places.filter.menu": "जगहें",
+  "places.newBotOn": "{name} पर नया बॉट",
+  "places.actions": "{name} के लिए कार्रवाइयाँ",
+  "places.empty": "यहाँ अभी कोई बॉट नहीं है।",
+  "places.add": "कंप्यूटर या सर्वर जोड़ें",
+  "places.health.asleep": "स्लीप में है। इसे जगाने के लिए कोई बॉट खोलें।",
+  "places.health.waking": "जाग रहा है…",
+  "places.health.offline": "ऑफ़लाइन",
+  "places.health.offlineSeen": "ऑफ़लाइन · आख़िरी बार {when} देखा गया",
+  "places.health.signedOut": "साइन आउट हो गया है। फिर से साइन इन करने के लिए {name} खोलें।",
+  "places.health.outdated": "इसके बॉट यहाँ दिखाने के लिए अपडेट ज़रूरी है। {name} को अपडेट करने के लिए डिवाइस खोलें।"
 }

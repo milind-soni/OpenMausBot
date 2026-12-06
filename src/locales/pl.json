@@ -7945,5 +7945,18 @@
   "native.sshLaunch.reason.slow": "Nie odpowiedział na czas.",
   "native.sshLaunch.pickPlace": "Wybierz inne miejsce po lewej albo wybierz je ponownie z menu Serwer, gdy wróci.",
   "together.inPlace.modelsOf": "Modele z {place}, z własnymi logowaniami",
-  "together.inPlace.modelThere": "Model tego bota zmienia się na stronie {place}."
+  "together.inPlace.modelThere": "Model tego bota zmienia się na stronie {place}.",
+  "places.all": "Wszystkie miejsca",
+  "places.filter.aria": "Pokazywane boty: {place}",
+  "places.filter.menu": "Miejsca",
+  "places.newBotOn": "Nowy bot na {name}",
+  "places.actions": "Działania dla {name}",
+  "places.empty": "Nie ma tu jeszcze botów.",
+  "places.add": "Dodaj komputer lub serwer",
+  "places.health.asleep": "Uśpione. Otwórz bota, aby je wybudzić.",
+  "places.health.waking": "Wybudzanie…",
+  "places.health.offline": "Offline",
+  "places.health.offlineSeen": "Offline · ostatnio widziano {when}",
+  "places.health.signedOut": "Wylogowano. Otwórz {name}, aby zalogować się ponownie.",
+  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}."
 }

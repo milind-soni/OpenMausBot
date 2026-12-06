@@ -5099,5 +5099,18 @@
   "native.sshLaunch.reason.slow": "Er hat nicht rechtzeitig geantwortet.",
   "native.sshLaunch.pickPlace": "Wähle links einen anderen Ort oder wähle ihn erneut im Menü „Server“, sobald er wieder da ist.",
   "together.inPlace.modelsOf": "Modelle von {place}, mit eigenen Anmeldungen",
-  "together.inPlace.modelThere": "Das Modell dieses Bots wird auf der Seite von {place} geändert."
+  "together.inPlace.modelThere": "Das Modell dieses Bots wird auf der Seite von {place} geändert.",
+  "places.all": "Alle Orte",
+  "places.filter.aria": "Angezeigte Bots: {place}",
+  "places.filter.menu": "Orte",
+  "places.newBotOn": "Neuer Bot auf {name}",
+  "places.actions": "Aktionen für {name}",
+  "places.empty": "Hier gibt es noch keine Bots.",
+  "places.add": "Computer oder Server hinzufügen",
+  "places.health.asleep": "Im Ruhezustand. Öffne einen Bot, um es aufzuwecken.",
+  "places.health.waking": "Wird aufgeweckt …",
+  "places.health.offline": "Offline",
+  "places.health.offlineSeen": "Offline · zuletzt gesehen {when}",
+  "places.health.signedOut": "Abgemeldet. Öffne {name}, um dich wieder anzumelden.",
+  "places.health.outdated": "Braucht ein Update, um seine Bots hier zu zeigen. Öffne Geräte, um {name} zu aktualisieren."
 }

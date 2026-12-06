@@ -13409,5 +13409,18 @@
   "settings.vault.connect.secrets.paste": "Paste the access token",
   "settings.vault.connect.onePassword.keptHere": "The key is kept encrypted on this computer. Remove it any time, here or in 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "The API key and master password are kept encrypted on this computer. Disconnect any time.",
-  "settings.vault.connect.secrets.keptHere": "The access token is kept encrypted on this computer. Remove it any time, here or in Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "The access token is kept encrypted on this computer. Remove it any time, here or in Bitwarden.",
+  "places.all": "All places",
+  "places.filter.aria": "Bots shown: {place}",
+  "places.filter.menu": "Places",
+  "places.newBotOn": "New bot on {name}",
+  "places.actions": "Actions for {name}",
+  "places.empty": "No bots here yet.",
+  "places.add": "Add a computer or server",
+  "places.health.asleep": "Asleep. Open a bot to wake it.",
+  "places.health.waking": "Waking up…",
+  "places.health.offline": "Offline",
+  "places.health.offlineSeen": "Offline · last seen {when}",
+  "places.health.signedOut": "Signed out. Open {name} to sign in again.",
+  "places.health.outdated": "Needs an update to show its bots here. Open Devices to update {name}."
 }
