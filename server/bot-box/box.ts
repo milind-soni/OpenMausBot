@@ -19,6 +19,7 @@ import { openCredentialBroker, type BrokerGrant, type CredentialBroker } from ".
 import { boxWanted, detectBox, podmanContainer, serverImage, type BoxDetection, type BoxKind } from "./detect.ts";
 import { BOX_WARN_ONLY_CHECKS, mustPassFailures, type BotSandboxReason, type BotSandboxStatus } from "../../shared/bot-sandbox.ts";
 import { openBoxEgressGate, type BoxEgressGate } from "./egress-gate.ts";
+import { networkRoute } from "../network-route.ts";
 import { boxEnvironment } from "./env.ts";
 import { openHarnessGate, type HarnessGate } from "./harness-gate.ts";
 import { distrustHomePrograms } from "./program-trust.ts";
@@ -63,6 +64,7 @@ export interface BoxBroker {
   port: number;
   mintForThread: CredentialBroker["mintForThread"];
   touchThread: CredentialBroker["touchThread"];
+  revoke: CredentialBroker["revoke"];
   revokeThread: CredentialBroker["revokeThread"];
   lookup: CredentialBroker["lookup"];
 }
@@ -388,7 +390,7 @@ export class BotBox {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const egressSocket = join(dir, "egress.sock"), harnessSocket = join(dir, "harness.sock"), brokerSocket = join(dir, "broker.sock");
     for (const socket of [egressSocket, harnessSocket, brokerSocket]) rmSync(socket, { force: true });
-    this.egress = await openBoxEgressGate({ socketPath: egressSocket });
+    this.egress = await openBoxEgressGate({ socketPath: egressSocket, upstream: networkRoute });
     this.harness = await openHarnessGate({ socketPath: harnessSocket, port: options.port });
     this.credentials = await openCredentialBroker({ socketPath: brokerSocket });
     this.seccompFile = writeSeccompFile(dir);
@@ -415,7 +417,7 @@ export class BotBox {
   /** The broker for callers that mint conversation-bound grants, or null when the box (and so the broker) is off. */
   broker(): BoxBroker | null {
     const credentials = this.credentials;
-    return credentials ? { port: BOX_BROKER_PORT, mintForThread: credentials.mintForThread, touchThread: credentials.touchThread, revokeThread: credentials.revokeThread, lookup: credentials.lookup } : null;
+    return credentials ? { port: BOX_BROKER_PORT, mintForThread: credentials.mintForThread, touchThread: credentials.touchThread, revoke: credentials.revoke, revokeThread: credentials.revokeThread, lookup: credentials.lookup } : null;
   }
 
   /** The broker's socket, for a self-check that bridges it. */

@@ -59,6 +59,7 @@ describe("preview stream control", () => {
   it("opens the bot's stream with its frame cap and panel size, and marks passive viewers", () => {
     const { client, socket } = connect();
     expect(socket.url).toBe("ws://omb.test/api/bots/pepper/browser/stream?maxWidth=800&maxHeight=600");
+    expect(client.answersProbes).toBe(true);
     client.stop();
     createPreviewStreamClient({ ...target, width: 1600, height: 1000 }, events()).stop();
     expect(new URL(FakeSocket.current.url).searchParams.get("width")).toBe("1600");

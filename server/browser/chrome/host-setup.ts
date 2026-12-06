@@ -133,6 +133,11 @@ export async function missingLibraries(executable: string, env: NodeJS.ProcessEn
   return listed.length > 0 ? listed : [loaderError];
 }
 
+/** Chrome printed that its sandbox cannot start here: Ubuntu's AppArmor userns restriction, or a user namespace it cannot enter. */
+export function sandboxRefused(output: string): boolean {
+  return output.includes(NO_SANDBOX_SIGNATURE) || output.includes(NAMESPACE_SIGNATURE);
+}
+
 /** The host setup a failure needs, found behind the errors that carried it, or null. */
 export function hostSetupOf(error: unknown): BrowserHostError | null {
   for (let at = error, depth = 0; at instanceof Error && depth < 8; at = at.cause, depth += 1) {
@@ -150,7 +155,7 @@ export async function diagnoseLaunchFailure(input: {
   exists?: (path: string) => boolean;
 }): Promise<BrowserHostError | null> {
   const { output, exists = existsSync } = input;
-  const noSandbox = output.includes(NO_SANDBOX_SIGNATURE) || output.includes(NAMESPACE_SIGNATURE);
+  const noSandbox = sandboxRefused(output);
   if (output.includes(ROOT_SIGNATURE) || (noSandbox && CONTAINER_MARKERS.some(exists))) return new BrowserHostError("container");
   if (noSandbox) return new BrowserHostError("sandbox");
   if ((input.platform ?? process.platform) !== "linux") return null;

@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { requiredScope, type RequestAuth } from "./request-auth.ts";
 import { memberBot, sameAudience, VisibleSet, type DepartmentRule, type VisibilityBot, type VisibilityGroup, type Viewer } from "./bot-visibility.ts";
 import { DATA_DIR } from "./config.ts";
-import { audienceOf, configureDepartmentAccess, departmentHasExtraPeople, departmentLevel, departmentShares, inDepartment, leadsDepartment, mayManageDepartment } from "./department-access.ts";
+import { audienceOf, configureDepartmentAccess, departmentHasExtraPeople, departmentLevel, departmentShares, inDepartment, leadsDepartment, mayManageDepartment, mayOpenDepartmentGroup } from "./department-access.ts";
 import { peerAllowed } from "./peer-roster.ts";
 import { relayedSendRefusal } from "./host/bot-access-gate.ts";
 import { callRoute } from "./routes/call-route.ts";
+import { createGroupRoutes } from "./routes/groups.ts";
 import { createSidebarSectionRoutes, type SidebarSectionRouteDeps } from "./routes/sidebar-sections.ts";
 import { createTeamContextRoutes } from "./routes/team-context.ts";
 import { departmentPeopleNow, ensureSections, readDepartmentMembers, readSectionContext, writeDepartmentMembers } from "./section-context.ts";
@@ -151,6 +152,22 @@ describe("a department's people list gives access to its bots", () => {
     expect(sameAudience(closer.visibility, helper.visibility)).toBe(true);
     expect(peerAllowed(closer, helper)).toBe(false);
   });
+
+  it("activates pre-assigned department access as soon as an invited email joins the Organization", () => {
+    const invited = "newcomer@example.com";
+    const org = new Set(ORGANIZATION);
+    configureDepartmentAccess({ member: (email) => org.has(email), people: departmentPeopleNow });
+    writeDepartmentMembers("Sales", [{ name: "Newcomer", email: invited, lead: true }]);
+    const closer = bot("closer");
+    expect(seen([closer], invited).bot("closer")).toBe(false);
+    expect(seen([closer], invited).level("closer")).toBe("none");
+    // Once the person signs in and appears in the Organization member roster, their department access is live immediately.
+    org.add(invited);
+    configureDepartmentAccess({ member: (email) => org.has(email), people: departmentPeopleNow });
+    expect(seen([closer], invited).bot("closer")).toBe(true);
+    expect(seen([closer], invited).level("closer")).toBe("edit");
+    expect(leadsDepartment(invited, "Sales")).toBe(true);
+  });
 });
 
 describe("who may change a department's people and brief", () => {
@@ -259,5 +276,36 @@ describe("who may change a department's people and brief", () => {
     expect((await brief(session(LEO), "Sales", "GET")).status).toBe(404);
     expect(readSectionContext("Support")).toBeNull();
     expect((await brief(session(LEO, ["admin", "client"]), "Support")).status).toBe(200);
+  });
+});
+
+describe("a department's own group opens for its people", () => {
+  const opened: string[] = [];
+  const routes = () => createGroupRoutes({
+    store: { sections: ["Sales", "Support"] } as never, cloudHome: false,
+    // Leo sees a Sales bot shared with him personally, so Sales is among his sections.
+    visibleFor: () => ({ everything: false, sections: (all: readonly string[]) => [...all] }) as never,
+    actorKey: () => "", threadStarters: { set: () => {} }, createChannel: () => { throw new Error("unused"); }, publicGroupState: (group) => group as never,
+    mayOpenDepartment: mayOpenDepartmentGroup,
+    ensureDefaultGroup: (target) => { opened.push(target.kind === "department" ? target.section : "team"); return { error: "stop here", status: 418 }; },
+  });
+  const open = (auth: RequestAuth, section: string) => callRoute(routes(), { method: "POST", path: "/api/groups/default", auth, body: { kind: "department", section } });
+
+  it("is refused like a missing one to someone off its list who sees a bot filed there, before anything is made", async () => {
+    writeDepartmentMembers("Sales", [{ name: "Maya Chen", email: MAYA, lead: true }]);
+    opened.length = 0;
+    expect((await open(session(LEO), "Sales")).status).toBe(404);
+    expect(opened).toEqual([]);
+    expect((await open(session(MAYA), "Sales")).status).toBe(418);
+    expect((await open(session("admin@example.com", ["client", "admin"]), "Sales")).status).toBe(418);
+    expect(opened).toEqual(["Sales", "Sales"]);
+  });
+
+  it("is the owner's and admins' alone while a department's list names nobody", () => {
+    expect(mayOpenDepartmentGroup(session(LEO), "Support")).toBe(false);
+    expect(mayOpenDepartmentGroup(session("admin@example.com", ["client", "admin"]), "Support")).toBe(true);
+    writeDepartmentMembers("Support", [{ name: "Maya Chen", email: MAYA }]);
+    expect(mayOpenDepartmentGroup(session(LEO), "Support")).toBe(false);
+    expect(mayOpenDepartmentGroup(session(MAYA), "Support")).toBe(true);
   });
 });

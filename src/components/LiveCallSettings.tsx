@@ -37,6 +37,7 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
   const [providerSaving, setProviderSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const typedHintId = useId();
+  const verbatimHintId = useId();
   // Stable, so this callback ref runs once when the popover mounts, not on every save.
   const focusOnOpen = useCallback((dialog: HTMLDivElement | null) => {
     dialog?.querySelector<HTMLElement>("select, input, button")?.focus();
@@ -55,7 +56,7 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
   const voice = gemini ? geminiLiveVoice(live.geminiVoice) : live.voice || "marin";
   const known = voiceOptions.some((option) => option.id === voice);
 
-  const save = async (patch: Partial<Pick<LiveSettings, "voice" | "geminiVoice" | "readTypedReplies" | "idleMinutes" | keyof LiveHistoryLimits>>) => {
+  const save = async (patch: Partial<Pick<LiveSettings, "voice" | "geminiVoice" | "readTypedReplies" | "freeTalk" | "idleMinutes" | keyof LiveHistoryLimits>>) => {
     setSaving(true);
     setError(null);
     try {
@@ -156,6 +157,19 @@ export function LiveCallSettings({ bot, onClose }: { bot?: Pick<Bot, "id" | "nam
         />
       </label>
       <div id={typedHintId} className="-mt-2 text-[12px] text-ink-tertiary">{t("call.live.readTypedHint")}</div>
+      {gemini && <>
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-ink-secondary">{t("call.live.verbatim")}</span>
+        <input
+          type="checkbox"
+          checked={live.freeTalk !== true}
+          disabled={saving}
+          aria-describedby={verbatimHintId}
+          onChange={(event) => void save({ freeTalk: !event.target.checked })}
+        />
+      </label>
+      <div id={verbatimHintId} className="-mt-2 text-[12px] text-ink-tertiary">{t("call.live.verbatimHint")}</div>
+      </>}
       <label className="flex items-center justify-between gap-2">
         <span className="text-ink-secondary">{t("call.live.idle")}</span>
         <Select

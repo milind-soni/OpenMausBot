@@ -1,5 +1,6 @@
-// The rail at the window's left edge once a person has two places or more: one tile per Cloud, team's Cloud or server,
-// the place on screen marked, ⋯ for the rest past eight, ＋ last. A Cloud's tile has a small cloud at its corner, a server of
+// The rail at the window's left edge, for everyone: one tile per Cloud, team's Cloud, server or This computer,
+// the place on screen marked, ⋯ for the rest past eight, then ＋; at its foot, Plan & billing, Announcements and Help
+// (RailFoot). A Cloud's tile has a small cloud at its corner, a server of
 // the person's own a server and a workspace of this computer's own with a name of its own a laptop, so each reads at a
 // glance. Main lists the places and opens one by its id; the rail never names an address. A right-click on a tile (or its
 // row past eight) opens that place's menu: a workspace of this computer's own is renamed, recoloured or removed there (asked
@@ -17,13 +18,17 @@ import { cn } from "@/lib/cn";
 import { cloudColor, cloudColorFill } from "@/lib/cloud-look";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedRelativeTime } from "@/lib/relative-time";
+import { REACH_SHORT } from "@/lib/place-reach";
+import { productName } from "@/lib/brand";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useBesideFramed } from "@/lib/chrome-rail";
-import { computerName, editLocal, makeHome, placeInitials, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
+import { computerName, editLocal, placeInitials, recolorPlace, removeLocal, removePlace, renamePlace, setTogetherFromRail, usePlaces, type RailPlace } from "@/lib/places";
 import { AccountsSheet, switchNote } from "./AccountMenu";
 import { useDesktopCapabilities, windowFramed } from "./DesktopCapabilities";
+import { MakeHomeConfirm } from "./MakeHomeLine";
 import { MENU_ROW, MENU_SHEET } from "./menu-recipe";
 import { PlaceAddSheet } from "./PlaceAddSheet";
+import { RailFoot } from "./lazy-views";
 import { SwatchRadios } from "./SwatchRadios";
 
 /** Tiles before ⋯ opens the searchable list of every place. */
@@ -49,7 +54,8 @@ function placeStatus(place: RailPlace, now: number): string {
   if (place.progress !== undefined) return t("rail.settingUp", { name });
   if (place.attention) return t("rail.attention", { name });
   if (place.ended) return t("rail.ended", { name });
-  const status = place.offline
+  const status = place.reach ? t("rail.reach", { name, state: t(REACH_SHORT[place.reach], { app: productName() }) })
+    : place.offline
     ? place.lastSeenAt ? t("rail.lastSeen", { name, when: localizedRelativeTime(place.lastSeenAt, activeLocale(), now) }) : t("rail.offline", { name })
     : place.pairs ? t("rail.notConnected", { name }) : name;
   return [status, place.update && t("rail.update", place.update), place.ownNetwork && t("rail.ownNetwork")].filter(Boolean).join(" · ");
@@ -215,39 +221,28 @@ function TogetherRow({ on }: { on: boolean }) {
   </div>;
 }
 
-/** Make … my home in a server's menu: one tap starts the move, and the menu closes once main has started it; the account
- * area then says how it goes. Main's own words when it can't start. */
-function MakeHomeRow({ place, onStarted }: { place: RailPlace; onStarted: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
-  const start = () => {
-    setBusy(true); setSaid(null);
-    void makeHome(place.id).then((outcome) => {
-      setBusy(false);
-      if (outcome === true) onStarted(); else setSaid(outcome);
-    });
-  };
+/** Make … my home in a server's menu: it asks first (MakeHomeConfirm, drawn by the rail itself so the menu can close). */
+function MakeHomeRow({ place, onAsk }: { place: RailPlace; onAsk: (place: RailPlace) => void }) {
   return <div data-rail-make-home className="flex flex-col gap-0.5 border-t border-hairline/50 px-0.5 pt-1.5">
-    <button type="button" data-rail-make-home-start className={cn(MENU_ROW, "h-auto min-h-[30px] items-start py-1.5 touch:h-auto")} disabled={busy} aria-busy={busy || undefined} onClick={start}>
-      {busy ? <Loader2 size={15} aria-hidden="true" className="mt-0.5 shrink-0 animate-spin motion-reduce:animate-none" /> : <House size={15} aria-hidden="true" className="mt-0.5 shrink-0" />}
+    <button type="button" data-rail-make-home-start className={cn(MENU_ROW, "h-auto min-h-[30px] items-start py-1.5 touch:h-auto")} onClick={() => onAsk(place)}>
+      <House size={15} aria-hidden="true" className="mt-0.5 shrink-0" />
       <span className="flex min-w-0 flex-col text-start">
         <span className="text-[13px] text-ink">{t("rail.makeHome", { name: place.name })}</span>
         <span className="text-[12px] leading-snug text-ink-secondary">{t("rail.makeHomeSub", { name: place.name })} {t("rail.makeHomeDataStays", { name: place.name })}</span>
       </span>
     </button>
-    {said && <p role="alert" className="px-1.5 pb-1 text-[12px] text-danger">{said}</p>}
   </div>;
 }
 
 /** A place's own menu on the window's rail: its name and its colour, in the six swatches, saved by main for every place
  * whatever its server runs (on the Admin for a Cloud), and Remove from list for a Cloud its owner may take off their list.
- * A team member sees who may change its colour. */
-function PlaceMenu({ place, top, onClose }: { place: RailPlace; top: number; onClose: () => void }) {
+ * A team member sees who may change its colour. The sidebar's place headers open it too (PlaceGroupHeader.tsx). */
+export function PlaceMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
   if (place.profile) return <LocalMenu place={place} top={top} onClose={onClose} />;
-  return <ListedMenu place={place} top={top} onClose={onClose} />;
+  return <ListedMenu place={place} top={top} onClose={onClose} onMakeHome={onMakeHome} />;
 }
 
-function ListedMenu({ place, top, onClose }: { place: RailPlace; top: number; onClose: () => void }) {
+function ListedMenu({ place, top, onClose, onMakeHome }: { place: RailPlace; top: number; onClose: () => void; onMakeHome: (place: RailPlace) => void }) {
   const paint = place.paint;
   const [pending, setPending] = useState<CloudSwatch | null>(null);
   const [outcome, setOutcome] = useState<PlaceColorOutcome | null>(null);
@@ -278,7 +273,7 @@ function ListedMenu({ place, top, onClose }: { place: RailPlace; top: number; on
       {outcome === "failed" && <p role="alert" className="px-2 pb-1 text-[12px] text-danger">{t("placeLook.failed")}</p>}
     </>}
     {place.together !== undefined && <TogetherRow on={place.together} />}
-    {place.makeHome && <MakeHomeRow place={place} onStarted={onClose} />}
+    {place.makeHome && <MakeHomeRow place={place} onAsk={onMakeHome} />}
     {place.removable && <RemoveRow place={place} onRemoved={onClose} />}
   </div>;
 }
@@ -411,6 +406,8 @@ function MorePlaces({ places, canPair, onOpen, onMenu, onClose }: { places: Rail
 export const markingClicked = (places: RailPlace[], clicked: string | null): RailPlace[] => (clicked === null ? places
   : places.map(({ active: _active, ...place }) => (place.id === clicked ? { ...place, active: true as const } : place)));
 
+type PlaceClick = { id: string; from: string | null; openNow: boolean };
+
 /** `chrome`: the window's own rail (ChromeRail), drawn whatever the window's width, whose sheets ask main for the whole
  * window while open. Without it, a rail drawn on a page from a list main gave that page: wide windows only. */
 export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
@@ -423,14 +420,16 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const [connecting, setConnecting] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ place: RailPlace; top: number } | null>(null);
   const [accounts, setAccounts] = useState<{ adding: string | null; note: string | null } | null>(null);
+  const [footMenu, setFootMenu] = useState(false);
+  const [homeAsk, setHomeAsk] = useState<RailPlace | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // The place last clicked and the one on screen when it was, from the click until main is done with it: another click
   // replaces it at once, whether it goes elsewhere or back to the place on screen.
-  const [clicked, setClicked] = useState<{ id: string; from: string | null } | null>(null);
-  const lastClick = useRef<{ id: string; from: string | null } | null>(null);
+  const [clicked, setClicked] = useState<PlaceClick | null>(null);
+  const lastClick = useRef<PlaceClick | null>(null);
   const clicks = useRef(0);
-  const click = (next: { id: string; from: string | null } | null) => { lastClick.current = next; setClicked(next); };
+  const click = (next: PlaceClick | null) => { lastClick.current = next; setClicked(next); };
   // The place last asked for, until main lists it on screen: the one still marked meanwhile can be clicked to stay.
   const asked = useRef<string | null>(null);
   useEffect(() => { if (asked.current && state.places.find((place) => place.id === asked.current)?.active) asked.current = null; }, [state.places]);
@@ -446,17 +445,20 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   }, [more, menu]);
   const going = clicked && clicked.id !== clicked.from ? state.places.find((place) => place.id === clicked.id) ?? null : null;
   const veil = chrome && going?.settling === undefined ? going : null;
-  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null;
+  const covering = more || adding || connecting !== null || menu !== null || accounts !== null || veil !== null || footMenu || homeAsk !== null;
   useEffect(() => { if (chrome) void window.ogb?.rail?.expand?.(covering)?.catch(() => {}); }, [chrome, covering]);
   if (!state.places.length) return null;
   const bridge = window.ogb?.workspaces;
   const open = (place: RailPlace) => {
     if (!place.opens) { if (place.pairs) setConnecting(place.name); return; }
+    const openNow = place.settling !== undefined;
+    const previous = lastClick.current;
+    if (previous?.id === place.id && (!openNow || previous.openNow)) return;
     const onScreen = state.places.find((entry) => entry.active)?.id ?? null;
-    if (place.id === lastClick.current?.id || (place.id === onScreen && (asked.current === null || asked.current === place.id))) return;
+    if (place.id === onScreen && (asked.current === null || asked.current === place.id)) return;
     asked.current = place.id;
     const mine = ++clicks.current;
-    click({ id: place.id, from: onScreen });
+    click({ id: place.id, from: onScreen, openNow });
     const done = () => { if (mine === clicks.current) click(null); };
     track("rail_place_opened", { kind: place.kind });
     void Promise.resolve(bridge?.open?.(place.id)).then((said) => {
@@ -507,10 +509,13 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
         <Plus size={13} aria-hidden="true" />
       </button>}
     </div>
+    {chrome && <div data-rail-foot className="mt-auto flex flex-col items-center pb-3 pt-2" style={noDrag}><RailFoot onMenu={setFootMenu} /></div>}
     {/* The list is read again while it is open: the menu shows the place as main lists it now. */}
     {menu && <div ref={menuRef} style={noDrag}>
-      <PlaceMenu key={menu.place.id} place={state.places.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} onClose={() => setMenu(null)} />
+      <PlaceMenu key={menu.place.id} place={state.places.find((entry) => entry.id === menu.place.id) ?? menu.place} top={menu.top} onClose={() => setMenu(null)}
+        onMakeHome={(place) => { setMenu(null); setHomeAsk(place); }} />
     </div>}
+    <MakeHomeConfirm id={homeAsk?.id ?? null} name={homeAsk?.name ?? ""} open={homeAsk !== null} onCancel={() => setHomeAsk(null)} onStarted={() => setHomeAsk(null)} />
     {adding && <PlaceAddSheet choices={state.add} places={state.places} onClose={() => setAdding(false)} onAccount={() => { setAdding(false); setAccounts({ adding: "", note: null }); }} />}
     {accounts && <AccountsSheet adding={accounts.adding} note={accounts.note} onClose={() => setAccounts(null)} />}
     {connecting !== null && <PlaceAddSheet choices={state.add} connect={{ name: connecting }} onClose={() => setConnecting(null)} />}

@@ -1,18 +1,19 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { ChevronDown, KeyRound, Loader2, LockKeyhole, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ChevronDown, KeyRound, LockKeyhole, ShieldCheck, Trash2 } from "lucide-react";
 
 import { loginHeldBackFor, normalizeLoginHost, type BitwardenSecretsStatus, type BitwardenStatus, type LoginBots, type LoginSummary, type OnePasswordItemRef, type OnePasswordStatus, type OnePasswordVault } from "../../shared/logins";
 import type { LinkedSecret, VaultSecret } from "../../shared/vault";
 import { t } from "@/lib/i18n";
 import { productName } from "@/lib/brand";
-import { addLogin, changeLogin, connectOnePassword, deleteLogin, disconnectOnePassword, grantOnePasswordItem, grantVault, refreshOnePassword } from "@/lib/logins";
+import { addLogin, changeLogin, deleteLogin, disconnectOnePassword, grantOnePasswordItem, grantVault, refreshOnePassword } from "@/lib/logins";
 import { relativeTime } from "@/lib/memory";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { deleteSecret, listVault } from "@/lib/vault";
 import { Segmented } from "./bot-panel/rows";
 import { LoginBotPicker, LoginForm } from "./LoginForm";
-import { Card, LearnMore, SETTINGS_INPUT, SettingsEmptyRow, SettingsField, SettingsGroup, SettingsLinkRow, SettingsRows } from "./SettingsPrimitives";
-import { SettingsDialog } from "./settings/SettingsDialog";
+import { Card, LearnMore, SETTINGS_INPUT, SettingsEmptyRow, SettingsGroup, SettingsLinkRow, SettingsRows } from "./SettingsPrimitives";
+import { useAdvancedMode } from "@/lib/interface-mode";
+import { OnePasswordConnectDialog } from "./OnePasswordConnectDialog";
 import { EnvImportForm, SecretForm } from "./VaultSecretForms";
 import { BitwardenConnection } from "./BitwardenConnection";
 import { BitwardenSecretsConnection } from "./BitwardenSecretsConnection";
@@ -405,21 +406,17 @@ function OnePasswordConnection({ status, disabled, bots, botNames, team, onChang
   botNames: (value: LoginBots) => string;
   onChange: (status: OnePasswordStatus) => Promise<void>;
 }) {
-  const [token, setToken] = useState("");
+  const advanced = useAdvancedMode();
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<"connect" | "refresh" | "disconnect" | null>(null);
+  const [busy, setBusy] = useState<"refresh" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = async (kind: NonNullable<typeof busy>, work: () => Promise<OnePasswordStatus>) => {
     if (busy) return;
     setBusy(kind);
     setError(null);
-    try { await onChange(await work()); if (kind === "connect") { setToken(""); setOpen(false); } }
+    try { await onChange(await work()); }
     catch (cause) { setError(cause instanceof Error && cause.message ? cause.message : t("settings.logins.onePassword.error")); }
     finally { setBusy(null); }
-  };
-  const connect = (event: FormEvent) => {
-    event.preventDefault();
-    if (token.trim()) void run("connect", () => connectOnePassword(token.trim()));
   };
   return (
     <section className="flex flex-col gap-2 px-4 py-3" aria-label={t("settings.vault.manager")} data-onepassword>
@@ -437,31 +434,13 @@ function OnePasswordConnection({ status, disabled, bots, botNames, team, onChang
       </div>
       {team && <p className="text-[12px] leading-4 text-ink-tertiary" data-onepassword-team>{t("settings.logins.onePassword.team")}</p>}
       {status.connected && status.error && <p role="alert" className="text-[12px] leading-4 text-danger">{status.error}</p>}
-      {status.connected && !!status.vaults?.length && (
+      {advanced && status.connected && !!status.vaults?.length && (
         <ul className="divide-y-[0.5px] divide-(--settings-edge)" aria-label={t("settings.logins.onePassword.vaults")}>
           {status.vaults.map((vault) => <VaultAccess key={vault.id} vault={vault} bots={bots} botNames={botNames} disabled={disabled} onChange={onChange} />)}
         </ul>
       )}
-      {error && !open && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
-      {open && !status.connected && (
-        <SettingsDialog title={t("settings.vault.connectManager")} onClose={() => setOpen(false)}
-          footer={<>
-            <button type="button" className="ui-button" onClick={() => setOpen(false)}>{t("common.cancel")}</button>
-            <button type="submit" form="onepassword-connect" className="ui-button ui-button-primary gap-1.5" disabled={disabled || busy !== null || !token.trim()}>
-              {busy === "connect" && <Loader2 size={13} className="animate-spin" />}{t("settings.logins.onePassword.connect")}
-            </button>
-          </>}>
-          <form id="onepassword-connect" className="flex flex-col gap-3" onSubmit={(event) => { connect(event); }}>
-            <p className="text-[13px] leading-[18px] text-ink-secondary">{t("settings.logins.onePassword.guide")}</p>
-            {team && <p className="text-[13px] leading-[18px] text-ink-secondary">{t("settings.logins.onePassword.team")}</p>}
-            <SettingsField label={t("settings.logins.onePassword.token")} hint={t("settings.logins.onePassword.note")}>
-              <input name="onePasswordToken" type="password" autoComplete="off" spellCheck={false} maxLength={8192} value={token}
-                onChange={(event) => setToken(event.target.value)} disabled={disabled || busy !== null} className={SETTINGS_INPUT} />
-            </SettingsField>
-            {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
-          </form>
-        </SettingsDialog>
-      )}
+      {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+      {open && !status.connected && <OnePasswordConnectDialog team={team} disabled={disabled} onClose={() => setOpen(false)} onConnected={onChange} />}
     </section>
   );
 }

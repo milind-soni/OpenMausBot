@@ -1,0 +1,253 @@
+// Grok Build through OpenMausBot's ACP runtime: the real engine process (bridge.ts) on a fake `@cursor/sdk`.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DATA_DIR, ensureDirs } from "../../config.ts";
+import type { ProviderInstance } from "../../contracts.ts";
+import { removeTempDir } from "../../testing/cleanup.ts";
+import { recordEvents, type EventRecorder } from "../../testing/events.ts";
+import { credentialPath, grokBuildDirectory, pendingCredentialPath } from "./credentials.ts";
+import { GrokBuildDriver, grokBuildPolicy, grokBuildSettings } from "./driver.ts";
+
+const FAKE_SDK = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-cursor-sdk.ts");
+
+let scratch: string;
+let instance: ProviderInstance | undefined;
+let recorder: EventRecorder | undefined;
+const modelRequests: string[] = [];
+
+beforeEach(() => {
+  ensureDirs();
+  scratch = mkdtempSync(join(tmpdir(), "omb-grok-build-"));
+  process.env.OMB_GROK_BUILD_TEST_SDK = FAKE_SDK;
+  modelRequests.length = 0;
+  vi.stubGlobal("fetch", async (url: string, init: { headers: Record<string, string> }) => {
+    modelRequests.push(`${url} ${init.headers.Authorization?.slice(-4)}`);
+    return new Response(JSON.stringify({ items: [{ id: "auto", displayName: "Auto" }, { id: "composer-2.5", displayName: "Composer 2.5" }] }), { status: 200 });
+  });
+});
+
+afterEach(async () => {
+  recorder?.stop();
+  await instance?.dispose();
+  instance = undefined;
+  recorder = undefined;
+  vi.unstubAllGlobals();
+  delete process.env.OMB_GROK_BUILD_TEST_SDK;
+  await removeTempDir(scratch);
+});
+
+const log = () => existsSync(join(scratch, "sdk.jsonl"))
+  ? readFileSync(join(scratch, "sdk.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, any>)
+  : [];
+
+async function start(environment: Record<string, string> = {}, instanceId = `grok-build-${Math.random().toString(36).slice(2)}`) {
+  instance = await GrokBuildDriver.create({
+    instanceId,
+    displayName: undefined,
+    enabled: true,
+    environment: {
+      HOME: scratch,
+      USERPROFILE: scratch,
+      OPENMAUSBOT_PROBE_LOCAL_INJECT: "0",
+      FAKE_GROK_BUILD_LOG: join(scratch, "sdk.jsonl"),
+      ...environment,
+    },
+    config: GrokBuildDriver.decodeConfig({}),
+  });
+  recorder = recordEvents(instance.adapter);
+  return instance;
+}
+
+const textOf = (turnId: string) => recorder!.events
+  .flatMap((event) => event.turnId === turnId && event.type === "item.completed" && event.itemType === "assistant_text" ? [event.text] : []).join("");
+
+async function turn(text: string, extra: Record<string, unknown> = {}) {
+  const { turnId } = await instance!.adapter.sendTurn({ threadId: "thread-1", text, cwd: scratch, approvalMode: "full", model: "composer-2.5", ...extra });
+  const done = await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed", 20_000);
+  return { turnId, done };
+}
+
+describe("Grok Build policy", () => {
+  it("runs Full access without the SDK's sandbox or reviewer, and every other level with them", () => {
+    expect(grokBuildPolicy(true, "darwin")).toEqual({ sandbox: false, autoReview: false });
+    expect(grokBuildPolicy(false, "linux")).toEqual({ sandbox: true, autoReview: true });
+    expect(grokBuildPolicy(false, "win32")).toEqual({ sandbox: false, autoReview: true });
+  });
+
+  it("loads the person's and the project's Cursor settings only where the bot allows them", () => {
+    expect(grokBuildSettings({}, false)).toEqual(["team", "mdm"]);
+    expect(grokBuildSettings({ mcpFromUserConfig: true }, false)).toEqual(["team", "mdm", "user", "plugins"]);
+    expect(grokBuildSettings({ mcpFromUserConfig: true }, true)).toEqual(["team", "mdm", "user", "plugins", "project"]);
+    expect(grokBuildSettings({ mcpFromUserConfig: true, toolScope: { mode: "allow", tools: [] } as never }, true)).toEqual(["team", "mdm"]);
+  });
+});
+
+describe("Grok Build engine", () => {
+  it("controls this computer only on a Full access turn", async () => {
+    await start();
+    const localComputer = { command: "/cua-driver", args: ["mcp"], env: {}, platform: "linux" as const, scope: "local-computer" as const };
+    for (const approvalMode of ["ask", "auto"] as const) {
+      await expect(instance!.adapter.sendTurn({ threadId: `t-${approvalMode}`, text: "click", cwd: scratch, approvalMode, integrations: { localComputer } }))
+        .rejects.toThrow(/interactive provider approvals/);
+    }
+    expect(log()).toEqual([]);
+  });
+
+  it("reports signed out without a key, and refuses a turn before starting an engine", async () => {
+    await start();
+    const snapshot = await instance!.snapshot();
+    expect(snapshot).toMatchObject({ state: "available", authenticated: false });
+    expect(instance!.adapter.capabilities.localComputerMcp).toBe("full-access");
+    const { turnId } = await instance!.adapter.sendTurn({ threadId: "t", text: "hi", cwd: scratch, approvalMode: "full" });
+    await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed");
+    const error = recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error");
+    expect(error && "message" in error ? error.message : "").toMatch(/not signed in/);
+    expect(log()).toEqual([]);
+  });
+
+  it("runs a turn on CURSOR_API_KEY, which never reaches the engine's environment", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "shell" });
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: true, account: { method: "api-key" } });
+    const { turnId, done } = await turn("Say hello.");
+    expect(done).toMatchObject({ type: "turn.completed", ok: true });
+    expect(textOf(turnId)).toBe("Hello from Grok Build");
+    const create = log().find((entry) => entry.call === "create")!;
+    expect(create).toMatchObject({ apiKey: true, keyEnd: "ab12", sandbox: false, autoReview: false, store: true, envKeys: [] });
+    expect(log().find((entry) => entry.call === "send")).toMatchObject({ model: "composer-2.5", text: expect.stringContaining("Say hello.") });
+    const tool = recorder!.events.find((event) => event.turnId === turnId && event.type === "item.started" && event.itemType === "tool");
+    expect(tool).toMatchObject({ title: "echo hi" });
+    expect(recorder!.events.some((event) => event.turnId === turnId && event.type === "content.delta" && event.streamKind === "reasoning_text")).toBe(true);
+    const usage = recorder!.events.filter((event) => event.turnId === turnId && event.type === "thread.token-usage.updated");
+    expect(usage).toContainEqual(expect.objectContaining({ input: 160, output: 30, cachedInput: 40 }));
+    expect(usage).toContainEqual(expect.objectContaining({ contextTokens: 160 }));
+  });
+
+  it("resumes the same SDK agent on the next turn", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
+    await turn("First.");
+    const started = recorder!.events.find((event) => event.type === "session.started") as { sessionId: string } | undefined;
+    expect(started?.sessionId).toMatch(/^agent-/);
+    await instance!.adapter.stopAll();
+    await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Second.", cwd: scratch, approvalMode: "full", model: "composer-2.5", resumeCursor: started!.sessionId });
+    await recorder!.until((event) => event.type === "turn.completed" && recorder!.events.filter((e) => e.type === "turn.completed").length === 2, 20_000);
+    expect(log().filter((entry) => entry.call === "resume").map((entry) => entry.agentId)).toEqual([started!.sessionId]);
+  });
+
+  it("restricted levels run with the SDK's sandbox and reviewer", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
+    await turn("Check.", { approvalMode: "auto" });
+    expect(log().find((entry) => entry.call === "create")).toMatchObject({ sandbox: process.platform !== "win32", autoReview: true, settingSources: ["team", "mdm"] });
+  });
+
+  it("shows the to-do list as a plan step", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "todos", OMB_ACP_PLAN_LINES: "1" });
+    const { turnId } = await turn("Plan it.");
+    expect(textOf(turnId)).toBe("Hello from Grok Build");
+  });
+
+  it("ends a failed run as an error the person can read", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_FAIL: "The model is overloaded." });
+    const { turnId, done } = await turn("Try.");
+    expect(done).toMatchObject({ ok: false });
+    const error = recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error");
+    expect(error && "message" in error ? error.message : "").toMatch(/overloaded/);
+  });
+
+  it("stops a running turn with the SDK's cancel", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_GATE: join(scratch, "never") });
+    const { turnId } = await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Long job.", cwd: scratch, approvalMode: "full" });
+    await recorder!.until((event) => event.turnId === turnId && event.type === "content.delta" && event.streamKind === "assistant_text", 20_000);
+    await instance!.adapter.interruptTurn("thread-1", turnId);
+    await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed", 20_000);
+    expect(log().some((entry) => entry.call === "cancel")).toBe(true);
+  });
+
+  it("steers a message the run takes into the running turn", async () => {
+    const gate = join(scratch, "finish.gate");
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_GATE: gate, FAKE_GROK_BUILD_STEER: "complete_delivered" });
+    const { turnId } = await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Long job.", cwd: scratch, approvalMode: "full" });
+    await recorder!.until((event) => event.turnId === turnId && event.type === "content.delta" && event.streamKind === "assistant_text", 20_000);
+    expect(instance!.adapter.capabilities.queueing).toBe(true);
+    expect(await instance!.adapter.steer!("thread-1", "Use tables.")).toBe("steered");
+    for (let tries = 0; !log().some((entry) => entry.call === "steer") && tries < 200; tries += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    writeFileSync(gate, "go");
+    const done = await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed", 20_000);
+    expect(done).toMatchObject({ ok: true });
+    expect(textOf(turnId)).toContain("(steered: Use tables.)");
+    expect(log().filter((entry) => entry.call === "send")).toHaveLength(1);
+  });
+
+  it("runs a steer the run gave back as the next prompt in the same turn", async () => {
+    const gate = join(scratch, "finish.gate");
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_GATE: gate, FAKE_GROK_BUILD_STEER: "revert_to_followup", FAKE_GROK_BUILD_REPLY: "[{prompt}]" });
+    const { turnId } = await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Long job.", cwd: scratch, approvalMode: "full" });
+    await recorder!.until((event) => event.turnId === turnId && event.type === "content.delta" && event.streamKind === "assistant_text", 20_000);
+    expect(await instance!.adapter.steer!("thread-1", "Also the summary.")).toBe("steered");
+    for (let tries = 0; !log().some((entry) => entry.call === "steer") && tries < 200; tries += 1) await new Promise((resolve) => setTimeout(resolve, 25));
+    writeFileSync(gate, "go");
+    const done = await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed", 20_000);
+    expect(done).toMatchObject({ ok: true });
+    expect(log().filter((entry) => entry.call === "send").map((entry) => entry.text)).toEqual([expect.stringContaining("Long job."), "Also the summary."]);
+    expect(textOf(turnId)).toContain("[Also the summary.]");
+  });
+
+  it("lists the account's models with the key the engine uses", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
+    await instance!.refreshModels?.();
+    expect(instance!.models.options.map((option) => option.id)).toEqual(["auto", "composer-2.5"]);
+    expect(modelRequests.at(-1)).toBe("https://api.cursor.com/v1/models ab12");
+  });
+});
+
+describe("Grok Build sign-in", () => {
+  it("signs in with the SDK's login, keeps the key in this instance's private folder, and signs out", async () => {
+    const instanceId = "grok-build-sign-in";
+    await start({}, instanceId);
+    expect(instance!.authenticationMethod).toBeUndefined();
+    const started = await instance!.startAuthentication!();
+    expect(started.phase).toBe("waiting");
+    expect(started.authorizationUrl).toMatch(/^https:\/\/cursor\.com\/loginDeepControl\?challenge=/);
+    expect(started.userCode).toBeUndefined();
+    let status = await instance!.getAuthentication!(started.flowId!);
+    for (let tries = 0; status.phase === "waiting" && tries < 400; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      status = await instance!.getAuthentication!(started.flowId!);
+    }
+    expect(status.phase).toBe("succeeded");
+    expect(JSON.stringify(status)).not.toContain("key_fake_minted");
+    const directory = grokBuildDirectory(instanceId, DATA_DIR);
+    expect(existsSync(credentialPath(directory))).toBe(true);
+    expect(existsSync(pendingCredentialPath(directory))).toBe(false);
+    if (process.platform !== "win32") expect(statSync(credentialPath(directory)).mode & 0o777).toBe(0o600);
+    expect(log().find((entry) => entry.call === "login")).toMatchObject({ openBrowser: false, apiKeyName: "OpenMausBot", store: true });
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: true, account: { method: "login", email: "person@example.com" } });
+
+    await instance!.signOut!();
+    expect(existsSync(credentialPath(directory))).toBe(false);
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: false });
+  });
+
+  it("keeps nothing from a sign-in cancelled before it finished", async () => {
+    const instanceId = "grok-build-cancel";
+    await start({ FAKE_GROK_BUILD_LOGIN_MS: "60000" }, instanceId);
+    const started = await instance!.startAuthentication!();
+    await instance!.cancelAuthentication!();
+    expect((await instance!.getAuthentication!(started.flowId!)).phase).toBe("cancelled");
+    const directory = grokBuildDirectory(instanceId, DATA_DIR);
+    expect(existsSync(credentialPath(directory))).toBe(false);
+    expect(existsSync(pendingCredentialPath(directory))).toBe(false);
+  });
+
+  it("an expired stored key is not a sign-in", async () => {
+    const instanceId = "grok-build-expired";
+    const directory = grokBuildDirectory(instanceId, DATA_DIR);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(credentialPath(directory), JSON.stringify({ version: 1, apiKey: "key_old", apiKeyExpiresAtMs: Date.now() - 1_000, backendUrl: "x", createdAtMs: 1 }));
+    await start({}, instanceId);
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: false });
+  });
+});

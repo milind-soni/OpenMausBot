@@ -4,7 +4,6 @@
 // on 2026-11-07 into a staging prefix, moved into place, and answered `--version` (and, for an ACP engine, `initialize`)
 // from there; OpenCode 1.19.4 sessions, sign-ins and settings were opened by 2.2.5 the same day.
 import { ANTIGRAVITY_RELEASE_VERSION } from "./drivers/antigravity-release.ts";
-import { CURSOR_STANDALONE } from "./drivers/acp/cursor-release.ts";
 import { OPENCODE_STANDALONE } from "./drivers/acp/opencode-release.ts";
 
 /** Claude Code follows its vendor's newest release, as its own updater does. */
@@ -33,10 +32,8 @@ export const ENGINE_VERSIONS: Readonly<Record<string, EngineVersionPin>> = {
   piAgent: { target: "1.5.0", minimum: "1.5.0" },
   ompAgent: { target: "18.13.1", minimum: "18.13.1", acp: ["acp"] },
   mistralVibeAgent: { target: "3.1.2", minimum: "3.1.1" },
-  minimax: { target: "1.0.28", minimum: "1.0.28" },
   deepseekAgent: { target: "0.2.2-rc.1", minimum: "0.2.1-rc.2", acp: ["--profile", "acp"] },
   opencodeGo: { target: OPENCODE_STANDALONE.version, minimum: "1.19.4", acp: ["acp"], formerNpm: ["opencode-ai"] },
-  cursorAgent: { target: CURSOR_STANDALONE.version, minimum: CURSOR_STANDALONE.version },
   antigravityAgent: { target: ANTIGRAVITY_RELEASE_VERSION, minimum: ANTIGRAVITY_RELEASE_VERSION },
 };
 
