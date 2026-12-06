@@ -31,10 +31,16 @@ function revokeRemembered(key: string): void {
   remembered.delete(key);
 }
 
+function mcpGrantView(entry: unknown): unknown {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+  const { resultBudget: _ignored, ...rest } = entry as Record<string, unknown>;
+  return rest;
+}
+
 /** Revokes remembered broker tokens for any URL MCP server whose config changed or was removed. */
 export function revokeChangedMcpGrants(before: Record<string, unknown> | undefined, after: Record<string, unknown> | undefined): void {
   if (isDeepStrictEqual(before, after)) return;
-  for (const [key, known] of remembered) if (known.names.some((name) => !isDeepStrictEqual(before?.[name], after?.[name]))) revokeRemembered(key);
+  for (const [key, known] of remembered) if (known.names.some((name) => !isDeepStrictEqual(mcpGrantView(before?.[name]), mcpGrantView(after?.[name])))) revokeRemembered(key);
 }
 
 // A server changed or removed in Settings stops being reachable with the headers it had.

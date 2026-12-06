@@ -253,6 +253,11 @@ describe("installConfigReloadSignal and formatConfigReloadLog", () => {
       expect(reload(cfg)).toEqual({ ok: true, applied: ["everyBotRules", "mcpServers"], restart: [] });
       expect(revoked).toEqual([]);
 
+      // Grant-neutral edits (such as resultBudget) apply without revoking the active token.
+      write({ everyBotRules: "Be concise.", mcpServers: { notion: { ...notion, resultBudget: 8000 }, extra } });
+      expect(reload(cfg)).toEqual({ ok: true, applied: ["mcpServers"], restart: [] });
+      expect(revoked).toEqual([]);
+
       // Rotating headers revokes the old token.
       write({ everyBotRules: "Be concise.", mcpServers: { notion: { ...notion, headers: { Authorization: "Bearer rotated" } }, extra } });
       expect(reload(cfg)).toEqual({ ok: true, applied: ["mcpServers"], restart: [] });
