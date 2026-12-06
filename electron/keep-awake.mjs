@@ -9,8 +9,8 @@ export function reachableForKeepAwake(state, share) {
 
 const SYSTEMD_INHIBIT = "/usr/bin/systemd-inhibit";
 
-/** On Linux, Electron's "prevent-app-suspension" blocker also suspends the X screen saver and DPMS for the whole seat
- * (#8817), so hold sleep with a logind inhibitor instead and let the display blank. Each hold is a systemd-inhibit
+/** On Linux, Electron's "prevent-app-suspension" blocker also suspends the X screen saver and DPMS for the whole seat,
+ * so hold sleep with a logind inhibitor instead and let the display blank. Each hold is a systemd-inhibit
  * child wrapping `cat`; closing its stdin ends the child and releases the lock. Without systemd-inhibit (no systemd),
  * fall back to Electron's blocker. */
 export function createKeepAwakeBlocker({ electronBlocker, platform = process.platform, launch = spawn, exists = existsSync, log = () => {} }) {
@@ -29,7 +29,7 @@ export function createKeepAwakeBlocker({ electronBlocker, platform = process.pla
       try {
         child = launch(SYSTEMD_INHIBIT, [
           "--what=sleep", "--mode=block", "--who=OpenMausBot", "--why=Keep this computer awake",
-          "--no-ask-password", "--", "/usr/bin/cat",
+          "--", "/usr/bin/cat",
         ], { stdio: ["pipe", "ignore", "ignore"] });
       } catch (error) {
         log(`keep awake: systemd-inhibit failed: ${error.message}`);

@@ -42,7 +42,7 @@ function linuxFixture() {
       assert.equal(file, "/usr/bin/systemd-inhibit");
       assert.deepEqual(args, [
         "--what=sleep", "--mode=block", "--who=OpenMausBot", "--why=Keep this computer awake",
-        "--no-ask-password", "--", "/usr/bin/cat",
+        "--", "/usr/bin/cat",
       ]);
       assert.deepEqual(options.stdio, ["pipe", "ignore", "ignore"]);
       const child = new EventEmitter();
