@@ -91,6 +91,7 @@ so each service bills you directly and OpenMausBot pays for none of it.
 | Card | Official endpoint | Connects with |
 | --- | --- | --- |
 | **AgentMail**, email inboxes | `https://mcp.agentmail.to/mcp` | Browser sign-in |
+| **Atomic Mail Agentic**, email inboxes and calendar invitations | `https://mcp.atomicmail.ai/mcp` | Browser sign-in |
 | **AgentPhone**, US and Canadian numbers, texts and calls | `https://mcp.agentphone.ai/mcp` | Browser sign-in |
 | **Higgsfield**, AI images and videos | `https://mcp.higgsfield.ai/mcp` | Browser sign-in |
 | **Vapi**, phone calls | `https://mcp.vapi.ai/mcp` | A private API key from the Vapi dashboard |
@@ -125,6 +126,24 @@ and runs only BubblaV's read-only tools. BubblaV saves the sign-in as an API
 key named **MCP Client** under **Settings → API Keys**, where revoking it ends
 the connection. The key lasts one year, then the card asks you to sign in
 again. See [BubblaV's OpenMausBot guide](https://docs.bubblav.com/user-guide/integrations/openmausbot).
+
+### Atomic Mail
+
+In Plugins, find **Atomic Mail Agentic** and click **Connect**. The card uses
+Atomic Mail's official hosted MCP endpoint, `https://mcp.atomicmail.ai/mcp`, and
+opens Atomic Mail's browser sign-in. Sign in (or create an account), choose the
+inbox the connection uses by default, and approve reading mail, sending mail,
+or both. No API key is needed. After sign-in and tool discovery it enables the
+connection, and **Disconnect** and **Bot access** work as they do for Whop.
+
+A bot that can use Atomic Mail reads and searches the mail of the inboxes your
+account owns, sends new messages and replies in the same thread, and sends,
+changes and cancels calendar invitations that guests answer from Gmail, Outlook
+or Apple Calendar. It sends real email, and each send follows **Sending on your
+behalf**, so choose which bots get it under **Bot access**. Revoke the
+connection at any time in the Atomic Mail dashboard. Sending limits are in
+[Atomic Mail's limits](https://docs.atomicmail.ai/limits); see also
+[the hosted MCP server guide](https://docs.atomicmail.ai/mcp-remote).
 
 ### Servers that ask you to sign in
 

@@ -1,5 +1,6 @@
 import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
+import atomicmailLogo from "@/assets/atomicmail/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
@@ -93,6 +94,15 @@ export const HOSTED_MCP_APPS = [
     description: "bubblav.description",
     notice: "bubblav.notice",
     keywords: "bubblav chatbot chat widget website customer support service knowledge base conversations leads analytics",
+  },
+  {
+    id: "atomicmail",
+    label: "Atomic Mail Agentic",
+    url: "https://mcp.atomicmail.ai/mcp",
+    icon: { image: atomicmailLogo },
+    description: "atomicmail.description",
+    notice: "atomicmail.notice",
+    keywords: "atomic mail atomicmail email inbox mail address send reply calendar invite invitation meeting",
   },
   {
     id: "higgsfield",
