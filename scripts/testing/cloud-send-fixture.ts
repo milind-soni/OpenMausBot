@@ -399,10 +399,12 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
         return answer.token as string;
       },
       async relaunch(more = {}) {
+        // Either way it gets as long as the server gives itself to close and flush (graceful-shutdown.ts): cut short on
+        // a busy runner, a restart becomes a crash, and the next start drops every member's session.
         if (teamServer.connected) {
           teamServer.send("stop");
           await waitForExit(teamServer, { graceMs: 10_000 });
-        } else await waitForExit(teamServer, { signal: "SIGTERM" });
+        } else await waitForExit(teamServer, { signal: "SIGTERM", graceMs: 10_000 });
         teamServer = await startTeam(more);
       },
     };

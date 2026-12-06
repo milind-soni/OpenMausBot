@@ -132,6 +132,9 @@ importers:
       posthog-js:
         specifier: ^1.415.6
         version: 1.415.6
+      psychoscript:
+        specifier: 0.12.0
+        version: 0.12.0
       qrcode-terminal:
         specifier: 0.12.0
         version: 0.12.0
@@ -2873,6 +2876,11 @@ packages:
     peerDependencies:
       acorn: ^6.0.0 || ^7.0.0 || ^8.0.0
 
+  acorn@8.16.0:
+    resolution: {integrity: sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw==}
+    engines: {node: '>=0.4.0'}
+    hasBin: true
+
   acorn@8.18.0:
     resolution: {integrity: sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==}
     engines: {node: '>=0.4.0'}
@@ -5016,6 +5024,15 @@ packages:
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
+
+  psychoscript@0.12.0:
+    resolution: {integrity: sha512-W5MyLVfw+P3MRhISQAg1sO8ELiTUDIM+kQyZoRmRaUn1RRfcfzmf307dfmmfC0W3s0gQR68u1JxGo+4g6JD1aA==}
+    engines: {bun: '>=1.4', node: '>=24'}
+    peerDependencies:
+      effect: ^4.1.0
+    peerDependenciesMeta:
+      effect:
+        optional: true
 
   pump@3.0.4:
     resolution: {integrity: sha512-VS7sjc6KR7e1ukRFhQSY5LM2uBWAUPiOPa/A3mkKmiMwSmRFUITt0xuj+/lesgnCv+dPIEYlkzrcyXgquIHMcA==}
@@ -8180,6 +8197,8 @@ snapshots:
     dependencies:
       acorn: 8.18.0
 
+  acorn@8.16.0: {}
+
   acorn@8.18.0: {}
 
   ag-charts-types@14.2.0: {}
@@ -10821,6 +10840,10 @@ snapshots:
     dependencies:
       forwarded: 0.2.0
       ipaddr.js: 1.9.1
+
+  psychoscript@0.12.0:
+    dependencies:
+      acorn: 8.16.0
 
   pump@3.0.4:
     dependencies:

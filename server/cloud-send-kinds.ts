@@ -26,6 +26,7 @@ import { watchAsMade } from "./host/default-watch.ts";
 import { IMPORTED_SKILLS_DIR, readImportedSkills, storeImportedSkills, type ImportedSkillInput } from "./imported-skills.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { withCheckFields } from "./routine-load.ts";
+import { routineOf, runsByRoutine } from "./routine-list.ts";
 import type { Routine, RoutineManager, RoutineRun } from "./routines.ts";
 import type { RouteContext } from "./routes/table.ts";
 import { installLibrarySkill, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillReviewState, updateLibrarySkill, type SkillLibraryEntry } from "./skill-library.ts";
@@ -81,8 +82,9 @@ function rebased<T extends object>(value: T, from: string, to: string): T {
 }
 const definitionHash = (value: object, names: readonly string[], dataDir: string) => hashOf(rebased(pick(value, names), dataDir, SHARED_ROOT));
 
+const finished = (run: RoutineRun): boolean => FINISHED.has(run.status) && run.triggerSource !== "webhook";
 function finishedRuns(routines: Pick<RoutineManager, "listRuns">, routineId: string): RoutineRun[] {
-  return routines.listRuns().filter((run) => run.routineId === routineId && FINISHED.has(run.status) && run.triggerSource !== "webhook");
+  return routines.listRuns().filter((run) => run.routineId === routineId && finished(run));
 }
 
 /** An imported skill's files as they are kept here, SKILL.md apart. */
@@ -151,11 +153,12 @@ export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?:
   const items: CloudSendItem[] = [];
   const add = (kind: MoveKind, id: string, label: string, parts: Record<string, string>, bot?: string) =>
     items.push({ key: itemKey.moved(kind, id), kind, label: label.slice(0, 200), id, ...(bot ? { bot } : {}), parts });
-  const routines = deps.routines();
+  // The runs are listed once, at the first routine that goes, and shared out: not listed again for every routine.
+  const routines = deps.routines(); let runsOf: Map<string, RoutineRun[]> | undefined;
   for (const routine of routines?.listRoutines() ?? []) {
     if (!bots.has(routine.botId) || (only && (routine.botId !== only.id || routine.target !== "bot"))) continue;
     add("routine", routine.id, routine.name, { def: definitionHash(routine, ROUTINE_FIELDS, deps.dataDir),
-      runs: hashOf(finishedRuns(routines!, routine.id).map((run) => run.id).sort()) }, routine.botId);
+      runs: hashOf(((runsOf ??= runsByRoutine(routines!.listRuns())).get(routine.id) ?? []).filter(finished).map((run) => run.id).sort()) }, routine.botId);
   }
   if (only) {
     const uses = new Set(only.assignedSkills ?? []);
@@ -215,7 +218,7 @@ export function kindRecord(deps: MoveKindsDeps, kind: Kind, id: string): { recor
   if (kind === "bot") { const bot = deps.store.bot(id); return bot ? { record: pick(bot, MOVE_BOT_FIELDS) } : null; }
   if (kind === "routine") {
     const routines = deps.routines();
-    const routine = routines?.listRoutines().find((candidate) => candidate.id === id);
+    const routine = routineOf(routines, id);
     // Its switch goes along for the switch that turns on there what was on here; My Cloud takes it switched off.
     return routine ? { record: { id, ...pick(routine, ROUTINE_FIELDS), enabled: routine.enabled }, runs: finishedRuns(routines!, id), changedAt: routine.updatedAt } : null;
   }
