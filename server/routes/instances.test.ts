@@ -1,14 +1,22 @@
 // A finished sign-in step changes what an engine reports: the next engine list probes its CLI again.
-import { createServer, type Server } from "node:http";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { instanceConfigs, type AppConfig } from "../config.ts";
+import { DATA_DIR, instanceConfigs, type AppConfig } from "../config.ts";
+import { ClaudeLoginController } from "../drivers/claude-login-auth.ts";
+import { flushNativeLogs } from "../drivers/native.ts";
+import { createSignInTrace } from "../sign-in-trace.ts";
 import type { ProviderAuthenticationStart, ProviderAuthenticationStatus } from "../contracts.ts";
 import { ENGINE_LIST_REUSE_MS, ProviderRegistry } from "../harness/registry.ts";
 import { json, readBody } from "../harness/http.ts";
 import { ProviderAuthSessions } from "../provider-auth-sessions.ts";
-import type { RequestAuth } from "../request-auth.ts";
+import { requiredScope, resolveRequestAuth, serviceAllowed, type RequestAuth } from "../request-auth.ts";
+import { SessionRegistry } from "../sessions.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
 import { createInstanceRoutes, type InstanceRouteDeps } from "./instances.ts";
 import { dispatchRoutes } from "./table.ts";
@@ -18,7 +26,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
-async function serve(extra: Partial<InstanceRouteDeps> = {}, auth: RequestAuth = { kind: "loopback", scopes: ["admin"] }) {
+async function serve(extra: Partial<InstanceRouteDeps> = {}, authFor: RequestAuth | ((req: IncomingMessage, url: URL) => RequestAuth | null) = { kind: "loopback", scopes: ["admin"] }) {
   const fake = makeFakeDriver();
   const registry = new ProviderRegistry([fake.driver]);
   await registry.load({ a: { driver: "fake" } });
@@ -51,6 +59,8 @@ async function serve(extra: Partial<InstanceRouteDeps> = {}, auth: RequestAuth =
   const routes = [createInstanceRoutes(deps)];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    const auth = typeof authFor === "function" ? authFor(req, url) : authFor;
+    if (!auth) return json(res, 401, { error: "not signed in" });
     try {
       const handled = await dispatchRoutes(routes, {
         req, res, url, path: url.pathname, method: req.method ?? "GET",
@@ -599,5 +609,191 @@ describe("the body a route reads", () => {
       expect(response.status, path).toBe(413);
       expect(((await response.json()) as { error?: string }).error, path).toBe("body too large");
     }
+  });
+});
+
+describe("signing Claude in from this computer's terminal", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+  /** The server's own request check in front of the routes, as the desktop app's server runs it. */
+  async function desktopServer(extra: Partial<InstanceRouteDeps> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "omb-claude-terminal-"));
+    dirs.push(dir);
+    const sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
+    const served = await serve({ env: {}, teamHomes: () => false, ...extra }, (req, url) =>
+      resolveRequestAuth(req, { sessions, cookieName: "omb_session", streamPath: "/api/events", url, loopbackMutationToken: "owner-token" }).auth);
+    const opened: string[] = [];
+    Object.assign(served.registry.get("a")!, { openSignInTerminal: async () => { opened.push("a"); } });
+    const send = (method: string, path: string, headers: Record<string, string> = {}) => fetch(`${served.base}${path}`, {
+      method, headers: { "content-type": "application/json", ...headers }, ...(method === "GET" ? {} : { body: "{}" }),
+    });
+    return { ...served, sessions, opened, send };
+  }
+  const owner = { "x-openmausbot-desktop-owner": "owner-token" };
+
+  it("tells the desktop app at this computer to use the terminal, and anyone else the steps in the page", async () => {
+    const { send, sessions } = await desktopServer();
+    expect(await (await send("GET", "/api/instances", owner)).json()).toMatchObject({ claudeSignIn: "terminal" });
+    const admin = sessions.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    const member = sessions.issue({ label: "Phone", scopes: ["client"] });
+    expect(await (await send("GET", "/api/instances", { authorization: `Bearer ${admin.token}` })).json()).toMatchObject({ claudeSignIn: "in-app" });
+    expect(await (await send("GET", "/api/instances", { authorization: `Bearer ${member.token}` })).json()).toMatchObject({ claudeSignIn: "in-app" });
+    const proxied = await send("GET", "/api/instances", { authorization: `Bearer ${admin.token}`, "x-forwarded-for": "203.0.113.9" });
+    expect(await proxied.json()).toMatchObject({ claudeSignIn: "in-app" });
+    // Through a proxy the desktop's capability is no one at this computer: the request is refused before any route.
+    expect((await send("GET", "/api/instances", { ...owner, "x-forwarded-for": "203.0.113.9" })).status).toBe(401);
+  });
+
+  it("is never the terminal on a Cloud home or a Team Cloud, nor for a phone", async () => {
+    for (const extra of [{ env: { OMB_CLOUD_ROLE: "home" } }, { env: { OMB_CLOUD_ROLE: "team" } }, { teamHomes: () => true }]) {
+      const { send } = await desktopServer(extra);
+      expect(await (await send("GET", "/api/instances", owner)).json(), JSON.stringify(extra.env ?? "team homes")).toMatchObject({ claudeSignIn: "in-app" });
+    }
+    const phone = await serve({ env: {}, teamHomes: () => false }, { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" });
+    expect(await phone.call("GET", "/api/instances")).toMatchObject({ claudeSignIn: "in-app" });
+  });
+
+  it("opens the terminal only for the desktop app at this computer, then reads the engine again", async () => {
+    const { send, sessions, opened, probesAfterList, fake } = await desktopServer();
+    const admin = sessions.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    const refused = await send("POST", "/api/instances/a/auth/terminal", { authorization: `Bearer ${admin.token}` });
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/only in the .* app on the computer it runs on/);
+    expect((await send("POST", "/api/instances/a/auth/terminal", { "x-openmausbot-companion": "1", ...owner })).status).toBe(403);
+    expect(opened).toEqual([]);
+    await probesAfterList().catch(() => {});
+    const before = fake.probes.length;
+    const done = await send("POST", "/api/instances/a/auth/terminal", owner);
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({ ok: true });
+    expect(opened).toEqual(["a"]);
+    await send("GET", "/api/instances", owner);
+    expect(fake.probes.length).toBe(before + 1);
+    expect((await send("POST", "/api/instances/nope/auth/terminal", owner)).status).toBe(404);
+  });
+
+  it("answers whether the terminal sign-in finished with the cheap read alone, and reads the engines again once it has", async () => {
+    const { send, sessions, registry, fake, probesAfterList } = await desktopServer();
+    let signedIn = false, reads = 0;
+    Object.assign(registry.get("a")!, { readTerminalSignIn: async () => { reads++; return signedIn; } });
+    await probesAfterList().catch(() => {});
+    const before = fake.probes.length;
+    expect(await (await send("GET", "/api/instances/a/auth/terminal", owner)).json()).toEqual({ signedIn: false });
+    await send("GET", "/api/instances", owner);
+    expect(fake.probes.length).toBe(before);
+    signedIn = true;
+    expect(await (await send("GET", "/api/instances/a/auth/terminal", owner)).json()).toEqual({ signedIn: true });
+    await send("GET", "/api/instances", owner);
+    expect(fake.probes.length).toBe(before + 1);
+    expect(reads).toBe(2);
+    const admin = sessions.issue({ label: "Laptop", scopes: ["admin", "client"] });
+    expect((await send("GET", "/api/instances/a/auth/terminal", { authorization: `Bearer ${admin.token}` })).status).toBe(403);
+    expect(reads).toBe(2);
+  });
+
+  it("says so for an engine that does not sign in with a terminal", async () => {
+    const { send, registry } = await desktopServer();
+    delete (registry.get("a") as { openSignInTerminal?: unknown }).openSignInTerminal;
+    expect((await send("POST", "/api/instances/a/auth/terminal", owner)).status).toBe(400);
+  });
+
+  it("is an admin's route, outside a shared server's service routes", () => {
+    expect(requiredScope("POST", "/api/instances/claude/auth/terminal")).toBe("admin");
+    expect(serviceAllowed("POST", "/api/instances/claude/auth/terminal")).toBe(false);
+  });
+});
+
+describe("a pasted Claude sign-in code", () => {
+  const roots: string[] = [];
+  const controllers: ClaudeLoginController[] = [];
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await Promise.all(controllers.splice(0).map((controller) => controller.dispose()));
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
+  const filesUnder = (dir: string): string[] => {
+    let names: string[] = [];
+    try { names = readdirSync(dir); } catch { return []; }
+    return names.flatMap((name) => {
+      const path = join(dir, name);
+      const stats = statSync(path, { throwIfNoEntry: false });
+      return stats?.isDirectory() ? filesUnder(path) : stats?.isFile() ? [path] : [];
+    });
+  };
+
+  it("goes to the CLI and nowhere else: no answer, status, event, console line, trace or file has it", { timeout: 60_000 }, async () => {
+    const root = mkdtempSync(join(tmpdir(), "omb-claude-code-leak-"));
+    roots.push(root);
+    const home = join(root, "home"), dataDir = join(root, "data");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    const cli = join(root, "fake-claude.mjs");
+    writeFileSync(cli, `#!${process.execPath}\nawait import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "testing", "fake-claude-cli.ts")).href)});\n`);
+    chmodSync(cli, 0o755);
+    const login = new ClaudeLoginController({
+      cli, environment: () => ({ ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), FAKE_CLAUDE_AUTH: "file" }),
+      startupTimeoutMs: 20_000, completeTimeoutMs: 20_000, terminateTimeoutMs: 50,
+    });
+    controllers.push(login);
+    const said: unknown[] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { said.push(args); });
+    const events: unknown[] = [];
+    const { base, registry } = await serve({
+      providerAuthSessions: new ProviderAuthSessions({ trace: createSignInTrace({ dataDir }) }),
+      broadcast: (payload) => { events.push(payload); },
+    } as Partial<InstanceRouteDeps>);
+    Object.assign(registry.get("a")!, {
+      authenticationMethod: "paste-code",
+      startAuthentication: () => login.start(), getAuthentication: (flowId: string) => login.get(flowId),
+      completeAuthentication: (flowId: string, code: string) => login.complete(flowId, code), cancelAuthentication: () => login.cancel(),
+    });
+    const answers: string[] = [];
+    const send = async (method: string, path: string, body?: unknown) => {
+      const response = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      const text = await response.text();
+      answers.push(text);
+      return { status: response.status, body: JSON.parse(text) as any };
+    };
+
+    const tails = ["Q7vXk29LmTzP4wR8sN3c", "Hj3Kq9Wn2Vx7Lp5Rt8Zm"];
+    const accepted = `alice-${tails[0]}`, refused = `bad-${tails[1]}`;
+    const first = await send("POST", "/api/instances/a/auth/start", {});
+    expect(first.body.auth).toMatchObject({ phase: "waiting", authorizationUrl: expect.stringContaining("https://claude.ai/oauth/authorize") });
+    const waiting = await send("GET", `/api/instances/a/auth/status?flowId=${first.body.auth.flowId}`);
+    expect(waiting.body.auth).toMatchObject({ phase: "waiting", output: expect.arrayContaining([expect.stringContaining("https://claude.ai/oauth/authorize")]) });
+    expect((await send("POST", "/api/instances/a/auth/complete", { flowId: first.body.auth.flowId, code: accepted })).body).toEqual({ ok: true });
+
+    // Signed in already: Sign in again starts a fresh flow, and a refused code says why.
+    const again = await send("POST", "/api/instances/a/auth/start", {});
+    expect(again.body.auth).toMatchObject({ phase: "waiting" });
+    expect(again.body.auth.flowId).not.toBe(first.body.auth.flowId);
+    const refusal = await send("POST", "/api/instances/a/auth/complete", { flowId: again.body.auth.flowId, code: refused });
+    expect(refusal.status).toBe(500);
+    expect(refusal.body).toMatchObject({ reason: "refused" });
+    const failed = await send("GET", `/api/instances/a/auth/status?flowId=${again.body.auth.flowId}`);
+    expect(failed.body.auth).toMatchObject({ phase: "failed", reason: "refused" });
+    expect(failed.body.auth.output).not.toContain("OAuth error: Invalid code");
+    await send("GET", "/api/instances");
+
+    flushNativeLogs();
+    const files = [...filesUnder(root), ...filesUnder(DATA_DIR)];
+    expect(files.some((file) => file.endsWith("sign-in-trace.json"))).toBe(true);
+    const everything = [...answers, JSON.stringify(events), JSON.stringify(said), ...files.map((file) => readFileSync(file).toString("latin1"))].join("\n");
+    for (const secret of [accepted, refused, ...tails]) expect(everything.includes(secret), secret).toBe(false);
+  });
+});
+
+describe("an install's progress", () => {
+  it("answers for an Antigravity account, nothing running, and is no route for another engine", async () => {
+    const { base, registry } = await serve();
+    const fakeEngine = await fetch(`${base}/api/instances/a/install`);
+    expect(fakeEngine.status).toBe(404);
+    Object.assign(registry.get("a")!, { driverKind: "antigravityAgent" });
+    const antigravity = await fetch(`${base}/api/instances/a/install`);
+    expect(antigravity.status).toBe(200);
+    expect(antigravity.headers.get("cache-control")).toBe("no-store");
+    expect(await antigravity.json()).toEqual({ installing: false });
   });
 });
