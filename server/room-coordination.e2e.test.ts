@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { closeSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,8 +11,12 @@ import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
 
-async function withRooms(test: (f: any) => Promise<void>) {
-  const session = await launchVerificationServer(process.env, undefined, undefined, undefined, undefined, { scripted: true });
+async function withRooms(test: (f: any) => Promise<void>, desktop = false) {
+  const realFetch = globalThis.fetch, owner = desktop ? randomBytes(32).toString("base64url") : undefined;
+  if (owner) globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": owner } });
+  let session: Awaited<ReturnType<typeof launchVerificationServer>>;
+  try { session = await launchVerificationServer(owner ? { ...process.env, OMB_TEST_DESKTOP_OWNER_TOKEN: owner } : process.env, undefined, undefined, undefined, undefined, { scripted: true }); }
+  catch (error) { globalThis.fetch = realFetch; throw error; }
   const env = { OPENMAUSBOT_URL: session.info.url };
   const cli = (...args: string[]) => runControlOmb(args, { env }) as Promise<any>;
   const api = (path: string, body?: unknown, method = "POST") => request(path, body === undefined ? {} : { method, body: JSON.stringify(body) }, session.info.url) as Promise<any>;
@@ -46,7 +51,7 @@ async function withRooms(test: (f: any) => Promise<void>) {
     await test({ session, api, cli, tool, sender, target, source, destination, plan, savePlan, nodes, handoffs, messages, start, wait, provider, restart });
   } finally {
     if (restarted) await waitForExit(restarted, { signal: "SIGTERM" });
-    await session.close();
+    try { await session.close(); } finally { globalThis.fetch = realFetch; }
   }
 }
 
@@ -125,6 +130,67 @@ it("runs room-destined work in the room's own conversation, opening no thread on
   expect((await f.messages(f.destination.activeTaskId)).some((m: any) => m.text?.includes("Please build CSV"))).toBe(true);
   expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
   expect(JSON.stringify(f.provider().find((turn: any) => turn.botId === f.target.id).prompt).match(/Please build CSV/g)).toHaveLength(1);
+}), 45_000);
+
+it("continues a selected personal work thread from a room and returns the result there", () => withRooms(async f => {
+  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], message: "First assignment" } }];
+  f.savePlan();
+  await f.cli("send", "--bot", f.sender.id, "--task", f.sender.activeTaskId, "--text", "Start work");
+  expect((await f.cli("wait", "--bot", f.sender.id, "--task", f.sender.activeTaskId, "--timeout", "30")).status).toBe("settled");
+  const first = f.handoffs().find((node: any) => node.botId === f.target.id);
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], thread: first.threadId, message: "Continue the assignment" } }];
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  const continued = f.handoffs().find((node: any) => node.text === "Continue the assignment");
+  expect(continued).toMatchObject({ botId: f.target.id, threadId: first.threadId, status: "completed" });
+  expect(continued.groupId).toBeUndefined();
+  const send = f.provider().filter((turn: any) => turn.botId === f.sender.id).at(-2).evidence.find((entry: any) => entry.step).response.result;
+  expect(JSON.parse(send.content[0].text).receipts[0].threadId).toBe(first.threadId);
+  const roomMessages = await f.messages(f.source.activeTaskId);
+  expect(roomMessages.some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
+  expect(JSON.stringify(roomMessages)).not.toContain("First assignment");
+}), 60_000);
+
+it("continues an accessible thread opened by another bot without copying its earlier messages", () => withRooms(async f => {
+  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
+  const other = (await f.cli("new-bot", "--name", "Other", "--section", "A")).bot;
+  f.plan[other.id] = { steps: [{ arguments: { bot_ids: [f.target.id], message: "Earlier private work" } }], reply: "Assigned" };
+  f.savePlan();
+  await f.cli("send", "--bot", other.id, "--task", other.activeTaskId, "--text", "Start earlier work");
+  expect((await f.cli("wait", "--bot", other.id, "--task", other.activeTaskId, "--timeout", "30")).status).toBe("settled");
+  const first = f.handoffs().find((node: any) => node.botId === f.target.id);
+  expect(first).toBeDefined();
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], thread: first.threadId, message: "Continue other opener work" } }];
+  await f.start(); const outcome = await f.wait(); expect(outcome.status, JSON.stringify({ outcome, evidence: f.provider().flatMap((turn: any) => turn.evidence).filter((row: any) => row.response?.result?.isError) })).toBe("settled");
+  const continued = f.handoffs().find((node: any) => node.text === "Continue other opener work");
+  expect(continued).toMatchObject({ botId: f.target.id, threadId: first.threadId, status: "completed" });
+  const messages = await f.messages(f.source.activeTaskId);
+  expect(messages.some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
+  expect(JSON.stringify(messages)).not.toContain("Earlier private work");
+}, true), 60_000);
+
+it("opens a new personal work thread from a room", () => withRooms(async f => {
+  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], thread: "new", message: "New personal assignment" } }];
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  const node = f.handoffs()[0];
+  expect(node).toMatchObject({ botId: f.target.id, status: "completed" });
+  expect(node.groupId).toBeUndefined();
+  expect(node.threadId).not.toBe(f.source.activeTaskId);
+  expect((await f.messages(f.source.activeTaskId)).some((m: any) => m.text === "Reviewed downstream outcome")).toBe(true);
+}), 45_000);
+
+it("refuses an unavailable personal thread instead of dispatching in the room", () => withRooms(async f => {
+  await f.tool("update_channel", { channel_id: f.source.id, member_ids: [f.sender.id, f.target.id] });
+  f.plan[f.sender.id].steps = [{ arguments: { bot_ids: [f.target.id], thread: "missing-thread", message: "Do not dispatch" }, expectError: true }];
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  expect(f.handoffs()).toEqual([]);
+}), 45_000);
+
+it("refuses a room and an explicit personal thread together", () => withRooms(async f => {
+  f.plan[f.sender.id].steps = [{ arguments: { group_id: f.destination.id, bot_ids: [f.target.id], thread: "new", message: "Ambiguous assignment" }, expectError: true }];
+  await f.start(); expect((await f.wait()).status).toBe("settled");
+  expect(f.handoffs()).toEqual([]);
 }), 45_000);
 
 it("frames room work it cannot trace as outside content, and defuses forged envelopes both ways", () => withRooms(async f => {

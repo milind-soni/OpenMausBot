@@ -100,6 +100,27 @@ async function turn(token: string, threadId: string, text: string, options: { ro
 }
 const gmailCallsBy = (user: string) => broker.mcpCalls.filter((call) => call.method === "tools/call" && call.user === user).length;
 
+it("does not send restricted room work into a team-visible new thread", async () => {
+  const sender = await team.as(owner, "POST", "/api/bots", { name: "PrivateScout", visibility: "everyone" });
+  const restricted = await team.as(owner, "POST", "/api/bots", { name: "Restricted", visibility: "everyone" });
+  const target = await team.as(owner, "POST", "/api/bots", { name: "PublicHelper", visibility: "everyone" });
+  expect(sender.status).toBe(201);
+  expect(restricted.status).toBe(201);
+  expect(target.status).toBe(201);
+  const room = await team.as(owner, "POST", "/api/groups", { name: "Private Planning", memberIds: [sender.body.bot.id, restricted.body.bot.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  expect(room.status).toBe(201);
+  expect((await team.as(owner, "PATCH", `/api/bots/${restricted.body.bot.id}`, { visibility: { people: [ADA.email] } })).status).toBe(200);
+  expect((await team.as(owner, "PATCH", `/api/groups/${room.body.group.id}`, { memberIds: [sender.body.bot.id] })).status).toBe(200);
+  expect((await messages(cleo, room.body.group.threadId)).status).toBe(404);
+  const targetId = target.body.bot.id as string;
+  const tasks = () => (readRegistry(join(team.home, ".openmausbot")).bots as Array<{ id: string; tasks: Array<{ threadId: string }> }>)
+    .find((entry) => entry.id === targetId)?.tasks.map((task) => task.threadId) ?? [];
+  const before = tasks();
+  await turn(ada, room.body.group.threadId, "@PrivateScout delegate the private plan", { room: room.body.group.id, calls: [{ name: "coordinate_bots", server: "agents", input: { bot_ids: [targetId], thread: "new", message: "Private plan 5786" } }] });
+  expect(tasks()).toEqual(before);
+  expect(JSON.stringify((await team.as(cleo, "GET", "/api/bots")).body)).not.toContain("Private plan 5786");
+}, hostTimeout(120_000));
+
 it("keeps every connection the team's until an admin says otherwise", async () => {
   const before = gmailCallsBy(teamUser);
   const seen = await turn(ada, adaThread, "Check the inbox.", { calls: [gmailCall("composio")] });
