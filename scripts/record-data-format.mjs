@@ -14,6 +14,12 @@ export function declaredDataFormat(source) {
   return { writes: Number(match[1]), reads: Number(match[2]) };
 }
 
+/** The image labels the Cloud Admin reads to tell what a build reads and writes, a build of no release included. */
+export function dataFormatLabels(source) {
+  const { reads, writes } = declaredDataFormat(source);
+  return [`org.openmausbot.data-format.reads=${reads}`, `org.openmausbot.data-format.writes=${writes}`];
+}
+
 export function releasedRecord(version, source) {
   return `${JSON.stringify({ version, ...declaredDataFormat(source) }, null, 2)}\n`;
 }
@@ -25,7 +31,9 @@ export function enableLargeVaultWrites(source, previous, published) {
   return source.replace(FORMAT_DECLARATION, "export const DATA_FORMAT = { writes: 2, reads: 2 } as const;");
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--labels") {
+  console.log(dataFormatLabels(readFileSync(FORMAT_SOURCE, "utf8")).join("\n"));
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { version } = JSON.parse(readFileSync(new URL("package.json", ROOT), "utf8"));
   const record = new URL("server/data-format-released.json", ROOT);
   const source = readFileSync(FORMAT_SOURCE, "utf8");

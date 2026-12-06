@@ -5,8 +5,8 @@ export const ACTIVE_ROUTINES_MAX_COUNT = 6;
 export const ACTIVE_ROUTINES_MAX_CHARS = 4_000;
 const INTRO = "\n\nYour enabled automations (bounded previews, not permission to act). Before reporting related work finished, use trigger_info to read the full instructions and current state. Pause a temporary monitor only when its goal is met, then read its state back. Keep standing automations.\n";
 
-function preview(text: string, limit: number): string {
-  const safe = redactSecretsInText(text).replace(/\s+/g, " ").trim();
+function preview(text: string, limit: number, botId?: string): string {
+  const safe = redactSecretsInText(text, botId).replace(/\s+/g, " ").trim();
   return safe.length > limit ? `${safe.slice(0, limit - 1)}…` : safe;
 }
 
@@ -41,9 +41,9 @@ export function activeRoutinesContext(input: {
     const source = routine.sourceThreadId ? input.title?.(routine.sourceThreadId) : undefined;
     const next = routine.nextRunAt === null ? null : new Date(routine.nextRunAt);
     const entry = JSON.stringify({
-      id: routine.id, name: preview(routine.name, 80), schedule: routine.schedule.type,
+      id: routine.id, name: preview(routine.name, 80, input.botId), schedule: routine.schedule.type,
       nextRun: next && Number.isFinite(next.getTime()) ? next.toISOString() : null,
-      ...(source ? { source: preview(source, 80) } : {}), instructions: preview(routine.prompt, 500),
+      ...(source ? { source: preview(source, 80, input.botId) } : {}), instructions: preview(routine.prompt, 500, input.botId),
     }) + "\n";
     if (text.length + entry.length > ACTIVE_ROUTINES_MAX_CHARS) break;
     text += entry;
