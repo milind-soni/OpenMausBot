@@ -28,6 +28,13 @@ describe("machine pressure", () => {
     expect(pressure.reason()).toBe("memory stall 10.4%");
   });
 
+  it("available memory below the memory floor presses it even without PSI memory stall", () => {
+    const host32G = { ...calm, totalBytes: 32 * GB, availableBytes: 2 * GB, fullStall10: null };
+    expect(machine({}, { memory: () => host32G }).pressure.reason()).toBe("low memory 2048 MB available");
+    expect(machine({}, { memory: () => ({ ...calm, availableBytes: 300 * 1024 ** 2 }) }).pressure.pressed()).toBe(true);
+    expect(machine({}, { memory: () => ({ ...calm, availableBytes: 320 * 1024 ** 2 }) }).pressure.pressed()).toBe(false);
+  });
+
   it("CPU pressure, the cgroup's own first, presses it", () => {
     expect(machine({ "/proc/pressure/cpu": psi(72) }).pressure.reason()).toBe("cpu stall 72%");
     expect(machine({ "/sys/fs/cgroup/cpu.pressure": psi(64), "/proc/pressure/cpu": psi(1) }).pressure.reason()).toBe("cpu stall 64%");
