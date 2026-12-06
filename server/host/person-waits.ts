@@ -53,6 +53,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
   const now = deps.now ?? Date.now;
   const resting = new Map<string, PersonWait>();
   const withCards = new Set<string>();
+  const ownedActivity = new Set<string>();
 
   const askerOf = (threadId: string, wait: Pick<PersonWait, "botId">): BotRecord | null => (wait.botId ? store.bot(wait.botId) : null) ?? store.botByThread(threadId);
 
@@ -69,7 +70,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     return wait && (!ask || wait.at >= ask.at) ? wait : ask;
   };
 
-  function show(threadId: string, wait: PersonWait | undefined, endedCardWait = false): void {
+  function show(threadId: string, wait: PersonWait | undefined, endedWait = false): void {
     const group = store.groupByThread(threadId);
     if (group) {
       const task = store.groupTaskByThread(group.id, threadId);
@@ -79,8 +80,13 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     const bot = store.botByThread(threadId);
     const task = bot ? store.taskByThread(bot.id, threadId) : null;
     if (!bot || !task || task.busy) return;
-    if (wait && (task.activity ?? "idle") === "idle") store.setTaskActivity(bot.id, threadId, "waiting-on-you", true);
-    else if (!wait && endedCardWait && task.activity === "waiting-on-you") store.setTaskActivity(bot.id, threadId, "idle");
+    if (wait && (task.activity ?? "idle") === "idle") {
+      store.setTaskActivity(bot.id, threadId, "waiting-on-you", true);
+      ownedActivity.add(threadId);
+    } else if (!wait && endedWait && task.activity === "waiting-on-you" && ownedActivity.has(threadId)) {
+      store.setTaskActivity(bot.id, threadId, "idle");
+      ownedActivity.delete(threadId);
+    }
   }
 
   function refresh(threadId: string): void {
@@ -143,6 +149,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     } else if (change.type === "thread.deleted") {
       withCards.delete(change.threadId);
       resting.delete(change.threadId);
+      ownedActivity.delete(change.threadId);
     } else if (change.type === "bot") {
       if (change.closedByChanged && change.threadId && withCards.has(change.threadId)) {
         refresh(change.threadId);
