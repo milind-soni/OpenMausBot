@@ -21,8 +21,8 @@ describe("object bodies", () => {
     expect(OBJECT_BODY_IDS).not.toContain("obj-shield");
   });
 
-  it("draws every shape but the cursor with a valid definition", () => {
-    expect(Object.keys(SHAPE_BODIES).sort()).toEqual(MASCOT_BODY_IDS.filter((id) => id !== "cursor").sort());
+  it("draws every shape, the cursor included, with a valid definition", () => {
+    expect(Object.keys(SHAPE_BODIES).sort()).toEqual([...MASCOT_BODY_IDS].sort());
     for (const definition of Object.values(SHAPE_BODIES)) {
       const result = validateAvatar(definition);
       expect(result.ok ? [] : result.errors).toEqual([]);
@@ -32,6 +32,7 @@ describe("object bodies", () => {
   it("finds an engine definition only for engine bodies", () => {
     expect(engineBody("circle")?.id).toBe("circle");
     expect(engineBody("obj-mug")?.id).toBe("mug");
-    for (const id of ["cursor", "pumpkin", "toString", "constructor", 3, null]) expect(engineBody(id)).toBeUndefined();
+    expect(engineBody("cursor")?.id).toBe("cursor");
+    for (const id of ["pumpkin", "toString", "constructor", 3, null]) expect(engineBody(id)).toBeUndefined();
   });
 });

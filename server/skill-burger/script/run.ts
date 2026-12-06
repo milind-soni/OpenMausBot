@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 
 import { Host, Runtime, toBytes, type Json, type Run } from "psychoscript";
 
-import { argEnv, type ExecResult, type StepExecutors } from "../runner.ts";
+import { argEnv, type ExecResult, type JobFinished, type JobStatus, type StepExecutors } from "../runner.ts";
 
 export const SCRIPT_STEP_TIMEOUT_MS = 60_000;
 /** Active time across every resume: time spent saved, waiting on the bot, does not count. */
@@ -21,7 +21,11 @@ export const SCRIPT_RUN_TIMEOUT_MS = 15 * 60_000;
 export const SCRIPT_OUTPUT_MAX_BYTES = 512 * 1024;
 export const SCRIPT_SNAPSHOT_MAX_BYTES = 4 * 1024 * 1024;
 
-export type AskType = "ai" | "decide";
+/** What a run waits on: the bot's judgement (`ai`, `decide`), or a long command on the cloud computer (`job`). */
+export type AskType = "ai" | "decide" | "job";
+
+/** A job the cloud computer is running for the run: started once, never again, even on a replay. */
+export interface JobStarted { processId: string; dir: string; startedAt: number }
 
 /** One thing the run waits on: answer it by `key`. */
 export interface Waiting {
@@ -40,7 +44,9 @@ export type ScriptOutcome =
   | { status: "waiting"; waiting: Waiting[]; snapshot: Uint8Array };
 
 /** One call's outcome in the journal: what it was asked (as a hash) and what came of it. */
-export type JournalEntry = { asked: string; ok: true; value: Json } | { asked: string; ok: false; error: string };
+export type JournalEntry = { asked: string; ok: true; value: Json } | { asked: string; ok: false; error: string } | { asked: string; job: JobStarted };
+/** How a job ended, as the host answers its wait. */
+export type JobEnd = JobFinished | Extract<JobStatus, { state: "lost" }>;
 export type Journal = Map<string, JournalEntry>;
 
 /** Each step's start and end, for the chat's activity rows. */
@@ -55,6 +61,8 @@ export interface ScriptDeps {
   journal: Journal;
   events?: ScriptEvents;
   signal?: AbortSignal;
+  /** Names the folders of the run's jobs on the cloud computer. */
+  runId?: string;
   stepTimeoutMs?: number;
   runTimeoutMs?: number;
   /** The most a saved run may take; SCRIPT_SNAPSHOT_MAX_BYTES by default. */
@@ -73,6 +81,18 @@ function parsed(output: unknown): unknown {
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
 const asText = (value: unknown): string => (value === undefined || value === null ? "" : typeof value === "string" ? value : JSON.stringify(value));
 const hashOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex").slice(0, 32);
+const JOB_OUTPUT_MAX = 2_000;
+
+/** A job's folder name on the cloud computer: the run's and the call's, readable and never shared by two calls. */
+const jobDir = (runId: string | undefined, slot: string) =>
+  `${(runId ?? "run").replace(/[^A-Za-z0-9-]/g, "").slice(0, 40)}-${slot.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 40)}-${hashOf(slot).slice(0, 8)}`;
+
+/** A job's end as the journal keeps it: a zero exit code is its value, anything else its failure. */
+function jobEntry(asked: string, end: JobEnd): JournalEntry {
+  if (end.state === "lost") return { asked, ok: false, error: end.error };
+  if (end.exitCode === 0) return { asked, ok: true, value: { exitCode: 0, stdout: end.stdout, stderr: end.stderr } };
+  return { asked, ok: false, error: `exit code ${end.exitCode}: ${(end.stderr.trim() || end.stdout.trim()).slice(-JOB_OUTPUT_MAX)}` };
+}
 
 /** The `n`th call a run made with step id `step` (a loop calls one id many times): its name in the journal. Counted in
  * the run's metadata, which psychoscript saves with the run, so a resume goes on counting where the save left off. */
@@ -114,6 +134,7 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
       const what = hashOf([kind, options]);
       const known = replay.read(journal, slot, what);
       const answer = (entry: JournalEntry) => {
+        if (!("ok" in entry)) throw Host.fail("StepFailed", `step ${step} has no outcome`);
         if (!entry.ok) throw Host.fail("StepFailed", `step ${step} failed: ${entry.error}`);
         return entry.value;
       };
@@ -132,24 +153,64 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
       return answer(entry);
     }, { type: "async" });
 
-  /** The bot's own judgement: saved with the run while it waits, answered on a resume, or from the journal. */
+  /** A call's answer, from the journal: its value, or its failure for the program to catch. */
+  const settled = (data: AskData, entry: JournalEntry): Json => {
+    asked.delete(data.key);
+    if (!("ok" in entry)) throw Host.fail("StepFailed", `step ${data.step} has no outcome`);
+    if (!entry.ok) throw Host.fail("StepFailed", `step ${data.step} failed: ${entry.error}`);
+    return entry.value;
+  };
+
+  /** A job's start: once, in the background on the cloud computer, journaled before the run can be saved (a durable
+   * call's start can't be cut by a save). A start that may or may not have happened is journaled as a failure, so a
+   * replay never starts a second copy. */
+  async function startJob(data: AskData, options: Record<string, unknown>, signal: AbortSignal): Promise<void> {
+    const command = asText(options.command);
+    if (!command.trim()) throw Host.fail("TypeError", `vm.job ${data.step} needs a command`);
+    const dir = jobDir(deps.runId, data.slot);
+    deps.events?.started?.(data.step, "job", data.slot);
+    let started: Awaited<ReturnType<NonNullable<StepExecutors["job"]>["start"]>>;
+    try {
+      started = deps.exec.job ? await deps.exec.job.start({ command, dir, env: argEnv(args), signal }) : { ok: false, error: "this computer can't run jobs" };
+    } catch (error) {
+      started = { ok: false, error: signal.aborted ? "the start ran out of time; the job may have started: check before running it again" : error instanceof Error ? error.message : String(error) };
+    }
+    const entry: JournalEntry = !started.ok ? { asked: data.asked, ok: false, error: started.error }
+      : "finished" in started ? jobEntry(data.asked, started.finished)
+      : { asked: data.asked, job: { processId: started.processId, dir, startedAt: Date.now() } };
+    journal.set(data.slot, entry);
+    if ("job" in entry) data.request = { ...record(data.request), ...entry.job };
+    deps.events?.ended?.(data.step, "job", data.slot, !("ok" in entry) || entry.ok, "ok" in entry && !entry.ok ? entry.error : undefined);
+  }
+
+  /** The bot's own judgement, or a job on the cloud computer: saved with the run while it waits, answered on a resume,
+   * or from the journal. */
   const durable = (run: Run, type: AskType) => Host.durableFn<AskData>({
-    start: ([id, request], call) => {
+    start: async ([id, request], call) => {
       const step = String(id);
-      const data: AskData = { key: call.key, slot: slotOf(run, step), asked: hashOf([type, request ?? null]), step, type, request: (request ?? null) as Json };
-      replay.read(journal, data.slot, data.asked);
+      const options = record(request);
+      const data: AskData = { key: call.key, slot: slotOf(run, step), asked: hashOf([type, request ?? null]), step, type, request: (type === "job" ? { ...(options.label ? { label: asText(options.label) } : {}), command: asText(options.command).slice(0, 400) } : request ?? null) as Json };
+      const known = replay.read(journal, data.slot, data.asked);
+      if (type === "job") {
+        if (known && "job" in known) data.request = { ...record(data.request), ...known.job };
+        else if (!known) await startJob(data, options, AbortSignal.any([call.signal, AbortSignal.timeout(stepTimeout)]));
+      }
       asked.set(data.key, data);
       return data;
     },
     wait: (data) => {
       const known = journal.get(data.slot);
-      if (known?.ok) { asked.delete(data.key); return known.value; }
+      if (known && "ok" in known) return settled(data, known);
       const answerKey = answers.has(data.key) ? data.key : answers.has(data.slot) ? data.slot : undefined;
       if (answerKey !== undefined) {
-        const value = answers.get(answerKey) as Json;
-        journal.set(data.slot, { asked: data.asked, ok: true, value });
-        asked.delete(data.key);
-        return value;
+        const value = answers.get(answerKey);
+        const entry: JournalEntry = type === "job" ? jobEntry(data.asked, value as JobEnd) : { asked: data.asked, ok: true, value: value as Json };
+        journal.set(data.slot, entry);
+        if (type === "job") {
+          deps.events?.started?.(data.step, "job finished", `${data.slot}:end`);
+          deps.events?.ended?.(data.step, "job finished", `${data.slot}:end`, "ok" in entry && entry.ok, "ok" in entry && !entry.ok ? entry.error : undefined);
+        }
+        return settled(data, entry);
       }
       asked.set(data.key, data);
       waitingNow();
@@ -178,6 +239,7 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
         file: effect(run, "file", (input, signal) => deps.exec.file({ path: String(input.path), content: asText(input.content), signal })),
       },
       ask: { ai: durable(run, "ai"), decide: durable(run, "decide") },
+      vm: { job: durable(run, "job") },
     }),
   });
 }
