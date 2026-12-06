@@ -90,7 +90,9 @@ function ObjectAvatarComponent({ definition, fill, faceColor, material, size = 4
       avatar.current = null;
     };
   }, []);
-  useEffect(() => avatar.current?.update(options));
+  // Only a change reaches the engine, which also skips options equal to what it shows.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `options` is rebuilt from exactly these each render
+  useEffect(() => avatar.current?.update(options), [definition, fill, options.eyeColor, material, trackPointer, live, options.label, shown.state, shown.mood]);
   return (
     <span
       {...avatarMarks(kind, "mascot")}
