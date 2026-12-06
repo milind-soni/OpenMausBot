@@ -31,6 +31,8 @@ export interface ActionContext {
   bringToFront(): Promise<void>;
 }
 
+export type PointerContext = Pick<ActionContext, "frames" | "mouse" | "dialogs" | "bringToFront">;
+
 const isPoint = (target: Target): target is Point => "x" in target && "y" in target;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,7 +48,7 @@ function gone(handle: NodeHandle & { ref?: string }): DriverError {
   return new DriverError("not-found", "The element is no longer on the page.");
 }
 
-function refuseErrorPage(context: ActionContext): void {
+function refuseErrorPage(context: PointerContext): void {
   const url = context.frames.main?.url ?? "";
   if (url.startsWith("chrome-error://")) {
     throw new DriverError("refused", "This tab shows the browser's own error or warning page. A person has to decide on it; navigate elsewhere to continue.");
@@ -90,7 +92,7 @@ const RECEIVES = `function (hit, wantEnabled) {
   return { disabled: false, covering: "<" + element.tagName.toLowerCase() + id + classes + ">" + (text ? " \\"" + text + "\\"" : "") };
 }`;
 
-async function receivesClick(context: ActionContext, handle: NodeHandle, local: Point, wantEnabled: boolean): Promise<{ disabled: boolean; covering: string | null }> {
+async function receivesClick(context: PointerContext, handle: NodeHandle, local: Point, wantEnabled: boolean): Promise<{ disabled: boolean; covering: string | null }> {
   let hit: { backendNodeId: number; frameId: string } | null = null;
   try {
     // DOM.getNodeForLocation takes document coordinates; the quads were in the viewport.
@@ -132,7 +134,7 @@ async function receivesClick(context: ActionContext, handle: NodeHandle, local: 
 }
 
 /** Scrolled into view, visible, still for a frame, enabled and the top element at its centre; waits until then. */
-async function actionablePoint(context: ActionContext, handle: NodeHandle & { ref?: string }, deadline: number, { hitTest = true, wantEnabled = true } = {}): Promise<Point> {
+async function actionablePoint(context: PointerContext, handle: NodeHandle & { ref?: string }, deadline: number, { hitTest = true, wantEnabled = true } = {}): Promise<Point> {
   let problem: DriverError = new DriverError("not-visible", "The element is not visible.");
   for (;;) {
     try {
@@ -169,7 +171,7 @@ async function actionablePoint(context: ActionContext, handle: NodeHandle & { re
 }
 
 /** Resolves when the action finishes, or as soon as it opens a dialog (which blocks it until answered). */
-async function untilDialog(context: ActionContext, action: Promise<void>): Promise<boolean> {
+async function untilDialog(context: PointerContext, action: Promise<void>): Promise<boolean> {
   const dialog = context.dialogs.nextOpen();
   try {
     const outcome = await Promise.race([action.then(() => "done" as const), dialog.opened.then(() => "dialog" as const)]);
@@ -184,7 +186,7 @@ async function untilDialog(context: ActionContext, action: Promise<void>): Promi
 export type PointerReporter = (point: Point, phase: "move" | "click") => Promise<void>;
 
 /** A point the bot passed, refused outside the viewport as it is now: a person's panel can resize it between two calls. */
-async function inViewport(context: ActionContext, point: Point): Promise<Point> {
+async function inViewport(context: PointerContext, point: Point): Promise<Point> {
   const size = await valueInWorld<[number, number]>(context.frames, context.frames.mainFrameId, "[innerWidth, innerHeight]").catch(() => null);
   if (size && (point.x >= size[0] || point.y >= size[1])) {
     throw new DriverError("refused", `${Math.round(point.x)},${Math.round(point.y)} is outside the page's viewport, which is ${size[0]}x${size[1]} CSS pixels now. Take a new screenshot and aim inside it.`);
@@ -193,7 +195,7 @@ async function inViewport(context: ActionContext, point: Point): Promise<Point> 
 }
 
 /** Where to act: found, shown to people watching, then found again, since the page may have moved meanwhile. */
-async function pointAfterShowing(context: ActionContext, at: Point | (NodeHandle & { ref?: string }), deadline: number, phase: "move" | "click", pointer: PointerReporter | undefined, options: { wantEnabled?: boolean } = {}): Promise<Point> {
+async function pointAfterShowing(context: PointerContext, at: Point | (NodeHandle & { ref?: string }), deadline: number, phase: "move" | "click", pointer: PointerReporter | undefined, options: { wantEnabled?: boolean } = {}): Promise<Point> {
   if ("x" in at) {
     await inViewport(context, at);
     await pointer?.(at, phase);
@@ -217,10 +219,14 @@ export interface PointerResult extends Point {
   dialog: boolean;
 }
 
-export async function click(context: ActionContext, target: Target, { button = "left", clickCount = 1, timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, pointer }: ClickOptions = {}): Promise<PointerResult> {
+export async function click(context: ActionContext, target: Target, options: ClickOptions = {}): Promise<PointerResult> {
+  return clickAt(context, async () => isPoint(target) ? target : element(context, target), options);
+}
+
+export async function clickAt(context: PointerContext, target: () => Promise<Point | NodeHandle>, { button = "left", clickCount = 1, timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, pointer }: ClickOptions = {}): Promise<PointerResult> {
   await context.bringToFront();
   refuseErrorPage(context);
-  const point = await pointAfterShowing(context, isPoint(target) ? target : await element(context, target), Date.now() + timeoutMs, "click", pointer);
+  const point = await pointAfterShowing(context, await target(), Date.now() + timeoutMs, "click", pointer);
   const dialog = await untilDialog(context, context.mouse.click(point.x, point.y, { button, clickCount }));
   return { x: point.x, y: point.y, dialog };
 }
