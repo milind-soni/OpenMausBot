@@ -50,6 +50,8 @@ interface Window {
   nextPingAt: number | null;
   inflight: AbortController | null;
   paused: boolean;
+  /** A ping that read and wrote nothing is treated as a failed request: one retry is allowed. */
+  zeroPings: number;
 }
 
 export function fmtTokens(n: number): string {
@@ -133,8 +135,14 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
       ping: { at: now, read: result.cacheRead, write: result.cacheWrite, costUsd: result.costUsd },
     });
     if (!warm) {
+      if (result.cacheRead === 0 && result.cacheWrite === 0 && w.zeroPings === 0) {
+        // A ping that read and wrote nothing never happened for real: retry once before declaring the cache cold.
+        w.zeroPings += 1;
+        return retryLater(w, now);
+      }
       return end(w, `the ping read ${fmtTokens(result.cacheRead)} and wrote ${fmtTokens(result.cacheWrite)} tokens: the cache was already gone`);
     }
+    w.zeroPings = 0;
     w.lastRequestAt = now;
     arm(w);
   };
@@ -142,7 +150,8 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
   const retryLater = (w: Window, now: number) => {
     disarm(w);
     const untilCold = w.lastRequestAt + CACHE_TTL_MS - now;
-    if (untilCold <= BUSY_RETRY_MS || now + BUSY_RETRY_MS >= w.deadline) return end(w, null);
+    if (untilCold <= BUSY_RETRY_MS) return end(w, "the bot stayed busy until the cache went cold");
+    if (now + BUSY_RETRY_MS >= w.deadline) return end(w, null);
     w.nextPingAt = now + BUSY_RETRY_MS;
     w.pending = deps.after(BUSY_RETRY_MS, () => { void ping(w); });
     deps.changed(w.target);
@@ -162,10 +171,16 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
     noteTurnCompleted(target: KeepWarmTarget, turn: { ok: boolean; stopReason?: string | null; contextTokens?: number }): void {
       if (disposed) return;
       let existing = windows.get(target.threadId);
+      const priorWhy = stoppedWhy.get(target.threadId);
       const hadStopped = stoppedWhy.delete(target.threadId);
       const windowMs = deps.windowMs(target.botId);
       const quiet = (w: Window | undefined) => {
         const hadLast = lastPing.delete(target.threadId);
+        // A turn that failed or came back empty says nothing about why the last window stopped: keep that reason.
+        if (!w && priorWhy && windowMs !== null && (!turn.ok || (turn.contextTokens ?? 0) < MIN_CONTEXT_TOKENS)) {
+          stoppedWhy.set(target.threadId, priorWhy);
+          return;
+        }
         if (w) end(w, null);
         else if (hadStopped || hadLast) deps.changed(target);
       };
@@ -181,11 +196,12 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
         existing = undefined;
       }
       const now = deps.now();
-      const w: Window = existing ?? { target, deadline: 0, lastRequestAt: now, pending: null, nextPingAt: null, inflight: null, paused: false };
+      const w: Window = existing ?? { target, deadline: 0, lastRequestAt: now, pending: null, nextPingAt: null, inflight: null, paused: false, zeroPings: 0 };
       w.target = target;
       w.deadline = now + windowMs;
       w.lastRequestAt = now;
       w.paused = false;
+      w.zeroPings = 0;
       windows.set(target.threadId, w);
       deps.hold(target, w.deadline);
       arm(w);

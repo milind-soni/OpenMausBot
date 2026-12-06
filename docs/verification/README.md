@@ -89,7 +89,6 @@ Use only mapped, tested commands:
 - [Engines and Doctor](engines.md)
 - [Pi shell timeout bounds and recovery after tool errors](pi-shell-timeouts.md)
 - [Cline engine and native loopback qualification](cline.md)
-- [Grok steering a running turn](grok-steering.md)
 - [Claude coordination and turn-scoped tools](claude-tool-lifecycle.md)
 - [Codex bot instructions](codex-instructions.md)
 - [Codex browser routing and native search](codex-browser-routing.md)
@@ -192,6 +191,10 @@ another Cloud, with a loopback Admin and the real app in a disposable preview.
 The [embedded server recovery smoke](desktop-server-recovery.md) crashes real
 Electron-owned fixture servers, verifies bounded recovery and private access,
 and proves quit cancels recovery without replaying an interrupted fixture turn.
+
+The [SSH server setup runs](ssh-install.md) set up a server from the real
+desktop app over SSH on a throwaway Docker machine: install, pairing, a
+relaunch through the reopened tunnel, Update and Uninstall.
 
 The [Tailscale discovery fixture](tailscale.md) checks standalone macOS CLI mode
 and HTTP tailnet endpoint refresh without touching a real Tailscale installation.
@@ -328,8 +331,8 @@ endpoint in Settings and its turn against the fake Claude CLI: its own
 directory, its model and routing, the token kept out of the engine list, and
 edits that keep the saved token.
 
-The [provider recovery recipe](provider-recovery.md) verifies real Grok image
-transport and Claude authentication against loopback APIs, plus scoped thread
+The [provider recovery recipe](provider-recovery.md) verifies real Claude
+authentication and OpenCode permissions against loopback APIs, plus scoped thread
 approvals and provider safety errors in an isolated desktop UI.
 
 The [automatic recovery fixture](automatic-recovery.md) checks opt-in, one-shot

@@ -366,7 +366,11 @@ const sameThreadAfterCompaction = async (f: Awaited<ReturnType<typeof codexSetup
   await f.send("FOURTH after compaction");
   const next = f.turnTexts().at(-1)!;
   expect(f.calls("thread/start")).toHaveLength(1);
-  expect(next).toEqual({ pid, thread: session, text: "FOURTH after compaction" });
+  // Codex's compaction summarizes the turns that carried OpenMausBot's context note, so the next turn sends it again once,
+  // ahead of the message, on the same process and thread. Nothing of the conversation itself is resent or folded.
+  expect(next).toMatchObject({ pid, thread: session });
+  expect(next.text).toMatch(/^Context from OpenMausBot updated since this conversation started;[\s\S]*\n\nFOURTH after compaction$/);
+  expect(next.text).not.toContain("FIRST");
   expect(await f.folds()).toHaveLength(0);
   expect(f.cursor()).toBe(session);
   await expect.poll(() => f.task().usage.context).toMatchObject({ tokens: 40_000 });

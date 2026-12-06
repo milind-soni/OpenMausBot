@@ -5,12 +5,12 @@ import { runHeadless, runHeadlessCommand } from "./main.ts";
 
 type Rec = Record<string, any>;
 
-function harness() {
+function harness(channelReceipt: Rec = { messageId: "m1" }) {
   const calls: Array<{ name: string; args: Rec }> = [];
   const callTool = vi.fn(async (name: string, args: Rec) => {
     calls.push({ name, args });
     if (name === "create_task") return { success: true, task: { taskId: "fresh" } };
-    if (name === "send_channel_message") return { success: true, channelId: args.channel_id, taskId: args.task_id ?? "r-active", messageId: "m1" };
+    if (name === "send_channel_message") return { success: true, channelId: args.channel_id, taskId: args.task_id ?? "r-active", ...channelReceipt };
     if (name === "send_bot_message") return { success: true, botId: args.bot_id, taskId: args.task_id ?? "b-active", messageId: "m1", at: 1_700_000_000_000 };
     throw new Error(`unexpected tool ${name}`);
   });
@@ -73,8 +73,9 @@ describe("send", () => {
     expect(human.out[1]).toBe("Follow it with: openmausbot wait --thread b-active --since 1700000000000");
     const json = await h.run(["send", "--bot", "lead", "hello", "--json"]);
     expect(JSON.parse(json.out[0]!)).toMatchObject({ taskId: "b-active", since: 1_700_000_000_000 });
-    const untimed = await h.run(["send", "Launch Room", "hello"]);
-    expect(untimed.out[1]).toBe("Follow it with: openmausbot wait --thread r-active");
+    const queued = harness({ queued: true, queueId: "q1", at: 1_700_000_000_001 });
+    const queuedHuman = await queued.run(["send", "Launch Room", "hello"]);
+    expect(queuedHuman.out[1]).toBe("Follow it with: openmausbot wait --thread r-active --since 1700000000001");
   });
 
   it("starts nothing on --dry-run, and refuses --title without --task new", async () => {

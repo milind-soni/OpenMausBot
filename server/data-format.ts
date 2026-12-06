@@ -42,6 +42,12 @@ function markerIn(dataDir: string): DataFormatMarker | null | "unreadable" {
   return "unreadable";
 }
 
+/** The folder's format for reports: 1 without a marker, null when the marker cannot be read. Never throws or logs. */
+export function folderDataFormat(dataDir: string): number | null {
+  const marker = markerIn(dataDir);
+  return marker === "unreadable" ? null : marker?.format ?? 1;
+}
+
 /**
  * Null when the folder has no marker. A marker that cannot be read (empty or NUL-filled after a power loss, not
  * readable by this user) is format 1 while this version writes nothing newer (`writes` 1): every version before this

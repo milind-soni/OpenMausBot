@@ -6,7 +6,7 @@ const f = vi.hoisted(() => ({ effects: [] as EffectCallback[], pair: vi.fn() }))
 vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useEffect: (effect: EffectCallback) => { f.effects.push(effect); } }));
 vi.mock("../lib/session", async original => ({ ...await original<typeof import("../lib/session")>(), pairWithCode: f.pair, readSessionState: vi.fn().mockResolvedValue({ kind: "unauthenticated", error: "" }) }));
 vi.mock("../components/DesktopWorkspaceSwitcher", () => ({ DesktopWorkspaceSwitcher: () => null }));
-import { backToComputer, codeProblem, codeReady, noCodeHint, openInAppLink, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
+import { backToComputer, codeProblem, codeReady, noCodeHint, openInAppLink, ownComputer, PairPage, pairIntro, pairsAutomatically, pairTitle, phoneBrowser, TeamLeftPage, teamPage, unencryptedPublic } from "./PairPage";
 import en from "../locales/en.json";
 import type { EnvironmentDescriptor } from "../lib/session";
 
@@ -38,6 +38,27 @@ it("opening My Cloud from the app needs no click and no code to type", async () 
   f.effects[0](); await flush();
   expect(f.pair).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code }));
   expect(replaced).toEqual(["/"]);
+});
+
+it("connecting to a computer of the person's own says what changed for a moment, then opens it", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", { ogb: { workspaces: {} } });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ environmentId: "e1", label: "Studio Mac mini", platform: "darwin", version: "0.1.193", capabilities: { remoteSessions: true, selfUpdate: "operator" } }) }));
+  f.pair.mockResolvedValue({ ok: true });
+  render(code);
+  f.effects[1]!(); f.effects[0]!(); await flush();
+  expect(replaced).toEqual([]);
+  vi.advanceTimersByTime(2_000);
+  expect(replaced).toEqual(["/"]);
+  vi.useRealTimers();
+});
+
+it("only a computer of the person's own gets the moment; a Cloud and a team's open at once", () => {
+  const described = (capabilities: Record<string, unknown>) => ({ environmentId: "e1", label: "Somewhere", platform: "linux", version: "0.1.193", capabilities: { remoteSessions: true as const, selfUpdate: "operator" as const, ...capabilities } });
+  expect(ownComputer(described({}))).toBe(true);
+  expect(ownComputer(described({ cloudHome: true }))).toBe(false);
+  expect(ownComputer(described({ cloudTeam: true }))).toBe(false);
+  expect(ownComputer(null)).toBe(false);
 });
 
 it("a code that no longer works falls back to the form, with the reason", async () => {

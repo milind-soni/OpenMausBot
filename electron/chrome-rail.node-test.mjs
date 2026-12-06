@@ -11,8 +11,9 @@ const RAIL = "http://127.0.0.1:8799/rail";
 
 /** The app's window: its page (what it is told, and the rail's state once it asked) and the views laid over it. */
 function appWindow() {
-  const page = Object.assign(new EventEmitter(), { mainFrame: { id: "page-frame" }, told: [], states: [], destroyed: false,
-    send(channel, value) { if (channel === "rail:beside") this.told.push(value); if (channel === "rail:state") this.states.push(value); }, isDestroyed() { return this.destroyed; } });
+  const page = Object.assign(new EventEmitter(), { mainFrame: { id: "page-frame" }, told: [], states: [], acts: [], focused: 0, destroyed: false,
+    send(channel, value) { if (channel === "rail:beside") this.told.push(value); if (channel === "rail:state") this.states.push(value); if (channel === "rail:act") this.acts.push(value); },
+    focus() { this.focused++; }, isDestroyed() { return this.destroyed; } });
   const children = [];
   const win = Object.assign(new EventEmitter(), { webContents: page, size: [1440, 900], destroyed: false, lights: [],
     getContentSize() { return this.size; }, isDestroyed() { return this.destroyed; }, setWindowButtonPosition(point) { this.lights.push(point); },
@@ -152,6 +153,36 @@ test("only the page beside the rail, in its main frame, offers the button: never
   assert.deepEqual([w.state.hidden, w.rail.shown()], [false, true], "nothing hidden, nothing kept");
 });
 
+test("the rail's foot: only the rail's own page asks the page beside to open one of a fixed few things; only that page sets the news dot", () => {
+  const w = world();
+  w.rail.attach(w.win);
+  const [view] = w.made, other = appWindow().page;
+  const fromRail = (channel, ...values) => w.handlers.get(channel)({ sender: view.webContents, senderFrame: view.webContents.mainFrame }, ...values);
+  for (const event of [{ sender: w.page, senderFrame: w.page.mainFrame }, { sender: view.webContents, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }, {}]) {
+    assert.throws(() => w.handlers.get("rail:act")(event, "plan"), /only available to the window's rail/);
+  }
+  assert.throws(() => fromRail("rail:act", "javascript:alert(1)"), /opens only team-map, plan, announcements, shortcuts, about/);
+  fromRail("rail:act", "plan");
+  fromRail("rail:act", "announcements");
+  assert.deepEqual(w.page.acts, ["plan", "announcements"]);
+  assert.equal(w.page.focused, 2, "the keyboard goes to the page that opened it");
+  for (const event of [{ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { sender: w.page, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }]) {
+    assert.throws(() => w.handlers.get("rail:unread")(event, true), /only available to the page beside the window's rail/);
+  }
+  const said = () => view.webContents.sent.filter(([channel]) => channel === "rail:unread").map(([, value]) => value);
+  view.webContents.emit("did-finish-load");
+  assert.deepEqual(said(), [null], "before the page beside says anything, the rail's page hears it can't open the foot's buttons");
+  w.ask("rail:unread", "yes");
+  w.ask("rail:unread", true);
+  assert.deepEqual(said(), [null, false, true], "the page beside answers (it can open them); only a real true lights the dot");
+  view.webContents.emit("did-finish-load");
+  assert.deepEqual(said().at(-1), true, "a rail's page that loads again hears it too");
+  w.page.emit("did-navigate");
+  assert.deepEqual(said().at(-1), null, "the next document has to say again: an older Cloud's page never does");
+  w.page.emit("did-navigate");
+  assert.equal(said().length, 5, "said once, not again for each document that stays quiet");
+});
+
 test("Switch to This computer: only the page beside the rail may ask, and main gets a settings page's plain name or nothing", () => {
   const opened = [];
   const w = world({ openComputer: (page) => { opened.push(page); } });
@@ -280,7 +311,7 @@ test("main's own wiring: the choice is this desktop's, and the pages hear the ra
     path: { join: (...parts) => parts.join("/") }, __dirname: "/app", slog: () => {}, desktopCompanionRendererArguments: () => [],
     app: { isPackaged: true, getVersion: () => "0.1.133" }, desktopRemoteAccess: null, rendererOrigin: () => "http://127.0.0.1:8799", serverReady: true,
     railList: () => [{ id: "local" }, { id: "home" }], desktopPrefs: { railHidden: () => kept.hidden, setRailHidden: (hidden) => { kept.hidden = hidden; } },
-    rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) } });
+    rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, placesTogether: { railCovered: () => false } });
   const chromeRail = vm.runInContext(`${main.slice(start, end)}chromeRail.install(ipcMain); chromeRail`, context);
   const { win, page } = appWindow();
   chromeRail.attach(win);
@@ -340,7 +371,7 @@ test("the rail's own page keeps its size at any zoom of this app's page (Chromiu
 
 test("every page beside the rail, from any server, gets the button's bridge, learns only whether there is a rail to hide, and says when it draws the frame; the rail's own channels stay this app's", async () => {
   const remote = pageWithPreload("https://bots.example.test", "/", (channel) => (channel === "rail:offer" ? { available: "yes", hidden: 1, places: [{ id: "home" }] } : { available: true, hidden: true }));
-  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer"]);
+  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread"]);
   /** A value made in the page's own context, as this one sees it. */
   const plain = (value) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(await remote.bridge.rail.state()), { available: false, hidden: false }, "two plain answers, nothing else main might send");
@@ -361,7 +392,7 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   remote.hear("rail:state", { available: true, hidden: true });
   assert.deepEqual(plain(heard), [{ available: true, hidden: false }]);
   const local = pageWithPreload("http://127.0.0.1:8799", "/");
-  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "expand", "onSkin", "onFramed"]);
+  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "act", "onUnread", "expand", "onSkin", "onFramed"]);
   const framed = [];
   const unheard = local.bridge.rail.onFramed((value) => framed.push(value));
   local.hear("rail:framed", false);
@@ -369,6 +400,22 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   unheard();
   local.hear("rail:framed", true);
   assert.deepEqual(framed, [false, false], "only true is framed");
+  const early = pageWithPreload("http://127.0.0.1:8799", "/rail");
+  early.hear("rail:unread", false);
+  const heardEarly = [];
+  early.bridge.rail.onUnread((value) => heardEarly.push(value));
+  assert.deepEqual(heardEarly, [false], "the foot subscribes after main said the page beside answers: it still hears it");
+  const news = [];
+  const unheardNews = local.bridge.rail.onUnread((value) => news.push(value));
+  for (const value of [null, false, true, "yes", 1, { unread: true }]) local.hear("rail:unread", value);
+  unheardNews();
+  local.hear("rail:unread", true);
+  assert.deepEqual(news, [null, false, true, null, null, null], "the dot is a plain yes or no; anything else is the page beside not saying");
+  const acts = [];
+  const unheardActs = remote.bridge.rail.onAct((action) => acts.push(action));
+  for (const action of ["plan", "settings", "about", "javascript:alert(1)", { action: "plan" }]) remote.hear("rail:act", action);
+  unheardActs();
+  assert.deepEqual(acts, ["plan", "about"], "a page beside, from any server, hears only the fixed few");
   await local.bridge.rail.setHidden(false);
   assert.deepEqual(plain(local.invoked), [["rail:hide", false]], "this app's own page, as for its other choices");
 });
