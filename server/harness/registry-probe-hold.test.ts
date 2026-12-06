@@ -158,6 +158,60 @@ describe("a status check that could not finish", () => {
     expect(registry.knownSnapshot("opencode")).toEqual(SIGNED_IN);
   });
 
+  it("treats a probe that began while pressed as pressed even if pressure clears before it settles", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let pressed = false;
+    const { opts, listed, probes, registry } = await engine(SIGNED_IN, { pressed: () => pressed });
+    await listed();
+    opts.answer = TIMED_OUT;
+    for (let i = 0; i < 3; i++) {
+      let release!: () => void;
+      opts.holdSnapshot = new Promise<void>((resolve) => { release = resolve; });
+      vi.setSystemTime(Date.now() + STATUS_STALE_MS);
+      pressed = true;
+      const pending = listed();
+      while (probes() < i + 2) await Promise.resolve();
+      pressed = false;
+      opts.holdSnapshot = undefined;
+      release();
+      await pending;
+    }
+    expect(probes()).toBe(4);
+    expect(registry.knownSnapshot("opencode")).toEqual(SIGNED_IN);
+  });
+
+  it("resets the consecutive calm-failure streak after a pressed timeout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let pressed = false;
+    const { opts, listed, registry } = await engine(SIGNED_IN, { pressed: () => pressed });
+    await listed();
+    opts.answer = TIMED_OUT;
+
+    // Two calm failures leave the engine held.
+    for (let i = 0; i < 2; i++) {
+      vi.setSystemTime(Date.now() + STATUS_STALE_MS);
+      await listed();
+      expect(registry.knownSnapshot("opencode")).toEqual(SIGNED_IN);
+    }
+
+    // One pressed failure resets the streak to 0.
+    vi.setSystemTime(Date.now() + STATUS_STALE_MS);
+    pressed = true;
+    await listed();
+    expect(registry.knownSnapshot("opencode")).toEqual(SIGNED_IN);
+
+    // Requiring 3 fresh consecutive calm failures afterwards to be believed.
+    pressed = false;
+    for (let i = 0; i < 2; i++) {
+      vi.setSystemTime(Date.now() + STATUS_STALE_MS);
+      await listed();
+      expect(registry.knownSnapshot("opencode")).toEqual(SIGNED_IN);
+    }
+    vi.setSystemTime(Date.now() + STATUS_STALE_MS);
+    await listed();
+    expect(registry.knownSnapshot("opencode")).toEqual({ state: "unavailable", reason: TIMED_OUT.reason });
+  });
+
   it("after the person's own change, a check that cannot finish is tried again promptly, pressed or not", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const SIGNED_OUT = { ...SIGNED_IN, authenticated: false } as const;
