@@ -90,7 +90,10 @@ function stepEvents(turn: BurgerTurn, open: Map<string, Set<string>>): RunDeps["
 /** A script Skill Burger the bot may run by this name: its approved program, why it can't run, or null for none. */
 export type ScriptLookup = (botId: string, name: string) => { source: string; sha256: string } | { error: string } | null;
 
-export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; host?: BurgerHostDeps; executors?: (turn: BurgerTurn) => StepExecutors; scripts?: ScriptLookup }) {
+export function createSkillBurgerRuns(deps: {
+  dataDir: string; root?: string; host?: BurgerHostDeps; executors?: (turn: BurgerTurn) => StepExecutors; scripts?: ScriptLookup;
+  ran?: (use: { name: string; botId: string; threadId: string }) => void;
+}) {
   const states = createRunStates(join(deps.dataDir, "skill-burger-runs"));
   const scriptRuns = createScriptRuns(join(deps.dataDir, "skill-burger-scripts"));
   const scripts = createScriptBurgers(scriptRuns);
@@ -124,9 +127,11 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
         const script = deps.scripts?.(turn.botId, parsed.data.name) ?? null;
         if (!script) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
         if ("error" in script) return json(res, 422, { error: script.error });
+        deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
         const envelope = await scripts.start({ name: parsed.data.name, source: script.source, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, scriptTurn(turn, controller.signal));
         return json(res, 200, finished(turn, parsed.data.name, envelope));
       }
+      deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
       const envelope = await startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, runDeps(turn, controller.signal));
       return json(res, 200, finished(turn, parsed.data.name, envelope));
     }
