@@ -112,6 +112,7 @@ function publishOverviewCapacity(botId: string, overview: MemoryOverview | undef
 }
 
 const memoryMutationGenerations = new Map<string, number>();
+const memoryMutationSuccessfulGenerations = new Map<string, number>();
 
 function beginMemoryMutation(botId: string): number {
   const generation = (memoryMutationGenerations.get(botId) ?? 0) + 1;
@@ -120,7 +121,11 @@ function beginMemoryMutation(botId: string): number {
 }
 
 function publishMutationCapacity(botId: string, generation: number | null, overview: MemoryOverview | undefined): void {
-  if (generation !== null && memoryMutationGenerations.get(botId) === generation) publishOverviewCapacity(botId, overview);
+  if (generation === null) return;
+  const newestSuccessful = memoryMutationSuccessfulGenerations.get(botId) ?? 0;
+  if (generation < newestSuccessful) return;
+  memoryMutationSuccessfulGenerations.set(botId, generation);
+  publishOverviewCapacity(botId, overview);
 }
 
 export async function saveMemoryDoc(botId: string, path: string, text: string, expectedHash: string | undefined, mine = false): Promise<SaveResult> {
