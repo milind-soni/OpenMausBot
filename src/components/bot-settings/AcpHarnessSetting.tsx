@@ -11,7 +11,7 @@ export function AcpHarnessSetting({ bot, engine }: { bot: Bot; engine?: Instance
   useLinkedFieldFocus(bot.id, "acp-harness", id);
   const dispatch = useStoreDispatch();
   const mode = bot.acpHarness ?? "mausbot";
-  if (mode !== "agent" && !engine?.capabilities?.agentHarness) return null;
+  if (!engine?.capabilities?.agentHarness) return null;
   const name = engine?.displayName || bot.modelSelection.instanceId;
   return (
     <div data-panel-row="acp-harness" className="flex flex-col items-start gap-1">

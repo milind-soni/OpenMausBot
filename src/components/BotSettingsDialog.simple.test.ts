@@ -687,6 +687,19 @@ describe("the Details tab", () => {
   });
 
   describe("the Model and Reasoning rows", () => {
+    it("only shows the harness setting when the bot and the open chat use supported ACP engines", () => {
+      const acp = engine({ instanceId: "hermes", driverKind: "hermesAgent", displayName: "Hermes Agent", capabilities: { agentHarness: true } });
+      const selection = { instanceId: "hermes", model: "hermes-default" };
+      const bot = makeBot({ acpHarness: "agent", modelSelection: selection });
+      const ownThread = (modelSelection: Bot["modelSelection"]) => [{ threadId: bot.threadId, createdAt: 1, title: "Main", modelSelection, followsBotModel: false }];
+      fixture.storeState.instances = [engine(), acp];
+      fixture.derived.engine = acp;
+      expect(botTab(bot).html).toContain('data-panel-row="acp-harness"');
+      expect(botTab({ ...bot, tasks: ownThread(makeBot().modelSelection) }).html).not.toContain('data-panel-row="acp-harness"');
+      fixture.derived.engine = engine();
+      expect(botTab({ ...bot, modelSelection: makeBot().modelSelection, tasks: ownThread(selection) }).html).not.toContain('data-panel-row="acp-harness"');
+    });
+
     const opus = { instanceId: "claude", model: "claude-opus-5-5" };
     const thread = (modelSelection?: Bot["modelSelection"]) => makeBot({
       modelSelection: { ...opus, effort: "low" },

@@ -1,9 +1,10 @@
 {
+  "server.acpHarness.unsupportedModel": "Este modelo não oferece suporte ao modo somente agente. Nas configurações do bot, em “Instruções e memória nas conversas diretas”, escolha a opção que inclui o MausBot. Se essa configuração estiver oculta, primeiro escolha um modelo ACP, como Hermes Agent, para esta conversa e como modelo padrão do bot. Depois de mudar o modo, você pode selecionar novamente o modelo que preferir. Envie sua mensagem novamente nesta conversa para iniciar uma nova sessão.",
   "botPanel.chatManagement.shortcut": "Instruções e memória do bot",
   "botPanel.chatManagement.about": "Sobre as instruções e a memória nas conversas diretas",
   "botPanel.chatManagement.scope": "Esta escolha se aplica a todas as conversas diretas com este bot.",
   "botPanel.chatManagement.sharedHelp": "O agente {name} é executado dentro do ambiente do MausBot. O MausBot fornece ao agente suas instruções salvas, memórias relevantes, habilidades e ferramentas. O MausBot também pode salvar o que aprende nas conversas.",
-  "botPanel.chatManagement.agentHelp": "Nas conversas diretas com este bot, o OpenMausBot funciona como uma janela de conversa. Ele encaminha sua mensagem e seus anexos para {name}. O agente usa suas próprias instruções, memória e ferramentas. O OpenMausBot deixa de revisar a memória e as habilidades deste bot.",
+  "botPanel.chatManagement.agentHelp": "O agente {name} usa apenas o próprio ambiente de execução e as ferramentas do OpenMausBot, como automações e controle do navegador integrado.\nO OpenMausBot oferece apenas as ferramentas permitidas nesta conversa, como acesso a apps conectados, automações, delegação de tarefas a outros bots e controle do computador e do navegador. Ele não fornece recursos do próprio ambiente de execução, como instruções, memórias relevantes ou autoaperfeiçoamento.",
   "botPanel.chatManagement.changeHelp": "Após a mudança, sua próxima mensagem inicia uma nova sessão. As mensagens anteriores continuam visíveis na conversa.",
   "botPanel.chatManagement": "Instruções e memória nas conversas diretas",
   "botPanel.chatManagement.shared": "MausBot + {name}",

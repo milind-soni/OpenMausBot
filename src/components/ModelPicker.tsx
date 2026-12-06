@@ -661,7 +661,7 @@ export function ModelPicker({
   }) : null;
 
   const managementShortcut = state.profile && botModelInstance?.capabilities?.agentHarness &&
-    (!profile.yourAccess || profile.yourAccess === "edit") && (simpleView || displayedInstanceId === botModelInstance.instanceId) ? (
+    (!profile.yourAccess || profile.yourAccess === "edit") && active?.capabilities?.agentHarness && (simpleView || displayedInstanceId === botModelInstance.instanceId) ? (
     <ChatManagementShortcut name={botModelInstance.displayName || botModelInstance.instanceId} mode={profile.acpHarness} onOpen={() => {
       close(false);
       openBotSettings(storeDispatch, "model", { botId: profile.id, field: "acp-harness" });

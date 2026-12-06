@@ -23,7 +23,7 @@ export function ChatManagementHelp({ name, children, inMenu = false }: { name: s
           <div><dt className="font-medium text-ink">{t("botPanel.chatManagement.shared", { name })}</dt>
             <dd>{t("botPanel.chatManagement.sharedHelp", { name })}</dd></div>
           <div><dt className="font-medium text-ink">{t("botPanel.chatManagement.agent", { name })}</dt>
-            <dd>{t("botPanel.chatManagement.agentHelp", { name })}</dd></div>
+            <dd className="whitespace-pre-line">{t("botPanel.chatManagement.agentHelp", { name })}</dd></div>
         </dl>
         <p>{t("botPanel.chatManagement.changeHelp")}</p>
       </div>

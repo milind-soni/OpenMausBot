@@ -1,9 +1,10 @@
 {
+  "server.acpHarness.unsupportedModel": "This model doesn’t support agent-only mode. In the bot’s settings, choose the option that includes MausBot under “Direct chat instructions and memory”. If that setting is hidden, first select an ACP model such as Hermes Agent for this chat and as the bot’s default. After changing the mode, you can select your preferred model again. Send your message again in this chat to start a new session.",
   "botPanel.chatManagement.shortcut": "Bot instructions and memory",
   "botPanel.chatManagement.about": "About direct chat instructions and memory",
   "botPanel.chatManagement.scope": "This choice applies to all direct chats with this bot.",
   "botPanel.chatManagement.sharedHelp": "The {name} agent runs inside the MausBot harness. MausBot gives the agent your saved instructions, relevant memories, skills and tools. MausBot can also save what it learns from your chats.",
-  "botPanel.chatManagement.agentHelp": "In direct chats with this bot, OpenMausBot serves as the chat window. It passes your message and attachments to {name}. The agent uses its own instructions, memory and tools. OpenMausBot skips its own memory and skill reviews for this bot.",
+  "botPanel.chatManagement.agentHelp": "The {name} agent runs using only its own harness and OpenMausBot tools, such as automations and control of OpenMausBot’s built-in browser.\nOpenMausBot provides only the tools allowed in this chat, such as access to connected apps, automations, delegating tasks to other bots, and computer and browser control. It does not provide harness features such as instructions, relevant memories, or self-improvement.",
   "botPanel.chatManagement.changeHelp": "After you switch, the next message starts a fresh session. Earlier messages stay visible in the chat.",
   "botPanel.chatManagement": "Direct chat instructions and memory",
   "botPanel.chatManagement.shared": "MausBot + {name}",

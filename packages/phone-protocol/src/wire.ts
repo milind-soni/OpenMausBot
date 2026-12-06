@@ -333,9 +333,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
    * actions), which spend the workspace's treg balance.
    * Absent/false = off: the person turns it on per bot. */
   xResearch?: boolean; /** Team Cloud: an admin let it change the team's shared files from any chat. Absent: it reads them only. */ teamFilesEdit?: boolean;
-  /** Whether this bot uses native memory. Absent/true = enabled. */
-  /** Absent uses MausBot's instructions, tools and learning. Agent mode delegates them to the connected ACP agent. */
+  /** Absent uses MausBot's harness. In agent mode the ACP agent manages instructions and learning, with the same permitted chat tools. */
   acpHarness?: "mausbot" | "agent";
+  /** Whether this bot uses native memory. Absent/true = enabled. */
   memoryEnabled?: boolean;
   /** Built-in tool groups turned off for this bot (shared/tool-groups.ts). Absent or empty: all on. */
   toolsOff?: ToolGroup[];

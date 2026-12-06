@@ -54,6 +54,7 @@ export function DetailsTab({ bot, derived, onOpen }: {
   // set the blank chat's choices, which the first send applies to the conversation it makes.
   const newChat = useStoreSelector((state) => state.newChat);
   const thread = currentTaskBot(newChatBot(bot, newChat));
+  const threadSupportsHarness = useStoreSelector((state) => state.instances.find((instance) => instance.instanceId === thread.modelSelection.instanceId)?.capabilities?.agentHarness);
   const conversationItems = CONVERSATION_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
 
   return (
@@ -78,7 +79,7 @@ export function DetailsTab({ bot, derived, onOpen }: {
           label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.reasoning")} /></span>}
         />
         <div className="ps-10 pe-3.5 py-2 empty:hidden">
-          <AcpHarnessSetting bot={bot} engine={derived.engine} />
+          {threadSupportsHarness && <AcpHarnessSetting bot={bot} engine={derived.engine} />}
         </div>
       </section>
 

@@ -74,13 +74,16 @@ Open an ACP bot’s profile. In **Details** (or **Model** in Advanced mode), fin
 **Direct chat instructions and memory** beside the model settings. The default
 for existing and new bots is **MausBot + [agent name]**.
 Choose **[agent name] only** to send messages and attachments to the agent without adding MausBot
-instructions, recall or tools. The connected agent manages memory and skills.
+instructions or recall. The connected agent manages memory and skills. Both modes
+offer the same tools enabled for this bot and chat, including connected apps,
+automations, teammate handoffs, custom MCP servers, the browser and the computer.
+Tool selection, access controls and approval requirements apply in either mode. The ACP agent must support tools supplied by its host.
 MausBot stops its own memory upkeep, dreaming and skill reviews for this bot.
 
 Change modes when the bot is idle. Its next message starts a fresh agent session
 and its chat history stays visible. ACP permission requests and Stop still work.
-Rooms, handoffs and automations use MausBot orchestration and require the shared
-mode. The agent uses its configured profile and working files in either mode.
+Direct-chat handoffs and local scheduled runs can use the agent’s own harness.
+Room participation and turns requiring external-event or guest confinement still require the shared mode. The agent uses its configured profile and working files in either mode.
 
 ## Any ACP agent (a CLI you spawn)
 
