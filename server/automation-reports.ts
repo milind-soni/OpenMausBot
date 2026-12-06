@@ -237,6 +237,16 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     store.patchTask(target.bot.id, target.threadId, { unread: true });
   };
 
+  /** A later run with nothing new: that automation is no longer stuck, so its older questions in the chat stop waiting. */
+  const settleAsks = (run: RoutineRun, threadId: string) => {
+    for (const message of store.messagesFor(threadId)) {
+      const line = message.automation;
+      if (message.kind !== "text" || !line?.needsYou || line.copyOf || line.routineId !== run.routineId || line.runId === run.id) continue;
+      const { needsYou: _settled, ...automation } = line;
+      store.patchMessage(threadId, message.id, { automation });
+    }
+  };
+
   /** False while the chat it goes to is busy. */
   const write = (line: Waiting): boolean => {
     const { run } = line;
@@ -264,6 +274,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const recovered = said.quiet && lastSaidFailed(run, target.threadId);
     if (said.quiet && !recovered) {
       deps.routines()?.noteReport(run.id, { state: "quiet" });
+      settleAsks(run, target.threadId);
       return true;
     }
     const reply: Extract<RunReply, { quiet: false }> = said.quiet ? { quiet: false, text: recoveredText(run.routineName, run.finishedAt ?? Date.now(), language) } : said;
@@ -381,7 +392,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       if (target && (!reply.quiet || lastSaidFailed(run, target.threadId) || deps.notes?.has(run.id))) hold(run.id, { kind: "reply", run, messageId: said?.id ?? null });
       else {
         const noted = withNote(reply, deps.notes?.take(run.id, deps.threadLanguage?.(run.threadId)) ?? null);
-        if (noted.quiet) deps.routines()?.noteReport(run.id, { state: "quiet" });
+        if (noted.quiet) {
+          deps.routines()?.noteReport(run.id, { state: "quiet" });
+          if (target) settleAsks(run, target.threadId);
+        }
         else if (bot) deps.notify("done", bot, run.threadId, noted.text, run);
         marks.delete(run.id);
       }

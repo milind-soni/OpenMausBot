@@ -1,4 +1,5 @@
-/** An app account was just (re)connected: connect cards still open for that same app and account, in any conversation of the last week, show it connected, and work parked on them carries on. */
+/** An app account was just (re)connected: connect cards still open for that same app and account, in any conversation of the last week, show it connected, and work parked on them carries on.
+ * An automation's question that asked in words for that app (NEEDS INPUT, no card) stops waiting once every app it names is connected. */
 import type { WireMessage as Message } from "../../shared/wire.ts";
 import { NEEDS_YOU_WINDOW_MS } from "../../shared/today.ts";
 
@@ -9,6 +10,13 @@ export interface ConnectCardSettleDeps {
   /** Continues the turn parked on these cards once every card of its request is connected. */
   resume(threadId: string, resumeKey: string): unknown;
   now(): number;
+}
+
+export interface RoutineAppAsksDeps extends Pick<ConnectCardSettleDeps, "threadsWithCards" | "messagesFor" | "patchMessage" | "now"> {
+  /** The apps a question can name, by label or slug. */
+  apps: ReadonlyArray<{ slug: string; label: string }>;
+  /** Which of these apps are connected now. */
+  connected(slugs: string[]): Promise<ReadonlySet<string>>;
 }
 
 const accountKey = (alias: string | undefined) => alias?.trim().toLowerCase() ?? "";
@@ -34,15 +42,51 @@ export function settleOpenConnectCards(deps: ConnectCardSettleDeps, slug: string
   return settled;
 }
 
+const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const names = (text: string, app: { slug: string; label: string }) =>
+  [app.label, app.slug].some((name) => new RegExp(`(^|[^\\p{L}\\p{N}])${escaped(name)}($|[^\\p{L}\\p{N}])`, "iu").test(text));
+const routineAsk = (message: Message) => message.role === "bot" && message.kind === "text" && message.automation?.needsYou === true && message.automation.copyOf === undefined;
+
+/** Returns how many questions it settled: those naming `slug` whose every named app is connected now. */
+export async function settleRoutineAppAsks(deps: RoutineAppAsksDeps, slug: string): Promise<number> {
+  const app = slug.toLowerCase();
+  const since = deps.now() - NEEDS_YOU_WINDOW_MS;
+  const asks = deps.threadsWithCards(since).flatMap((threadId) => deps.messagesFor(threadId).flatMap((message) => {
+    if (message.at < since || !routineAsk(message)) return [];
+    const named = deps.apps.filter((one) => names(message.text ?? "", one)).map((one) => one.slug.toLowerCase());
+    return named.includes(app) ? [{ threadId, id: message.id, named }] : [];
+  }));
+  if (!asks.length) return 0;
+  const connected = await deps.connected([...new Set(asks.flatMap((ask) => ask.named))]);
+  let settled = 0;
+  for (const ask of asks) {
+    const message = deps.messagesFor(ask.threadId).find((row) => row.id === ask.id);
+    if (!message || !routineAsk(message) || !ask.named.every((named) => connected.has(named))) continue;
+    const { needsYou: _settled, ...automation } = message.automation!;
+    deps.patchMessage(ask.threadId, ask.id, { automation });
+    settled++;
+  }
+  return settled;
+}
+
 type ServiceStatus = { connected?: boolean; accounts?: ReadonlyArray<{ alias?: string; status: string }> } | undefined;
 
 /** The host's two moments an account connects: a connect card's own check, and Settings asking about apps it is connecting. */
-export function createConnectCardSettle(deps: ConnectCardSettleDeps) {
+export function createConnectCardSettle(deps: ConnectCardSettleDeps & { routineAsks?: Pick<RoutineAppAsksDeps, "apps" | "connected"> }) {
+  const asks = (slug: string) => {
+    if (deps.routineAsks) void settleRoutineAppAsks({ ...deps, ...deps.routineAsks }, slug).catch((error) => console.warn("[connect] could not settle automation questions:", error));
+  };
   return {
-    card: (slug: string, alias?: string) => settleOpenConnectCards(deps, slug, alias),
+    card(slug: string, alias?: string) {
+      asks(slug);
+      return settleOpenConnectCards(deps, slug, alias);
+    },
     services(services: Record<string, ServiceStatus>) {
       for (const [slug, service] of Object.entries(services)) {
-        if (service?.connected) settleOpenConnectCards(deps, slug);
+        if (service?.connected) {
+          settleOpenConnectCards(deps, slug);
+          asks(slug);
+        }
         for (const account of service?.accounts ?? []) if (account.alias && /^active$/i.test(account.status)) settleOpenConnectCards(deps, slug, account.alias);
       }
     },

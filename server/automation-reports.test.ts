@@ -250,6 +250,17 @@ describe("automation reports", () => {
     expect(f.lines().map((line) => line.text)).toEqual(["Posted the short plan in #family. The full detail: dentist at 4, groceries after."]);
   });
 
+  it("settles an older run's question in the chat once a later run of the same automation has nothing new", () => {
+    const f = fixture();
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const other = f.finished("NEEDS INPUT: Which folder?", "Drive tidy");
+    f.reports.runSettled(other, `turn-${other.id}`);
+    const quiet = f.finished("NOTHING NEW");
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", false], ["Which folder?", true]]);
+  });
+
   it("asks the person in the chat, as a normal line they can answer, when the run needs them", () => {
     const f = fixture();
     const run = f.finished("I drafted a reply to Acme.\nNEEDS INPUT: Should I send it?");
