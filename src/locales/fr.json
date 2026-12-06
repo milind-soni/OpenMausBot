@@ -4447,6 +4447,7 @@
   "serverSetup.setUpAgain": "Reconfigurer",
   "serverSetup.fail.rolledBack": "La nouvelle version n'a pas démarré sur {host}, qui est donc revenu à la précédente.",
   "devicesPage.updateAll.why.sshRow": "Utilisez « Mettre à jour » sur sa ligne",
+  "devicesPage.updateAll.button": "Tout mettre à jour",
   "devices.share.rowTitle": "Partager cet ordinateur",
   "devices.share.rowLine": "Laissez un autre ordinateur ou un navigateur utiliser celui-ci.",
   "devices.share.open": "Partager…",

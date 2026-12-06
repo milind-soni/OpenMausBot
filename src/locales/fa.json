@@ -2387,6 +2387,7 @@
   "native.placeMove.refused.noRoom": "{place} {free} فضای خالی دارد و {bot} به {size} نیاز دارد. کمی فضا در {place} خالی کنید و دوباره تلاش کنید.",
   "officeNetwork.title": "شبکه دفتر",
   "devicesPage.note.connecting": "در حال اتصال…",
+  "devicesPage.updateAll.button": "به‌روزرسانی همه",
   "native.sshLaunch.connecting": "در حال اتصال به {name}…",
   "native.sshLaunch.fellBack": "{reason} فعلاً روی این کامپیوتر هستید. وقتی {name} دوباره پاسخ دهد، برنامه به آن برمی‌گردد.",
   "native.sshLaunch.stay": "روی این کامپیوتر بمان",

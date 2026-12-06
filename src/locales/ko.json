@@ -8232,6 +8232,7 @@
   "serverSetup.setUpAgain": "다시 설정",
   "serverSetup.fail.rolledBack": "{host}에서 새 버전이 시작되지 않아 이전 버전으로 되돌렸어요.",
   "devicesPage.updateAll.why.sshRow": "해당 행에서 업데이트를 누르세요",
+  "devicesPage.updateAll.button": "모두 업데이트",
   "devices.share.rowTitle": "이 컴퓨터 공유",
   "devices.share.rowLine": "다른 컴퓨터나 브라우저에서 이 컴퓨터를 사용하게 합니다.",
   "devices.share.open": "공유…",

@@ -6513,6 +6513,7 @@
   "serverSetup.setUpAgain": "Yeniden kur",
   "serverSetup.fail.rolledBack": "Yeni sürüm {host} makinesinde başlamadı, bu yüzden önceki sürüme geri dönüldü.",
   "devicesPage.updateAll.why.sshRow": "Satırındaki Güncelle düğmesini kullanın",
+  "devicesPage.updateAll.button": "Tümünü güncelle",
   "devices.share.rowTitle": "Bu bilgisayarı paylaş",
   "devices.share.rowLine": "Başka bir bilgisayarın veya tarayıcının bunu kullanmasına izin ver.",
   "devices.share.open": "Paylaş…",

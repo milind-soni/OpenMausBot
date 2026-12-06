@@ -7712,6 +7712,7 @@
   "serverSetup.setUpAgain": "Skonfiguruj ponownie",
   "serverSetup.fail.rolledBack": "Nowa wersja nie uruchomiła się na maszynie {host}, więc przywrócono poprzednią.",
   "devicesPage.updateAll.why.sshRow": "Użyj „Zaktualizuj” w jego wierszu",
+  "devicesPage.updateAll.button": "Aktualizuj wszystko",
   "devices.share.rowTitle": "Udostępnij ten komputer",
   "devices.share.rowLine": "Pozwól innemu komputerowi lub przeglądarce korzystać z tego.",
   "devices.share.open": "Udostępnij…",

@@ -7021,6 +7021,7 @@
   "serverSetup.setUpAgain": "Volver a configurar",
   "serverSetup.fail.rolledBack": "La nueva versión no se inició en {host}, así que ha vuelto a la que tenía.",
   "devicesPage.updateAll.why.sshRow": "Usa «Actualizar» en su fila",
+  "devicesPage.updateAll.button": "Actualizar todo",
   "devices.share.rowTitle": "Compartir este equipo",
   "devices.share.rowLine": "Deja que otro equipo o un navegador use este.",
   "devices.share.open": "Compartir…",
