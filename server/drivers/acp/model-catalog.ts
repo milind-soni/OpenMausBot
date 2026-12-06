@@ -1,5 +1,5 @@
 import type { ModelCatalog, ModelListProblem, ModelVariantOption } from "../../contracts.ts";
-import { readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
+import { isUnconfirmedModelCatalog, readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
 import { discoveryCutShort } from "./custom-model-catalog.ts";
 
 export interface AcpModelCatalog {
@@ -69,7 +69,7 @@ export function acpModelCatalog(input: {
       if (sameVariants(current.variants, variants)) return false;
       const nextOption = { ...current, variants };
       const next = { ...models, options: models.options.map((option, at) => at === index ? nextOption : option) };
-      if (!readFromEngine) unconfirmedModelCatalog(next);
+      if (!readFromEngine || isUnconfirmedModelCatalog(models)) unconfirmedModelCatalog(next);
       models = next;
       try { writeStartupModelCache(instanceId, models); } catch {}
       return true;

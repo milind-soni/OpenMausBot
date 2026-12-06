@@ -89,6 +89,11 @@ export function unconfirmedModelCatalog(catalog: ModelCatalog): void {
   unconfirmed.add(catalog);
 }
 
+/** Whether this exact catalog object was marked as not yet read from its engine. */
+export function isUnconfirmedModelCatalog(catalog: ModelCatalog): boolean {
+  return unconfirmed.has(catalog);
+}
+
 export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;

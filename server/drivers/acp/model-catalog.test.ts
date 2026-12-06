@@ -39,6 +39,19 @@ describe("ACP model catalog reads", () => {
     expect(catalog.unconfirmed).toBe(false);
     expect(catalog.unreadable).toBeUndefined();
     expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(0);
+
+    expect(catalog.mergeVariants(MODELS[0], [])).toBe(true);
+    expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(0);
+  });
+
+  it("keeps a fully confirmed read confirmed across a targeted variant merge", async () => {
+    const instanceId = `catalog-confirmed-${Math.random().toString(36).slice(2)}`;
+    const catalog = acpModelCatalog({ instanceId, fixed: FIXED, startFromSaved: true, resolve: () => read("high") });
+    await catalog.refresh(true);
+    expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBeGreaterThan(0);
+
+    expect(catalog.mergeVariants(MODELS[0], [])).toBe(true);
+    expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBeGreaterThan(0);
   });
 
 
