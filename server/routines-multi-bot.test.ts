@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { cleanRoutineBots, MAX_ROUTINE_BOTS, occurrenceRoutineId, routineBots } from "./routine-lanes.ts";
+import { cleanRoutineBots, MAX_ROUTINE_BOTS, occurrenceRoutineId, occurrenceRow, routineBots } from "./routine-lanes.ts";
 import { loadRoutine } from "./routine-load.ts";
 import { RoutineManager, type RoutineInput, type RoutineManagerOptions } from "./routines.ts";
 
@@ -138,5 +138,40 @@ describe("routine bots", () => {
     expect(h.manager.listRoutines()[0].botIds).toBeUndefined();
     expect(h.manager.update(routine.id, { enabled: false })!.enabled).toBe(false);
     expect(new RoutineManager(h.options).listRoutines()[0].botIds).toBeUndefined();
+  });
+  it("keeps a removed bot's unfinished run on its own lane, so it never holds back the bot that stays", async () => {
+    const h = harness();
+    const routine = h.manager.create(base);
+    h.setNow(START + 5 * 60_000); await h.manager.tick();
+    await expect.poll(() => h.started.length).toBe(2);
+    h.finish(h.started.find((start) => start.botId === "bot-a")!.threadId);
+    h.manager.update(routine.id, { botIds: null });
+    h.setNow(START + 10 * 60_000); await h.manager.tick();
+    await expect.poll(() => h.started.filter((start) => start.botId === "bot-a").length).toBe(2);
+    expect(h.manager.listRoutines()[0].skippedRuns ?? 0).toBe(0);
+  });
+
+  it("keeps each run's occurrence id after its routine's bots change", async () => {
+    const h = harness();
+    const routine = h.manager.create(base);
+    h.setNow(START + 5 * 60_000); await h.manager.tick();
+    await expect.poll(() => h.started.length).toBe(2);
+    const laneB = occurrenceRoutineId(routine, routine.id, "bot-b");
+    h.manager.update(routine.id, { botIds: null });
+    const runs = new RoutineManager(h.options).listRuns();
+    expect(runs.map((run) => [run.botId, occurrenceRow(run).routineId]).sort()).toEqual([["bot-a", routine.id], ["bot-b", laneB]]);
+  });
+
+  it("starts a bot at startup when only another bot's run is still unfinished", async () => {
+    const h = harness();
+    h.manager.create({ ...base, runOnStartup: true });
+    h.setNow(START + 5 * 60_000); await h.manager.tick();
+    await expect.poll(() => h.started.length).toBe(2);
+    h.finish(h.started.find((start) => start.botId === "bot-a")!.threadId);
+    h.setNow(START + 5 * 60_000 + 1_000);
+    const again = new RoutineManager({ ...h.options, turnLive: () => true });
+    again.start(); again.stop();
+    const startup = again.listRuns().filter((run) => run.triggerSource === "startup");
+    expect(startup.map((run) => run.botId)).toEqual(["bot-a"]);
   });
 });

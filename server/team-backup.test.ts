@@ -78,6 +78,18 @@ function restoredRoutine(store: Store, routines: RoutineManager, backup: ReturnT
 }
 
 describe("additive portable team backups", () => {
+  it("keeps every bot a routine runs for through a backup", () => {
+    const { store, routines, chief, scout } = fixture();
+    routines.create({ name: "Sweep", prompt: "Sweep", botId: chief.id, botIds: [chief.id, scout.id], enabled: true, schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const backup = portableBackup(store, routines, "Several bots");
+    expect(backup.routines.find((routine) => routine.name === "Sweep")!.botIds).toEqual([chief.id, scout.id]);
+    const imported = importTeamBackup(store, routines, backup, selection());
+    const sweep = imported.routines.find((routine) => routine.name === "Sweep")!;
+    const names = sweep.botIds!.map((id) => store.bot(id)!.name);
+    expect(names).toEqual(["Mira 2", "Scout 2"]);
+    expect(sweep.botId).toBe(sweep.botIds![0]);
+  });
+
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
   it("keeps fixed goal-history codes through two export/import cycles, without restoring a live card", () => {
