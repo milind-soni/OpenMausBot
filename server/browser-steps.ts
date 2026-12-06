@@ -1,6 +1,6 @@
 // before() and after() run inside the call's lane, so no other call clears its lists or moves its page between them.
 import { join } from "node:path";
-import { readFileSync, unlinkSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 
 import { redactSecretsInText, scrubHeldSecrets } from "../shared/redact.ts";
 import { BrowserEvidence, type StepRecord } from "./browser-evidence.ts";
@@ -11,6 +11,7 @@ import {
 } from "./browser-page-health.ts";
 import { RelayPorts, RelayTimeout, relay, relayPorts, relayTarget, type RelayTarget } from "./browser-relay.ts";
 import { attachesToChrome, type BrowserSpawnSpec } from "./browser-runtime.ts";
+import type { RemoteEngine, RemoteOf } from "./browser-remote.ts";
 import { sanitizeUrl, scrubBrowserResult } from "./browser-tool-shape.ts";
 import { browserEgress } from "./browser/egress/registry.ts";
 import { browserInputLog, type BrowserInputLog } from "./browser/input-log.ts";
@@ -99,6 +100,11 @@ async function holdsText(read: RelayRead, selector: string, text: string): Promi
 const REFS_RESET = new Set(["open", "tab_new", "tab_switch", "tab_close", "close"].map((name) => `agent_browser_${name}`));
 
 const PASS_MS = 1_000;
+/** The status read of a session whose engine is remote: one round trip through its relay, from wherever this home is. */
+const REMOTE_PROBE_MS = 2_000;
+
+/** Where a session's reads go: the home's own daemon on `port`, or the session's remote engine. */
+interface Probe { port: number; connected: boolean; remote: RemoteEngine | null }
 const SETTLE_CAP_MS = 1_500;
 const FRAME_WAIT_MS = 300;
 /** Headless full Chrome on macOS (Chrome for Testing 152) sometimes stalls 10-20 s on a fresh browser's first capture. */
@@ -382,6 +388,7 @@ export class BrowserSteps {
   private sleep: (ms: number) => Promise<void>;
   private shellForWantOfChrome: () => boolean;
   private inputLog: BrowserInputLog;
+  private remote: RemoteOf = () => null;
 
   constructor(options: { ports: RelayPorts; evidence: BrowserEvidence | null; health?: PageHealthReader; now?: () => number; sleep?: (ms: number) => Promise<void>; shellForWantOfChrome?: () => boolean; inputLog?: BrowserInputLog }) {
     this.ports = options.ports;
@@ -404,6 +411,26 @@ export class BrowserSteps {
 
   refs(session: string): RefIndex { return this.session(session).refs; }
 
+  /** Sessions whose engine runs elsewhere (browser-remote.ts) read there; set once by the host. */
+  useRemote(remote: RemoteOf): void { this.remote = remote; }
+
+  /** The session's status, from its remote engine when it has one. Null as RelayPorts.probe: nothing to read now. */
+  private async probe(target: RelayTarget): Promise<Probe | null> {
+    const remote = this.remote(target.session);
+    if (!remote) {
+      const probe = await this.ports.probe(target);
+      return probe ? { ...probe, remote: null } : null;
+    }
+    try {
+      const status = await remote.command({ action: "stream_status" }, REMOTE_PROBE_MS);
+      this.ports.untrip(target.session);
+      return { port: 0, connected: status.success && status.data?.connected === true, remote };
+    } catch (error) {
+      if (error instanceof RelayTimeout) this.ports.trip(target.session);
+      return null;
+    }
+  }
+
   recentFrame(session: string): { png: string; format: "jpeg" } | null {
     const image = this.sessions.get(session)?.image;
     if (!image || this.now() - image.at >= FRESH_IMAGE_MS) return null;
@@ -411,13 +438,13 @@ export class BrowserSteps {
   }
 
   /** Each read ≤ 1 s, all ≤ budgetMs; a timeout trips the breaker. agent-browser relaunches Chrome for any command outside its launch-free list. */
-  private reader(target: RelayTarget, port: number, budgetMs = PASS_MS): RelayRead {
+  private reader(target: RelayTarget, probe: Probe, budgetMs = PASS_MS): RelayRead {
     const deadline = this.now() + budgetMs;
     return async (command) => {
       const left = Math.min(PASS_MS, deadline - this.now());
       if (left <= 0 || this.ports.isTripped(target.session)) return null;
       try {
-        const answer = await relay(port, command, { timeoutMs: left });
+        const answer = probe.remote ? await probe.remote.command(command, left) : await relay(probe.port, command, { timeoutMs: left });
         if (answer.launched) this.ports.noteStarted(target.session);
         return answer;
       } catch (error) {
@@ -440,11 +467,11 @@ export class BrowserSteps {
     try {
       if (call.stopped()) return state;
       const target = this.target(call);
-      const probe = await this.ports.probe(target);
+      const probe = await this.probe(target);
       state.aliveBefore = probe ? probe.connected : (this.ports.isTripped(call.session) ? null : false);
       state.noDaemon = !probe && state.aliveBefore === false;
       if (!probe?.connected || !state.action) return state;
-      const read = this.reader(target, probe.port);
+      const read = this.reader(target, probe);
       state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null, false, call.ctx?.botId);
       await this.health.clear(call.session, read);
       if (ON_TARGET.has(call.tool) && typeof call.args.selector === "string" && call.args.selector) {
@@ -490,7 +517,7 @@ export class BrowserSteps {
       }
       if (call.stopped() || !call.alive()) { await halted(); return out; }
       const target = this.target(call);
-      const probe = await this.ports.probe(target);
+      const probe = await this.probe(target);
       const aliveAfter = probe ? probe.connected : null;
       const engineStarted = record(engineData(result)?.lifecycle)?.launched === true;
       const startedElsewhere = this.ports.takeStarted(call.session);
@@ -506,13 +533,13 @@ export class BrowserSteps {
       let pending: FailedRequest[] = [];
       let settleMs = 0;
       if (recording) {
-        const settled = await this.settle(target, probe.port, state.actionAt, () => call.stopped());
+        const settled = await this.settle(target, probe, state.actionAt, () => call.stopped());
         pending = settled.pending;
         settleMs = settled.ms;
-        if (!call.stopped()) await this.reader(target, probe.port, FRAME_WAIT_MS * 2)({ action: "evaluate", script: FRAME_SCRIPT });
+        if (!call.stopped()) await this.reader(target, probe, FRAME_WAIT_MS * 2)({ action: "evaluate", script: FRAME_SCRIPT });
         if (call.stopped()) { await halted({ settleMs }); return out; }
       }
-      const read = this.reader(target, probe.port);
+      const read = this.reader(target, probe);
       let geometry: Geometry | null = null;
       let failure: string | undefined;
       if (state.recorded) {
@@ -550,7 +577,7 @@ export class BrowserSteps {
       ];
       for (const text of lines) if (text) out.parts.push({ type: "text", text });
       if (state.recorded) {
-        const step = await this.write(call, state, { ok, engineMs, settleMs, geometry, failure, delta, pending, captureFrom: probe.port });
+        const step = await this.write(call, state, { ok, engineMs, settleMs, geometry, failure, delta, pending, captureFrom: probe });
         if (step) out.parts.push({ type: "text", text: `Recorded as step ${step}.` });
       }
     } catch {}
@@ -565,9 +592,9 @@ export class BrowserSteps {
     if (news) out.parts.push({ type: "text", text: RELAUNCHED });
   }
 
-  private async settle(target: RelayTarget, port: number, since: number, stopped: () => boolean): Promise<{ pending: FailedRequest[]; ms: number }> {
+  private async settle(target: RelayTarget, probe: Probe, since: number, stopped: () => boolean): Promise<{ pending: FailedRequest[]; ms: number }> {
     const started = this.now();
-    const read = this.reader(target, port, SETTLE_CAP_MS + PASS_MS);
+    const read = this.reader(target, probe, SETTLE_CAP_MS + PASS_MS);
     const site = this.health.pageSite(target.session);
     let pending: FailedRequest[] = [];
     for (let wait = 50; !stopped(); wait = 100) {
@@ -589,7 +616,7 @@ export class BrowserSteps {
 
   private async write(call: StepCall, state: StepState, facts: {
     ok: boolean; engineMs: number; imageSkipped?: string; settleMs?: number; geometry?: Geometry | null; failure?: string;
-    delta?: HealthDelta | null; pending?: FailedRequest[]; captureFrom?: number;
+    delta?: HealthDelta | null; pending?: FailedRequest[]; captureFrom?: Probe;
   }): Promise<number | null> {
     const ctx = call.ctx;
     if (!ctx || !this.evidence) return null;
@@ -625,7 +652,10 @@ export class BrowserSteps {
         const captureStarted = this.now();
         let taken = false;
         try {
-          taken = (await relay(facts.captureFrom, { action: "screenshot", path: slot.path, format: "jpeg", quality: JPEG_QUALITY }, { timeoutMs: SCREENSHOT_MS, maxBytes: 65_536 })).success;
+          const from = facts.captureFrom;
+          // A remote engine's picture comes back as bytes; the home's own engine writes the file itself.
+          if (from.remote) { writeFileSync(slot.path, await from.remote.screenshot(JPEG_QUALITY, SCREENSHOT_MS), { mode: 0o600 }); taken = true; }
+          else taken = (await relay(from.port, { action: "screenshot", path: slot.path, format: "jpeg", quality: JPEG_QUALITY }, { timeoutMs: SCREENSHOT_MS, maxBytes: 65_536 })).success;
         } catch (error) { if (error instanceof RelayTimeout) this.ports.trip(call.session); }
         captureMs = this.now() - captureStarted;
         // A person who took the browser while the picture was taken keeps it out.
@@ -680,8 +710,8 @@ export class BrowserSteps {
       steps.codeUntil = this.now() + CODE_LATCH_MS;
       steps.codeUrl = null;
       const target = this.target(call);
-      const probe = ctx?.record ? await this.ports.probe(target) : null;
-      const page = probe?.connected ? parseGeometry((await this.reader(target, probe.port)({ action: "evaluate", script: PAGE_SCRIPT }))?.data?.result) : null;
+      const probe = ctx?.record ? await this.probe(target) : null;
+      const page = probe?.connected ? parseGeometry((await this.reader(target, probe)({ action: "evaluate", script: PAGE_SCRIPT }))?.data?.result) : null;
       if (page) steps.codeUrl = pageKey(page.url);
     }
     if (!ctx?.record || !this.evidence) return null;
