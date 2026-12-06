@@ -1,5 +1,5 @@
-import { useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowUpRight, ChevronRight, Laptop, Search, X } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { ArrowUpRight, ChevronRight, ChevronsUpDown, Laptop, Search, UserRound, X } from "lucide-react";
 import { cloudColor } from "@/lib/cloud-look";
 import { placeInitials } from "@/lib/places";
 import { cn } from "@/lib/cn";
@@ -52,7 +52,10 @@ export function AppIcon({ size }: { size: number }) {
 
 export function YouAvatar({ size }: { size: number }) {
   const { profile } = useYou();
-  return <InitialsAvatar initials={profileInitials(profile)} avatarUrl={profile?.avatarUrl} size={size} fontSize={Math.round(size * 0.42)} className="bg-ink/[0.08]" />;
+  const { email } = useAccountSummary();
+  const initials = profileInitials(profile?.name?.trim() || profile?.email?.trim() ? profile : { email: email ?? undefined });
+  return <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={size} fontSize={Math.round(size * 0.42)} className="bg-ink/[0.08]"
+    fallback={initials === "?" ? <UserRound size={Math.round(size * 0.5)} aria-hidden="true" /> : undefined} />;
 }
 
 /** The place's one status line under its name: bots on This computer, power on a Cloud. */
@@ -224,7 +227,14 @@ export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, 
           const identity = lines[owner];
           return (
             <div key={owner} role="group" aria-label={identity.name} data-settings-group={owner} className={cn("flex flex-col gap-0.5", index > 0 && "mt-4")}>
-              <IdentityRow page={identity.page} current={current === identity.page} badge={identity.badge} name={identity.name} line={identity.line} narrow={narrow} onOpen={() => onOpen(identity.page)} />
+              {owner === "place" && !ctx.client ? (
+                <div className="flex min-w-0 items-center gap-1">
+                  <div className="min-w-0 flex-1">
+                    <IdentityRow page={identity.page} current={current === identity.page} badge={identity.badge} name={identity.name} line={identity.line} narrow={narrow} onOpen={() => onOpen(identity.page)} />
+                  </div>
+                  <PlaceSwitch page={current} />
+                </div>
+              ) : <IdentityRow page={identity.page} current={current === identity.page} badge={identity.badge} name={identity.name} line={identity.line} narrow={narrow} onOpen={() => onOpen(identity.page)} />}
               <div className="mt-0.5 flex flex-col gap-0.5">
                 {group.map((page) => narrow ? (
                   <button key={page.id} type="button" data-settings-page={page.id} data-settings-section={page.id} onClick={() => onOpen(page.id)}
@@ -244,6 +254,29 @@ export function SettingsNav({ ctx, place, pages, current, query, hits, keyHits, 
       </div>
       {!SIMPLE_ONLY && <AdvancedModeFooter narrow={narrow} onChange={onAdvanced} />}
     </nav>
+  );
+}
+
+/** Which place Settings shows: main's menu of the person's places, where there is more than one, and Settings opens on
+ * the same page at the place chosen. The page learns only how many places there are. */
+export function PlaceSwitch({ page }: { page: SettingsPageId | null }) {
+  const workspaces = window.ogb?.remoteClient?.active ? undefined : window.ogb?.workspaces;
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!workspaces?.settingsPlaces) return;
+    let alive = true;
+    const read = () => void workspaces.settingsPlaces!().then((next) => { if (alive) setCount(typeof next === "number" ? next : 0); }).catch(() => {});
+    read();
+    const off = workspaces.onChanged?.(read);
+    return () => { alive = false; off?.(); };
+  }, [workspaces]);
+  if (count < 2 || !workspaces?.settingsMenu) return null;
+  return (
+    <button type="button" data-settings-place-switch="" aria-haspopup="menu" aria-label={t("settings.place.switch")} title={t("settings.place.switch")}
+      onClick={() => void workspaces.settingsMenu!(page ?? "").catch(() => {})}
+      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-ink-secondary hover:bg-menu-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+      <ChevronsUpDown size={15} aria-hidden="true" />
+    </button>
   );
 }
 

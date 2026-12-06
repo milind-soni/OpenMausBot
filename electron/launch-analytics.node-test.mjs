@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { desktopPrivacy } from "./desktop-privacy.mjs";
 import { analyticsSilenced, createLaunchAnalytics, launchAnalyticsVerdict } from "./launch-analytics.mjs";
 
 const ON = { packaged: true, env: {}, onboarded: true };
@@ -131,4 +132,13 @@ test("a send that throws or rejects never reaches the launch", async () => {
     assert.doesNotThrow(() => analytics.stage("started"));
   }
   await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("Off the grid, from the workspace or OMB_OFF_THE_GRID=1, drops every launch stage, a kept choice or not", () => {
+  for (const [config, env] of [[{ privacy: { offTheGrid: true } }, {}], [{}, { OMB_OFF_THE_GRID: "1" }]]) {
+    const privacy = desktopPrivacy(() => ({ onboarding: { completedAt: "2026-12-01" }, ...config }), env);
+    assert.equal(privacy.usageData, false);
+    assert.equal(launchAnalyticsVerdict({ ...ON, choice: true, usageData: privacy.usageData, firstLaunch: false, lastVersion: "0.2.0", env }), "drop");
+  }
+  assert.equal(desktopPrivacy(() => ({ privacy: { offTheGrid: false } }), {}).usageData, true, "off again, the detailed choice is back");
 });
