@@ -1406,7 +1406,7 @@
   "keys.composio.desc": "अपने Composio प्रोजेक्ट से Gmail, GitHub, Slack, Notion और दूसरे ऐप जोड़ें।",
   "keys.composio.link": "प्रोजेक्ट कुंजी बनाएँ या कॉपी करें",
   "keys.composio.keyLabel": "Composio कुंजी",
-  "keys.composio.note": "सबसे आसान: नीचे Composio से साइन इन करें। या अपनी कोई कुंजी पेस्ट करें: निजी कुंजी (uak_), जैसे composio login के बाद Composio के CLI से, या composio.dev पर किसी प्रोजेक्ट के Settings → API Keys से प्रोजेक्ट कुंजी (ak_)। कंज़्यूमर MCP कुंजी (ck_) यहां काम नहीं करती।",
+  "keys.composio.note": "सबसे आसान: नीचे Composio से साइन इन करें। या अपनी कोई कुंजी पेस्ट करें: निजी कुंजी (uak_), जैसे composio login के बाद Composio के CLI से, या composio.dev पर किसी प्रोजेक्ट की सेटिंग्स के API Keys पेज से प्रोजेक्ट कुंजी (ak_)। कंज़्यूमर MCP कुंजी (ck_) यहां काम नहीं करती।",
   "keys.composio.signIn.button": "Composio से साइन इन करें",
   "keys.composio.signIn.waiting": "ब्राउज़र में आपका इंतज़ार है: composio.dev पर OpenMausBot को मंज़ूरी दें।",
   "keys.composio.signIn.saving": "साइन इन हो गया। आपके Composio For You ऐप्स ढूंढे जा रहे हैं…",

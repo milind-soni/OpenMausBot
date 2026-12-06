@@ -3700,7 +3700,7 @@
   "keys.composio.desc": "透過你自己的 Composio 專案連線 Gmail、GitHub、Slack、Notion 及其他應用程式。",
   "keys.composio.link": "建立或複製專案金鑰",
   "keys.composio.keyLabel": "Composio 金鑰",
-  "keys.composio.note": "最簡單：使用下方的「使用 Composio 登入」。或貼上你已有的金鑰：個人金鑰（uak_，例如執行 composio login 後來自 Composio 的 CLI），或 composio.dev 上專案的 Settings → API Keys 中的專案金鑰（ak_）。消費者 MCP 金鑰（ck_）在這裡無效。",
+  "keys.composio.note": "最簡單：使用下方的「使用 Composio 登入」。或貼上你已有的金鑰：個人金鑰（uak_，例如執行 composio login 後來自 Composio 的 CLI），或 composio.dev 上專案設定的 API Keys 頁面中的專案金鑰（ak_）。消費者 MCP 金鑰（ck_）在這裡無效。",
   "keys.composio.signIn.button": "使用 Composio 登入",
   "keys.composio.signIn.waiting": "正在瀏覽器中等你：在 composio.dev 上核准 OpenMausBot。",
   "keys.composio.signIn.saving": "已登入。正在尋找你的 Composio For You 應用程式…",

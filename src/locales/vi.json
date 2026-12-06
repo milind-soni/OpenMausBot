@@ -2546,7 +2546,7 @@
   "keys.composio.desc": "Kết nối Gmail, GitHub, Slack, Notion và các ứng dụng khác thông qua dự án Composio của chính bạn.",
   "keys.composio.link": "Tạo hoặc sao chép khóa dự án",
   "keys.composio.keyLabel": "Khóa Composio",
-  "keys.composio.note": "Dễ nhất: Đăng nhập bằng Composio ở bên dưới. Hoặc dán một khóa bạn có: khóa cá nhân (uak_), ví dụ từ CLI của Composio sau composio login, hoặc khóa dự án (ak_) từ Settings → API Keys của một dự án trên composio.dev. Khóa MCP tiêu dùng (ck_) không dùng được ở đây.",
+  "keys.composio.note": "Dễ nhất: Đăng nhập bằng Composio ở bên dưới. Hoặc dán một khóa bạn có: khóa cá nhân (uak_), ví dụ từ CLI của Composio sau composio login, hoặc khóa dự án (ak_) từ trang API Keys trong phần cài đặt của một dự án trên composio.dev. Khóa MCP tiêu dùng (ck_) không dùng được ở đây.",
   "keys.composio.signIn.button": "Đăng nhập bằng Composio",
   "keys.composio.signIn.waiting": "Đang chờ bạn trong trình duyệt: hãy chấp thuận OpenMausBot trên composio.dev.",
   "keys.composio.signIn.saving": "Đã đăng nhập. Đang tìm các ứng dụng Composio For You của bạn…",

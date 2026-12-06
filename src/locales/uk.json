@@ -1595,7 +1595,7 @@
   "keys.composio.desc": "Підключайте Gmail, GitHub, Slack, Notion та інші застосунки через власний проєкт Composio.",
   "keys.composio.link": "Створити або скопіювати ключ проєкту",
   "keys.composio.keyLabel": "Ключ Composio",
-  "keys.composio.note": "Найпростіше: Увійти через Composio нижче. Або вставте наявний ключ: особистий ключ (uak_), наприклад з CLI Composio після composio login, або ключ проєкту (ak_) із Settings → API Keys проєкту на composio.dev. Споживчий MCP-ключ (ck_) тут не працює.",
+  "keys.composio.note": "Найпростіше: Увійти через Composio нижче. Або вставте наявний ключ: особистий ключ (uak_), наприклад з CLI Composio після composio login, або ключ проєкту (ak_) зі сторінки API Keys у налаштуваннях проєкту на composio.dev. Споживчий MCP-ключ (ck_) тут не працює.",
   "keys.composio.signIn.button": "Увійти через Composio",
   "keys.composio.signIn.waiting": "Чекаємо на вас у браузері: підтвердьте OpenMausBot на composio.dev.",
   "keys.composio.signIn.saving": "Ви увійшли. Шукаємо ваші застосунки Composio For You…",

@@ -24,7 +24,7 @@
   "connectedWorkspaces.forgetError": "فراموش کردن محیط ممکن نشد. دوباره تلاش کنید.",
   "connectedWorkspaces.createError": "ایجاد محیط ممکن نشد. پوشه داده را بررسی کنید، سپس دوباره تلاش کنید.",
   "keys.composio.keyLabel": "کلید Composio",
-  "keys.composio.note": "ساده‌ترین راه: ورود با Composio در پایین. یا کلیدی را که دارید جای‌گذاری کنید: کلید شخصی (uak_)، مثلاً از CLI ‏Composio پس از composio login، یا کلید پروژه (ak_) از Settings → API Keys یک پروژه در composio.dev. کلید MCP مصرف‌کننده (ck_) اینجا کار نمی‌کند.",
+  "keys.composio.note": "ساده‌ترین راه: ورود با Composio در پایین. یا کلیدی را که دارید جای‌گذاری کنید: کلید شخصی (uak_)، مثلاً از CLI ‏Composio پس از composio login، یا کلید پروژه (ak_) از صفحهٔ API Keys در تنظیمات یک پروژه در composio.dev. کلید MCP مصرف‌کننده (ck_) اینجا کار نمی‌کند.",
   "keys.composio.signIn.button": "ورود با Composio",
   "keys.composio.signIn.waiting": "در مرورگر منتظر شماست: OpenMausBot را در composio.dev تأیید کنید.",
   "keys.composio.signIn.saving": "وارد شدید. در حال یافتن برنامه‌های Composio For You شما…",

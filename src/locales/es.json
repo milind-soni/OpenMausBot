@@ -2889,7 +2889,7 @@
   "keys.composio.desc": "Conecta Gmail, GitHub, Slack, Notion y otras apps mediante tu propio proyecto de Composio.",
   "keys.composio.link": "Crear o copiar una clave de proyecto",
   "keys.composio.keyLabel": "Clave de Composio",
-  "keys.composio.note": "Lo más fácil: Iniciar sesión con Composio, abajo. O pega una clave que tengas: una clave personal (uak_), por ejemplo de la CLI de Composio tras composio login, o una clave de proyecto (ak_) de Settings → API Keys de un proyecto en composio.dev. La clave MCP de consumidor (ck_) no funciona aquí.",
+  "keys.composio.note": "Lo más fácil: Iniciar sesión con Composio, abajo. O pega una clave que tengas: una clave personal (uak_), por ejemplo de la CLI de Composio tras composio login, o una clave de proyecto (ak_) de la página API Keys de la configuración de un proyecto en composio.dev. La clave MCP de consumidor (ck_) no funciona aquí.",
   "keys.composio.signIn.button": "Iniciar sesión con Composio",
   "keys.composio.signIn.waiting": "Esperándote en el navegador: aprueba OpenMausBot en composio.dev.",
   "keys.composio.signIn.saving": "Sesión iniciada. Buscando tus apps de Composio For You…",

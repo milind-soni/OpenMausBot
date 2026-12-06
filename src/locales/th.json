@@ -4212,7 +4212,7 @@
   "keys.composio.desc": "เชื่อมต่อ Gmail, GitHub, Slack, Notion และแอปอื่น ๆ ผ่านโปรเจกต์ Composio ของคุณ",
   "keys.composio.link": "สร้างหรือคัดลอกคีย์โปรเจกต์",
   "keys.composio.keyLabel": "คีย์ Composio",
-  "keys.composio.note": "ง่ายที่สุด: เข้าสู่ระบบด้วย Composio ด้านล่าง หรือวางคีย์ที่คุณมี: คีย์ส่วนตัว (uak_) เช่น จาก CLI ของ Composio หลัง composio login หรือคีย์โปรเจกต์ (ak_) จาก Settings → API Keys ของโปรเจกต์บน composio.dev คีย์ MCP สำหรับผู้บริโภค (ck_) ใช้ที่นี่ไม่ได้",
+  "keys.composio.note": "ง่ายที่สุด: เข้าสู่ระบบด้วย Composio ด้านล่าง หรือวางคีย์ที่คุณมี: คีย์ส่วนตัว (uak_) เช่น จาก CLI ของ Composio หลัง composio login หรือคีย์โปรเจกต์ (ak_) จากหน้า API Keys ในการตั้งค่าของโปรเจกต์บน composio.dev คีย์ MCP สำหรับผู้บริโภค (ck_) ใช้ที่นี่ไม่ได้",
   "keys.composio.signIn.button": "เข้าสู่ระบบด้วย Composio",
   "keys.composio.signIn.waiting": "กำลังรอคุณในเบราว์เซอร์: อนุมัติ OpenMausBot บน composio.dev",
   "keys.composio.signIn.saving": "เข้าสู่ระบบแล้ว กำลังหาแอป Composio For You ของคุณ…",
