@@ -47,14 +47,14 @@ const names = (text: string, app: { slug: string; label: string }) =>
   [app.label, app.slug].some((name) => new RegExp(`(^|[^\\p{L}\\p{N}])${escaped(name)}($|[^\\p{L}\\p{N}])`, "iu").test(text));
 const routineAsk = (message: Message) => message.role === "bot" && message.kind === "text" && message.automation?.needsYou === true && message.automation.copyOf === undefined;
 
-/** Returns how many questions it settled: those naming `slug` whose every named app is connected now. */
-export async function settleRoutineAppAsks(deps: RoutineAppAsksDeps, slug: string): Promise<number> {
-  const app = slug.toLowerCase();
+/** Returns how many questions it settled: those naming one of `slugs` whose every named app is connected now. */
+export async function settleRoutineAppAsks(deps: RoutineAppAsksDeps, slugs: readonly string[]): Promise<number> {
+  const apps = new Set(slugs.map((slug) => slug.toLowerCase()));
   const since = deps.now() - NEEDS_YOU_WINDOW_MS;
   const asks = deps.threadsWithCards(since).flatMap((threadId) => deps.messagesFor(threadId).flatMap((message) => {
     if (message.at < since || !routineAsk(message)) return [];
     const named = deps.apps.filter((one) => names(message.text ?? "", one)).map((one) => one.slug.toLowerCase());
-    return named.includes(app) ? [{ threadId, id: message.id, named }] : [];
+    return named.some((one) => apps.has(one)) ? [{ threadId, id: message.id, named }] : [];
   }));
   if (!asks.length) return 0;
   const connected = await deps.connected([...new Set(asks.flatMap((ask) => ask.named))]);
@@ -73,22 +73,20 @@ type ServiceStatus = { connected?: boolean; accounts?: ReadonlyArray<{ alias?: s
 
 /** The host's two moments an account connects: a connect card's own check, and Settings asking about apps it is connecting. */
 export function createConnectCardSettle(deps: ConnectCardSettleDeps & { routineAsks?: Pick<RoutineAppAsksDeps, "apps" | "connected"> }) {
-  const asks = (slug: string) => {
-    if (deps.routineAsks) void settleRoutineAppAsks({ ...deps, ...deps.routineAsks }, slug).catch((error) => console.warn("[connect] could not settle automation questions:", error));
+  const asks = (slugs: string[]) => {
+    if (deps.routineAsks && slugs.length) void settleRoutineAppAsks({ ...deps, ...deps.routineAsks }, slugs).catch((error) => console.warn("[connect] could not settle automation questions:", error));
   };
   return {
     card(slug: string, alias?: string) {
-      asks(slug);
+      asks([slug]);
       return settleOpenConnectCards(deps, slug, alias);
     },
     services(services: Record<string, ServiceStatus>) {
       for (const [slug, service] of Object.entries(services)) {
-        if (service?.connected) {
-          settleOpenConnectCards(deps, slug);
-          asks(slug);
-        }
+        if (service?.connected) settleOpenConnectCards(deps, slug);
         for (const account of service?.accounts ?? []) if (account.alias && /^active$/i.test(account.status)) settleOpenConnectCards(deps, slug, account.alias);
       }
+      asks(Object.keys(services).filter((slug) => services[slug]?.connected));
     },
   };
 }

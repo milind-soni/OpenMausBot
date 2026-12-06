@@ -93,7 +93,7 @@ describe("connecting an app settles a routine's question that asked for it", () 
     const h = harness(threads);
     const asked: string[][] = [];
     const connected = async (slugs: string[]) => { asked.push(slugs); return new Set(slugs.filter((slug) => slug !== "github")); };
-    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected }, "GMAIL")).toBe(1);
+    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected }, ["GMAIL"])).toBe(1);
     expect(asked).toEqual([["gmail", "googlesheets"]]);
     expect(asking(threads)).toEqual(["copy", "old", "other", "unnamed"]);
   });
@@ -101,7 +101,7 @@ describe("connecting an app settles a routine's question that asked for it", () 
   it("keeps a question open while another app it names is still not connected", async () => {
     const threads = { a: [ask("both", "Reconnect Gmail and Google Sheets")] };
     const h = harness(threads);
-    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected: async () => new Set(["gmail"]) }, "gmail")).toBe(0);
+    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected: async () => new Set(["gmail"]) }, ["gmail"])).toBe(0);
     expect(asking(threads)).toEqual(["both"]);
   });
 
@@ -109,7 +109,7 @@ describe("connecting an app settles a routine's question that asked for it", () 
     const threads = { a: [ask("x", "Check the gmailbox export")] };
     const h = harness(threads);
     let read = false;
-    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected: async () => { read = true; return new Set(["gmail"]); } }, "gmail")).toBe(0);
+    expect(await settleRoutineAppAsks({ ...h.deps, apps: APPS, connected: async () => { read = true; return new Set(["gmail"]); } }, ["gmail"])).toBe(0);
     expect(read).toBe(false);
   });
 
