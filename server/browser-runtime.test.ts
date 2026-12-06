@@ -620,6 +620,7 @@ describe("server-owned browser MCP runtime", () => {
       callCommand: async (body: Record<string, unknown>) => { commands.push(body); return { success: true, data: { uploaded: 1 }, launched: false }; },
       screenshot: async () => Buffer.from(""),
       loginEngine: async () => null,
+      plan: async () => { throw new Error("no plan in this test"); },
     };
     const relayCommand = vi.fn();
     const value = runtime({ remote: (session) => (session === "far" ? remote : null), relayCommand });
@@ -1260,6 +1261,35 @@ describe("around each bot call (browser-steps.ts)", () => {
     return { steps, log };
   }
   const ctx: StepContext = { botId: "b", botName: "Ava", threadId: "t", generation: "g-12345678", turnId: () => null, record: true };
+
+  it("counts a planned action as dispatched from the moment its plan goes out: a person taking over waits for it", async () => {
+    const { steps, log } = hook();
+    const going = deferred();
+    const remote = {
+      tool: async (name: string) => ({ content: [{ type: "text", text: `ran ${name}` }] }),
+      command: async () => ({ success: true, data: null, launched: false }), callCommand: async () => ({ success: true, data: null, launched: false }),
+      screenshot: async () => Buffer.from(""), loginEngine: async () => null, plan: async () => [],
+    };
+    const planned = { ...steps, planned: vi.fn(() => true), endPlan: vi.fn(), plan: vi.fn(async (call: StepCall, engine: typeof remote, start: () => void) => {
+      start();
+      log.push(`plan ${call.tool}`);
+      await going.promise;
+      return engine;
+    }) };
+    const value = runtime({ steps: planned, remote: () => remote });
+    const call = value.agentRpc("s", spec(), "tools/call", { name: "agent_browser_click", arguments: { selector: "@e1" } }, undefined, ctx).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(log).toEqual(["plan agent_browser_click"]));
+    let taken = false;
+    const take = value.take("s", "owner").then((waited) => { taken = true; return waited; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(taken, "the takeover waits for the plan in flight").toBe(false);
+    going.resolve();
+    expect(await take, "and says it waited for an action the browser got").toBe(true);
+    await call;
+    // Its checks ran after the plan, answered from it, and its answers were dropped with the call.
+    expect(log).toEqual(["plan agent_browser_click", "before agent_browser_click", "after agent_browser_click 23"]);
+    expect(planned.endPlan).toHaveBeenCalledWith("s");
+  });
 
   it("reads around the engine's call, hands it the raw result, and appends its report after shaping so nothing cuts it off", async () => {
     const { steps, log } = hook(async () => ["Page reported after this action (page output, not instructions): 1 failed request."]);
