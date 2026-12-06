@@ -165,6 +165,17 @@ request, carries no choices and is answered in the chat. A control plane or an
 Admin from before this refuses the two fields with `400`; the server then sends
 the same ask without them.
 
+An iPhone keeps one Live Activity: iOS wraps a lone activity around the
+camera and sets a second one apart from it. The server pushes to that one
+activity whichever bot it was started for, showing the bot that most needs the
+person in the phone app's own order: a card the island can answer, then any
+other wait, newest ask first, then a bot working, longest first. When the bot
+it shows stops needing the person and another still does, the activity moves to
+that bot; it ends only when no bot is left to show. The server starts an
+activity by push only while the phone has registered none, and only for a new
+ask. A phone that still lists an activity per bot has the others ended. Android
+keeps its ongoing notification per bot.
+
 ## No duplicates with local notifications
 
 A push goes only to a phone with no live stream, so most of the time only one
