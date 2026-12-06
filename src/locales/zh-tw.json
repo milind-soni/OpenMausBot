@@ -13232,7 +13232,7 @@
   "inbox.settled.readTitle": "已讀",
   "inbox.settled.closed": "已關閉",
   "inbox.filter.read": "已讀",
-  "insights.planValue": "你的方案估計價值 {cost}",
+  "insights.planValue": "方案涵蓋的用量估計價值 {cost}",
   "insights.onPlan": "方案內",
   "insights.onPlanNotBilled": "方案內 · 不計費",
   "insights.onPlanAmount": "方案內 {cost}",
