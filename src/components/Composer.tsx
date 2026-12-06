@@ -63,6 +63,7 @@ import {
   imageBytesLeft,
   imageSlotsLeft,
   imagesThatFit,
+  instanceTakesImages,
   replyTargetTakesFocus,
   isLongPaste,
   pasteAttachment,
@@ -293,10 +294,7 @@ export function Composer({
   const commandListRef = useRef<HTMLDivElement>(null);
 
   const botSupportsImages = (candidate?: Bot) =>
-    Boolean(
-      candidate &&
-        state.instances.find((i) => i.instanceId === candidate.modelSelection.instanceId)?.capabilities?.images,
-    );
+    Boolean(candidate && instanceTakesImages(state.instances, candidate.modelSelection.instanceId));
   const imageTargetsSupport = (message: string, mode: "chat" | "goal") => {
     if (!group) return botSupportsImages(bot);
     if (mode === "goal") {
