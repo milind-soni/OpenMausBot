@@ -93,3 +93,15 @@ it("uses the default Codex entry when a saved fleet lists other engines but omit
   expect(localLiveCodex(partial, true, "linux")).toMatchObject({ cli: "codex" });
   expect(localLiveCodex({ instances: { codex: { driver: "codex", enabled: false } } } as unknown as AppConfig, true, "linux")).toBeNull();
 });
+
+it("does not fall back to the default CLI when a Codex endpoint is saved under a generated id", () => {
+  const endpointOnly = {
+    instances: {
+      "codex-endpoint-fixture": {
+        driver: "codex",
+        config: { endpoint: { url: "https://gateway.example/v1", models: ["gateway-model"] } },
+      },
+    },
+  } as unknown as AppConfig;
+  expect(localLiveCodex(endpointOnly, true, "linux")).toBeNull();
+});

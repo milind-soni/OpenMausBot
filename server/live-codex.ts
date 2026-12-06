@@ -28,13 +28,25 @@ export interface LiveCodexCli {
 /** Hosts that can run the Codex CLI for Live SDP; WebRTC audio stays on the caller's device. */
 const CODEX_VOICE_PLATFORMS: ReadonlySet<string> = new Set(["darwin", "win32", "linux"]);
 
+function liveCodexRefused(config: unknown): boolean {
+  const options = config as { authMode?: string; endpoint?: unknown; managed?: unknown } | undefined;
+  return options?.authMode === "chatgpt-plan" || Boolean(options?.endpoint) || Boolean(options?.managed);
+}
+
 /** The in-app ChatGPT plan sign-in is never used for voice: its terms do not cover audio. */
 export function localLiveCodex(cfg: AppConfig, allowed: boolean, platform: string = process.platform): LiveCodexCli | null {
   if (!allowed || !CODEX_VOICE_PLATFORMS.has(platform)) return null;
-  const instance = instanceConfigs(cfg).codex ?? DEFAULT_FLEET.codex;
+  let instance = instanceConfigs(cfg).codex;
+  if (!instance) {
+    const blocksFallback = Object.values(cfg.instances ?? {}).some(
+      (entry) => entry?.driver === "codex" && liveCodexRefused(entry.config),
+    );
+    if (blocksFallback) return null;
+    instance = DEFAULT_FLEET.codex;
+  }
   if (instance?.driver !== "codex" || instance.enabled === false) return null;
   const options = instance.config as { cli?: string; authMode?: string; endpoint?: unknown; managed?: unknown } | undefined;
-  if (options?.authMode === "chatgpt-plan" || options?.endpoint || options?.managed) return null;
+  if (liveCodexRefused(options)) return null;
   return { cli: options?.cli || "codex", environment: instance.environment };
 }
 
