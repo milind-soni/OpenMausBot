@@ -243,6 +243,14 @@ element's job and never a pixel value:
   of the controls beside it and gives way first: the thread's name shortens,
   then steps out of the pill, then the bot's name shortens. The controls never
   wrap under it and never shrink below their tap size.
+- **Replies use the phone's width.** On a desktop or tablet a bubble stops at
+  560px and 80% of the column (82px short of its far edge in Simple mode);
+  below 768px a bot's bubble grows to 96% (12px short of the column),
+  formatted replies and table cards take the whole column, and the person's
+  own bubble stops at 88% (44px from the start edge) so the two sides stay
+  distinct. Hover-only message actions float over the row's corner on touch
+  screens and narrow windows instead of holding empty gutter width at rest,
+  making room below the bubble while raw view or read-aloud holds them open.
 - **Group with space before you group with lines.** Add a divider only between
   groups that space alone can't separate. Never a divider under a heading.
 - **No cards inside cards.** If a card needs sections, use spacing and a group
@@ -283,16 +291,18 @@ element's job and never a pixel value:
   ring at rest and gets it back on hover and focus.
 - **Simple's chat header has no band.** The transcript runs up to the
   window's top edge under the floating pill and buttons and fades in, in even
-  steps, over the header's 60px (a mask on the scroller, so any skin's ground
-  shows through). A solid band cut messages off at the header; the floating
-  controls already carry their own lift. Advanced keeps its band.
+  steps, over the header's 60px (over its bottom 12px on a phone, so nothing
+  shows behind the controls across the narrow row; a mask on the scroller, so
+  any skin's ground shows through). A solid band cut messages off at the
+  header; the floating controls already carry their own lift. Advanced keeps
+  its band, fading out over its bottom 12px on a phone.
 - **The composer is cut into the transcript.** Plain canvas starts at the
   composer's middle, so a message scrolling under it runs on into the corners
   around the composer's top half and meets its curve; the composer's lower half
   and the strip under it sit on solid canvas, and nothing shows below it.
   Starting that canvas at the composer's top edge cut messages off in a
-  straight line and squared off its corners. Simple's phone row, whose + stands
-  apart from the pill, keeps canvas from its top edge.
+  straight line and squared off its corners. The phone row, whose + stands
+  apart from the pill in both modes, keeps canvas from its top edge.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:
