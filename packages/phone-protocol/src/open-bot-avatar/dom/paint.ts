@@ -158,11 +158,12 @@ const isMark = (shape: FrameShape) => shape.key.startsWith('mark-');
 
 /**
  * Paint one frame `size` CSS pixels wide. `fill` and `ink` override the frame's colors with any
- * canvas color. A `fluffy` body falls back to flat where fluffy can't be drawn.
+ * canvas color. A `fluffy` body falls back to flat where fluffy can't be drawn. MausBot: returns
+ * whether the frame shows the material asked for, false when it painted nothing or fell back to flat.
  */
-export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: number, fill = frame.color, ink = frame.ink, material: AvatarMaterial = 'flat') {
+export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: number, fill = frame.color, ink = frame.ink, material: AvatarMaterial = 'flat'): boolean {
   const { canvas, ctx } = surface;
-  if (!ctx || size <= 0) return;
+  if (!ctx || size <= 0) return false;
   const dpr = window.devicePixelRatio || 1;
   const scale = (size / 100) * dpr;
   const layout = `${size}|${dpr}`;
@@ -238,4 +239,6 @@ export function paintCanvas(surface: CanvasSurface, frame: AvatarFrame, size: nu
       ctx.fillStyle = fill;
     }
   }
+  // A body shrunk into a mark, or one with no surface to coat, shows no coat as asked.
+  return !finish || !volume || bodyScale <= 0.001 || coat !== null;
 }
