@@ -255,9 +255,10 @@ its change can break Windows first
   Windows jobs run, or what decides how the Windows shards run (`ci.yml`,
   `ci-scope.mjs`, the host e2e list, the shard weights, the retry list and
   runner, `server/testing/host-timeout.ts`). The rest of the desktop app
-  (`electron/`), a `package.json` change without a lockfile change and the
-  macOS-only smokes no longer count by path: a changed line of Windows code in
-  them still does (below);
+  (`electron/`, except the computer-control modules the Windows CUA smoke
+  starts, the Windows computer control area above), a `package.json` change
+  without a lockfile change and the macOS-only smokes no longer count by path:
+  a changed line of Windows code in them still does (below);
 - it changes one of the e2e files the Windows shards also run
   (`scripts/testing/host-e2e.ts`);
 - an added or removed line of its code (not docs or translations), its
@@ -286,11 +287,15 @@ Seventeen e2e files took more than about 150 seconds each on a Linux shard
 (run 47645336124, December 6 2026), together about a fifth of the suite
 (`PR_DEFERRED_E2E` in `scripts/ci-scope.mjs`). A pull request runs one of them
 only when its change reaches that file's own code (`prDeferredE2e`): the test
-file itself, what it loads (`scripts/ci-import-graph.mjs`) without following
-the server it starts (`server/index.ts` loads nearly all of the server) and
-less what every e2e fixture loads (`scripts/control-omb.ts`,
+file itself; any file whose name starts with the test's (`electron/one-home-main.mjs`
+for `one-home.e2e`, `server/limit-resets.ts` for `limit-reset.e2e`); the paths
+listed with it, for the code it reaches only through the server it starts or
+its fixture (`server/routine` for the routine retries, `server/runtime/` for the
+coordination files); and what it loads (`scripts/ci-import-graph.mjs`) without
+following the server it starts (`server/index.ts` loads nearly all of the
+server) and less what every e2e fixture loads (`scripts/control-omb.ts`,
 `scripts/testing/cloud-send-fixture.ts`, `scripts/testing/own-home-fixture.ts`
-and the tests' setup), and any file but code beside those. A change to
+and the tests' setup), with any file but code beside those. A change to
 `server/delta-context.ts` runs `server/delta-context.e2e.test.ts`; a change to
 `server/index.ts` alone does not. The rest wait for main's push run, the
 nightly run and the release lane, which run every file; so a break only they

@@ -448,7 +448,8 @@ export function codeOfLine(text, file = "") {
  * an e2e file the Windows shards also run (`hostE2e`), or a changed line in `lines` (`git diff -U0` of its code). */
 export function windowsReason({ files, labels = [], hostE2e = [], lines = () => [] }) {
   if (labels.includes(WINDOWS_LABEL)) return `the "${WINDOWS_LABEL}" label`;
-  const file = files.find((path) => WINDOWS_PATH.test(path) || hostE2e.includes(path));
+  // The Electron modules that start computer control run on Windows in the Windows CUA smoke, which needs the Windows jobs.
+  const file = files.find((path) => WINDOWS_PATH.test(path) || areaOf(path) === "windows-computer-control" || hostE2e.includes(path));
   if (file) return file;
   let changed;
   try {
@@ -551,33 +552,50 @@ export function vitestMatrix(oses, { lane = "main", skip = [] } = {}) {
 }
 
 /** The e2e files of more than about 150 seconds on a Linux shard (run 47645336124, Dec 6 2026, before the tests were
- * made faster), which a pull request runs only when it changes what they exercise (prDeferredE2e). Main, merge groups,
- * the nightly run and the release lane run them always. cloud-team.e2e and the other e2e files stay on every pull
- * request. */
-export const PR_DEFERRED_E2E = [
-  "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts", "server/cloud-lending-memory.e2e.test.ts",
-  "server/automatic-recovery.e2e.test.ts", "server/group-local-vm.e2e.test.ts", "server/parallel-threads.e2e.test.ts",
-  "server/room-coordination.e2e.test.ts", "server/limit-reset.e2e.test.ts", "server/automation-reports.e2e.test.ts",
-  "server/one-home.e2e.test.ts", "server/routine-recovery.e2e.test.ts", "server/outside-lineage.e2e.test.ts",
-  "server/phone-shared-vm.e2e.test.ts", "server/runtime-roots.e2e.test.ts", "server/context-compaction.e2e.test.ts",
-  "server/surface-pins.e2e.test.ts", "server/own-home.e2e.test.ts",
-];
+ * made faster), which a pull request runs only when it changes what they exercise (prDeferredE2e), each with the paths
+ * it exercises that its imports do not show: the server code it reaches only through the server it starts, and what
+ * its fixture wires in. Main, merge groups, the nightly run and the release lane run them always. cloud-team.e2e and
+ * the other e2e files stay on every pull request. */
+export const PR_DEFERRED_E2E = {
+  "server/delta-context.e2e.test.ts": ["server/runtime/", "server/coordinator.ts"],
+  "server/direct-coordination.e2e.test.ts": ["server/runtime/", "server/coordinator.ts", "server/team-coordination-rules.ts"],
+  "server/cloud-lending-memory.e2e.test.ts": ["server/lending-memory", "server/cloud-lending", "server/host/cloud-lending", "connector/"],
+  "server/automatic-recovery.e2e.test.ts": ["server/runtime/", "server/limit-failover.ts"],
+  "server/group-local-vm.e2e.test.ts": ["server/container-", "server/local-vm"],
+  "server/parallel-threads.e2e.test.ts": ["server/auto-vm-claims.ts", "server/host/browser-seats.ts"],
+  "server/room-coordination.e2e.test.ts": ["server/runtime/", "server/coordinator.ts", "server/team-coordination-rules.ts"],
+  "server/limit-reset.e2e.test.ts": ["server/limit-", "src/lib/limit-reset"],
+  "server/automation-reports.e2e.test.ts": ["server/routine"],
+  "server/one-home.e2e.test.ts": ["electron/one-home", "server/move-", "server/cloud-send"],
+  "server/routine-recovery.e2e.test.ts": ["server/routine"],
+  "server/outside-lineage.e2e.test.ts": ["server/host/outside-"],
+  "server/phone-shared-vm.e2e.test.ts": ["server/host/shared-vm-control.ts", "server/container-"],
+  "server/runtime-roots.e2e.test.ts": ["server/container-"],
+  "server/context-compaction.e2e.test.ts": ["server/compaction", "server/host/conversation-compaction.ts"],
+  "server/surface-pins.e2e.test.ts": ["server/surface.ts", "server/local-computer"],
+  "server/own-home.e2e.test.ts": ["electron/own-home", "server/own-home", "scripts/testing/own-home-fixture.ts", "server/move-"],
+};
 
 /** What every e2e fixture loads to start servers and drive them, and every test's setup: a change there reaches every
  * e2e file alike, and the lighter ones a pull request still runs test it. */
 const E2E_HARNESS = ["scripts/control-omb.ts", "scripts/testing/cloud-send-fixture.ts", "scripts/testing/own-home-fixture.ts", ...TEST_SETUP];
 
-/** The deferred e2e files a pull request leaves to main: each one none of whose own code `files` changes. A file's own
- * code is what it loads (`graph`, ci-import-graph.mjs), the server it starts not followed (server/index.ts loads nearly
- * all of the server), less what the harness loads; and anything but code beside that. The test file itself counts. */
-export function prDeferredE2e(files, graph) {
+/** The deferred e2e files a pull request leaves to main: each one whose own code `files` does not change. Its own code
+ * is the test file itself; any file whose name starts with the test's (server/one-home.e2e.test.ts: electron/one-home-
+ * main.mjs, server/limit-reset.e2e.test.ts: server/limit-resets.ts); the paths listed with it; and what it loads
+ * (`graph`, ci-import-graph.mjs), the server it starts not followed (server/index.ts loads nearly all of the server),
+ * less what the shared harness loads, with anything but code beside that. */
+export function prDeferredE2e(files, graph, deferred = PR_DEFERRED_E2E) {
   const stop = new Set(["server/index.ts"]);
   const harness = new Set(graph.closure(E2E_HARNESS, { stop }));
-  return PR_DEFERRED_E2E.filter((test) => {
+  const name = (file) => file.split("/").pop();
+  return Object.entries(deferred).filter(([test, paths]) => {
+    const stem = name(test).replace(/\.e2e\.test\.ts$/, "");
     const own = new Set(graph.closure([test], { stop }).filter((file) => !harness.has(file)));
     const folders = new Set([...own].map((file) => dirname(file)));
-    return !files.some((file) => own.has(file) || (!CODE.test(file) && folders.has(dirname(file))));
-  });
+    return !files.some((file) => own.has(file) || name(file).startsWith(stem) || paths.some((path) => file.startsWith(path))
+      || (!CODE.test(file) && folders.has(dirname(file))));
+  }).map(([test]) => test);
 }
 
 /** What ci.yml runs for a scope on an event whose suite covers `oses`: the
