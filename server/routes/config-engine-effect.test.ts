@@ -78,7 +78,7 @@ describe("saving config and the engines' status", () => {
       sharedComputerControl: { close: () => {} },
       hostedModels: false,
       cloudHome: false,
-      sharedMembership: () => false,
+      composioProjectShared: () => false,
       lendingEnabled: () => true,
       providerConfigs: () => ({}),
       localVmIdleMs: () => (deps.cfg.localVm?.idleTimeoutMinutes ?? 480) * 60_000,
