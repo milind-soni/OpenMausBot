@@ -31,8 +31,9 @@ function world({ version = "0.1.121", target = "0.1.130", record = file(), ...si
     ...signals,
   };
   w.quiet = createQuietInstall({
-    updater: { installable: () => (w.target ? { version: w.target } : null), install: () => { w.installs.push(w.target); w.target = null; } },
-    signals: { locked: () => w.locked, idleMs: () => w.idleMs, typedAt: () => w.typedAt, shown: () => w.shown, busy: () => w.busy, work: () => w.work() },
+    updater: { installable: () => (w.target ? { version: w.target } : null), install: () => { if (w.installError) throw w.installError; w.installs.push(w.target); w.target = null; } },
+    signals: { locked: () => w.locked, idleMs: () => w.idleMs, typedAt: () => w.typedAt, shown: () => w.shown, busy: () => w.busy, work: () => w.work(), ...(w.hold ? { hold: () => w.hold() } : {}),
+      ...(w.release ? { release: () => w.release() } : {}) },
     record, version, now: () => clock,
   });
   return w;
@@ -70,6 +71,40 @@ test("never while a bot's turn runs on this computer's server", async () => {
   assert.deepEqual(w.installs, []);
   w.work = async () => null;
   assert.equal(await w.quiet.look(), true, "once the turn is over it goes");
+});
+
+test("installs only once this computer's server holds its restart: a turn that started after the last look keeps it waiting", async () => {
+  let held = false;
+  const w = world({ hold: async () => held });
+  assert.equal(await w.quiet.look(), false);
+  assert.deepEqual(w.installs, []);
+  assert.equal(w.record.read(), null, "a look the hold refused is not a try");
+  w.hold = async () => { throw new Error("connect ECONNREFUSED"); };
+  assert.equal(await w.quiet.look(), false);
+  held = true;
+  w.hold = async () => held;
+  assert.equal(await w.quiet.look(), true);
+  assert.deepEqual(w.installs, ["0.1.130"]);
+});
+
+test("an install that does not start lets this computer's server take turns again at once", async () => {
+  const calls = [];
+  const w = world({ hold: async () => { calls.push("hold"); return true; }, release: async () => { calls.push("release"); },
+    installError: new Error("the downloaded file is gone") });
+  assert.equal(await w.quiet.look(), false);
+  assert.deepEqual(calls, ["hold", "release"]);
+  assert.deepEqual(w.installs, []);
+});
+
+test("an install the updater later reports failed lets the hold go; a failure with no hold taken asks nothing", async () => {
+  const calls = [];
+  const w = world({ hold: async () => { calls.push("hold"); return true; }, release: async () => { calls.push("release"); } });
+  w.quiet.failed();
+  assert.deepEqual(calls, []);
+  assert.equal(await w.quiet.look(), true);
+  w.quiet.failed();
+  w.quiet.failed();
+  assert.deepEqual(calls, ["hold", "release"]);
 });
 
 test("never when the server can't say what it is doing", async () => {

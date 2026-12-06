@@ -93,7 +93,8 @@ export function groupPreview(group: Group, bots: Bot[], instances: InstanceInfo[
   if (working) return working;
   if (group.working) return t("sidebar.preview.teamWorking");
   const newest = lastPreviewable(group.messages);
-  if (!newest) return t("sidebar.preview.noMessages");
+  // An empty room says nothing under its name: a list of departments read "No messages yet" once per folder.
+  if (!newest) return "";
   const last = quotedLine(group.messages, newest, advanced);
   if (last.kind === "text" && last.role !== "user" && isClientCancellation(last.text ?? "")) {
     const stopped = t("chat.turnStopped");
