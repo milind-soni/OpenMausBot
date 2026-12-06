@@ -25,7 +25,7 @@ export function resolveRoutineResultsThread(
 }
 
 export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
-  "routineName" | "prompt" | "durationMinutes" | "timeoutMinutes" | "attachments" | "target" | "groupId" | "botId" | "runOn" | "access" | "deliver" | "sameConversation" | "computer"> {
+  "routineName" | "prompt" | "durationMinutes" | "timeoutMinutes" | "attachments" | "target" | "groupId" | "botId" | "runOn" | "access" | "deliver" | "sameConversation" | "computer" | "useLentComputer"> {
   return {
     routineName: routine.name,
     prompt: routine.prompt,
@@ -40,6 +40,7 @@ export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
     deliver: routine.deliver,
     sameConversation: routine.sameConversation ? true : undefined,
     computer: routineComputer(routine.computer, routine),
+    ...runLent(routine),
   };
 }
 
@@ -63,4 +64,17 @@ export function applyResultsInput(options: RoutineManagerOptions, routine: Routi
     throw Object.assign(new Error("Choose a visible results thread belonging to this bot"), { status: 400 });
   }
   routine.resultsThreadId = value.trim();
+}
+
+/** The opt-in a run carries, read when it is queued while the routine is on: unchecking it clears queued runs, and
+ * turning the routine off cancels them, so the occurrence that uses up a schedule keeps the opt-in it was queued with. */
+export function runLent(routine: Pick<Routine, "target" | "enabled" | "useLentComputer"> | undefined): Pick<RoutineRun, "useLentComputer"> {
+  return { useLentComputer: routine?.target === "bot" && routine.enabled && routine.useLentComputer === true ? true : undefined };
+}
+
+/** The runs of a routine that have not started lose the opt-in the moment it is unchecked; the caller tells their cards. */
+export function clearQueuedLent(runs: RoutineRun[], routineId: string): RoutineRun[] {
+  const cleared = runs.filter((run) => run.routineId === routineId && run.status === "queued" && run.useLentComputer === true);
+  for (const run of cleared) delete run.useLentComputer;
+  return cleared;
 }

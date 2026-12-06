@@ -196,8 +196,11 @@ describe("work from outside", () => {
     const plan = planChatMerge(side([{ id: "bot", threadId: "chat", tasks: [own({ outside: true })] }], [], { chat: [line("a", 1, null), line("b", 2, "a", "bot")] }),
       side([{ id: "bot", threadId: "chat", tasks: [own()] }], [], { chat: [line("a", 1, null)] }));
     expect(plan.threads).toEqual([expect.objectContaining({ threadId: "chat", outside: true })]);
-    const store = { bots: [bot], groups: [], bot: () => bot, importTranscript: () => {}, patchBot: () => null, patchGroup: () => null } as unknown as ChatStore;
+    const named: [string, string][] = [];
+    const store = { bots: [bot], groups: [], bot: () => bot, importTranscript: () => {}, patchBot: () => null, patchGroup: () => null,
+      threadChangedInPlace: (botId: string, threadId: string) => { named.push([botId, threadId]); } } as unknown as ChatStore;
     applyChatMerge(store, plan);
     expect(bot.tasks[0]!.outside).toBe(true);
+    expect(named, "changed in place, so it is named for the bot's next save").toEqual([["bot", "chat"]]);
   });
 });

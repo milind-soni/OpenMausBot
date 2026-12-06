@@ -114,6 +114,18 @@ describe("who the served UI is on its own machine", () => {
     expect(isOwnerOrAdmin({ kind: "session", id: "s", label: "l", scopes: ["admin", "client"], expiresAt: 1 })).toBe(true);
     expect(isOwnerOrAdmin(null)).toBe(false);
   });
+  it("keeps the speaker id a shared server gives the person at this computer, and never one it did not send", async () => {
+    expect(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], speaker: "loopback" })))
+      .toEqual({ kind: "loopback", speaker: "loopback" });
+    expect(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], speaker: 7 })))
+      .toEqual({ kind: "loopback" });
+    // The person at this computer always reacts as "user": a reaction key sent for them is ignored.
+    expect(await readSessionState(answer({ kind: "loopback", scopes: ["admin", "client"], reactor: "loopback" })))
+      .toEqual({ kind: "loopback" });
+    // A service caller is a bot's shell, never a person: an id sent with it is ignored.
+    expect(await readSessionState(answer({ kind: "loopback", scopes: ["client"], trust: "service", speaker: "loopback" })))
+      .toEqual({ kind: "loopback", trust: "service" });
+  });
 });
 
 describe("the profile shown for a signed-in session", () => {
@@ -184,6 +196,13 @@ describe("the default device label on the pair form", () => {
     setLocale("it");
     const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     expect(defaultDeviceLabel(ua)).toBe(itPack["pair.deviceOnOs"].replace("{browser}", itPack["pair.deviceBrowser.chrome"]).replace("{os}", itPack["pair.deviceOs.windows"]));
+  });
+
+  it("recognizes Edge's mobile user-agent tokens", () => {
+    const android = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EdgA/120.0.0.0";
+    const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 EdgiOS/120.0 Mobile/15E148 Safari/605.1.15";
+    expect(defaultDeviceLabel(android)).toBe("Edge on Android");
+    expect(defaultDeviceLabel(iphone)).toBe("Edge on iPhone");
   });
 });
 

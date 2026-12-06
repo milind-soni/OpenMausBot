@@ -10,6 +10,7 @@ import { userError } from "../user-errors.ts";
 // The Admin's Cloud page calls these with a session it opened for the person asking (a User's is a client session).
 // Every one acts on the session's own person only, and none answers with a key, a token or a path of an address.
 import type { AdminActionRow } from "../admin-activity.ts";
+import { canonicalToolkitSlug } from "../composio-project.ts";
 import type { AppConfig } from "../config.ts";
 import type { TeamConnectionsHost } from "../host/team-connections-host.ts";
 import { McpOAuthError, McpSignInError, mcpCallbackOrigin } from "../mcp-oauth.ts";
@@ -38,6 +39,32 @@ export interface TeamConnectionRouteDeps {
 
 const host = (url: string) => { try { return new URL(url).host; } catch { return null; } };
 
+/** The member a request is from: a session's own person, never the loopback or a device. */
+export function sessionPerson(auth: RequestAuth): { person: string; email: string } | null {
+  const member = auth.kind === "session" ? sessionMember(auth.session) : null;
+  return member ? { person: personKey({ id: "", email: member.member.email }), email: member.member.email } : null;
+}
+
+export type OwnAppDeps = Pick<TeamConnectionRouteDeps, "host" | "policy"> & { composio: Pick<typeof Composio, "authorizeService"> };
+
+/** Starts a person's own sign-in to an app that is theirs to connect: `{ url }` for a new tab. */
+export async function connectOwnApp(deps: OwnAppDeps, who: { person: string; email: string }, slug: string, alias?: string | null): Promise<{ status: number; body: unknown }> {
+  const refused = deps.policy?.appRefusal(slug) ?? deps.host.tierRefusal(who.person, [slug]);
+  if (refused) return { status: 403, body: { error: refused, code: "managed_policy" } };
+  if (deps.host.ownAppsNeedKey()) return { status: 409, body: { ...userError("serverError.team.ownAppsNeedKey", { team: deps.host.team?.name ?? "" }), code: "own_apps_need_key" } };
+  try {
+    const access = await deps.host.people.ensureAppsAccess(who.person, who.email);
+    if (!access) return { status: 503, body: { error: "Connected apps aren't available on this Cloud right now. Try again in a minute." } };
+    const [asThem, installation] = deps.host.via(access);
+    const started = await deps.composio.authorizeService(asThem, slug, alias ?? null, installation);
+    deps.host.people.appConnecting(who.person, slug);
+    return { status: 200, body: started };
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    return { status: typeof status === "number" && status >= 400 && status < 500 ? status : 502, body: { error: error instanceof Error ? error.message : "The app's sign-in couldn't start." } };
+  }
+}
+
 export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): RouteHandler {
   const team = deps.host.team;
   const server = (name: string) => {
@@ -52,7 +79,8 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
     if (path === CONNECTION_SCOPES_PATH) {
       if (method !== "PUT") return json(res, 405, { error: "method not allowed" });
       const body = await readBody(req);
-      const kind = body?.kind, id = typeof body?.id === "string" ? body.id.trim().toLowerCase() : "", scope = body?.scope;
+      const kind = body?.kind, raw = typeof body?.id === "string" ? body.id.trim().toLowerCase() : "", scope = body?.scope;
+      const id = kind === "app" && raw ? canonicalToolkitSlug(raw) : raw;
       if ((kind !== "app" && kind !== "mcp") || (scope !== "team" && scope !== "person") || !(kind === "app" ? APP_SLUG : MCP_NAME).test(id)) {
         return json(res, 400, { error: "Name an app or an MCP server, and who connects it: the team or each person." });
       }
@@ -62,8 +90,8 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         if (scope === "person" && !isRemoteMcpServer(found)) return json(res, 409, { error: "Only a server reached by its address can be connected by each person." });
       }
       const before = deps.host.scopes.scope(kind, id);
+      if (before !== scope || !deps.host.scopes.recorded(kind, id)) deps.host.scopes.set(kind, id, scope);
       if (before !== scope) {
-        deps.host.scopes.set(kind, id, scope);
         deps.record?.(auth, { category: kind === "mcp" ? "mcp" : "config", action: `${kind}.update`, target: { kind, id },
           changed: [scope === "person" ? "each person connects their own" : "connected for the whole team"] });
       }
@@ -78,7 +106,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
 
     if (path === MY_CONNECTIONS_PATH) {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
-      const apps = deps.host.personApps();
+      const apps = deps.host.personApps().filter((slug) => deps.host.tierAllows(person, slug));
       const access = deps.host.people.appsAccess(person);
       const states = access && apps.length ? await deps.composio.connectedServices(...deps.host.via(access)).catch(() => null) : null;
       const again = apps.length > 0 && deps.host.people.appsElsewhere(person);
@@ -111,20 +139,8 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
         return json(res, 409, { error: `${appLabel(slug)} is ${team.name}'s, connected once for everyone by an admin.` });
       }
       if (app[2] && method === "POST") {
-        const refused = deps.policy?.appRefusal(slug);
-        if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
-        if (deps.host.ownAppsNeedKey()) return json(res, 409, { ...userError("serverError.team.ownAppsNeedKey", { team: team.name }), code: "own_apps_need_key" });
-        try {
-          const access = await deps.host.people.ensureAppsAccess(person, email);
-          if (!access) return json(res, 503, { error: "Connected apps aren't available on this Cloud right now. Try again in a minute." });
-          const [asThem, installation] = deps.host.via(access);
-          const started = await deps.composio.authorizeService(asThem, slug, null, installation);
-          deps.host.people.appConnecting(person, slug);
-          return json(res, 200, started);
-        } catch (error) {
-          const status = (error as { status?: number }).status;
-          return json(res, typeof status === "number" && status >= 400 && status < 500 ? status : 502, { error: error instanceof Error ? error.message : "The app's sign-in couldn't start." });
-        }
+        const answer = await connectOwnApp(deps, { person, email }, slug);
+        return json(res, answer.status, answer.body);
       }
       if (!app[2] && method === "DELETE") {
         const access = deps.host.people.appsAccess(person);
