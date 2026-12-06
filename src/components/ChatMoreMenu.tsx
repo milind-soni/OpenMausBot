@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from "react";
-import { Bug, Copy, Cpu, Download, Gauge, ListChecks, MessagesSquare, Monitor, MoreHorizontal, RotateCcw, Search, Share, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
+import { Bug, Copy, Cpu, Download, Gauge, ListChecks, MessagesSquare, Monitor, MoreHorizontal, RotateCcw, Search, Settings, SquarePen, Star, UserPlus, UserRound, Users } from "lucide-react";
 import { currentTaskBot, openBotThread, visibleMessages, type Bot } from "@/state/store";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
@@ -234,13 +234,6 @@ export function ChatMoreMenu({ bot, phoneHeader = false }: { bot: Bot; phoneHead
 
 export const EXPORT_ITEMS = ["copy", "download"];
 
-/** The bot panel's round Share button: on a team who has access, with copying or downloading this conversation under
- * the ⋯ of its header; anywhere else a menu of those two. */
-export function ChatShareMenu({ bot, className }: { bot: Bot; className: string }): JSX.Element {
-  return useTeamName() ? <ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />
-    : <ShareMenu key={bot.threadId} bot={bot} className={className} />;
-}
-
 /** The Share button's items: Publish, then this conversation copied or downloaded. */
 const exportItems = (items: SidebarMenuItem[]): SidebarMenuItem[] => [
   ...items.filter((item) => item.key === PUBLISH_ITEM).map((item) => ({ ...item, separatorBefore: false })),
@@ -256,23 +249,6 @@ export function ExportMore({ bot }: { bot: Bot }) {
     <SidebarPopoverMenu items={exportItems(items)} ariaLabel={t("chat.more")} align="end" triggerTitle={t("chat.more")}
       triggerClassName="flex shrink-0 rounded-md p-1.5 text-ink-secondary hover:bg-ink/[0.06] hover:text-ink aria-expanded:bg-ink/[0.06]"
       renderTrigger={() => <MoreHorizontal size={16} aria-hidden="true" />} />
-  );
-}
-
-function ShareMenu({ bot, className }: { bot: Bot; className: string }) {
-  const { items } = useChatMoreItems(bot);
-  return (
-    <SidebarPopoverMenu
-      items={exportItems(items)}
-      ariaLabel={t("chat.export.heading")}
-      triggerClassName="rounded-full"
-      triggerTitle={t("chat.export.heading")}
-      renderTrigger={({ open }) => (
-        <span data-panel-share className={cn(className, open && ELEVATED_OPEN)}>
-          <Share size={16} aria-hidden="true" />
-        </span>
-      )}
-    />
   );
 }
 
@@ -299,4 +275,31 @@ export function ChatHeaderMenu({ bot }: { bot: Bot }): JSX.Element {
       )}
     />
   );
+}
+
+const PANEL_THREAD_ITEMS = ["start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
+
+const startsGroup = (items: SidebarMenuItem[]) => items.map((item, index) => ({ ...item, heading: undefined, separatorBefore: index === 0 }));
+
+/** The bot panel's one ⋯: this bot's settings, this thread's actions, then Publish and this thread copied or downloaded. */
+export function PanelMoreMenu({ bot, className, settingsOpen, onSettings }: { bot: Bot; className: string; settingsOpen: boolean; onSettings: () => void }): JSX.Element {
+  const team = useTeamName();
+  const { items } = useChatMoreItems(bot);
+  const settings: SidebarMenuItem = { key: "bot-settings", label: t("botPanel.page.settings"), icon: <Settings size={16} />, active: settingsOpen, onSelect: onSettings };
+  const thread = PANEL_THREAD_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
+  const menu = (
+    <SidebarPopoverMenu
+      items={[settings, ...startsGroup(thread), ...startsGroup(exportItems(items))]}
+      ariaLabel={t("chat.more")}
+      placement="below"
+      triggerClassName="rounded-full"
+      triggerTitle={t("chat.more")}
+      renderTrigger={({ open }) => (
+        <span data-panel-share data-panel-more className={cn(className, open && ELEVATED_OPEN)}>
+          <MoreHorizontal size={16} aria-hidden="true" />
+        </span>
+      )}
+    />
+  );
+  return team ? <><ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />{menu}</> : menu;
 }

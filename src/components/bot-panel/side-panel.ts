@@ -28,6 +28,15 @@ export const sidePanelCls = (overlay: boolean, kind: SidePanelKind) => cn(
 const LEAVE_MS = 240;
 const LEAVE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
+const HANDOFF_MS = 1200;
+let handoffUntil = 0;
+
+/** The next panel to close is about to be replaced by one that loads first (Computer): its copy holds still, so the
+ * chat keeps its width, until that panel arrives; if it never does, the copy slides out after `HANDOFF_MS`. */
+export function holdSidePanelForHandoff(): void {
+  handoffUntil = Date.now() + HANDOFF_MS;
+}
+
 function reducedMotion(doc: Document): boolean {
   return doc.documentElement.dataset.reducedMotion === "true" || doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
@@ -38,6 +47,8 @@ function reducedMotion(doc: Document): boolean {
  * or Computer) leaves no copy, or ends it. */
 export function leaveSidePanel(panel: HTMLElement): void {
   const parent = panel.parentElement, doc = panel.ownerDocument;
+  const held = Date.now() < handoffUntil;
+  handoffUntil = 0;
   if (!parent || typeof panel.animate !== "function" || reducedMotion(doc)) return;
   const position = doc.defaultView?.getComputedStyle(panel).position;
   if (position && position !== "static") return;
@@ -63,20 +74,24 @@ export function leaveSidePanel(panel: HTMLElement): void {
     if ([...parent.querySelectorAll(":scope > aside")].some((node) => !before.has(node))) return;
     parent.insertBefore(copy, next?.parentNode === parent ? next : null);
     for (const [node, top] of scrolled) node.scrollTop = top;
-    const motion = copy.animate(
+    const slide = () => copy.animate(
       [{ marginInlineEnd: "0px", opacity: 1 }, { marginInlineEnd: `${-width}px`, opacity: 0 }],
       { duration: LEAVE_MS, easing: LEAVE_EASE, fill: "forwards" },
     );
     // A panel that arrives a little later (one that loads first, like Computer) takes the room at once.
-    let arrivals: MutationObserver | null = null;
-    const done = () => { arrivals?.disconnect(); copy.remove(); };
+    let arrivals: MutationObserver | null = null, wait: ReturnType<typeof setTimeout> | undefined;
+    const done = () => { clearTimeout(wait); arrivals?.disconnect(); copy.remove(); };
+    if (held) {
+      wait = setTimeout(() => { slide().finished.then(done, done); }, HANDOFF_MS);
+    } else {
+      slide().finished.then(done, done);
+    }
     if (typeof MutationObserver === "function") {
       arrivals = new MutationObserver((changes) => {
         if (changes.some((change) => [...change.addedNodes].some((node) => node instanceof HTMLElement && node.tagName === "ASIDE"))) done();
       });
       arrivals.observe(parent, { childList: true });
     }
-    motion.finished.then(done, done);
   });
 }
 

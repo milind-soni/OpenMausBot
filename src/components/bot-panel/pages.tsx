@@ -8,13 +8,11 @@ import { t } from "@/lib/i18n";
 import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
 import { openExternalLink } from "@/lib/app-links";
-import type { Routine } from "@/lib/routines";
 import { shortPath } from "@/lib/short-path";
 import { ApiError, type Bot } from "@/state/store";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { connectAppFromBot } from "../AppGrantPrompt";
 import { ServiceIcon } from "../ServiceIcon";
-import { RoutineEditor } from "../RoutinesPage";
 import { useWorkingFolder } from "../bot-settings/AccessSection";
 import { useBotEditor } from "../bot-settings/BotEditorContext";
 import { OrgSkillsCard } from "../bot-settings/OrgSkillsCard";
@@ -24,8 +22,9 @@ import { canUseOnAllBots, onAllBots, SkillReviewDialog, skillSwitchOn, useManage
 import { useBotApps, type BotApp } from "../bot-settings/useBotApps";
 import { useChoosesVisibility, VisibilitySection } from "../bot-settings/VisibilitySection";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
-import { RoutineList } from "../routines/RoutineList";
 import { BrowserLogins } from "./browser-logins";
+import { ThreadsPage } from "./Conversations";
+import { RoutinesPage } from "./Routines";
 import { useOpenComputer, WherePage } from "./ComputerTab";
 import { SettingsPage } from "./SettingsPage";
 import { MemoryText } from "./MemoryText";
@@ -127,41 +126,6 @@ export function AppsPage({ bot, derived }: PageContext) {
           {t("botPanel.apps.connectAnother")}
         </LinkRow>
       </Card>
-    </>
-  );
-}
-
-export function RoutinesPage({ bot, derived }: PageContext) {
-  const state = useStoreSelector((s) => ({ config: s.config, routineRuns: s.routineRuns, routinesLoadState: s.routinesLoadState }), sameFields), dispatch = useStoreDispatch();
-  // Arriving with no routines means the person asked to add one, so the editor opens straight away.
-  const [editing, setEditing] = useState<Routine | "new" | null>(() => derived.botRoutines.length === 0 ? "new" : null);
-  return (
-    <>
-      <RoutineList
-        routines={derived.botRoutines}
-        runs={state.routineRuns}
-        pausedBots={state.config?.pausedBots}
-        heldBots={state.config?.heldBots}
-        loading={state.routinesLoadState === "loading" && derived.botRoutines.length === 0}
-        error={state.routinesLoadState === "error"}
-        unreadable={state.config?.routinesUnreadable}
-        onOpen={setEditing}
-        onLogs={(routine) => dispatch({ type: "showRoutines", section: "logs", botId: bot.id, routineId: routine.id })}
-        onToggle={(routine) => dispatch({ type: "updateRoutine", routineId: routine.id, patch: { enabled: !routine.enabled } })}
-      />
-      <Card>
-        <LinkRow data-panel-action="new-routine" icon={Plus} onClick={() => setEditing("new")}>{t("botPanel.routines.add")}</LinkRow>
-      </Card>
-      <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{t("botPanel.routines.ask", { name: bot.name })}</p>
-      {editing && (
-        <RoutineEditor
-          key={bot.id}
-          routine={editing === "new" ? undefined : editing}
-          bots={[bot]}
-          lockedBotId={bot.id}
-          onClose={() => setEditing(null)}
-        />
-      )}
     </>
   );
 }
@@ -429,11 +393,13 @@ function VisibilityPage({ bot }: PageContext) {
   return useChoosesVisibility() ? <VisibilitySection bot={bot} /> : null;
 }
 
-export function PageBody({ page, onOpen, editingInstructions, onEditInstructions, ...context }: PageContext & {
+export function PageBody({ page, onOpen, editingInstructions, onEditInstructions, addingRoutine, onAddingRoutine, ...context }: PageContext & {
   page: SimplePageId;
   onOpen?: (page: SimplePageId) => void;
   editingInstructions?: boolean;
   onEditInstructions?: (open: boolean) => void;
+  addingRoutine?: boolean;
+  onAddingRoutine?: (open: boolean) => void;
 }): ReactNode {
   switch (page) {
     case "settings":
@@ -443,7 +409,9 @@ export function PageBody({ page, onOpen, editingInstructions, onEditInstructions
     case "apps":
       return <AppsPage {...context} />;
     case "routines":
-      return <RoutinesPage {...context} />;
+      return <RoutinesPage {...context} adding={addingRoutine} onAdding={onAddingRoutine} />;
+    case "threads":
+      return <ThreadsPage bot={context.bot} />;
     case "visibility":
       return <VisibilityPage {...context} />;
     case "memory":
