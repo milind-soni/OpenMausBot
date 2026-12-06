@@ -7,6 +7,42 @@ const PATH_KEYS = new Set(["cwd", "pinnedCwd", "workspace", "configDir", "profil
 const FOLDER_KEYS = new Set(["cwd", "pinnedCwd"]);
 const FILE_KEYS = new Set(["path", "filePath", "localPath"]);
 const MAX_LEFT_BEHIND = 20;
+/** Top-level workspace entries a backup never carries. */
+export const EXCLUDED = new Set([ // exported so a test can add a name that a later release excludes
+  ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence",
+  // Per-turn rewind snapshots (checkpoints.ts): shadow-git history, not user data; taken again after restore.
+  "checkpoints",
+  ".openmausbot-server-child", "environment-id", "sessions.json", "tunnel-account.json",
+  "team-computers.json",
+  // Slack messages a Cloud took from the Admin (team-slack.ts): this machine's own, of no use anywhere else.
+  "team-slack-messages.json",
+  "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
+  "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "bots.before-rows.json", "groups.before-rows.json", "registry-backups", // thread rows and their copies (workspace-backup-policy.ts threadRowsFile)
+  "decider-log",
+  "cloud-owner.json",
+  "sync",
+  // "Also use my Claude Code skills": a link to the person's own ~/.claude/skills, made again on each turn.
+  "claude-user-skills",
+  // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
+  "box",
+  // The processes this machine's servers started (engine-records.ts), stopped by its next start.
+  "engine-runs",
+  // Deleted and idle conversations' dependency trees on their way out, what the orphan sweep has seen on this disk and
+  // what the idle reclaim shed (host/conversation-folder-cleanup.ts, host/orphan-sweep.ts, host/idle-reclaim.ts).
+  ".removing", "orphan-sweep.json", "idle-reclaim.json",
+  // A Team Cloud's engine homes (engine-homes/layout.ts): CLI login homes, each audience's own transcripts and the held
+  // folder, which no admin reads.
+  "engine-homes",
+  "waits.json",
+  // The data folder's format marker (data-format.ts) describes the folder it is in. Carried into a server older than the
+  // one that wrote it, it would stop that server on every start; the destination keeps its own.
+  "data-format.json",
+  // The doctor's copies of what it repaired, and the version it last ran for (doctor/backup.ts, doctor/start.ts): this
+  // folder's own history, and copies of files a backup already holds.
+  "doctor-backups", "doctor-state.json",
+  // A Cloud server's database copies for its own backup of the volume (cloud-backup-stage.ts), removed when it is packed.
+  "backup-stage",
+]);
 /** Standing instructions and memory, which name paths in prose. */
 export const INSTRUCTION_FILE = /^(?:bots\/[^/]+\/SOUL\.md|workspaces\/[^/]+\/(?:MEMORY\.md|memory\/.+\.md))$/;
 const WINDOWS_ROOT = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/;
@@ -114,4 +150,12 @@ export function restorePaths(source: string, destination: string) {
     message,
     leftBehind: (): WorkspaceLeftBehind | null => left.size || bots.size ? { bots: bots.size, paths: [...left.values()] } : null,
   };
+}
+
+/** A top-level `checkpoints/` entry inside an archive. Checkpoints stopped being backed up in the version that added
+ * them to EXCLUDED, but archives and recovery journals written before that change still record them: they must stay
+ * readable, only skipped when restoring (they can be taken again, and a destination `checkpoints` stays in place). */
+export function archiveCheckpointsEntry(path: string): boolean {
+  const folded = path.toLowerCase();
+  return folded === "checkpoints" || folded.startsWith("checkpoints/");
 }
