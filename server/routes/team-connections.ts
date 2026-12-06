@@ -49,7 +49,7 @@ export type OwnAppDeps = Pick<TeamConnectionRouteDeps, "host" | "policy"> & { co
 
 /** Starts a person's own sign-in to an app that is theirs to connect: `{ url }` for a new tab. */
 export async function connectOwnApp(deps: OwnAppDeps, who: { person: string; email: string }, slug: string, alias?: string | null): Promise<{ status: number; body: unknown }> {
-  const refused = deps.policy?.appRefusal(slug);
+  const refused = deps.policy?.appRefusal(slug) ?? deps.host.tierRefusal(who.person, [slug]);
   if (refused) return { status: 403, body: { error: refused, code: "managed_policy" } };
   if (deps.host.ownAppsNeedKey()) return { status: 409, body: { ...userError("serverError.team.ownAppsNeedKey", { team: deps.host.team?.name ?? "" }), code: "own_apps_need_key" } };
   try {
@@ -106,7 +106,7 @@ export function createTeamConnectionRoutes(deps: TeamConnectionRouteDeps): Route
 
     if (path === MY_CONNECTIONS_PATH) {
       if (method !== "GET") return json(res, 405, { error: "method not allowed" });
-      const apps = deps.host.personApps();
+      const apps = deps.host.personApps().filter((slug) => deps.host.tierAllows(person, slug));
       const access = deps.host.people.appsAccess(person);
       const states = access && apps.length ? await deps.composio.connectedServices(...deps.host.via(access)).catch(() => null) : null;
       const again = apps.length > 0 && deps.host.people.appsElsewhere(person);

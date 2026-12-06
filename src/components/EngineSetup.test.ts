@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EngineSetup, EngineUpdateNotice, installCommandFor, needsCli, needsSignIn } from "./EngineSetup";
 import { engineStatus } from "./ModelPickerFull";
-import { StoreProvider, type InstanceInfo } from "@/state/store";
+import { StoreProvider, type AppState, type InstanceInfo } from "@/state/store";
+import { StoreSourceContext, type StoreSource } from "@/state/store-context";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -377,5 +378,41 @@ describe("Ollama setup", () => {
     expect(markup).toContain("ollama pull llama3.2");
     expect(markup).toContain("Check again");
     expect(markup).not.toContain("Ollama has no models yet.");
+  });
+});
+
+describe("Claude's sign-in card", () => {
+  const claude = (extra: Partial<InstanceInfo> = {}): InstanceInfo => ({
+    instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription",
+    models: { default: "sonnet", options: [] }, snapshot: { state: "available", authenticated: false, version: "2.1.0" },
+    install: { command: { darwin: "x", linux: "x", win32: "x" }, signInCommand: "claude /login" }, ...extra,
+  } as InstanceInfo);
+  function render(engine: InstanceInfo, claudeSignIn?: "terminal" | "in-app"): string {
+    vi.stubGlobal("window", { ogb: { platform: "darwin" } });
+    const source: StoreSource = {
+      getState: () => ({ claudeSignIn } as AppState), subscribe: () => () => {}, dispatch: () => {},
+      refreshInstances: async () => {}, refreshModels: async () => {}, flushBotPatches: async () => null,
+    };
+    return renderToStaticMarkup(createElement(StoreProvider, null,
+      createElement(StoreSourceContext.Provider, { value: source }, createElement(EngineSetup, { instance: engine, intent: "cloud" }))));
+  }
+
+  it("at the computer itself, offers Terminal and the command, with no box for a code", () => {
+    const html = render(claude(), "terminal");
+    expect(html).toContain("Runs Claude Code on this computer.");
+    expect(html).toContain(">Sign in with Terminal</button>");
+    expect(html).toContain(">claude auth login</code>");
+    expect(html).toContain("Use an API key instead");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("claude /login");
+  });
+
+  it("elsewhere, opens Claude's sign-in in two steps, also when the viewer's way is not known", () => {
+    for (const way of ["in-app", undefined] as const) {
+      const html = render(claude({ authentication: { method: "paste-code", signOut: true } }), way);
+      expect(html).toContain(">Open Claude sign-in</button>");
+      expect(html).toContain("This runs <code");
+      expect(html).not.toContain("Sign in with Terminal");
+    }
   });
 });
