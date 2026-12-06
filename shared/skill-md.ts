@@ -179,6 +179,18 @@ const SKILL_SCAN_WARNING_EN: Record<SkillScanWarningCode, string> = {
   "invisible-unicode": "contains invisible Unicode characters (zero-width or bidi controls) — text you cannot see",
 };
 
+export function parseLegacySkillScanWarning(stored: string): { code: SkillScanWarningCode; path?: string } | null {
+  for (const [code, text] of Object.entries(SKILL_SCAN_WARNING_EN) as Array<[SkillScanWarningCode, string]>) {
+    if (stored === text) return { code };
+    const suffix = `: ${text}`;
+    if (stored.endsWith(suffix)) {
+      const path = stored.slice(0, -suffix.length);
+      if (path) return { code, path };
+    }
+  }
+  return null;
+}
+
 /** English phrasing for model-facing tool results and logs; UI should use i18n instead. */
 export function describeSkillScanWarning(stored: string): string {
   const parsed = parseSkillScanWarning(stored);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  describeSkillScanWarning, formatSkillScanWarning, parseSkillScanWarning, scanSkillText,
+  describeSkillScanWarning, formatSkillScanWarning, parseLegacySkillScanWarning, parseSkillScanWarning, scanSkillText,
 } from "./skill-md.ts";
 
 describe("skill scan warning wire format", () => {
@@ -16,6 +16,15 @@ describe("skill scan warning wire format", () => {
     expect(parseSkillScanWarning("pipes a download straight into a shell (curl|sh)")).toEqual({
       legacy: "pipes a download straight into a shell (curl|sh)",
     });
+  });
+
+  it("recognizes English warnings stored by older builds", () => {
+    expect(parseLegacySkillScanWarning("pipes a download straight into a shell (curl|sh) — never enable without understanding why")).toEqual({ code: "curl-pipe-sh" });
+    expect(parseLegacySkillScanWarning("references/a.md: contains a long base64-looking blob — a common wrapper for hidden instructions or payloads")).toEqual({
+      path: "references/a.md",
+      code: "base64-blob",
+    });
+    expect(parseLegacySkillScanWarning("a warning text this build does not know")).toBeNull();
   });
 
   it("keeps English prose for tool-facing describe", () => {

@@ -1,5 +1,5 @@
 import type { SkillScanWarningCode } from "../../shared/skill-md";
-import { parseSkillScanWarning } from "../../shared/skill-md";
+import { parseLegacySkillScanWarning, parseSkillScanWarning } from "../../shared/skill-md";
 import type { LocaleKey } from "@/locales";
 import { t } from "@/lib/i18n";
 
@@ -11,7 +11,12 @@ const MESSAGE_KEY: Record<SkillScanWarningCode, LocaleKey> = {
 
 export function formatSkillScanWarningForLocale(stored: string): string {
   const parsed = parseSkillScanWarning(stored);
-  if ("legacy" in parsed) return parsed.legacy;
+  if ("legacy" in parsed) {
+    const legacy = parseLegacySkillScanWarning(parsed.legacy);
+    if (!legacy) return parsed.legacy;
+    const text = t(MESSAGE_KEY[legacy.code]);
+    return legacy.path ? `${legacy.path}: ${text}` : text;
+  }
   const text = t(MESSAGE_KEY[parsed.code]);
   return parsed.path ? `${parsed.path}: ${text}` : text;
 }
