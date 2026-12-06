@@ -531,6 +531,24 @@ it("gives the server only an allow-listed environment: a secret added later, a t
   expect(dropped).not.toContain("OMB_CLOUD_BOOTSTRAP_SECRET");
 });
 
+it("passes the memory limits an Admin tunes per plan to the server, and neither the browser lever, the browser cgroup's size nor a turn limit a Cloud ignores", () => {
+  const config = cloudHomeConfiguration(contract())!;
+  const limits = { OMB_BROWSER_MAX_RUNNING: "1", OMB_IDLE_ENGINES_MAX: "1", OMB_BACKGROUND_TEXT_MAX: "1", OMB_THREAD_CACHE_MB: "32", OMB_BOT_MEMORY_MAX_MB: "900" };
+  const { server, dropped } = cloudHomeChildEnvironments(config, { ...contract(), PATH: "/usr/bin", ...limits, OMB_BROWSER_MEMORY_MAX: "auto", OMB_CLOUD_BROWSER: "home", OMB_TURNS_MAX_RUNNING: "1" }, "/data");
+  expect(server).toMatchObject(limits);
+  for (const name of ["OMB_BROWSER_MEMORY_MAX", "OMB_CLOUD_BROWSER", "OMB_TURNS_MAX_RUNNING"]) {
+    expect(server).not.toHaveProperty(name);
+    expect(dropped).toContain(name);
+  }
+});
+
+it("passes the browser sandbox's runner switch, which the Admin turns on per home, to the server", () => {
+  const config = cloudHomeConfiguration(contract())!;
+  const { server, dropped } = cloudHomeChildEnvironments(config, { ...contract(), PATH: "/usr/bin", OMB_CLOUD_BROWSER_RUNNER: "on" }, "/data");
+  expect(server).toMatchObject({ OMB_CLOUD_BROWSER_RUNNER: "on" });
+  expect(dropped).not.toContain("OMB_CLOUD_BROWSER_RUNNER");
+});
+
 it("the root supervisor runs and trusts only root's code, never the volume's or anything maus could rewrite", () => {
   const files = ["/usr/local/bin/node", "/app/dist-server/cloud-home-start.js", "/app/dist-server/index.js", "/usr/local/bin/caddy", "/app/cloud/Caddyfile"];
   const image = (overrides: Record<string, { uid: number; mode: number }> = {}) => (path: string) =>
