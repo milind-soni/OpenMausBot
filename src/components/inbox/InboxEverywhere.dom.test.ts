@@ -19,7 +19,7 @@ import { setTeamPeople } from "@/state/team-people";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { SidebarActiveThreads } from "../SidebarActiveThreads";
 import { NeedsYouButton } from "../TeamOwner";
-import { SidebarInboxRow } from "../SidebarInboxRow";
+import { SidebarInboxButton, SidebarInboxRow } from "../SidebarInboxRow";
 import { setAttentionPinned } from "./attention-pinned";
 import { InboxPanel } from "./InboxPanel";
 import { senderLabel, waitingCount } from "./inbox-view";
@@ -104,6 +104,17 @@ describe("the Inbox row", () => {
     expect(currentInboxPanel().open).toBe(false);
     await mount(row({ running: false }));
     expect(document.querySelector("[data-inbox-running]")).toBeNull();
+  });
+
+  it("is a quiet icon beside Search in Simple, its dot standing for the count", async () => {
+    setInboxView(placeView([approval]));
+    await mount(createElement(SidebarInboxButton, { className: "size-9" }));
+    expect(inboxButton()!.getAttribute("aria-label")).toBe("Inbox, 1 waiting");
+    expect(document.querySelector("[data-inbox-count]")?.getAttribute("data-inbox-count")).toBe("1");
+    expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("");
+    setInboxView(placeView([]));
+    await mount(createElement(SidebarInboxButton, { className: "size-9" }));
+    expect(document.querySelector("[data-inbox-count]")).toBeNull();
   });
 
   it("is a tile with the same count among the avatars", async () => {

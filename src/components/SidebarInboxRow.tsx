@@ -1,6 +1,7 @@
-// The one Inbox row at the top of the sidebar, on every plan and with no account: shaped like a bot's row, with what is
-// for the person as its count, its name bold while there is activity they haven't read, and a dot while any bot is at
-// work. It stays when nothing waits, with no count.
+// The Inbox at the top of the sidebar, on every plan and with no account. Simple's desktop and rail have an icon beside
+// Search, with a dot while something waits; elsewhere it is a row shaped like a bot's row, with what is for the person
+// as its count, its name bold while there is activity they haven't read, and a dot while any bot is at work. Both stay
+// when nothing waits.
 import { Inbox } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -10,13 +11,7 @@ import { useTeamPeople } from "@/state/team-people";
 import { activityUnread, forYouCount, inboxFixes } from "./inbox/inbox-view";
 import { inboxAttentionEntries, unreadConversations } from "./inbox/InboxActive";
 
-export function SidebarInboxRow({ icons, large, running, onOpened }: {
-  icons: boolean;
-  /** Simple's row, sized as its bots' rows are. */
-  large: boolean;
-  running: boolean;
-  onOpened?: () => void;
-}) {
+function useInboxEntry(onOpened?: () => void) {
   const support = useInboxSupport();
   const view = useInboxView();
   const team = useTeamPeople();
@@ -34,6 +29,32 @@ export function SidebarInboxRow({ icons, large, running, onOpened }: {
     if (open) closeInbox();
     else { openInbox(); onOpened?.(); }
   };
+  return { count, activity, shown, label, open, toggle };
+}
+
+export function SidebarInboxButton({ className }: { className: string }) {
+  const entry = useInboxEntry();
+  if (!entry) return null;
+  const { count, activity, shown, label, open, toggle } = entry;
+  return (
+    <button type="button" data-sidebar-inbox={count} data-inbox-activity={activity ? "" : undefined} aria-label={label} title={label} aria-pressed={open} onClick={toggle}
+      className={cn("relative", className, open && "bg-ink/[0.06] text-ink")}>
+      <Inbox size={16} aria-hidden="true" />
+      {(count > 0 || activity) && <span aria-hidden="true" data-inbox-count={count > 0 ? shown : undefined} className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-accent" />}
+    </button>
+  );
+}
+
+export function SidebarInboxRow({ icons, large, running, onOpened }: {
+  icons: boolean;
+  /** Simple's row, sized as its bots' rows are. */
+  large: boolean;
+  running: boolean;
+  onOpened?: () => void;
+}) {
+  const entry = useInboxEntry(onOpened);
+  if (!entry) return null;
+  const { count, activity, shown, label, open, toggle } = entry;
   const dot = running && <span data-inbox-running="" aria-hidden="true" className={cn("absolute -bottom-0.5 -right-0.5 rounded-full border-2 border-panel bg-success", icons ? "size-3" : "size-2.5")} />;
   if (icons) {
     return (
