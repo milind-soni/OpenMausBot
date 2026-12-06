@@ -704,6 +704,21 @@ const bridge = {
       return () => ipcRenderer.removeListener("cloud-send:notice-changed", handler);
     },
   } : undefined,
+  // This computer's page only (main answers nothing anywhere else): one bot moved to a server of the person's own.
+  placeMove: process.argv.includes("--omb-company-desktop=1") && isLocalPage ? {
+    state: () => ipcRenderer.invoke("place-move:state"),
+    facts: (botId, key) => ipcRenderer.invoke("place-move:facts", String(botId), String(key)),
+    start: (botId, key) => ipcRenderer.invoke("place-move:start", String(botId), String(key)),
+    cancel: botId => ipcRenderer.invoke("place-move:cancel", String(botId)),
+    retry: () => ipcRenderer.invoke("place-move:retry"),
+    seen: botId => ipcRenderer.invoke("place-move:seen", String(botId)),
+    open: key => ipcRenderer.invoke("place-move:open", String(key)),
+    onChanged: cb => {
+      const handler = () => cb();
+      ipcRenderer.on("place-move:changed", handler);
+      return () => ipcRenderer.removeListener("place-move:changed", handler);
+    },
+  } : undefined,
   // This computer's page and My Cloud's own page (main refuses any other): the other one's bots, listed beside this one's.
   placesTogether: process.argv.includes("--omb-company-desktop=1") ? {
     state: () => ipcRenderer.invoke("places-together:state"),
