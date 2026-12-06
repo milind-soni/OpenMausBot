@@ -27,11 +27,13 @@ vi.mock("@/state/store", async (importOriginal) => {
   return { ...original, useStore: () => ({
     state: { ...original.initialState, config: fixture.config ?? original.initialState.config, bots: [bot, peer], liveCall: fixture.liveCall, instances: [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: fixture.agentsMcp },
+      snapshot: { state: "available", authenticated: true }, models: { default: "fake", options: [{ id: "fake", label: "Claude Fake 5", effortLevels: ["low", "high"] }] },
     }] },
-    dispatch: fixture.dispatch,
+    dispatch: fixture.dispatch, refreshInstances: async () => {}, refreshModels: async () => {},
   }) };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+vi.mock("./EngineUsage", async (importOriginal) => ({ ...await importOriginal<typeof import("./EngineUsage")>(), UsageBars: () => null, UsageMenuRows: () => null }));
 vi.mock("@/lib/cloud-guest", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/cloud-guest")>(), useReactor: () => "user" }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: vi.fn() }));
@@ -133,6 +135,41 @@ describe("the Simple composer in a bot chat", () => {
     const row = menu()!.querySelector("[data-menu-key='attach']")!.className.split(" ");
     expect(row).toEqual(expect.arrayContaining(["h-8", "gap-2", "px-2", "rounded-md", "text-[14px]", "leading-5"]));
     expect(menu()!.className.split(" ")).toEqual(expect.arrayContaining(["popover-surface", "rounded-[12px]", "w-max", "min-w-[200px]", "max-w-[280px]"]));
+  });
+
+  it("ends with the model's pill, whose one popover holds the model, its reasoning and the context", () => {
+    const usage = { input: 0, output: 0, costUsd: null, turns: 1, context: { tokens: 90_000, window: 100_000 } };
+    render({ bot: { ...bot, tasks: [{ threadId: bot.threadId, title: "Chat", createdAt: 1, usage }] } });
+    const pill = container.querySelector<HTMLButtonElement>("[data-composer-model]")!;
+    expect(pill.textContent).toBe("Fake 5, Context 90%");
+    expect(pill.getAttribute("data-composer-model")).toBe("danger");
+    expect(pill.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(container.querySelectorAll("[data-composer-context] button")).toHaveLength(1);
+
+    pill.focus();
+    click(pill);
+    const panel = () => container.querySelector<HTMLElement>("[data-model-picker-content]");
+    expect(pill.getAttribute("aria-expanded")).toBe("true");
+    expect([...panel()!.querySelectorAll("[data-composer-step]")].map((row) => row.textContent)).toEqual(["ModelFake 5", "ReasoningAuto"]);
+    expect(panel()!.querySelector("[data-context-meter]")!.getAttribute("data-context-meter")).toBe("90");
+    expect(panel()!.querySelector("[data-context-compact]")).not.toBeNull();
+    expect(panel()!.querySelector("[data-context-fresh]")).not.toBeNull();
+    expect(document.activeElement?.getAttribute("data-composer-step")).toBe("model");
+
+    click(panel()!.querySelector("[data-composer-step='reasoning']"));
+    expect([...panel()!.querySelectorAll("[data-composer-reasoning] [data-menu-row]")].map((row) => row.textContent)).toEqual(["Auto", "Low", "High"]);
+    flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(panel()!.querySelector("[data-composer-root]")).not.toBeNull();
+    expect(document.activeElement?.getAttribute("data-composer-step")).toBe("reasoning");
+
+    click(panel()!.querySelector("[data-composer-step='reasoning']"));
+    click([...panel()!.querySelectorAll<HTMLElement>("[data-composer-reasoning] [data-menu-row]")].find((row) => row.textContent === "High")!);
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "setModel", botId: bot.id, selection: { instanceId: ENGINE, model: "fake", effort: "high" } }));
+    expect(panel()!.querySelector("[data-composer-root]")).not.toBeNull();
+
+    flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(pill);
   });
 
   it("has no place picker, and only marks a conversation an Advanced choice put somewhere other than its bot", () => {

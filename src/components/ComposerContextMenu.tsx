@@ -7,12 +7,14 @@ import { canCompactConversation, compactedSinceReading } from "@/lib/context-war
 import { contextReading, contextRowLabel, contextRows, roomContextReadings, type ContextReading, type ContextRow } from "@/lib/context-usage";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { isPlaceId } from "@/lib/place-chat";
 import { formatTokens, type ContextTone } from "@/lib/usage";
 import { api } from "@/state/api";
 import { visibleMessages, type Bot, type Group, type Message } from "@/state/store";
 import type { ContextBreakdown } from "../../shared/context-breakdown";
 import { useContextAction } from "./ContextWarning";
 import { MENU_ICON, MENU_LABEL, MENU_NOTE, MENU_ROW, MENU_SEPARATOR, MENU_SHEET } from "./menu-recipe";
+import { ModelPicker } from "./ModelPicker";
 import { ShortcutHint } from "./ShortcutHint";
 
 const TONE_INK: Record<ContextTone, string> = { quiet: "", warning: "text-warning", danger: "text-danger" };
@@ -158,13 +160,13 @@ function ChatContext({ bot, reading, breakdown, detailed, onDone }: { bot: Bot; 
       {rows && <Breakdown rows={rows} />}
       {breakdown?.autoCompact === true && <p className={WRAP_NOTE}>{t("contextMenu.providerCompacts")}</p>}
       <div className={MENU_SEPARATOR} />
-      <button type="button" data-context-compact className={MENU_ROW} disabled={compact.pending || fresh.pending || !canCompactConversation(bot, messages)}
+      <button type="button" data-menu-row data-context-compact className={MENU_ROW} disabled={compact.pending || fresh.pending || !canCompactConversation(bot, messages)}
         title={t(bot.busy ? "contextWarning.busy" : "contextMenu.compactHint")}
         onClick={() => compact.run(`/api/bots/${bot.id}/compact`, { threadId: bot.threadId })}>
         <Shrink size={16} className={MENU_ICON} />
         <span className="min-w-0 truncate">{compact.pending ? t("contextWarning.compacting") : t("contextMenu.compact")}</span>
       </button>
-      <button type="button" data-context-fresh className={MENU_ROW} disabled={!idle}
+      <button type="button" data-menu-row data-context-fresh className={MENU_ROW} disabled={!idle}
         title={t(bot.busy ? "contextWarning.busy" : "chat.startFresh.hint")}
         aria-keyshortcuts="Meta+Shift+K Control+Shift+K"
         onClick={() => { fresh.run(`/api/bots/${bot.id}/start-fresh`, { threadId: bot.threadId }); onDone(); }}>
@@ -200,7 +202,29 @@ function RoomContext({ group, members, detailed }: { group: Group; members: read
   );
 }
 
-export function ComposerContextMenu({ bot, group, members, className, handle }: { bot?: Bot; group?: Group; members?: readonly Bot[]; className?: string; handle?: Ref<{ open: () => void }> }) {
+type ContextMenuProps = { bot?: Bot; group?: Group; members?: readonly Bot[]; className?: string; handle?: Ref<{ open: () => void }> };
+
+export function ComposerContextMenu({ model, ...props }: ContextMenuProps & { model?: boolean }) {
+  return model && props.bot && !props.group && !isPlaceId(props.bot.id) ? <ModelAndContext bot={props.bot} handle={props.handle} /> : <ContextGauge {...props} />;
+}
+
+function ModelAndContext({ bot, handle }: { bot: Bot; handle?: Ref<{ open: () => void }> }) {
+  const context = currentContext(bot, visibleMessages(bot));
+  const reading = contextReading(context?.tokens, context?.window);
+  const tone = reading?.percent !== undefined && reading.tone !== "quiet" ? reading.tone : undefined;
+  return (
+    <span data-composer-context className="flex min-w-0 shrink">
+      <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} composer={{
+        handle,
+        tone,
+        toneLabel: tone && t("contextMenu.button", { percent: reading?.percent ?? 0 }),
+        context: (close) => <ChatContext bot={bot} reading={reading} breakdown={null} detailed={false} onDone={close} />,
+      }} />
+    </span>
+  );
+}
+
+function ContextGauge({ bot, group, members, className, handle }: ContextMenuProps) {
   const [open, setOpen] = useState(false);
   useImperativeHandle(handle, () => ({ open: () => setOpen(true) }), []);
   const root = useRef<HTMLSpanElement>(null);

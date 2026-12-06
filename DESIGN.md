@@ -40,8 +40,11 @@ The app has three places: the **sidebar** (bots and conversations), the
 **chat**, and the **bot panel** (everything about one bot). Put new things
 where they belong instead of adding new places.
 
-- **No new header buttons.** The chat header shows the bot, its model and its
-  screen; Advanced mode's composer shows the model under its field instead. Anything else goes in the bot panel, a menu or the command palette.
+- **No new header buttons.** The chat header shows the bot and its screen. The
+  model sits in the composer: at Simple mode's end, a pill whose one popover
+  holds the model, its reasoning and the context; under Advanced mode's field.
+  Only a read-only viewer's chat, which has no composer, and Simple mode's My
+  Cloud bot open in place name the model in the header. Anything else goes in the bot panel, a menu or the command palette.
   A button that exists only while the conversation has what it shows (its
   pinned message) is fine: it opens a menu and is gone when there is nothing
   to show. One exception: **New thread** (a plus, also ⌘T) sits at the end of the
@@ -236,7 +239,7 @@ element's job and never a pixel value:
 - **Simple's chat header floats over the transcript** (see [section 8](#8-surfaces-and-depth)):
   the first message rests just below it at the top of the history, and only its
   controls take clicks.
-- **The chat header's model pill folds to its AI's mark** while a side panel
+- **A header's model pill folds to its AI's mark** while a side panel
   narrows the chat, in a round button the size of the header's others; its
   label still names the model.
 - **The chat header stays one row at every width.** The bot's pill keeps clear
@@ -429,6 +432,8 @@ on. Simple is the default for new installs.
   hover. A second: Advanced mode's composer puts
   the field on its own line with a footer row under it, and the model and
   effort picker sits in that footer, next to the + menu both modes share.
+  Simple mode's model pill sits at the composer's end instead, where
+  Advanced keeps its context gauge.
 - **Switching modes never loses data.**
 
 ## 14. Accessibility

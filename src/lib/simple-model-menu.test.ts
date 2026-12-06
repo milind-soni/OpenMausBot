@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { favoriteKey, favoriteModels, forgetFavoriteModelsForTest, toggleFavoriteModel } from "./favorite-models";
-import { modelName, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
+import { modelName, shortModelName, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
 
 vi.hoisted(() => {
   vi.stubGlobal("window", {});
@@ -282,6 +282,13 @@ describe("the Simple model menu", () => {
     expect(modelName(pi, "llama")).toBe("Llama 4");
     expect(modelName(undefined, "gone-model")).toBe("gone-model");
     expect(modelName(cursor, "gone-model")).toBe("gone-model");
+  });
+
+  it("names the model on the composer's pill as its row does, without the family in front", () => {
+    expect(shortModelName(claude(), "sonnet-5")).toBe("Sonnet 5");
+    expect(shortModelName(cursor, "auto")).toBe("Cursor Auto");
+    expect(shortModelName(codex, "gpt-5.6")).toBe("GPT-5.6");
+    expect(shortModelName(undefined, "gone-model")).toBe("gone-model");
   });
 
   it("names the picked Antigravity thinking level on the current model, as its row in the list does (#4160)", () => {

@@ -6,7 +6,7 @@ vi.hoisted(() => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 });
 
-const { variantLabel } = await import("./model-picker-reasoning");
+const { reasoningOptions, variantLabel, withEffort, withVariant } = await import("./model-picker-reasoning");
 
 afterEach(() => setLocale("en"));
 
@@ -23,5 +23,26 @@ describe("a thinking choice's words", () => {
     setLocale("pt-br");
     expect(variantLabel({ id: "deep-dive", label: "Deep Dive" }, "openai-compat")).toBe("Deep Dive");
     expect(variantLabel({ id: "low", label: "Low" }, "copilotAgent")).toBe("Low");
+  });
+});
+
+describe("the reasoning a model offers", () => {
+  const instance = (extra: object) => ({ instanceId: "e", driverKind: "claudeAgent", models: { default: "m", options: [{ id: "m", label: "M", effortLevels: ["low", "high"] }] }, ...extra }) as never;
+  const sessions = {};
+
+  it("is its effort levels, or its variants where the engine names them, and nothing when it has neither", () => {
+    expect(reasoningOptions({ instances: [instance({})], modelVariantSessions: sessions }, { instanceId: "e", model: "m" }, "t")).toEqual({ kind: "effort", levels: ["low", "high"] });
+    const variants = instance({ capabilities: { modelVariants: true }, models: { default: "m", options: [{ id: "m", label: "M", variants: [{ id: "fast", label: "Fast" }] }] } });
+    expect(reasoningOptions({ instances: [variants], modelVariantSessions: sessions }, { instanceId: "e", model: "m" }, "t")).toMatchObject({ kind: "variant", options: [{ id: "fast" }] });
+    const plain = instance({ models: { default: "m", options: [{ id: "m", label: "M" }] } });
+    expect(reasoningOptions({ instances: [plain], modelVariantSessions: sessions }, { instanceId: "e", model: "m" }, "t")).toBeNull();
+  });
+
+  it("replaces the level or variant already picked, and a variant drops the effort level", () => {
+    const picked = { instanceId: "e", model: "m", effort: "low" as const, variant: "fast" };
+    expect(withEffort(picked, "high")).toEqual({ instanceId: "e", model: "m", effort: "high", variant: "fast" });
+    expect(withEffort(picked, undefined)).toEqual({ instanceId: "e", model: "m", variant: "fast" });
+    expect(withVariant(picked, "slow")).toEqual({ instanceId: "e", model: "m", variant: "slow" });
+    expect(withVariant(picked, undefined)).toEqual({ instanceId: "e", model: "m" });
   });
 });

@@ -114,6 +114,14 @@ export function modelName(instance: InstanceInfo | undefined, model: string, var
   return displayModelLabel(modelOptionLabel(option), providerName(instance), option.custom) + variantSuffix(instance, model, variant);
 }
 
+export function shortModelName(instance: InstanceInfo | undefined, model: string, variant?: string): string {
+  const option = instance?.models.options.find((candidate) => candidate.id === model);
+  if (!instance || !option) return model;
+  const name = displayModelLabel(modelOptionLabel(option), providerName(instance), option.custom);
+  const short = shortModelLabel(name, providerName(instance));
+  return (/\d/.test(short) ? short : name) + variantSuffix(instance, model, variant);
+}
+
 export function repeatedModelLabels(options: readonly ModelOption[]): Set<string> {
   const seen = new Set<string>();
   const repeated = new Set<string>();

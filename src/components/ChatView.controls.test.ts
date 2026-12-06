@@ -74,12 +74,13 @@ describe("the header's right side", () => {
     return { markup, controls: markup.slice(markup.indexOf("data-chathead-controls"), markup.indexOf("role=\"log\"")) };
   };
 
-  it("keeps the model picker and the bot's computer in view in Simple mode, with ⋯ left to the bot panel", () => {
+  it("keeps the bot's computer in Simple mode's header, with the model at the composer's end and ⋯ left to the bot panel", () => {
     fixture.advanced = false;
     try {
       const { markup, controls } = header();
-      expect(controls).toContain("data-test-model-control");
-      expect(fixture.model).toMatchObject({ threadId: "selected" });
+      expect(controls).not.toContain("data-test-model-control");
+      expect(markup.match(/data-test-model-control/g)).toHaveLength(1);
+      expect(fixture.model).toMatchObject({ threadId: "selected", composer: expect.any(Object) });
       const computer = controls.match(/<button[^>]*data-tour="computer"[^>]*>/)?.[0] ?? "";
       expect(computer.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "size-9", "shadow-(--shadow-float)"]));
       expect(markup).not.toContain('data-testid="chat-more"');
@@ -90,12 +91,24 @@ describe("the header's right side", () => {
     }
   });
 
-  it("keeps the model, the computer and ⋯ in a remote client's Simple header, whose settings panel has no room for them", () => {
+  it("names the model in a read-only viewer's Simple header, which has no composer", () => {
+    fixture.advanced = false;
+    fixture.canWrite = false;
+    try {
+      expect(header().controls).toContain("data-test-model-control");
+      expect(fixture.model).toMatchObject({ threadId: "selected", folded: false });
+      expect(fixture.model?.composer).toBeUndefined();
+    } finally {
+      fixture.advanced = true;
+      fixture.canWrite = null;
+    }
+  });
+
+  it("keeps the computer and ⋯ in a remote client's Simple header, whose settings panel has no room for them", () => {
     fixture.advanced = false;
     window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
     try {
       const { markup } = header();
-      // The host checks the model against its own catalog, so a paired desktop can change it like the phone can.
       expect(markup).toContain("data-test-model-control");
       expect(fixture.model).toMatchObject({ bot: { id: "bot" }, threadId: "selected" });
       expect(markup).toContain('data-tour="computer"');
@@ -673,12 +686,12 @@ describe("thread control placement", () => {
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "updateTask", botId: "bot", threadId: "selected", patch: { approvalMode: "auto" } });
   });
 
-  it("keeps the model in Simple mode's header", () => {
+  it("keeps the model at the end of Simple mode's composer, under the transcript", () => {
     fixture.advanced = false;
     try {
       const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
       expect(markup.match(/data-test-model-control/g)).toHaveLength(1);
-      expect(markup.indexOf("data-test-model-control")).toBeLessThan(markup.indexOf('role="log"'));
+      expect(markup.indexOf("data-test-model-control")).toBeGreaterThan(markup.indexOf('role="log"'));
       expect(fixture.model?.quiet).toBeUndefined();
     } finally {
       fixture.advanced = true;

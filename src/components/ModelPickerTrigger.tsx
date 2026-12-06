@@ -2,11 +2,62 @@ import type { ComponentProps, ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
+import { COMPACT_SQUARE } from "@/lib/compact-chip";
+import { engineDisplayName } from "@/lib/engine-rail";
+import { modelLabel, modelProvider } from "@/lib/model-label";
 import { modelName, variantSuffix } from "@/lib/simple-model-menu";
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
-import { UsageBars } from "./EngineUsage";
+import { USAGE_WARN_WIDENS, UsageBars } from "./EngineUsage";
 import { InstanceProviderMark } from "./ProviderIcons";
+
+/** Advanced mode's model button: the AI's mark, the model with its provider and reasoning, usage bars and a chevron. */
+export function AdvancedModelTrigger({ active, selection, contained, quiet, showAccount, variant, effort, open, className, ...button }: ComponentProps<"button"> & {
+  active: InstanceInfo | undefined;
+  selection: ModelSelection;
+  contained: boolean;
+  quiet: boolean;
+  showAccount: boolean;
+  variant: string | undefined;
+  effort: string | undefined;
+  open: boolean;
+}) {
+  const provider = active ? modelProvider(active, selection.model) : undefined;
+  return (
+    <button
+      {...button}
+      className={cn(
+        "group flex items-center gap-1.5 rounded-full pl-2 pr-2.5 text-[13px] text-ink disabled:cursor-not-allowed", contained || quiet ? "py-1" : "h-9",
+        contained || quiet
+          ? "hover:bg-ink/[0.06] aria-expanded:bg-ink/[0.08] disabled:opacity-50 disabled:hover:bg-transparent"
+          : cn(ELEVATED_FLOAT, ELEVATED_HOVER, "disabled:text-ink-tertiary disabled:hover:bg-composer"),
+        !contained && active && !showAccount && cn(COMPACT_SQUARE, USAGE_WARN_WIDENS),
+        className,
+      )}
+    >
+      {active && (contained
+        ? <InstanceProviderMark instance={active} size={14} subtle />
+        : <span className="flex shrink-0 group-disabled:opacity-50"><InstanceProviderMark instance={active} size={14} subtle /></span>)}
+      {!contained && active && showAccount && (
+        <span data-model-account-compact className="hidden max-w-20 truncate @max-4xl/chathead:inline">{engineDisplayName(active)}</span>
+      )}
+      <span className={cn("flex min-w-0 items-center gap-1", !contained && active && "@max-4xl/chathead:hidden")}>
+        <span className="max-w-[160px] truncate">
+          {active && showAccount && <span data-model-account className="text-ink-secondary">{engineDisplayName(active)} · </span>}
+          {modelLabel(active, selection.model)}
+          {provider && <span className="text-ink-secondary"> · {provider}</span>}
+        </span>
+        {variant !== undefined ? (
+          <span data-model-variant className="max-w-[120px] truncate text-ink-secondary">· {variant}</span>
+        ) : effort && (
+          <span data-model-effort className="shrink-0 text-ink-secondary">· {effort}</span>
+        )}
+      </span>
+      <UsageBars engine={selection.instanceId} compact={!contained} />
+      <ChevronDown size={12} className={cn("text-ink-tertiary transition-transform", open && "rotate-180", !contained && active && "@max-4xl/chathead:hidden")} />
+    </button>
+  );
+}
 
 /** Simple mode's model button: the AI's mark, then the model, its reasoning and usage bars and a chevron.
  *
