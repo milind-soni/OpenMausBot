@@ -49,6 +49,7 @@ import type {
   RuntimeEventListener,
   SendTurnInput,
   ProviderErrorCode,
+  ModelVariantOption,
   RequestOutcome,
   TextGenerationOptions,
   TurnImageInput,
@@ -122,6 +123,13 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
     config: AcpConfig,
     instanceId: string, fresh?: boolean, allowEnv?: readonly string[],
   ): ModelCatalog | Promise<ModelCatalog>;
+  /** Reads the exact model's variant choices when the full catalog is too large to survey; null means it is not advertised. */
+  resolveModelVariants?(
+    environment: Record<string, string | undefined>,
+    config: AcpConfig,
+    instanceId: string,
+    model: string,
+  ): Promise<ModelVariantOption[] | null>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
   resolveModelsOnCreate?: boolean;
   modelConfigMtimeMs?(environment: Record<string, string | undefined>): number | undefined;
@@ -353,6 +361,22 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         resolve: support.resolveModels && ((fresh) => { const env = childEnv(); return support.resolveModels!(env, config, instanceId, fresh, instanceEnvNames(input.environment, env)); }),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
       const refreshModels = (fresh?: boolean) => catalog.refresh(fresh);
+      let variantDiscoveryQueue: Promise<void> = Promise.resolve();
+      const discoverModelVariants = support.resolveModelVariants
+        ? (model: string): Promise<boolean> => {
+          if (support.selectModel?.agentDefault === model) return Promise.resolve(false);
+          const run = variantDiscoveryQueue.then(async () => {
+            try {
+              const variants = await support.resolveModelVariants!(childEnv(), config, instanceId, model);
+              return variants === null ? false : catalog.mergeVariants(model, variants);
+            } catch {
+              return false;
+            }
+          });
+          variantDiscoveryQueue = run.then(() => undefined, () => undefined);
+          return run;
+        }
+        : undefined;
       let startupModelRefresh: Promise<void> | null = null, startupSaved = false;
       if (support.resolveModels && support.resolveModelsOnCreate !== false) {
         startupModelRefresh = (await openStartupModelCatalog({
@@ -1464,6 +1488,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         get modelsUnconfirmed() { return catalog.unconfirmed; },
         get modelsUnreadable() { return catalog.unreadable; },
         refreshModels: support.resolveModels ? () => refreshModels(true) : undefined,
+        ...(discoverModelVariants ? { discoverModelVariants } : {}),
         ...(startupModelRefresh ? { startupModelRefresh } : {}),
         ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}),
         snapshot,

@@ -11,11 +11,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ModelCatalog, ProviderErrorCode } from "../../contracts.ts";
+import type { ModelCatalog, ModelVariantOption, ProviderErrorCode } from "../../contracts.ts";
 import { userHome } from "../../env-path.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import type { AcpPromptSteer } from "./steer.ts";
-import { discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
+import { discoverAcpModelVariants, discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
 
 /** Leaves the session on the model the person set in Devin itself. */
 const AGENT_DEFAULT = { id: "agent-default", label: "Devin default" };
@@ -67,6 +67,14 @@ const DISCOVERY: AcpDiscoveryOptions = {
 
 export function resolveDevinModels(env: Record<string, string | undefined>, config: Pick<AcpConfig, "cli">): Promise<ModelCatalog> {
   return discoverAcpModels(env, config.cli, SPAWN_ARGS, DISCOVERY);
+}
+
+export function resolveDevinModelVariants(
+  env: Record<string, string | undefined>,
+  config: Pick<AcpConfig, "cli">,
+  model: string,
+): Promise<ModelVariantOption[] | null> {
+  return discoverAcpModelVariants(env, config.cli, SPAWN_ARGS, model, DISCOVERY);
 }
 
 /** devin 3000.12.59 refuses a signed-out prompt with -32000 "Please log in to use Devin. Use `/login` to authenticate again." */
@@ -127,6 +135,7 @@ const SUPPORT: AcpSupport = {
   spawnArgs: () => SPAWN_ARGS,
   credentialEnv: [API_KEY_ENV],
   resolveModels: (env, config) => resolveDevinModels(env, config),
+  resolveModelVariants: (env, config, _instanceId, model) => resolveDevinModelVariants(env, config, model),
   // Every fleet has this instance: the catalog comes from the startup cache and refreshes when the engine is picked.
   resolveModelsOnCreate: false,
   selectModel: { configId: "model", agentDefault: AGENT_DEFAULT.id },

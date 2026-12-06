@@ -1,4 +1,4 @@
-import type { ModelCatalog, ModelListProblem } from "../../contracts.ts";
+import type { ModelCatalog, ModelListProblem, ModelVariantOption } from "../../contracts.ts";
 import { readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
 import { discoveryCutShort } from "./custom-model-catalog.ts";
 
@@ -13,6 +13,8 @@ export interface AcpModelCatalog {
   readonly unreadable: ModelListProblem | undefined;
   /** A read already under way is shared; a fresh one waits for a cached one under way, then reads again. */
   refresh(fresh?: boolean): Promise<void>;
+  /** Merges variants confirmed for one exact model into the live catalog and its startup cache. */
+  mergeVariants(model: string, variants: ModelVariantOption[]): boolean;
 }
 
 export function acpModelCatalog(input: {
@@ -60,6 +62,20 @@ export function acpModelCatalog(input: {
     set accountModels(ids) { accountModels = ids; },
     get unconfirmed() { return Boolean(resolve) && !readFromEngine; },
     get unreadable() { return Boolean(resolve) && !readFromEngine ? problem : undefined; },
+    mergeVariants(model, variants) {
+      const index = models.options.findIndex((option) => option.id === model);
+      if (index < 0) return false;
+      const current = models.options[index];
+      if (sameVariants(current.variants, variants)) return false;
+      const nextOption = { ...current };
+      if (variants.length) nextOption.variants = variants;
+      else delete nextOption.variants;
+      const next = { ...models, options: models.options.map((option, at) => at === index ? nextOption : option) };
+      if (!readFromEngine) unconfirmedModelCatalog(next);
+      models = next;
+      try { writeStartupModelCache(instanceId, models); } catch {}
+      return true;
+    },
     refresh(fresh = false) {
       if (current && (current.fresh || !fresh)) return current.done;
       const next = { fresh, done: (current?.done ?? Promise.resolve()).then(() => read(fresh)) };
@@ -76,6 +92,11 @@ function withEarlierVariants(catalog: ModelCatalog, earlier: ModelCatalog): Mode
     ...catalog,
     options: catalog.options.map((option) => option.variants?.length || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id) }),
   };
+}
+
+function sameVariants(left: readonly ModelVariantOption[] | undefined, right: readonly ModelVariantOption[]): boolean {
+  return (left ?? []).length === right.length
+    && right.every((variant, index) => left?.[index]?.id === variant.id && left[index]?.label === variant.label);
 }
 
 function idsOf(catalog: ModelCatalog): ReadonlySet<string> {
