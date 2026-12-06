@@ -21,6 +21,24 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => {
   };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+vi.mock("@/lib/live-call-media", () => ({
+  dismissStartPrompt: vi.fn(),
+  hangUpLiveCall: vi.fn(),
+  isLiveCallRunning: () => false,
+  startLiveCall: vi.fn(),
+  useLiveMedia: () => ({ phase: "idle" }),
+  handleLiveCallKey: vi.fn(),
+  onLiveStreamConnected: vi.fn(),
+  onServerCall: vi.fn(),
+  liveCallChord: () => "",
+  setLiveMuted: vi.fn(),
+  dismissLiveNotice: vi.fn(),
+}));
+vi.mock("./GroupCallView", () => ({
+  GroupCallOverlay: () => null,
+  GroupCallButton: () => null,
+  RoomHeaderCallButton: () => null,
+}));
 
 const { GroupView } = await import("./GroupView");
 const { RoomHeader } = await import("./RoomHeader");
@@ -110,6 +128,15 @@ describe("the room header in Simple mode", () => {
     expect(shown(header(markup))).toEqual(Object.keys(CONTROLS));
     expect(header(markup)).not.toContain("data-room-name");
     expect(markup).toContain(BULLETIN);
+  });
+
+  it("caps Advanced-mode faces with +N so a crowded Everyone room cannot spill past the header", () => {
+    fixture.advanced = true;
+    const head = header(view(room()));
+    expect(head).toContain("data-room-face-strip=");
+    expect(head.match(/data-held|title="(?:Desk Manager|Vendor Bench|Job Board Sourcer|Paperwork|Phone Screener|Matcher|Interview Coordinator|Submission Writer|Timesheets)"/g)).toHaveLength(3);
+    expect(head).toContain(">+6</span>");
+    expect(head).toContain("max-w-full");
   });
 
   it("keeps today's header on a remote client, which cannot open the Room panel", () => {
