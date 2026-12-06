@@ -137,6 +137,22 @@ describe("Grok Build engine", () => {
     expect(log().filter((entry) => entry.call === "resume").map((entry) => entry.agentId)).toEqual([started!.sessionId]);
   });
 
+  it("closes a reset session in the shared bridge process, which holds its memory otherwise", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
+    // Two threads share one bridge process: the same spawn contract, different folders (a host never holds two
+    // threads' sessions in one folder).
+    const second = join(scratch, "second");
+    mkdirSync(second, { recursive: true });
+    await turn("First.", { threadId: "thread-1" });
+    await turn("Second.", { threadId: "thread-2", cwd: second });
+    expect(log().filter((entry) => entry.call === "close")).toEqual([]);
+    // A reset drops thread-1's session while thread-2's stays: the bridge must be told to close it, or the shared
+    // process keeps the closed session's memory until it exits (issue #8833).
+    await turn("Third.", { threadId: "thread-1", sessionReset: true });
+    await recorder!.until(() => log().some((entry) => entry.call === "close"), 20_000);
+    expect(log().filter((entry) => entry.call === "close")).toHaveLength(1);
+  });
+
   it("restricted levels run with the SDK's sandbox and reviewer", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
     await turn("Check.", { approvalMode: "auto" });
