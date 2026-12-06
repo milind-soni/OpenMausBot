@@ -406,6 +406,8 @@ function MorePlaces({ places, canPair, onOpen, onMenu, onClose }: { places: Rail
 export const markingClicked = (places: RailPlace[], clicked: string | null): RailPlace[] => (clicked === null ? places
   : places.map(({ active: _active, ...place }) => (place.id === clicked ? { ...place, active: true as const } : place)));
 
+type PlaceClick = { id: string; from: string | null; openNow: boolean };
+
 /** `chrome`: the window's own rail (ChromeRail), drawn whatever the window's width, whose sheets ask main for the whole
  * window while open. Without it, a rail drawn on a page from a list main gave that page: wide windows only. */
 export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
@@ -424,10 +426,10 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const menuRef = useRef<HTMLDivElement>(null);
   // The place last clicked and the one on screen when it was, from the click until main is done with it: another click
   // replaces it at once, whether it goes elsewhere or back to the place on screen.
-  const [clicked, setClicked] = useState<{ id: string; from: string | null } | null>(null);
-  const lastClick = useRef<{ id: string; from: string | null } | null>(null);
+  const [clicked, setClicked] = useState<PlaceClick | null>(null);
+  const lastClick = useRef<PlaceClick | null>(null);
   const clicks = useRef(0);
-  const click = (next: { id: string; from: string | null } | null) => { lastClick.current = next; setClicked(next); };
+  const click = (next: PlaceClick | null) => { lastClick.current = next; setClicked(next); };
   // The place last asked for, until main lists it on screen: the one still marked meanwhile can be clicked to stay.
   const asked = useRef<string | null>(null);
   useEffect(() => { if (asked.current && state.places.find((place) => place.id === asked.current)?.active) asked.current = null; }, [state.places]);
@@ -449,11 +451,14 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const bridge = window.ogb?.workspaces;
   const open = (place: RailPlace) => {
     if (!place.opens) { if (place.pairs) setConnecting(place.name); return; }
+    const openNow = place.settling !== undefined;
+    const previous = lastClick.current;
+    if (previous?.id === place.id && (!openNow || previous.openNow)) return;
     const onScreen = state.places.find((entry) => entry.active)?.id ?? null;
-    if (place.id === lastClick.current?.id || (place.id === onScreen && (asked.current === null || asked.current === place.id))) return;
+    if (place.id === onScreen && (asked.current === null || asked.current === place.id)) return;
     asked.current = place.id;
     const mine = ++clicks.current;
-    click({ id: place.id, from: onScreen });
+    click({ id: place.id, from: onScreen, openNow });
     const done = () => { if (mine === clicks.current) click(null); };
     track("rail_place_opened", { kind: place.kind });
     void Promise.resolve(bridge?.open?.(place.id)).then((said) => {

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Folder, FolderOpen, GripVertical, LayoutTemplate, MoreHorizontal, Trash2 } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, GripVertical, LayoutTemplate, MoreHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 
 import { cn } from "@/lib/cn";
@@ -62,7 +62,6 @@ export function SidebarSectionHeader({
   quiet?: boolean;
 }) {
   const reorderable = canReorder && !naming;
-  const Chevron = collapsed ? ChevronRight : ChevronDown;
   const Mark = collapsed ? Folder : FolderOpen;
   const nameType = department && quiet ? "text-[13px] leading-[18px] font-medium text-ink-secondary" : department ? "text-[15px] leading-5 font-semibold text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
   const markSize = quiet ? 15 : 18, markTone = quiet ? "text-ink-tertiary" : "text-ink-secondary";
@@ -86,16 +85,14 @@ export function SidebarSectionHeader({
       : t("sidebar.section.collapse", { name });
 
   const counted = count !== undefined;
-  const size = counted && <span data-section-count="" className={cn("shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary", line && "me-auto")}>{count}</span>;
+  const size = counted && <span data-section-count="" className="shrink-0 text-[12px] leading-4 tabular-nums text-ink-tertiary">{count}</span>;
   const dropMark = dropInto ? "bg-accent/10 outline outline-2 -outline-offset-2 outline-accent/70" : undefined;
 
   if (line) {
     const mark = department && (
       <span data-section-mark-icon="" className={cn("me-1 flex w-9 shrink-0 justify-center", markTone)}><Mark size={markSize} aria-hidden="true" /></span>
     );
-    const tail = onToggle && (
-      <Chevron size={12} aria-hidden="true" className="shrink-0 text-ink-secondary opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-within/section:opacity-100 touch:opacity-100" />
-    );
+    const chevron = onToggle && <SectionChevron open={!collapsed} className="text-ink-tertiary group-hover/section:text-ink-secondary" />;
     return (
       <div
         data-section={name}
@@ -123,18 +120,19 @@ export function SidebarSectionHeader({
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
           >
             {mark}
-            <span className={cn("min-w-0 truncate", nameType, !counted && "flex-1")}>{name}</span>
-            {size}
-            {collapsed && <SectionAttention attention={attention} label={attentionLabel} alert={alert} />}
-            {tail}
+            <span className={cn("min-w-0 truncate", nameType)}>{name}</span>
+            {chevron}
+            <span data-section-trail="" className="ms-auto flex min-w-10 shrink-0 items-center justify-end gap-1.5">
+              {size}
+              {collapsed && <SectionAttention attention={attention} label={attentionLabel} alert={alert} />}
+            </span>
           </button>
         ) : (
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {mark}
-            <span className={cn("min-w-0 truncate", nameType, !counted && "flex-1")}>{name}</span>
+            <span className={cn("min-w-0 truncate", nameType)}>{name}</span>
             {size}
             {attentionLabel && <span className="sr-only">{attentionLabel}</span>}
-            {tail}
           </div>
         )}
         {onMenu && !naming && (
@@ -173,7 +171,7 @@ export function SidebarSectionHeader({
             {name}
           </span>
           {size}
-          <Chevron size={12} className="shrink-0 text-ink-secondary" aria-hidden="true" />
+          <SectionChevron open={!collapsed} className="text-ink-secondary" />
           <SectionAttention attention={attention} label={attentionLabel} alert={alert} />
         </button>
       ) : (
@@ -224,6 +222,18 @@ export function SidebarSectionHeader({
         </span>
       )}
     </div>
+  );
+}
+
+/** One chevron that turns: it points at the name while folded and down while open, and never trades places. */
+function SectionChevron({ open, className }: { open: boolean; className: string }) {
+  return (
+    <ChevronRight
+      size={12}
+      aria-hidden="true"
+      data-section-chevron={open ? "open" : "closed"}
+      className={cn("chevron-turn shrink-0 motion-reduce:transition-none", open ? "rotate-90" : "rtl:-scale-x-100", className)}
+    />
   );
 }
 
