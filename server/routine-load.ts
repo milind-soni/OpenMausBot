@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import type { RoutineRequestOperation } from "../shared/routine-request.ts";
-import { ROUTINE_CHECK_APPS, ROUTINE_CHECKS, type RoutineCheck, type RoutineCheckAccounts, type RoutineCheckApp } from "../shared/routines.ts";
+import { ROUTINE_CHECK_APPS, ROUTINE_CHECKS, type RoutineCheck, type RoutineCheckAccounts, type RoutineCheckApp, type RoutineScript, type RoutineScriptRun } from "../shared/routines.ts";
 import { isEffortLevel, type ModelSelection } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { ROUTINE_PARTS, type PartPair, type RoutinePart } from "./package-parts.ts";
@@ -143,10 +143,32 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     wakeAt: instant(routine.wakeAt),
     heldFor: isRoutineHoldCause(routine.heldFor) ? routine.heldFor : undefined,
     computer: routineComputer(routine.computer, { target, runOn: routine.runOn }),
+    script: target === "bot" ? loadScript(routine.script) : undefined,
+    scriptRun: target === "bot" && routine.script ? loadScriptRun(routine.scriptRun) : undefined,
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "timeoutMinutes", "runOnStartup", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "timeoutMinutes", "runOnStartup", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
+}
+
+const SCRIPT_OUTCOMES = new Set<RoutineScriptRun["outcome"]>(["quiet", "sent", "held", "failed", "done"]);
+const count = (value: unknown): number => (Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : 0);
+
+/** A saved script as it was approved: a hand edit to its code no longer matches its hash, and the runner refuses it. */
+function loadScript(value: unknown): RoutineScript | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const script = value as Partial<RoutineScript>;
+  if (typeof script.code !== "string" || !script.code || typeof script.sha256 !== "string" || !HASH.test(script.sha256) || !Array.isArray(script.uses)) return undefined;
+  const uses = script.uses.filter((use): use is string => typeof use === "string" && use.length <= 200).slice(0, 100);
+  return { code: script.code, ...(script.args === undefined ? {} : { args: script.args }), sha256: script.sha256, uses };
+}
+
+function loadScriptRun(value: unknown): RoutineScriptRun | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const run = value as Partial<RoutineScriptRun>;
+  const at = instant(run.at);
+  if (at === undefined || !SCRIPT_OUTCOMES.has(run.outcome as RoutineScriptRun["outcome"])) return undefined;
+  return { ...(run.state === undefined ? {} : { state: run.state }), runs: count(run.runs), failures: count(run.failures), outcome: run.outcome!, ...(typeof run.output === "string" ? { output: run.output } : {}), at };
 }
 
 export function loadRun(run: RoutineRun): RoutineRun {

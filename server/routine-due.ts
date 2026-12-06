@@ -2,8 +2,9 @@
 // (server/cloud-power.ts). Pure over RoutineManager's routines and runs.
 import type { Routine, RoutineRun } from "./routines.ts";
 import { runLimitAt } from "./routine-bounds.ts";
+import { codeFirst } from "./routine-check-pacing.ts";
 
-type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt"> & Partial<Pick<Routine, "id" | "createdAt">>;
+type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt"> & Partial<Pick<Routine, "id" | "createdAt" | "script">>;
 type Run = Pick<RoutineRun, "status" | "retryAt">;
 type Ended = Run & Partial<Pick<RoutineRun, "routineId" | "finishedAt">>;
 const startsLater = (run: Run, now: number) => run.status === "queued" && (run.retryAt ?? 0) > now;
@@ -70,7 +71,7 @@ export function schedulerDueOf<R extends Due>(routines: readonly R[], runs: read
   for (const routine of routines) {
     if (!routine.enabled || skip(routine)) continue;
     const next = Math.min(routine.nextRunAt ?? Infinity, routine.checks ? routine.wakeAt ?? Infinity : Infinity);
-    if (next !== Infinity) at = Math.min(at, routine.checks ? Math.max(next, checksFrom) : next);
+    if (next !== Infinity) at = Math.min(at, codeFirst(routine) ? Math.max(next, checksFrom) : next);
   }
   for (const run of runs) {
     if (run.status === "queued") at = Math.min(at, run.retryAt ?? now);

@@ -77,6 +77,32 @@ export const ROUTINE_CHECK_APPS: readonly RoutineCheckApp[] = ["gmail", "googlec
  * checks pick by themselves, which stays the same until it is gone. */
 export type RoutineCheckAccounts = Partial<Record<RoutineCheckApp, string>>;
 
+/** A JSON value a routine's script keeps or is given. */
+export type RoutineScriptJson = null | boolean | number | string | RoutineScriptJson[] | { [key: string]: RoutineScriptJson };
+
+/** A program a routine runs on each tick before any AI turn, with no AI: it returns nothing to stay quiet, or
+ * `{ state?, done?, send? }` (server/routine-script.ts). `uses` lists the tools it calls, read from its code when it was
+ * saved, which is what the person approved; `sha256` is the hash of `code`. */
+export interface RoutineScript {
+  code: string;
+  args?: RoutineScriptJson;
+  sha256: string;
+  uses: string[];
+}
+
+/** What a routine's script did last, and what it keeps for its next run. */
+export interface RoutineScriptRun {
+  state?: RoutineScriptJson;
+  /** Runs that ended without an error. */
+  runs: number;
+  /** Errors in a row; a run that ends well sets it back to 0. */
+  failures: number;
+  outcome: "quiet" | "sent" | "held" | "failed" | "done";
+  /** Its console lines, and the error of a run that failed. */
+  output?: string;
+  at: number;
+}
+
 /** What a routine's runs may do. `read-and-draft`: read Gmail and Google Calendar and write reply drafts; every other
  * tool is refused outright, never turned into a card. Missing means the bot's own level. */
 export type RoutineAccess = "read-and-draft";
@@ -181,6 +207,9 @@ export interface Routine {
   checks?: RoutineCheck[];
   /** The account its checks read in an app with several, kept only with `checks`. */
   accounts?: RoutineCheckAccounts;
+  /** Runs on each tick in place of checks; its `send` starts the AI run. */
+  script?: RoutineScript;
+  scriptRun?: RoutineScriptRun;
   access?: RoutineAccess;
   deliver?: RoutineDelivery;
   /** When its checks last read everything and found nothing for the AI. */
