@@ -2107,7 +2107,7 @@ describe("LiveCallController record", () => {
     flushLaterSaves();
     const row = new Store(selection).messagesFor(bot.threadId).find((message) => message.kind === "call");
     expect(row?.call?.spoken).toEqual([{ at: expect.any(Number), text: `Your code is ${HELD_SECRET_MASK}.` }]);
-    expect(JSON.stringify(row?.call?.spoken)).not.toContain("7319");
+    expect(row?.call?.spoken?.map((line) => line.text).join(" ")).not.toContain("7319");
   });
 
   it("leaves a credential shape whole until the record is redacted, so a key split across deltas is masked in full", async () => {
