@@ -59,6 +59,19 @@ describe("computer control", () => {
     expect(changes).toHaveLength(1);
   });
 
+  it("tells the takeover hook once per new hold, by take or lease, and not for a repeated take", () => {
+    const held: string[] = [];
+    const control = new ComputerControl(() => {}, Date.now, () => true, (botId) => held.push(botId));
+    control.take("b1");
+    control.take("b1");
+    control.release("b1");
+    control.take("b2");
+    const leaseId = "4b3f0e2a-1c6d-4a52-9c8f-2d7e6a1b0c3d";
+    control.acquireLease("b3", leaseId);
+    control.acquireLease("b3", leaseId);
+    expect(held).toEqual(["b1", "b2", "b3"]);
+  });
+
   it("does not acquire or release a hold owned by another surface", () => {
     const { control, changes } = tracked();
     control.take("b1");

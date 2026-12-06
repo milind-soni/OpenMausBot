@@ -43,6 +43,7 @@ export class ComputerControl {
   private holdsStarted = 0;
   private lastHoldStarted = new Map<string, number>();
   private onChange: (botId: string, snapshot: ControlSnapshot) => void;
+  private onHold: (botId: string) => void;
   private now: () => number;
   private waits: (ref: ComputerHelpRef) => boolean;
 
@@ -52,8 +53,11 @@ export class ComputerControl {
     /** Whether a plea's sign-in card still waits for the person. A plea whose card stopped, left the active branch or lost its
      * conversation is kept but neither shown nor counted, and counts again if its card waits again. */
     waits: (ref: ComputerHelpRef) => boolean = () => true,
+    /** Called once when a new hold starts on a key, before anyone is told, so a full takeover can close what it replaces. */
+    onHold: (botId: string) => void = () => {},
   ) {
     this.onChange = onChange;
+    this.onHold = onHold;
     this.now = now;
     this.waits = waits;
   }
@@ -87,6 +91,7 @@ export class ComputerControl {
   private hold(botId: string, entry: Entry | undefined, controlLeaseId: string | null): void {
     this.entries.set(botId, { heldSinceMs: this.now(), pleas: entry?.pleas ?? [], controlLeaseId });
     this.lastHoldStarted.set(botId, ++this.holdsStarted);
+    this.onHold(botId);
   }
 
   /** Idempotent: a second click must not reset `heldSinceMs`. */

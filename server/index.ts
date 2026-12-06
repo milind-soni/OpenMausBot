@@ -2430,7 +2430,7 @@ function setupConnectedApps(bot: Pick<BotRecord, "composio" | "connectorTools">,
 
 const computerControlRevision = new Map<string, number>();
 const computerControl = new ComputerControl((key) => { for (const botId of sharedVm.membersOf(key)) announceControl(botId);
-}, Date.now, (ref) => signInCardWaits(signInMessage(ref.botId, ref.threadId, ref.messageId)?.signIn));
+}, Date.now, (ref) => signInCardWaits(signInMessage(ref.botId, ref.threadId, ref.messageId)?.signIn), () => void stopVisibleBrowserLanes().catch(() => undefined));
 function announceControl(botId: string): void {
   const snapshot = sharedVm.botSnapshot(botId);
   computerControlRevision.set(botId, (computerControlRevision.get(botId) ?? 0) + 1);
@@ -14780,14 +14780,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const refusal = sharedVm.takeRefusal(controlKey);
         if (refusal) return json(res, 409, { error: refusal });
         const phoneVm = sharedVm.armed(auth, bot, threadId, controlKey, body.target);
-        if (!controlLeaseId) {
-          if (phoneVm) return json(res, 400, { error: "A phone's take of a Local VM needs a controlLeaseId, so its hold can lapse when the phone goes away" });
-          const snapshot = computerControl.take(controlKey);
-          if (snapshot.held) void stopVisibleBrowserLanes().catch(() => undefined);
-          return json(res, 200, shown(snapshot));
-        }
+        if (!controlLeaseId) return phoneVm ? json(res, 400, { error: "A phone's take of a Local VM needs a controlLeaseId, so its hold can lapse when the phone goes away" }) : json(res, 200, shown(computerControl.take(controlKey)));
         const result = computerControl.acquireLease(controlKey, controlLeaseId, { armed: phoneVm });
-        if (result.acquired) void stopVisibleBrowserLanes().catch(() => undefined);
         return json(res, 200, { ...shown(result.snapshot), owned: result.owned, acquired: result.acquired });
       }
       return json(res, 405, { error: "method not allowed" });
