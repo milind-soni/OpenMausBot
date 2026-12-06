@@ -8037,5 +8037,8 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · ostatnio widziano {when}",
   "places.health.signedOut": "Wylogowano. Otwórz {name}, aby zalogować się ponownie.",
-  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}."
+  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}.",
+  "browser.extensions.pin": "Przypnij {name} do paska narzędzi",
+  "browser.extensions.unpin": "Odepnij {name} od paska narzędzi",
+  "browser.extensions.pinned": "Przypięte rozszerzenia"
 }

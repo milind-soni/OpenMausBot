@@ -7346,5 +7346,8 @@
   "places.health.offline": "Sin conexión",
   "places.health.offlineSeen": "Sin conexión · visto por última vez {when}",
   "places.health.signedOut": "Sesión cerrada. Abre {name} para volver a iniciar sesión.",
-  "places.health.outdated": "Necesita una actualización para mostrar sus bots aquí. Abre Dispositivos para actualizar {name}."
+  "places.health.outdated": "Necesita una actualización para mostrar sus bots aquí. Abre Dispositivos para actualizar {name}.",
+  "browser.extensions.pin": "Fijar {name} en la barra de herramientas",
+  "browser.extensions.unpin": "Dejar de fijar {name} en la barra de herramientas",
+  "browser.extensions.pinned": "Extensiones fijadas"
 }

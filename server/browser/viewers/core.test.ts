@@ -369,6 +369,31 @@ describe("the Extensions menu", () => {
     expect(navigations(chrome()).some((url) => url?.startsWith("chrome:"))).toBe(false);
   });
 
+  it("pins an extension for the person holding the browser and opens its popup in a new tab from its icon", async () => {
+    const { watch, chrome, page, dataDir, target } = await setup();
+    const dir = join(profileDir(dataDir, target.key), "Default", "Extensions", ID, "1.0_0");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "Vault", options_page: "options.html", action: { default_popup: "popup.html" } }));
+    const popup = `chrome-extension://${ID}/popup.html`;
+    const latest = (outputs: ViewerOutput[]) => outputs.filter((output) => output.type === "extensions").at(-1);
+    const other = await watch({ owner: "phone-session" });
+    const holder = await watch();
+    await holder.viewer.input({ type: "takeControl" });
+    await other.viewer.input({ type: "pinExtension", id: ID, pinned: true });
+    await other.viewer.input({ type: "openExtension", id: ID, popup: true });
+    await holder.viewer.input({ type: "extensions" });
+    expect(latest(holder.outputs)).toMatchObject({ extensions: [{ id: ID, popup }] });
+    expect(latest(holder.outputs)).not.toMatchObject({ extensions: [{ pinned: true }] });
+    await holder.viewer.input({ type: "pinExtension", id: ID, pinned: true });
+    expect(latest(holder.outputs)).toMatchObject({ extensions: [{ id: ID, pinned: true }] });
+    const first = page();
+    await holder.viewer.input({ type: "openExtension", id: ID, popup: true });
+    expect(page()).not.toBe(first);
+    expect(navigations(chrome()).at(-1)).toBe(popup);
+    await holder.viewer.input({ type: "pinExtension", id: ID, pinned: false });
+    expect(latest(holder.outputs)).not.toMatchObject({ extensions: [{ pinned: true }] });
+  });
+
   it("keeps extension and chrome:// pages closed to the bot", async () => {
     const { call, chrome, dataDir, target } = await setup();
     install(dataDir, target.key);

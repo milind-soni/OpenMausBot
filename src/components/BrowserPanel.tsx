@@ -7,7 +7,7 @@ import { api, type Bot } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { BrowserProfilesManager } from "./BrowserProfilesManager";
 import { ChromeRow, type BrowserNav, type BrowserTab } from "./browser/ChromeRow";
-import { ExtensionsMenu, extensionsOf, type BrowserExtension } from "./browser/ExtensionsMenu";
+import { ExtensionsMenu, extensionsOf, PinnedExtensions, type BrowserExtension } from "./browser/ExtensionsMenu";
 import { MoreMenu } from "./browser/MoreMenu";
 import { PasskeyNotice } from "./browser/PasskeyNotice";
 import { useBrowserPageSize } from "./browser/page-size";
@@ -352,6 +352,8 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
     setError("");
   }, [shown]);
   const typingReady = connected && you;
+  // The pinned icons need the list, so it comes whenever this view holds the browser, not only when the menu opens.
+  useEffect(() => { if (stream && connected && you) clientRef.current?.send({ type: "extensions" }); }, [stream, connected, you]);
   const obscured = useNativeViewObscured(showProfiles || showTyping || showImport, paneMode);
   const profile = config?.browserProfiles?.find((candidate) => candidate.id === bot.browserProfile);
   const importable = cookieImportAvailable(config) && bot.browserProfile !== "guest"
@@ -477,12 +479,17 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
       onFullscreen={toggleFullscreen}
       onMaximize={toggleMaximize}
       onProfiles={() => { browserControl.current?.handBack(); setShowProfiles(true); }}
-      menu={<>{stream ? <ExtensionsMenu
+      menu={<>{stream ? <><PinnedExtensions
+        ready={connected && you}
+        extensions={extensions}
+        onOpen={(id) => clientRef.current?.send({ type: "openExtension", id, popup: true })}
+      /><ExtensionsMenu
         ready={connected && you}
         extensions={extensions}
         onList={() => clientRef.current?.send({ type: "extensions" })}
         onOpen={(id) => clientRef.current?.send({ type: "openExtension", id })}
-      /> : null}<MoreMenu
+        onPin={(id, pinned) => clientRef.current?.send({ type: "pinExtension", id, pinned })}
+      /></> : null}<MoreMenu
         stream={stream}
         ready={connected && you}
         typing={typingReady}

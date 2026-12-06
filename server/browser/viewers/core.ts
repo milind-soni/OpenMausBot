@@ -112,6 +112,7 @@ export interface HubHost {
   showTab(tab: Tab): Promise<void>;
   download(id: string): Download | undefined;
   extensions(): InstalledExtension[]; // installed in this browser's profile with a page to open; empty where OMB keeps none
+  pinExtension(id: string, pinned: boolean): void; // the person's toolbar pins, kept in the profile's folder
   desktop?(): boolean; // its window fills a display the person sees as it is, so no viewer sizes it
 }
 
@@ -957,7 +958,7 @@ export class ViewerHub {
         if (url) await tab.page.navigate(url, { readiness: "none", timeoutMs: 15_000 });
         return;
       }
-      case "extensions": case "openExtension": return extensionInput(message, this.host.extensions(), viewer, tab.page);
+      case "extensions": case "openExtension": case "pinExtension": return extensionInput(message, this.host, viewer, tab.page);
       case "history":
         await (num(message.delta) < 0 ? tab.page.back({ readiness: "none" }) : tab.page.forward({ readiness: "none" }));
         return;

@@ -110,9 +110,11 @@ export type PreviewStreamInput =
   | { readonly type: "dialog"; readonly accept: boolean; readonly promptText?: string }
   | { readonly type: "viewport"; readonly setting: PreviewViewportSetting }
   | { readonly type: "zoom"; readonly factor: number }
-  /** The installed extensions, for the Extensions menu; an extension's own page opens by its id only. */
+  /** The installed extensions, for the Extensions menu and pinned icons; an extension's own page opens by its id only,
+   * its popup in a new tab when `popup` is set. */
   | { readonly type: "extensions" }
-  | { readonly type: "openExtension"; readonly id: string }
+  | { readonly type: "openExtension"; readonly id: string; readonly popup?: boolean }
+  | { readonly type: "pinExtension"; readonly id: string; readonly pinned: boolean }
   /** The desktop app shows its native view of this browser over the panel: no frames are needed until it hides. */
   | { readonly type: "covered"; readonly covered: boolean }
   | {

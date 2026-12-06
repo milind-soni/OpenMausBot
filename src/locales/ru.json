@@ -8091,5 +8091,8 @@
   "places.health.offline": "Не в сети",
   "places.health.offlineSeen": "Не в сети · последняя активность: {when}",
   "places.health.signedOut": "Вы вышли из системы. Откройте {name}, чтобы войти снова.",
-  "places.health.outdated": "Нужно обновление, чтобы показывать его ботов здесь. Откройте «Устройства», чтобы обновить {name}."
+  "places.health.outdated": "Нужно обновление, чтобы показывать его ботов здесь. Откройте «Устройства», чтобы обновить {name}.",
+  "browser.extensions.pin": "Закрепить {name} на панели инструментов",
+  "browser.extensions.unpin": "Открепить {name} от панели инструментов",
+  "browser.extensions.pinned": "Закреплённые расширения"
 }
