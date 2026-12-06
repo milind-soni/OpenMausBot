@@ -21,7 +21,7 @@ import { TRAFFIC_LIGHTS } from "./window-chrome.mjs";
 export const CHROME_RAIL_WIDTH = 36;
 export const CHROME_RAIL_PATH = "/rail";
 /** What the rail's foot asks the page beside it to open: Plan & billing, Announcements, the keyboard shortcuts, About. */
-export const RAIL_ACTIONS = Object.freeze(["plan", "announcements", "shortcuts", "about"]);
+export const RAIL_ACTIONS = Object.freeze(["team-map", "plan", "announcements", "shortcuts", "about"]);
 /** How long a rail the person hid stays hidden, and a framed window stays framed, for the page's next document. */
 export const RAIL_OFFER_GRACE_MS = 5_000;
 
