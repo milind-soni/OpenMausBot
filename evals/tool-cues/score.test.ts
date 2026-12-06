@@ -1,0 +1,38 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { scoreCue, type CueCase } from "./score.ts";
+
+const cases = JSON.parse(readFileSync(new URL("cases.json", import.meta.url), "utf8")) as CueCase[];
+
+describe("tool cue cases", () => {
+  it("has a request and a near-miss for every cued tool, none naming its tool, each with a reason", () => {
+    const cues = new Set(cases.map((item) => item.cue).filter(Boolean));
+    for (const cue of cues) {
+      expect(cases.some((item) => item.cue === cue && item.use), cue).toBe(true);
+      expect(cases.some((item) => item.cue === cue && !item.use), cue).toBe(true);
+    }
+    expect(new Set(cases.map((item) => item.id)).size).toBe(cases.length);
+    for (const item of cases) {
+      expect(item.why.length, item.id).toBeGreaterThan(0);
+      for (const cue of cues) expect(item.text, item.id).not.toContain(cue);
+    }
+  });
+
+  it("passes a request only when its tool ran, and a drawn answer only without a table of the same data", () => {
+    expect(scoreCue({ cue: "show_widget", use: true }, ["ToolSearch", "mcp__agents__show_widget"], "Up 15% a month.")).toEqual({ pass: true, used: true, table: false, file: false });
+    expect(scoreCue({ cue: "show_widget", use: true }, ["mcp__agents__show_widget"], "Going well.\n\n| Month | Signups |\n|---|---:|\n| Jan | 120 |")).toMatchObject({ pass: false, table: true });
+    expect(scoreCue({ cue: "attach_file", use: true }, ["Write", "mcp__agents__attach_file"], "| a | b |\n|---|---|")).toMatchObject({ pass: true });
+    expect(scoreCue({ cue: "start_thread", use: true }, ["Read"])).toMatchObject({ pass: false, used: false });
+    expect(scoreCue({ cue: "show_html", use: true }, ["mcp__agents__show_html"], "Here it is.", ["tip-calculator.zip"])).toMatchObject({ pass: false, used: true, file: true });
+    expect(scoreCue({ cue: "show_html", use: true }, ["mcp__agents__show_html"], "Here it is.", ["photo.png"])).toMatchObject({ pass: true, file: false });
+    expect(scoreCue({ cue: "app_settings", use: true, says: "spending" }, ["mcp__agents__app_settings"], "It is under Settings, Spending.")).toMatchObject({ pass: true });
+    expect(scoreCue({ cue: "app_settings", use: true, says: "spending" }, ["mcp__agents__app_settings"], "I am not sure.")).toMatchObject({ pass: false, used: true });
+  });
+
+  it("fails a near-miss that used its tool, or drew when nothing should be drawn", () => {
+    expect(scoreCue({ cue: "coordinate_bots", use: false }, [])).toMatchObject({ pass: true });
+    expect(scoreCue({ cue: "coordinate_bots", use: false }, ["mcp__agents__coordinate_bots"])).toMatchObject({ pass: false });
+    expect(scoreCue({ cue: "show_html", use: false }, ["mcp__agents__show_widget"])).toMatchObject({ pass: false });
+    expect(scoreCue({ cue: "", use: false }, ["mcp__agents__show_html"])).toMatchObject({ pass: false });
+  });
+});

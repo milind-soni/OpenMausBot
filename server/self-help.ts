@@ -1,0 +1,101 @@
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+const GUIDE_ROUTES = "## Where a question goes";
+
+/** The most of a docs page about passes on. */
+export const ABOUT_PAGE_CHARS = 6_000;
+
+/** Only the guide's table of which docs page answers what. Security invariant: the rest of the guide sends a bot to the
+ * data folder's files, and config.json there holds saved keys; about never passes that on. */
+export function guideRoutes(guide: string | null): string | null {
+  const start = guide?.indexOf(GUIDE_ROUTES) ?? -1;
+  if (!guide || start < 0) return null;
+  const end = guide.indexOf("\n## ", start + GUIDE_ROUTES.length);
+  return guide.slice(start, end < 0 ? undefined : end).trim();
+}
+
+const PAGE_NAME = /^[a-z0-9-]+\.md$/;
+const ASKING = new Set(["what", "does", "where", "when", "which", "here", "there", "work", "works", "with", "this", "that", "from", "your", "have", "they", "their", "about", "should", "would", "could", "app"]);
+const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3 && !ASKING.has(word));
+const sameWord = (a: string, b: string) => a === b || a === `${b}s` || b === `${a}s`;
+const hits = (wanted: readonly string[], text: string) => {
+  const have = words(text);
+  return wanted.filter((word) => have.some((one) => sameWord(one, word))).length;
+};
+
+function routeRows(routes: string | null): Array<{ asks: string; pages: string[] }> {
+  return (routes?.split("\n") ?? []).map((line) => {
+    const cells = line.split("|").map((cell) => cell.trim());
+    return { asks: cells[1] ?? "", pages: [...(cells[2] ?? "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!).filter((name) => PAGE_NAME.test(name)) };
+  }).filter((row) => row.pages.length);
+}
+
+/** The routes table's page for a topic: the row whose words share the most with it, its first page. */
+export function routePage(routes: string | null, topic: string): string | null {
+  const wanted = words(topic);
+  let best: { page: string; score: number } | null = null;
+  for (const row of routeRows(routes)) {
+    const stems = row.pages.map((name) => name.slice(0, -3));
+    const score = hits(wanted, row.asks) + wanted.filter((word) => stems.some((stem) => sameWord(stem, word))).length;
+    if (score > (best?.score ?? 0)) best = { page: row.pages[0]!, score };
+  }
+  return best?.page ?? null;
+}
+
+/** Every page routePage can return. */
+export const routedPages = (routes: string | null): string[] => [...new Set(routeRows(routes).map((row) => row.pages[0]!))];
+
+/** Copies the pages about answers from out of `docsDir` into `into`, for an install without the docs folder; returns
+ * their names. */
+export function shipAboutDocs(guide: string, docsDir: string, into: string): string[] {
+  const pages = routedPages(guideRoutes(guide));
+  mkdirSync(into, { recursive: true });
+  for (const page of pages) copyFileSync(join(docsDir, page), join(into, page));
+  return pages;
+}
+
+/** Where this install keeps the pages about reads: docs/ beside the bundled server, or the checkout's docs folder. */
+export const aboutDocsDir = (serverDir: string): string | undefined =>
+  [join(serverDir, "docs"), join(serverDir, "..", "docs")].find((dir) => existsSync(dir));
+
+/** The parts of a page that answer a topic, in page order and at most `limit` characters: its opening, then the
+ * sections that share the most words with the topic. */
+export function pageParts(text: string, topic: string, limit = ABOUT_PAGE_CHARS): string {
+  const [opening = "", ...sections] = text.split(/\n(?=## )/);
+  const wanted = words(topic);
+  const ranked = sections.map((section, index) => ({ section, index, score: hits(wanted, section) }))
+    .filter((part) => part.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
+  const kept: typeof ranked = [];
+  let size = Math.min(opening.length, limit);
+  for (const part of ranked) {
+    if (size + part.section.length > limit) continue;
+    kept.push(part);
+    size += part.section.length;
+  }
+  if (!kept.length && !ranked.length) return text.slice(0, limit).trim();
+  return [opening.slice(0, limit), ...kept.sort((a, b) => a.index - b.index).map((part) => part.section)].join("\n").trim();
+}
+
+/** What app_settings about returns: the parts of this version's page that answer the topic and the Settings entries
+ * the app ships for it, then how to answer. Never a link: everything it knows is here. */
+export function selfHelpAbout(version: string, guide: string | null, features: readonly string[] = [],
+  found: { topic?: string; page?: { name: string; text: string }; unshipped?: string; settings?: readonly string[] } = {}): string {
+  const page = found.page && found.topic ? pageParts(found.page.text, found.topic) : found.page?.text.slice(0, ABOUT_PAGE_CHARS).trim();
+  const settings = found.settings ?? [];
+  const nothing = Boolean(found.topic?.trim()) && !page && !found.unshipped && !settings.length;
+  const routes = guideRoutes(guide);
+  return [
+    ...(page ? [`From this version's page ${found.page!.name}:`, "", page, ""] : []),
+    ...(found.unshipped ? [`The docs page for this is ${found.unshipped}; this install does not ship its docs.`, ""] : []),
+    ...(settings.length ? ["In Settings:", ...settings.map((line) => `- ${line}`), ""] : []),
+    ...(nothing ? [`Nothing in this version's docs or Settings matches ${JSON.stringify(found.topic)}. Call about once more with the words of a row below; if that finds nothing too, say the app's docs do not cover it.`, ""] : []),
+    `This is OpenMausBot ${version}.`,
+    "Live values come from app_settings get, and engines from list_models; they win over any page. Never open config.json or another file in the data folder; they hold saved keys.",
+    "Something not working: app_settings doctor.",
+    ...(features.length ? ["", "Turned on here:", ...features.map((line) => `- ${line}`)] : []),
+    ...(routes && (nothing || !found.topic) ? ["", routes] : []),
+    "",
+    nothing ? "Answer only from what this says." : "Answer from this: it is this version's own documentation, so no web page or helper is needed.",
+  ].join("\n");
+}
