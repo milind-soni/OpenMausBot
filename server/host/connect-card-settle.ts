@@ -86,7 +86,7 @@ export async function settleRoutineAppAsks(deps: RoutineAppAsksDeps, slugs: read
 type ServiceStatus = { connected?: boolean; accounts?: ReadonlyArray<{ alias?: string; status: string }> } | undefined;
 
 /** The host's two moments an account connects: a connect card's own check, and Settings asking about apps it is connecting. */
-export function createConnectCardSettle(deps: ConnectCardSettleDeps & { routineAsks?: Pick<RoutineAppAsksDeps, "apps" | "connected"> }) {
+export function createConnectCardSettle(deps: ConnectCardSettleDeps & { routineAsks?: Pick<RoutineAppAsksDeps, "apps" | "connected" | "held"> }) {
   const asks = (slugs: string[]) => {
     if (deps.routineAsks && slugs.length) void settleRoutineAppAsks({ ...deps, ...deps.routineAsks }, slugs).catch((error) => console.warn("[connect] could not settle automation questions:", error));
   };
