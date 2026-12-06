@@ -1005,7 +1005,7 @@ describe("agents-proxy MCP surface", () => {
     const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
     expect(start.inputSchema.required).toEqual(["title", "message"]);
     expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection", "report_back"]);
-    expect(start.description).toContain("Open a separate job on yourself");
+    expect(start.description).toMatch(/^Use for separate jobs asked for, or a second model's opinion\. Opens a job on yourself/);
     expect(start.description).toContain('use coordinate_bots for teammates (thread "new" opens a fresh thread on them)');
     expect(start.description).toContain("do not retry it");
     expect(start.description).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
@@ -1406,7 +1406,7 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
-  it("assignment_status with an id renders status, outcome, the result head and the assignment's own hand-offs", async () => {
+  it("assignment_status with an id renders status, outcome, the result and the assignment's own hand-offs", async () => {
     assignmentStatusResponse = {
       assignment: { id: "asg-9", botId: "bot-helper", botName: "Helper", status: "failed", outcome: "provider_error", outcomeDetail: "the engine exited early", result: "x".repeat(2_500) },
       children: [{ id: "asg-9-1", botId: "bot-quill", botName: "Quill", status: "completed", outcome: "done" }],
@@ -1417,13 +1417,34 @@ describe("agents-proxy MCP surface", () => {
     const text = res.result.content[0].text;
     expect(res.result.isError).toBeFalsy();
     expect(text).toContain("Assignment asg-9 → @Helper: failed (provider_error): the engine exited early");
-    expect(text).toContain(`Result (first part): ${"x".repeat(2_000)}`);
-    expect(text).not.toContain("x".repeat(2_001));
+    expect(text).toContain(`Result: ${"x".repeat(2_500)}`);
     expect(text).toContain("Its own hand-offs:\n- asg-9-1 → @Quill: completed");
     expect(text).not.toContain("not settled");
     expect(text).not.toMatch(/Deprecated/);
     expect(lastAssignmentStatusUrl).toBe("/api/internal/assignment-status?id=asg-9");
     assignmentStatusResponse = DONE_ASSIGNMENT;
+  });
+
+  it("assignment_status saves a result too long to show, and its end reads back with tool_result_read", async () => {
+    const result = `${"x".repeat(30_000)} END-OF-RESULT`;
+    assignmentStatusResponse = { assignment: { id: "asg-8", botId: "bot-helper", botName: "Helper", status: "completed", result }, children: [], inbox: [] };
+    try {
+      const preview = (await callTool("assignment_status", { id: "asg-8" })).result.content[0].text;
+      expect(preview).not.toContain("END-OF-RESULT");
+      const id = /tool_result_read with id "(r-[0-9a-f-]{36})" and offset (\d+)/.exec(preview);
+      expect(id).not.toBeNull();
+      let rest = "";
+      for (let offset = Number(id![2]), pages = 0; pages < 5; pages++) {
+        const page = (await callTool("tool_result_read", { id: id![1], offset })).result.content[0].text;
+        rest += page;
+        const next = /offset (\d+)\.\]$/.exec(page);
+        if (!next) break;
+        offset = Number(next[1]);
+      }
+      expect(rest).toContain("END-OF-RESULT");
+    } finally {
+      assignmentStatusResponse = DONE_ASSIGNMENT;
+    }
   });
 
   it("assignment_status on a hand-off sent from another own chat says its result does not resume this one", async () => {

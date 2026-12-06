@@ -61,6 +61,15 @@ describe("LibrarySkillMeta", () => {
     expect(html).toContain("No version");
     expect(html).not.toContain("Version ");
   });
+
+  it("shows how often the skill was used and by which bot, or that it was not used yet", () => {
+    expect(renderToStaticMarkup(createElement(LibrarySkillMeta, { skill: skill() }))).toContain("Not used yet");
+    const once = renderToStaticMarkup(createElement(LibrarySkillMeta, { skill: { ...skill(), usage: { uses: 1, lastUsedAt: Date.parse("2026-10-01T09:00:00.000Z") } } }));
+    expect(once).toContain("Used once, last ");
+    const many = renderToStaticMarkup(createElement(LibrarySkillMeta, { skill: { ...skill(), usage: { uses: 3, lastUsedAt: Date.parse("2026-10-01T09:00:00.000Z"), lastBotId: "b1" } }, botName: "Ada" }));
+    expect(many).toContain("Used 3 times, last ");
+    expect(many).toContain("by Ada");
+  });
 });
 
 describe("unassignedBots", () => {
