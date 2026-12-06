@@ -56,8 +56,9 @@ type FinishStore = Pick<Store, "taskByThread" | "bot" | "setTaskClosedBy" | "pat
 export function finishHandedThread(store: FinishStore, ownerBotId: string, threadId: string, openerBotId: string, now: number, waitArmed: boolean): void {
   const task = store.taskByThread(ownerBotId, threadId);
   if (!task || task.openedBy?.kind !== "work" || !closesOnResult(task, openerBotId, ownerBotId)) return;
+  const archive = task.archivedAt === undefined && archivesOnResult(task, waitArmed);
   store.setTaskClosedBy(ownerBotId, threadId, { botId: openerBotId, name: store.bot(openerBotId)?.name ?? task.openedBy.name, at: now });
-  if (task.archivedAt === undefined && archivesOnResult(task, waitArmed)) store.patchTask(ownerBotId, threadId, { archivedAt: now });
+  if (archive) store.patchTask(ownerBotId, threadId, { archivedAt: now });
 }
 
 /** A hand-off thread a new message reaches leaves the archive its ended work put it in, and loses that close, so the person
@@ -181,12 +182,14 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
     const { closesAt: _closesAt, ...openedBy } = task.openedBy!;
     store.setTaskOpenedBy(botId, task.threadId, openedBy);
   };
-  /** Closes the standing work thread; if something there still waits on the person, it stays due, to go to the archive
-   * once that is gone. */
+  /** Closes the standing work thread; if it is unread or a wait there is armed, it stays due, to go to the archive once
+   * that is gone. One with a card the person has not answered stays in the sidebar: the close settles Needs you, so
+   * nothing would show the answer. */
   const finishWork = (owner: string, threadId: string, opener: string, at: number) => {
+    const asked = store.taskByThread(owner, threadId)?.activity === "waiting-on-you";
     finishHandedThread(store, owner, threadId, opener, at, deps.waitArmed(owner, threadId));
     const task = store.taskByThread(owner, threadId);
-    if (!task?.openedBy || !task.closedBy || task.archivedAt !== undefined || !workArchives(task)) return;
+    if (asked || !task?.openedBy || !task.closedBy || task.archivedAt !== undefined || !workArchives(task)) return;
     store.setTaskOpenedBy(owner, threadId, { ...task.openedBy, closesAt: at });
     index(owner, threadId, true);
   };
@@ -211,7 +214,7 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
           const task = dueTask(owner, id);
           if (!task || task.openedBy!.closesAt! > at) continue;
           const opener = task.openedBy!.botId;
-          if (task.openedBy!.kind === "work" && task.closedBy?.botId === opener) { archiveClosedWork(owner, task, task.closedBy.at); continue; }
+          if (task.openedBy!.kind === "work" && task.closedBy?.botId === opener) { if (!busy(task)) archiveClosedWork(owner, task, task.closedBy.at); continue; }
           if (!closesOnResult(task, opener, owner)) { unmark(owner, task); continue; }
           if (busy(task)) continue;
           if (task.openedBy!.kind === "work") {
