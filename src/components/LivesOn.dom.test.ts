@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { resetPlaceMovesForTest } from "@/lib/place-move";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -183,7 +184,7 @@ it("on My Cloud's page the Cloud is here and This computer is the other place", 
   expect(q("[data-lives-on-change]")).toBeNull();
 });
 
-it("the bot says where it lives, and Change holds only the moves that exist", async () => {
+it("the bot says where it lives, and Change holds only the moves that exist; Make … my home asks first", async () => {
   await renderLine();
   expect(q("[data-lives-on]")!.textContent).toBe("Lives on this computer·Change");
   await act(async () => q("[data-lives-on-change]")!.click());
@@ -193,8 +194,24 @@ it("the bot says where it lives, and Change holds only the moves that exist", as
   expect(q("[data-lives-on-row='home:mini']")!.textContent).toMatch(/^Make Mac mini my homeMoves every bot on this computer there, not only Scout\./);
   await act(async () => q("[data-lives-on-row='home:mini']")!.click());
   await settle();
+  expect(q("[data-lives-on-menu]"), "the menu gives way to the question").toBeNull();
+  expect(workspaces.makeHome).not.toHaveBeenCalled();
+  const dialog = document.body.querySelector("[role=alertdialog]");
+  expect(dialog?.querySelector("h2")?.textContent).toBe("Make Mac mini my home");
+  expect(dialog?.textContent).toContain("To go back, remove Mac mini from that list");
+  const button = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>("[role=alertdialog] button")].find((one) => one.textContent === label)!;
+  await act(async () => button("Cancel").click());
+  await settle();
+  expect(document.body.querySelector("[role=alertdialog]")).toBeNull();
+  expect(workspaces.makeHome).not.toHaveBeenCalled();
+  await act(async () => q("[data-lives-on-change]")!.click());
+  await settle();
+  await act(async () => q("[data-lives-on-row='home:mini']")!.click());
+  await settle();
+  await act(async () => button("Move my bots").click());
+  await settle();
   expect(workspaces.makeHome).toHaveBeenCalledWith("mini");
-  expect(q("[data-lives-on-menu]")).toBeNull();
+  expect(document.body.querySelector("[role=alertdialog]")).toBeNull();
 });
 
 it("Move to My Cloud asks first, in the same confirm as the bot's own menu", async () => {
@@ -253,4 +270,34 @@ it("Escape closes Change and leaves the panel open", async () => {
   await act(async () => { q("[data-lives-on-change]")!.dispatchEvent(event); });
   expect(event.defaultPrevented).toBe(true);
   expect(q("[data-lives-on-menu]")).toBeNull();
+});
+
+it("Change lists each server of the person's own this bot can move to; one that can't take it is dimmed with why, and the Chief's rows say it stays", async () => {
+  const placeMove = {
+    state: vi.fn(async () => ({ on: true, moves: [], places: [{ key: "s0a1b2c3d", name: "Mac mini", state: "ready" }, { key: "s11111111", name: "Old box", state: "update" }, { key: "s22222222", name: "Shared box", state: "shared" }] })),
+    facts: vi.fn(async () => ({ bot: { id: "scout", name: "Scout" }, to: { key: "s0a1b2c3d", name: "Mac mini" }, ai: null, folder: null })), start: vi.fn(async () => ({ started: true })), onChanged: vi.fn(() => () => {}),
+  };
+  window.ogb = { placesTogether: together, environments, workspaces, cloudSendPage, placeMove } as never;
+  resetPlaceMovesForTest();
+  offers = [];
+  cloudSendPage.botMoveState.mockResolvedValue({ available: false, moving: [] });
+  await renderLine();
+  await act(async () => q("[data-lives-on-change]")!.click());
+  await settle();
+  const rows = all("[data-lives-on-row^='move:']");
+  expect(rows.map((row) => row.textContent)).toEqual(["Move to Mac miniMoves Scout with its chats, memory and files.", "Move to Old boxUpdate Old box to move bots here", "Move to Shared boxShared box has other people on it"]);
+  expect(rows.map((row) => (row as HTMLButtonElement).disabled)).toEqual([false, true, true]);
+  await act(async () => rows[0]!.click());
+  await settle();
+  expect(placeMove.facts).toHaveBeenCalledWith("scout", "s0a1b2c3d");
+  expect(q("[data-place-move-confirm]")!.textContent).toContain("Scout moves with its chats, memory, files and routines, and works on Mac mini from then on.");
+  expect(q("[data-lives-on-menu]"), "the menu closed for the confirm").toBeNull();
+  await fresh();
+  await renderLine({ ...SCOUT, chiefOfStaff: true } as unknown as Bot);
+  await act(async () => q("[data-lives-on-change]")!.click());
+  await settle();
+  expect(all("[data-lives-on-row^='move:']").map((row) => [row.textContent, (row as HTMLButtonElement).disabled])).toEqual([["Move to Mac miniYour Chief of Staff stays with its team", true],
+    ["Move to Old boxYour Chief of Staff stays with its team", true], ["Move to Shared boxYour Chief of Staff stays with its team", true]]);
+  cloudSendPage.botMoveState.mockResolvedValue({ available: true, moving: [] });
+  resetPlaceMovesForTest();
 });

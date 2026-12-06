@@ -162,6 +162,8 @@ const __APP_VERSION__: string;
         dismiss(key: string): Promise<{ suggest: import("../lib/two-places").TwoPlacesSuggestion | null }>;
         onChanged(callback: () => void): () => void;
       };
+      /** This computer's page: one bot moved to a server of the person's own (electron/place-move-main.mjs). */
+      placeMove?: import("../lib/place-move").PlaceMoveBridge;
       /** This computer's page and My Cloud's own page: the other one's bots in this sidebar (electron/places-together.mjs). */
       placesTogether?: import("../../electron/places-together.mjs").PlacesTogetherBridge;
       /** Settings on the person's own Cloud: the plan, read only. */
@@ -569,7 +571,8 @@ const __APP_VERSION__: string;
        * addresses and targets itself. Absent in older desktop builds and on any other page. */
       updateAll?: {
         survey(fresh?: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllSurvey>;
-        start(ids: string[], withApp: boolean): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
+        /** `engines`: the saved servers' ids whose engines update first, and "here" for this computer's. */
+        start(ids: string[], withApp: boolean, engines?: string[]): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         retry(id: string): Promise<import("../../electron/update-all-run.mjs").UpdateAllView>;
         onState(cb: (view: import("../../electron/update-all-run.mjs").UpdateAllView) => void): () => void;
       };
