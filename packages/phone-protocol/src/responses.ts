@@ -171,6 +171,8 @@ export interface LoopbackSessionResponse {
   scopes: ReadonlyArray<"admin" | "client">;
   environmentId: string;
   trust?: "service";
+  /** The id on this viewer's own lines, sent only where several people use the server, so the chat names the others'. */
+  speaker?: string;
 }
 
 /** GET /api/auth/session for a signed-in session, a paired phone's included. Optional fields are absent, never false. */
@@ -198,6 +200,8 @@ export interface SignedInSessionResponse {
   cloudGuest?: true;
   /** Whose reactions are this person's, where several people share the workspace. */
   reactor?: string;
+  /** The id on this viewer's own lines, sent only where several people use the server, so the chat names the others'. */
+  speaker?: string;
 }
 
 /** GET /api/auth/session. */
