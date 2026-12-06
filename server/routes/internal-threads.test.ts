@@ -421,3 +421,31 @@ describe("close_thread on a thread where a question waits", () => {
     }
   });
 });
+
+describe("list_threads on a bot with many threads (server/routes/internal-threads.ts)", () => {
+  const many = Array.from({ length: 300 }, (_, at) => task(`t-${at}`, `Thread ${at}`));
+  async function list(deps: { shown(id: string): boolean; shownIn?(): (id: string) => boolean }) {
+    const route = createInternalThreadRoutes({
+      store: { bot: () => lead, bots: [lead], tasks: () => many } as never,
+      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {}, threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) } as never,
+      from: lead, fromThreadId: "t-own", ownsThread: () => true, mainThreadTasks: () => [], ...deps,
+      threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
+    });
+    let body: { threads: Array<{ threadId: string }> } | undefined;
+    await route({ res: {}, url: new URL("http://x/api/internal/threads"), path: "/api/internal/threads", method: "GET", json: (_res: unknown, _status: number, value: never) => { body = value; } } as never);
+    return body!.threads.map((thread) => thread.threadId);
+  }
+
+  it("works out what does not depend on the thread once for the whole list, and gives the same threads", async () => {
+    let passes = 0, asked = 0;
+    const hidden = (id: string) => id === "t-7" || id === "t-250";
+    const listed = await list({
+      shown: () => { throw new Error("asked one thread at a time"); },
+      shownIn: () => { passes += 1; return (id) => { asked += 1; return !hidden(id); }; },
+    });
+    expect(passes).toBe(1);
+    expect(asked).toBe(300);
+    expect(listed).not.toContain("t-7");
+    expect(listed).toEqual(await list({ shown: (id) => !hidden(id) }));
+  });
+});

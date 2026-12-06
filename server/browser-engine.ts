@@ -654,6 +654,9 @@ export function agentBrowserIntegration(input: {
       env.AGENT_BROWSER_HEADED = "0";
     }
   }
+  // agent-browser 0.41.2 and later look up Chrome's newest releases online and add a warning to commands: a request of
+  // the engine's own, around the browser's egress gate, and words a bot would read as page output. Off.
+  env.AGENT_BROWSER_NO_VERSION_CHECK = "1";
   // MCP clients may filter the parent env, so the Chrome path is carried explicitly, without unrelated secrets or flags.
   for (const name of ["PATH", "AGENT_BROWSER_EXECUTABLE_PATH"] as const) {
     if (sourceEnv[name]) env[name] = sourceEnv[name];

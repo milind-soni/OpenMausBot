@@ -1,23 +1,50 @@
-// A My Cloud bot opened in place on this computer's page (server/places/place-proxy.ts, src/lib/place-chat.ts): its
-// conversation is read and written through this computer's own server, which forwards it to My Cloud. Every id of My
-// Cloud's that crosses into this page carries My Cloud's key in front (`cloud:<id>`), the same key the one list's rows
-// already use (src/lib/place-rows.ts), so a bot, a conversation or a file of My Cloud's never meets one of this computer's
-// with the same id. This computer's own ids are `[\w-]` only, so nothing of its own ever starts with the key.
+// A bot of another of the person's places opened in place on this computer's page (server/places/place-proxy.ts,
+// src/lib/place-chat.ts): its conversation is read and written through this computer's own server, which forwards it to
+// that place. Every id of that place's that crosses into this page carries the place's key in front (`cloud:<id>` for
+// My Cloud, `s<8 hex>:<id>` for an own server, by the key the bot link knows it by), the same key the one list's rows
+// already use (src/lib/place-rows.ts), so a bot, a conversation or a file of one place never meets one of another's
+// with the same id. This computer's own ids are `[\w-]` only, so nothing of its own ever starts with a key.
 //
 // Pure: the server rewrites with it at the boundary, and the page tells a placed id by it.
 
-/** The one place a bot opens in place from today: the person's own My Cloud. */
-export const PLACE_KEY = "cloud";
-const PREFIX = `${PLACE_KEY}:`;
-/** A file of My Cloud's, by the name this page asks for it (`/api/attachments/<name>`): the page only asks for names
- * of letters, digits and dashes, so the key goes in front with dashes. */
-export const PLACE_FILE_PREFIX = `${PLACE_KEY}--`;
+/** The person's own My Cloud. */
+export const CLOUD_PLACE = "cloud";
+/** My Cloud, or an own server by `s` and the 8-hex key the bot link knows it by. */
+export type PlaceKey = typeof CLOUD_PLACE | `s${string}`;
+const KEY = "cloud|s[0-9a-f]{8}";
+const PLACE_KEY = new RegExp(`^(?:${KEY})$`);
+const PLACED = new RegExp(`^(${KEY}):(?=.)`);
+const PLACED_FILE = new RegExp(`^(${KEY})--`);
 
-export const isPlaceId = (value: unknown): value is string => typeof value === "string" && value.startsWith(PREFIX) && value.length > PREFIX.length;
-/** My Cloud's own id as this page names it. */
-export const placeId = (id: string): string => (isPlaceId(id) ? id : `${PREFIX}${id}`);
-/** The id My Cloud itself knows, from the one this page names. */
-export const ownId = (id: string): string => (isPlaceId(id) ? id.slice(PREFIX.length) : id);
+export const isPlaceKey = (value: unknown): value is PlaceKey => typeof value === "string" && PLACE_KEY.test(value);
+export const isPlaceId = (value: unknown): value is string => typeof value === "string" && PLACED.test(value);
+/** The place a placed id belongs to, or null for one of this computer's own. */
+export const placeKeyOf = (id: string): PlaceKey | null => (PLACED.exec(id)?.[1] as PlaceKey | undefined) ?? null;
+/** A file of a place's, by the name this page asks for it (`/api/attachments/<name>`): the page only asks for names
+ * of letters, digits and dashes, so the key goes in front with dashes. */
+export const placeFilePrefix = (key: PlaceKey): string => `${key}--`;
+/** The place a file's name puts it in, or null for one of this computer's own. */
+export const placeKeyOfFile = (name: string): PlaceKey | null => (PLACED_FILE.exec(name)?.[1] as PlaceKey | undefined) ?? null;
+/** The live stream of a bot of that place opened in place: `?bot=<key:id>`, and `since` (or Last-Event-ID) to resume. */
+export const placeEventsPath = (key: PlaceKey): string => `/api/places/${key}/events`;
+/** The place whose live stream `path` is, or null. */
+export const placeOfEventsPath = (path: string): PlaceKey | null => {
+  const key = /^\/api\/places\/([^/]+)\/events$/.exec(path)?.[1];
+  return isPlaceKey(key) ? key : null;
+};
+/** The models a bot of that place can be given, as this page's picker lists them (server/places/place-models.ts). */
+export const placeModelsPath = (key: PlaceKey): string => `/api/places/${key}/models`;
+/** The place whose models `path` asks for, or null. */
+export const placeOfModelsPath = (path: string): PlaceKey | null => {
+  const key = /^\/api\/places\/([^/]+)\/models$/.exec(path)?.[1];
+  return isPlaceKey(key) ? key : null;
+};
+/** That place's own id as this page names it; an id already placed stays as it is. */
+export const placeId = (id: string, key: PlaceKey = CLOUD_PLACE): string => (isPlaceId(id) ? id : `${key}:${id}`);
+/** The id its place itself knows, from the one this page names. */
+export const ownId = (id: string): string => { const key = placeKeyOf(id); return key ? id.slice(key.length + 1) : id; };
+/** The id `key`'s place knows: an id placed elsewhere, or one of this computer's own, stays as it is. */
+const ownIdIn = (key: PlaceKey) => (id: string): string => (placeKeyOf(id) === key ? id.slice(key.length + 1) : id);
 
 /** The keys, in the frames and bodies a conversation uses, whose values are a bot's or a conversation's id (or a list
  * of them). Only these are rewritten, and never inside what anyone wrote or a card's own data (WRITTEN): a message that
@@ -63,31 +90,34 @@ function rewrite(value: unknown, way: Way, key: string | null, depth: number): u
   return out;
 }
 
-/** My Cloud's answer as this page receives it: each bot and conversation id with My Cloud's key in front, each of its
+/** A place's answer as this page receives it: each bot and conversation id with the place's key in front, each of its
  * files under a name this page asks for through its own server, and a media link on the conversation's place route.
- * `remember(name, path)` keeps the path My Cloud gave a file, so a request that names it names My Cloud's own path
+ * `remember(name, path)` keeps the path the place gave a file, so a request that names it names the place's own path
  * again. */
-export function intoPlace(value: unknown, remember: (name: string, path: string) => void = () => {}): unknown {
+export function intoPlace(value: unknown, remember: (name: string, path: string) => void = () => {}, key: PlaceKey = CLOUD_PLACE): unknown {
+  const prefix = placeFilePrefix(key);
+  const ids = (id: string) => placeId(id, key);
   const named = (name: string, path: string) => {
-    if (!name || name.startsWith(PLACE_FILE_PREFIX) || !/^[\w-][\w.-]*$/.test(name)) return null;
-    const placed = `${PLACE_FILE_PREFIX}${name}`;
+    if (!name || name.startsWith(prefix) || !/^[\w-][\w.-]*$/.test(name)) return null;
+    const placed = `${prefix}${name}`;
     remember(placed, path);
     return placed;
   };
   return rewrite(value, {
-    ids: placeId, into: true,
+    ids, into: true,
     path: (path) => named(basename(path), path) ?? path,
     url: (url) => {
       const file = FILE_URL.exec(url);
       if (file) { const placed = named(file[1]!, url); return placed ? `/api/attachments/${placed}` : url; }
       const media = MEDIA_URL.exec(url);
-      return media ? `/api/threads/${encodeURIComponent(placeId(media[1]!))}/messages/${media[2]}/file?media=${media[3]}` : url;
+      return media ? `/api/threads/${encodeURIComponent(ids(media[1]!))}/messages/${media[2]}/file?media=${media[3]}` : url;
     },
   }, null, 0);
 }
 
-/** What this page sends My Cloud, in My Cloud's own ids. `recall(name)` gives back the path a file came with. */
-export function outOfPlace(value: unknown, recall: (name: string) => string | undefined = () => undefined): unknown {
-  const back = (path: string) => { const name = basename(path); return name.startsWith(PLACE_FILE_PREFIX) ? recall(name) ?? path : path; };
-  return rewrite(value, { ids: ownId, into: false, path: back, url: back }, null, 0);
+/** What this page sends a place, in that place's own ids. `recall(name)` gives back the path a file came with. */
+export function outOfPlace(value: unknown, recall: (name: string) => string | undefined = () => undefined, key: PlaceKey = CLOUD_PLACE): unknown {
+  const prefix = placeFilePrefix(key);
+  const back = (path: string) => { const name = basename(path); return name.startsWith(prefix) ? recall(name) ?? path : path; };
+  return rewrite(value, { ids: ownIdIn(key), into: false, path: back, url: back }, null, 0);
 }
