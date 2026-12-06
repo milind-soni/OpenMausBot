@@ -97,3 +97,22 @@ it("refreshes when a memory mutation publishes the capacity the server returned"
   act(() => publishMemoryCapacity("coolify", overview(true).index));
   expect(host.querySelector("[data-memory-limit]")).not.toBeNull();
 });
+
+it("keeps a capacity published by a mutation when the older initial fetch fails afterwards", async () => {
+  let rejectFetch!: (cause: unknown) => void;
+  vi.mocked(fetchMemoryCapacity).mockReturnValue(new Promise((_, reject) => { rejectFetch = reject; }));
+  await act(async () => { root.render(createElement(Probe, { botId: "coolify" })); });
+  await settle();
+  act(() => publishMemoryCapacity("coolify", overview(true).index));
+  expect(host.querySelector("[data-memory-limit]")).not.toBeNull();
+  rejectFetch(new Error("old fetch failed"));
+  await settle();
+  expect(host.querySelector("[data-memory-limit]")).not.toBeNull();
+});
+
+it("sizes a clickable mark like the other header controls and keeps the icon small", async () => {
+  await act(async () => { root.render(createElement(MemoryLimitMark, { label: "memory full", onOpen: () => {} })); });
+  const mark = host.querySelector("button[data-memory-limit]");
+  expect(mark).not.toBeNull();
+  expect(mark!.className.split(/\s+/)).toEqual(expect.arrayContaining(["size-9", "touch:size-11", "items-center", "justify-center"]));
+});

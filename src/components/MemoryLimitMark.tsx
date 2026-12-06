@@ -26,7 +26,7 @@ export function useMemoryLimitLabel(botId: string, busy: boolean, settingsOpen: 
     fetchMemoryCapacity(botId).then((capacity) => {
       if (live && !capacityPublished) setIndex(readMemoryCapacityLoad(capacity?.index));
     }).catch(() => {
-      if (live) setIndex(null);
+      if (live && !capacityPublished) setIndex(null);
     });
     return () => {
       live = false;
@@ -46,7 +46,7 @@ export function MemoryLimitMark({ label, onOpen }: { label: string; onOpen?: () 
     );
   }
   return (
-    <button type="button" data-memory-limit title={label} aria-label={label} onClick={onOpen} className="flex shrink-0 rounded-full text-danger">
+    <button type="button" data-memory-limit title={label} aria-label={label} onClick={onOpen} className="flex size-9 shrink-0 items-center justify-center rounded-full text-danger touch:size-11">
       {icon}
     </button>
   );
