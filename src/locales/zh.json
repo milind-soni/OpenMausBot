@@ -12734,5 +12734,7 @@
   "settings.vault.connect.secrets.paste": "粘贴访问令牌",
   "settings.vault.connect.onePassword.keptHere": "密钥会加密保存在这台电脑上。你可以随时在这里或在 1Password 中将其移除。",
   "settings.vault.connect.bitwarden.keptHere": "API 密钥和主密码会加密保存在这台电脑上。你可以随时断开连接。",
-  "settings.vault.connect.secrets.keptHere": "访问令牌会加密保存在这台电脑上。你可以随时在这里或在 Bitwarden 中将其移除。"
+  "settings.vault.connect.secrets.keptHere": "访问令牌会加密保存在这台电脑上。你可以随时在这里或在 Bitwarden 中将其移除。",
+  "together.inPlace.modelsOf": "{place} 的模型，登录状态各自独立",
+  "together.inPlace.modelThere": "此机器人的模型需在 {place} 页面更改。"
 }

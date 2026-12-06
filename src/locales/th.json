@@ -11742,7 +11742,6 @@
   "together.state.asleep": "My Cloud กำลังพัก เปิดบอทเพื่อปลุก",
   "together.state.waking": "กำลังปลุก My Cloud…",
   "together.openThere": "เปิดในหน้า My Cloud",
-  "together.inPlace.model": "เปลี่ยนโมเดลของบอทนี้ในหน้า My Cloud",
   "together.inPlace.files": "หากต้องการส่งไฟล์ให้บอทใน My Cloud ให้เปิดบอทในหน้า My Cloud แล้วเลือกเมนู ⋯ ในรายการ",
   "together.inPlace.panel": "การตั้งค่า ไฟล์ คอมพิวเตอร์ และสิ่งอื่น ๆ ของ {name} อยู่ในหน้า My Cloud ของตัวเอง",
   "together.state.offlineCloud": "ติดต่อ My Cloud ไม่ได้ในตอนนี้",
@@ -12753,5 +12752,7 @@
   "settings.vault.connect.secrets.paste": "วาง token สำหรับเข้าถึง",
   "settings.vault.connect.onePassword.keptHere": "คีย์ถูกเก็บแบบเข้ารหัสไว้บนคอมพิวเตอร์เครื่องนี้ นำออกได้ทุกเมื่อ ที่นี่หรือใน 1Password",
   "settings.vault.connect.bitwarden.keptHere": "คีย์ API และรหัสผ่านหลักถูกเก็บแบบเข้ารหัสไว้บนคอมพิวเตอร์เครื่องนี้ ยกเลิกการเชื่อมต่อได้ทุกเมื่อ",
-  "settings.vault.connect.secrets.keptHere": "token สำหรับเข้าถึงถูกเก็บแบบเข้ารหัสไว้บนคอมพิวเตอร์เครื่องนี้ นำออกได้ทุกเมื่อ ที่นี่หรือใน Bitwarden"
+  "settings.vault.connect.secrets.keptHere": "token สำหรับเข้าถึงถูกเก็บแบบเข้ารหัสไว้บนคอมพิวเตอร์เครื่องนี้ นำออกได้ทุกเมื่อ ที่นี่หรือใน Bitwarden",
+  "together.inPlace.modelsOf": "โมเดลของ {place} ซึ่งลงชื่อเข้าใช้แยกต่างหาก",
+  "together.inPlace.modelThere": "เปลี่ยนโมเดลของบอทนี้ในหน้า {place}"
 }

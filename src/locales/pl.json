@@ -7942,5 +7942,7 @@
   "native.sshLaunch.reason.down": "Ten komputer nie może się z nim teraz połączyć przez SSH.",
   "native.sshLaunch.reason.noServer": "Maszyna odpowiada, ale serwer na niej nie działa.",
   "native.sshLaunch.reason.slow": "Nie odpowiedział na czas.",
-  "native.sshLaunch.pickPlace": "Wybierz inne miejsce po lewej albo wybierz je ponownie z menu Serwer, gdy wróci."
+  "native.sshLaunch.pickPlace": "Wybierz inne miejsce po lewej albo wybierz je ponownie z menu Serwer, gdy wróci.",
+  "together.inPlace.modelsOf": "Modele z {place}, z własnymi logowaniami",
+  "together.inPlace.modelThere": "Model tego bota zmienia się na stronie {place}."
 }

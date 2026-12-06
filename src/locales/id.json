@@ -11938,7 +11938,6 @@
   "together.state.asleep": "My Cloud sedang tidur. Buka bot untuk membangunkannya.",
   "together.state.waking": "My Cloud sedang diaktifkan kembali…",
   "together.openThere": "Buka di halaman My Cloud",
-  "together.inPlace.model": "Model bot ini diubah di halaman My Cloud.",
   "together.inPlace.files": "Untuk mengirim file ke bot My Cloud, buka bot tersebut di halaman My Cloud: melalui menu ⋯ di daftar.",
   "together.inPlace.panel": "Pengaturan, file, komputer, dan semua hal lain milik {name} selain percakapan ini ada di halaman My Cloud.",
   "together.state.offlineCloud": "My Cloud tidak dapat dijangkau saat ini.",
@@ -13066,5 +13065,7 @@
   "settings.vault.connect.secrets.paste": "Tempel token akses",
   "settings.vault.connect.onePassword.keptHere": "Kunci disimpan terenkripsi di komputer ini. Hapus kapan saja, di sini atau di 1Password.",
   "settings.vault.connect.bitwarden.keptHere": "Kunci API dan kata sandi utama disimpan terenkripsi di komputer ini. Putuskan kapan saja.",
-  "settings.vault.connect.secrets.keptHere": "Token akses disimpan terenkripsi di komputer ini. Hapus kapan saja, di sini atau di Bitwarden."
+  "settings.vault.connect.secrets.keptHere": "Token akses disimpan terenkripsi di komputer ini. Hapus kapan saja, di sini atau di Bitwarden.",
+  "together.inPlace.modelsOf": "Model milik {place}, dengan login tersendiri",
+  "together.inPlace.modelThere": "Model bot ini diubah di halaman {place}."
 }

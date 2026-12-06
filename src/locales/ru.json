@@ -7996,5 +7996,7 @@
   "native.sshLaunch.reason.down": "Этот компьютер сейчас не может подключиться к нему по SSH.",
   "native.sshLaunch.reason.noServer": "Машина отвечает, но сервер на ней не запущен.",
   "native.sshLaunch.reason.slow": "Он не ответил вовремя.",
-  "native.sshLaunch.pickPlace": "Выберите другое место слева или выберите его снова в меню «Сервер», когда он вернётся."
+  "native.sshLaunch.pickPlace": "Выберите другое место слева или выберите его снова в меню «Сервер», когда он вернётся.",
+  "together.inPlace.modelsOf": "Модели «{place}», со своими входами в аккаунты",
+  "together.inPlace.modelThere": "Модель этого бота меняется на странице «{place}»."
 }

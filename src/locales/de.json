@@ -5096,5 +5096,7 @@
   "native.sshLaunch.reason.down": "Dieser Computer erreicht ihn gerade nicht über SSH.",
   "native.sshLaunch.reason.noServer": "Der Rechner antwortet, aber der Server darauf läuft nicht.",
   "native.sshLaunch.reason.slow": "Er hat nicht rechtzeitig geantwortet.",
-  "native.sshLaunch.pickPlace": "Wähle links einen anderen Ort oder wähle ihn erneut im Menü „Server“, sobald er wieder da ist."
+  "native.sshLaunch.pickPlace": "Wähle links einen anderen Ort oder wähle ihn erneut im Menü „Server“, sobald er wieder da ist.",
+  "together.inPlace.modelsOf": "Modelle von {place}, mit eigenen Anmeldungen",
+  "together.inPlace.modelThere": "Das Modell dieses Bots wird auf der Seite von {place} geändert."
 }

@@ -7251,5 +7251,7 @@
   "native.sshLaunch.reason.down": "Este equipo no puede llegar a él por SSH ahora mismo.",
   "native.sshLaunch.reason.noServer": "La máquina responde, pero el servidor no está en marcha allí.",
   "native.sshLaunch.reason.slow": "No respondió a tiempo.",
-  "native.sshLaunch.pickPlace": "Elige otro lugar a la izquierda, o vuelve a elegirlo en el menú Servidor cuando vuelva."
+  "native.sshLaunch.pickPlace": "Elige otro lugar a la izquierda, o vuelve a elegirlo en el menú Servidor cuando vuelva.",
+  "together.inPlace.modelsOf": "Modelos de {place}, con sus propios inicios de sesión",
+  "together.inPlace.modelThere": "El modelo de este bot se cambia en la página de {place}."
 }

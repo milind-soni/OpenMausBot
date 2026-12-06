@@ -6923,5 +6923,7 @@
   "native.sshLaunch.reason.down": "Máy tính này hiện không kết nối được tới nó qua SSH.",
   "native.sshLaunch.reason.noServer": "Máy có phản hồi, nhưng máy chủ trên đó không chạy.",
   "native.sshLaunch.reason.slow": "Nó không phản hồi kịp.",
-  "native.sshLaunch.pickPlace": "Chọn nơi khác ở bên trái, hoặc chọn lại từ menu Máy chủ khi nó trở lại."
+  "native.sshLaunch.pickPlace": "Chọn nơi khác ở bên trái, hoặc chọn lại từ menu Máy chủ khi nó trở lại.",
+  "together.inPlace.modelsOf": "Mô hình của {place}, với các lần đăng nhập riêng",
+  "together.inPlace.modelThere": "Mô hình của bot này được đổi trên trang của {place}."
 }
