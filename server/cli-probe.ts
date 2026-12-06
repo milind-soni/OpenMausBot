@@ -10,6 +10,9 @@ import type { EngineCliReason } from "../shared/engine-cli-reason.ts";
 /** `messageCode`: the English `message` as a code the desktop app translates, when there is one. */
 type CliTestResult = { ok: boolean; version?: string; message?: string; messageCode?: EngineCliReason; install?: (typeof BUILT_IN_DRIVERS)[number]["install"] };
 
+const CLI_TEST_TIMEOUT_SECONDS = 10;
+const CLI_TEST_MAX_OUTPUT_KIB = 64;
+
 export async function testCliBinary(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | undefined): Promise<CliTestResult> {
   if (driver?.driverKind === "antigravityAgent") {
     const antigravity = await import("./drivers/antigravity-runtime.ts");
@@ -36,10 +39,10 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
       cli,
       ["--version"],
       {
-        timeout: 10_000,
+        timeout: CLI_TEST_TIMEOUT_SECONDS * 1_000,
         // SIGKILL, not SIGTERM: a child that traps TERM would never fire the callback and would pin the HTTP socket.
         killSignal: "SIGKILL",
-        maxBuffer: 1024 * 64,
+        maxBuffer: 1024 * CLI_TEST_MAX_OUTPUT_KIB,
         env: cliProbeEnvironment(),
       },
       (err, stdout) => {
@@ -48,14 +51,25 @@ function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | und
           // Node's err.code is an errno string only for spawn failures; a non-zero exit gives the status, a timeout null with killed.
           const exceededBuffer = e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
           const spawnFailure = typeof e.code === "string" && !exceededBuffer ? describeSpawnFailure(e, cli) : undefined;
-          const message = exceededBuffer
-            ? "CLI test produced more than 64 KiB of output"
-            : spawnFailure
-              ? spawnFailure.message
-              : e.killed
-              ? "CLI test timed out after 10s"
-              : `CLI exited with error ${String(e.code)}: ${(stderrOf(err) || "").slice(0, 200) || err.message.split("\n")[0]}`;
-          resolve({ ok: false, message, ...(driver?.install && spawnFailure?.setup ? { install: clientInstall(driver.install) } : {}) });
+          let message: string;
+          let messageCode: EngineCliReason | undefined;
+          if (exceededBuffer) {
+            message = `\`${cli}\` produced more than ${CLI_TEST_MAX_OUTPUT_KIB} KiB of output during its version check. Run it with --version on the server, then try again.`;
+            messageCode = { code: "cli-test-output-limit", params: { cli, kilobytes: CLI_TEST_MAX_OUTPUT_KIB } };
+          } else if (spawnFailure) {
+            message = spawnFailure.message;
+            messageCode = e.code === "ENOENT" ? { code: "cli-not-installed-recheck", params: { cli } }
+              : e.code === "EACCES" || e.code === "EPERM" ? { code: "cli-not-executable-recheck", params: { cli } }
+              : undefined;
+          } else if (e.killed) {
+            message = `\`${cli}\` version check timed out after ${CLI_TEST_TIMEOUT_SECONDS} seconds. Check it in a terminal on the server, then try again.`;
+            messageCode = { code: "cli-version-timeout", params: { cli, seconds: CLI_TEST_TIMEOUT_SECONDS } };
+          } else {
+            const detail = (stderrOf(err) || "").slice(0, 200) || err.message.split("\n")[0];
+            message = `\`${cli}\` exited with error ${String(e.code)} during its version check. Details: ${detail}`;
+            messageCode = { code: "cli-test-exit-error", params: { cli, exitCode: String(e.code), detail } };
+          }
+          resolve({ ok: false, message, ...(messageCode ? { messageCode } : {}), ...(driver?.install && spawnFailure?.setup ? { install: clientInstall(driver.install) } : {}) });
           return;
         }
         const version = stdout.trim().split("\n")[0];

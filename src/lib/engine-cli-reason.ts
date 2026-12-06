@@ -15,6 +15,8 @@ const MESSAGE_KEY: Record<EngineCliReasonCode, LocaleKey> = {
   "cli-version-slow": "engineCliReason.cliVersionSlow",
   "cli-version-no-report": "engineCliReason.cliVersionNoReport",
   "cli-not-engine": "engineCliReason.cliNotEngine",
+  "cli-test-output-limit": "engineCliReason.cliTestOutputLimit",
+  "cli-test-exit-error": "engineCliReason.cliTestExitError",
 };
 
 /** An engine's CLI reason in the person's language when the server sent its code, else the server's English text
@@ -22,11 +24,14 @@ const MESSAGE_KEY: Record<EngineCliReasonCode, LocaleKey> = {
 export function localizedEngineCliReason(text: string, code: EngineCliReason | undefined, appName = productName()): string {
   const key = code && Object.hasOwn(MESSAGE_KEY, code.code) ? MESSAGE_KEY[code.code] : undefined;
   if (!key) return text;
-  const { cli, engineName, seconds } = code!.params ?? {};
+  const { cli, engineName, seconds, kilobytes, exitCode, detail } = code!.params ?? {};
   return t(key, {
     app: appName,
     ...(cli ? { cli } : {}),
     ...(engineName ? { engineName } : {}),
     ...(seconds != null ? { seconds } : {}),
+    ...(kilobytes != null ? { kilobytes } : {}),
+    ...(exitCode != null ? { exitCode } : {}),
+    ...(detail ? { detail } : {}),
   });
 }

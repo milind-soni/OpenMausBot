@@ -3961,6 +3961,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` took longer than {seconds} seconds to answer --version. The machine may be busy; check again.",
   "engineCliReason.cliVersionNoReport": "`{cli}` could not report its version. Check that it starts in a terminal, then check again.",
   "engineCliReason.cliNotEngine": "`{cli}` is not {engineName}'s CLI: it answered --version as another program.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` produced more than {kilobytes} KiB of output during its version check. Run it with --version on the server, then try again.",
+  "engineCliReason.cliTestExitError": "`{cli}` exited with error {exitCode} during its version check. Details: {detail}",
   "engineSetup.copyCommand": "Copy command",
   "engineSetup.setupTitle": "Set up {name}",
   "engineSetup.terminalSignInCheck": "Installed. Finish signing in to your account in Terminal, then choose Check again.",

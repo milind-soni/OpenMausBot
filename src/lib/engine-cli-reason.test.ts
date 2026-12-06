@@ -26,4 +26,11 @@ describe("localizedEngineCliReason", () => {
     expect(localizedEngineCliReason("", { code: "cli-not-engine", params: { cli: "curl", engineName: "Cursor" } }))
       .toBe("`curl` is not Cursor's CLI: it answered --version as another program.");
   });
+
+  it("passes the test-cli parameters through to the translated message", () => {
+    expect(localizedEngineCliReason("", { code: "cli-test-output-limit", params: { cli: "codex", kilobytes: 64 } }))
+      .toBe("`codex` produced more than 64 KiB of output during its version check. Run it with --version on the server, then try again.");
+    expect(localizedEngineCliReason("", { code: "cli-test-exit-error", params: { cli: "codex", exitCode: "7", detail: "bad version detail" } }))
+      .toBe("`codex` exited with error 7 during its version check. Details: bad version detail");
+  });
 });
