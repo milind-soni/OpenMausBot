@@ -9,6 +9,7 @@ import { threadRowCloser } from "@/lib/room-thread-close";
 import { localizedTaskTitle } from "@/lib/task-title";
 import type { AppState, Bot, Group } from "@/state/store";
 import type { ThreadTarget } from "@/state/thread-navigation";
+import { readAheadIntent } from "@/state/use-thread-prefetch";
 import { attentionRowStatus, roomThreadActivity } from "./SidebarBotActivity";
 import { rowSelectedSurface } from "./SidebarRowMarkers";
 import { threadStatus } from "./inbox/thread-filter";
@@ -61,7 +62,7 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
         : attentionRowStatus(live);
       return <button key={`${owner.id}:${task.threadId}`} type="button" data-sidebar-recent-thread={task.threadId} data-sidebar-recent-status={status}
         aria-current={current ? "page" : undefined} title={`${title} · ${owner.name} · ${label}`}
-        onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })}
+        onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })} {...readAheadIntent(owner.id, task.threadId)}
         className={cn(ROW_CLASS, "ps-6 text-[13px] text-ink", current && rowSelectedSurface)}>
         <Icon size={12} aria-hidden="true" className={cn("shrink-0", colorClass)} />
         <span className="min-w-0 flex-1 truncate">{title}</span>

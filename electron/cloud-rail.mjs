@@ -192,7 +192,10 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
   // A Cloud the Admin is still making has no saved place: its own screen opens, by main's word for which Cloud it is.
   const opening = (place, stale) => {
     if (place.id.startsWith(PENDING)) { local?.cancel(); return openCloud(place.cloudId); }
-    if (!place.profile) { local?.cancel(); return open(place.id, stale); }
+    if (!place.profile) {
+      if (place.id !== environments.LOCAL_ID || place.settling === undefined) local?.cancel();
+      return open(place.id, stale);
+    }
     if (!openProfile) throw new Error(t("native.places.noLongerHere"));
     return openProfile(place.profile, stale);
   };
