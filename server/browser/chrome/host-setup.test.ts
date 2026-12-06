@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../../testing/cleanup.ts";
-import { appArmorProfile, BrowserHostError, diagnoseLaunchFailure, hostSetupOf, LIBRARIES_COMMAND, missingLibraries, SANDBOX_STEPS_URL, sandboxBlocked, sandboxDisabled, USERNS_RESTRICTION } from "./host-setup.ts";
+import { appArmorProfile, BrowserHostError, diagnoseLaunchFailure, hostSetupOf, LIBRARIES_COMMAND, missingLibraries, sandboxBlocked, sandboxDisabled, SANDBOX_STEPS_URL, sandboxRefused, USERNS_RESTRICTION } from "./host-setup.ts";
 
 const folders: string[] = [];
 afterAll(async () => { for (const folder of folders) await removeTempDir(folder); });
@@ -35,6 +35,10 @@ describe("host setup", () => {
     expect(await diagnoseLaunchFailure({ executable: "/opt/chrome", output: "something else", platform: "darwin" })).toBeNull();
     expect(sandboxDisabled({})).toBe(false);
     expect(sandboxDisabled({ OMB_BROWSER_SANDBOX: "0" })).toBe(true);
+    expect(sandboxRefused("[0101/000000.000:FATAL:zygote_host_impl_linux.cc] No usable sandbox! ...")).toBe(true);
+    expect(sandboxRefused("Failed to move to new namespace: Operation not permitted")).toBe(true);
+    // Root alone is the container signature, not a blocked sandbox.
+    expect(sandboxRefused("Running as root without --no-sandbox is not supported")).toBe(false);
   });
 
   it.skipIf(process.platform === "win32")("gives a libraries command that finds an openmausbot installed only on the user's own PATH, under sudo's reset PATH", () => {

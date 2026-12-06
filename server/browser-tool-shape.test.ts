@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
+import { SANDBOX_STEPS_URL } from "./browser/chrome/host-setup.ts";
 import { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL } from "./browser-runtime.ts";
-import { DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
+import { aroundBrowserRefusal, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
 
 const snapshotTool = {
   name: "agent_browser_snapshot",
@@ -47,6 +48,14 @@ describe("browser tool shaping", () => {
     expect(readsAroundBrowser({ name: "agent_browser_read", arguments: { filter: "main" } })).toBe(false);
     expect(readsAroundBrowser({ name: "agent_browser_read" })).toBe(false);
     expect(readsAroundBrowser({ name: "agent_browser_open", arguments: { url: "https://example.com" } })).toBe(false);
+    // Saved flows (agent-browser 0.42 and later) replay requests with the engine's own HTTP client: never offered, refused if called.
+    expect(aroundBrowserRefusal({ name: "agent_browser_read", arguments: { url: "https://example.com" } })).toBe(READ_OPEN_PAGE_ONLY);
+    for (const name of ["agent_browser_flow_run", "agent_browser_flow_save", "agent_browser_flow_list", "agent_browser_flow_steps"]) {
+      expect(aroundBrowserRefusal({ name, arguments: {} })).toBe(FLOWS_UNAVAILABLE);
+    }
+    expect(aroundBrowserRefusal({ name: "agent_browser_open", arguments: { url: "https://example.com" } })).toBeNull();
+    const listed = slimBrowserToolList({ tools: ["agent_browser_open", "agent_browser_flow_run", "agent_browser_flow_save", "agent_browser_click"].map((name) => ({ name, inputSchema: { type: "object", properties: {} } })) }) as { tools: Array<{ name: string }> };
+    expect(listed.tools.map((tool) => tool.name)).toEqual(["agent_browser_open", "agent_browser_click"]);
   });
 
   it("drops harness-owned arguments from a call and leaves ordinary calls identical", () => {
@@ -77,8 +86,9 @@ describe("browser tool shaping", () => {
     expect(shapeBrowserToolResult({ error: "x" })).toEqual({ error: "x" });
   });
 
-  it("tells the bot the install command when Chrome cannot load a system library", () => {
+  it("tells the bot how to fix a blocked Chrome launch", () => {
     const launch = "Chrome exited early (exit code: 127) without writing DevToolsActivePort\nChrome stderr:\n  /home/maus/.agent-browser/browsers/chrome-157.0.8103.38/chrome: error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory";
+    const sandbox = "Chrome exited early (exit code: 1) without writing DevToolsActivePort\nChrome stderr:\n  [0101/000000.000:FATAL:zygote_host_impl_linux.cc:130] No usable sandbox! If you are running on Ubuntu 23.10+ ...\n  Hint: try --args \"--no-sandbox\"";
     const platform = process.platform;
     const shape = (result: unknown) => shapeBrowserToolResult(result) as { content: Array<{ text: string }>; isError?: boolean };
     try {
@@ -104,9 +114,19 @@ describe("browser tool shaping", () => {
       const long = shape({ content: [{ type: "text", text: launch.replace("libatk-1.0.so.0", "x".repeat(5000)) }], isError: true }).content[0].text;
       expect(long).toContain(`(${"x".repeat(120)}…)`);
       expect(long).not.toContain(`${"x".repeat(121)})`);
-      // the install command is for Linux hosts only
+      // a sandbox the host blocks gets the AppArmor steps instead of the library command
+      const sandboxed = shape({ content: [{ type: "text", text: sandbox }], isError: true }).content[0].text;
+      expect(sandboxed.startsWith("This host blocks the sandbox the browser runs in")).toBe(true);
+      expect(sandboxed).toContain(SANDBOX_STEPS_URL);
+      expect(sandboxed).toContain("root-owned copy of Chrome");
+      expect(sandboxed.endsWith(sandbox)).toBe(true);
+      // the namespace failure Chrome prints in the same place counts too
+      const namespace = sandbox.replace("No usable sandbox! If you are running on Ubuntu 23.10+ ...", "Failed to move to new namespace: Operation not permitted");
+      expect(shape({ content: [{ type: "text", text: namespace }], isError: true }).content[0].text).toContain(SANDBOX_STEPS_URL);
+      // the steps are for Linux hosts only
       Object.defineProperty(process, "platform", { value: "darwin" });
       expect(shape({ content: [{ type: "text", text: launch }], isError: true }).content[0].text).toBe(launch);
+      expect(shape({ content: [{ type: "text", text: sandbox }], isError: true }).content[0].text).toBe(sandbox);
     } finally {
       Object.defineProperty(process, "platform", { value: platform });
     }
@@ -123,7 +143,8 @@ describe("browser tool shaping", () => {
   });
 
   it("names only tools the pinned engine advertises", () => {
-    // `agent-browser mcp --tools core` on the pinned 0.39.0 plus OMB's own tools: guidance naming a tool the engine does not list costs a failed call.
+    // `agent-browser mcp --tools core` on the pinned 0.45.0, without its saved flows (hidden above), plus OMB's own tools:
+    // guidance naming a tool the engine does not list costs a failed call.
     const advertised = new Set([
       "agent_browser_tools_profiles", "agent_browser_open", "agent_browser_read", "agent_browser_snapshot", "agent_browser_click",
       "agent_browser_fill", "agent_browser_type", "agent_browser_press", "agent_browser_check", "agent_browser_uncheck",

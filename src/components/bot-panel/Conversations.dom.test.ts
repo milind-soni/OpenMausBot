@@ -261,6 +261,33 @@ describe("a bot's conversations in its panel", () => {
     expect(listed()).toHaveLength(3);
   });
 
+  const projects = [{ id: "finance", name: "Finance" }, { id: "product", name: "Product" }];
+  const folderBot = (extra: Partial<Bot> = {}) => research({ projects, tasks: [
+    task("who", "Unfiled notes", 1),
+    task("launch", "Weekly report", 2, { projectId: "finance" }),
+    task("pricing", "Weekly report", 3, { projectId: "product" }),
+    task("deck", "Plan the rollout", 4, { projectId: "finance" }),
+    task("main", "Main", 5, { projectId: "product" }),
+  ], ...extra });
+
+  it("groups recent conversations under their folder names, with the main conversation first", () => {
+    render(folderBot({ mainThreadId: "main" }));
+    expect(host.querySelector("select")).toBeNull();
+    expect(listed()).toEqual(["main", "launch", "who"]);
+    click(more());
+    expect(listed()).toEqual(["main", "launch", "deck", "pricing", "who"]);
+    expect(host.querySelector('[role="list"][aria-label="Finance"] [data-conversation="launch"]')).not.toBeNull();
+    expect(host.querySelector('[role="list"][aria-label="Product"] [data-conversation="pricing"]')).not.toBeNull();
+    expect(host.querySelector('[role="list"][aria-label="Product"] [data-conversation="main"]')).toBeNull();
+    expect(host.querySelector('[role="list"][aria-label="No folder"] [data-conversation="who"]')).not.toBeNull();
+  });
+
+  it("draws no folder headings while no listed conversation is in a folder", () => {
+    render(research({ projects }));
+    expect(host.querySelectorAll('[role="list"]')).toHaveLength(1);
+    expect(host.querySelector('[role="list"][aria-label="No folder"]')).toBeNull();
+  });
+
   it("opens a conversation, and leaves the open one alone", () => {
     render(research());
     click(row("launch").querySelector('[data-sidebar-thread-row="launch"]'));

@@ -8,7 +8,7 @@ const fixture = vi.hoisted(() => ({
   api: vi.fn(),
   advanced: true,
   config: { tts: { configured: true, provider: "elevenlabs", voice: "" } } as Record<string, unknown>,
-  platform: null as "win32" | null,
+  platform: null as "win32" | "linux" | null,
 }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => {
   const real = await importOriginal<typeof import("./DesktopCapabilities")>();
@@ -139,6 +139,17 @@ describe("VoiceSettings", () => {
     expect(host.querySelector('input[type="password"]')).toBeNull();
     const sample = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.trim() === "Try");
     expect(sample?.disabled).toBe(false);
+  });
+
+  it("keeps built-in voices off on Linux, saying where they exist", async () => {
+    fixture.platform = "linux";
+    fixture.config = { tts: { configured: true, provider: "system", voice: "" } };
+    fixture.api.mockResolvedValue({ voices: [] });
+    await render(bot("pepper"), vi.fn());
+    const builtIn = [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]')].find((radio) => radio.textContent?.startsWith("Built-in"));
+    expect(builtIn?.textContent).toBe("Built-in Mac voices");
+    expect(builtIn?.disabled).toBe(true);
+    expect(builtIn?.title).toBe("Built-in voices are available only on macOS and Windows");
   });
 });
 

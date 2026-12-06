@@ -134,6 +134,24 @@ it("the same place clicked twice while it is pending is one click; the place on 
   await act(async () => { first.resolve(undefined); await first.promise; });
 });
 
+it("a second click on a workspace waiting for a bot asks main to open it immediately", async () => {
+  const computer = place("local", "This computer", { kind: "computer" });
+  const work = place("profile:work", "Work", { kind: "computer", profile: "work", active: true });
+  rail = { ...rail, places: [computer, work] };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const first = openWaits(), second = openWaits();
+  await click(tile("local"));
+  await act(async () => { rail = { ...rail, places: [{ ...computer, settling: "Coder" }, work] }; await refreshPlaces(); });
+
+  await click(tile("local"));
+  await click(tile("local"));
+  expect(workspaces.open.mock.calls).toEqual([["local"], ["local"]]);
+  await act(async () => { first.resolve(undefined); await first.promise; });
+  expect(pending()).toEqual(["local"]);
+  await act(async () => { second.resolve(undefined); await second.promise; });
+  expect(pending()).toEqual([]);
+});
+
 it("on the window's own rail the new place's shell covers the page at once and says waking when main does; a place waiting on a bot keeps its ring only", async () => {
   await mount(createElement(PlacesRail, { chrome: true }));
   Object.assign(window, { ogb: { workspaces, cloudAdd, rail: { expand: vi.fn(async () => {}) } } });
@@ -265,7 +283,7 @@ it("Connect to another computer never sits grey without saying why: it says it i
   expect(form.querySelector("[data-connect-problem]")?.textContent).toBe("Can't reach 192.168.1.21:8799. Check the server is running and reachable from this computer.");
 });
 
-it("Connect to another computer says how another computer's desktop app is opened from here: its Your other computers link, or My Cloud", async () => {
+it("Connect to another computer says how another computer's desktop app is opened from here: its Add a device → Computer link, or My Cloud", async () => {
   const probe = vi.fn(async (address: string): Promise<unknown> => (address === "123456"
     ? { outcome: "problem", problem: "oldCode" }
     : { outcome: "problem", problem: "desktopApp", host: "192.168.1.30:8799" }));
@@ -274,18 +292,18 @@ it("Connect to another computer says how another computer's desktop app is opene
   await click(host.querySelector("[data-rail-add]"));
   await click(document.querySelector('[data-place-add-choice="server"]'));
   const form = document.querySelector('[data-place-add="own-server"]')!;
-  expect(form.querySelector("[data-connect-other-computer]")?.textContent).toBe("For another computer running the MausBot app: on that computer, open Settings → Devices → Private network → Your other computers.");
+  expect(form.querySelector("[data-connect-other-computer]")?.textContent).toBe("For another computer running the MausBot app: on that computer, open Settings → Devices → Add a device and choose Computer, then paste the link it makes here.");
   await type(form.querySelector("[data-own-server-link]"), "192.168.1.30:8799");
   await settle();
   const line = form.querySelector("[data-connect-problem]")?.textContent ?? "";
-  expect(line).toContain("192.168.1.30:8799 is a MausBot desktop app. To open it from here, turn on Tailscale and Your other computers in its Settings → Devices, then use the link shown there.");
+  expect(line).toContain("192.168.1.30:8799 is a MausBot desktop app. To open it from here, open Settings → Devices → Add a device on it and choose Computer, then paste the link it makes.");
   expect(line).toContain("My Cloud");
   expect(line).not.toMatch(/can't connect to another|isn't a MausBot server/);
   expect((form.querySelector("[data-own-server-connect]") as HTMLButtonElement).disabled).toBe(true);
   await type(form.querySelector("[data-own-server-link]"), "123456");
   await settle();
   const code = form.querySelector("[data-connect-problem]")?.textContent ?? "";
-  expect(code).toContain("That code is for the phone app. To open that computer from here, turn on Tailscale and Your other computers in its Settings → Devices, then use the link shown there.");
+  expect(code).toContain("That code is for the phone app. To open that computer from here, open Settings → Devices → Add a device on it and choose Computer, then paste the link it makes.");
   expect(code).toContain("My Cloud");
   expect(code).not.toMatch(/can't connect to another|older MausBot/);
 });
@@ -595,7 +613,7 @@ it("a Cloud of the person's own that ended says so on its circle, and its menu o
   expect(workspaces.places).toHaveBeenCalled();
 });
 
-it("a server of the person's own that main offers as home: its menu's one tap starts the move and closes; main's own words when it can't", async () => {
+it("a server of the person's own that main offers as home: its menu asks first, and only yes starts the move; main's own words when it can't", async () => {
   const makeHome = vi.fn(async (_id: string): Promise<{ started: true }> => { throw new Error("Error invoking remote method 'workspaces:make-home': Error: Garage server has other people on it, so your bots stay here."); });
   rail = { places: [
     place("home", "This computer", { kind: "computer", active: true, paint: { swatch: null } }),
@@ -616,12 +634,25 @@ it("a server of the person's own that main offers as home: its menu's one tap st
   expect(row?.textContent).toBe("Make Garage server my homeMoves this computer's bots, chats, memory and routines to Garage server, and this computer then works for it. Tables your bots loaded in Data don't move: they stay on this computer, where your bots can't open them once they live on Garage server.");
   await click(row);
   await settle();
-  expect(makeHome).toHaveBeenCalledWith("garage");
-  expect(host.querySelector("[data-rail-menu] [data-rail-make-home] [role='alert']")?.textContent).toBe("Garage server has other people on it, so your bots stay here.");
-  makeHome.mockResolvedValueOnce({ started: true });
-  await click(host.querySelector("[data-rail-menu] [data-rail-make-home-start]"));
+  expect(host.querySelector("[data-rail-menu]"), "asked: the menu gives way to the question").toBeNull();
+  expect(makeHome).not.toHaveBeenCalled();
+  const dialog = document.body.querySelector("[role='alertdialog']");
+  expect(dialog?.querySelector("h2")?.textContent).toBe("Make Garage server my home");
+  expect(dialog?.textContent).toContain("To go back, remove Garage server from that list");
+  const yes = () => [...document.body.querySelectorAll<HTMLButtonElement>("[role='alertdialog'] button")].find((button) => button.textContent === "Move my bots");
+  await click(yes());
   await settle();
-  expect(host.querySelector("[data-rail-menu]"), "started: the menu closes, and the account says how it goes").toBeNull();
+  expect(makeHome).toHaveBeenCalledWith("garage");
+  expect(document.body.querySelector("[role='alertdialog'] [role='alert']")?.textContent).toBe("Garage server has other people on it, so your bots stay here.");
+  makeHome.mockResolvedValueOnce({ started: true });
+  await click(yes());
+  await settle();
+  expect(document.body.querySelector("[role='alertdialog']"), "started: the question closes, and the account says how it goes").toBeNull();
+  await menuOf("garage");
+  await click(host.querySelector("[data-rail-menu] [data-rail-make-home-start]"));
+  await click([...document.body.querySelectorAll<HTMLButtonElement>("[role='alertdialog'] button")].find((button) => button.textContent === "Cancel"));
+  expect(document.body.querySelector("[role='alertdialog']")).toBeNull();
+  expect(makeHome).toHaveBeenCalledTimes(2);
 });
 
 const ALICE = "alice@example.test", BOB = "bob@example.test";

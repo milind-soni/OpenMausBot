@@ -35,7 +35,7 @@ export const BOARD_TOOL_DEFINITIONS = [
               brief: { type: "string", description: "What to do and what done means." },
               needs: { type: "array", items: { type: "string" }, description: "Keys from this call or item ids to finish first." },
               labels: LABELS,
-              for: { type: "string", description: "Only this bot of the room may take it." },
+              for: { type: "string", description: "A bot of the room, a department (only its bots take it), or a person (no bot takes it)." },
             },
             required: ["key", "title"],
           },
