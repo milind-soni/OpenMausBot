@@ -14,7 +14,7 @@ import { BrowserLanes } from "../browser-lane.ts";
 import { BROWSER_CALL_DEFAULTS, type BrowserTiming } from "../browser-runtime.ts";
 import { SecretHolds, type SecretHold } from "../browser-secret-hold.ts";
 import { scrubBrowserResult } from "../browser-tool-shape.ts";
-import type { FillLoginDeps } from "../login-fill.ts";
+import type { LoginBrowserInput } from "../login-fill.ts";
 import type { Backend, OpenedBrowser } from "./backends.ts";
 import type { CdpBrowser } from "./cdp/browser.ts";
 import type { Download } from "./cdp/downloads.ts";
@@ -30,6 +30,7 @@ import { fillDisplay, resizeDisplay } from "./desktop/window.ts";
 import { installedExtensions } from "./extensions.ts";
 import { HealthShown, pageHealthLine } from "./health.ts";
 import type { HoldLimits } from "./hold.ts";
+import { loginFrames } from "./login-frames.ts";
 import { errorResult, shapeResult, textResult, withParts, type ToolResult } from "./shape.ts";
 import { TabRegistry, type Tab } from "./tabs.ts";
 import { parseToolCall, RESTART_TOOL, TOOL_LIST } from "./tools.ts";
@@ -747,7 +748,7 @@ export class BrowserService {
   }
 
   /** fill_login's reads and typing, on the tab in front. */
-  loginDeps(target: BrowserTarget): Pick<FillLoginDeps, "engine" | "insertText" | "press" | "click"> {
+  loginDeps(target: BrowserTarget): LoginBrowserInput {
     const profile = this.profile(target);
     const tab = () => {
       const active = profile.run ? profile.active() : null;
@@ -762,6 +763,7 @@ export class BrowserService {
         if (args[0] === "eval" && typeof args[1] === "string") return { result: await active.page.evaluate(args[1]) };
         return null;
       },
+      frames: () => loginFrames(tab().page),
       insertText: (text) => tab().page.keyboard.insertText(text),
       press: async (key) => { await tab().page.press(key); },
       click: async (selector) => { await tab().page.click({ selector }); },
