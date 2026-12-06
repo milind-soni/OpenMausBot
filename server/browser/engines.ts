@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { BrowserLive } from "../browser-live.ts";
 import type { BrowserRuntime, BrowserSpawnSpec } from "../browser-runtime.ts";
 import type { StepContext } from "../browser-steps.ts";
-import type { FillLoginDeps } from "../login-fill.ts";
+import type { LoginBrowserInput } from "../login-fill.ts";
 import { LocalBackend, type Backend } from "./backends.ts";
 import { sandboxDisabled } from "./chrome/host-setup.ts";
 import type { HostKind } from "./chrome/flags.ts";
@@ -238,7 +238,7 @@ export class ChromeEngine {
   }
 
   /** fill_login's reads and typing on the new engine. */
-  loginDeps(session: string): Pick<FillLoginDeps, "engine" | "insertText" | "press" | "click"> | null {
+  loginDeps(session: string): LoginBrowserInput | null {
     const target = this.target(session);
     return target ? this.service.loginDeps(target) : null;
   }
@@ -326,7 +326,7 @@ export class RuntimeRouter {
     } : beforeDispatch;
     let result: unknown;
     try {
-      result = await (target ? this.#chrome.service.agentRpc(target, method, params, dispatch) : this.#old.agentRpc(session, spec, method, params, dispatch, ctx));
+      result = await (target ? this.#chrome.service.agentRpc(target, method, params, dispatch, ctx?.botId) : this.#old.agentRpc(session, spec, method, params, dispatch, ctx));
     } catch (error) {
       if (error instanceof ClaimRefused) return refuse(error.message);
       const reason = botReason(error instanceof Error ? error.message : "");

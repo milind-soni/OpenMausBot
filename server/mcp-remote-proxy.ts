@@ -29,7 +29,7 @@ import { APP_ONLY_REFUSAL, AppObserver, REMOTE_MCP_APPS_ENV, UI_EXTENSION, model
 import { lenientToolValidator, schemaProblems } from "./mcp-schema-validator.ts";
 import { fitToolListResult } from "./mcp-tool-schema.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
-import { toolsListResultForSessionShare } from "./tool-list-share.ts";
+import { recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
@@ -91,14 +91,15 @@ try { spec = remoteMcpSpec(JSON.parse(settings.OMB_REMOTE_MCP_SERVER ?? "")); } 
 if (!spec) fail("invalid remote MCP configuration");
 
 /** A selection that cannot be read must never widen to all tools. */
-function directorySettings(raw: string | undefined): { server: string; scope: ToolScope | undefined } | undefined {
+function directorySettings(raw: string | undefined): { server: string; scope: ToolScope | undefined; always: boolean; record?: string } | undefined {
   if (raw === undefined) return undefined;
   try {
     const value: unknown = JSON.parse(raw);
     if (isRecord(value) && typeof value.name === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(value.name)
-      && Object.keys(value).every((key) => key === "name" || key === "toolScope")) {
+      && Object.keys(value).every((key) => ["name", "toolScope", "always", "record"].includes(key))
+      && (value.always === undefined || value.always === true) && (value.record === undefined || (typeof value.record === "string" && value.record.length > 0))) {
       const parsed = parseToolScope(value.toolScope);
-      if (parsed.ok) return { server: value.name, scope: parsed.scope };
+      if (parsed.ok) return { server: value.name, scope: parsed.scope, always: value.always === true, ...(typeof value.record === "string" ? { record: value.record } : {}) };
     }
   } catch {}
   return fail("invalid tool directory configuration");
@@ -271,7 +272,8 @@ function currentCatalog(signal: AbortSignal): Promise<Catalog> {
         withheld: upstream.filter((tool) => !allowed(tool.name)).map((tool) => tool.name),
         check: argumentProblems,
       });
-      searching ||= searchesCatalog(tools.tools);
+      if (directory?.record) recordToolList(directory.record, upstream.filter((tool) => allowed(tool.name)));
+      searching ||= directory?.always === true || searchesCatalog(tools.tools);
       const built = { tools, searched: searching };
       if (generation === started) catalog = built;
       return built;

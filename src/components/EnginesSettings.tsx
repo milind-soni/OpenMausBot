@@ -14,7 +14,7 @@ import { forgetAppCopySwitches } from "@/state/engine-install";
 import { AccountsCard, AddAccount, accountGroupOf, accountGroupTitle, accountsReady, type AccountGroup } from "./EngineAccounts";
 import { engineDisplayName } from "@/lib/engine-name";
 import { ClaudeEndpoints, CodexEndpoints } from "./ClaudeEndpoints";
-import { ClaudeSignIn } from "./ClaudeSignIn";
+import { ClaudeRenewal, ClaudeSignIn, ClaudeSignInFacts } from "./ClaudeSignIn";
 import { ClaudeBedrockEndpoints } from "./ClaudeBedrock";
 import { DEVICE_SIGN_IN_COPY, deviceSignInProvider } from "./DeviceSignIn";
 import { AntigravityFreeSpace } from "./AntigravityFreeSpace";
@@ -390,13 +390,16 @@ function AntigravityAddAccount({ source }: { source: InstanceInfo }) {
 /** A Claude subscription account on a Team Cloud: the person's own sign-in, which only their own chats use. */
 function OwnSignIn({ instance, note = false }: { instance: InstanceInfo; note?: boolean }) {
   const signedIn = instance.snapshot.state === "available" && instance.snapshot.authenticated === true;
+  const [renewing, setRenewing] = useState(false);
   return <div data-own-sign-in={instance.instanceId} className="mt-3 space-y-2">
     <p className="text-[12px] text-ink-secondary">{t("engines.ownSignIn.note")}</p>
     {signedIn && <>
       <p className="flex items-center gap-1.5 text-[12px] text-success"><Check size={13} />{t("engines.ownSignIn.signedIn")}</p>
+      <ClaudeSignInFacts account={instance.snapshot.account} />
+      {!note && !renewing && <ClaudeRenewal account={instance.snapshot.account} onSignIn={() => setRenewing(true)} />}
       <EngineAccountAction instance={instance} action="signOut" />
     </>}
-    {!signedIn && !note && <ClaudeSignIn key={instance.instanceId} instanceId={instance.instanceId} own />}
+    {(signedIn ? renewing : !note) && <ClaudeSignIn key={instance.instanceId} instance={instance} own onDone={signedIn ? () => setRenewing(false) : undefined} />}
   </div>;
 }
 

@@ -5,7 +5,7 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { fitToolListToShare, type ListedTool } from "./tool-list-budget.ts";
+import { fitToolListToShare, unfitNote, type ListedTool } from "./tool-list-budget.ts";
 
 export const TOOL_LIST_SHARE_ENV = "OMB_TOOL_LIST_SHARE";
 export const TOOL_LIST_RECORD_ENV = "OMB_TOOL_LIST_RECORD";
@@ -32,7 +32,8 @@ export function readRecordedToolList(path: string): ListedTool[] | undefined {
   }
 }
 
-function record(path: string, tools: readonly ListedTool[]): void {
+/** Keeps `tools` at `path` for the next turn to size its tool menu by; a relay that cannot write still serves its list. */
+export function recordToolList(path: string, tools: readonly ListedTool[]): void {
   try {
     const text = JSON.stringify({ tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
     if (Buffer.byteLength(text) > RECORD_MAX_BYTES) return;
@@ -51,10 +52,10 @@ export function toolsForSessionShare(tools: readonly unknown[], env: Record<stri
   const path = env[TOOL_LIST_RECORD_ENV];
   if (share === undefined && !path) return [...tools];
   if (!tools.every(isTool)) return [...tools];
-  if (path) record(path, tools);
+  if (path) recordToolList(path, tools);
   if (share === undefined) return [...tools];
   const fitted = fitToolListToShare(tools, share);
-  if (!fitted.fits) log?.(`tool list is ${fitted.bytes} bytes at its shortest, ${fitted.bytes - share} over its ${share}-byte share of the session's tool budget`);
+  if (!fitted.fits) log?.(unfitNote(fitted, share));
   return fitted.tools;
 }
 

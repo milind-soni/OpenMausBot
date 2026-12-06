@@ -21,6 +21,7 @@ import type { AvatarDefinition, AvatarMaterial, AvatarMood, AvatarState, RenderO
 import { requestFrame, subscribeFrames } from './clock.ts';
 import { canvasSupported, mountCanvas, paintCanvas, type CanvasSurface } from './paint.ts';
 import { trackPointer } from './pointer.ts';
+import { hasStill, keepStill, restoreStill, stillKey } from './still-cache.ts';
 import { prefersReducedMotion } from './reduced.ts';
 
 export interface AvatarOptions {
@@ -157,6 +158,23 @@ function geometryKey(definition: AvatarDefinition): string {
   return key;
 }
 
+const samePoint = (a: unknown, b: unknown) => {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const p = a as Record<string, unknown>, q = b as Record<string, unknown>;
+  const keys = Object.keys(p);
+  return keys.length === Object.keys(q).length && keys.every((k) => Object.is(p[k], q[k]));
+};
+
+/** MausBot: whether `next` changes nothing in `opts`; `lookAt` and `view` compare by value. */
+export function sameOptions(opts: AvatarOptions, next: Partial<AvatarOptions>): boolean {
+  for (const key of Object.keys(next) as (keyof AvatarOptions)[]) {
+    const same = key === 'lookAt' || key === 'view' ? samePoint(opts[key], next[key]) : Object.is(opts[key], next[key]);
+    if (!same) return false;
+  }
+  return true;
+}
+
 /** Midpoint between the eyes as a fraction of the (square, 100-unit) box: the look starts there. */
 function eyesOrigin(definition: AvatarDefinition): { x: number; y: number } {
   const { x, y } = definition.eyes ?? {};
@@ -248,17 +266,30 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
   /** Whether the avatar is painted with a lit finish (MausBot: fluffy, matte or metallic): on a canvas, live or still. */
   const fluffy = () => opts.material !== undefined && opts.material !== 'flat' && opts.renderer !== 'scene' && canvasSupported();
 
-  const paint = (p: AvatarOptions, options: RenderOptions) => {
+  const canvasFor = (p: AvatarOptions): CanvasSurface => {
     if (scene || lastStill) clear();
-    const flat = liveFrame(p.definition, { ...options, color: p.color, eyeColor: p.eyeColor });
     const key = `${geometryKey(p.definition)}|${p.depth}`;
     if (!surface || surface.key !== key || !host.contains(surface.canvas)) surface = mountCanvas(host, key, p.definition, p.depth);
+    return surface;
+  };
+
+  /** MausBot: what a still with a lit finish shows, as a key for the still cache; null when the theme resolves its colors. */
+  const litStillKey = (p: AvatarOptions): string | null => {
+    if (!isHex(p.color) || !isHex(p.eyeColor)) return null;
+    const look = resolveLook({ state: p.state, mood: p.mood, motion: p.mood });
+    return stillKey(size, [geometryKey(p.definition), p.depth, p.color, p.eyeColor, p.material, look.state, look.mood, p.view, p.lookAt]);
+  };
+
+  /** Paint one frame; true when it shows the finish asked for (false where it fell back to flat). */
+  const paint = (p: AvatarOptions, options: RenderOptions): boolean => {
+    const flat = liveFrame(p.definition, { ...options, color: p.color, eyeColor: p.eyeColor });
+    const surface = canvasFor(p);
     // Any CSS color works, as in the scene: one that is not hex is read back every frame from the
     // host's computed `color` and --avatar-ink (which syncHost sets), so themes apply live.
     const css = isHex(p.color) && isHex(p.eyeColor) ? null : getComputedStyle(host);
     const fill = css && !isHex(p.color) ? css.color || flat.color : flat.color;
     const ink = css && !isHex(p.eyeColor) ? css.getPropertyValue('--avatar-ink').trim() || flat.ink : flat.ink;
-    paintCanvas(surface, flat, size, fill, ink, p.material);
+    return paintCanvas(surface, flat, size, fill, ink, p.material);
   };
 
   const draw = (time: number, pointer: { x: number; y: number } | null): boolean => {
@@ -281,7 +312,11 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
         };
         if (fluffy()) {
           // Nothing to paint until the host has a size; the resize that gives it one redraws.
-          if (size > 0) paint(p, { ...options, size });
+          // MausBot: a look painted before is copied back rather than rendered again.
+          if (size > 0) {
+            const key = litStillKey(p);
+            if (!restoreStill(key, canvasFor(p)) && paint(p, { ...options, size })) keepStill(key, surface);
+          }
           failed = false;
           return false;
         }
@@ -347,7 +382,7 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
       // Stills, and live avatars out of view, only redraw after a change; live avatars in view every
       // frame they ask for. A change still draws offscreen, so the content is current when printed.
       if ((opts.still || !visible) && !dirty) return false;
-      if (opts.still && size > 0 && fluffy()) {
+      if (opts.still && size > 0 && fluffy() && !hasStill(litStillKey(opts))) {
         if (fluffyStillAt === time) return true;
         fluffyStillAt = time;
       }
@@ -360,6 +395,9 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
 
   return {
     update(next) {
+      // MausBot: a host that re-renders hands over the same options; only a change redraws (a still
+      // with a lit finish repaints through WebGL).
+      if (sameOptions(opts, next)) return;
       opts = { ...opts, ...next };
       syncHost();
       dirty = true;
