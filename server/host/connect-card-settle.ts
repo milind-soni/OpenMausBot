@@ -17,6 +17,8 @@ export interface RoutineAppAsksDeps extends Pick<ConnectCardSettleDeps, "threads
   apps: ReadonlyArray<{ slug: string; label: string }>;
   /** Which of these apps are connected now. */
   connected(slugs: string[]): Promise<ReadonlySet<string>>;
+  /** Questions not written yet because their chat is busy (automation-reports.ts heldAsks / settleHeld). */
+  held?: { asks(): Array<{ runId: string; text: string }>; settle(runId: string): void };
 }
 
 const accountKey = (alias: string | undefined) => alias?.trim().toLowerCase() ?? "";
@@ -51,21 +53,33 @@ export async function settleRoutineAppAsks(deps: RoutineAppAsksDeps, slugs: read
   const apps = new Set(slugs.map((slug) => slug.toLowerCase()));
   const since = deps.now() - NEEDS_YOU_WINDOW_MS;
   const patterns = deps.apps.map((one) => ({ slug: one.slug.toLowerCase(), words: [wholeWord(one.label), wholeWord(one.slug)] }));
+  const naming = (text: string) => patterns.filter((one) => one.words.some((word) => word.test(text))).map((one) => one.slug);
   const asks = deps.threadsWithCards(since).flatMap((threadId) => deps.messagesFor(threadId).flatMap((message) => {
     if (message.at < since || !routineAsk(message)) return [];
-    const named = patterns.filter((one) => one.words.some((word) => word.test(message.text ?? ""))).map((one) => one.slug);
+    const named = naming(message.text ?? "");
     return named.some((one) => apps.has(one)) ? [{ threadId, id: message.id, named }] : [];
   }));
-  if (!asks.length) return 0;
-  const connected = await deps.connected([...new Set(asks.flatMap((ask) => ask.named))]);
+  const held = (deps.held?.asks() ?? []).flatMap((ask) => {
+    const named = naming(ask.text);
+    return named.some((one) => apps.has(one)) ? [{ runId: ask.runId, named }] : [];
+  });
+  if (!asks.length && !held.length) return 0;
+  const connected = await deps.connected([...new Set([...asks, ...held].flatMap((ask) => ask.named))]);
+  const answered = (named: string[]) => named.every((one) => connected.has(one));
   let settled = 0;
-  for (const ask of asks) {
-    const message = deps.messagesFor(ask.threadId).find((row) => row.id === ask.id);
-    if (!message || !routineAsk(message) || !ask.named.every((named) => connected.has(named))) continue;
+  const settle = (threadId: string, message: Message | undefined) => {
+    if (!message || !routineAsk(message)) return;
     const { needsYou: _settled, ...automation } = message.automation!;
-    deps.patchMessage(ask.threadId, ask.id, { automation });
+    deps.patchMessage(threadId, message.id, { automation });
     settled++;
-  }
+  };
+  for (const ask of asks) if (answered(ask.named)) settle(ask.threadId, deps.messagesFor(ask.threadId).find((row) => row.id === ask.id));
+  const written = held.filter((ask) => answered(ask.named)).map((ask) => {
+    deps.held!.settle(ask.runId);
+    return ask.runId;
+  });
+  // A held question its chat wrote while the status was read is settled where it now stands.
+  if (written.length) for (const threadId of deps.threadsWithCards(since)) for (const message of deps.messagesFor(threadId)) if (message.automation && written.includes(message.automation.runId)) settle(threadId, message);
   return settled;
 }
 

@@ -126,6 +126,10 @@ export interface AutomationReportDeps {
 const withNote = (reply: RunReply, note: string | null): RunReply =>
   !note ? reply : reply.quiet ? { quiet: false, text: note } : { ...reply, text: `${reply.text}\n\n${note}` };
 
+/** Run `a` came before run `b` of the same automation: scheduled earlier, or for the same time, started earlier. */
+const ranBefore = (a: Pick<RoutineRun, "scheduledFor" | "startedAt">, b: Pick<RoutineRun, "scheduledFor" | "startedAt">) =>
+  a.scheduledFor < b.scheduledFor || (a.scheduledFor === b.scheduledFor && a.startedAt !== undefined && b.startedAt !== undefined && a.startedAt < b.startedAt);
+
 export function createAutomationReports(deps: AutomationReportDeps) {
   const { store } = deps;
   const waiting = new Map<string, Waiting>();
@@ -241,14 +245,24 @@ export function createAutomationReports(deps: AutomationReportDeps) {
 
   /** A later run with nothing new: that automation is no longer stuck, so its older questions in the chat stop waiting. */
   const settleAsks = (run: RoutineRun, threadId: string) => {
-    const older = (runId: string, scheduledFor: number | undefined) => runId !== run.id && scheduledFor !== undefined && scheduledFor < run.scheduledFor;
+    let runs: Map<string, RoutineRun> | undefined;
+    const startedAt = (runId: string) => (runs ??= new Map((deps.routines()?.listRuns() ?? []).map((one) => [one.id, one]))).get(runId)?.startedAt;
     for (const message of store.messagesFor(threadId)) {
       const line = message.automation;
-      if (message.kind !== "text" || !line?.needsYou || line.copyOf || line.routineId !== run.routineId || !older(line.runId, line.scheduledFor)) continue;
+      if (message.kind !== "text" || !line?.needsYou || line.copyOf || line.routineId !== run.routineId || line.runId === run.id || line.scheduledFor === undefined) continue;
+      if (!ranBefore({ scheduledFor: line.scheduledFor, startedAt: line.scheduledFor === run.scheduledFor ? startedAt(line.runId) : undefined }, run)) continue;
       const { needsYou: _settled, ...automation } = line;
       store.patchMessage(threadId, message.id, { automation });
     }
-    for (const line of waiting.values()) if (line.kind !== "card" && line.run.routineId === run.routineId && older(line.run.id, line.run.scheduledFor)) settled.add(line.run.id);
+    settleOlderHeld(run, threadId);
+  };
+
+  /** Older runs of the same automation still waiting for this chat no longer ask once a later run had nothing new. */
+  const settleOlderHeld = (run: RoutineRun, threadId: string) => {
+    for (const line of waiting.values()) {
+      if (line.kind !== "card" && line.run.routineId === run.routineId && line.run.id !== run.id && ranBefore(line.run, run)
+          && destination(line.run)?.threadId === threadId) settled.add(line.run.id);
+    }
   };
 
   /** False while the chat it goes to is busy. */
@@ -296,7 +310,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     }));
     deps.routines()?.noteReport(run.id, { state: "posted", threadId: target.threadId, messageId: (posted ?? copies[0]!).id });
     deps.wrote(target.bot, target.threadId);
-    if (line.kind === "failure" || asks || routineRunNeedsReview(run)) store.patchTask(target.bot.id, target.threadId, { unread: true });
+    if (line.kind === "failure" || asks || (!settled.has(run.id) && routineRunNeedsReview(run))) store.patchTask(target.bot.id, target.threadId, { unread: true });
     if (line.kind === "reply" && !recovered) deps.notify(asks ? "question" : "done", target.bot, target.threadId, `${run.routineName}: ${reply.question ?? (reply.text || widgets[0]?.text)}`, run);
     return true;
   };
@@ -313,6 +327,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
         for (const run of runs) {
           if (run.report?.state !== "pending" || waiting.has(run.id)) continue;
           waiting.set(run.id, run.status === "failed" ? { kind: "failure", run, detail: run.error ?? "" } : { kind: "reply", run });
+        }
+        for (const run of runs) {
+          const target = run.report?.state === "quiet" ? destination(run) : null;
+          if (target) settleOlderHeld(run, target.threadId);
         }
       }
       for (const [key, line] of waiting) {
@@ -375,6 +393,18 @@ export function createAutomationReports(deps: AutomationReportDeps) {
 
   return {
     flush,
+    /** Questions still held behind a busy chat, in the words they ask. */
+    heldAsks(): Array<{ runId: string; text: string }> {
+      return [...waiting.values()].flatMap((line) => {
+        if (line.kind !== "reply" || settled.has(line.run.id)) return [];
+        const reply = read(line.run, replyOf(line.run, line.messageId));
+        return !reply.quiet && reply.question !== undefined ? [{ runId: line.run.id, text: reply.text }] : [];
+      });
+    },
+    /** A held question no longer needs the person: it is written without Needs you. */
+    settleHeld(runId: string): void {
+      settled.add(runId);
+    },
     /** The run that made a post into a room or another thread (taken when the post began): that post is its report. */
     postedElsewhere(run: RoutineRun | null): void {
       if (markable(run) && marks.get(run.id) !== "kept") marks.set(run.id, "posted");
