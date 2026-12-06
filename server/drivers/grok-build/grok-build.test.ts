@@ -147,7 +147,7 @@ describe("Grok Build engine", () => {
     await turn("Second.", { threadId: "thread-2", cwd: second });
     expect(log().filter((entry) => entry.call === "close")).toEqual([]);
     // A reset drops thread-1's session while thread-2's stays: the bridge must be told to close it, or the shared
-    // process keeps the closed session's memory until it exits (issue #8833).
+    // process keeps the closed session's memory until it exits.
     await turn("Third.", { threadId: "thread-1", sessionReset: true });
     await recorder!.until(() => log().some((entry) => entry.call === "close"), 20_000);
     expect(log().filter((entry) => entry.call === "close")).toHaveLength(1);

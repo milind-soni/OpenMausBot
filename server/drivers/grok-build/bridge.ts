@@ -88,7 +88,7 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
             mcpCapabilities: { http: true, sse: true },
             // The host only sends `session/close` when the agent declares it, and a shared bridge process gives a closed
             // session's memory back only by closing it (or by exiting): without this, closed sessions pile up until the
-            // process dies of its own heap (issue #8833).
+            // process dies of its own heap.
             sessionCapabilities: { close: {} },
             _meta: { "grokBuild.steer": true },
           },
