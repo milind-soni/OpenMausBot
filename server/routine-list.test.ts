@@ -376,12 +376,23 @@ describe("places that want one routine or one run no longer ask for the whole li
     const deps = (routines: ReturnType<typeof countingManager>) => ({
       dataDir: join(tmpdir(), "omb-routine-list-no-such-data"), routines: () => routines.manager, calls: () => null, webhooks: () => null, appEvents: () => null, claudeCodeSkills: () => [],
     }) as unknown as MoveKindsDeps;
-    const now = countingManager(held);
+    // Some finished runs came from a webhook: those never count among a routine's own.
+    const mixed: Held = { routines: held.routines, runs: held.runs.map((run, at) => (at % 9 === 0 ? { ...run, triggerSource: "webhook" } as RoutineRun : run)) };
+    const now = countingManager(mixed);
     const items = moveItems(deps(now), new Set(["bot0", "bot1", "bot2"])).filter((item) => item.kind === "routine");
     expect(items.length).toBe(ids.length);
     expect(now.asked).toEqual({ routines: 1, runs: 1 });
+    // No routine goes: the runs are not listed at all, as before.
+    const none = countingManager(mixed);
+    expect(moveItems(deps(none), new Set(["no-such-bot"])).filter((item) => item.kind === "routine")).toEqual([]);
+    expect(none.asked).toEqual({ routines: 1, runs: 0 });
+    // Only finished runs that no webhook started tell a routine's runs apart: with every other run taken away, each item is the same.
+    const counts = (run: RoutineRun) => ["completed", "failed", "missed", "cancelled"].includes(run.status) && run.triggerSource !== "webhook";
+    expect(mixed.runs.filter((run) => !counts(run)).length).toBeGreaterThan(400);
+    expect(mixed.runs.some((run) => run.triggerSource === "webhook" && run.status === "completed")).toBe(true);
+    expect(moveItems(deps(countingManager({ routines: mixed.routines, runs: mixed.runs.filter(counts) })), new Set(["bot0", "bot1", "bot2"])).filter((item) => item.kind === "routine")).toEqual(items);
     // Each routine's runs as they were told apart before: its own finished runs, never a webhook's, by id.
-    const finished = (id: string) => held.runs.filter((run) => run.routineId === id && ["completed", "failed", "missed", "cancelled"].includes(run.status) && run.triggerSource !== "webhook");
+    const finished = (id: string) => mixed.runs.filter((run) => run.routineId === id && ["completed", "failed", "missed", "cancelled"].includes(run.status) && run.triggerSource !== "webhook");
     const byRuns = new Map<string, string>();
     for (const [at, item] of items.entries()) {
       const key = JSON.stringify(finished(ids[at]!).map((run) => run.id).sort());

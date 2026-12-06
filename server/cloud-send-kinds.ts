@@ -153,12 +153,12 @@ export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?:
   const items: CloudSendItem[] = [];
   const add = (kind: MoveKind, id: string, label: string, parts: Record<string, string>, bot?: string) =>
     items.push({ key: itemKey.moved(kind, id), kind, label: label.slice(0, 200), id, ...(bot ? { bot } : {}), parts });
-  // The runs are listed once and shared out, not listed again for every routine.
-  const routines = deps.routines(), runsOf = runsByRoutine(routines?.listRuns() ?? []);
+  // The runs are listed once, at the first routine that goes, and shared out: not listed again for every routine.
+  const routines = deps.routines(); let runsOf: Map<string, RoutineRun[]> | undefined;
   for (const routine of routines?.listRoutines() ?? []) {
     if (!bots.has(routine.botId) || (only && (routine.botId !== only.id || routine.target !== "bot"))) continue;
     add("routine", routine.id, routine.name, { def: definitionHash(routine, ROUTINE_FIELDS, deps.dataDir),
-      runs: hashOf((runsOf.get(routine.id) ?? []).filter(finished).map((run) => run.id).sort()) }, routine.botId);
+      runs: hashOf(((runsOf ??= runsByRoutine(routines!.listRuns())).get(routine.id) ?? []).filter(finished).map((run) => run.id).sort()) }, routine.botId);
   }
   if (only) {
     const uses = new Set(only.assignedSkills ?? []);
