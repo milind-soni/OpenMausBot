@@ -8698,6 +8698,7 @@
   "question.done": "Concluir",
   "question.yourAnswer": "Sua resposta",
   "approval.status.timedOut": "Sem resposta a tempo. Não foi executado",
+  "approval.status.restarted": "Sem resposta: o OpenMausBot reiniciou. Não foi executado",
   "secretCard.ref": "O app {app} guarda o conteúdo para suas próprias ferramentas usarem uma única vez. Seu bot nunca vê esse conteúdo, e ele nunca é adicionado ao chat.",
   "secretCard.email": "O OpenMausBot guarda a senha e faz login para seus bots. Eles nunca veem a senha.",
   "secretCard.emailResumed": "Conectado. Seu bot continua o trabalho.",

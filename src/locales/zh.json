@@ -1192,6 +1192,7 @@
   "approval.status.byReaction": "通过表情回应",
   "approval.status.expired": "已过期。请让它重新提出一项申请。",
   "approval.status.timedOut": "未及时回答，未执行",
+  "approval.status.restarted": "未回答：OpenMausBot 已重启，未执行",
   "approval.status.waitingConfirmation": "正在等待你在下方确认",
   "approval.status.waitingAnswer": "正在等待你在下方回答",
   "approval.status.modelChanged": "默认模型已更改",

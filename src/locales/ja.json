@@ -1167,6 +1167,7 @@
   "approval.status.byReaction": "リアクションで",
   "approval.status.expired": "有効期限切れ — 新しい提案を依頼してください",
   "approval.status.timedOut": "時間内に回答がなく、実行されませんでした",
+  "approval.status.restarted": "未回答: OpenMausBot が再起動しました。実行されていません",
   "approval.status.waitingConfirmation": "下であなたの確定を待っています",
   "approval.status.waitingAnswer": "下であなたの回答を待っています",
   "approval.status.modelChanged": "既定のモデルを変更しました",

@@ -93,6 +93,7 @@ export function titledCardAction(card: OptionCardData): string {
 }
 
 export function approvalCardOutcome(card: OptionCardData): string | undefined {
+  if (card.restarted) return t("approval.status.restarted");
   const isProposal = Boolean(card.routineRequest || card.skillRequest || card.profileRequest || card.modelRequest || titledCard(card));
   if (card.expired === true || staleRoutineCard(card)) return t(isProposal || !card.tool ? "approval.status.expired" : "approval.status.timedOut");
   if (!card.answered) return undefined;

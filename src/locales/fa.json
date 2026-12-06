@@ -1146,6 +1146,7 @@
   "approval.status.byReaction": "با واکنش",
   "approval.status.expired": "منقضی شد. یک پیشنهاد تازه بخواهید.",
   "approval.status.timedOut": "به‌موقع پاسخی نیامد. اجرا نشد",
+  "approval.status.restarted": "بی‌پاسخ: OpenMausBot دوباره راه‌اندازی شد. اجرا نشد",
   "approval.status.waitingConfirmation": "در انتظار تأیید شما در زیر",
   "approval.status.waitingAnswer": "در انتظار پاسخ شما در زیر",
   "approval.status.modelChanged": "مدل پیش‌فرض تغییر کرد",

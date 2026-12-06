@@ -5197,6 +5197,7 @@
   "skills.import.reason.lfs": "GitHub'ın büyük dosya deposunda duruyor",
   "skills.import.reason.unlisted": "GitHub klasörü listelemedi, bu yüzden yalnızca ana dosya geldi",
   "approval.status.timedOut": "Zamanında yanıt yok — çalıştırılmadı",
+  "approval.status.restarted": "Yanıtlanmadı: OpenMausBot yeniden başladı. Çalıştırılmadı",
   "secretCard.ref": "{app} onu kendi araçlarının tek bir kullanımı için saklar. Botunuz onu asla görmez ve sohbete asla eklenmez.",
   "secretCard.file": "Botunuzun komutlarının 24 saat boyunca okuyabileceği özel bir dosyaya kaydedilir, sonra silinir. Sohbete asla eklenmez.",
   "secretCard.resumed": "Bot devam etti",

@@ -6424,6 +6424,7 @@
   "question.somethingElse": "Coś innego…",
   "question.done": "Gotowe",
   "approval.status.timedOut": "Brak odpowiedzi na czas — nie uruchomiono",
+  "approval.status.restarted": "Bez odpowiedzi: OpenMausBot uruchomił się ponownie. Nie zostało wykonane",
   "secretCard.ref": "{app} przechowuje go do jednego użycia przez własne narzędzia. Twój bot nigdy go nie widzi i nigdy nie trafia on do czatu.",
   "secretCard.file": "Zapisany w prywatnym pliku, który polecenia twojego bota mogą czytać przez 24 godziny, a potem usunięty. Nigdy nie trafia do czatu.",
   "secretCard.resumed": "Bot wznowił pracę",
