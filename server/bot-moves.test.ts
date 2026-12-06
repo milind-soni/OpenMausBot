@@ -181,7 +181,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
         removeForBot: (botId: string) => { removed.push(botId); } }),
       webhooks: () => ({ list: () => hooks as never, update: (id: string, patch: unknown) => Object.assign(hooks.find((hook) => hook.id === id)!, patch as object) as never }),
       appEvents: () => ({ list: () => events as never, update: async (id: string, patch: unknown) => Object.assign(events.find((event) => event.id === id)!, patch as object) as never }),
-      waits: () => null, busy: () => busy, now: () => clock, computer,
+      waits: () => null, busy: () => busy, now: () => clock, selfKind: computer ? "computer" as const : "cloud" as const,
       mcp: () => ({ all: ["notes", "shell", "docs"], command: ["notes", "shell"] }),
       arrivals: arrivalsFile(dir),
       stays: () => ({ logins: 2, secrets: 1, onePassword: true, connections: ["linear"] }),
@@ -456,7 +456,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
           get bots() { return [...bots.values()] as never; },
         },
         routines: () => null, webhooks: () => null, appEvents: () => null, waits: () => null,
-        busy: () => false, now: () => clock, computer: false, lapseCheckMs: 15_000,
+        busy: () => false, now: () => clock, selfKind: "cloud", lapseCheckMs: 15_000,
       });
       expect(setIntervalSpy).not.toHaveBeenCalled();
 
