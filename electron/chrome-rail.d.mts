@@ -1,7 +1,7 @@
 export declare const CHROME_RAIL_WIDTH: number;
 export declare const CHROME_RAIL_PATH: string;
 export declare const RAIL_OFFER_GRACE_MS: number;
-export type RailAction = "plan" | "announcements" | "shortcuts" | "about";
+export type RailAction = "team-map" | "plan" | "announcements" | "shortcuts" | "about";
 export declare const RAIL_ACTIONS: readonly RailAction[];
 /** What the page beside the window's rail knows of it: whether this window has one and whether the person hid it. Never
  * the places on it. */

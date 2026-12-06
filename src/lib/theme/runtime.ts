@@ -6,7 +6,8 @@ import { DEFAULT_SKIN_CHOICE, SKIN_IDS, applySkinChoice, readSkin, resolveSkin, 
 import { accentPalette, canvasPalette, modeOf } from "./palette";
 import { applyThemeCss } from "./theme-css";
 import { serverFetch } from "../relay-server";
-import type { RailLook } from "../../../electron/chrome-rail.mjs";
+/** The look the window's rail wears (electron/chrome-rail.d.mts `RailLook`), declared here so src keeps its electron imports down. */
+type RailLook = { skin: string; paint: Record<string, string> };
 
 const CACHE_KEY = "omb-theme";
 const SAFE_KEY = "omb-safe-look";
