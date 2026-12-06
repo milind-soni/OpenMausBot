@@ -2,12 +2,15 @@
 // file, as one JSON line per call, so a run resumed in another process still adds to the same count.
 import { appendFileSync } from "node:fs";
 
-import type { ExecResult, StepExecutors } from "../runner.ts";
+import type { ExecResult, JobStatus, StepExecutors } from "../runner.ts";
 
 export interface FakeCall { kind: string; what: string; input: unknown }
+/** A job the fake cloud computer runs: running until a test sets its `status`. */
+export interface FakeJob { processId: string; command: string; dir: string; status: JobStatus }
 
-export function fakeExecutors(options: { log?: string; appDelayMs?: number; failTool?: string } = {}): { exec: StepExecutors; calls: FakeCall[] } {
+export function fakeExecutors(options: { log?: string; appDelayMs?: number; failTool?: string; jobStatus?: (job: FakeJob, input: { waitSeconds: number; signal: AbortSignal }) => Promise<JobStatus> } = {}): { exec: StepExecutors; calls: FakeCall[]; jobs: FakeJob[] } {
   const calls: FakeCall[] = [];
+  const jobs: FakeJob[] = [];
   const note = (call: FakeCall) => {
     calls.push(call);
     if (options.log) appendFileSync(options.log, `${JSON.stringify(call)}\n`);
@@ -30,6 +33,20 @@ export function fakeExecutors(options: { log?: string; appDelayMs?: number; fail
     async shell({ command, env }) { note({ kind: "shell", what: command, input: env }); return { ok: true, output: "invoice INV-7 found" }; },
     async browser({ url }) { note({ kind: "browser", what: url, input: null }); return { ok: true, output: "<html>" }; },
     async file({ path, content }) { note({ kind: "file", what: path, input: content }); return { ok: true, output: `saved ${path}` }; },
+    job: {
+      async start({ command, dir, env }) {
+        note({ kind: "job", what: command, input: env });
+        if (command.includes("refuse")) return { ok: false, error: "there is no cloud computer to run this on" };
+        const job: FakeJob = { processId: `bg-${jobs.length + 1}-abcd0123`, command, dir, status: { state: "running" } };
+        jobs.push(job);
+        return { ok: true, processId: job.processId };
+      },
+      async status({ processId, waitSeconds, signal }) {
+        const job = jobs.find((one) => one.processId === processId);
+        if (!job) return { state: "lost", error: "no such job" };
+        return options.jobStatus ? options.jobStatus(job, { waitSeconds, signal }) : job.status;
+      },
+    },
   };
-  return { exec, calls };
+  return { exec, calls, jobs };
 }
