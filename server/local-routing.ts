@@ -1,4 +1,5 @@
 import type { ApprovalMode } from "../shared/approval-mode.ts";
+import type { PlaceSource } from "../shared/place-view.ts";
 import type { ProviderAdapter } from "./contracts.ts";
 const HOSTS_WITH_LOCAL_CONTROL = new Set<NodeJS.Platform>(["darwin", "win32", "linux"]);
 const HOSTS_WITH_AUTO_LOCAL = new Set<NodeJS.Platform>(["darwin", "win32"]);
@@ -18,12 +19,13 @@ export function localComputerAllowed(capability: ProviderAdapter["capabilities"]
   return capability === true || (capability === "full-access" && approvalMode === "full");
 }
 
-/** Sticky This computer on a Full-access-only engine below Full: skip the mount; do not fail the turn. */
+/** Sticky Works-on This computer on a Full-access-only engine below Full: skip the mount; do not fail the turn. */
 export function stickyLocalBlockedByApproval(
   capability: ProviderAdapter["capabilities"]["localComputerMcp"],
   approvalMode: ApprovalMode,
+  placeSource: PlaceSource | undefined = "works-on",
 ): boolean {
-  return capability === "full-access" && approvalMode !== "full";
+  return placeSource === "works-on" && capability === "full-access" && approvalMode !== "full";
 }
 
 export function shouldMountLocalComputer({

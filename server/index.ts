@@ -8010,7 +8010,7 @@ async function beginTurn(
       try {
         if (wants === "vm") {
           if (await attachLocalVm(true)) computerKind = "vm";
-        } else if (wants === "local" && !stickyLocalBlockedByApproval(instance.adapter.capabilities.localComputerMcp, approvalModeForTurn(bot, commsDepth > 0, threadId))) {
+        } else if (wants === "local" && !stickyLocalBlockedByApproval(instance.adapter.capabilities.localComputerMcp, approvalModeForTurn(bot, commsDepth > 0, threadId), placeSource)) {
           integrations.localComputer = await mountHostComputer(resourceOwner, bot.id, mountsLocalComputer, surfaceLazyClaimRejection("this computer"), () => placeSource === "auto-pin" && liveApprovalMode(bot, threadId, commsDepth > 0) !== "full", savedSteps.journalMode(directRequestOwners.get(threadId)));
           computerKind = "local";
         } else if (wants === "local") wants = "off";

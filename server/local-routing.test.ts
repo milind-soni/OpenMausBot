@@ -19,6 +19,12 @@ describe("local computer routing", () => {
     expect(stickyLocalBlockedByApproval(false, "ask")).toBe(false);
   });
 
+  it("still fails an explicit This computer pin below Full on a Full-access-only engine", () => {
+    expect(stickyLocalBlockedByApproval("full-access", "ask", "pin")).toBe(false);
+    expect(stickyLocalBlockedByApproval("full-access", "ask", "auto-pin")).toBe(false);
+    expect(stickyLocalBlockedByApproval("full-access", "ask", "works-on")).toBe(true);
+  });
+
   it("never lets Linux Auto fall back to the user's desktop", () => {
     expect(
       shouldMountLocalComputer({
