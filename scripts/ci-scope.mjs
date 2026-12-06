@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CODE, importGraph } from "./ci-import-graph.mjs";
 
 // The ci.yml jobs a pull request runs only when its change can affect them;
 // `static` and the `CI` gate always run. Besides these job ids a scope's checks
@@ -25,8 +26,12 @@ const EVERY_CHECK = [...SERVER_CHECKS, "windows-cua", "cloudflared-linux-arm64",
 export const AREA_CHECKS = {
   docs: ["docs-tests"],
   locales: ["build", "locale-tests"],
-  web: ["build", "linux-tests", "ui-smoke"],
-  "script-tests": ["linux-tests", "host-tests", "ui-smoke", "browser-identity"],
+  // A renderer change runs the renderer's tests (the "web-tests" subset) on two shards, not the whole Linux suite.
+  web: ["build", "web-tests", "ui-smoke"],
+  // English and the language loader every test's setup runs: the server's lines and its tests read them too.
+  "web-shared": ["build", "linux-tests", "ui-smoke"],
+  // A test runs in the shards and in any job that names it (JOB_TESTS), nowhere else: no other code loads a test file.
+  "script-tests": ["linux-tests", "host-tests"],
   server: SERVER_CHECKS,
   desktop: SERVER_CHECKS,
   // The Windows CUA job starts these the way the installed app does, then lends the PC's screen through them.
@@ -41,6 +46,22 @@ export const AREA_CHECKS = {
   "e2e-vectors": [...SERVER_CHECKS, "relay"],
   everything: EVERY_CHECK,
 };
+
+/** Tests outside src/, scripts/ and electron/ that load a renderer file (beyond SRC_OUTSIDE_RENDERER) or read one by its
+ * path; with them in "web-tests", a renderer change runs every test that can see it. */
+export const RENDERER_TESTS_ELSEWHERE = [
+  "server/app-settings/places.test.ts",
+  "server/browser/chrome/host-setup.test.ts",
+  "server/built-in-instances.test.ts",
+  "server/cancelled-turn.e2e.test.ts",
+  "server/cloud-team-gateway-mcp.e2e.test.ts",
+  "server/drafts.test.ts",
+  "server/host/grok-handoff.test.ts",
+  "server/index.test.ts",
+  "server/model-providers-docs.test.ts",
+  "server/task-timeline.test.ts",
+  "server/thread-page-frames.e2e.test.ts",
+];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux
  * shards, as vitest filters. Locale tests: every test that reads a translation
@@ -63,6 +84,7 @@ export const VITEST_SUBSETS = {
       "scripts/generate-locale.test.mjs",
       "scripts/testing/bot-tools-ui.e2e.test.ts",
       "scripts/testing/department-access-ui.e2e.test.ts",
+      "scripts/testing/department-reach-ui.e2e.test.ts",
       "scripts/testing/key-readback.e2e.test.ts",
       "scripts/testing/one-workspace-ui.e2e.test.ts",
       "scripts/testing/rail-profile-ui.e2e.test.ts",
@@ -70,9 +92,11 @@ export const VITEST_SUBSETS = {
       "scripts/testing/team-conversation-share-ui.e2e.test.ts",
       "scripts/testing/team-own-chat.e2e.test.ts",
       "scripts/testing/team-private-default-ui.e2e.test.ts",
+      "scripts/testing/team-reach-ui.e2e.test.ts",
       "scripts/testing/team-side-switch-ui.e2e.test.ts",
       "scripts/testing/work-status-ui.e2e.test.ts",
       "server/body-thread-guards.e2e.test.ts",
+      "server/bot-move-places.e2e.test.ts",
       "server/check-work-team.e2e.test.ts",
       "server/client-notifications.e2e.test.ts",
       "server/cloud-connections.e2e.test.ts",
@@ -108,6 +132,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-included-hosting.e2e.test.ts",
       "server/cloud-team-mausbot-reach.e2e.test.ts",
       "server/cloud-team-member-secrets.e2e.test.ts",
+      "server/cloud-team-network-connector.e2e.test.ts",
       "server/cloud-team-new-chat-private.e2e.test.ts",
       "server/cloud-team-onepassword.e2e.test.ts",
       "server/cloud-team-open-reach.e2e.test.ts",
@@ -130,6 +155,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-setup-request.e2e.test.ts",
       "server/cloud-team-skills-all-bots.e2e.test.ts",
       "server/cloud-team-templates.e2e.test.ts",
+      "server/cloud-team-tiers.e2e.test.ts",
       "server/cloud-team.e2e.test.ts",
       "server/host/brief-words.test.ts",
       "server/host/lending-lifts.test.ts",
@@ -166,6 +192,7 @@ export const VITEST_SUBSETS = {
       "server/room-lines.test.ts",
       "server/post-to-room.test.ts",
       "server/teammate-lines.test.ts",
+      "server/thread-scaling.test.ts",
       "server/chat-notices.test.ts",
       "server/recall-disclosure.test.ts",
       "server/routine-cron-text.test.ts",
@@ -181,6 +208,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-rules-running-turn.e2e.test.ts",
       "server/outside-work-threads.e2e.test.ts",
       "server/own-home.e2e.test.ts",
+      "server/place-move.e2e.test.ts",
       "server/places-elsewhere.e2e.test.ts",
       "server/question-routing.e2e.test.ts",
       "server/team-protocol.e2e.test.ts",
@@ -211,6 +239,22 @@ export const VITEST_SUBSETS = {
     shards: 2,
     nodeTests: true,
   },
+  "web-tests": {
+    part: "renderer tests",
+    files: [
+      "src/",
+      // Tests under scripts/ and electron/: about a minute on Linux in all, and some read the renderer's files.
+      "scripts/",
+      "electron/",
+      // Tests elsewhere that load a renderer file or read one (ci-scope.test.ts holds this list to the repository).
+      ...RENDERER_TESTS_ELSEWHERE,
+      // The journeys in a real browser against a vite build (server/*.ui.e2e.test.ts); they skip unless a browser is named.
+      ".ui.e2e.test.",
+    ],
+    shards: 2,
+    // The Electron node tests read the renderer's notices and catalogs.
+    nodeTests: true,
+  },
   "docs-tests": {
     part: "docs tests",
     files: ["scripts/testing/analytics-docs.test.ts", "server/model-providers-docs.test.ts", "src/locales/vocabulary.test.ts"],
@@ -233,6 +277,10 @@ export const SRC_OUTSIDE_RENDERER = [
   "src/lib/receipts.ts",
   "src/lib/relay-server.ts",
 ];
+
+/** Renderer files every test loads through vite.config.ts's setupFiles (src/testing/all-locales.ts), with English, which
+ * the server's lines and many tests outside the renderer read. */
+export const WEB_SHARED = ["src/locales/en.json", "src/locales/index.ts", "src/testing/all-locales.ts"];
 
 export const DOCS = /^(?:[^/]+\.md|docs\/.+\.md|\.github\/FUNDING\.yml)$/;
 
@@ -258,6 +306,7 @@ export function areaOf(file) {
     return "everything";
   }
   if (SRC_OUTSIDE_RENDERER.includes(file)) return "server";
+  if (WEB_SHARED.includes(file)) return "web-shared";
   return AREAS.find(([pattern]) => pattern.test(file))?.[1] ?? "everything";
 }
 
@@ -277,12 +326,82 @@ export const MAIN_SCOPE = {
 /** A push whose commit already passed the CI gate in the merge queue: only the control-plane checks the broker deploy needs. */
 export const QUEUED_SCOPE = { areas: ["tested in the merge queue"], checks: ["control-plane"] };
 
-/** A pull request's areas and the checks they select, from its changed files. */
-export function selectCiScope(files) {
+/** The test files each of these jobs runs, as its vitest filters in ci.yml (ci-scope.test.ts holds them equal). A change
+ * to one of them selects its job whatever its area. */
+export const JOB_TESTS = {
+  "ui-smoke": [
+    "scripts/testing/control-omb-ui.e2e.test.ts", "scripts/testing/bot-tools-ui.e2e.test.ts", "scripts/testing/thinking-timer-ui.e2e.test.ts",
+    "scripts/testing/team-share-ui.e2e.test.ts", "scripts/testing/org-library-ui.e2e.test.ts", "scripts/testing/browser-evidence.e2e.test.ts",
+    "scripts/testing/browser-fill.e2e.test.ts", "scripts/testing/browser-input.e2e.test.ts", "scripts/testing/rich-table-composer-ui.e2e.test.ts",
+    "scripts/testing/computer-panel-focus-ui.e2e.test.ts", "scripts/testing/mobile-code-blocks-ui.e2e.test.ts",
+    "scripts/testing/inline-page-height-ui.e2e.test.ts", "scripts/testing/room-pages-ui.e2e.test.ts", "scripts/testing/room-feed-ui.e2e.test.ts",
+  ],
+  "browser-identity": ["scripts/testing/browser-identity.e2e.test.ts", "scripts/testing/browser-passkey.e2e.test.ts"],
+  "browser-driver": [
+    "server/browser/cdp/s4-", "server/browser/checklist.e2e", "server/browser/passkey-wall.e2e", "server/browser/viewers/viewers.e2e",
+    "server/browser/viewers/stream-v2.e2e", "server/browser/desktop/desktop.e2e",
+  ],
+  "behavior-evals": ["evals/"],
+};
+
+/** Jobs a change selects only when it touches a file the job's tests load (`reach`, from the import graph), not for any
+ * server change. The browser driver loads about a fifth of the server. Browser identity and the evals start the server
+ * (scripts/control-omb.ts, evals/live/live-server.ts), so the graph reaches nearly all of it; they skip only the rest.
+ * The other jobs that run on a server change (the packaged app, the macOS smokes, the open-source edition, the
+ * renderer smoke) start the whole server. */
+export const IMPORT_SCOPED_JOBS = {
+  // `docker build --target runtime`: the runtime stage copies nothing from the repository but these.
+  "browser-driver": { paths: ["Dockerfile", ".dockerignore"] },
+  "browser-identity": { paths: [] },
+  // `pnpm eval` and the evals' own config and tsconfig live under evals/. The job typechecks evals/ (tsc -p
+  // evals/tsconfig.json, which nothing else runs), so it follows type-only imports too; the bundled skills are read from
+  // skills/ when the server starts (server/skill-library.ts).
+  "behavior-evals": { paths: ["evals/", "skills/"], types: true },
+};
+
+/** Every test's setup (vite.config.ts, evals/vitest.config.ts). */
+const TEST_SETUP = ["server/testing/setup.ts", "src/testing/all-locales.ts"];
+
+/** Whether a changed file can affect each import-scoped job, from the repository at `root` and its file list. A job
+ * whose test files cannot be found (a partial checkout) is reached by every file. */
+export function jobReach(root, trackedFiles) {
+  const graphs = { loads: importGraph(root), types: importGraph(root, { types: true }) };
+  const tests = trackedFiles.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
+  return Object.fromEntries(Object.entries(IMPORT_SCOPED_JOBS).map(([job, { paths, types = false }]) => {
+    const entries = JOB_TESTS[job].flatMap((filter) => (filter.endsWith("/") ? trackedFiles : tests).filter((file) => file.includes(filter)));
+    if (entries.length === 0) return [job, () => true];
+    const loaded = new Set(graphs[types ? "types" : "loads"].closure([...entries, ...TEST_SETUP]));
+    // A file the code reads by its path rather than imports: anything but code beside a file the job loads.
+    const folders = new Set([...loaded].map((file) => dirname(file)));
+    return [job, (file) => loaded.has(file) || (!CODE.test(file) && folders.has(dirname(file)))
+      || paths.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path))];
+  }));
+}
+
+/** A pull request's areas and the checks they select, from its changed files. With `reach` (jobReach), an import-scoped
+ * job runs only when a changed file reaches it. */
+export function selectCiScope(files, { reach } = {}) {
   const areas = Array.isArray(files) && files.length > 0 ? [...new Set(files.map(areaOf))].sort() : ["everything"];
   if (areas.includes("everything")) return FULL_SCOPE;
-  return { areas, checks: [...new Set(areas.flatMap((area) => AREA_CHECKS[area]))].sort() };
+  const checks = new Set(areas.flatMap((area) => AREA_CHECKS[area]));
+  if (reach) for (const job of Object.keys(IMPORT_SCOPED_JOBS)) if (checks.has(job) && !files.some((file) => reach[job](file))) checks.delete(job);
+  // Both subsets read the whole renderer: together they run the Linux shards once instead.
+  if (checks.has("web-tests") && checks.has("locale-tests")) {
+    checks.delete("web-tests");
+    checks.delete("locale-tests");
+    checks.add("linux-tests");
+  }
+  for (const [job, filters] of Object.entries(JOB_TESTS)) {
+    if (files.some((file) => filters.some((filter) => (filter.endsWith("/") ? file.startsWith(filter) : file.startsWith(filter) && /\.test\.[cm]?[jt]sx?$/.test(file))))) checks.add(job);
+  }
+  return { areas, checks: [...checks].sort() };
 }
+
+/** The pull request label that runs every check a pull request can run, whatever it changes. */
+export const FULL_CI_LABEL = "full-ci";
+
+/** A draft runs the static checks only, until it is marked ready for review (which starts CI again) or labelled. */
+export const DRAFT_SCOPE = { areas: ["draft"], checks: [] };
 
 /** The pull request label that runs the Windows jobs whatever the change. */
 export const WINDOWS_LABEL = "windows";
@@ -294,7 +413,7 @@ export const WINDOWS_PATH = new RegExp([
   String.raw`\.(?:ps1|psm1|psd1|cmd|bat|exe|msi|nsh|nsi)$`,
   String.raw`^(?:electron|build|third_party)/`,
   String.raw`^(?:electron-builder\.yml|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.gitattributes|vite\.config\.ts)$`,
-  String.raw`^\.github/workflows/ci\.yml$|^scripts/ci-scope\.mjs$`,
+  String.raw`^\.github/workflows/ci\.yml$|^scripts/ci-scope\.mjs$|^scripts/ci-import-graph\.mjs$`,
   String.raw`^scripts/testing/(?:host-e2e\.ts|duration-sequencer\.ts|vitest-shard-weights\.json|ci-retry-[^/]+)$|^server/testing/host-timeout\.ts$`,
   String.raw`^scripts/(?:build|bundle|prepare|package|smoke|after-pack|stage)[^/]*$`,
 ].join("|"), "i");
@@ -474,18 +593,22 @@ async function github(path) {
 
 const ciRuns = async (sha) => (await github(`/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=100`)).workflow_runs;
 
-/** A pull request's labels as they are now, so a label added after the push counts when the run is re-run; the
- * event's own list when GitHub cannot be read. */
-async function pullRequestLabels(pr) {
-  const fromEvent = (Array.isArray(pr?.labels) ? pr.labels : []).map((label) => label?.name).filter((name) => typeof name === "string");
+/** A pull request's labels and draft state as they are now, so a label added, or a draft marked ready, after the push
+ * counts when the run is re-run; the event's own when GitHub cannot be read. */
+async function pullRequestState(pr) {
+  const names = (labels) => (Array.isArray(labels) ? labels : []).map((label) => label?.name).filter((name) => typeof name === "string");
+  const fromEvent = { labels: names(pr?.labels), draft: pr?.draft === true };
   if (!Number.isSafeInteger(pr?.number) || !process.env.GH_TOKEN || !process.env.GITHUB_REPOSITORY) return fromEvent;
   try {
-    return (await github(`/issues/${pr.number}/labels?per_page=100`)).map((label) => label.name);
+    const now = await github(`/pulls/${pr.number}`);
+    return { labels: names(now.labels), draft: now.draft === true };
   } catch (error) {
-    console.warn(`CI scope: reading the pull request's labels from its event (${error.message})`);
+    console.warn(`CI scope: reading the pull request's labels and draft state from its event (${error.message})`);
     return fromEvent;
   }
 }
+
+const trackedFiles = () => git(["ls-files", "-z"]).split("\0").filter(Boolean);
 
 /** Did the commit before this push get a green CI run of its own? Main keeps
  * one run going and one waiting, and a push replaces the waiting run: if the
@@ -510,6 +633,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const lane = laneOf(process.env.GITHUB_EVENT_NAME);
   let scope = lane === "main" ? MAIN_SCOPE : FULL_SCOPE;
   let vitestOs = lane === "main" ? WINDOWS_OS : ALL_OS;
+  let draft = false;
   if (lane === "pr") {
     try {
       const { pull_request: pr } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
@@ -519,12 +643,27 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         throw new Error("Missing or invalid pull request commit SHAs");
       }
       const files = changedFiles(`${base}...${head}`);
-      scope = selectCiScope(files);
+      const state = await pullRequestState(pr);
+      let reach;
+      try {
+        reach = jobReach(process.cwd(), trackedFiles());
+      } catch (error) {
+        console.warn(`CI scope: running every job a change's areas select, because the import graph is unavailable: ${error.message}`);
+      }
+      scope = selectCiScope(files, { reach });
       vitestOs = LINUX_OS;
-      if (scope.checks.includes("host-tests")) {
+      if (state.labels.includes(FULL_CI_LABEL)) {
+        scope = FULL_SCOPE;
+        vitestOs = WINDOWS_OS;
+        console.log(`CI scope: every check, Linux and Windows, for the "${FULL_CI_LABEL}" label`);
+      } else if (state.draft) {
+        scope = DRAFT_SCOPE;
+        draft = true;
+        console.log(`CI scope: a draft runs only these static checks, and CI fails until it is marked ready for review, which runs the checks for ${selectCiScope(files, { reach }).checks.join(", ") || "nothing more"} (or label it "${FULL_CI_LABEL}" and re-run)`);
+      } else if (scope.checks.includes("host-tests")) {
         const why = windowsReason({
           files,
-          labels: await pullRequestLabels(pr),
+          labels: state.labels,
           hostE2e: Object.keys((await import("./testing/host-e2e.ts")).HOST_E2E),
           lines: () => changedCodeLines(`${base}...${head}`),
         });
@@ -563,6 +702,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const { vitest, evals, packaged_server: packaged } = outputs.linux_lanes;
     console.log(`CI scope: this job runs ${vitest.length} Linux vitest lane(s)${evals ? ", behavior evals" : ""}${packaged ? ", the packaged server smoke" : ""}`);
   }
+  // The gate fails a draft's run: its green would stay on the commit after the draft is marked ready, until that run's
+  // gate reports, and the pull request could merge on the static checks alone.
+  if (draft) outputs.draft = true;
   appendFileSync(
     process.env.GITHUB_OUTPUT,
     Object.entries(outputs).map(([key, value]) => `${key}=${typeof value === "boolean" ? value : JSON.stringify(value)}\n`).join(""),

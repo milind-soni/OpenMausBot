@@ -11,7 +11,7 @@ import { createSpawnLevel, type SpawnLevelDeps } from "./spawn-level.ts";
 type Placed = { botId: string; threadId: string; groupId?: string };
 type Node = Omit<Placed, "threadId"> & { parentId?: string };
 
-export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "mayRaise"> & {
+export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "mayRaise" | "bridged"> & {
   store: Pick<Store, "bot" | "taskByThread" | "projectBotForTask">;
   registry: { instances(): readonly MenuEngine[]; cliTarget(instanceId: string): { driverKind: string } | null | undefined };
   node(id: string): Node | undefined;

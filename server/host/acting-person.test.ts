@@ -125,6 +125,14 @@ describe("work handed on acts for whoever the turn that handed it on acted for",
     expect(people.handedRun("node-1")).toEqual({ person: ADA, since: expect.any(Number) });
   });
 
+  it("work handed across audiences acts for nobody, while the turn that handed it on keeps its person", () => {
+    const { people } = world({ threads: { ada: [said("m1", 10, ADA)] }, direct: { ada: request("root-1", { messageId: "m1" }) } });
+    people.handOn({ threadId: "ada", generation: "root-1" }, { id: "bridged", rootId: "root-1" }, false, undefined, true);
+    expect(people.handedOrigin(userOrigin(ADA), "bridged")).toEqual(userOrigin());
+    expect(people.handedRun("bridged")).toBeUndefined();
+    expect(people.handedOrigin(userOrigin(), "root-1")).toEqual(userOrigin(ADA));
+  });
+
   it("a delegated turn acts for its person only while nobody else has written in its conversation", () => {
     const direct = { work: request("g2", { messageId: "a1", origin: userOrigin(ADA) }) };
     expect(world({ threads: { work: [ask("a1", 20), botLine("b1", 21)] }, direct }).people.requester("work", "g2")).toBe(ADA);
