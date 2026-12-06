@@ -51,7 +51,11 @@ where they belong instead of adding new places.
   mode's pill opens a bot's threads in a menu under it once it has two, with
   New thread as the menu's last row.
 - **No count badges and no "needs you" summaries** above the sidebar list or
-  in the header. A status mark on the row it belongs to is fine.
+  in the header. A status mark on the row it belongs to is fine. One exception:
+  a room header face strip may show a `+N` chip for members beyond the few
+  faces it draws. That chip is part of the face strip (who is in the room), not
+  a notification or "needs you" tally; without it a crowded Everyone room
+  either spills past the header column or hides people with no mark at all.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
   Settings. Don't add a second home for the same setting.
 - **No new settings.** No new global settings, toggles or hidden flags. Make
