@@ -7,6 +7,7 @@ import {
   BUSY_RETRY_MS,
   CACHE_TTL_MS,
   createCacheKeepWarm,
+  keepWarmBusy,
   MIN_CONTEXT_TOKENS,
   PING_AFTER_MS,
   pingWasWarm,
@@ -267,6 +268,31 @@ describe("cache keep-warm", () => {
     await h.advance(60 * MIN);
     expect(h.pings).toEqual([]);
     expect(h.holds).toEqual([expect.any(Number), null]);
+  });
+});
+
+describe("keep-warm busy scope", () => {
+  const busy = {
+    thread: (botId: string, threadId: string) => botId === "b1" && threadId === "t1",
+    group: (threadId: string) => threadId === "g1",
+  };
+
+  it("is busy for the target's own turn or group turn", () => {
+    expect(keepWarmBusy(T, busy)).toBe(true);
+    expect(keepWarmBusy({ ...T, threadId: "g1" }, busy)).toBe(true);
+    expect(keepWarmBusy({ ...T, botId: "b2" }, busy)).toBe(false);
+  });
+
+  it("is not busy for a turn in another thread of the same bot", () => {
+    expect(keepWarmBusy({ ...T, threadId: "t2" }, busy)).toBe(false);
+  });
+
+  it("pings a thread whose bot is busy in a different thread", async () => {
+    const h = harness({ busy: (target) => keepWarmBusy(target, busy) });
+    h.keepWarm.noteTurnCompleted({ ...T, threadId: "t2" }, BIG);
+    await h.advance(PING_AFTER_MS);
+    expect(h.pings).toHaveLength(1);
+    expect(h.keepWarm.status("t2")).toMatchObject({ state: "warm" });
   });
 });
 
