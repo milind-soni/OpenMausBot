@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { blockedReasonText } from "./PaidPlanNotice";
 import { Check, Loader2, MoreHorizontal, Plus } from "lucide-react";
 import { api, useStore, type InstanceInfo } from "@/state/store";
 import { useShowInstances } from "@/state/use-show-instances";
@@ -224,7 +225,7 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
   const state = accountState(instance);
   const account = instance.snapshot.account;
   // This server cannot run the provider's sign-in (a remote browser for a local-only flow): say why, offer nothing.
-  const blocked = instance.snapshot.authenticationUnavailableReason;
+  const blocked = blockedReasonText(instance.snapshot);
   const detail = blocked && state !== "signedIn" ? blocked : state === "signedIn"
     ? group === "claude" ? claudeSignedInText(account)
     : account?.method === "api-key" ? t("accounts.apiKey") : [account?.email, account?.organization].filter(Boolean).join(" · ") || t(group === "antigravity" ? "engineSetup.antigravity.signedInGoogle" : "accounts.signedIn")

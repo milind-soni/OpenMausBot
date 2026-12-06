@@ -405,6 +405,9 @@ export interface ProviderSnapshot {
    * ranks last for a new bot's default and never counts as "an AI already works" in the welcome. */
   freeFallback?: boolean;
   authenticationUnavailableReason?: string;
+  /** Signed in, by a sign-in or a key set on the server, to an account whose plan cannot run this engine here (Grok
+   * Build on a Free account): `authenticationUnavailableReason` says so in English for clients that do not know this. */
+  paidPlanRequired?: "login" | "api-key";
   state: "available" | "unavailable";
   reason?: string;
   authenticated?: boolean;
