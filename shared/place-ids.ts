@@ -32,6 +32,13 @@ export const placeOfEventsPath = (path: string): PlaceKey | null => {
   const key = /^\/api\/places\/([^/]+)\/events$/.exec(path)?.[1];
   return isPlaceKey(key) ? key : null;
 };
+/** The models a bot of that place can be given, as this page's picker lists them (server/places/place-models.ts). */
+export const placeModelsPath = (key: PlaceKey): string => `/api/places/${key}/models`;
+/** The place whose models `path` asks for, or null. */
+export const placeOfModelsPath = (path: string): PlaceKey | null => {
+  const key = /^\/api\/places\/([^/]+)\/models$/.exec(path)?.[1];
+  return isPlaceKey(key) ? key : null;
+};
 /** That place's own id as this page names it; an id already placed stays as it is. */
 export const placeId = (id: string, key: PlaceKey = CLOUD_PLACE): string => (isPlaceId(id) ? id : `${key}:${id}`);
 /** The id its place itself knows, from the one this page names. */
