@@ -300,7 +300,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** True when any task has unread output. */
   unread: boolean;
   /** The bot's model: every thread without a model of its own runs on it and moves with it. Navigating tasks never changes this value. */
-  modelSelection: ModelSelection;
+  modelSelection: ModelSelection; /** Image-bearing turns use this model; absent follows modelSelection. */ imageModelSelection?: ModelSelection;
   /** A new thread starts on this, not modelSelection: its owner's latest pick in a thread, until they pick the bot's model. */ newThreadModel?: ModelSelection;
   /** where the bot works ("Works on"). Unset = auto. */
   computer?: Surface | "off";
@@ -638,8 +638,8 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   /** The harness asks the owner to let this line of theirs use the lent computer (server/host/lending-lifts.ts). */ lendingLift?: { requestMessageId: string; memoryToken?: string; outside?: true; botOpened?: true; allowedAt?: number; checkBack?: { id: string; ownerLine: string } };
   /** calls: one per outbound call the card covers, in subtitle order. */
   outboundRequest?: { tool: string; app: string | null; calls?: Array<{ app: string | null; label: string }> };
-  /** `revision`: the entry as it applied without a person, so Undo can tell it changed since. */
-  teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string };
+  /** `revision`: the entry as it applied without a person, so Undo can tell it changed since (or as a waiting card shows it). `forget`: a removal. */
+  teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string; forget?: true };
   title: string;
   subtitle: string;
   /** Fixed `chat.notice.*` words for `subtitle`; the English fallback stays stored in `subtitle`. */

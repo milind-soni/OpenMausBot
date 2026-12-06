@@ -41,6 +41,7 @@ const BUILTIN_LABELS: Record<string, readonly [key: string, label: string]> = {
   Agent: ["activity.tool.ranSubagent", "Ran a subagent"],
   AskUserQuestion: ["activity.tool.askedQuestion", "Asked you a question"],
   TodoWrite: ["activity.tool.updatedTasks", "Updated its task list"],
+  update_plan: ["activity.tool.updatedTasks", "Updated its task list"],
 };
 
 function humanize(raw: string): string {

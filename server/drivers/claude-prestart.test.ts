@@ -27,44 +27,50 @@ async function until(check: () => boolean, what: string, timeoutMs = 15_000): Pr
 }
 
 describe("asking a started process to list its tools again", () => {
+  /** A query whose `reconnectMcpServer` answers as each test says. */
+  const fakeQuery = (answer: (serverName: string) => Promise<void> = async () => {}) => {
+    const asked: string[] = [];
+    return { asked, query: { reconnectMcpServer: (serverName: string) => { asked.push(serverName); return answer(serverName); } } };
+  };
+
   it("asks only for the servers that list through the harness, and is done when each answers", async () => {
-    const sent: any[] = [];
-    const tools = claudePrestartTools().forProcess(async (frame) => { sent.push(frame); return true; });
-    expect(sent.splice(0)).toEqual([{ type: "control_request", request_id: "prestart-ready", request: { subtype: "mcp_status" } }]);
+    const { asked, query } = fakeQuery();
+    let start!: (ok: boolean) => void;
+    const tools = claudePrestartTools().forProcess(query, new Promise((resolve) => { start = resolve; }));
     expect(tools.ready).toBe(false);
-    expect(tools.frame({ type: "control_response", response: { subtype: "error", request_id: "prestart-ready", error_code: "unsupported_request" } })).toBe(true);
+    start(true);
+    await Promise.resolve();
     expect(tools.ready).toBe(true);
-    const done = tools.relist(["agents", "data", "ogb", "email"]);
-    expect(sent.map((frame) => frame.request)).toEqual([{ subtype: "mcp_reconnect", serverName: "data" }, { subtype: "mcp_reconnect", serverName: "email" }]);
-    expect(tools.frame({ type: "control_response", response: { subtype: "success", request_id: "someone-else" } })).toBe(false);
-    for (const frame of sent) expect(tools.frame({ type: "control_response", response: { subtype: "success", request_id: frame.request_id } })).toBe(true);
-    expect(await done).toBe(true);
+    expect(await tools.relist(["agents", "data", "ogb", "email"])).toBe(true);
+    expect(asked).toEqual(["data", "email"]);
     expect(await tools.relist(["agents", "ogb"])).toBe(true);
   });
 
-  it("is not usable after a failure, a frame that never left, a close, or a CLI that does not know the request", async () => {
-    const sent: any[] = [];
+  it("is not usable after a failure, a close, or a CLI that does not know the request", async () => {
     const engine = claudePrestartTools();
-    const tools = engine.forProcess(async (frame) => { sent.push(frame); return true; });
-    sent.splice(0);
-    const failed = tools.relist(["data"]);
-    tools.frame({ type: "control_response", response: { subtype: "error", request_id: sent[0].request_id, error: "Server not connected" } });
-    expect(await failed).toBe(false);
+    const failing = engine.forProcess(fakeQuery(async () => { throw new Error("Server not connected"); }).query, Promise.resolve(true));
+    expect(await failing.relist(["data"])).toBe(false);
     expect(engine.usable).toBe(true);
-    expect(await engine.forProcess(async () => false).relist(["data"])).toBe(false);
-    const closed = tools.relist(["device"]);
-    tools.close();
+    const hanging = engine.forProcess(fakeQuery(() => new Promise(() => {})).query, Promise.resolve(true));
+    const closed = hanging.relist(["device"]);
+    hanging.close();
     expect(await closed).toBe(false);
-    const unknown = tools.relist(["data"]);
-    tools.frame({ type: "control_response", response: { subtype: "error", request_id: sent.at(-1).request_id, error_code: "unsupported_request" } });
-    expect(await unknown).toBe(false);
+    expect(hanging.ready).toBe(false);
+    const unknown = engine.forProcess(fakeQuery(async () => { throw new Error("Unsupported control request subtype: mcp_reconnect"); }).query, Promise.resolve(true));
+    expect(await unknown.relist(["data"])).toBe(false);
     expect(engine.usable).toBe(false);
+  });
+
+  it("is never ready when the CLI did not start up", async () => {
+    const tools = claudePrestartTools().forProcess(fakeQuery().query, Promise.resolve(false));
+    await Promise.resolve();
+    expect(tools.ready).toBe(false);
   });
 
   it("gives up on a server that never answers", async () => {
     vi.useFakeTimers();
     try {
-      const waiting = claudePrestartTools().forProcess(async () => true, 3_000).relist(["data"]);
+      const waiting = claudePrestartTools().forProcess(fakeQuery(() => new Promise(() => {})).query, Promise.resolve(true), 3_000).relist(["data"]);
       await vi.advanceTimersByTimeAsync(3_000);
       expect(await waiting).toBe(false);
     } finally { vi.useRealTimers(); }

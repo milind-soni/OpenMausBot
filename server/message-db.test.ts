@@ -13,6 +13,7 @@ import { closeMessageDb,
   insertNotificationLog,
   lastRowAt,
   liveAppRows,
+  LIVE_APP_ROWS_SQL,
   latestMessageAts,
   latestPersonLineAts,
   optionCardsForTools,
@@ -89,6 +90,20 @@ describe("message-db", () => {
     insertMessage("t2", msg("m1", "{\"app\":{\"live\":true}}"));
     expect(liveAppRows()).toEqual([{ threadId: "t2", messageId: "a3" }, { threadId: "t1", messageId: "a1" }]);
     expect(liveAppRows(1)).toEqual([{ threadId: "t2", messageId: "a3" }]);
+  });
+
+  it("reads the live pages through the app rows' index, in the order a whole-table read gives", () => {
+    const app = (id: string, live: boolean) => msg(id, "", { role: "bot", kind: "app", app: { title: "Page", doc: `d-${id}`, rev: 0, ...(live ? { live: true } : {}) } } as Partial<Message>);
+    for (let i = 0; i < 60; i++) {
+      insertMessage(`t${i % 7}`, msg(`m${i}`, `line ${i}`));
+      insertMessage(`t${i % 5}`, app(`a${i}`, i % 3 !== 0));
+    }
+    updateMessage("t0", app("a0", true));
+    const unindexed = LIVE_APP_ROWS_SQL.replace(" INDEXED BY messages_app", "");
+    expect(unindexed).not.toBe(LIVE_APP_ROWS_SQL);
+    for (const limit of [1, 10, 100]) expect(liveAppRows(limit)).toEqual(prepared(unindexed).all(limit).map((row) => ({ ...row })));
+    const plan = (sql: string) => (prepared(`EXPLAIN QUERY PLAN ${sql}`).all(50) as Array<{ detail: string }>).map((row) => row.detail).join("\n");
+    expect(plan(LIVE_APP_ROWS_SQL)).toContain("USING INDEX messages_app");
   });
 
   it("finds the first-reply rescue rows that never settled or ended", () => {
