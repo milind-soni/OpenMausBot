@@ -43,17 +43,17 @@ export function settleOpenConnectCards(deps: ConnectCardSettleDeps, slug: string
 }
 
 const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const names = (text: string, app: { slug: string; label: string }) =>
-  [app.label, app.slug].some((name) => new RegExp(`(^|[^\\p{L}\\p{N}])${escaped(name)}($|[^\\p{L}\\p{N}])`, "iu").test(text));
+const wholeWord = (name: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${escaped(name)}($|[^\\p{L}\\p{N}])`, "iu");
 const routineAsk = (message: Message) => message.role === "bot" && message.kind === "text" && message.automation?.needsYou === true && message.automation.copyOf === undefined;
 
 /** Returns how many questions it settled: those naming one of `slugs` whose every named app is connected now. */
 export async function settleRoutineAppAsks(deps: RoutineAppAsksDeps, slugs: readonly string[]): Promise<number> {
   const apps = new Set(slugs.map((slug) => slug.toLowerCase()));
   const since = deps.now() - NEEDS_YOU_WINDOW_MS;
+  const patterns = deps.apps.map((one) => ({ slug: one.slug.toLowerCase(), words: [wholeWord(one.label), wholeWord(one.slug)] }));
   const asks = deps.threadsWithCards(since).flatMap((threadId) => deps.messagesFor(threadId).flatMap((message) => {
     if (message.at < since || !routineAsk(message)) return [];
-    const named = deps.apps.filter((one) => names(message.text ?? "", one)).map((one) => one.slug.toLowerCase());
+    const named = patterns.filter((one) => one.words.some((word) => word.test(message.text ?? ""))).map((one) => one.slug);
     return named.some((one) => apps.has(one)) ? [{ threadId, id: message.id, named }] : [];
   }));
   if (!asks.length) return 0;
