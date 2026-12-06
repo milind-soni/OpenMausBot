@@ -235,6 +235,7 @@
   "server.reports.fixed": "Corrigido na versão {version}. Quer tentar novamente?",
   "server.questions.notAsked": "Pergunta não feita (Acesso total): {question}",
   "server.warmSummary.summarized": "Resumiu esta conversa enquanto ela estava sem atividade; as mensagens mais recentes continuam sem alterações",
+  "server.compaction.thrashing": "A compactação automática foi executada, mas a conversa voltou a encher logo em seguida — um arquivo lido ou a saída de uma ferramenta provavelmente é grande demais para a janela de contexto. Comece uma nova conversa ou leia em partes menores.",
   "server.runs.didNotFinish": "Esta execução não terminou.",
   "server.runs.didNotFinishWhy": "Esta execução não terminou: {detail}",
   "server.runs.partlyDoneWhy": "Esta execução ficou parcialmente concluída: {detail}",
