@@ -497,7 +497,7 @@ import { installedPlaybookInstructions } from "./installed-playbooks.ts";
 import type { PackageImportDeps } from "./package-import.ts";
 import { createPresetStore } from "./presets.ts"; import { createShareWiring } from "./host/share.ts";
 import { OrgLibrary } from "./org-library.ts";
-import { localComputerAllowed, newBotWorksOn, shouldMountLocalComputer } from "./local-routing.ts";
+import { localComputerAllowed, newBotWorksOn, shouldMountLocalComputer, stickyLocalBlockedByApproval } from "./local-routing.ts";
 import { autoLocalVmAttachable, type ContainerComputerStatus } from "./container-computer.ts";
 import { startStoppedPodmanMachine } from "./podman-machine.ts";
 import { keepTransient, lazyClaimFailedText, lazyClaimRetryText, reclaimAutoVm, settledWithin, startAutoVmClaim, withinBudget, type AutoVmClaimSlot, type AutoVmClaimTable } from "./auto-vm-claims.ts";
@@ -8010,10 +8010,10 @@ async function beginTurn(
       try {
         if (wants === "vm") {
           if (await attachLocalVm(true)) computerKind = "vm";
-        } else if (wants === "local") {
+        } else if (wants === "local" && !stickyLocalBlockedByApproval(instance.adapter.capabilities.localComputerMcp, approvalModeForTurn(bot, commsDepth > 0, threadId))) {
           integrations.localComputer = await mountHostComputer(resourceOwner, bot.id, mountsLocalComputer, surfaceLazyClaimRejection("this computer"), () => placeSource === "auto-pin" && liveApprovalMode(bot, threadId, commsDepth > 0) !== "full", savedSteps.journalMode(directRequestOwners.get(threadId)));
           computerKind = "local";
-        }
+        } else if (wants === "local") wants = "off";
 
           // Auto stays read-only on the VPS unless the person opted this bot into remote lifecycle actions.
         if ((wants === "cloud" || (wants === undefined && managedPolicy.computerAllowed("vps"))) && cloudBackend === "vps" &&
@@ -9827,7 +9827,7 @@ async function runClaimedGroupMemberTurn(
   };
   try {
     if (roomTeamComputer) integrations.localComputer = mountTeamBoat(roomTeamComputer, readyBot.id, resourceOwner, canWorkOnCloud(cloudEngine(instance)), { onClaimed: showClaimedScreen, onRejected: failRoomClaim });
-    if (!roomTeamComputer && roomPlan.computer === "local") {
+    if (!roomTeamComputer && roomPlan.computer === "local" && !stickyLocalBlockedByApproval(instance.adapter.capabilities.localComputerMcp, preparedApprovalMode)) {
       integrations.localComputer = await mountHostComputer(
         resourceOwner, readyBot.id, localComputerAllowed(instance.adapter.capabilities.localComputerMcp, preparedApprovalMode), failRoomClaim);
       if (!roomSetupIsCurrent()) return false;

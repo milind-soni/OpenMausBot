@@ -18,6 +18,14 @@ export function localComputerAllowed(capability: ProviderAdapter["capabilities"]
   return capability === true || (capability === "full-access" && approvalMode === "full");
 }
 
+/** Sticky This computer on a Full-access-only engine below Full: skip the mount; do not fail the turn. */
+export function stickyLocalBlockedByApproval(
+  capability: ProviderAdapter["capabilities"]["localComputerMcp"],
+  approvalMode: ApprovalMode,
+): boolean {
+  return capability === "full-access" && approvalMode !== "full";
+}
+
 export function shouldMountLocalComputer({
   requested,
   hostPlatform = process.platform,
