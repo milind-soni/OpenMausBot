@@ -4970,5 +4970,11 @@
   "places.health.offline": "Не в мережі",
   "places.health.offlineSeen": "Не в мережі · остання поява {when}",
   "places.health.signedOut": "Ви вийшли із системи. Відкрийте {name}, щоб увійти знову.",
-  "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}."
+  "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}.",
+  "routines.accounts.mail": "Поштовий обліковий запис",
+  "routines.accounts.outlook": "Обліковий запис Outlook",
+  "routines.accounts.calendar": "Обліковий запис календаря",
+  "routines.accounts.automatic": "Автоматично",
+  "routines.accounts.unavailable": "{account} (недоступний)",
+  "routines.accounts.help": "Підключений обліковий запис, який читає ця рутина і в якому пише чернетки. Автоматично — і далі читати той, що був прочитаний першим."
 }

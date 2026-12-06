@@ -2424,5 +2424,11 @@
   "places.health.offline": "آفلاین",
   "places.health.offlineSeen": "آفلاین · آخرین بار {when} دیده شد",
   "places.health.signedOut": "از حساب خارج شده‌اید. برای ورود دوباره {name} را باز کنید.",
-  "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید."
+  "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید.",
+  "routines.accounts.mail": "حساب ایمیل",
+  "routines.accounts.outlook": "حساب Outlook",
+  "routines.accounts.calendar": "حساب تقویم",
+  "routines.accounts.automatic": "خودکار",
+  "routines.accounts.unavailable": "{account} (در دسترس نیست)",
+  "routines.accounts.help": "حساب متصلی که این روال می‌خواند و در آن پیش‌نویس می‌نویسد. خودکار همان حسابی را که اول خوانده است می‌خواند."
 }

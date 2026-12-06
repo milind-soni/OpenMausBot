@@ -4698,5 +4698,11 @@
   "places.health.offline": "Hors ligne",
   "places.health.offlineSeen": "Hors ligne · vu pour la dernière fois {when}",
   "places.health.signedOut": "Déconnecté. Ouvrez {name} pour vous reconnecter.",
-  "places.health.outdated": "Une mise à jour est nécessaire pour afficher ses bots ici. Ouvrez Appareils pour mettre à jour {name}."
+  "places.health.outdated": "Une mise à jour est nécessaire pour afficher ses bots ici. Ouvrez Appareils pour mettre à jour {name}.",
+  "routines.accounts.mail": "Compte e-mail",
+  "routines.accounts.outlook": "Compte Outlook",
+  "routines.accounts.calendar": "Compte d'agenda",
+  "routines.accounts.automatic": "Automatique",
+  "routines.accounts.unavailable": "{account} (indisponible)",
+  "routines.accounts.help": "Le compte connecté que cette routine lit et dans lequel elle rédige des brouillons. Automatique continue de lire le premier compte lu."
 }

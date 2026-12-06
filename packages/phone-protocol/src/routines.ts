@@ -70,6 +70,13 @@ export type RoutineRunTrigger = "schedule" | "manual" | "webhook" | "startup" | 
 export type RoutineCheck = "calendar" | "mail" | "runs";
 export const ROUTINE_CHECKS: readonly RoutineCheck[] = ["calendar", "mail", "runs"];
 
+/** The apps a routine's mail and calendar checks read: `mail` reads Gmail and Outlook, `calendar` Google Calendar. */
+export type RoutineCheckApp = "gmail" | "googlecalendar" | "outlook";
+export const ROUTINE_CHECK_APPS: readonly RoutineCheckApp[] = ["gmail", "googlecalendar", "outlook"];
+/** The connected account (its id) a routine's checks and its runs use in each app; an app left out uses the one the
+ * checks pick by themselves, which stays the same until it is gone. */
+export type RoutineCheckAccounts = Partial<Record<RoutineCheckApp, string>>;
+
 /** What a routine's runs may do. `read-and-draft`: read Gmail and Google Calendar and write reply drafts; every other
  * tool is refused outright, never turned into a card. Missing means the bot's own level. */
 export type RoutineAccess = "read-and-draft";
@@ -172,6 +179,8 @@ export interface Routine {
   /** Also run once each time OpenMausBot starts. */
   runOnStartup?: boolean;
   checks?: RoutineCheck[];
+  /** The account its checks read in an app with several, kept only with `checks`. */
+  accounts?: RoutineCheckAccounts;
   access?: RoutineAccess;
   deliver?: RoutineDelivery;
   /** When its checks last read everything and found nothing for the AI. */
@@ -298,6 +307,8 @@ export interface RoutineInput {
   runOnStartup?: boolean;
   /** `null` explicitly removes them on updates; omission preserves them. */
   checks?: RoutineCheck[] | null;
+  /** `null` removes the choice, so every app reads the account its checks pick; omission preserves it. */
+  accounts?: RoutineCheckAccounts | null;
   access?: RoutineAccess | null;
   deliver?: RoutineDelivery | null;
   attachments?: RoutineContextAttachment[];
