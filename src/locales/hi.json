@@ -4618,6 +4618,8 @@
   "places.health.offlineSeen": "ऑफ़लाइन · आख़िरी बार {when} देखा गया",
   "places.health.signedOut": "साइन आउट हो गया है। फिर से साइन इन करने के लिए {name} खोलें।",
   "places.health.outdated": "इसके बॉट यहाँ दिखाने के लिए अपडेट ज़रूरी है। {name} को अपडेट करने के लिए डिवाइस खोलें।",
+  "native.menu.chatBubble": "चैट बबल",
+  "native.bubble.hide": "बबल छिपाएँ",
   "routines.accounts.mail": "मेल खाता",
   "routines.accounts.outlook": "Outlook खाता",
   "routines.accounts.calendar": "कैलेंडर खाता",

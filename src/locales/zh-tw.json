@@ -9259,6 +9259,8 @@
   "brief.card.ideas": "點子",
   "routines.server.part.failed": "一次失敗",
   "native.menu.openAtLogin": "登入時開啟",
+  "native.menu.chatBubble": "聊天泡泡",
+  "native.bubble.hide": "隱藏泡泡",
   "serverError.setup.noTools": "這個機器人的 AI 無法自行設定。請直接告訴機器人你希望它做什麼。",
   "serverError.setup.missingConversation": "沒有這個對話。",
   "serverError.setup.stopOwner": "只有按下「幫我設定」的人，或擁有者、管理員，可以停止它。",

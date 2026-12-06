@@ -5032,6 +5032,8 @@
   "places.health.offlineSeen": "Не в мережі · остання поява {when}",
   "places.health.signedOut": "Ви вийшли із системи. Відкрийте {name}, щоб увійти знову.",
   "places.health.outdated": "Потрібне оновлення, щоб показувати його ботів тут. Відкрийте «Пристрої», щоб оновити {name}.",
+  "native.menu.chatBubble": "Бульбашка чату",
+  "native.bubble.hide": "Сховати бульбашку",
   "routines.accounts.mail": "Поштовий обліковий запис",
   "routines.accounts.outlook": "Обліковий запис Outlook",
   "routines.accounts.calendar": "Обліковий запис календаря",

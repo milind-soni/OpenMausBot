@@ -85,8 +85,10 @@ const whereItLives = (environment) => (environment.kind === "local" ? environmen
  *   menu on macOS and the File menu elsewhere; absent when this build cannot add a login item.
  * @param {{ enabled: boolean, onOpen: () => void, onReload: () => void } | null} [input.settingsFile] Open Settings File and
  *   Reload Settings, beside Settings… on macOS and in the File menu elsewhere; off unless This computer is on screen.
+ * @param {{ checked: boolean, onToggle: (on: boolean) => void } | null} [input.chatBubble] Chat Bubble, at the end of the
+ *   Window menu: the small window that stays on top of other apps.
  */
-export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, localPlace = true, openAtLogin = null, settingsFile = null, t = nativeText.englishText.t }) {
+export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFromClipboard, onConnect, onForget, onOpenSettings, onOrganizationSignIn, onAddCloud, sublabels = {}, home = null, localPlace = true, openAtLogin = null, settingsFile = null, chatBubble = null, t = nativeText.englishText.t }) {
   const isMac = process.platform === "darwin";
   const active = environments.find((e) => e.id === activeId) ?? null;
   const others = home ? environments.filter((e) => e.origin !== home.origin && e.kind !== "local") : [];
@@ -134,6 +136,8 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
   const roleFile = !isMac && openAtLogin ? { ...roles.file, submenu: [...atLogin, { type: "separator" }, role(t, "quit", "native.role.quit")] } : roles.file;
   const file = !isMac && fileItems.length ? { ...roleFile, submenu: [...fileItems, { type: "separator" }, ...roleFile.submenu] } : roleFile;
   if (!isMac) file.submenu.push({ ...settings, visible: false });
+  const window = chatBubble ? { ...roles.window, submenu: [...roles.window.submenu, { type: "separator" },
+    { id: "chat-bubble", label: t("native.menu.chatBubble"), type: "checkbox", checked: chatBubble.checked, click: () => chatBubble.onToggle(!chatBubble.checked) }] } : roles.window;
   const appMenu = {
     label: app.name,
     submenu: [
@@ -155,7 +159,7 @@ export function buildApplicationMenu({ environments, activeId, onSwitch, onAddFr
     roles.edit,
     ...(home && !others.length ? [] : [server]),
     roles.view,
-    roles.window,
+    window,
   ];
   return Menu.buildFromTemplate(template);
 }

@@ -10826,6 +10826,8 @@
   "brief.card.ideas": "Ideas",
   "routines.server.part.failed": "a failure",
   "native.menu.openAtLogin": "Open at Login",
+  "native.menu.chatBubble": "Chat Bubble",
+  "native.bubble.hide": "Hide bubble",
   "serverError.setup.noTools": "This bot's AI can't set it up by itself. Tell the bot what you'd like it to do instead.",
   "serverError.setup.missingConversation": "There is no such conversation.",
   "serverError.setup.stopOwner": "Only the person who pressed Set me up, or an owner or admin, can stop it.",

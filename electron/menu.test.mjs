@@ -57,6 +57,17 @@ describe("buildApplicationMenu", () => {
     expect(build(platform).flatMap((menu) => menu.submenu ?? []).some((entry) => entry.id === "open-at-login")).toBe(false);
   });
 
+  it.each(["darwin", "linux", "win32"])("offers Chat Bubble at the end of the Window menu on %s, only when main offers it", (platform) => {
+    const onToggle = vi.fn();
+    const windowMenu = (template) => template.find((menu) => menu.label === "Window").submenu;
+    const items = windowMenu(build(platform, { chatBubble: { checked: true, onToggle } }));
+    expect(items.at(-2)).toEqual({ type: "separator" });
+    expect(items.at(-1)).toMatchObject({ id: "chat-bubble", label: "Chat Bubble", type: "checkbox", checked: true });
+    items.at(-1).click();
+    expect(onToggle).toHaveBeenCalledWith(false);
+    expect(windowMenu(build(platform)).some((entry) => entry.id === "chat-bubble")).toBe(false);
+  });
+
   it("macOS app menu wires an explicit Settings item to the settings callback", () => {
     const onOpenSettings = vi.fn();
     const template = build("darwin", { onOpenSettings });

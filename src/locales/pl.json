@@ -8037,5 +8037,7 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · ostatnio widziano {when}",
   "places.health.signedOut": "Wylogowano. Otwórz {name}, aby zalogować się ponownie.",
-  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}."
+  "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}.",
+  "native.menu.chatBubble": "Dymek czatu",
+  "native.bubble.hide": "Ukryj dymek"
 }

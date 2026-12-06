@@ -8091,5 +8091,7 @@
   "places.health.offline": "Не в сети",
   "places.health.offlineSeen": "Не в сети · последняя активность: {when}",
   "places.health.signedOut": "Вы вышли из системы. Откройте {name}, чтобы войти снова.",
-  "places.health.outdated": "Нужно обновление, чтобы показывать его ботов здесь. Откройте «Устройства», чтобы обновить {name}."
+  "places.health.outdated": "Нужно обновление, чтобы показывать его ботов здесь. Откройте «Устройства», чтобы обновить {name}.",
+  "native.menu.chatBubble": "Пузырь чата",
+  "native.bubble.hide": "Скрыть пузырь"
 }

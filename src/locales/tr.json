@@ -6837,5 +6837,7 @@
   "places.health.offline": "Çevrimdışı",
   "places.health.offlineSeen": "Çevrimdışı · son görülme: {when}",
   "places.health.signedOut": "Oturum kapandı. Yeniden oturum açmak için {name} yerini açın.",
-  "places.health.outdated": "Botlarını burada göstermek için güncelleme gerekiyor. {name} yerini güncellemek için Cihazlar'ı açın."
+  "places.health.outdated": "Botlarını burada göstermek için güncelleme gerekiyor. {name} yerini güncellemek için Cihazlar'ı açın.",
+  "native.menu.chatBubble": "Sohbet Balonu",
+  "native.bubble.hide": "Balonu gizle"
 }

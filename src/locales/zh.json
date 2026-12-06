@@ -10326,6 +10326,8 @@
   "brief.card.ideas": "想法",
   "routines.server.part.failed": "失败",
   "native.menu.openAtLogin": "登录时打开",
+  "native.menu.chatBubble": "聊天气泡",
+  "native.bubble.hide": "隐藏气泡",
   "serverError.setup.noTools": "这个机器人的 AI 无法自行完成设置。请直接告诉机器人你想让它做什么。",
   "serverError.setup.missingConversation": "没有这个对话。",
   "serverError.setup.stopOwner": "只有按下“帮我设置”的人，或所有者、管理员，才能停止它。",

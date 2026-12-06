@@ -4760,6 +4760,8 @@
   "places.health.offlineSeen": "Hors ligne · vu pour la dernière fois {when}",
   "places.health.signedOut": "Déconnecté. Ouvrez {name} pour vous reconnecter.",
   "places.health.outdated": "Une mise à jour est nécessaire pour afficher ses bots ici. Ouvrez Appareils pour mettre à jour {name}.",
+  "native.menu.chatBubble": "Bulle de discussion",
+  "native.bubble.hide": "Masquer la bulle",
   "routines.accounts.mail": "Compte e-mail",
   "routines.accounts.outlook": "Compte Outlook",
   "routines.accounts.calendar": "Compte d'agenda",

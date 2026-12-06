@@ -10637,6 +10637,8 @@
   "brief.card.ideas": "アイデア",
   "routines.server.part.failed": "失敗した",
   "native.menu.openAtLogin": "ログイン時に開く",
+  "native.menu.chatBubble": "チャットバブル",
+  "native.bubble.hide": "バブルを隠す",
   "serverError.setup.noTools": "このボットの AI は、自分自身をセットアップできません。代わりに、ボットにしてほしいことを伝えてください。",
   "serverError.setup.missingConversation": "その会話は存在しません。",
   "serverError.setup.stopOwner": "停止できるのは、「Set me up」を押した人、またはオーナーか管理者だけです。",
