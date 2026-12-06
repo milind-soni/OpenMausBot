@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { boxMemory, isSmallBox } from "../box-memory.ts";
 import type { ProviderInstance, ProviderSnapshot } from "../contracts.ts";
 import { claudeSignInCommand } from "../claude-accounts.ts";
 import { claudeAuthStatus } from "./claude-auth-status.ts";
@@ -112,9 +113,10 @@ export async function readClaudeInitializeAccount(input: { cli: string; executab
  * ends and sees a sign-in made through the person's own settings (an apiKeyHelper). Security: where the server's own reads
  * are hardened (botBox.hardensServerReads), a bot may have written the server's ~/.claude, so only `auth status` runs, the
  * read planted-home-config.test.ts shows runs none of it. */
-export async function readClaudeAccount(input: { cli: string; executable: string; env: NodeJS.ProcessEnv; hardened?: boolean }): Promise<ClaudeAccountRead> {
+export async function readClaudeAccount(input: { cli: string; executable: string; env: NodeJS.ProcessEnv; hardened?: boolean; small?: boolean }): Promise<ClaudeAccountRead> {
+  // The initialize read starts a whole engine, 200 to 300 MB, for the plan's name only: a small box goes without it.
   const [read, status] = await Promise.all([
-    input.hardened ? Promise.resolve<ClaudeAccountRead>({}) : readClaudeInitializeAccount(input),
+    input.hardened || (input.small ?? isSmallBox(boxMemory().bytes)) ? Promise.resolve<ClaudeAccountRead>({}) : readClaudeInitializeAccount(input),
     claudeAuthStatus(input.cli, input.env),
   ]);
   const authenticated = read.authenticated === true || status.authenticated === true ? true
