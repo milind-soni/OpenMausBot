@@ -213,7 +213,7 @@ import {
 } from "./contracts.ts";
 import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
 import { chosenBackups, recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
-import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
+import { createQuotaSwitchHost } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, signedOutStop } from "./host/limit-takeover.ts";
 import {
@@ -6664,8 +6664,8 @@ bus.subscribe((event: RuntimeEvent) => {
           }
           releaseTurnResources(resourceOwner);
           if (!isCurrent()) return void peerLimitResend.resend(event.threadId, generation);
-          if (store.taskByThread(bot.id, event.threadId)?.activity !== "dead") {
-            store.setTaskActivity(bot.id, event.threadId, resourceOwner?.computerParkedOn !== undefined ? "parked.computer" : "idle");
+          if (resumeWait || store.taskByThread(bot.id, event.threadId)?.activity !== "dead") {
+            store.setTaskActivity(bot.id, event.threadId, resourceOwner?.computerParkedOn !== undefined ? "parked.computer" : activityAfterSignInBlock(Boolean(resumeWait)), Boolean(resumeWait));
           }
           directTurnBots.delete(event.threadId);
           if (continueComputerSelection(event.threadId, generation, event.ok) || peerLimitResend.resend(event.threadId, generation)) return;
@@ -8465,11 +8465,11 @@ async function beginTurn(
         );
         reportIncident({ kind: "could-not-start", bot, threadId, detail: message });
       }
-      store.setTaskActivity(bot.id, threadId, "idle");
+      const waits = e instanceof TurnAuthenticationRefusedError && personTurn && ownRequest(directRequestOwners.get(threadId), undefined, false) ? signInWait(store, bot.id, threadId, userMessage.id, opts?.trigger, Date.now()) : null; store.setTaskActivity(bot.id, threadId, activityAfterSignInBlock(e instanceof TurnAuthenticationRefusedError && personTurn), e instanceof TurnAuthenticationRefusedError && personTurn);
       directTurnBots.delete(threadId);
       opts?.onDispatchError?.(message);
       // A dispatch failure emits no turn.completed, so drain here or the queue behind this turn strands.
-      drainQueuedSends(); const waits = e instanceof TurnAuthenticationRefusedError && personTurn && ownRequest(directRequestOwners.get(threadId), undefined, false) ? signInWait(store, bot.id, threadId, userMessage.id, opts?.trigger, Date.now()) : null; if (waits) void signInResume.waiting(waits);
+      drainQueuedSends(); if (waits) void signInResume.waiting(waits);
     }
   })();
   return userMessage;
