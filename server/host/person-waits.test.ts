@@ -77,6 +77,14 @@ describe("a conversation resting on the person", () => {
     expect(task()).toMatchObject({ activity: "idle", busy: false });
   });
 
+  it("does not clear waiting-on-you that a sign-in resume wait set when no card wait just ended", () => {
+    const { store, waits, bot, thread, task, known } = fixture();
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    known.add(thread);
+    waits.boot();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+  });
+
   it("reads a running turn's approval but does not rest on it", () => {
     const { store, waits, thread, task } = fixture();
     store.appendMessage(thread, { role: "bot", kind: "options", card: { title: "Allow", options: ["Allow"], requestId: "r", tool: "Bash" } as never });

@@ -69,7 +69,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     return wait && (!ask || wait.at >= ask.at) ? wait : ask;
   };
 
-  function show(threadId: string, wait: PersonWait | undefined): void {
+  function show(threadId: string, wait: PersonWait | undefined, endedCardWait = false): void {
     const group = store.groupByThread(threadId);
     if (group) {
       const task = store.groupTaskByThread(group.id, threadId);
@@ -80,7 +80,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     const task = bot ? store.taskByThread(bot.id, threadId) : null;
     if (!bot || !task || task.busy) return;
     if (wait && (task.activity ?? "idle") === "idle") store.setTaskActivity(bot.id, threadId, "waiting-on-you", true);
-    else if (!wait && task.activity === "waiting-on-you") store.setTaskActivity(bot.id, threadId, "idle");
+    else if (!wait && endedCardWait && task.activity === "waiting-on-you") store.setTaskActivity(bot.id, threadId, "idle");
   }
 
   function refresh(threadId: string): void {
@@ -90,7 +90,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     else resting.delete(threadId);
     if (before && before.messageId !== wait?.messageId) deps.waitSettled?.(threadId, before.messageId);
     if (wait && wait.messageId !== before?.messageId) deps.waitResumed?.(threadId, wait.messageId);
-    show(threadId, wait);
+    show(threadId, wait, Boolean(before) && !wait);
   }
 
   function announce(threadId: string, messageId: string): void {

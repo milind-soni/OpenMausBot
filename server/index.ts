@@ -6665,7 +6665,7 @@ bus.subscribe((event: RuntimeEvent) => {
           }
           releaseTurnResources(resourceOwner);
           if (!isCurrent()) return void peerLimitResend.resend(event.threadId, generation);
-          if (store.taskByThread(bot.id, event.threadId)?.activity !== "dead") {
+          if (resumeWait || store.taskByThread(bot.id, event.threadId)?.activity !== "dead") {
             store.setTaskActivity(bot.id, event.threadId, resourceOwner?.computerParkedOn !== undefined ? "parked.computer" : activityAfterSignInBlock(Boolean(resumeWait)), Boolean(resumeWait));
           }
           directTurnBots.delete(event.threadId);

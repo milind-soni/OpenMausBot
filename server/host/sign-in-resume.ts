@@ -48,7 +48,7 @@ const savedNotice = (row: unknown): row is SignedOutNotice => {
 
 export interface SignInResumeDeps {
   file?: string;
-  store: Pick<Store, "activePath" | "messagesFor" | "taskByThread" | "projectBotForTask" | "patchMessage">;
+  store: Pick<Store, "activePath" | "messagesFor" | "taskByThread" | "projectBotForTask" | "patchMessage" | "setTaskActivity">;
   /** The AI's status, read afresh: null unless it says it is signed in, else whether the instance read still stands. */
   signedInNow(instanceId: string): Promise<(() => boolean) | null>;
   engineName(instanceId: string): string;
@@ -84,6 +84,13 @@ export function createSignInResume(deps: SignInResumeDeps) {
     const at = now();
     waiting = waiting.filter((wait) => at - wait.failedAt < RESUME_WINDOW_MS);
     notices = notices.filter((notice) => at - notice.at < NOTICE_TTL_MS);
+  };
+
+  const releaseWaitActivity = (wait: SignInWait): void => {
+    if (waiting.some((other) => other.botId === wait.botId && other.threadId === wait.threadId)) return;
+    if (deps.busy(wait.botId, wait.threadId)) return;
+    if (deps.store.taskByThread(wait.botId, wait.threadId)?.activity !== "waiting-on-you") return;
+    deps.store.setTaskActivity(wait.botId, wait.threadId, "idle");
   };
 
   if (deps.file) {
@@ -191,6 +198,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
         }
       }
       waiting = waiting.filter((other) => other !== wait);
+      if (!message) releaseWaitActivity(wait);
       save();
     }
     if (!stands()) {
