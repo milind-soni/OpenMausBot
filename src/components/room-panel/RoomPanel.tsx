@@ -16,7 +16,7 @@ import { ManageMembersPanel } from "../ManageMembersPanel";
 import { useBulletinEditor } from "../RoomBulletin";
 import { RoomMoreMenu } from "../RoomMoreMenu";
 import { RoomWorkingFolder, roomWorkingFolder } from "../RoomWorkingFolder";
-import { buttonCls, Card, ColRow, NavRow, PageHeader, roundButtonCls, rowCls, RowText } from "../bot-panel/rows";
+import { buttonCls, Card, ColRow, NavRow, PageHeader, PageIntro, roundButtonCls, rowCls, RowText } from "../bot-panel/rows";
 import { sidePanelCls } from "../bot-panel/side-panel";
 import { ResponderPage } from "./ResponderPage";
 
@@ -222,7 +222,8 @@ export function RoomPanel({ group, overlay = false }: { group: Group; overlay?: 
           ) : (
             <div data-panel-page-view={page}>
               <span id="room-panel-title" className="sr-only">{groupDisplayName(group)}</span>
-              <PageHeader back={groupDisplayName(group)} title={t(PAGES[page].title)} intro={t(PAGES[page].intro)} onBack={back} />
+              <PageHeader back={groupDisplayName(group)} title={t(PAGES[page].title)} onBack={back} />
+              <div className="mt-1.5"><PageIntro>{t(PAGES[page].intro)}</PageIntro></div>
               <div className="mt-4 flex flex-col gap-3">
                 {page === "responder" ? <ResponderPage group={group} members={members} /> : <RoomWorkingFolder group={group} heading={false} />}
               </div>

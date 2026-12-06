@@ -4928,6 +4928,7 @@
   "keys.treg.balance": "Số dư: {balance}.",
   "research.openKeys": "Mở AI › Dịch vụ khác",
   "botPanel.threads.title": "Luồng",
+  "botPanel.backTo": "Quay lại {page}",
   "botPanel.threads.search": "Tìm kiếm luồng",
   "botPanel.threads.searchPlaceholder": "Tìm trong các luồng của {name}",
   "botPanel.threads.new": "Luồng mới",

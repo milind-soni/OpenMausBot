@@ -3579,6 +3579,7 @@
   "botSettings.simple.loginsOff": "Przeglądarka bota {name} jest wyłączona. Włącz ją w panelu Ekran, aby logować się do witryn.",
   "botPanel.addLabel": "Dodaj etykietę",
   "botPanel.rename": "Zmień nazwę",
+  "botPanel.backTo": "Wróć do: {page}",
   "botPanel.threads.working": "W toku",
   "botPanel.threads.settled": "Spokojne",
   "botPanel.threads.ended": "Zakończone",

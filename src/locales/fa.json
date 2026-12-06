@@ -1920,6 +1920,7 @@
   "sidebar.menu.whatsNew": "تازه‌ها",
   "sidebar.menu.aboutApp": "درباره {app}",
   "botPanel.threads.working": "در حال کار",
+  "botPanel.backTo": "بازگشت به {page}",
   "botPanel.threads.settled": "آرام",
   "botPanel.threads.ended": "پایان‌یافته",
   "botPanel.threads.archived": "بایگانی‌شده",

@@ -2621,6 +2621,7 @@
   "apps.section.signedOut": "Déconnectées ({count})",
   "apps.accountsSignedOut": "{count} déconnectés",
   "botPanel.threads.title": "Fils",
+  "botPanel.backTo": "Retour à {page}",
   "botPanel.threads.search": "Rechercher des fils",
   "botPanel.threads.searchPlaceholder": "Rechercher dans les fils de {name}",
   "botPanel.threads.new": "Nouveau fil",

@@ -4767,6 +4767,7 @@
   "botPanel.addLabel": "Aggiungi un'etichetta",
   "botPanel.rename": "Rinomina",
   "botPanel.threads.title": "Conversazioni",
+  "botPanel.backTo": "Torna a {page}",
   "botPanel.threads.search": "Cerca conversazioni",
   "botPanel.threads.searchPlaceholder": "Cerca nelle conversazioni di {name}",
   "botPanel.threads.new": "Nuova conversazione",

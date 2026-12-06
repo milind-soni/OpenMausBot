@@ -232,10 +232,13 @@ describe("the panel's top", () => {
     click(host.querySelector('[data-panel-tab="library"]'));
     openSettings();
     expect(page()).toBe("settings");
+    const header = [...host.querySelector("[data-panel-page-header]")!.children];
+    expect(header.map((part) => part.hasAttribute("data-panel-back") ? "back" : part.tagName === "H3" ? part.textContent : part.contains(moreButton()) ? "actions" : part.outerHTML))
+      .toEqual(["back", "Bot settings", "actions"]);
     click(moreButton());
     expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.className).toContain("bg-menu-active");
     press(moreButton(), "Escape");
-    expect(host.querySelector("[data-panel-back]")!.textContent).toBe("Activity");
+    expect(host.querySelector("[data-panel-back]")!.getAttribute("aria-label")).toBe("Back to Activity");
     click(host.querySelector("[data-panel-back]"));
     expect([tab(), page()]).toEqual(["details", null]);
     click(moreButton());

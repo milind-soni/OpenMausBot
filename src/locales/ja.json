@@ -4869,6 +4869,7 @@
   "botPanel.addLabel": "ラベルを追加",
   "botPanel.rename": "名前を変更",
   "botPanel.threads.title": "スレッド",
+  "botPanel.backTo": "{page} に戻る",
   "botPanel.threads.search": "スレッドを検索",
   "botPanel.threads.searchPlaceholder": "{name} のスレッドを検索",
   "botPanel.threads.new": "新しいスレッド",

@@ -4832,6 +4832,7 @@
   "botPanel.addLabel": "Tambahkan label",
   "botPanel.rename": "Ganti nama",
   "botPanel.threads.title": "Percakapan",
+  "botPanel.backTo": "Kembali ke {page}",
   "botPanel.threads.search": "Cari percakapan",
   "botPanel.threads.searchPlaceholder": "Cari percakapan {name}",
   "botPanel.threads.new": "Percakapan baru",

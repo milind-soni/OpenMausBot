@@ -3846,6 +3846,7 @@
   "botPanel.addLabel": "라벨 추가",
   "botPanel.rename": "이름 바꾸기",
   "botPanel.threads.title": "스레드",
+  "botPanel.backTo": "{page}(으)로 돌아가기",
   "botPanel.threads.search": "스레드 검색",
   "botPanel.threads.searchPlaceholder": "{name}의 스레드 검색",
   "botPanel.threads.new": "새 스레드",

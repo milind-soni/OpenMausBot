@@ -8364,6 +8364,7 @@
   "apps.x.useOwnKey": "Usar minha própria chave do treg",
   "apps.x.remove": "Remover a chave",
   "botPanel.threads.title": "Conversas",
+  "botPanel.backTo": "Voltar para {page}",
   "botPanel.threads.search": "Buscar conversas",
   "botPanel.threads.searchPlaceholder": "Buscar nas conversas com {name}",
   "botPanel.threads.new": "Nova conversa",

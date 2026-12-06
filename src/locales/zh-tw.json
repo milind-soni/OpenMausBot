@@ -4182,6 +4182,7 @@
   "botPanel.addLabel": "新增標籤",
   "botPanel.rename": "重新命名",
   "botPanel.threads.title": "對話",
+  "botPanel.backTo": "返回{page}",
   "botPanel.threads.search": "搜尋對話",
   "botPanel.threads.searchPlaceholder": "搜尋與 {name} 的對話",
   "botPanel.threads.new": "新增對話",

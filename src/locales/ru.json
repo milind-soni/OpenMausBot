@@ -3621,6 +3621,7 @@
   "botPanel.addLabel": "Добавить ярлык",
   "botPanel.rename": "Переименовать",
   "botPanel.threads.title": "Ветки",
+  "botPanel.backTo": "Назад: {page}",
   "botPanel.threads.search": "Поиск по веткам",
   "botPanel.threads.searchPlaceholder": "Поиск по веткам {name}",
   "botPanel.threads.new": "Новая ветка",
