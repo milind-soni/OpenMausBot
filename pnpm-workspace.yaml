@@ -35,3 +35,5 @@ overrides:
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-linux-x64-musl": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-win32-x64": "-"
+  # The PDF viewer draws pages in the browser; pdfjs-dist's optional Node canvas (a native binary per platform) is unused.
+  "pdfjs-dist>@napi-rs/canvas": "-"
