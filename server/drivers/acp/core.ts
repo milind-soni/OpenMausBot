@@ -12,7 +12,7 @@ import { answerClientFileRequest } from "./client-file-request.ts"; import { loa
 import { createHash } from "node:crypto";
 
 import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, stripCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../../config.ts";
-import { openStartupModelCatalog } from "../../startup-model-catalog.ts";
+import { openStartupModelCatalog, startupRefreshNow } from "../../startup-model-catalog.ts";
 import { acpModelCatalog } from "./model-catalog.ts";
 import { acpDiscoveryProblem } from "./custom-model-catalog.ts";
 import { decodeInjectId } from "../local-inject.ts";
@@ -844,7 +844,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         requireAvailable();
         // A saved list that offers this turn's model stands in while the startup read runs (startup-refresh.ts).
         const standIn = startup.standsIn(turn), startedAt = Date.now();
-        if (startupModelRefresh && !standIn) { await startupModelRefresh; requireAvailable(); }
+        if (startupModelRefresh && !standIn) { await startupRefreshNow(startupModelRefresh); requireAvailable(); }
         const modelsWaitedMs = Date.now() - startedAt;
         await backgroundEnds.get(turn.threadId); requireAvailable();
         const parsedScope = parseToolScope(turn.toolScope);
