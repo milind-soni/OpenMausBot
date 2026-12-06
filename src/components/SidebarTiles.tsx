@@ -1,9 +1,12 @@
 import { Crown, Loader2, Phone } from "lucide-react";
-import { memo, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useLiveMedia } from "@/lib/live-call-media";
+import { insertPinnedCircle, PINNED_CIRCLE_DRAG_TYPE, pinnedCircleDropPlace } from "@/lib/pinned-circle-order";
+import { BOT_ROW_DRAG_TYPE } from "@/lib/sidebar-bot-drop";
+import { setPinnedCircleOrder } from "@/lib/sidebar-preferences";
 import { stateForBot } from "@/lib/mascot";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { api, openBotRow, type Bot } from "@/state/store";
@@ -13,6 +16,7 @@ import { botTooltip } from "./BotModelBadge";
 import { liveBadgeFor } from "./LiveCallPill";
 import { pinnedCircleDragClass, pinnedCircleDragHandlers, usePinnedCircleDrag, type PinnedCircleDragProps } from "./PinnedCircleThreads";
 import { RenameTitle } from "./RenameTitle";
+import { withSidebarMove } from "./sidebar-move";
 import { openBotContextMenu, useVisibleMessages, type BotRowProps } from "./Sidebar";
 import { sidebarBotStatus } from "./SidebarBotActivity";
 import { SIMPLE_ROW_FOCUS } from "./SidebarSimpleTop";
@@ -157,15 +161,79 @@ function useBesideCorner(corner: boolean, count: number) {
   return { ref, beside };
 }
 
+const carries = (event: DragEvent<HTMLElement>, type: string) => event.dataTransfer.types.includes(type);
+
+/** A list row dropped on the tiles is pinned where it lands. */
+function useRowPinDrop(saved: string[], shown: Bot[], row: (bot: Bot) => BotRowProps) {
+  const [over, setOver] = useState(false);
+  return {
+    over,
+    props: {
+      onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (!carries(event, BOT_ROW_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setOver(true);
+      },
+      onDragLeave: (event: DragEvent<HTMLElement>) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setOver(false);
+      },
+      onDrop: (event: DragEvent<HTMLElement>) => {
+        if (!carries(event, BOT_ROW_DRAG_TYPE)) return;
+        event.preventDefault();
+        setOver(false);
+        const botId = event.dataTransfer.getData(BOT_ROW_DRAG_TYPE);
+        if (!botId || shown.some((bot) => bot.id === botId)) return;
+        const tile = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-sidebar-tile]") : null;
+        const target = tile?.getAttribute("data-sidebar-bot-row") ?? null;
+        const place = tile ? pinnedCircleDropPlace(event.clientX, event.clientY, tile.getBoundingClientRect(), document.documentElement.dir === "rtl").place : "after";
+        setPinnedCircleOrder(insertPinnedCircle(saved, shown.map((bot) => bot.id), botId, target, place));
+        const { dispatch } = row(shown[0]!);
+        withSidebarMove(() => dispatch({ type: "updateBot", botId, patch: { pinned: true } }));
+      },
+    },
+  };
+}
+
+/** A tile dropped on the list below is unpinned. */
+export function useTileUnpinDrop(enabled: boolean, dispatch: BotRowProps["dispatch"]) {
+  const [over, setOver] = useState(false);
+  if (!enabled) return { over: false, props: {} };
+  return {
+    over,
+    props: {
+      onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (!carries(event, PINNED_CIRCLE_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setOver(true);
+      },
+      onDragLeave: (event: DragEvent<HTMLElement>) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setOver(false);
+      },
+      onDrop: (event: DragEvent<HTMLElement>) => {
+        if (!carries(event, PINNED_CIRCLE_DRAG_TYPE)) return;
+        event.preventDefault();
+        setOver(false);
+        const botId = event.dataTransfer.getData(PINNED_CIRCLE_DRAG_TYPE);
+        if (botId) withSidebarMove(() => dispatch({ type: "updateBot", botId, patch: { pinned: false } }));
+      },
+    },
+  };
+}
+
 export function SidebarTileGrid({ primary, pinned, row, corner = false }: { primary: Bot | null; pinned: Bot[]; row: (bot: Bot) => BotRowProps; corner?: boolean }) {
-  const order = usePinnedCircleDrag(pinned);
-  const besideCorner = useBesideCorner(corner, (primary ? 1 : 0) + order.ranked.length);
-  if (!primary && order.ranked.length === 0) return null;
+  const order = usePinnedCircleDrag(primary ? [primary, ...pinned] : pinned, primary?.id, 1);
+  const pin = useRowPinDrop(order.saved, order.ranked, row);
+  const besideCorner = useBesideCorner(corner, order.ranked.length);
+  if (order.ranked.length === 0) return null;
   return (
-    <div ref={besideCorner.ref} data-sidebar-tiles="" data-beside-corner={besideCorner.beside ? "" : undefined}
-      className="flex max-h-[40vh] flex-wrap justify-center gap-x-1 gap-y-3 overflow-y-auto px-3 pb-4 pt-2.5" {...order.frameProps}>
-      {primary && <SidebarBotTile {...row(primary)} primary />}
-      {order.ranked.map((bot) => <SidebarBotTile key={bot.id} {...row(bot)} {...order.dragProps(bot)} />)}
+    <div ref={besideCorner.ref} data-sidebar-tiles="" data-beside-corner={besideCorner.beside ? "" : undefined} data-pin-drop={pin.over ? "" : undefined}
+      className={cn("flex max-h-[40vh] flex-wrap justify-center gap-x-1 gap-y-3 overflow-y-auto rounded-2xl px-3 pb-4 pt-2.5 transition-colors duration-150", pin.over && "bg-ink/[0.04]")}
+      onDragOver={(event) => { order.frameProps.onDragOver(event); pin.props.onDragOver(event); }}
+      onDragLeave={(event) => { order.frameProps.onDragLeave(event); pin.props.onDragLeave(event); }}
+      onDrop={(event) => { order.frameProps.onDrop(event); pin.props.onDrop(event); }}>
+      {order.ranked.map((bot) => <SidebarBotTile key={bot.id} {...row(bot)} primary={bot.id === primary?.id} {...order.dragProps(bot)} />)}
       <span role="status" className="sr-only">{order.moved}</span>
     </div>
   );

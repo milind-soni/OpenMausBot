@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  insertPinnedCircle,
   PINNED_CIRCLE_DRAG_TYPE,
   pinnedCircleDropPlace,
   placePinnedCircle,
@@ -46,5 +47,20 @@ describe("pinned circle order", () => {
     expect(pinnedCircleDropPlace(70, 40, rect, true)).toEqual({ place: "before", axis: "x" });
     expect(pinnedCircleDropPlace(40, 5, rect)).toEqual({ place: "before", axis: "y" });
     expect(pinnedCircleDropPlace(40, 75, rect)).toEqual({ place: "after", axis: "y" });
+  });
+});
+
+describe("insertPinnedCircle", () => {
+  it("puts a newly pinned bot beside the tile it was dropped on", () => {
+    expect(insertPinnedCircle(["a", "b"], ["a", "b", "c"], "x", "b", "before")).toEqual(["a", "x", "b", "c"]);
+    expect(insertPinnedCircle(["a", "b"], ["a", "b", "c"], "x", "b", "after")).toEqual(["a", "b", "x", "c"]);
+  });
+
+  it("puts it last when it was dropped beside no tile", () => {
+    expect(insertPinnedCircle([], ["a", "b"], "x", null, "after")).toEqual(["a", "b", "x"]);
+  });
+
+  it("moves a bot that was pinned before instead of listing it twice", () => {
+    expect(insertPinnedCircle(["x", "a", "b"], ["a", "b"], "x", "b", "after")).toEqual(["a", "b", "x"]);
   });
 });

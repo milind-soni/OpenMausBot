@@ -319,6 +319,22 @@ describe("the primary tile", () => {
     expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["bea"]);
   });
 
+  it("makes an unpinned Chief of Staff a normal row, first in the bot list, with no tile", () => {
+    const parts = partitionSidebarBots([bot("atlas", { pinned: true }), bot("bea"), bot("chief", { chiefOfStaff: true, pinned: false })], { universalPins: true });
+    const tiled = withPrimaryTile(parts, undefined);
+    expect(tiled.primary).toBeNull();
+    expect(tiled.unsectionedChief).toBeNull();
+    expect(tiled.pinnedBots.map((candidate) => candidate.id)).toEqual(["atlas"]);
+    expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["chief", "bea"]);
+  });
+
+  it("leaves the person's MausBot in the list when they unpin their Chief of Staff", () => {
+    const parts = partitionSidebarBots([bot("chief", { chiefOfStaff: true, pinned: false }), bot("mausbot"), bot("bea")], { universalPins: true });
+    const tiled = withPrimaryTile(parts, "mausbot");
+    expect(tiled.primary).toBeNull();
+    expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["chief", "mausbot", "bea"]);
+  });
+
   it("falls back to the person's MausBot, and leaves a department's Chief in its department", () => {
     const parts = partitionSidebarBots([bot("lead", { chiefOfStaff: true, section: "Work" }), bot("mausbot"), bot("bea")]);
     const tiled = withPrimaryTile(parts, "mausbot");

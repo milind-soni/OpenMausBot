@@ -28,6 +28,20 @@ export function reorderPinnedCircles(
   return next.every((id, index) => id === merged[index]) ? null : next;
 }
 
+/** A bot joining the pinned ones lands beside the one it was dropped on, or last. */
+export function insertPinnedCircle(
+  saved: readonly string[],
+  shown: readonly string[],
+  added: string,
+  target: string | null,
+  place: PinnedCircleDropPlace,
+): string[] {
+  const next = [...new Set([...saved, ...shown])].filter((id) => id !== added);
+  const at = target ? next.indexOf(target) : -1;
+  next.splice(at < 0 ? next.length : at + (place === "after" ? 1 : 0), 0, added);
+  return next;
+}
+
 export function pinnedCircleDropPlace(
   clientX: number,
   clientY: number,
@@ -43,8 +57,9 @@ export function pinnedCircleDropPlace(
   return { place: dy < 0 ? "before" : "after", axis: "y" };
 }
 
-export function rankPinnedCircles<T extends { id: string }>(bots: readonly T[], order: readonly string[]): T[] {
+export function rankPinnedCircles<T extends { id: string }>(bots: readonly T[], order: readonly string[], lead?: string): T[] {
   if (order.length === 0) return [...bots];
   const rank = new Map(order.map((id, index) => [id, index]));
-  return [...bots].sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
+  const of = (bot: T) => rank.get(bot.id) ?? (bot.id === lead ? -1 : Number.MAX_SAFE_INTEGER);
+  return [...bots].sort((a, b) => of(a) - of(b));
 }

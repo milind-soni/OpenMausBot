@@ -2569,6 +2569,17 @@ body {
 .stagger > * {
   animation-delay: calc(var(--stagger, 40ms) * var(--i, 0));
 }
+::view-transition-group(*.sidebar-bot) {
+  animation-duration: 0.32s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+::view-transition-old(*.sidebar-bot),
+::view-transition-new(*.sidebar-bot) {
+  height: 100%;
+  object-fit: none;
+  object-position: left top;
+  animation-duration: 0.2s;
+}
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 0.28s;
