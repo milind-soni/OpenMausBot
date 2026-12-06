@@ -121,7 +121,7 @@ describe("Skills library review and assignment controls", () => {
         assignedSkills = next;
         for (const row of rows) row.assignedBots = next.includes(row.name) ? [{ id: "bot", name: "Pepper" }] : [];
       }
-      return response({ skills: rows, assignedSkills }) as Response;
+      return response({ skills: rows, library: rows, assignedSkills }) as Response;
     }).mockImplementationOnce(() => delayed);
     const select = (name: string) => named(render(), `Assign to bot: ${name}`);
     select("alpha").props.onChange!({ target: { value: "bot" } } as never);
@@ -135,6 +135,17 @@ describe("Skills library review and assignment controls", () => {
     select("beta").props.onChange!({ target: { value: "bot" } } as never);
     await flush();
     expect(writes).toEqual([["alpha"], ["alpha", "beta"]]);
+  });
+
+  it("leaves a retired skill out of the bot's assignments when it assigns another", async () => {
+    fixture.values[0] = [skill("alpha"), skill("beta")];
+    vi.mocked(fetch).mockImplementation(async () => response({
+      skills: [{ name: "alpha", origin: "library", via: "assigned" }], library: [{ name: "beta" }], assignedSkills: ["alpha", "retired-one"],
+    }) as Response);
+    named(render(), "Assign to bot: beta").props.onChange!({ target: { value: "bot" } } as never);
+    await flush();
+    const put = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === "PUT")!;
+    expect(JSON.parse(put[1]!.body as string)).toEqual({ skills: ["alpha", "beta"] });
   });
 
   it("requires the same source review before enabling a per-bot library skill", async () => {

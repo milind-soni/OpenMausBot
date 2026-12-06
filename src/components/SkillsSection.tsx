@@ -140,9 +140,13 @@ export function SkillsSection() {
       // Read the complete current list while mutations are serialized, so a second row never overwrites an earlier
       // assignment. Only the bot's own assignments: a skill it has from every bot or its department must not become one.
       const listing = await serverFetch(`/api/bots/${encodeURIComponent(botId)}/skills`);
-      const listed = (await listing.json()) as { assignedSkills?: string[]; error?: string };
+      const listed = (await listing.json()) as {
+        assignedSkills?: string[]; skills?: { name: string; origin?: string }[]; library?: { name: string }[]; error?: string;
+      };
       if (!listing.ok) throw new Error(listed.error ?? t("skills.library.loadError"));
-      const skills = [...new Set([...(listed.assignedSkills ?? []), skill.name])];
+      // A retired library skill can linger in the bot's assignments; the library would refuse the whole list for it.
+      const live = new Set([...(listed.library ?? []), ...(listed.skills ?? []).filter((one) => one.origin === "library")].map((one) => one.name));
+      const skills = [...new Set([...(listed.assignedSkills ?? []).filter((name) => live.has(name)), skill.name])];
       await send(`/api/bots/${encodeURIComponent(botId)}/skills-library`, "PUT", t("skills.error.assignments"), { skills });
     });
 

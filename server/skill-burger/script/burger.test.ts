@@ -124,8 +124,19 @@ describe("run_workflow with a script skill", () => {
     const first = await post(RUN_PATH, { name: "triage" });
     expect(first.body).toMatchObject({ status: "needs_input" });
     options.revoked = true;
-    expect((await post(RESUME_PATH, { run: first.body.run, response: "bug" })).status).toBe(404);
+    const gone = await post(RESUME_PATH, { run: first.body.run, response: "bug" });
+    expect(gone).toMatchObject({ status: 404, body: { error: expect.stringContaining("has ended") } });
     expect(calls.map((call) => call.what)).toEqual(["gmail/GMAIL_FETCH_EMAILS"]);
+  });
+
+  it("keeps a paused run waiting while its skill's script is broken, and goes on once it is fixed", async () => {
+    const options: { script?: ReturnType<typeof readScriptSkill> } = {};
+    const { post } = await routes(options);
+    const run = (await post(RUN_PATH, { name: "triage" })).body.run;
+    options.script = { error: "references/script.md has no ```js block" };
+    expect(await post(RESUME_PATH, { run, response: "bug" })).toMatchObject({ status: 422, body: { error: expect.stringContaining("still waits") } });
+    delete options.script;
+    expect((await post(RESUME_PATH, { run, response: "bug" })).body).toMatchObject({ status: "needs_input", requiresInput: { type: "ai_step", step: "summary" } });
   });
 
   it("says why a script skill can't run, and that no burger has a name it doesn't know", async () => {
