@@ -52,8 +52,6 @@ function render() {
     test: byTestId("decider-test")[0]!,
     manage: byTestId("decider-manage-keys")[0],
     input: all.find((node) => node.type === "input")!,
-    roomTimeout: all.find((node) => node.props.label === "Room routing timeout (ms)")!,
-    effortTimeout: all.find((node) => node.props.label === "Auto effort timeout (ms)")!,
   };
 }
 const click = (node: Node) => (node.props.onClick as () => void)();
@@ -86,25 +84,6 @@ beforeEach(() => {
 afterEach(() => { setLocale("en"); vi.unstubAllGlobals(); });
 
 describe("DecisionModelSettings", () => {
-  it("shows the effective job budgets and submits only the edited field", async () => {
-    fixture.config = openrouter({ timeouts: { roomRoutingMs: 2_500, turnEffortMs: 1_000 } });
-    const view = render();
-    expect(view.html).toContain('aria-label="Room routing timeout (ms)"');
-    expect(view.html).toContain('aria-label="Auto effort timeout (ms)"');
-    expect(view.roomTimeout.props.saved).toBe(2_500);
-    expect(view.effortTimeout.props.saved).toBe(1_000);
-    fixture.api.mockResolvedValueOnce(openrouter({ timeouts: { roomRoutingMs: 3_000, turnEffortMs: 1_000 } }));
-    (view.roomTimeout.props.onSave as (ms: number) => void)(3_000);
-    await flush();
-    fixture.api.mockResolvedValueOnce(openrouter({ timeouts: { roomRoutingMs: 3_000, turnEffortMs: 1_500 } }));
-    (render().effortTimeout.props.onSave as (ms: number) => void)(1_500);
-    await flush();
-    expect(fixture.api.mock.calls).toEqual([
-      ["/api/config", { method: "PUT", body: JSON.stringify({ decider: { timeouts: { roomRoutingMs: 3_000 } } }) }],
-      ["/api/config", { method: "PUT", body: JSON.stringify({ decider: { timeouts: { turnEffortMs: 1_500 } } }) }],
-    ]);
-  });
-
   it("explains itself, then the switch, the key, and what it decides", () => {
     const view = render();
     const order = ["Small, fast models that sort and read things for your bots", "Use fast decisions and extraction", "Decisions: not set up · Extraction: not set up",
@@ -443,24 +422,6 @@ describe("DecisionModelSettings", () => {
       await flush();
       expect(fixture.api).toHaveBeenLastCalledWith("/api/decider/test", { method: "POST", body: JSON.stringify({ key: "sk-or-draft" }) });
       expect(render().html).toContain("OpenRouter rejected this key. Check it at openrouter.ai/keys.");
-    });
-
-    it("uses the saved timeout for a pending test verdict", async () => {
-      fixture.config = openrouter({ configured: true, enabled: true, timeouts: { roomRoutingMs: 2_500, turnEffortMs: 1_000 } });
-      const pending = Promise.withResolvers<{ ok: true; latencyMs: number }>();
-      fixture.api.mockReturnValueOnce(pending.promise);
-      click(render().test);
-      fixture.api.mockResolvedValueOnce(openrouter({ configured: true, enabled: true, timeouts: { roomRoutingMs: 3_000, turnEffortMs: 1_000 } }));
-      (render().roomTimeout.props.onSave as (ms: number) => void)(3_000);
-      await flush();
-      expect(render().roomTimeout.props.saved).toBe(3_000);
-
-      pending.resolve({ ok: true, latencyMs: 2_700 });
-      await flush();
-      const view = render();
-      expect(view.html).not.toContain("slower than");
-      expect(view.html).toContain("OpenRouter answered in 2700 ms.");
-      expect(view.test.props.disabled).toBe(false);
     });
 
     describe("with the OpenRouter key from API keys", () => {

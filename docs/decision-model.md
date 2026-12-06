@@ -135,9 +135,9 @@ message.
 the decision model. The message is appended and the send returns straight away; the answer
 is awaited only when the room's turn starts, up to its room routing timeout.
 
-In **Settings → Decision and extraction**, set the room routing and Auto effort
-timeouts independently. In `config.json`, the fields are
-`decider.timeouts.roomRoutingMs` and `decider.timeouts.turnEffortMs`.
+Settings has no timeout fields; the defaults fit each provider. To override
+one, set `decider.timeouts.roomRoutingMs` or `decider.timeouts.turnEffortMs`
+in `config.json`.
 Each takes whole milliseconds from 50 through 30,000. When omitted, each
 defaults to 5,000 ms on Workers AI and 1,500 ms on other providers. A longer
 timeout gives the model more time to decide but can delay the first reply.

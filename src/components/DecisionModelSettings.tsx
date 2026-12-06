@@ -4,8 +4,7 @@ import { api, type ConfigStatus } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts";
-import { LearnMore, SETTINGS_INLINE_INPUT, SETTINGS_INPUT, SettingRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
+import { LearnMore, SETTINGS_INPUT, SettingRow, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows, StatusDot, Switch } from "./SettingsPrimitives";
 import { Select } from "./Select";
 import { WorkersAiKeyCard } from "./WorkersAiKeyCard";
 import { openKeySettings } from "./keys/key-focus";
@@ -150,42 +149,6 @@ function SavedText({ saved, onSave, disabled, label, placeholder, testId }: {
   );
 }
 
-function TimeoutRow({ label, saved, disabled, onSave }: {
-  label: string; saved: number; disabled: boolean; onSave: (ms: number) => void;
-}) {
-  const [value, setValue] = useState(String(saved));
-  const [invalid, setInvalid] = useState(false);
-  const commit = () => {
-    const ms = Number(value);
-    if (!Number.isInteger(ms) || ms < MIN_DECIDER_TIMEOUT_MS || ms > MAX_DECIDER_TIMEOUT_MS) {
-      setInvalid(true);
-    } else if (ms !== saved) {
-      onSave(ms);
-    }
-  };
-  return (
-    <SettingRow title={label} message={invalid ? (
-      <span role="alert" className="text-danger">{t("decider.timeouts.range", { min: MIN_DECIDER_TIMEOUT_MS, max: MAX_DECIDER_TIMEOUT_MS })}</span>
-    ) : undefined}>
-      <input
-        type="number"
-        min={MIN_DECIDER_TIMEOUT_MS}
-        max={MAX_DECIDER_TIMEOUT_MS}
-        step={1}
-        inputMode="numeric"
-        value={value}
-        disabled={disabled}
-        aria-label={label}
-        aria-invalid={invalid}
-        onChange={(event) => { setValue(event.currentTarget.value); setInvalid(false); }}
-        onBlur={commit}
-        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-        className={SETTINGS_INLINE_INPUT}
-      />
-    </SettingRow>
-  );
-}
-
 export function DecisionModelSettings() {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields), dispatch = useStoreDispatch();
   const decider = state.config?.decider;
@@ -237,11 +200,6 @@ export function DecisionModelSettings() {
     } finally {
       setSwitching(false);
     }
-  };
-
-  const setTimeoutBudget = (field: keyof NonNullable<typeof timeouts>, ms: number) => {
-    setVerdict(null);
-    void patch({ timeouts: { [field]: ms } });
   };
 
   useEffect(() => {
@@ -477,13 +435,6 @@ export function DecisionModelSettings() {
               className="cursor-pointer"
             />
           </SettingRow>
-          {timeouts && <TimeoutRow
-            key={`routing-${timeouts.roomRoutingMs}`}
-            label={t("decider.timeouts.roomRouting")}
-            saved={timeouts.roomRoutingMs}
-            disabled={switching}
-            onSave={(ms) => setTimeoutBudget("roomRoutingMs", ms)}
-          />}
           {/* Off unless chosen: it waits on a decision before each reply, and Cloud's included decisions never make it. */}
           <SettingRow title={t("decider.jobs.turnEffort")} subtitle={t("decider.jobs.turnEffortWait")}>
             <Switch
@@ -495,13 +446,6 @@ export function DecisionModelSettings() {
               className="cursor-pointer"
             />
           </SettingRow>
-          {timeouts && <TimeoutRow
-            key={`effort-${timeouts.turnEffortMs}`}
-            label={t("decider.timeouts.turnEffort")}
-            saved={timeouts.turnEffortMs}
-            disabled={switching}
-            onSave={(ms) => setTimeoutBudget("turnEffortMs", ms)}
-          />}
           {/* Jobs that aren't built yet are not listed: a row nobody can use is noise (§6.5 Not applicable). */}
         </SettingsRows>
       </SettingsGroup>
