@@ -26,7 +26,9 @@ const recordFiles = () => { try { return readdirSync(turns).filter((name) => nam
 const recorded = (): any[] => recordFiles().flatMap((file) => {
   try { return [{ at: statSync(file).mtimeMs, turn: JSON.parse(readFileSync(file, "utf8")) }]; } catch { return []; }
 }).sort((a, b) => b.at - a.at).map((one) => one.turn);
-const forget = () => { for (const file of recordFiles()) try { rmSync(file, { force: true, maxRetries: 5, retryDelay: 20 }); } catch { /* an engine holds it this instant (Windows): the next call takes it */ } };
+/** Drops every turn on record, or throws: a record left behind could answer a later wait for the same words. A file an
+ * engine holds this instant (Windows) is tried again for about a second (the retries need `recursive`). */
+const forget = () => { for (const file of recordFiles()) rmSync(file, { force: true, recursive: true, maxRetries: 10, retryDelay: 20 }); };
 /** Every wait here ends: a generous while under a busy runner, then an error that names what did not come. */
 async function until<V>(what: string, fn: () => Promise<V> | V, ms = hostTimeout(30_000)): Promise<V> {
   const end = Date.now() + ms;
