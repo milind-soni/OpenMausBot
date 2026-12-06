@@ -6,6 +6,8 @@ import vm from "node:vm";
 import { parseCloudList } from "./cloud-list.mjs";
 import { addCloudView, createAddedCloudNotice, installCloudRail, railPlaces } from "./cloud-rail.mjs";
 import { otherCloudSnapshot } from "./cloud-plan-ipc.mjs";
+import { createLocalProfiles } from "./local-profiles.mjs";
+import { createPlaceSwitch } from "./place-switch.mjs";
 
 const HOME = "https://omb-u-1a2b3c4d5e6f.fly.dev", CLIENT_A = "https://omb-c-a.fly.dev", TEAM = "https://omb-t-acme.fly.dev", VPS = "https://bots.example.test";
 const LOCAL = "http://127.0.0.1:8799";
@@ -492,6 +494,29 @@ test("workspaces of this computer's own with names: first after My Cloud is home
   const inWork = railPlaces({ saved: local, home: null, state: null, profiles: [{ id: "work", name: "Work", color: null, swatch: null, active: true }], computerSettling: "Juno" });
   assert.deepEqual(inWork.map(place => [place.id, place.active ?? false]), [["local", false], ["profile:work", true]], "Work on screen: This computer isn't marked too");
   assert.equal(inWork[0].settling, "Juno", "This computer opens once Juno, in Work, finishes");
+});
+
+test("clicking This computer again while Work is busy opens it immediately", async (t) => {
+  let running = "work", busy = true;
+  const wait = Promise.withResolvers();
+  t.after(() => { busy = false; wait.resolve(); });
+  const clean = { profile: () => running, leave: async () => { running = null; return true; } };
+  const local = createLocalProfiles({ registry: { list: () => [{ id: "work", name: "Work" }] }, clean,
+    home: () => "local", busy: async () => busy ? { name: "Coder" } : null, sleep: () => wait.promise });
+  const r = rail({ local, ask: createPlaceSwitch().ask, open: () => local.computer(),
+    places: () => railPlaces({ saved: saved("local"), profiles: local.places({ activeLocal: true }), computerSettling: local.settling()?.name }) });
+
+  const first = r.call("workspaces:open", "local");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await r.call("workspaces:places")).places[0].settling, "Coder");
+  assert.equal(running, "work");
+
+  const second = r.call("workspaces:open", "local");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(running, null);
+  assert.equal(await second, true);
+  wait.resolve();
+  assert.equal(await first, null);
 });
 
 test("＋'s new workspace and a workspace's menu: only while main offers it, only for a workspace main listed, never a Cloud or another account's", async () => {
