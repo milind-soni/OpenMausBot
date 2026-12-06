@@ -305,7 +305,7 @@ export async function launchVerificationServer(
   enterprise?: { dir: string; licenseKey: string },
   room?: { scripted: boolean },
   /** Optional repository-owned fake providers for multi-engine setup checks. */
-  extraProviders: Array<"codex" | "cline" | "copilot" | "customAcp" | "opencode" | "kimi" | "omp"> = [],
+  extraProviders: Array<"codex" | "cline" | "copilot" | "customAcp" | "opencode" | "kimi" | "omp" | "hermes"> = [],
   /** Programmatic tests only: an owned loopback Boat provider, never a live account. */
   boatFixtureApi?: string,
   /** Programmatic web UI qualification against the fixture's static server. */
@@ -376,6 +376,12 @@ export async function launchVerificationServer(
       // A real OpenCode the recipe downloaded and verified itself; it runs in this fixture's temporary home.
       ...(extraProviders.includes("opencode") && parentEnv.OMB_VERIFY_OPENCODE_CLI ? { opencode: {
         driver: "opencodeGo", displayName: "Verification OpenCode", config: { cli: parentEnv.OMB_VERIFY_OPENCODE_CLI },
+      } } : {}),
+      ...(extraProviders.includes("hermes") ? { hermes: {
+        driver: "hermesAgent", displayName: "Hermes",
+        config: { cli: fileURLToPath(new URL("../server/testing/fake-acp-cli.ts", import.meta.url)) },
+        environment: { HERMES_HOME: join(dataDir, "hermes-home"), FAKE_ACP_MODELS: "fixture-fast",
+          FAKE_ACP_DUMP: join(dataDir, "hermes-launch.json"), FAKE_ACP_DUMP_PROMPT: "1" },
       } } : {}),
       ...(extraProviders.includes("customAcp") ? { myAgent: {
         driver: "customAcp", displayName: "Verification custom ACP",

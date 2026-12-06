@@ -7,6 +7,7 @@ import { useChatMoreItems } from "../ChatMoreMenu";
 import { EffortRow, ModelPicker } from "../ModelPicker";
 import type { SidebarMenuItem } from "../SidebarPopoverMenu";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
+import { AcpHarnessSetting } from "../bot-settings/AcpHarnessSetting";
 import { BotConversations } from "./Conversations";
 import { BotKeeps } from "./Keeps";
 import type { SimplePageId } from "./page-registry";
@@ -76,6 +77,9 @@ export function DetailsTab({ bot, derived, onOpen }: {
           className={cn(rowCls, "min-w-0 flex-1 rounded-[8px]")}
           label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.reasoning")} /></span>}
         />
+        <div className="ps-10 pe-3.5 py-2 empty:hidden">
+          <AcpHarnessSetting bot={bot} engine={derived.engine} />
+        </div>
       </section>
 
       <BotKeeps bot={bot} routines={derived.botRoutines} onOpen={onOpen} />

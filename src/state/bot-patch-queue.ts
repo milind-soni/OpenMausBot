@@ -27,6 +27,7 @@ export type BotUpdatePatch = Partial<
     | "outbound"
     | "fallback"
     | "speakReplies"
+    | "acpHarness"
     | "replyStyle"
     | "voice"
     | "liveVoice"

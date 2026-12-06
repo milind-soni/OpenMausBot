@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { harnessModeChanged } from "../acp-harness-mode.ts";
 
 import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { normalizeConnectorScopes, widensConnectorScopes } from "../../shared/connector-scopes.ts";
@@ -99,6 +100,7 @@ export interface BotPatchRouteDeps {
   chiefChanged?(changed: readonly BotRecord[]): void;
   /** The bots of the turns now running, each with the grants its turn reads. */
   turnBots?: { values(): Iterable<BotRecord> };
+  harnessChanged?(botId: string): void;
   /** A bot's model changed, from `before` to `after`, seen in `threadId` (host/no-terminal.ts says there what it takes away). */
   modelSwitched?(botId: string, threadId: string, before: ModelSelection, after: ModelSelection, routinesFollow: boolean): void;
   vpsServerSwitched?(bot: BotRecord): void;
@@ -378,6 +380,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         const toolsOff = body.toolsOff === null ? [] : parseToolsOff(body.toolsOff);
         if (!toolsOff) return json(res, 400, { error: `toolsOff must be a list of ${TOOL_GROUPS.join(", ")}` });
         patch.toolsOff = toolsOff.length ? toolsOff : undefined;
+      }
+      if (body.acpHarness !== undefined) {
+        if (body.acpHarness !== "agent" && body.acpHarness !== "mausbot") return json(res, 400, { error: "Unknown ACP harness mode." });
+        patch.acpHarness = body.acpHarness;
       }
       if (body.memoryEnabled !== undefined) {
         if (typeof body.memoryEnabled !== "boolean") return json(res, 400, { error: "memoryEnabled must be true or false" });
@@ -798,6 +804,15 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           (freshBrowserBot.busy || browserRuntime.heldBy(currentBrowserSession(freshBrowserBot.id, freshBrowserBot.browserProfile)))) {
         return json(res, 409, { error: "Stop the bot and release browser control before changing its profile." });
       }
+      const harnessChanged = harnessModeChanged(freshBrowserBot, body.acpHarness);
+      if (harnessChanged && freshBrowserBot && (freshBrowserBot.busy || activeGroupTurnForBot(freshBrowserBot.id) ||
+          freshBrowserBot.tasks?.some(task => threadBusy(freshBrowserBot.id, task.threadId)))) {
+        return json(res, 409, { error: "Wait for this bot to finish before changing who manages its direct chats." });
+      }
+      if ((normalizedSelection || harnessChanged) && freshBrowserBot && (body.acpHarness ?? freshBrowserBot.acpHarness) === "agent" &&
+          !registry.get((normalizedSelection ?? freshBrowserBot.modelSelection).instanceId)?.adapter.capabilities.agentHarness) {
+        return json(res, 400, { error: "Choose an ACP agent or include MausBot in Direct chat instructions and memory before switching AI." });
+      }
       const beforeVpsAlias = freshBrowserBot ? vpsSshAliasForBot(cfg, freshBrowserBot) : null;
       // Fires once the alias commits, so a later profile save that throws cannot strand the old tunnel and idle timer.
       let vpsSwitchNotified = false;
@@ -828,7 +843,8 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         else if (!bot.tasks?.length) bot = store.patchBot(bot.id, { unread: body.unread }) ?? bot;
       }
       if (body.applyToAllThreads === true && requestedApprovalMode !== "custom") store.setAllThreadApprovalMode(bot.id, requestedApprovalMode);
-      if (body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
+      if (harnessChanged) deps.harnessChanged?.(bot.id);
+      if (body.acpHarness === "agent" || body.memoryUpkeep === false || body.memoryEnabled === false) memoryUpkeep.dropBot(bot.id);
       if (body.cacheKeepWarm !== undefined) cacheKeepWarm.refresh();
       if (computerSpecified && requestedComputer !== undefined) store.clearAutoSurfacePins(m[1], requestedComputer);
       if (normalizedSelection && movedTask) store.patchTask(bot.id, movedTask.threadId, { modelSelection: undefined,

@@ -68,6 +68,20 @@ Azure, Amazon Bedrock (AWS), xAI, DeepSeek, Meta, Mistral AI, Qwen, Moonshot
 AI, Cohere and OpenRouter. Custom images saved before v0.1.102 keep rendering;
 the app never fetches remote icon URLs.
 
+## Choose who manages a direct chat
+
+Open an ACP bot’s profile. In **Details** (or **Model** in Advanced mode), find
+**Direct chat instructions and memory** beside the model settings. The default
+for existing and new bots is **MausBot + [agent name]**.
+Choose **[agent name] only** to send messages and attachments to the agent without adding MausBot
+instructions, recall or tools. The connected agent manages memory and skills.
+MausBot stops its own memory upkeep, dreaming and skill reviews for this bot.
+
+Change modes when the bot is idle. Its next message starts a fresh agent session
+and its chat history stays visible. ACP permission requests and Stop still work.
+Rooms, handoffs and automations use MausBot orchestration and require the shared
+mode. The agent uses its configured profile and working files in either mode.
+
 ## Any ACP agent (a CLI you spawn)
 
 If an agent CLI speaks [ACP](https://agentclientprotocol.com) over stdio —

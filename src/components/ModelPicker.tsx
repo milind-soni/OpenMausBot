@@ -36,6 +36,8 @@ import { t } from "@/lib/i18n";
 import { COMPACT_SQUARE } from "@/lib/compact-chip";
 import { useAiSwitch } from "@/lib/ai-switch";
 import { usePickerPane } from "@/lib/model-picker-pane";
+import { ChatManagementShortcut } from "./bot-settings/ChatManagementHelp";
+import { openBotSettings } from "./bot-panel/panel-link";
 import { SimpleModelTrigger } from "./ModelPickerTrigger";
 import { USAGE_WARN_WIDENS, UsageBars, UsageMenuRows } from "./EngineUsage";
 import { Select } from "./Select";
@@ -658,6 +660,14 @@ export function ModelPicker({
     refreshing: refreshingId,
   }) : null;
 
+  const managementShortcut = state.profile && botModelInstance?.capabilities?.agentHarness &&
+    (!profile.yourAccess || profile.yourAccess === "edit") && (simpleView || displayedInstanceId === botModelInstance.instanceId) ? (
+    <ChatManagementShortcut name={botModelInstance.displayName || botModelInstance.instanceId} mode={profile.acpHarness} onOpen={() => {
+      close(false);
+      openBotSettings(storeDispatch, "model", { botId: profile.id, field: "acp-harness" });
+    }} />
+  ) : null;
+
   const fullPane = (
     <>
       {fullView && !advanced && (
@@ -874,6 +884,7 @@ export function ModelPicker({
           ) : (
             <div className="px-3.5 py-5 text-[13px] leading-[18px] text-ink-secondary">{t("model.noProviders")}</div>
           )}
+          {managementShortcut && <div className="shrink-0 px-1.5">{managementShortcut}</div>}
           {!remote && (
             <div className="flex h-9 shrink-0 items-center gap-1 border-t-[0.5px] border-ink/10 px-1.5">
               <button type="button" onClick={openEngines}
@@ -923,6 +934,7 @@ export function ModelPicker({
           query={query}
           bot={profile}
           botModel={{ label: modelName(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant), title: botModelName }}
+          managementShortcut={managementShortcut}
           thinking={thinking}
           idPrefix={menuId}
           onQuery={setQuery}

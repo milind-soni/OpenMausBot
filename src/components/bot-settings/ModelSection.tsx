@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { type Bot, type InstanceInfo } from "@/state/store";
 import { useBotEditor } from "./BotEditorContext";
+import { AcpHarnessSetting } from "./AcpHarnessSetting";
 import { ProposalStatus } from "./ProposalStatus";
 import { CheckWorkSetting } from "./CheckWorkSetting";
 import { ThreadModelsLine } from "../ThreadModelsLine";
@@ -16,7 +17,8 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 export function ModelSection({ bot }: { bot: Bot }) {
   const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const { draft } = useBotEditor();
-  const modelVariants = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId)?.capabilities?.modelVariants;
+  const engine = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
+  const modelVariants = engine?.capabilities?.modelVariants;
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-xl bg-card p-4">
@@ -33,6 +35,7 @@ export function ModelSection({ bot }: { bot: Bot }) {
             </div>
           }
         />
+        {!draft && <div className="mt-3 empty:hidden"><AcpHarnessSetting bot={bot} engine={engine} /></div>}
         {!draft && <ThreadModelsLine bot={bot} className="mt-3" />}
         {!draft && bot.newThreadModel && (
           <div data-new-thread-model className="mt-3 text-[13px] text-ink-secondary">
