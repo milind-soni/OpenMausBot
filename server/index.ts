@@ -124,7 +124,7 @@ import { buildRecall, recallRooms, recallThreadIds, withRecalled } from "./recal
 import { hostTimeZone, takesTurnClock, turnClockLine, withTurnClock } from "./turn-clock.ts";
 import { createMemoryUpkeep, dreamConversations, upkeepEnabled } from "./memory-upkeep.ts";
 import { createCacheKeepWarm, type KeepWarmStatus, type KeepWarmTarget } from "./cache-keepwarm.ts";
-import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts";
+import { createSkillReview, REVIEW_SOURCE, turnToolSteps } from "./skill-review.ts"; import { reviewSignal } from "./review-signals.ts"; import { createRoutineReviewGate } from "./routine-review-gate.ts";
 import { createSideJobs, helperSelection } from "./side-jobs.ts";
 import type { CaptureTurn, RoomLine } from "./memory-capture.ts";
 import { createAboutMe } from "./about-me.ts"; import { createPersonPreference } from "./host/person-preference.ts";
@@ -5273,12 +5273,12 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
-const skillReview = createSkillReview({
+const routineReviewGate = createRoutineReviewGate({ statePath: join(DATA_DIR, "skill-review-routines.json") }); const skillReview = createSkillReview({
   enabled: () => skillReviewEnabled(cfg),
   threshold: () => skillReviewSteps(cfg),
   bot: (botId) => store.bot(botId) ?? undefined,
   engine: (botId) => sideJobs.text("skill-review", botId),
-  busy: (botId) => workspaceMaintenance.active || botHasActiveTurn(botId),
+  busy: (botId) => workspaceMaintenance.active || botHasActiveTurn(botId), claim: (_botId, threadId) => { const run = routines?.runForThread(threadId); return !run || routineReviewGate.take(run.routineId); },
   transcript: (botId, threadId) => {
     const owned = connectorThread(botId, threadId);
     if (!owned || cloudGuestDriven(threadId)) return null;
@@ -5323,10 +5323,10 @@ bus.subscribe((event: RuntimeEvent) => {
     const room = store.groupByThread(event.threadId);
     const bot = room ? (reply?.from ? store.bot(reply.from.botId) : undefined) : store.botByThread(event.threadId);
     if (!bot) return;
-    const counts = event.ok && Boolean(reply?.text?.trim()) && !isInternalTurn(event.threadId)
-      && !isUnattended(bot.id, event.threadId) && !routines?.runForThread(event.threadId)
-      && !(CLOUD_HOME && !cloudOwnerOnlyThread(event.threadId));
-    if (counts) skillReview.noteTurn(bot.id, event.threadId, turnToolSteps(messages, event.turnId, bot.id, Boolean(room)));
+    const counts = event.ok && Boolean(reply?.text?.trim()) && !isInternalTurn(event.threadId) && !(CLOUD_HOME && !cloudOwnerOnlyThread(event.threadId));
+    const signal = counts ? reviewSignal(messages, event.turnId, bot.id, Boolean(room)) : null, run = routines?.runForThread(event.threadId);
+    const allowed = run ? Boolean(signal) && routineReviewGate.open({ routineId: run.routineId, prompt: run.prompt, turnText: reply?.text }) : !isUnattended(bot.id, event.threadId);
+    if (counts && allowed) skillReview.noteTurn(bot.id, event.threadId, turnToolSteps(messages, event.turnId, bot.id, Boolean(room)), signal);
     skillReview.botSettled(bot.id);
   } catch (error) {
     console.warn(`skill review: could not count a turn: ${(error as Error).message}`);
@@ -11889,7 +11889,7 @@ ROUTES.push(createSharedComputerRoutes({ enabled: (auth) => lendingEnabled() || 
 // `routines` is assigned at boot, so it is read per request.
 ROUTES.push(createBotMessageRoutes({
   store, registry, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
-  routines: () => routines,
+  routines: () => routines, reviewSkillsNow: (botId, threadId, focus) => skillReviewEnabled(cfg) ? skillReview.reviewNow(botId, threadId, focus) : null, reviewSkillsLine: (botId, threadId, state) => { store.appendMessage(threadId, { role: "bot", kind: "text", text: serverLine(threadLanguage(threadId), state === "started" ? "server.skillReview.started" : state === "nothing" ? "server.skillReview.nothing" : state === "queued" ? "server.skillReview.queued" : "server.skillReview.failed"), from: { botId, name: store.bot(botId)?.name ?? "" } } as Parameters<typeof store.appendMessage>[1]); },
   fromPhone: phones.fromPhone, notePhoneSend: phones.noteSend,
   desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), DirectSendRefused,
   acceptDirectSend, directSendRefusal, startTurn, botApiRetry: botApi.retry, usageTriggerFor, messageSender, cloudGuestSendRefusal, cloudThreadRefusal, runOwners, runActor, resolveAccessRequest: (threadId, requestId, behavior, message) => lendingLifts?.resolve(threadId, requestId, behavior) ?? accessRequests.resolve(threadId, requestId, behavior, message), relayRefusal: CLOUD_TEAM ? (bot, email) => relayedSendRefusal(bot, email, Boolean(email && teamOwners.people?.list().some((one) => one.email === email && one.role !== "member"))) : undefined,
