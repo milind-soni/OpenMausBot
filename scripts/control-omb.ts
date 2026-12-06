@@ -172,6 +172,9 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     // Thread rows beside the JSON are checked after each write, and a save that misses a thread change it made throws.
     OMB_THREAD_ROWS_CHECK: "1",
   });
+  // The tests' shared compile cache (server/testing/setup.ts): compiled code only, nothing of a person's.
+  const compileCache = parentEnv.NODE_COMPILE_CACHE ?? process.env.NODE_COMPILE_CACHE;
+  if (compileCache) childEnv.NODE_COMPILE_CACHE = compileCache;
   // The fake engines' knobs are the one thing a caller may script into the child.
   for (const [key, value] of Object.entries(parentEnv)) {
     // FAKE_CLAUDE_DUMP stays the launcher's: assertions read fixtureDumpPath.
