@@ -131,10 +131,13 @@ export function useMoveToMyCloud() {
     void page.moveBots([asked.id], changes.choice ?? undefined).then(() => setAsked(null), (cause: unknown) => setError(ipcErrorText(cause) ?? t("cloudSend.choose.failed"))).finally(() => setBusy(false));
   };
   const names = { bot: asked?.name ?? "" };
+  const can = (bot: Bot) => Boolean(known?.available && !bot.defaultBot && !bot.movedTo && !known.moving.includes(bot.id));
+  const ask = (bot: Bot) => { setError(null); setAsked(bot); };
   return {
+    /** Whether this bot can move to My Cloud now, and the confirm that moves it. */
+    can, ask,
     items(bot: Bot, item: MenuItem): ReactNode[] {
-      if (!known?.available || bot.defaultBot || bot.movedTo || known.moving.includes(bot.id)) return [];
-      return [item(<Cloud size={16} className="text-ink-secondary" />, t("cloudSend.botMove.menu"), () => { setError(null); setAsked(bot); })];
+      return can(bot) ? [item(<Cloud size={16} className="text-ink-secondary" />, t("cloudSend.botMove.menu"), () => ask(bot))] : [];
     },
     dialog: <ConfirmDialog open={asked !== null} tone="neutral" icon={<Cloud size={18} />} title={t("cloudSend.botMove.confirmTitle", names)}
       body={<span className="flex flex-col gap-2" data-bot-move-confirm="">

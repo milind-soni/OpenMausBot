@@ -2,13 +2,14 @@
 // conversation or the messages (by id) of one both have. Invariant: nothing here deletes a row, writes a bot's settings,
 // a room's setup, a routine, a memory or a credential, or changes a message this server already has, except the parentId
 // that orders it after an added message.
-import { chmodSync, constants, copyFileSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, lstatSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { splitTranscriptAttachments } from "../src/lib/composer-attachments.ts";
 import { movesThreadToTop } from "../shared/wire.ts";
 import { cleanupStaleAttachmentPartials } from "./attachments.ts";
 import { stampOwner, type CloudOwner } from "./cloud-owner-lines.ts";
+import { readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import type { BotRecord, GroupDefaultResponder, GroupRecord, GroupTaskRecord, Message, Store, TaskRecord } from "./store.ts";
 import { restorePaths } from "./workspace-backup-paths.ts";
 
@@ -24,7 +25,7 @@ export interface ThreadMerge { owner: Owner; threadId: string; task?: TaskRecord
 /** `messages`: text lines (what a person reads as messages); `intoExisting`: of those, the ones added to conversations it already had. */
 export interface ChatMergeResult { conversations: number; messages: number; intoExisting: number; skippedBots: number; skippedRooms: number; deleted: number }
 export interface ChatMergePlan extends ChatMergeResult { threads: ThreadMerge[] }
-export type ChatStore = Pick<Store, "bots" | "groups" | "bot" | "group" | "messagesFor" | "activeLeaf" | "importTranscript" | "patchBot" | "patchGroup" | "createGroup">;
+export type ChatStore = Pick<Store, "bots" | "groups" | "bot" | "group" | "messagesFor" | "activeLeaf" | "importTranscript" | "patchBot" | "patchGroup" | "createGroup" | "threadChangedInPlace">;
 
 const BOT_TASK_KEYS = ["threadId", "title", "createdAt", "titleFromFirstMessage", "titleMode", "openedBy", "closedBy", "archivedAt", "pinned", "link", "linkAuto",
   "lastReadMessageId", "pinnedMessageId", "routineRunId", "askedAt", "snoozedUntil", "outside"] as const;
@@ -162,8 +163,8 @@ const named = (value: unknown): boolean => record(value) && typeof value.id === 
 
 /** The copy staged on this server, read only. */
 export function stagedChats(data: string): ChatsSide & { close(): void } {
-  const roster = (name: string): unknown[] => {
-    try { const value: unknown = JSON.parse(readFileSync(join(data, name), "utf8")); return Array.isArray(value) ? value.filter(named) : []; } catch { return []; }
+  const registry = readRegistryFolder(data), roster = (part: RegistryPart): unknown[] => {
+    try { const value = registry.records(part); return Array.isArray(value) ? value.filter(named) : []; } catch { return []; }
   };
   let db: DatabaseSync | null = null;
   try { if (lstatSync(join(data, "messages.db")).isFile()) db = new DatabaseSync(join(data, "messages.db"), { readOnly: true }); } catch {}
@@ -171,8 +172,8 @@ export function stagedChats(data: string): ChatsSide & { close(): void } {
   const leafOf = db && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'thread_state'").get()
     ? db.prepare("SELECT active_leaf_id AS leaf FROM thread_state WHERE thread_id = ?") : undefined;
   return {
-    bots: roster("bots.json") as ChatsSide["bots"],
-    groups: roster("groups.json") as ChatsSide["groups"],
+    bots: roster("bots") as ChatsSide["bots"],
+    groups: roster("rooms") as ChatsSide["groups"],
     thread(threadId) {
       const rows: Message[] = [];
       let previous: string | null = null;
@@ -247,7 +248,7 @@ export function applyChatMerge(store: ChatStore, plan: ChatMergePlan): void {
   for (const thread of plan.threads) {
     store.importTranscript(thread.threadId, thread.added, thread.leaf, thread.task ? undefined : thread.relinked);
     if (!thread.task) touched.set(ownerKey(thread.owner), thread.owner);
-    if (thread.outside && thread.owner.kind === "bot") { const task = store.bot(thread.owner.id)?.tasks?.find((one) => one.threadId === thread.threadId); if (task) task.outside = true; }
+    if (thread.outside && thread.owner.kind === "bot") { const task = store.bot(thread.owner.id)?.tasks?.find((one) => one.threadId === thread.threadId); if (task) { task.outside = true; store.threadChangedInPlace(thread.owner.id, thread.threadId); } }
   }
   // Saves the conversations' new activity times and tells open apps about them; no message frame, so nothing is read aloud or notified.
   for (const owner of touched.values()) {

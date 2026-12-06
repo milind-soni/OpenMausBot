@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { reorderNamesIfMoved } from "../shared/bot-order.ts";
+import { MAX_MCP_SERVERS_TOTAL } from "./mcp-registry.ts";
 import {
   DEFAULT_DEPARTMENT_COORDINATION,
   DEPARTMENT_REACHES,
@@ -24,6 +25,7 @@ import {
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { renamePublishedTeam } from "./published-teams.ts";
+import { teamCoordinationRules } from "./team-coordination-rules.ts";
 
 export const SECTION_CONTEXT_MAX_BYTES = 24_000;
 export const SECTION_CONTEXTS_FILE = join(DATA_DIR, "section-contexts.json");
@@ -70,7 +72,7 @@ const departmentBotDefaultsSchema = z.object({
     effort: z.enum(["low", "medium", "high", "max", "xhigh"]).optional(),
   }).optional(),
   approvalMode: z.enum(["ask", "auto"]).optional(),
-  mcpServers: z.array(z.string().min(1)).max(50).optional(),
+  mcpServers: z.array(z.string().min(1)).max(MAX_MCP_SERVERS_TOTAL).optional(),
   soul: z.string().max(12_000).optional(),
 });
 const sectionContextFileSchema = z.object({
@@ -385,6 +387,8 @@ export function readDepartmentMeta(visibleSections?: readonly string[]): Departm
       : { ...DEFAULT_DEPARTMENT_COORDINATION },
     ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
   };
+  const floor = teamCoordinationRules()?.reach;
+  if (floor) snapshot.ruleFloor = floor;
   return visibleSections ? filterDepartmentMeta(snapshot, new Set(visibleSections)) : snapshot;
 }
 

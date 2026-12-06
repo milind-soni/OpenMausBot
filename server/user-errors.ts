@@ -255,6 +255,8 @@ export const USER_ERROR = {
   "serverError.mcp.addressChanged": "The MCP server address changed. Reload the server and try again.",
   "serverError.attachment.alreadyInMessage": "This file is already in a message, so it stays.",
   "serverError.engine.signedOut": "{name} is signed out.",
+  "serverError.engine.ownSignIn": "{name} runs on each person's own Claude subscription here. Sign in with your own Claude account in Settings → AI, or ask an admin to connect a Claude API key.",
+  "serverError.engine.ownSignInShared": "Team chats can't use a personal Claude plan. Add a Claude API key for the team, or chat with this bot privately.",
   "serverError.bot.viewOnly": "You can view {bot}, not chat with it.",
   "serverError.bot.alwaysAllowFull": "This bot already always-allows {max} tools. Remove one under Access in its settings, then try again.",
   "serverError.share.ownBot": "Chats with your own MausBot stay yours, so they can't be shared.",

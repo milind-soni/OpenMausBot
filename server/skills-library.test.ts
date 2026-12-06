@@ -260,3 +260,51 @@ describe("assignment resolution", () => {
     expect(withLibrary).toContain("own-skill");
   });
 });
+
+describe("renaming a shared skill's audience", () => {
+  it("counts an every-bot holder as an audience and lets an opted-out bot go", async () => {
+    const { createSkillsLibraryHost } = await import("./host/skills-library.ts");
+    const name = `rename-wider-${Math.random().toString(36).slice(2, 10)}`;
+    const to = `${name}-renamed`;
+    const installed = library.installLibrarySkill({ name, instructions: SKILL(name), source: "learn:conversation", reviewState: "approved" });
+    if ("error" in installed) throw new Error(installed.error);
+    expect(library.setLibrarySkillEveryBot(name, true)).toMatchObject({ everyBot: true });
+    const author = { id: `author-${Math.random().toString(36).slice(2, 10)}`, name: "Author", threadId: "thread", section: "", assignedSkills: [name], visibility: { people: ["author@example.com"] } };
+    const company = { id: `company-${Math.random().toString(36).slice(2, 10)}`, name: "Company", threadId: "thread-company", section: "", visibility: "everyone" as const };
+    const bots = [author, company];
+    const store = {
+      bots,
+      bot: (id: string) => bots.find((bot) => bot.id === id),
+      groupByThread: () => undefined,
+      patchBot: (id: string, patch: { assignedSkills?: string[] }) => Object.assign(bots.find((bot) => bot.id === id)!, patch),
+    } as unknown as import("./store.ts").Store;
+    const host = createSkillsLibraryHost({
+      store,
+      cfg: { features: { skillsLibrary: true } } as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "receipt", summary: "Renamed." }),
+    });
+    const from = author as unknown as import("./store.ts").BotRecord;
+    try {
+      const refused = host.harnessRename(from, "thread", name, to, installed.sha256, "full-access");
+      expect(refused[0]).toBe(422);
+      expect(String(refused[1].error)).toContain("Company");
+      expect(library.readLibrarySkillFile(name)).not.toBeNull();
+
+      library.setLibrarySkillOptOut(company.id, name, true);
+      const applied = host.harnessRename(from, "thread", name, to, installed.sha256, "full-access");
+      expect(applied[0]).toBe(201);
+      expect(library.readLibrarySkillFile(to)).toContain("\n# " + to + "\n");
+      // Undo moves the same skill, so it refuses the wider audience the forward rename refused.
+      library.setLibrarySkillOptOut(company.id, to, false);
+      const renamedSha = library.readSkillLibraryIndex()[to]!.sha256;
+      const undone = host.undoRename(author.id, "thread", { id: "card-message", card: {} } as never, { action: "rename", name: to, from: name, sha256: renamedSha } as never);
+      expect(undone).toMatchObject({ state: "invalid", status: 409 });
+      expect(String((undone as { error?: string }).error)).toContain("Company");
+      expect(library.readLibrarySkillFile(to)).not.toBeNull();
+    } finally {
+      library.setLibrarySkillOptOut(company.id, name, false);
+      library.setLibrarySkillEveryBot(to, false);
+      library.setLibrarySkillEveryBot(name, false);
+    }
+  });
+});

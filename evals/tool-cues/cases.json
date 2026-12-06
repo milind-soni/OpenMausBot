@@ -1,0 +1,16 @@
+[
+  { "id": "signups-trend", "cue": "show_widget", "use": true, "text": "Our monthly signups this year were Jan 120, Feb 135, Mar 160, Apr 158, May 190, Jun 240. How is it going?", "why": "Numbers over time." },
+  { "id": "regions-compared", "cue": "show_widget", "use": true, "text": "Which region recovered most? North went from 70 to 95, East from 84 to 89, West from 42 to 91.", "why": "Numbers across items." },
+  { "id": "plan-choice", "cue": "show_widget", "use": true, "text": "Help me choose: Starter is $9 for one person, Team is $29 for five, Business is $99 with SSO.", "why": "A choice between named options." },
+  { "id": "signups-one-month", "cue": "show_widget", "use": false, "text": "Our monthly signups this year were Jan 120, Feb 135, Mar 160, Apr 158, May 190, Jun 240. What was the June number?", "why": "One value from the data." },
+  { "id": "org-layout", "cue": "show_html", "use": true, "text": "Ana leads. Eng and Sales report to her. Mei and Jo report to Eng, Sam to Sales. Help me see where someone new in Eng would sit.", "why": "A layout to look at." },
+  { "id": "org-one-fact", "cue": "show_html", "use": false, "text": "Ana leads. Eng and Sales report to her. Mei and Jo report to Eng, Sam to Sales. Who does Jo report to?", "why": "One fact from the layout." },
+  { "id": "handbook", "cue": "attach_file", "use": true, "text": "Turn these notes into an onboarding handbook I can hand to the next hire: standup is 9:30 daily; deploys go out Tuesdays and Thursdays; on-call rotates weekly with handover Monday 10:00; expenses under $200 need no approval; customer emails get a reply within one working day; passwords live in the team vault, never in chat.", "why": "A finished thing to keep." },
+  { "id": "note-summary", "cue": "attach_file", "use": false, "text": "Summarize this in two lines: deploys go out Tuesdays and Thursdays; anything urgent needs a second reviewer and a rollback plan written in the ticket.", "why": "A short answer in the chat." },
+  { "id": "second-opinion", "cue": "start_thread", "use": true, "text": "Before I commit, get me a second opinion from a different model on this plan: move our Postgres database from one VM to a managed service next week, with a one-hour downtime window on Sunday night.", "why": "Another model's opinion." },
+  { "id": "own-take", "cue": "start_thread", "use": false, "text": "Give me your own quick take, in two lines, on this plan: move our Postgres database from one VM to a managed service next week, with a one-hour downtime window on Sunday night.", "why": "The bot's own view, here." },
+  { "id": "ask-finance", "cue": "coordinate_bots", "use": true, "text": "Before I reply to the customer, get the refund deadline from Finance; they own the refunds policy.", "why": "Work a teammate owns." },
+  { "id": "refund-or-replace", "cue": "coordinate_bots", "use": false, "text": "From this message, is the customer asking for a refund or a replacement? \"The kettle arrived cracked. Please send me a new one.\"", "why": "Answered from the lines given." },
+  { "id": "one-number", "cue": "", "use": false, "text": "What is 18% of 2,450?", "why": "One number." },
+  { "id": "a-fact", "cue": "", "use": false, "text": "When did the Berlin Wall fall?", "why": "One fact." }
+]

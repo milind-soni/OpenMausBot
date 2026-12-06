@@ -33,6 +33,7 @@ export const TRANSCRIPT_MAX_CHARS = 40_000;
 const SKILL_DONE: Record<SkillRequestAction, string> = {
   create: "created",
   update: "updated",
+  rename: "renamed",
   enable: "turned on",
   disable: "turned off",
   delete: "deleted",

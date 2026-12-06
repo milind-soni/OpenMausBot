@@ -64,6 +64,8 @@ describe("configuration boundaries", () => {
   });
   it("loads and takes a retired features.teamBoard without keeping it: the Team Board has no switch", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
+    expect(parseStoredConfig({ features: { allPlaces: true } }).features).toEqual({ allPlaces: true });
+    expect(parseStoredConfig({ features: { placesWorkTogether: true } }).features).toEqual({ placesWorkTogether: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
   });
 
@@ -1154,9 +1156,9 @@ describe("default fleet", () => {
     expect(map.hermes).toEqual({ driver: "hermesAgent", environment: {} });
   });
 
-  it("ships Cursor as a default-fleet subscription engine", () => {
+  it("ships Grok Build as a default-fleet subscription engine", () => {
     const map = instanceConfigs({});
-    expect(map.cursor).toEqual({ driver: "cursorAgent", environment: {} });
+    expect(map.grokBuild).toEqual({ driver: "grokBuild", environment: {} });
   });
 
   it("carries the saved OpenAI-compatible URL into the live default instance", () => {
@@ -1332,7 +1334,7 @@ describe("default fleet", () => {
     expect(map.claude.driver).toBe("claudeAgent");
     expect(map.qwen?.driver).toBe("qwenAgent");
     expect(map.hermes?.driver).toBe("hermesAgent");
-    expect(map.cursor?.driver).toBe("cursorAgent");
+    expect(map.grokBuild?.driver).toBe("grokBuild");
     expect(map.openaiCompat?.driver).toBe("openai-compat");
   });
 
@@ -1492,13 +1494,13 @@ describe("OpenCode Go configuration", () => {
       opencodeGo: { apiKey: "secret-value" },
       instances: {
         opencode: { driver: "opencodeGo" },
-        grok: { driver: "grokAgent" },
+        grokBuild: { driver: "grokBuild" },
       },
     };
 
     const instances = instanceConfigs(cfg);
     expect(instances.opencode.environment).toEqual({ OPENCODE_API_KEY: "secret-value" });
-    expect(instances.grok.environment).toEqual({});
+    expect(instances.grokBuild.environment).toEqual({});
   });
 
   it("hands the saved provider keys to OpenCode instances only, under their own names", () => {
@@ -1506,7 +1508,7 @@ describe("OpenCode Go configuration", () => {
       opencodeGo: { apiKey: "ocg", providerKeys: { VENICE_API_KEY: "venice-secret", ANTHROPIC_API_KEY: "own-anthropic" } },
       instances: {
         opencode: { driver: "opencodeGo", environment: { VENICE_API_KEY: "instance-venice" } },
-        grok: { driver: "grokAgent" },
+        grokBuild: { driver: "grokBuild" },
         codex: { driver: "codex" },
         compat: { driver: "openai-compat" },
       },
@@ -1515,7 +1517,7 @@ describe("OpenCode Go configuration", () => {
     expect(instances.opencode.environment).toEqual({
       OPENCODE_API_KEY: "ocg", VENICE_API_KEY: "venice-secret", ANTHROPIC_API_KEY: "own-anthropic",
     });
-    for (const id of ["grok", "codex", "compat"]) {
+    for (const id of ["grokBuild", "codex", "compat"]) {
       expect(JSON.stringify(instances[id].environment ?? {})).not.toMatch(/venice-secret|own-anthropic/);
     }
     expect(persistableInstanceConfigs(cfg).opencode.environment).toEqual({ VENICE_API_KEY: "instance-venice" });
@@ -1547,11 +1549,11 @@ describe("saving OpenCode provider keys", () => {
     const keys = { CLINE_API_KEY: "cline-provider-fixture" };
     expect(mergeOpenCodeProviderKeys({}, keys)).toEqual({ ok: true, keys });
     const instances = instanceConfigs({ opencodeGo: { providerKeys: keys }, instances: {
-      opencode: { driver: "opencodeGo" }, cline: { driver: "clineAgent" }, grok: { driver: "grokAgent" },
+      opencode: { driver: "opencodeGo" }, cline: { driver: "clineAgent" }, grokBuild: { driver: "grokBuild" },
     } });
     expect(instances.opencode.environment).toMatchObject(keys);
     expect(instances.cline.environment).toEqual({});
-    expect(instances.grok.environment).toEqual({});
+    expect(instances.grokBuild.environment).toEqual({});
   });
 
   it("saves, replaces and removes one name at a time, keeping the rest", () => {

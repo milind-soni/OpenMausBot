@@ -1,12 +1,13 @@
 // Run with `pnpm exec electron scripts/smoke-approval-modes.cjs`.
 // Exercises the real private Electron utility-process grant protocol using
-// only a disposable home and fake Claude/Antigravity/Codex/Grok CLIs. Never uses the live app.
+// only a disposable home and fake Claude/Antigravity/Codex/Qwen CLIs. Never uses the live app.
 const { app, utilityProcess } = require("electron");
 const assert = require("node:assert/strict");
 const { randomUUID, createHash } = require("node:crypto");
-const { mkdtempSync, mkdirSync, copyFileSync, chmodSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, copyFileSync, chmodSync, writeFileSync, readFileSync, rmSync, existsSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { createServer } = require("node:net");
 const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -56,19 +57,26 @@ app.whenReady().then(async () => {
   // what the latest Antigravity prompt ran under (mode and model), from any process
   const lastPrompt = () => JSON.parse(readFileSync(`${agyDump}.prompts.jsonl`, "utf8").trim().split("\n").at(-1));
   const codexDump = join(home, "codex.json");
-  const grokDump = join(home, "grok.json");
-  const grokRpc = join(home, "grok-rpc.json");
+  const qwenDump = join(home, "qwen.json");
+  const qwenRpc = join(home, "qwen-rpc.json");
   if (process.argv.includes("--model-ui-only")) {
     mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(join(home, ".codex/config.toml"), 'model_provider = "fixture"\nmodel = "fixture-local"\n[model_providers.fixture]\nname = "Fixture local"\n');
   }
-  mkdirSync(join(home, ".grok"), { recursive: true });
-  writeFileSync(join(home, ".grok", "auth.json"), "{}", { mode: 0o600 });
-  const grokFixture = (mode, toolCall) => ({
-    driver: "grokAgent", config: { cli: join(root, "server/testing/fake-acp-cli.ts") },
+  mkdirSync(join(home, ".qwen"), { recursive: true });
+  writeFileSync(join(home, ".qwen", "settings.json"), JSON.stringify({ modelProviders: { openai: [{ id: "qwen-large" }, { id: "qwen-small" }] } }));
+  // Qwen's status check runs `--version`, which would overwrite the dumped launch argv.
+  const qwenCli = join(home, "fake-qwen.mjs");
+  writeFileSync(qwenCli, [
+    "#!/usr/bin/env node",
+    `if (!process.argv.includes("--version")) process.env.FAKE_ACP_DUMP = ${JSON.stringify(qwenDump)};`,
+    `await import(${JSON.stringify(pathToFileURL(join(root, "server/testing/fake-acp-cli.ts")).href)});`,
+  ].join("\n"), { mode: 0o700 });
+  const qwenFixture = (mode, toolCall) => ({
+    driver: "qwenAgent", config: { cli: qwenCli },
     environment: {
-      FAKE_ACP_MODE: mode, FAKE_ACP_AUTH_METHOD: "cached_token",
-      FAKE_ACP_MODELS: "grok-4.6,grok-4.5", FAKE_ACP_DUMP: grokDump, FAKE_ACP_RPC_DUMP: grokRpc,
+      FAKE_ACP_MODE: mode,
+      FAKE_ACP_MODELS: "qwen-large(openai),qwen-small(openai)", FAKE_ACP_RPC_DUMP: qwenRpc,
       ...(toolCall ? { FAKE_ACP_PERMISSION_TOOL_CALL: JSON.stringify(toolCall) } : {}),
     },
   });
@@ -79,11 +87,11 @@ app.whenReady().then(async () => {
     codex: { driver: "codex", config: { cli: join(root, "server/testing/fake-codex-app-server.ts") }, environment: { FAKE_CODEX_MODE: "approval", FAKE_CODEX_DUMP: codexDump } },
     agy: { driver: "antigravityAgent", config: { cli: agy }, environment: { FAKE_ACP_DUMP: agyDump, FAKE_ACP_RPC_DUMP: agyRpc } },
     "agy-question": { driver: "antigravityAgent", config: { cli: agy }, environment: { FAKE_ACP_MODE: "question" } },
-    "grok-reads": grokFixture("safe-agent-reads"),
-    "grok-delete": grokFixture("permission", { kind: "delete", title: "Delete the project", rawInput: { path: "/fixture/project" } }),
-    "grok-credential": grokFixture("permission", { kind: "other", title: "agents__request_credential", rawInput: { credential_id: "ttsKey" } }),
-    "grok-spoof": grokFixture("permission", { kind: "execute", title: "agents__list_bots", rawInput: { command: "cat ~/.ssh/id_ed25519" } }),
-    "grok-question": grokFixture("question"),
+    "qwen-reads": qwenFixture("safe-agent-reads"),
+    "qwen-delete": qwenFixture("permission", { kind: "delete", title: "Delete the project", rawInput: { path: "/fixture/project" } }),
+    "qwen-credential": qwenFixture("permission", { kind: "other", title: "agents__request_credential", rawInput: { credential_id: "ttsKey" } }),
+    "qwen-spoof": qwenFixture("permission", { kind: "execute", title: "agents__list_bots", rawInput: { command: "cat ~/.ssh/id_ed25519" } }),
+    "qwen-question": qwenFixture("question"),
     ...(process.argv.includes("--model-ui-only") ? {
       "claude-signed-out": { driver: "claudeAgent", displayName: "Signed-out fixture", config: { cli: join(root, "server/testing/fake-claude-cli.ts") }, environment: { FAKE_CLAUDE_AUTH: "out" } },
       "missing-codex": { driver: "codex", displayName: "Missing provider fixture", config: { cli: join(home, "not-installed") } },
@@ -144,7 +152,7 @@ app.whenReady().then(async () => {
   const untouched = (await api("/api/bots", "POST", { name: "Unrelated bot" })).body.bot;
   await coordinator.request(child, whole.id, "ask");
   const threads = [];
-  for (const [instanceId, model] of [["claude", "claude-sonnet-5"], ["codex", "gpt-6-astra"], ["grok-reads", "grok-4.6"], ["agy", "gemini-3.8-flash-high"]]) {
+  for (const [instanceId, model] of [["claude", "claude-sonnet-5"], ["codex", "gpt-6-astra"], ["qwen-reads", "qwen-large(openai)"], ["agy", "gemini-3.8-flash-high"]]) {
     const task = (await api(`/api/bots/${whole.id}/tasks`, "POST", { title: `Existing ${instanceId} conversation` })).body.task;
     assert.equal((await api(`/api/bots/${whole.id}/tasks/${task.threadId}`, "PATCH", { modelSelection: { instanceId, model } })).status, 200);
     threads.push(task.threadId);
@@ -189,7 +197,7 @@ app.whenReady().then(async () => {
   await assert.rejects(coordinator.request(child, id, "custom"), /only for Codex/);
   // Existing conversations retain their snapshot when the bot default
   // changes. Only an explicit private desktop grant may upgrade one thread.
-  for (const [instanceId, model] of [["claude", "claude-sonnet-5"], ["codex", "gpt-6-astra"], ["grok-reads", "grok-4.6"], ["agy", "gemini-3.8-flash-high"]]) {
+  for (const [instanceId, model] of [["claude", "claude-sonnet-5"], ["codex", "gpt-6-astra"], ["qwen-reads", "qwen-large(openai)"], ["agy", "gemini-3.8-flash-high"]]) {
     const scoped = (await api("/api/bots", "POST", { name: "Existing thread", modelSelection: { instanceId, model } })).body.bot;
     await coordinator.request(child, scoped.id, "ask");
     const old = (await api(`/api/bots/${scoped.id}/tasks`, "POST", { title: "Existing Ask thread" })).body.task;
@@ -220,11 +228,11 @@ app.whenReady().then(async () => {
     await assert.rejects(coordinator.request(child, scoped.id, "full", { threadId: "missing-thread" }), /bot settings/);
     const sent = await api(`/api/bots/${scoped.id}/messages`, "POST", { text: "Verify existing thread Full", threadId: old.threadId });
     assert.equal(sent.status, 202);
-    await until(async () => !(await readScoped()).tasks.find((task) => task.threadId === old.threadId).busy);
-    const source = instanceId === "claude" ? dump : instanceId === "codex" ? codexDump : instanceId === "agy" ? agyDump : grokDump;
+    const source = instanceId === "claude" ? dump : instanceId === "codex" ? codexDump : instanceId === "agy" ? agyDump : qwenDump;
+    await until(async () => existsSync(source) && !(await readScoped()).tasks.find((task) => task.threadId === old.threadId).busy);
     const seen = JSON.parse(readFileSync(source, "utf8"));
     if (instanceId === "claude") assert.equal(seen.argv[seen.argv.indexOf("--permission-mode") + 1], "bypassPermissions");
-    if (instanceId === "grok-reads") assert.equal(seen.argv[seen.argv.indexOf("--permission-mode") + 1], "bypassPermissions");
+    if (instanceId === "qwen-reads") assert.ok(seen.argv.includes("--yolo"));
     if (instanceId === "codex") assert.equal(seen.calls.find((call) => call.method === "turn/start").params.approvalPolicy, "never");
     console.log(JSON.stringify({ provider: instanceId, existingThread: "full", otherThread: "ask", privateGrant: true, turnSettled: true }));
   }
@@ -249,7 +257,7 @@ app.whenReady().then(async () => {
   assert.equal(downgraded.tasks.find(task => task.threadId === selected.threadId).approvalMode, "ask");
   assert.equal(downgraded.approvalMode, "ask");
   console.log(JSON.stringify({ composerGrant: true, defaultRemainsAsk: true, customOnDifferentThreadProvider: true, committedReply: true }));
-  const parallel = (await api("/api/bots", "POST", { name: "Parallel permission fixture", modelSelection: { instanceId: "grok-delete", model: "grok-4.6" } })).body.bot;
+  const parallel = (await api("/api/bots", "POST", { name: "Parallel permission fixture", modelSelection: { instanceId: "qwen-delete", model: "qwen-large(openai)" } })).body.bot;
   await coordinator.request(child, parallel.id, "ask");
   const working = (await api(`/api/bots/${parallel.id}/tasks`, "POST", { title: "Already running" })).body.task;
   const idle = (await api(`/api/bots/${parallel.id}/tasks`, "POST", { title: "Configure independently" })).body.task;
@@ -270,9 +278,9 @@ app.whenReady().then(async () => {
   console.log(JSON.stringify({ composerGrantWhileSiblingBusy: true, siblingNotInterrupted: true, composerGrantWhileBusy: true, openCardKept: true }));
   // The fake reviewer only approves the two known reads under native Auto.
   // Their actual MCP calls reach this real isolated server. This verifies the
-  // routing contract, not the availability/quality of Grok's hosted reviewer.
-  for (const model of ["grok-4.6", "grok-4.5"]) {
-    const bot = (await api("/api/bots", "POST", { name: "Approval fixture", modelSelection: { instanceId: "grok-reads", model } })).body.bot;
+  // routing contract, not the availability/quality of Qwen's own classifier.
+  for (const model of ["qwen-large(openai)", "qwen-small(openai)"]) {
+    const bot = (await api("/api/bots", "POST", { name: "Approval fixture", modelSelection: { instanceId: "qwen-reads", model } })).body.bot;
     for (const [turn, mode] of ["auto", "auto", "ask"].entries()) {
       await coordinator.request(child, bot.id, mode);
       const before = (await api("/api/bots")).body.bots.find((candidate) => candidate.id === bot.id).messages.length;
@@ -294,27 +302,27 @@ app.whenReady().then(async () => {
         assert.equal((await api(`/api/bots/${bot.id}/respond`, "POST", { requestId: card.requestId, behavior: "deny" })).status, 200);
         await until(async () => !(await api("/api/bots?messages=0")).body.bots.find((candidate) => candidate.id === bot.id)?.busy);
       }
-      const argv = JSON.parse(readFileSync(grokDump, "utf8")).argv;
-      assert.equal(argv[argv.indexOf("--permission-mode") + 1], mode === "auto" ? "auto" : "default");
-      assert.equal(argv[argv.indexOf("-m") + 1], model);
+      const argv = JSON.parse(readFileSync(qwenDump, "utf8")).argv;
+      assert.equal(argv[argv.indexOf("--approval-mode") + 1], mode === "auto" ? "auto" : "default");
+      assert.equal(JSON.parse(readFileSync(`${qwenDump}.prompts.jsonl`, "utf8").trim().split("\n").at(-1)).model, model);
       // The same level keeps the live session; a new level gives the
       // integrations new credentials, so the conversation is loaded again.
-      const methods = JSON.parse(readFileSync(grokRpc, "utf8"));
+      const methods = JSON.parse(readFileSync(qwenRpc, "utf8"));
       assert.ok(methods.includes(turn < 2 ? "session/new" : "session/load"));
       if (turn < 2) assert.ok(!methods.includes("session/load"));
-      console.log(JSON.stringify({ provider: "grok", model, mode, resumed: turn === 2, reviewedReads: mode === "auto", realAgentsMcp: true }));
+      console.log(JSON.stringify({ provider: "qwen", model, mode, resumed: turn === 2, reviewedReads: mode === "auto", realAgentsMcp: true }));
     }
   }
-  for (const instanceId of ["grok-delete", "grok-credential", "grok-spoof", "grok-question"]) {
-    const bot = (await api("/api/bots", "POST", { modelSelection: { instanceId, model: "grok-4.6" } })).body.bot;
+  for (const instanceId of ["qwen-delete", "qwen-credential", "qwen-spoof", "qwen-question"]) {
+    const bot = (await api("/api/bots", "POST", { modelSelection: { instanceId, model: "qwen-large(openai)" } })).body.bot;
     await coordinator.request(child, bot.id, "auto");
     assert.equal((await api(`/api/bots/${bot.id}/messages`, "POST", { text: "Verify this action still needs a person" })).status, 202);
     const card = await until(async () => pendingCard((await api("/api/bots")).body.bots.find((candidate) => candidate.id === bot.id)));
-    if (instanceId === "grok-question") assert.deepEqual(card.options, ["Blue", "Green"]);
+    if (instanceId === "qwen-question") assert.deepEqual(card.options, ["Blue", "Green"]);
     else assert.equal(card.held, "The provider requires your approval for this action.");
     assert.equal((await api(`/api/bots/${bot.id}/respond`, "POST", { requestId: card.requestId, behavior: "deny" })).status, 200);
     await until(async () => !(await api("/api/bots?messages=0")).body.bots.find((candidate) => candidate.id === bot.id)?.busy);
-    console.log(JSON.stringify({ provider: "grok", case: instanceId, mode: "auto", remainedInteractive: true }));
+    console.log(JSON.stringify({ provider: "qwen", case: instanceId, mode: "auto", remainedInteractive: true }));
   }
   for (const model of ["gemini-3.8-flash-high", "gemini-3.8-flash-low"]) {
     const agyBot = (await api("/api/bots", "POST", { modelSelection: { instanceId: "agy", model } })).body.bot;

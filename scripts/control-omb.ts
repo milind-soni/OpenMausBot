@@ -169,6 +169,8 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     OMB_DISABLE_MODEL_MANIFEST_FETCH: "1",
     // A save of bots.json that serializes only the bots it names is checked against the whole serialization.
     OMB_BOTS_SAVE_CHECK: "1",
+    // Thread rows beside the JSON are checked after each write, and a save that misses a thread change it made throws.
+    OMB_THREAD_ROWS_CHECK: "1",
   });
   // The fake engines' knobs are the one thing a caller may script into the child.
   for (const [key, value] of Object.entries(parentEnv)) {
@@ -303,7 +305,7 @@ export async function launchVerificationServer(
   enterprise?: { dir: string; licenseKey: string },
   room?: { scripted: boolean },
   /** Optional repository-owned fake providers for multi-engine setup checks. */
-  extraProviders: Array<"codex" | "cline" | "copilot" | "customAcp" | "opencode" | "kimi" | "grok"> = [],
+  extraProviders: Array<"codex" | "cline" | "copilot" | "customAcp" | "opencode" | "kimi" | "omp"> = [],
   /** Programmatic tests only: an owned loopback Boat provider, never a live account. */
   boatFixtureApi?: string,
   /** Programmatic web UI qualification against the fixture's static server. */
@@ -350,9 +352,10 @@ export async function launchVerificationServer(
         driver: "kimiAgent", displayName: "Verification Kimi",
         config: { cli: fileURLToPath(new URL("../server/testing/fake-acp-cli.ts", import.meta.url)) },
       } } : {}),
-      ...(extraProviders.includes("grok") ? { grok: {
-        driver: "grokAgent", displayName: "Verification Grok",
+      ...(extraProviders.includes("omp") ? { omp: {
+        driver: "ompAgent", displayName: "Verification OMP",
         config: { cli: fileURLToPath(new URL("../server/testing/fake-acp-cli.ts", import.meta.url)), fullAuto: true },
+        environment: { FAKE_ACP_VERSION: "omp/18.13.1", FAKE_ACP_AUTH_METHOD: "agent", FAKE_ACP_MODELS: "fake-model" },
       } } : {}),
       ...(extraProviders.includes("codex") ? { codex: {
         driver: "codex", displayName: "Verification Codex", config: { cli: fileURLToPath(new URL("../server/testing/fake-codex-app-server.ts", import.meta.url)) },
