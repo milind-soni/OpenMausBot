@@ -67,9 +67,7 @@ export function acpModelCatalog(input: {
       if (index < 0) return false;
       const current = models.options[index];
       if (sameVariants(current.variants, variants)) return false;
-      const nextOption = { ...current };
-      if (variants.length) nextOption.variants = variants;
-      else delete nextOption.variants;
+      const nextOption = { ...current, variants };
       const next = { ...models, options: models.options.map((option, at) => at === index ? nextOption : option) };
       if (!readFromEngine) unconfirmedModelCatalog(next);
       models = next;
@@ -87,16 +85,16 @@ export function acpModelCatalog(input: {
 }
 
 function withEarlierVariants(catalog: ModelCatalog, earlier: ModelCatalog): ModelCatalog {
-  const variants = new Map(earlier.options.flatMap((option) => option.variants?.length ? [[option.id, option.variants] as const] : []));
+  const variants = new Map(earlier.options.flatMap((option) => option.variants !== undefined ? [[option.id, option.variants] as const] : []));
   return {
     ...catalog,
-    options: catalog.options.map((option) => option.variants?.length || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id) }),
+    options: catalog.options.map((option) => option.variants !== undefined || !variants.has(option.id) ? option : { ...option, variants: variants.get(option.id)! }),
   };
 }
 
 function sameVariants(left: readonly ModelVariantOption[] | undefined, right: readonly ModelVariantOption[]): boolean {
-  return (left ?? []).length === right.length
-    && right.every((variant, index) => left?.[index]?.id === variant.id && left[index]?.label === variant.label);
+  return left !== undefined && left.length === right.length
+    && right.every((variant, index) => left[index]?.id === variant.id && left[index]?.label === variant.label);
 }
 
 function idsOf(catalog: ModelCatalog): ReadonlySet<string> {

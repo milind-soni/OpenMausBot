@@ -41,6 +41,18 @@ describe("ACP model catalog reads", () => {
     expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(0);
   });
 
+
+  it("records a confirmed empty ladder as confirmed, persistently, instead of as no answer", () => {
+    const instanceId = `catalog-empty-${Math.random().toString(36).slice(2)}`;
+    const catalog = acpModelCatalog({ instanceId, fixed: {
+      default: "model", options: [{ id: "model", label: "Model", variants: [{ id: "high", label: "High" }] }],
+    }, startFromSaved: false });
+    expect(catalog.mergeVariants("model", [])).toBe(true);
+    expect(catalog.models.options[0]?.variants).toEqual([]);
+    expect(catalog.mergeVariants("model", [])).toBe(false);
+    expect(readStartupModelCacheEntry(instanceId)?.catalog.options[0]?.variants).toEqual([]);
+  });
+
   it("says why a read failed while the list is unconfirmed, and forgets it once a read succeeds", async () => {
     let next: () => Promise<ModelCatalog> = () => Promise.reject(new AcpDiscoveryTimeoutError("ACP model discovery timed out."));
     const catalog = acpModelCatalog({

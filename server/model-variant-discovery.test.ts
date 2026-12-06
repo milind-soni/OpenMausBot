@@ -58,6 +58,41 @@ describe("watchSelectedModelVariants", () => {
     test.stop();
   });
 
+
+  it("starts discovery for a selection key first seen after startup", async () => {
+    const test = fixture();
+    test.bot.tasks = [{ threadId: "new-thread", modelSelection: { instanceId: "devin", model: "after" } }] as BotRecord["tasks"];
+    test.listener({ type: "bot", botId: "bot" });
+    await vi.waitFor(() => expect(test.discover).toHaveBeenCalledExactlyOnceWith("after"));
+    test.stop();
+  });
+
+  it("retries a temporary failure prudently and publishes when a later attempt merges", async () => {
+    const test = fixture();
+    test.stop();
+    const stopped = watchSelectedModelVariants({ store: { bots: [test.bot], bot: (id: string) => id === test.bot.id ? test.bot : undefined, onChange: (next: (change: StoreChange) => void) => { test.listener = next; return () => {}; } } as unknown as Store, registry: { get: () => test.instance }, publish: test.publish, retryDelaysMs: [0] });
+    test.discover.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    test.bot.modelSelection = { instanceId: "devin", model: "after" };
+    test.listener({ type: "bot", botId: "bot" });
+    await vi.waitFor(() => expect(test.publish).toHaveBeenCalledOnce());
+    expect(test.discover).toHaveBeenCalledTimes(2);
+    stopped();
+  });
+
+  it("stops retrying after the configured attempts instead of looping", async () => {
+    const test = fixture();
+    test.stop();
+    const stopped = watchSelectedModelVariants({ store: { bots: [test.bot], bot: (id: string) => id === test.bot.id ? test.bot : undefined, onChange: (next: (change: StoreChange) => void) => { test.listener = next; return () => {}; } } as unknown as Store, registry: { get: () => test.instance }, publish: test.publish, retryDelaysMs: [0, 0] });
+    test.discover.mockResolvedValue(false);
+    test.bot.modelSelection = { instanceId: "devin", model: "after" };
+    test.listener({ type: "bot", botId: "bot" });
+    await vi.waitFor(() => expect(test.discover).toHaveBeenCalledTimes(3));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(test.discover).toHaveBeenCalledTimes(3);
+    expect(test.publish).not.toHaveBeenCalled();
+    stopped();
+  });
+
   it("treats discovery failure as non-fatal and does not publish", async () => {
     const test = fixture();
     test.discover.mockImplementation(async () => false);

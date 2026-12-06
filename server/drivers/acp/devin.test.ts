@@ -304,10 +304,49 @@ describe("Devin ACP driver", () => {
     expect(JSON.parse(readFileSync(firstRpc, "utf8"))).not.toContain("session/set_config_option");
 
     const targetedRpc = join(scratch, "discovery-targeted-rpc.json");
-    const variants = await resolveDevinModelVariants({ ...env, FAKE_ACP_RPC_DUMP: targetedRpc }, { cli: FAKE_CLI }, fixture.target);
-    expect(variants?.map((variant) => variant.id)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    const read = await resolveDevinModelVariants({ ...env, FAKE_ACP_RPC_DUMP: targetedRpc }, { cli: FAKE_CLI }, fixture.target);
+    expect(read).toMatchObject({ state: "confirmed" });
+    expect(read?.state === "confirmed" ? read.variants.map((variant) => variant.id) : null).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect((JSON.parse(readFileSync(targetedRpc, "utf8")) as string[])
       .filter((method) => method === "session/set_config_option")).toHaveLength(1);
+  });
+
+
+  it("keeps targeted discovery to the selected model even when the catalog is below the variant limit", async () => {
+    const models = ["fixture-current", "fixture-target"];
+    const variants = JSON.stringify({
+      "fixture-current": { id: "thought_level", currentValue: "high", options: ["medium", "high"].map((value) => ({ value, name: value })) },
+      "fixture-target": { id: "thought_level", currentValue: "low", options: ["low", "medium"].map((value) => ({ value, name: value })) },
+    });
+    const rpc = join(scratch, "discovery-small-targeted-rpc.json");
+    const read = await resolveDevinModelVariants(
+      { ...process.env, FAKE_ACP_MODELS: models.join(","), FAKE_ACP_VARIANTS: variants, FAKE_ACP_RPC_DUMP: rpc },
+      { cli: FAKE_CLI }, "fixture-target",
+    );
+    expect(read?.state).toBe("confirmed");
+    expect((JSON.parse(readFileSync(rpc, "utf8")) as string[])
+      .filter((method) => method === "session/set_config_option")).toHaveLength(1);
+  });
+
+  it("reports an unconfirmed targeted switch instead of treating it as an empty ladder", async () => {
+    const models = ["fixture-current", "fixture-target"];
+    const variants = JSON.stringify({
+      "fixture-target": { id: "thought_level", currentValue: "low", options: ["low", "medium"].map((value) => ({ value, name: value })) },
+    });
+    const read = await resolveDevinModelVariants(
+      { ...process.env, FAKE_ACP_MODELS: models.join(","), FAKE_ACP_VARIANTS: variants, FAKE_ACP_MODEL_STICKS: "1" },
+      { cli: FAKE_CLI }, "fixture-target",
+    );
+    expect(read).toEqual({ state: "unconfirmed" });
+  });
+
+
+  it("reports a confirmed empty ladder distinctly from an unconfirmed switch", async () => {
+    const read = await resolveDevinModelVariants(
+      { ...process.env, FAKE_ACP_MODELS: "fixture-current,fixture-target", FAKE_ACP_VARIANTS: "{}" },
+      { cli: FAKE_CLI }, "fixture-target",
+    );
+    expect(read).toEqual({ state: "confirmed", variants: [] });
   });
 
   it("merges the selected model's variants into the live catalog without inheriting another model's ladder", async () => {

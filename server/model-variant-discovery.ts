@@ -3,6 +3,7 @@ import type { ProviderRegistry } from "./harness/registry.ts";
 import type { BotRecord, Store } from "./store.ts";
 
 const signature = (selection: ModelSelection) => `${selection.instanceId}\0${selection.model}`;
+const RETRY_DELAYS_MS = [5_000, 30_000] as const;
 
 /** Starts the one-model variant read after a person picks a model whose catalog entry has none yet. The read is
  * deliberately outside the saving request; when it confirms choices, `publish` makes connected clients reload instances. */
@@ -10,32 +11,83 @@ export function watchSelectedModelVariants(input: {
   store: Store;
   registry: Pick<ProviderRegistry, "get">;
   publish(): void;
+  retryDelaysMs?: readonly number[];
 }): () => void {
   const seen = new Map<string, string>();
+  const selections = new Map<string, ModelSelection>();
   const pending = new Set<string>();
+  const failures = new Map<string, number>();
+  const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const retryDelays = input.retryDelaysMs ?? RETRY_DELAYS_MS;
+  let stopped = false;
+
+  const activeSignatures = () => new Set(seen.values());
+  const clearRetry = (key: string) => {
+    const timer = retryTimers.get(key);
+    if (timer) clearTimeout(timer);
+    retryTimers.delete(key);
+  };
+  const pruneInactive = () => {
+    const active = activeSignatures();
+    for (const key of selections.keys()) {
+      if (!active.has(key)) {
+        selections.delete(key);
+        failures.delete(key);
+        clearRetry(key);
+      }
+    }
+  };
 
   const discover = (selection: ModelSelection) => {
+    const key = signature(selection);
+    if (stopped || pending.has(key)) return;
     const instance = input.registry.get(selection.instanceId);
     if (!instance?.discoverModelVariants) return;
     const option = instance.models.options.find((candidate) => candidate.id === selection.model);
-    if (!option || option.variants?.length) return;
-    const key = signature(selection);
-    if (pending.has(key)) return;
+    if (!option || option.variants !== undefined) {
+      failures.delete(key);
+      clearRetry(key);
+      return;
+    }
     pending.add(key);
     void instance.discoverModelVariants(selection.model)
-      .then((merged) => { if (merged) input.publish(); })
-      .catch(() => {})
+      .then((merged) => {
+        if (merged) {
+          failures.delete(key);
+          clearRetry(key);
+          input.publish();
+        } else retry(selection);
+      })
+      .catch(() => retry(selection))
       .finally(() => pending.delete(key));
+  };
+
+  const retry = (selection: ModelSelection) => {
+    const key = signature(selection);
+    if (stopped || retryTimers.has(key)) return;
+    const failed = failures.get(key) ?? 0;
+    if (failed >= retryDelays.length) return;
+    failures.set(key, failed + 1);
+    const timer = setTimeout(() => {
+      retryTimers.delete(key);
+      const current = selections.get(key);
+      if (!stopped && activeSignatures().has(key) && current) discover(current);
+    }, retryDelays[failed]);
+    timer.unref?.();
+    retryTimers.set(key, timer);
   };
 
   const watch = (key: string, selection: ModelSelection, initial: boolean) => {
     const next = signature(selection);
-    if (initial || !seen.has(key)) {
+    selections.set(next, selection);
+    if (initial) {
       seen.set(key, next);
       return;
     }
     if (seen.get(key) === next) return;
     seen.set(key, next);
+    failures.delete(next);
+    clearRetry(next);
     discover(selection);
   };
 
@@ -52,16 +104,23 @@ export function watchSelectedModelVariants(input: {
     for (const key of seen.keys()) {
       if (key.startsWith(`${bot.id}\0`) && !live.has(key)) seen.delete(key);
     }
+    pruneInactive();
   };
 
   for (const bot of input.store.bots) scan(bot, true);
-  return input.store.onChange((change) => {
+  const unsubscribe = input.store.onChange((change) => {
     if (change.type === "bot.deleted") {
       for (const key of seen.keys()) if (key.startsWith(`${change.botId}\0`)) seen.delete(key);
+      pruneInactive();
       return;
     }
     if (change.type !== "bot") return;
     const bot = input.store.bot(change.botId);
     if (bot) scan(bot, false);
   });
+  return () => {
+    stopped = true;
+    unsubscribe();
+    for (const key of retryTimers.keys()) clearRetry(key);
+  };
 }

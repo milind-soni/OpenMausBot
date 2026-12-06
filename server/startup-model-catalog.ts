@@ -39,7 +39,7 @@ function variantList(value: unknown): Array<{ id: string; label: string }> | und
       ? [{ id: variant.id, label: variant.label }]
       : [];
   });
-  return variants.length ? variants : undefined;
+  return variants.length || (Array.isArray(value) && value.length === 0) ? variants : undefined;
 }
 
 function catalogFrom(value: unknown): ModelCatalog | null {

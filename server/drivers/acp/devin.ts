@@ -11,7 +11,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ModelCatalog, ModelVariantOption, ProviderErrorCode } from "../../contracts.ts";
+import type { ModelCatalog, ProviderErrorCode } from "../../contracts.ts";
 import { userHome } from "../../env-path.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
 import type { AcpPromptSteer } from "./steer.ts";
@@ -73,7 +73,7 @@ export function resolveDevinModelVariants(
   env: Record<string, string | undefined>,
   config: Pick<AcpConfig, "cli">,
   model: string,
-): Promise<ModelVariantOption[] | null> {
+): ReturnType<typeof discoverAcpModelVariants> {
   return discoverAcpModelVariants(env, config.cli, SPAWN_ARGS, model, DISCOVERY);
 }
 

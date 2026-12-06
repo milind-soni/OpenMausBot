@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
-import type { ModelCatalog, ModelListProblem, ModelVariantOption, ProviderErrorCode } from "../../contracts.ts";
+import type { ModelCatalog, ModelListProblem, ProviderErrorCode } from "../../contracts.ts";
 import type { AcpConfig } from "./core.ts";
 import { killCliTree, spawnCli } from "../../procs.ts";
 import { acpModelOption, acpVariantOption } from "./config-options.ts";
 import { deleteAcpSessions, deletesAcpSessions } from "./session-delete.ts";
+import type { AcpModelVariantRead } from "./targeted-model-variant-discovery.ts";
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const DISCOVERY_TIMEOUT_MS = 60_000;
@@ -126,17 +127,18 @@ export function resolveCustomAcpModels(
   return discoverAcpModels(env, config.cli, [], { passthrough: AGENT_DEFAULT, custom: true });
 }
 
-/** Reads one advertised model's variant choices without surveying the rest of a large catalog. */
+/** Reads one advertised model's variant choices without surveying the rest of the catalog. */
 export async function discoverAcpModelVariants(
   env: Record<string, string | undefined>,
   cli: string,
   args: string[],
   model: string,
   discovery: AcpDiscoveryOptions = {},
-): Promise<ModelVariantOption[] | null> {
-  const catalog = await discoverAcpModels(env, cli, args, { ...discovery, variantModel: model });
+): Promise<AcpModelVariantRead> {
+  const catalog = await discoverAcpModels(env, cli, args, { ...discovery, variants: false, variantModel: model });
   const option = catalog.options.find((candidate) => candidate.id === model);
-  return option ? option.variants ?? [] : null;
+  if (!option) return null;
+  return option.variants === undefined ? { state: "unconfirmed" } : { state: "confirmed", variants: option.variants };
 }
 
 /** Reads the models an ACP agent advertises in an empty folder, without a prompt, tool, MCP server or permission. */
@@ -286,16 +288,16 @@ export async function discoverAcpModels(
           if (failure || error instanceof AcpDiscoveryTimeoutError) stoppedEarly = true;
         }
       }
-      const variants = confirmed ? acpVariantOption(confirmed)?.options.flatMap((variant) => usableDiscoveredId(variant.id)
+      const variants = confirmed ? (acpVariantOption(confirmed)?.options.flatMap((variant) => usableDiscoveredId(variant.id)
         ? [{ ...variant, label: usableDiscoveredLabel(variant.label) ? variant.label : variant.id }]
-        : []) : undefined;
+        : []) ?? []) : undefined;
       const named = discovery.label ? discovery.label(model, initial) : model.label;
       const label = usableDiscoveredLabel(named) ? named : model.id;
       const provider = usableDiscoveredLabel(model.provider) ? model.provider : undefined;
       options.push({
         id: model.id, label,
         ...(provider ? { provider } : {}), ...mark,
-        ...(variants?.length ? { variants } : {}),
+        ...(variants?.length || (variants !== undefined && model.id === discovery.variantModel) ? { variants } : {}),
       });
     }
     // Only the passthrough default left means every advertised model was unusable: keeping the previous catalog
