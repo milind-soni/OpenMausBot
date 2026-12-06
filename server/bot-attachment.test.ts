@@ -23,7 +23,7 @@ vi.mock("node:fs/promises", async (original) => {
 // attachments.ts reads DATA_DIR at import time.
 const DATA_ROOT = mkdtempSync(join(tmpdir(), "omb-bot-attachment-"));
 process.env.OMB_DATA_DIR = join(DATA_ROOT, "data");
-const { attachForTurn, contentUploadId, deliveredCopy, guestWorkspaceToHost, saveBotAttachment } = await import("./bot-attachment.ts");
+const { attachForTurn, contentUploadId, deliveredCopy, guestWorkspaceToHost, outsideReachGate, saveBotAttachment } = await import("./bot-attachment.ts");
 const { ATTACHMENTS_DIR, ATTACHMENTS_MAX_BYTES, FILE_MAX_BYTES, PREVIEW_MAX_BYTES, __resetAttachmentAccountingForTests } = await import("./attachments.ts");
 
 const WORK = join(DATA_ROOT, "work");
@@ -441,6 +441,27 @@ describe("attachForTurn", () => {
       },
     };
   };
+
+  it("does not publish a Full-access save after its conversation leaves Full while the copy is pending", async () => {
+    let level = "full";
+    const reach = outsideReachGate(() => level === "full");
+    const copy = deferred<string>();
+    const seen = hooks({ save: () => { reach.grant(); return copy.promise; }, stillLive: () => reach.holds() });
+    const pending = attachForTurn({}, 3, seen.hooks);
+    level = "ask";
+    copy.resolve("outside");
+    await expect(pending).resolves.toEqual({ status: "ended" });
+    expect(seen.published).toEqual([]);
+    expect(seen.discarded).toEqual(["outside"]);
+  });
+
+  it("publishes a save that never had Full-access reach after a level change", async () => {
+    let level = "ask";
+    const reach = outsideReachGate(() => level === "full");
+    const seen = hooks({ save: async () => { reach.grant(); level = "full"; return "inside"; }, stillLive: () => reach.holds() });
+    await expect(attachForTurn({}, 3, seen.hooks)).resolves.toEqual({ status: "attached", saved: "inside" });
+    expect(seen.published).toEqual(["inside"]);
+  });
 
   it("holds the cap under parallel calls that are all still copying", async () => {
     const turn: { attachedFiles?: number } = {};

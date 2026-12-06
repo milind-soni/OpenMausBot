@@ -301,3 +301,10 @@ export async function attachForTurn<S>(
     }
   }
 }
+
+/** The Full-access reach of one attach_file call: `grant` reads the level when the save starts, and `holds` asks again
+ * before publishing, so a save that started at Full is not published after its conversation left Full. */
+export function outsideReachGate(full: () => boolean): { grant: () => boolean; holds: () => boolean } {
+  let granted = false;
+  return { grant: () => (granted = full()), holds: () => !granted || full() };
+}
