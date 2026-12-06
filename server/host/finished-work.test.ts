@@ -58,10 +58,16 @@ describe("closesOnResult", () => {
 });
 
 describe("archivesOnResult", () => {
-  it("archives a one-shot thread, but not the standing work thread or a thread start_thread opened", () => {
+  it("archives a one-shot thread and the standing work thread, but not a thread start_thread opened", () => {
     expect(archivesOnResult({ openedBy: oneShot() }, false)).toBe(true);
-    expect(archivesOnResult({ openedBy: opened({ kind: "work" }) }, false)).toBe(false);
+    expect(archivesOnResult({ openedBy: opened({ kind: "work" }) }, false)).toBe(true);
     expect(archivesOnResult({ openedBy: opened() }, false)).toBe(false);
+  });
+
+  it("leaves a standing work thread the person pinned or filed in a folder, and a room's lane, in the sidebar", () => {
+    expect(archivesOnResult({ openedBy: opened({ kind: "work" }), pinned: true }, false)).toBe(false);
+    expect(archivesOnResult({ openedBy: opened({ kind: "work" }), projectId: "folder-1" }, false)).toBe(false);
+    expect(archivesOnResult({ openedBy: opened({ kind: "work", roomLane: true }) }, false)).toBe(false);
   });
 
   it("leaves an unread thread in the sidebar", () => {
@@ -90,17 +96,26 @@ describe("finishHandedThread", () => {
     };
   };
 
-  it("closes the standing work thread, and leaves it in the sidebar", () => {
-    const store = fakeStore({ openedBy: opened({ kind: "work" }), unread: true });
-    finishHandedThread(store, "lead", "lead-thread", "chief", 42);
+  it("closes the standing work thread into the archive, so it comes back out for more work", () => {
+    const store = fakeStore({ openedBy: opened({ kind: "work" }) });
+    finishHandedThread(store, "lead", "lead-thread", "chief", 42, false);
     expect(store.record.closedBy).toEqual({ botId: "chief", name: "Clive", at: 42 });
-    expect(store.calls).toEqual(["closed"]);
+    expect(store.calls).toEqual(["closed", "archivedAt=42"]);
+    expect(archivedOnResult(store.record)).toBe(true);
+  });
+
+  it("closes a standing work thread that waits on the person, and leaves it in the sidebar", () => {
+    for (const [task, waitArmed] of [[{ unread: true }, false], [{ activity: "waiting-on-you" as const }, false], [{}, true], [{ pinned: true }, false]] as const) {
+      const store = fakeStore({ openedBy: opened({ kind: "work" }), ...task });
+      finishHandedThread(store, "lead", "lead-thread", "chief", 42, waitArmed);
+      expect(store.calls).toEqual(["closed"]);
+    }
   });
 
   it("leaves a one-shot thread to createHandedClose, and a thread that stays open alone", () => {
     for (const task of [{ openedBy: oneShot() }, { openedBy: oneShot(), pinned: true }, { openedBy: oneShot({ kind: "pair" as const }) }, { openedBy: opened() }]) {
       const store = fakeStore(task);
-      finishHandedThread(store, "lead", "lead-thread", "chief", 42);
+      finishHandedThread(store, "lead", "lead-thread", "chief", 42, false);
       expect(store.calls).toEqual([]);
     }
   });
@@ -125,6 +140,8 @@ describe("reopenHandedThread", () => {
     expect(archivedOnResult({ openedBy: oneShot(), archivedAt: 5 })).toBe(false);
     expect(archivedOnResult({ openedBy: oneShot(), closedBy: { ...closedBy, botId: "lead" }, archivedAt: 5 })).toBe(false);
     expect(archivedOnResult({ openedBy: opened(), closedBy, archivedAt: 5 })).toBe(false);
+    expect(archivedOnResult({ openedBy: opened({ kind: "work" }), closedBy, archivedAt: 5 })).toBe(true);
+    expect(archivedOnResult({ openedBy: opened({ kind: "work" }), closedBy, archivedAt: 8 })).toBe(false);
   });
 });
 
@@ -230,6 +247,21 @@ describe("createHandedClose", () => {
     close.ended(failed, chief, false);
     expect(record.closedBy).toBeUndefined();
     close.ended(work({}), chief, false);
+    expect(record).toMatchObject(closedAt(1_000_000));
+  });
+
+  it("closes the standing work thread into the archive when its work is done, and brings it back for the next work there", () => {
+    const { record, start, write } = world({ openedBy: opened({ kind: "work" }) });
+    start().ended(work({}), chief, false);
+    expect(record).toMatchObject(closedAt(1_000_000));
+    write({ role: "bot", roomRequest: { id: "h2", phase: "request" } });
+    expect(record.archivedAt).toBeUndefined();
+    expect(record.closedBy).toBeUndefined();
+  });
+
+  it("closes a standing work thread whose bot still waits on something, but leaves it in the sidebar", () => {
+    const { record, start } = world({ openedBy: opened({ kind: "work" }) }, { working: false, waitArmed: true });
+    start().ended(work({}), chief, false);
     expect(record.closedBy?.botId).toBe("chief");
     expect(record.archivedAt).toBeUndefined();
   });
