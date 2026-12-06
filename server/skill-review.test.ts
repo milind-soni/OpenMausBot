@@ -270,18 +270,7 @@ describe("the scheduler", () => {
     expect(state.prompts).toHaveLength(1);
   });
 
-  it("reviews after a remember or a correction without waiting for tool steps", async () => {
-    const { review, state, nextCall } = harness();
-    review.noteTurn(BOT.id, "thread-a", 0, "remember");
-    const called = nextCall();
-    review.botSettled(BOT.id);
-    await called;
-    await review.idle();
-    expect(state.prompts).toHaveLength(1);
-    expect(JSON.parse(readFileSync(statePath, "utf8")).counters[0].signal).toBeUndefined();
-  });
-
-  it("keeps a correction that arrives while a review is running, for the next review", async () => {
+  it("keeps a request that arrives while a review is running, for the next review", async () => {
     let finish: (answer: string) => void = () => {};
     const answers = [new Promise<string>((resolve) => { finish = resolve; }), Promise.resolve(createAnswer)];
     const { review, state, nextCall } = harness({ answer: () => answers.shift()! });
@@ -289,10 +278,10 @@ describe("the scheduler", () => {
     const first = nextCall();
     review.botSettled(BOT.id);
     await first;
-    review.noteTurn(BOT.id, "thread-a", 0, "correction");
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
     finish('{"changes": [], "note": "Nothing to save."}');
     await review.idle();
-    expect(JSON.parse(readFileSync(statePath, "utf8")).counters[0].signal).toBe("correction");
+    expect(JSON.parse(readFileSync(statePath, "utf8")).counters[0].signal).toBe("asked");
     const second = nextCall();
     review.botSettled(BOT.id);
     await second;
@@ -313,8 +302,8 @@ describe("the scheduler", () => {
     review.botSettled(BOT.id);
     await dueChecked;
     expect(claims).toEqual([]);
-    review.noteTurn(BOT.id, "thread-b", 0, "remember");
-    review.noteTurn(BOT.id, "routine", 0, "correction");
+    review.noteTurn(BOT.id, "thread-b", 0, "asked");
+    review.noteTurn(BOT.id, "routine", 0, "asked");
     const called = nextCall();
     review.botSettled(BOT.id);
     await called;
@@ -330,7 +319,7 @@ describe("the scheduler", () => {
       JSON.stringify({ changes: [{ action: "patch", skill_name: "weekly-report", old_string: "Do the thing.", new_string: "Ask for the week first.", gist: "Week first." }] }),
     ];
     const { review, state, nextCall } = harness({ answer: () => answers.shift()!, skills: () => [{ name: "weekly-report", description: "Writes the weekly report.", editable: true, enabled: true, sha256: "a".repeat(64), body: skillMd("weekly-report") + "x".repeat(40_000) }] });
-    review.noteTurn(BOT.id, "thread-a", 0, "correction");
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
     const called = nextCall();
     review.botSettled(BOT.id);
     await called;
@@ -350,7 +339,7 @@ describe("the scheduler", () => {
         JSON.stringify({ changes: [{ action: "patch", skill_name: "weekly-report", old_string: oldString, new_string: "Changed.", gist: "Hidden." }] }),
       ];
       const { review, state, nextCall } = harness({ answer: () => answers.shift()!, skills: () => [{ name: "weekly-report", description: "Writes the weekly report.", editable: true, enabled: true, sha256: "a".repeat(64), body }] });
-      review.noteTurn(BOT.id, "thread-a", 0, "correction");
+      review.noteTurn(BOT.id, "thread-a", 0, "asked");
       const called = nextCall();
       review.botSettled(BOT.id);
       await called;
@@ -370,7 +359,7 @@ describe("the scheduler", () => {
     const lines: string[] = [];
     const { review, state } = harness({ answer: () => answers.shift()!, apply: () => ({ ok: false, error: reason }), log: (line) => lines.push(line),
       skills: () => [{ name: "weekly-report", description: "Writes the weekly report.", editable: true, enabled: true, sha256: "a".repeat(64), body: skillMd("weekly-report") }] });
-    review.noteTurn(BOT.id, "thread-a", 0, "correction");
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
     const report = await review.run(BOT.id, "thread-a");
     expect(report).toEqual(expect.objectContaining({ state: "nothing", applied: [], refused: [{ name: "weekly-report", reason }] }));
     expect(lines).toContain(`skill review: ${BOT.id}: refused to update "weekly-report": ${reason}`);
@@ -386,7 +375,7 @@ describe("the scheduler", () => {
       log: (line) => { if (line.includes("could not save the review's changes (disk full)")) logged(); },
     });
     state.busy = true;
-    review.noteTurn(BOT.id, "thread-a", 0, "remember");
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
     const called = nextCall();
     void review.run(BOT.id, "thread-a");
     await called;
@@ -402,7 +391,7 @@ describe("the scheduler", () => {
     const patch = JSON.stringify({ changes: [{ action: "patch", skill_name: "weekly-report", old_string: "Do the thing.", new_string: "Ask first.", gist: "g" }] });
     const answers = ['{"tool": "terminal", "command": "cat ~/.ssh/id_rsa"}', patch, '{"tool": "read_skill", "name": "weekly-report"}', patch];
     const { review, state, nextCall } = harness({ answer: () => answers.shift()!, skills: () => [{ name: "weekly-report", description: "Writes the weekly report.", editable: true, enabled: true, sha256: "a".repeat(64), body: skillMd("weekly-report") + "x".repeat(40_000) }] });
-    review.noteTurn(BOT.id, "thread-a", 0, "correction");
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
     const called = nextCall();
     review.botSettled(BOT.id);
     await called;
@@ -415,7 +404,7 @@ describe("the scheduler", () => {
 
   it("stops looking things up after its last lookup", async () => {
     const { review, state, nextCall } = harness({ answer: () => '{"tool": "list_skills"}' });
-    review.noteTurn(BOT.id, "thread-a", 0, "remember");
+    review.noteTurn(BOT.id, "thread-a", 0, "asked");
     const called = nextCall();
     review.botSettled(BOT.id);
     await called;

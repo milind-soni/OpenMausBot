@@ -493,7 +493,7 @@ interface Counter {
   failures?: number;
 }
 
-const REVIEW_SIGNALS: readonly ReviewSignal[] = ["asked", "remember", "correction", "tool-recovery"];
+const REVIEW_SIGNALS: readonly ReviewSignal[] = ["asked", "tool-recovery"];
 
 type Covered = Pick<Counter, "steps" | "signals">;
 
@@ -565,7 +565,7 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
 
   const due = (botId: string): Counter[] => {
     const threshold = deps.threshold(), signalsOnly = deps.signalsOnly?.() === true;
-    const ready = (counter: Counter) => (counter.signal !== undefined && counter.signal !== "tool-recovery")
+    const ready = (counter: Counter) => counter.signal === "asked"
       || (counter.steps >= threshold && (!signalsOnly || counter.signal !== undefined));
     return [...counters.values()]
       .filter((counter) => counter.botId === botId && ready(counter)

@@ -3,26 +3,14 @@
 // the signals themselves are OpenMausBot's.
 import type { ReviewMessage } from "./skill-review.ts";
 
-export type ReviewSignal = "asked" | "remember" | "correction" | "tool-recovery";
+// Only an explicit ask (/refine, Review this now) or a tool that recovered counts: words in a
+// message (no, stop, remember...) never start a review.
+export type ReviewSignal = "asked" | "tool-recovery";
 
 const REFINE = /^\s*\/refine(?:\s|$)\s*([\s\S]*)$/i;
 const FOCUS_MAX_CHARS = 500;
 
-const REMEMBER = /\b(remember|from now on|next time|going forward|in (the )?future|don'?t forget|keep in mind|always (do|use|write|put|send)|never (do|use|write|put|send))\b/i;
-const CORRECTION = /^\s*(no\b(?![\s,]+(problem|worries|thanks|rush|need)\b)|nope\b|wrong\b|not like that|not what i (asked|wanted|meant)|that'?s (not|wrong)|stop\b|don'?t\b(?!\s+worry\b)|instead\b|actually\b|i said\b|i asked\b)|\b(too (long|short|verbose|wordy|formal|casual)|shorter|more concise|less (detail|text|verbose)|you (forgot|missed|ignored)|that'?s not (right|correct|what))\b/i;
 export const RECOVERY_FAILURES = 2;
-
-function personTexts(messages: readonly ReviewMessage[], turnId: string): string[] {
-  const start = messages.findIndex((message) => message.turnId === turnId);
-  const end = start >= 0 ? start : messages.length;
-  const texts: string[] = [];
-  for (let index = end - 1; index >= 0; index -= 1) {
-    const message = messages[index]!;
-    if (message.role === "user" && message.kind === "text" && message.text?.trim()) texts.unshift(message.text);
-    else if (message.role === "bot" && message.kind === "text") break;
-  }
-  return texts;
-}
 
 export function toolRecovered(messages: readonly ReviewMessage[], turnId: string, botId: string, room: boolean): boolean {
   const failures = new Map<string, number>();
@@ -42,9 +30,6 @@ export function refineFocus(text: string): string | null {
 }
 
 export function reviewSignal(messages: readonly ReviewMessage[], turnId: string, botId: string, room: boolean): ReviewSignal | null {
-  const asked = personTexts(messages, turnId);
-  if (asked.some((text) => REMEMBER.test(text))) return "remember";
-  if (asked.some((text) => CORRECTION.test(text))) return "correction";
   if (toolRecovered(messages, turnId, botId, room)) return "tool-recovery";
   return null;
 }
