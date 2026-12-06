@@ -232,6 +232,44 @@ test("the running AppImage is never removed before its replacement is in place",
   assert.deepEqual(readdirSync(workspace), [basename(launched)], "a partial download was left behind");
 });
 
+test("a Windows restart installs only after deferred desktop cleanup", async (t) => {
+  const autoUpdater = new EventEmitter();
+  const load = Module._load;
+  Module._load = (request, ...rest) => request === "electron" ? { autoUpdater } : load(request, ...rest);
+  t.after(() => { Module._load = load; });
+  const { NsisUpdater, BaseUpdater } = createRequire(import.meta.url)("./vendor/electron-updater.cjs");
+  const events = [];
+  autoUpdater.once("before-quit-for-update", () => events.push("release lock"));
+  const app = new EventEmitter();
+  let completeShutdown;
+  const shutdown = new Promise((resolve) => { completeShutdown = resolve; });
+  const updater = {
+    installerPath: "fixture.exe",
+    downloadedUpdateHelper: { downloadedFileInfo: {} },
+    autoInstallOnAppQuit: true,
+    _logger: { info() {}, warn() {} },
+    install: BaseUpdater.prototype.install,
+    doInstall: NsisUpdater.prototype.doInstall,
+    dispatchError: (error) => assert.fail(error),
+    spawnLog: async (_path, args) => { events.push(args); },
+    app: {
+      onQuit: (handler) => app.once("quit", handler),
+      quit: () => { events.push("requested quit"); void shutdown.then(() => app.emit("quit", 0)); },
+    },
+  };
+  BaseUpdater.prototype.addQuitHandler.call(updater);
+
+  NsisUpdater.prototype.quitAndInstall.call(updater, true, true);
+  NsisUpdater.prototype.quitAndInstall.call(updater, true, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, ["requested quit"]);
+
+  events.push("cleaned up");
+  completeShutdown();
+  await shutdown;
+  assert.deepEqual(events, ["requested quit", "cleaned up", "release lock", ["--updated", "/S", "--force-run"]]);
+});
+
 const xvfb = process.platform === "linux" && !process.env.DISPLAY
   ? spawnSync("which", ["xvfb-run"], { encoding: "utf8" }).stdout?.trim()
   : "";
