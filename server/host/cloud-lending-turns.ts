@@ -26,7 +26,7 @@ export interface CloudLendingTurnsDeps {
   routineRunIsOwners(run: RoutineRun, botId: string, threadId: string): boolean;
   /** Someone else's turn changed this bot's memory since the owner last reviewed it. */
   memoryChangedBySomeoneElse(botId: string): boolean;
-  routines(): (Pick<RoutineManager, "listRoutines"> & Partial<Pick<RoutineManager, "routineById">>) | null;
+  routines(): (Pick<RoutineManager, "listRoutines"> & Partial<Pick<RoutineManager, "routineHeld">>) | null;
   routineAuthors: { authored(id: string, routine: Routine): boolean } | null;
   lentPlatform(): Parameters<typeof deviceWord>[0];
   /** The owner's card, which lifts a lock for a line of theirs; none on a team. */
@@ -227,20 +227,16 @@ export function createCloudLendingTurns(deps: CloudLendingTurnsDeps) {
     return deps.cloudHome && conversationGate(capability) === null;
   }
 
-  const lookedUp = new Map<string, ReturnType<RoutineManager["listRoutines"]>[number] | undefined>();
   function cloudReportFromOthers(line: Message): boolean {
     if (line.webhookPost) return true;
     const routineId = line.automation?.routineId ?? (line.kind === "routine.run" ? line.routineRun?.routineId : undefined);
     if (!routineId) return false;
-    // A conversation is read line by line, and one routine can have thousands of lines in it. The routine is looked up
-    // once for the rest of this synchronous read only (who wrote it is still asked each time), so no later change is missed.
-    if (!lookedUp.has(routineId)) {
-      if (lookedUp.size === 0) queueMicrotask(() => lookedUp.clear());
-      const manager = deps.routines();
-      lookedUp.set(routineId, manager?.routineById ? manager.routineById(routineId) : manager?.listRoutines().find((candidate) => candidate.id === routineId));
-    }
+    // Asked for every line of a conversation, and a routine can have thousands of lines in one: the routine is read as it is
+    // held at this moment, with nothing kept between lines and none of the list's health worked out (who wrote it rests on
+    // what it says and where it runs, never on its health).
+    const manager = deps.routines();
     // An outside event's run belongs to no routine, so its words are never the owner's.
-    const routine = lookedUp.get(routineId);
+    const routine = manager?.routineHeld ? manager.routineHeld(routineId) : manager?.listRoutines().find((candidate) => candidate.id === routineId);
     return !routine || deps.routineAuthors?.authored(routine.id, routine) !== true;
   }
 

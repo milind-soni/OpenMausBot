@@ -34,6 +34,9 @@ export function createInternalThreadRoutes(deps: {
   mainThreadTasks(botId: string): TaskRecord[];
   /** A turn that may use the lent Mac sees only owner-only conversations: a title is words too. */
   shown(threadId: string): boolean;
+  /** The same answer for one pass over many threads made without a pause: what does not depend on the thread (may this
+   * turn use the lent computer) is worked out once for the pass, not once per thread. Never kept past the pass. */
+  shownIn?(): (threadId: string) => boolean;
   threadBusy(botId: string, threadId: string): boolean;
   queuedThreadPosition(botId: string, threadId: string): number | null;
   /** `showTitle`: the caller is the receiver, so its own busy threads it may see can be named. */
@@ -49,13 +52,14 @@ export function createInternalThreadRoutes(deps: {
         return json(res, 403, { error: "source conversation does not belong to sender" });
       }
       const visible: { bot: BotRecord; task: TaskRecord; openedAt: number; openedBy?: string }[] = [];
+      const shown = deps.shownIn?.() ?? deps.shown;
       for (const task of store.tasks(from.id)) {
-        if (deps.shown(task.threadId)) visible.push({ bot: from, task, openedAt: task.openedBy?.at ?? task.createdAt });
+        if (shown(task.threadId)) visible.push({ bot: from, task, openedAt: task.openedBy?.at ?? task.createdAt });
       }
       for (const peer of reachablePeers(store.bots, from)) {
         for (const task of store.tasks(peer.id)) {
           const opener = task.openedBy;
-          if (!opener || !deps.shown(task.threadId)) continue;
+          if (!opener || !shown(task.threadId)) continue;
           const mine = opener.botId === from.id;
           if (!mine && !chiefTidies(from, task, store.bot(opener.botId), peer)) continue;
           visible.push({ bot: peer, task, openedAt: opener.at, ...(mine ? {} : { openedBy: opener.name }) });
@@ -139,7 +143,7 @@ export function createInternalThreadRoutes(deps: {
       }
       if (method === "GET") {
         const folders = store.bot(from.id)?.projects ?? [];
-        const own = store.tasks(from.id).filter((one) => one.projectId && deps.shown(one.threadId));
+        const shown = deps.shownIn?.() ?? deps.shown, own = store.tasks(from.id).filter((one) => one.projectId && shown(one.threadId));
         return json(res, 200, {
           folders: folders.map((folder) => ({
             ...folder, threads: own.filter((one) => one.projectId === folder.id).map((one) => ({ threadId: one.threadId, title: one.title })),
