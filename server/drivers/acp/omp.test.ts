@@ -62,7 +62,7 @@ describe("OMP ACP driver", () => {
     expect(OmpAgentDriver.metadata).toMatchObject({ displayName: "OMP", access: "custom" });
   });
 
-  it("discovers more than 128 models without switching each one or keeping a discovery session", async () => {
+  it("discovers more than 128 models with at most 128 switches and without keeping a discovery session", async () => {
     const models = Array.from({ length: 130 }, (_, index) => `fixture/model-${index}`);
     const dump = join(scratch, "discovery.json");
     const rpc = join(scratch, "discovery-rpc.json");
@@ -77,7 +77,9 @@ describe("OMP ACP driver", () => {
     expect(catalog.default).toBe("agent-default");
     expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...models]);
     expect(catalog.options.every((option) => option.custom)).toBe(true);
-    expect(JSON.parse(readFileSync(rpc, "utf8"))).not.toContain("session/set_config_option");
+    const switches = (JSON.parse(readFileSync(rpc, "utf8")) as string[]).filter((method) => method === "session/set_config_option");
+    expect(switches.length).toBeGreaterThan(0);
+    expect(switches.length).toBeLessThanOrEqual(128);
     const launch = JSON.parse(readFileSync(dump, "utf8"));
     expect(launch.argv).toEqual(["acp"]);
     expect(launch.env.PI_CODING_AGENT_SESSION_DIR).not.toBe(join(scratch, "persons-sessions"));

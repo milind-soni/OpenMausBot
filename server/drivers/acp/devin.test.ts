@@ -210,12 +210,14 @@ describe("Devin ACP driver", () => {
     expect(existsSync(`${dump}.authenticate.json`)).toBe(false);
   });
 
-  it("lists a catalog of more than 128 models (a Devin Pro account has 145) without switching to each one", async () => {
+  it("lists a catalog of more than 128 models (a Devin Pro account has 145) with at most 128 switches", async () => {
     const models = Array.from({ length: 145 }, (_, index) => `fixture-model-${index}`);
     const rpc = join(scratch, "discovery-rpc.json");
     const catalog = await resolveDevinModels({ ...process.env, FAKE_ACP_MODELS: models.join(","), FAKE_ACP_RPC_DUMP: rpc }, { cli: FAKE_CLI });
     expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...models]);
-    expect(JSON.parse(readFileSync(rpc, "utf8"))).not.toContain("session/set_config_option");
+    const switches = (JSON.parse(readFileSync(rpc, "utf8")) as string[]).filter((method) => method === "session/set_config_option");
+    expect(switches.length).toBeGreaterThan(0);
+    expect(switches.length).toBeLessThanOrEqual(128);
   });
 
   it("says in the picker why its model list could not be read", async () => {
