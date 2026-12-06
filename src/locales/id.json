@@ -7222,7 +7222,7 @@
   "call.live.provider": "Layanan",
   "call.live.provider.openai": "OpenAI",
   "call.live.provider.codex": "Codex (masuk dengan ChatGPT)",
-  "call.live.disclosureCodex": "Panggilan desktop ini menggunakan sesi masuk Codex CLI Anda dan mengirim audio mikrofon Anda, balasan lisan bot, serta info singkat progres pekerjaan ke OpenAI. Setujui tindakan di percakapan.",
+  "call.live.disclosureCodex": "Panggilan ini menggunakan sesi masuk Codex CLI di server Anda sendiri dan mengirim audio mikrofon Anda, balasan lisan bot, serta info singkat progres pekerjaan ke OpenAI. Setujui tindakan di percakapan.",
   "call.live.provider.azure": "Azure OpenAI",
   "call.live.azureEndpoint": "Endpoint resource Azure",
   "call.live.azureDeployment": "Nama deployment GPT-Live",

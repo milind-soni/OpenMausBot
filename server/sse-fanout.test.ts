@@ -93,15 +93,17 @@ describe("deliverSseFrame", () => {
   });
 });
 
-it("delivers ephemeral Codex progress to local admin windows", () => {
+it("delivers ephemeral Codex progress to admin app windows, including a signed-in remote browser", () => {
   const window = (overrides: Partial<{ admin: boolean; appWindow: boolean; sessionId: string; pushKey: string }> = {}) => ({
     send: vi.fn(() => true), admin: true, appWindow: true, ...overrides,
   });
   const local = window();
-  const other = [window({ admin: false }), window({ appWindow: false }), window({ sessionId: "remote" }), window({ pushKey: "companion:phone" })];
+  const remote = window({ sessionId: "remote" });
+  const other = [window({ admin: false }), window({ appWindow: false }), window({ pushKey: "companion:phone" })];
   const frame = { kind: "live.codex.progress", callId: "call", text: "Checking the result" } as const;
-  deliverLiveCodexProgress([local, ...other], frame);
+  deliverLiveCodexProgress([local, remote, ...other], frame);
   expect(local.send).toHaveBeenCalledWith("live.codex.progress", JSON.stringify(frame));
+  expect(remote.send).toHaveBeenCalledWith("live.codex.progress", JSON.stringify(frame));
   for (const client of other) expect(client.send).not.toHaveBeenCalled();
 });
 

@@ -12526,7 +12526,7 @@
   "skills.library.importFileDone": "Importata 1 abilità, disattivata per la revisione.",
   "skills.library.importFileFailed": "Impossibile importare {names}.",
   "call.live.provider.codex": "Codex (accesso ChatGPT)",
-  "call.live.disclosureCodex": "Questa chiamata desktop usa l'accesso alla CLI Codex e invia a OpenAI l'audio del microfono, le risposte parlate del bot e brevi aggiornamenti sul lavoro. Approva le azioni nella chat.",
+  "call.live.disclosureCodex": "Questa chiamata usa l'accesso alla CLI Codex del tuo server e invia a OpenAI l'audio del microfono, le risposte parlate del bot e brevi aggiornamenti sul lavoro. Approva le azioni nella chat.",
   "webPanels.settings.renamePage": "Rinomina pannello",
   "webPanels.settings.renameName": "Nuovo nome",
   "apiInstances.noShellHint": "I bot su questo motore non hanno terminale né file propri. Per tenerli mentre usi un gateway, aggiungilo come endpoint personalizzato Claude o Codex.",
