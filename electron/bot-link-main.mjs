@@ -200,7 +200,7 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
       }
       if (wanted() && !mine.signedOut && (justOn || !mine.asleep)) { if (justOn || (now() >= retryAt && await awakeNow() !== null)) await tryPair(justOn); }
       // Off, with nothing linked and nothing left to tell a Cloud: the timer has no more to do until something changes.
-      else idle = off && !(Array.isArray(state.ended) && state.ended.length);
+      else idle = off && !(Array.isArray(state.ended) && state.ended.length) && !serverLinks?.linked();
       return;
     }
     const otherCloud = Boolean(mine.origin && state.origin && mine.origin !== state.origin), otherAccount = Boolean(mine.account && state.account && mine.account !== state.account);

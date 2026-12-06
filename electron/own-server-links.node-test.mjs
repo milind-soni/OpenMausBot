@@ -37,7 +37,7 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     switchedOff: () => !the.switch,
     chosen: () => the.switch,
     localRequest: async (route, init = {}) => {
-      if (route === "/api/config") { localCalls.push({ method: "GET", route }); return answer(200, { features: { placesWorkTogether: the.flag } }); }
+      if (route === "/api/config") { localCalls.push({ method: "GET", route }); if (the.flag === null) throw new Error("not answering"); return answer(200, { features: { placesWorkTogether: the.flag } }); }
       if (route === IDENTITY) return answer(200, { environmentId: SELF, label: "Sam's Mac" });
       const sent = init.body ? JSON.parse(init.body) : undefined;
       localCalls.push({ method: init.method ?? "GET", route, ...(sent ? { body: sent } : {}) });
@@ -339,4 +339,43 @@ test("a link to a server that needs pairing again is paired again over this wind
   h.the.clock += 60_000;
   await h.look();
   assert.equal(h.asked.length, refused);
+});
+
+test("the switch off ends a server's link even while the flag cannot be read just now", async (t) => {
+  const h = harness();
+  t.after(() => h.main.close());
+  await h.look();
+  assert.equal(h.the.links.size, 1);
+  h.the.flag = null;
+  h.the.switch = false;
+  h.the.clock += 2 * 60_000;
+  await h.look();
+  assert.equal(h.the.links.size, 0);
+});
+
+test("a server whose saved entry went while the app was closed is unlinked at the first look that lists the places", async (t) => {
+  const h = harness();
+  t.after(() => h.main.close());
+  await h.look();
+  assert.equal(h.the.links.size, 1);
+  // The app again, with that server forgotten: the one list has never listed it in this run.
+  const again = harness({ entries: [], places: [] });
+  t.after(() => again.main.close());
+  await again.look();
+  again.the.links = h.the.links;
+  await again.look();
+  assert.equal(again.the.links.size, 0);
+  assert.deepEqual(again.toServers(), [], "with no saved entry nothing is asked there");
+});
+
+test("a link that needs pairing again is not paired while its place is not ready", async (t) => {
+  const h = harness();
+  t.after(() => h.main.close());
+  await h.look();
+  [...h.the.links.values()][0].needsPairing = true;
+  h.the.places = [{ ...h.the.places[0], state: "signed-out" }];
+  const since = h.asked.length;
+  await h.look();
+  assert.deepEqual(h.asked.slice(since), []);
+  assert.equal(h.the.links.size, 1);
 });

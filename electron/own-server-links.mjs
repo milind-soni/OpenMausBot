@@ -151,6 +151,8 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
   /** Brings every server link in line with the flag, the switch, the one list and the tunnels. `off`: the switch is off. */
   async function reconcile(state, { off = false } = {}) {
     known = serverLinks(state);
+    // The switch off ends every link, whatever the flag reads.
+    if (off) { for (const link of known) await end(link, "the switch is off"); return; }
     const list = own();
     const places = list?.places?.() ?? null;
     // Nothing linked and no server listed: nothing to ask, not even the flag.
@@ -158,10 +160,7 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     const on = await flagOn();
     // Unknown (this computer's server did not answer just now): left as it is.
     if (on === null) return;
-    if (!on || off) {
-      for (const link of known) await end(link, on ? "the switch is off" : "the flag is off");
-      return;
-    }
+    if (!on) { for (const link of known) await end(link, "the flag is off"); return; }
     if (Array.isArray(places)) for (const place of places) if (typeof place?.key === "string") listed.add(place.key);
     const byKey = new Map((places ?? []).map((place) => [place.key, place]));
     const linkedKeys = new Set();
@@ -172,7 +171,8 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
       if (link.changed) { await end(link, "another server answers at its address", { tell: false }); retryAt.set(key, now() + SERVER_RETRY_MS); continue; }
       // Not known yet in this run (the list is still being read): left as it is.
       if (!places) continue;
-      if (!place) { if (listed.has(key)) await end(link, "it is no longer listed as yours"); continue; }
+      // No longer listed in this run, or its saved entry is gone (forgotten while the app was closed).
+      if (!place) { if (listed.has(key) || !entryAt(link)) await end(link, "it is no longer listed as yours"); continue; }
       if (place.off) { await end(link, "it is turned off"); continue; }
       const at = list.place(key), entry = at ? entryOf(at.id) : null;
       if (!entry || entry.origin !== link.origin || link.environmentId !== place.environmentId || Boolean(entry.ssh) !== (link.via === "tunnel")) { await end(link, "its address or identity changed"); continue; }
@@ -186,7 +186,7 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
           continue;
         }
       }
-      if (link.needsPairing && now() >= (retryAt.get(key) ?? -Infinity)) await tryPair(place, entry);
+      if (link.needsPairing && place.state === "ready" && now() >= (retryAt.get(key) ?? -Infinity)) await tryPair(place, entry);
     }
     if (!places) return;
     for (const place of places) {
@@ -226,5 +226,7 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     },
     /** The person turned the switch on again: every server is asked again now. */
     retryNow() { retryAt.clear(); },
+    /** How many server links this computer's server held at the last look, less those ended since. */
+    linked: () => known.length,
   };
 }
