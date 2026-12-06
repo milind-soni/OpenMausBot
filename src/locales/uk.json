@@ -4863,6 +4863,7 @@
   "placeMove.line.finishing": "Завершуємо перенесення бота {bot} на {place}…",
   "placeMove.line.cancelling": "Скасовуємо перенесення бота {bot} на {place}…",
   "placeMove.line.done": "{bot} тепер живе на {place}.",
+  "placeMove.line.doneBack": "{bot} знову на цьому комп'ютері.",
   "placeMove.line.failed": "Перенести бота {bot} на {place} поки не вдалося. Бот досі тут і працює.",
   "placeMove.cancel": "Скасувати перенесення",
   "placeMove.open": "Відкрити {place}",

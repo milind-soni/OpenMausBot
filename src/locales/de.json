@@ -5016,6 +5016,7 @@
   "placeMove.line.finishing": "Umzug von {bot} auf {place} wird abgeschlossen…",
   "placeMove.line.cancelling": "Umzug von {bot} auf {place} wird abgebrochen…",
   "placeMove.line.done": "{bot} wohnt jetzt auf {place}.",
+  "placeMove.line.doneBack": "{bot} ist zurück auf diesem Computer.",
   "placeMove.line.failed": "{bot} konnte noch nicht auf {place} umziehen. Der Bot ist weiter hier und arbeitet.",
   "placeMove.cancel": "Umzug abbrechen",
   "placeMove.open": "{place} öffnen",

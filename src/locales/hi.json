@@ -4449,6 +4449,7 @@
   "placeMove.line.finishing": "{bot} का {place} पर जाना पूरा हो रहा है…",
   "placeMove.line.cancelling": "{bot} का {place} पर जाना रद्द हो रहा है…",
   "placeMove.line.done": "{bot} अब {place} पर रहता है।",
+  "placeMove.line.doneBack": "{bot} इस कंप्यूटर पर वापस आ गया है।",
   "placeMove.line.failed": "{bot} अभी {place} पर नहीं जा सका। वह अभी यहीं है और काम कर रहा है।",
   "placeMove.cancel": "ले जाना रद्द करें",
   "placeMove.open": "{place} खोलें",

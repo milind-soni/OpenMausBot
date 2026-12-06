@@ -6663,6 +6663,7 @@
   "placeMove.line.finishing": "{bot} botunun {place} sunucusuna taşınması tamamlanıyor…",
   "placeMove.line.cancelling": "{bot} botunun {place} sunucusuna taşınması iptal ediliyor…",
   "placeMove.line.done": "{bot} artık {place} sunucusunda yaşıyor.",
+  "placeMove.line.doneBack": "{bot} bu bilgisayara geri döndü.",
   "placeMove.line.failed": "{bot} botu henüz {place} sunucusuna taşınamadı. Hâlâ burada ve çalışıyor.",
   "placeMove.cancel": "Taşımayı iptal et",
   "placeMove.open": "{place} sunucusunu aç",

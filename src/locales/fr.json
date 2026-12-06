@@ -4591,6 +4591,7 @@
   "placeMove.line.finishing": "Fin du déplacement de {bot} vers {place}…",
   "placeMove.line.cancelling": "Annulation du déplacement de {bot} vers {place}…",
   "placeMove.line.done": "{bot} vit maintenant sur {place}.",
+  "placeMove.line.doneBack": "{bot} est de retour sur cet ordinateur.",
   "placeMove.line.failed": "{bot} n'a pas encore pu être déplacé vers {place}. Il est toujours ici et il fonctionne.",
   "placeMove.cancel": "Annuler le déplacement",
   "placeMove.open": "Ouvrir {place}",

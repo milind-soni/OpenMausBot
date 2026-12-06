@@ -7171,6 +7171,7 @@
   "placeMove.line.finishing": "Terminando el traslado de {bot} a {place}…",
   "placeMove.line.cancelling": "Cancelando el traslado de {bot} a {place}…",
   "placeMove.line.done": "{bot} ahora vive en {place}.",
+  "placeMove.line.doneBack": "{bot} está de vuelta en este equipo.",
   "placeMove.line.failed": "{bot} todavía no pudo moverse a {place}. Sigue aquí y funcionando.",
   "placeMove.cancel": "Cancelar traslado",
   "placeMove.open": "Abrir {place}",

@@ -31,9 +31,12 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  *   now?(): number,
  *   timers?: { set(work: () => void, ms: number): unknown, clear(timer: unknown): void },
  *   log?(line: string): void,
+ *   installation?(): Promise<string | null>,
  * }} deps `ready`: My Cloud is there to move to. `lease`: one computer at a time runs the heavy part of a move there.
+ * `installation`: this computer as My Cloud names it, so a bot that came back from My Cloud goes there again onto the line
+ * it left, held as coming back and made live at the switch, never live in neither place.
  */
-export function createBotMove({ journal, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {} }) {
+export function createBotMove({ journal, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {}, installation = async () => null }) {
   const moves = () => parseTeamMoves(journal.read()).moves;
   const note = (id, change) => {
     const kept = parseTeamMoves(journal.read());
@@ -64,6 +67,20 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       token = asked.body.scope;
       return token;
     };
+    const label = async () => String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim().slice(0, 80) || "this computer";
+    const self = async () => { const mine = await installation(); return { id: mine ? `computer-${mine}` : null }; };
+    /** A bot that came back here from My Cloud left its line there: that line is held as coming back before anything is
+     * copied, so the copy brings it up to date rather than writing into a line that stays hidden. */
+    async function holdLines() {
+      const { id: team } = await self();
+      if (!team) return;
+      const there = await session(), name = await label(), returning = [];
+      for (const id of ids()) {
+        const held = await there.call("POST", `/api/bot-moves/${id}`, { v: 1, state: "returning", team: { id: team, name } });
+        if (held.ok && held.body?.movedTo?.back) returning.push(id);
+      }
+      note(move.bot.id, { returning: returning.length ? returning : undefined });
+    }
     return {
       engine: {
         move: async (options) => send.move({ final: options?.final === true, scope: await scope() }),
@@ -98,6 +115,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
             log(`bot move: waiting for ${other.name || "another computer"} to finish moving to My Cloud`);
             await sleep(QUEUE_POLL_MS);
           }
+          await holdLines();
           return { name: move.bot.name };
         },
         /** My Cloud switches on what was on here, and keeps which computer the bots came from. */
@@ -110,7 +128,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
             const answer = await there.call(change.method, change.route, change.body);
             if (!answer.ok && answer.status !== 404) throw Object.assign(new Error(answer.body?.error ?? "My Cloud did not switch on an automation."), { status: answer.status });
           }
-          const computer = String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim() || "this computer";
+          const computer = await label();
+          for (const id of list(current().returning)) {
+            const live = await there.call("POST", `/api/bot-moves/${id}`, { v: 1, state: "arrived", team: { id: (await self()).id, name: computer }, on: [] });
+            if (!live.ok) throw Object.assign(new Error(live.body?.error ?? "My Cloud did not take the bot back."), { status: live.status });
+          }
           const webhooks = held.flatMap((key) => (key.startsWith("webhook:") ? [key.slice("webhook:".length)] : []));
           const arrived = await there.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks });
           if (!arrived.ok) throw Object.assign(new Error(arrived.body?.error ?? "My Cloud did not finish the move."), { status: arrived.status });

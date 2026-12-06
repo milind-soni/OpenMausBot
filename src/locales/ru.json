@@ -7916,6 +7916,7 @@
   "placeMove.line.finishing": "Завершаем перенос бота {bot} на {place}…",
   "placeMove.line.cancelling": "Отменяем перенос бота {bot} на {place}…",
   "placeMove.line.done": "{bot} теперь живёт на {place}.",
+  "placeMove.line.doneBack": "{bot} снова на этом компьютере.",
   "placeMove.line.failed": "Перенести бота {bot} на {place} пока не удалось. Бот по-прежнему здесь и работает.",
   "placeMove.cancel": "Отменить перенос",
   "placeMove.open": "Открыть {place}",

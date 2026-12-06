@@ -6843,6 +6843,7 @@
   "placeMove.line.finishing": "Đang hoàn tất việc chuyển {bot} sang {place}…",
   "placeMove.line.cancelling": "Đang hủy việc chuyển {bot} sang {place}…",
   "placeMove.line.done": "{bot} giờ ở trên {place}.",
+  "placeMove.line.doneBack": "{bot} đã trở lại máy tính này.",
   "placeMove.line.failed": "{bot} chưa chuyển được sang {place}. Bot vẫn ở đây và vẫn làm việc.",
   "placeMove.cancel": "Hủy chuyển",
   "placeMove.open": "Mở {place}",

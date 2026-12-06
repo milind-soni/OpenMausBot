@@ -243,7 +243,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   const choice = jsonFile(() => join(dirname(journalFile()), "one-home-choice.json"));
   const botsHere = async () => choosable((await local.json("/api/bots?messages=0"))?.bots);
   const cloudTakesBots = () => { const cloud = oneHomeCloud(account()?.state()); return Boolean(cloud?.origin && cloud.moves && !cloud.ended); };
-  botMove = createBotMove({ journal: jsonFile(() => join(dirname(journalFile()), "bot-moves.json")), local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(),
+  botMove = createBotMove({ journal: jsonFile(() => join(dirname(journalFile()), "bot-moves.json")), local, send, session: () => moveSession.open(target()), ready: cloudTakesBots, lend, log, onChange: () => send.publish(), installation,
     lease: createMoveLease({ session: () => moveSession.open(target()), holder: installation, log, label: async () => String((await local.json("/api/cloud-connections").catch(() => null))?.computer?.label ?? "") }) });
   // One bot to a server of the person's own, or back here from one or from My Cloud (place-move-main.mjs), behind its
   // switch. A bot coming back from My Cloud has an owner session of its own there, kept for the whole move.

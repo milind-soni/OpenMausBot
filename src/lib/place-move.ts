@@ -126,7 +126,7 @@ export function targetLine(target: PlaceMoveTarget): string | null {
 /** One move's line: how it goes, or what happened and what to do. */
 export function placeMoveLine(view: PlaceMoveView): { kind: "sending" | "failed" | "done"; text: string } {
   const names = { bot: view.bot.name, place: view.to.name };
-  if (view.state === "done") return { kind: "done", text: t("placeMove.line.done", names) };
+  if (view.state === "done") return { kind: "done", text: view.to.key === HERE ? t("placeMove.line.doneBack", names) : t("placeMove.line.done", names) };
   if (view.state === "failed" || view.state === "refused" || view.state === "waiting") {
     return { kind: "failed", text: view.error ?? (view.from ? t("placeMove.line.failedBack", { ...names, from: view.from.name }) : t("placeMove.line.failed", names)) };
   }

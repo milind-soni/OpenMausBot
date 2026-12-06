@@ -13364,6 +13364,7 @@
   "placeMove.line.finishing": "Finishing {bot}'s move to {place}…",
   "placeMove.line.cancelling": "Cancelling {bot}'s move to {place}…",
   "placeMove.line.done": "{bot} lives on {place} now.",
+  "placeMove.line.doneBack": "{bot} is back on this computer.",
   "placeMove.line.failed": "{bot} couldn't move to {place} yet. It's still here and working.",
   "placeMove.cancel": "Cancel move",
   "placeMove.open": "Open {place}",

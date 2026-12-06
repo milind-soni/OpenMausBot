@@ -13034,6 +13034,7 @@
   "placeMove.line.finishing": "Menyelesaikan pemindahan {bot} ke {place}…",
   "placeMove.line.cancelling": "Membatalkan pemindahan {bot} ke {place}…",
   "placeMove.line.done": "{bot} sekarang tinggal di {place}.",
+  "placeMove.line.doneBack": "{bot} sudah kembali di komputer ini.",
   "placeMove.line.failed": "{bot} belum bisa pindah ke {place}. Bot ini masih di sini dan tetap bekerja.",
   "placeMove.cancel": "Batalkan pemindahan",
   "placeMove.open": "Buka {place}",

@@ -12721,6 +12721,7 @@
   "placeMove.line.finishing": "กำลังย้าย {bot} ไป {place} ให้เสร็จ…",
   "placeMove.line.cancelling": "กำลังยกเลิกการย้าย {bot} ไป {place}…",
   "placeMove.line.done": "ตอนนี้ {bot} อยู่บน {place} แล้ว",
+  "placeMove.line.doneBack": "{bot} กลับมาอยู่บนคอมพิวเตอร์เครื่องนี้แล้ว",
   "placeMove.line.failed": "{bot} ยังย้ายไป {place} ไม่ได้ ตอนนี้ยังอยู่ที่นี่และทำงานได้ตามปกติ",
   "placeMove.cancel": "ยกเลิกการย้าย",
   "placeMove.open": "เปิด {place}",

@@ -7862,6 +7862,7 @@
   "placeMove.line.finishing": "Kończenie przenoszenia bota {bot} na serwer {place}…",
   "placeMove.line.cancelling": "Anulowanie przenoszenia bota {bot} na serwer {place}…",
   "placeMove.line.done": "{bot} mieszka teraz na serwerze {place}.",
+  "placeMove.line.doneBack": "{bot} jest z powrotem na tym komputerze.",
   "placeMove.line.failed": "Nie udało się jeszcze przenieść bota {bot} na serwer {place}. Bot nadal jest tutaj i działa.",
   "placeMove.cancel": "Anuluj przenoszenie",
   "placeMove.open": "Otwórz {place}",

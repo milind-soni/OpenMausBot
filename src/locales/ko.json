@@ -8382,6 +8382,7 @@
   "placeMove.line.finishing": "{bot}의 {place} 이동을 마무리하는 중…",
   "placeMove.line.cancelling": "{bot}의 {place} 이동을 취소하는 중…",
   "placeMove.line.done": "{bot}은(는) 이제 {place}에 있어요.",
+  "placeMove.line.doneBack": "{bot}이(가) 이 컴퓨터로 돌아왔어요.",
   "placeMove.line.failed": "{bot}을(를) 아직 {place}(으)로 옮기지 못했어요. 지금도 여기서 잘 일하고 있어요.",
   "placeMove.cancel": "이동 취소",
   "placeMove.open": "{place} 열기",

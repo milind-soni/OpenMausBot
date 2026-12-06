@@ -12703,6 +12703,7 @@
   "placeMove.line.finishing": "正在完成 {bot} 到 {place} 的移动…",
   "placeMove.line.cancelling": "正在取消 {bot} 到 {place} 的移动…",
   "placeMove.line.done": "{bot} 现在住在 {place} 上了。",
+  "placeMove.line.doneBack": "{bot} 已回到这台电脑。",
   "placeMove.line.failed": "{bot} 暂时还没能移到 {place}。它还在这里，照常工作。",
   "placeMove.cancel": "取消移动",
   "placeMove.open": "打开 {place}",

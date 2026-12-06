@@ -110,7 +110,7 @@ it("a bot back here: the line says where it lives now, what stays off, and opens
   const done: PlaceMoveView = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, state: "done", step: "done", cancel: false, offHere: { webhooks: ["Orders"], tools: [] } };
   state.now = { ...state.now, moves: [done] };
   await show(createElement(PlaceMoveLines));
-  expect(q("[data-place-move-text]")!.textContent).toBe("Rover lives on Work laptop now.");
+  expect(q("[data-place-move-text]")!.textContent).toBe("Rover is back on this computer.");
   expect(q("[data-place-move-off-here]")!.textContent).toBe("Some of its webhooks and tools are off on this computer until you turn them on.");
   expect(button("Open Work laptop")).toBeNull();
   state.now = { ...state.now, moves: [{ ...done, state: "failed", step: "copy", cancel: true, offHere: undefined }] };

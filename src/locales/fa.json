@@ -2327,6 +2327,7 @@
   "placeMove.line.finishing": "در حال تمام کردن انتقال {bot} به {place}…",
   "placeMove.line.cancelling": "در حال لغو انتقال {bot} به {place}…",
   "placeMove.line.done": "{bot} حالا روی {place} است.",
+  "placeMove.line.doneBack": "{bot} به این کامپیوتر برگشت.",
   "placeMove.line.failed": "{bot} هنوز نتوانست به {place} منتقل شود. هنوز همین‌جاست و کار می‌کند.",
   "placeMove.cancel": "لغو انتقال",
   "placeMove.open": "باز کردن {place}",
