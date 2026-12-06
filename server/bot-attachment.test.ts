@@ -376,6 +376,48 @@ describe("saveBotAttachment for a file a turn saved outside its folders", () => 
   });
 });
 
+describe("saveBotAttachment at Full access on a self-hosted install", () => {
+  // A folder the person shares, outside the bot's working folder, holding files made long before this turn.
+  const SHARED = join(DATA_ROOT, "OpenBot", "Shared");
+  const anyReadable = [process.env.OMB_DATA_DIR!];
+  const old = join(SHARED, "report.pdf");
+  beforeAll(() => {
+    mkdirSync(SHARED, { recursive: true });
+    writeFileSync(old, "%PDF-shared");
+    utimesSync(old, new Date(Date.now() - 86_400_000), new Date(Date.now() - 86_400_000));
+  });
+
+  it("attaches an older readable file outside the working folder", async () => {
+    const saved = await saveBotAttachment({ path: old, roots: [WORK], anyReadable });
+    expect(saved.attachment).toMatchObject({ name: "report.pdf", source: realpathSync.native(old) });
+    expect(readFileSync(saved.attachment.path, "utf8")).toBe("%PDF-shared");
+  });
+
+  it("stays refused at other approval levels and for a VM turn", async () => {
+    const refusal = { status: 403, code: "outside_workspace" };
+    await expect(saveBotAttachment({ path: old, roots: [WORK], savedThisTurn: { since: Date.now(), refuse: anyReadable } })).rejects.toMatchObject(refusal);
+    await expect(saveBotAttachment({ path: old, roots: [WORK], guest: { root: "/home/cua/workspace", host: VM_HOME }, anyReadable }))
+      .rejects.toMatchObject(refusal);
+  });
+
+  it("still refuses hidden folders, secret files and the app's data", async () => {
+    const hidden = join(DATA_ROOT, ".ssh");
+    mkdirSync(hidden, { recursive: true });
+    writeFileSync(join(hidden, "notes.pdf"), "%PDF-key");
+    writeFileSync(join(SHARED, ".env"), "TOKEN=x");
+    writeFileSync(join(SHARED, "id_rsa"), "key");
+    mkdirSync(join(process.env.OMB_DATA_DIR!, "workspaces"), { recursive: true });
+    writeFileSync(join(process.env.OMB_DATA_DIR!, "workspaces", "MEMORY.md"), "# private");
+    for (const path of [join(hidden, "notes.pdf"), join(SHARED, ".env"), join(SHARED, "id_rsa"), join(process.env.OMB_DATA_DIR!, "workspaces", "MEMORY.md")]) {
+      await expect(saveBotAttachment({ path, roots: [WORK], anyReadable }), path).rejects.toMatchObject({ status: 403, code: "outside_workspace" });
+    }
+  });
+
+  it("keeps a relative path inside the roots", async () => {
+    await expect(saveBotAttachment({ path: "../OpenBot/Shared/report.pdf", roots: [WORK], anyReadable })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
 describe("attachForTurn", () => {
   /** A copy the test finishes by hand, so timing is never a guess. */
   const deferred = <T>() => {
