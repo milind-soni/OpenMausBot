@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { CircleAlert } from "lucide-react";
 
 import { isPlaceId } from "@/lib/place-chat";
-import { fetchMemoryCapacity, memoryLimitLabel, subscribeMemoryCapacity, type MemoryCapacityLoad } from "@/lib/memory";
+import { fetchMemoryCapacity, memoryLimitLabel, readMemoryCapacityLoad, subscribeMemoryCapacity, type MemoryCapacityLoad } from "@/lib/memory";
 import { useActiveLocale } from "@/lib/use-active-locale";
 
 export function useMemoryLimitLabel(botId: string, busy: boolean, settingsOpen: boolean): string | null {
@@ -24,7 +24,7 @@ export function useMemoryLimitLabel(botId: string, busy: boolean, settingsOpen: 
       }
     });
     fetchMemoryCapacity(botId).then((capacity) => {
-      if (live && !capacityPublished) setIndex(capacity.index);
+      if (live && !capacityPublished) setIndex(readMemoryCapacityLoad(capacity?.index));
     }).catch(() => {
       if (live) setIndex(null);
     });

@@ -98,6 +98,19 @@ export function publishMemoryCapacity(botId: string, index: MemoryCapacityLoad):
   for (const listener of memoryCapacityListeners) listener(botId, index);
 }
 
+export function readMemoryCapacityLoad(value: unknown): MemoryCapacityLoad | null {
+  if (!value || typeof value !== "object") return null;
+  const capacity = value as MemoryCapacityLoad;
+  const numeric = [capacity.lines, capacity.bytes, capacity.maxLines, capacity.maxBytes, capacity.loadedLines, capacity.loadedBytes]
+    .every((entry) => typeof entry === "number" && Number.isFinite(entry));
+  return numeric && typeof capacity.truncated === "boolean" ? capacity : null;
+}
+
+function publishOverviewCapacity(botId: string, overview: MemoryOverview | undefined): void {
+  const index = readMemoryCapacityLoad(overview?.index);
+  if (index) publishMemoryCapacity(botId, index);
+}
+
 export async function saveMemoryDoc(botId: string, path: string, text: string, expectedHash: string | undefined, mine = false): Promise<SaveResult> {
   const response = await serverFetch(`${memoryRoute(botId, mine)}/file`, {
     method: "PUT",
@@ -110,7 +123,7 @@ export async function saveMemoryDoc(botId: string, path: string, text: string, e
   }
   if (!response.ok) throw new ApiError(serverErrorText(body, typeof body.error === "string" ? body.error : `${response.status} ${response.statusText}`), response.status);
   const saved = body as unknown as MemoryDoc & { overview: MemoryOverview };
-  if (!mine) publishMemoryCapacity(botId, saved.overview.index);
+  if (!mine) publishOverviewCapacity(botId, saved.overview);
   return { ok: true, doc: { path: saved.path, text: saved.text, hash: saved.hash, exists: saved.exists }, overview: saved.overview };
 }
 
@@ -143,7 +156,7 @@ export async function saveThreadNotes(botId: string, threadId: string, text: str
 
 export async function deleteMemoryDoc(botId: string, path: string, mine = false): Promise<{ overview: MemoryOverview }> {
   const result = await api<{ overview: MemoryOverview }>(`${memoryRoute(botId, mine)}/file?path=${encodeURIComponent(path)}`, { method: "DELETE" });
-  if (!mine) publishMemoryCapacity(botId, result.overview.index);
+  if (!mine) publishOverviewCapacity(botId, result.overview);
   return result;
 }
 
@@ -154,7 +167,7 @@ export async function fetchMemoryJournal(botId: string, limit = 50): Promise<Mem
 
 export async function revertMemoryChange(botId: string, entryId: string): Promise<MemoryDoc & { overview: MemoryOverview }> {
   const result = await api<MemoryDoc & { overview: MemoryOverview }>(`/api/bots/${botId}/memory/journal/${encodeURIComponent(entryId)}/revert`, { method: "POST" });
-  publishMemoryCapacity(botId, result.overview.index);
+  publishOverviewCapacity(botId, result.overview);
   return result;
 }
 
@@ -212,7 +225,7 @@ export function markMemoryReviewed(botId: string, token: string): Promise<{ ok: 
 
 export async function tidyMemoryNow(botId: string): Promise<{ report: TidyReport; overview: MemoryOverview }> {
   const result = await api<{ report: TidyReport; overview: MemoryOverview }>(`/api/bots/${botId}/memory/tidy`, { method: "POST" });
-  publishMemoryCapacity(botId, result.overview.index);
+  publishOverviewCapacity(botId, result.overview);
   return result;
 }
 

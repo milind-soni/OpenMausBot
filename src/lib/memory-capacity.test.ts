@@ -12,7 +12,8 @@ vi.mock("@/state/store", () => ({
 }));
 vi.mock("./relay-server", () => ({ serverFetch: vi.fn() }));
 
-import { saveMemoryDoc, subscribeMemoryCapacity, type MemoryCapacity } from "./memory";
+import { api } from "@/state/store";
+import { deleteMemoryDoc, saveMemoryDoc, subscribeMemoryCapacity, type MemoryCapacity } from "./memory";
 import { serverFetch } from "./relay-server";
 
 const capacity: MemoryCapacity = {
@@ -45,5 +46,16 @@ it("publishes the capacity returned by a successful memory save, and nothing on 
   vi.mocked(serverFetch).mockResolvedValueOnce(reply(500, { error: "broken" }));
   await expect(saveMemoryDoc("b1", "MEMORY.md", "x", "h")).rejects.toMatchObject({ status: 500 });
   expect(seen).toEqual([260]);
+  unsubscribe();
+});
+
+it("keeps a mutation successful when its response has no publishable capacity", async () => {
+  const seen: number[] = [];
+  const unsubscribe = subscribeMemoryCapacity((_botId, index) => seen.push(index.lines));
+  vi.mocked(serverFetch).mockResolvedValueOnce(reply(200, { path: "MEMORY.md", text: "x", hash: "h2", exists: true, overview: {} }));
+  await expect(saveMemoryDoc("b1", "MEMORY.md", "x", "h")).resolves.toMatchObject({ ok: true });
+  vi.mocked(api).mockResolvedValueOnce({ overview: {} });
+  await expect(deleteMemoryDoc("b1", "memory/grok-bot-handover.md")).resolves.toEqual({ overview: {} });
+  expect(seen).toEqual([]);
   unsubscribe();
 });
