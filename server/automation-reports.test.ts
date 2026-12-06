@@ -119,7 +119,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
     store.patchTask(bot.id, threadId, { routineRunId: id });
     if (said !== null) store.appendMessage(threadId, { role: "bot", kind: "text", text: said, turnId: `turn-${id}`, turnTerminal: true });
     const run: RoutineRun = {
-      id, routineId: `routine-${name}`, routineName: name, target: "bot", botId: bot.id, runOn: "maus", scheduledFor: Date.now(),
+      id, routineId: `routine-${name}`, routineName: name, target: "bot", botId: bot.id, runOn: "maus", scheduledFor: Date.now() + serial,
       status: "completed", manual: false, triggerSource: "schedule", threadId, resultsThreadId: main, createdAt: Date.now(), ...extra,
     };
     runs.set(id, run);
@@ -259,6 +259,28 @@ describe("automation reports", () => {
     const quiet = f.finished("NOTHING NEW");
     f.reports.runSettled(quiet, `turn-${quiet.id}`);
     expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", false], ["Which folder?", true]]);
+  });
+
+  it("writes an older question still held behind a busy chat without Needs you once a later run has nothing new", () => {
+    const f = fixture();
+    f.busy.add(f.main);
+    const asks = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(asks, `turn-${asks.id}`);
+    const quiet = f.finished("NOTHING NEW");
+    f.reports.runSettled(quiet, `turn-${quiet.id}`);
+    f.busy.delete(f.main);
+    f.reports.flush();
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", false]]);
+    expect(f.notified.map((one) => one.kind)).not.toContain("question");
+  });
+
+  it("keeps a newer run's question when an older run of the same automation ends with nothing new", () => {
+    const f = fixture();
+    const older = f.finished("NOTHING NEW");
+    const newer = f.finished("NEEDS INPUT: Reconnect Gmail?");
+    f.reports.runSettled(newer, `turn-${newer.id}`);
+    f.reports.runSettled(older, `turn-${older.id}`);
+    expect(f.lines().map((line) => [line.text, line.automation?.needsYou ?? false])).toEqual([["Reconnect Gmail?", true]]);
   });
 
   it("asks the person in the chat, as a normal line they can answer, when the run needs them", () => {
