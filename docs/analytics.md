@@ -98,7 +98,7 @@ Besides the AI providers, apps and servers you connect yourself (their own APIs,
 | `cloud.openmausbot.com` | @devs reports and their status; MausBot Cloud sign-in, plans and checkout when you use Cloud | Usage data (for @devs) |
 | `logos.composio.dev`, `www.google.com` (`/s2/favicons`) | Icons of apps the app does not ship a mark for | Usage data |
 | `github.com`, `api.github.com`, `objects.githubusercontent.com` | The desktop app's updates (`latest.yml` and the installer); the server's check for a newer release | Settings → This app → Updates. Neither sends an id: the desktop app no longer sends electron-updater's `x-user-staging-id`, as MausBot uses no staged rollouts |
-| `raw.githubusercontent.com` | The model list's updates, the announcements file, team and skill libraries you open | Always; nothing about you is sent |
+| `raw.githubusercontent.com` | The model list's updates, the announcements file, team and skill libraries you open; the thread-rows switch (`announcements/thread-rows.json`), asked within a minute of the server starting and then hourly, while thread rows are on | Always; nothing about you is sent. `OMB_DISABLE_ANNOUNCEMENTS=1` stops the announcements file and the thread-rows switch, and `OMB_THREAD_ROWS=off` stops every ask for the switch |
 | `models.dev` | Model names and prices for some engines | Always; nothing about you is sent |
 | `accounts.openmausbot.com`, `relay1.openmausbot.com` | Phone pairing and the relay, a server's public address, Cloud's clock check | Only when you use them |
 | `backend.composio.dev` | Connected apps, while you connect or use one | Only when you use them |

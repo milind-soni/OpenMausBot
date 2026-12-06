@@ -459,6 +459,13 @@ export class SessionRegistry {
     return this.sessions.some(chatOnly) || this.pairings.some(chatOnly);
   }
 
+  /** Someone other than the server's own person has signed in: a guest, or a device paired to chat only that was not
+   * shared to the person's own devices. An open code or link counts for nobody until it is redeemed. */
+  hasOtherPeople(): boolean {
+    this.prune();
+    return this.sessions.some((session) => session.audience === "guest" || (!session.scopes.includes("admin") && session.audience !== "own"));
+  }
+
   /** Only a browser sign-in's 256-bit credential matches, so this consumes nothing and counts toward no lockout. */
   previewBrowserSignIn(credential: string): { owner: string | null; expiresAt: number } | null {
     this.prune();
