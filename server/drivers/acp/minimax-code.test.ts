@@ -144,6 +144,13 @@ describe("MiniMax Code ACP driver", () => {
     expect(modeValues()).toEqual(["bypassPermissions"]);
     expect(prompts().at(-1)).toMatchObject({ model: "m:minimax:MiniMax-M4:v:thinking" });
   });
+
+  it("refuses a saved tool selection at the turn, even under Full access, before anything reaches mcode", async () => {
+    const { instance } = await create();
+    await expect(instance.adapter.sendTurn({ threadId: "minimax-code-scoped", text: "hello", model: "agent-default", approvalMode: "full",
+      toolScope: { allow: ["native:*"] } })).rejects.toThrow(/tool selection is not supported/);
+    expect(existsSync(join(scratch, "launch.json.prompts.jsonl"))).toBe(false);
+  });
 });
 
 it("refuses tool selection, since mcode loads MCP servers from its own mcp.json and .mcp.json", () => {
