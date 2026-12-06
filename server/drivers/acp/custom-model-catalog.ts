@@ -24,7 +24,7 @@ export interface AcpDiscoveryOptions {
   custom?: boolean;
   /** Switch to each model to read its own variants. False stops after session/new. */
   variants?: boolean;
-  /** Above this catalog size, read only the current model's variants and skip per-model switches. */
+  /** Cap how many models get a per-model variant switch; the rest stay listed without variants. */
   variantLimit?: number;
   /** Maximum advertised models accepted before discovery refuses the catalog. */
   maxModels?: number;
@@ -248,17 +248,20 @@ export async function discoverAcpModels(
     // From here the list is in hand: running out of time, or an agent that stops answering, ends only the per-model
     // effort reads, and every listed model is kept, the ones not reached without their efforts.
     let stoppedEarly = false;
+    let variantSwitches = 0;
+    const switchBudget = discovery.variants === false ? 0 : (discovery.variantLimit ?? Number.POSITIVE_INFINITY);
     for (const model of modelOption.options) {
       if (model.id === passthrough?.id) continue;
       if (!usableDiscoveredId(model.id)) continue;
       discovered++;
       let confirmed: unknown;
-      const switches = discovery.variants !== false && modelOption.options.length <= (discovery.variantLimit ?? Number.POSITIVE_INFINITY);
+      const maySwitch = variantSwitches < switchBudget;
       if (model.id === modelOption.currentValue) {
         confirmed = initial;
-      } else if (switches && failure) {
+      } else if (maySwitch && failure) {
         stoppedEarly = true;
-      } else if (switches) {
+      } else if (maySwitch) {
+        variantSwitches += 1;
         const previousUpdate = updateSequence;
         try {
           const response = modelOption.configId

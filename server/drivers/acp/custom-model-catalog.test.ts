@@ -268,6 +268,14 @@ describe("a model list whose per-model effort reads are cut short (shared fake A
     expect(discoveryCutShort(refused)).toBe(false);
   });
 
+  it("still switches for a budget of models when the catalog is larger than variantLimit", async () => {
+    const catalog = await discoverAcpModels(env({}), FAKE_ACP_CLI, [], { ...DEVIN_LIKE, variantLimit: 2 });
+    expect(catalog.options.map((option) => option.id)).toEqual(["agent-default", ...MODELS]);
+    // Current model (first) needs no switch; the budget covers two more.
+    expect(withEfforts(catalog)).toEqual(MODELS.slice(0, 3));
+    expect(catalog.options.find((option) => option.id === MODELS[3])?.variants).toBeUndefined();
+  });
+
   it("still fails when time runs out before the agent has listed its models, and names it a timeout", async () => {
     const dir = await mkdtemp(join(tmpdir(), "omb-catalog-silent-"));
     scratch.push(dir);
