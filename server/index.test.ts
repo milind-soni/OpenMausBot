@@ -13727,6 +13727,8 @@ describe("bot memory API", () => {
       const old = join(designs, "last-week.jpg");
       writeFileSync(old, "jpeg-old");
       utimesSync(old, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+      // Full access may send any readable file; below it, only a file saved this turn.
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
 
       const plain = await mintTestCapability(BASE, bot.id, bot.threadId);
       writeFileSync(join(designs, "PREVIEW.jpg"), "jpeg-new");
@@ -13759,6 +13761,38 @@ describe("bot memory API", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ path: join(designs, "PREVIEW.jpg") }),
       })).status).toBe(403);
+    } finally {
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it("delivers any readable file at Full access on a self-hosted install, and only there", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      const attachWith = (token: string, path: string) => fetch(`${BASE}/api/internal/attach-file`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      mkdirSync(workspaceOf(bot.id), { recursive: true });
+      const shared = join(home, "OpenBot", "Shared");
+      mkdirSync(shared, { recursive: true });
+      const old = join(shared, "report.pdf");
+      writeFileSync(old, "%PDF-shared");
+      utimesSync(old, new Date(Date.now() - 86_400_000), new Date(Date.now() - 86_400_000));
+      writeFileSync(join(shared, ".env"), "TOKEN=x");
+
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
+      const asking = await mintTestCapability(BASE, bot.id, bot.threadId, { deliversSavedFiles: true });
+      expect((await attachWith(asking, old)).status).toBe(403);
+
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "full" })).status).toBe(200);
+      const hosted = await mintTestCapability(BASE, bot.id, bot.threadId);
+      expect((await attachWith(hosted, old)).status).toBe(403);
+      const full = await mintTestCapability(BASE, bot.id, bot.threadId, { deliversSavedFiles: true });
+      expect((await attachWith(full, old)).status).toBe(200);
+      expect((await attachWith(full, join(shared, ".env"))).status).toBe(403);
+      expect(readFileSync(old, "utf8")).toBe("%PDF-shared");
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }
