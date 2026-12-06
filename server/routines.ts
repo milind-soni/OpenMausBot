@@ -12,7 +12,7 @@ import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import type { RoutineRequestOperation } from "../shared/routine-request.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import { intervalAllowsOccurrence, intervalHasRestrictions, isSameLocalDay, latestIntervalOccurrence } from "./routine-intervals.ts";
-import { cloneSchedule, limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts";
+import { limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts";
 import { runsOnce } from "../shared/limit-reset.ts"; import { limitResetRunOwed } from "./limit-reset-owed.ts";
 import {
   ROUTINE_HANDOFF_WAIT, isRoutineProblemRun, type RoutineAccess, type RoutineCheck, type RoutineContextAttachment, type RoutineDelivery, type RoutineIntervalWindow, type RoutineRetryCause,
@@ -21,19 +21,19 @@ import {
 import type { PartPair, RoutinePart } from "./package-parts.ts";
 import {
   composeExecutionPrompt, continuityCarry, ROUTINE_DEFERRAL_NOTICE_MS, ROUTINE_SUPERSEDED,
-  routineFailure, routineHostWarning, supersededBy,
+  routineFailure, supersededBy,
 } from "./routine-execution.ts";
 import {
-  dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, startPrompt, weekRuns, type RefusedRunLine, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
+  dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, startPrompt, type RefusedRunLine, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
 } from "./routine-recovery.ts";
 import { askOf, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
-import { noStartAlert, noStartSpacing, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
+import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { CATCH_UP_MS, planOccurrence, settleRestored, staggered } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
-import { attachmentPathsOf, cloneAttachments } from "./routine-attachments.ts";
+import { attachmentPathsOf, cloneAttachments } from "./routine-attachments.ts"; import { cloneRoutine, routinesWithHealth, routineWithHealth, runHeldById } from "./routine-list.ts";
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
@@ -311,14 +311,6 @@ const WAKE_HORIZON_MS = 60 * 60_000;
 export const ROUTINE_RESTARTED = "OpenMausBot restarted while this routine was running";
 const MAX_RUNS = 2_000;
 const earliest = (...times: Array<number | null>): number | null => times.reduce<number | null>((first, at) => at === null ? first : first === null ? at : Math.min(first, at), null);
-function cloneRoutine(routine: Routine): Routine {
-  return {
-    ...routine,
-    schedule: cloneSchedule(routine.schedule),
-    attachments: cloneAttachments(routine.attachments),
-  };
-}
-
 function cloneRun(run: RoutineRun): RoutineRun {
   return {
     ...run,
@@ -403,9 +395,13 @@ export class RoutineManager {
   /** Files every saved routine and run names, unloaded rows too; null while routines.json is unreadable or a row's attachments are malformed, so nothing can clear them. */
   attachmentPaths(): string[] | null { return this.unreadable || this.malformedAttachments ? null : attachmentPathsOf([...this.routines, ...this.unloadedRoutines, ...this.runs]); }
 
-  listRoutines(): Routine[] {
-    return this.routines.map(routine => this.routineWithHealth(routine));
-  }
+  /** Every routine with its health (server/routine-list.ts): the runs are read once, not once per routine. */
+  listRoutines(): Routine[] { return routinesWithHealth(this.routines, this.runs, () => this.now()); }
+  /** One routine as the list gives it, a copy with its health, without the others worked out: by id, or the first that passes a test put to it as it is held (which reads only what the routine itself says). */
+  routineById(id: string): Routine | undefined { return this.routineWhere(held => held.id === id); }
+  routineWhere(test: (held: Readonly<Routine>) => boolean): Routine | undefined { const held = this.routines.find(test); return held && this.routineWithHealth(held); }
+  /** The routine as it is held now, for a look made once per message: no health worked out and no copy made, so it is only read. */
+  routineHeld(id: string): Readonly<Routine> | undefined { return this.routines.find(candidate => candidate.id === id); }
 
   clearFrozenResultsThreads(): void {
     if (!this.frozenPending) return;
@@ -417,14 +413,7 @@ export class RoutineManager {
     this.saveLater();
   }
 
-  private routineWithHealth(routine: Routine): Routine {
-    const outcomes = outcomesNewestFirst(this.runs, routine.id);
-    const success = outcomes.findIndex(run => run.status === "completed");
-    const failures = success < 0 ? outcomes.length : success;
-    const { installedPackage: _installedPackage, ...visible } = cloneRoutine(routine);
-    const warning = routineHostWarning(routine), week = weekRuns(this.runs, routine.id, this.now()), spaced = noStartSpacing(routine, this.runs);
-    return { ...visible, ...(failures ? { failureStreak: failures } : {}), ...(spaced ? { noStartStreak: spaced.streak } : {}), ...(week ? { weekRuns: week } : {}), ...(warning ? { warning } : {}) };
-  }
+  private routineWithHealth(routine: Routine): Routine { return routineWithHealth(routine, this.runs, () => this.now()); }
 
   packageStamps(): Array<{ routineId: string; botId: string; enabled: boolean; stamp: RoutinePackageStamp }> {
     return this.routines.flatMap((routine) => routine.installedPackage
@@ -469,6 +458,8 @@ export class RoutineManager {
       .sort((a, b) => b.scheduledFor - a.scheduledFor)
       .map(cloneRun);
   }
+  /** The run `listRuns()` lists first under this id, a copy as it gives, without every run sorted and copied to find it. */
+  runById(id: string): RoutineRun | undefined { const run = runHeldById(this.runs, id); return run && cloneRun(run); }
 
   activeRunForBot(botId: string): RoutineRun | null {
     const run = this.runs.find(
@@ -1293,9 +1284,9 @@ export class RoutineManager {
       }
       this.clock.work(run, this.now());
     } else if (event.type === "item.completed" && event.itemType === "assistant_text") {
-      run.output = keptRunOutput(run.output, redactSecretsInText(event.text).trim(), 2_000);
+      run.output = keptRunOutput(run.output, redactSecretsInText(event.text, run.botId).trim(), 2_000);
     } else if (event.type === "runtime.error") {
-      Object.assign(run, runLineFields("error", event.message, event.text));
+      Object.assign(run, runLineFields("error", event.message, event.text, run.botId));
       this.failureFacts.set(run.id, engineFacts(event));
     } else if (event.type === "turn.completed") {
       if (this.closing && (!event.ok || event.stopReason === "cancelled" || event.stopReason === "interrupted")) return null;
@@ -1352,7 +1343,7 @@ export class RoutineManager {
         ["running", "waiting"].includes(candidate.status),
     );
     if (!run || status === "working") return null;
-    const safeDetail = redactSecretsInText(detail).trim();
+    const safeDetail = redactSecretsInText(detail, run.botId).trim();
     run.goalStatus = status;
     if (status === "failed" || status === "blocked" || status === "limit-reached") {
       this.failRun(
@@ -1393,7 +1384,7 @@ export class RoutineManager {
   }
 
   private failRun(run: RoutineRun, message: string, status: "failed" | "missed" = "failed", alert?: RoutineAlert | null) {
-    Object.assign(run, { status, attention: undefined, error: redactSecretsInText(message).slice(0, 500), finishedAt: this.now() } satisfies Partial<RoutineRun>);
+    Object.assign(run, { status, attention: undefined, error: redactSecretsInText(message, run.botId).slice(0, 500), finishedAt: this.now() } satisfies Partial<RoutineRun>);
     const routine = this.routines.find((candidate) => candidate.id === run.routineId), spaced = status === "failed" ? noStartAlert(routine, this.runs, run) ?? failureSpacingAlert(routine, this.runs, run) : undefined;
     this.saveLater(); this.emitRun(run);
     const repeat = !run.lendingRefused && (failsLikeLastOutcome(this.runs, run) || (run.checkKey !== undefined && outcomesNewestFirst(this.runs, run.routineId, run.id)[0]?.status === "failed"));

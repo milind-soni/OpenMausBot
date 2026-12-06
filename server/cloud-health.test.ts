@@ -345,8 +345,8 @@ describe("the ledger", () => {
     const room = { waits: 3, waitMs: 360_000, stopped: 1, killed: 2, stallMinutes: 4 };
     const plain = world({ room: () => room, speed: createCloudSpeed({ read: () => null, loop: () => null }) }).health.report(null);
     const report = world({ room: () => ({ ...room, boot: { waits: 7, stopped: 2, killed: 2, stallMinutes: 9 } }),
-      speed: createCloudSpeed({ read: () => null, loop: () => ({ n: 12, worstMs: 11_234 }) }) }).health.report(null);
-    expect(report.speed.loop).toEqual({ n: 12, worstMs: 11_234 });
+      speed: createCloudSpeed({ read: () => null, loop: () => ({ n: 12, boot: 1, worstMs: 11_234 }) }) }).health.report(null);
+    expect(report.speed.loop).toEqual({ n: 12, boot: 1, worstMs: 11_234 });
     expect(report.room).toMatchObject({ boot: { waits: 7, stopped: 2, killed: 2, stallMinutes: 9 } });
     expect(report.turns.boot).toBe(0);
     const added = JSON.stringify(report).length - JSON.stringify(plain).length;
