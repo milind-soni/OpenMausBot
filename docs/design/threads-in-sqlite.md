@@ -177,7 +177,10 @@ PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;          -- unflipped: rows are a checked copy. FULL once the folder is flipped.
 PRAGMA fullfsync = ON;                -- the same full-flush fsync atomic.ts gets, where the OS has one; ignored elsewhere
 PRAGMA checkpoint_fullfsync = ON;
-PRAGMA busy_timeout = 5000;
+PRAGMA busy_timeout = 100;            -- unflipped (b): a commit never waits long on a disposable copy; a timeout marks
+                                      -- the rows stale and the next flush catches up. 5000 once the folder is flipped.
+                                      -- The close's checkpoint is PASSIVE, so a reader (the Cloud stage's snapshot)
+                                      -- never holds up the maintenance flush or shutdown.
 PRAGMA journal_size_limit = 16777216;
 PRAGMA wal_autocheckpoint = 0;        -- no checkpoint inside a save: an idle timer runs PASSIVE checkpoints (every
                                       -- 30 s when the WAL is over 1 MB), forced at 16 MB, and at close
@@ -419,7 +422,11 @@ New: `server/registry-db.ts` (open, pragmas, schema, `user_version`, `close`), `
 (`RowRegistry`: diff, flush, backfill, identity, verifier) and `DualRegistry` in `registry-store.ts`.
 
 **Order.** `bots.json` first (fsync, rename), exactly as today. Then one `NORMAL` transaction holding the changed
-rows (from the same per-task strings) and the new `identity`.
+rows (from the same per-task strings) and the new `identity`. As built, that transaction is coalesced: every JSON write
+in one turn of the event loop (a turn's unbatched bookkeeping is four saves) is followed by one row transaction in the
+next turn, holding the rows and identities of every file written. Rows are never written before the JSON they come
+from; a crash between the renames and that commit is the same crash state as before (the stored identity does not
+match the file, and the next start rebuilds). The shutdown and maintenance close commit what is owed first.
 
 **The identity hash.**
 - **During saves:** the identity is a hash folded from the per-record hashes that `BotsText` keeps, one per bot
@@ -495,12 +502,16 @@ process stops first, the next load-compare sees the difference, rebuilds those r
    Desktops cannot reach it: the app hands its own environment to the server (`electron/main.mjs:1105-1108`), and an
    app started from the desktop has no shell environment.
 2. **The remote flag**, `server/thread-rows/flag.ts`, a `RemoteJsonFile` (`server/announcements/remote-file.ts`). It
-   is published on the project's main branch, with a copy bundled in the release and a disk cache. Per the module's
-   header comment it is refreshed only when a page asks (about hourly), with an anonymous GET, and is off together
-   with announcements under `OMB_DISABLE_ANNOUNCEMENTS`. Only that header was read for this design; the refresh
-   trigger is unverified. Its shape is `{ updatedAt, rowsOff: string[], flipHold: boolean }`: the versions that
-   must run with rows off, and a hold on every flip. It can only lower what a release does, and it takes effect at
-   the next start. It reaches desktops, self-hosted servers and Clouds alike.
+   is published on the project's main branch, with a copy bundled in the release and a disk cache, and is off
+   together with announcements under `OMB_DISABLE_ANNOUNCEMENTS`. As built it is refreshed on a timer of its own (a
+   random moment in the first minute after the server listens, then hourly, give or take five minutes), as well as
+   when a page asks, so a Cloud nobody opens still gets it; it is the same anonymous GET to the same host, and a failed
+   one keeps the copy on disk. A published copy must carry an `updatedAt` newer than the copy bundled in the release,
+   or it is ignored. Its shape is `{ updatedAt, rowsOff: string[], flipHold: boolean }`: the versions that must run
+   with rows off, and a hold on every flip. Name versions explicitly; `"*"` (every version) is accepted as an emergency
+   stop, and stage (d) must ignore it, as any switch, for a flipped folder. It can only lower what a release does: read
+   at start, and a refreshed copy that turns rows off for the running version stops them at once (no restart); it never
+   turns them on in a running server. It reaches desktops, self-hosted servers and Clouds alike.
 3. The release default: `shadow` in (b) and (c).
 
 No switch can turn rows off in a flipped folder.
@@ -537,7 +548,10 @@ after checking the code:
 - `threadsIn` is present on every record a flip wrote and on no other record, so it gives the same protection without
   that false alarm.
 
-**Unflipped folder: load and compare.** Threads always come from the JSON. At start, `RowRegistry` loads the rows into
+**Unflipped folder: load and compare.** Threads always come from the JSON. The compare must compare the rows' texts
+with the JSON's, owner by owner; it must not take a matching stored identity as proof, since a torn raw copy of the
+database (copied file by file while it was written) can carry an identity row that matches the file while its rows do
+not. At start, `RowRegistry` loads the rows into
 a separate list through the real row load path (the parsing and assembly a flipped folder uses). It compares them,
 owner by owner, with what the JSON gave, and records `loadCompare` with its mismatch count. A mismatch rebuilds those
 owners' rows and sets `flip_blocked`. Rows never replace the JSON here.
@@ -799,18 +813,23 @@ one step of the rule (CONTRIBUTING.md). Owner question 4.
 ## 5. Migration
 
 **Backfill (from b).** Runs on the first start whose `backfill` is not `done` or whose content hash does not match,
-after the server is listening (a `setImmediate`). Start is never held. It is one transaction:
-`BEGIN IMMEDIATE`, `DELETE FROM threads`, one upsert per thread from memory's per-task strings, the `backfill` and
-`identity` rows, `COMMIT`. All or nothing, with the marker inside, so a crash leaves no marker and the next start runs
-it again. Running it twice gives the same rows.
+after the server is listening (as built, five seconds after, to miss a fresh boot's health probes). Start is never
+held. As built, all of it runs in slices of about
+5 ms, one per turn of the event loop: the file's texts and identity (from its last write, or by splitting the text read
+at load into records and threads a few hundred kilobytes at a time, never one `JSON.parse` of the whole file), what
+the database holds (a page at a time), then `DELETE FROM threads` and one upsert per thread, committed every few hundred
+rows so no `COMMIT` is long, and last the `backfill` and `identity` rows. A crash before that last commit leaves no
+marker, and the next start runs it again from the beginning: the outcome of one transaction. Running it twice gives
+the same rows. Saves while it runs are deferred and flushed right after it (their rows are diffed against what it
+wrote). The trusted check of a later start, the rebuild after a changed file, and a verifier repair of one owner run
+in the same slices.
 
 Cost: the audit measured 5.5 µs per insert into a bare table, and 110 µs into `messages` (13 indexes and search
 triggers). `threads` has two indexes and no triggers, so expect about 10–25 µs per row: 0.1–0.3 s for 11,168 rows.
 While it runs, changes only mark rows dirty, and they are written after `COMMIT`.
 
-Above about 50,000 threads (about 1 s), it runs one owner per transaction, yielding between owners, with
-`state = "partial"` and the done owners recorded. A crash resumes from there. Rows are not compared and the folder
-cannot flip until `done`.
+Rows are not compared and the folder cannot flip until `done`. (The design's per-owner `partial` mode above 50,000
+threads is not needed once every step is sliced, and is not built.)
 
 **The JSON changed behind the rows.** In an unflipped folder, a folded hash that differs from `identity` means the
 JSON wins and the rows are rebuilt from memory as loaded, diffed per owner in one transaction. That covers:

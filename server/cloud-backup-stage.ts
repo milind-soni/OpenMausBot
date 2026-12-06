@@ -10,13 +10,15 @@
 // written as <name>.partial and renamed when done); the stage holds nothing from an earlier run; and a database the disk has
 // no room to copy is left out (its live files are packed, as before), never filling the disk. It runs as the data folder's
 // owner only, so every copy is the server's own, as the live file is.
+// registry.db (the thread rows) is staged too: until a folder is flipped (docs/design/threads-in-sqlite.md, stage d) the
+// JSON wins over it at a restore anyway, so no matching of the JSON pair is needed yet.
 // Not covered: each bot's Data tables (DuckDB, bots/<id>/data.duckdb), which the server closes after 10 idle minutes and only
 // it can let go of (releaseDataForBackup); sync/index.db (a rebuildable cache); the engines' and browsers' own databases.
 import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 
 import { renameWithRetry } from "./atomic.ts";
-import { SNAPSHOT_DATABASES, snapshotDatabase } from "./workspace-backup-databases.ts";
+import { CLOUD_STAGE_DATABASES, snapshotDatabase } from "./workspace-backup-databases.ts";
 
 /** The stage's folder in the data folder (the boot script reads it at /mnt/omb-data/.openmausbot/backup-stage). */
 export const BACKUP_STAGE = "backup-stage";
@@ -57,7 +59,7 @@ export async function prepareBackupStage(options: PrepareBackupStage): Promise<P
   mkdirSync(stage, { mode: 0o700 });
   const staged: string[] = [], skipped: { name: string; why: string }[] = [];
   const skip = (name: string, why: string) => { skipped.push({ name, why }); log(`omb backup: ${name} not snapshotted (${why}); the backup packs its live files`); };
-  for (const name of Object.keys(SNAPSHOT_DATABASES)) {
+  for (const name of Object.keys(CLOUD_STAGE_DATABASES)) {
     const source = join(dataDir, name);
     if (!existsSync(source)) continue;
     const live = lstatSync(source);

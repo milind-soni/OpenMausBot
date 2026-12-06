@@ -90,14 +90,13 @@ async function confirmOpenMausBot(origin: string, proof: string, signal?: AbortS
     const timeout = AbortSignal.timeout(Math.min(requestTimeoutMs(), 2_000));
     const response = await fetch(`${origin}/api/health`, {
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: { Accept: "application/json", "x-omb-listen-nonce": nonce },
+      headers: { Accept: "text/plain", "x-omb-listen-nonce": nonce },
     });
     if (!response.ok) return false;
-    const health = await response.json() as { app?: unknown; listen?: unknown };
-    if (health?.app !== "openmausbot" || typeof health.listen !== "string") return false;
+    const body = await response.text();
     const expected = listenChallengeDigest(proof, nonce);
     try {
-      return timingSafeEqual(Buffer.from(health.listen, "utf8"), Buffer.from(expected, "utf8"));
+      return timingSafeEqual(Buffer.from(body, "utf8"), Buffer.from(expected, "utf8"));
     } catch {
       return false;
     }

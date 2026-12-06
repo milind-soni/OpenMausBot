@@ -118,8 +118,9 @@ Set `OMB_PORT` to force one local port, or `OPENMAUSBOT_URL` to use an explicit 
 accepted only for loopback and private networks (LAN addresses, Tailscale, `*.local`); anything else needs HTTPS. An optional
 `OPENMAUSBOT_TOKEN` is sent as a bearer token for authenticated reverse proxies. When a token is set without
 `OPENMAUSBOT_URL` / `OMB_PORT`, the client reads the app’s user-owned `listen-url.json` and challenges
-`/api/health` with that record’s proof (still without the bearer) so credentials are never sent to a
-process that only echoes the app name.
+`/api/health` with a nonce header; the server answers with a bare hex digest (no JSON fields). The client
+compares that digest with `timingSafeEqual` against the record’s proof before attaching the bearer, so
+credentials are never sent to a process that only echoes the app name.
 Set an explicit endpoint only when that listen record is unavailable. `OPENMAUSBOT_MCP_TIMEOUT_MS` can set an
 HTTP timeout between 1,000 and 120,000 milliseconds. In packaged builds, `OPENMAUSBOT_TOKEN` is required for
 mutating tools as described above; it is not a generic reverse-proxy secret.

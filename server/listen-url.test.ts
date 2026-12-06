@@ -28,9 +28,13 @@ afterEach(async () => {
 async function openMausBotStub(proof?: string): Promise<{ url: string; close: () => Promise<void> }> {
   const server: Server = createServer((req, res) => {
     const nonce = req.headers["x-omb-listen-nonce"];
-    const listen = typeof nonce === "string" && proof ? listenChallengeDigest(proof, nonce) : undefined;
+    if (typeof nonce === "string" && proof) {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      res.end(listenChallengeDigest(proof, nonce));
+      return;
+    }
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ app: "openmausbot", ...(listen ? { listen } : {}) }));
+    res.end(JSON.stringify({ app: "openmausbot" }));
   });
   await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
   const port = (server.address() as AddressInfo).port;
@@ -67,7 +71,8 @@ it("publishListenUrl mirrors into the account data folder so MCP can find a name
   await unpublishListenUrl(dir);
   expect(readListenUrl(dir)).toBeNull();
   expect(readListenUrl(discovery)).toBeNull();
-  expect(listenChallengeResponse("abcd1234")).toBeUndefined();
+  expect(listenChallengeResponse("abcd1234")).toMatch(/^[0-9a-f]{64}$/);
+  expect(listenChallengeResponse("abcd1234")).not.toBe(listenChallengeDigest(proof, "abcd1234"));
 });
 
 it("does not clear a discovery record owned by another live pid", async () => {

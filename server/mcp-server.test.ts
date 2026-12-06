@@ -782,7 +782,10 @@ describe("connection security and discovery", () => {
       expect(headers.get("Authorization")).toBeNull();
       const nonce = headers.get("x-omb-listen-nonce");
       expect(nonce).toMatch(/^[0-9a-f]+$/);
-      return jsonResponse({ app: "openmausbot", listen: listenChallengeDigest(proof, nonce!) });
+      return new Response(listenChallengeDigest(proof, nonce!), {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
     }) as any;
     await expect(resolveBaseUrl(dir)).resolves.toBe("http://127.0.0.1:18799");
     rmSync(dir, { recursive: true, force: true });
@@ -792,7 +795,7 @@ describe("connection security and discovery", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-foreign-"));
     writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
     process.env.OPENMAUSBOT_TOKEN = "proxy-token";
-    globalThis.fetch = vi.fn(async () => jsonResponse({ app: "something-else" })) as any;
+    globalThis.fetch = vi.fn(async () => new Response("nope", { status: 200, headers: { "content-type": "text/plain" } })) as any;
     await expect(resolveBaseUrl(dir)).rejects.toThrow("not OpenMausBot");
     expect(globalThis.fetch).toHaveBeenCalled();
     rmSync(dir, { recursive: true, force: true });
@@ -802,7 +805,7 @@ describe("connection security and discovery", () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-forge-"));
     writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
     process.env.OPENMAUSBOT_TOKEN = "proxy-token";
-    globalThis.fetch = vi.fn(async () => jsonResponse({ app: "openmausbot", listen: "deadbeef" })) as any;
+    globalThis.fetch = vi.fn(async () => new Response("deadbeef", { status: 200, headers: { "content-type": "text/plain" } })) as any;
     await expect(resolveBaseUrl(dir)).rejects.toThrow("not OpenMausBot");
     rmSync(dir, { recursive: true, force: true });
   });

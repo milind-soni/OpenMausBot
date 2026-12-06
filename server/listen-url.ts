@@ -55,16 +55,17 @@ function readListenRecord(dataDir: string): ListenUrlRecord | null {
   return { url: url.trim(), pid, proof };
 }
 
+const DUMMY_PROOF = "0".repeat(64);
+
 /** sha256(proof || nonce) for the unauthenticated health challenge. */
 export function listenChallengeDigest(proof: string, nonce: string): string {
   return createHash("sha256").update(proof).update("\0").update(nonce).digest("hex");
 }
 
-/** Answer a listen-url challenge when this process still holds the published proof. */
-export function listenChallengeResponse(nonce: string): string | undefined {
-  if (!activeProof || typeof nonce !== "string" || nonce.length < 8 || nonce.length > 128) return undefined;
-  if (!/^[0-9a-fA-F]+$/.test(nonce)) return undefined;
-  return listenChallengeDigest(activeProof, nonce);
+/** Always 64 hex chars (dummy proof when unpublished/invalid) so callers can timingSafeEqual. */
+export function listenChallengeResponse(nonce: string): string {
+  const usable = typeof nonce === "string" && nonce.length >= 8 && nonce.length <= 128 && /^[0-9a-fA-F]+$/.test(nonce);
+  return listenChallengeDigest(activeProof ?? DUMMY_PROOF, usable ? nonce : DUMMY_PROOF);
 }
 
 function sleepSync(ms: number): void {
