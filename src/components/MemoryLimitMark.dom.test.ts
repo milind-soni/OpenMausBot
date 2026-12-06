@@ -1,0 +1,76 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/memory", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/memory")>();
+  return { ...actual, fetchMemoryOverview: vi.fn() };
+});
+
+import { fetchMemoryOverview, type MemoryCapacity, type MemoryOverview } from "@/lib/memory";
+import { MemoryLimitMark, useMemoryLimitLabel } from "./MemoryLimitMark";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const overview = (truncated: boolean): MemoryOverview => ({
+  botId: "coolify",
+  workspacePath: "/w",
+  index: {
+    lines: truncated ? 51 : 40,
+    bytes: truncated ? 28_000 : 2_000,
+    maxLines: 200,
+    maxBytes: 24_000,
+    loadedLines: truncated ? 51 : 40,
+    loadedBytes: truncated ? 24_000 : 2_000,
+    truncated,
+    hash: "h",
+  } satisfies MemoryCapacity,
+  topics: [],
+  logs: [],
+});
+
+function Probe({ botId }: { botId: string }) {
+  const label = useMemoryLimitLabel(botId, false, false);
+  return label ? createElement(MemoryLimitMark, { label }) : createElement("span", { "data-memory-ok": "" });
+}
+
+let host: HTMLDivElement;
+let root: Root;
+
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+};
+
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  vi.mocked(fetchMemoryOverview).mockReset();
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+it("shows the red mark only once memory is past the limit", async () => {
+  vi.mocked(fetchMemoryOverview).mockResolvedValue(overview(true));
+  await act(async () => { root.render(createElement(Probe, { botId: "coolify" })); });
+  await settle();
+  expect(host.querySelector("[data-memory-limit]")).not.toBeNull();
+  expect(host.querySelector("[data-memory-limit]")?.getAttribute("aria-label")).toContain("not being loaded");
+
+  vi.mocked(fetchMemoryOverview).mockResolvedValue(overview(false));
+  await act(async () => { root.render(createElement(Probe, { botId: "other" })); });
+  await settle();
+  expect(host.querySelector("[data-memory-limit]")).toBeNull();
+  expect(host.querySelector("[data-memory-ok]")).not.toBeNull();
+});
+
+it("does not ask a placed bot", async () => {
+  await act(async () => { root.render(createElement(Probe, { botId: "cloud:abc" })); });
+  await settle();
+  expect(fetchMemoryOverview).not.toHaveBeenCalled();
+  expect(host.querySelector("[data-memory-limit]")).toBeNull();
+});
