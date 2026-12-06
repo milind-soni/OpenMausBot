@@ -8,9 +8,10 @@ import { join } from "node:path";
 
 import { OwnedFile } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { BotsText } from "./bots-text.ts";
+import { botSafetyDigest } from "./bot-safety-digest.ts";
+import { RegistryText, type OwnerPersistence, type OwnerText } from "./bots-text.ts";
 import { batchSaves, saveLater, saveSoon, supersedeLaterSave } from "./save-batch.ts";
-import type { BotRecord, GroupRecord } from "./store.ts";
+import type { BotRecord, GroupRecord, TaskRecord } from "./store.ts";
 
 export const BOTS_FILE = join(DATA_DIR, "bots.json");
 export const GROUPS_FILE = join(DATA_DIR, "groups.json");
@@ -84,10 +85,16 @@ export function persistedPin<T extends { pinned?: boolean }>(task: T): T {
   return rest as T;
 }
 
+/** What bots.json holds of one thread: its live state (busy, activity, a turn's start) is never saved. */
+export const persistedTask = ({ busy: _taskBusy, activity: _taskActivity, turnStartedAt: _taskTurnStarted, ...task }: TaskRecord) => persistedPin(task);
+
+/** What bots.json holds of one bot, with `tasks` as given in its place (left out when the bot has none). */
+const persistedRecord = <T,>({ busy: _busy, activity: _activity, ...bot }: BotRecord, tasks: T) => ({ ...bot, tasks: bot.tasks == null ? undefined : tasks });
+
+export const BOT_PERSISTENCE: OwnerPersistence<BotRecord, TaskRecord> = { record: persistedRecord, task: persistedTask };
+
 /** What bots.json holds of one bot: live state (busy, activity, a turn's start) is never saved. */
-export const persistedBot = ({ busy: _busy, activity: _activity, ...bot }: BotRecord) => ({ ...bot,
-  tasks: bot.tasks?.map(({ busy: _taskBusy, activity: _taskActivity, turnStartedAt: _taskTurnStarted, ...task }) => persistedPin(task)),
-});
+export const persistedBot = (bot: BotRecord) => persistedRecord(bot, bot.tasks?.map(persistedTask));
 
 export const persistedBots = (bots: readonly BotRecord[]) => bots.map(persistedBot);
 
@@ -99,24 +106,30 @@ export const BOTS_SAVE_CHECK_ENV = "OMB_BOTS_SAVE_CHECK";
  * writes of BOTS_FILE, and is that pass's job too. */
 const WHOLE_PASS = `${BOTS_FILE}:whole`;
 
+/** What groups.json holds of one room, with `tasks` as given in its place when it has a list: a room's running turn is
+ * never saved. */
+const persistedRoom = ({ busyBotId: _busyBotId, turnStartedAt: _turnStartedAt, ...g }: GroupRecord, tasks: unknown) => (g.tasks ? { ...g, tasks } : g);
+
+export const ROOM_PERSISTENCE: OwnerPersistence<GroupRecord, NonNullable<GroupRecord["tasks"]>[number]> = { record: persistedRoom, task: (task) => persistedPin(task) };
+
 /** What groups.json holds: a room's running turn is never saved. */
-export const persistedGroups = (groups: readonly GroupRecord[]) => groups.map(({ busyBotId: _busyBotId, turnStartedAt: _turnStartedAt, ...g }) => ({
-  ...g,
-  ...(g.tasks ? { tasks: g.tasks.map((task) => persistedPin(task)) } : {}),
-}));
+export const persistedGroups = (groups: readonly GroupRecord[]) => groups.map((g) => persistedRoom(g, g.tasks?.map((task) => persistedPin(task))));
 
 /** Today's layout: bots.json and groups.json, each the whole list with its threads. */
 export class JsonRegistry implements RegistryStore {
   private readonly botsFile = new OwnedFile(BOTS_FILE, { mode: 0o600 });
   private readonly groupsFile = new OwnedFile(GROUPS_FILE, { mode: 0o600 });
-  private readonly botsText = new BotsText(persistedBot);
+  protected readonly botsText = new RegistryText(BOT_PERSISTENCE, botSafetyDigest);
+  protected readonly roomsText = new RegistryText(ROOM_PERSISTENCE);
   private readonly narrows = process.env[BOTS_FULL_SAVE_ENV] !== "1";
   /** In tests and fixture servers, every narrowed text is compared with the whole serialization, so a path that changes
-   * a bot its save does not name fails there instead of waiting for the next whole pass. */
+   * a bot or a thread its save does not name fails there instead of waiting for the next whole pass. */
   private readonly checksNarrowing = process.env.VITEST !== undefined || process.env[BOTS_SAVE_CHECK_ENV] === "1";
   private narrowing = false;
   /** A narrowed text was written since the last whole one. */
   private narrowedSinceWhole = false;
+  /** The texts read at load, until the first write of each file replaces them. */
+  protected loaded: { bots?: string; groups?: string } = {};
 
   loadBots(): BotRecord[] {
     tightenRegistryFile(BOTS_FILE);
@@ -124,6 +137,7 @@ export class JsonRegistry implements RegistryStore {
     supersedeLaterSave(WHOLE_PASS);
     const text = readFileSync(BOTS_FILE, "utf8"), bots = JSON.parse(text) as BotRecord[];
     this.botsFile.loaded(text);
+    this.loaded.bots = text;
     return bots;
   }
 
@@ -131,13 +145,14 @@ export class JsonRegistry implements RegistryStore {
     tightenRegistryFile(GROUPS_FILE);
     const text = readFileSync(GROUPS_FILE, "utf8"), groups = JSON.parse(text) as GroupRecord[];
     this.groupsFile.loaded(text);
+    this.loaded.groups = text;
     return groups;
   }
 
   writeBots(bots: readonly BotRecord[], current: boolean): void {
     const narrow = this.narrowing && current && this.botsText.canNarrow(bots);
     this.narrowing = false; // one narrowed write per request; any other save made during it (by a listener) is whole
-    const { text, commit } = this.botsText.build(bots, narrow);
+    const { text, texts, commit } = this.botsText.build(bots, narrow);
     if (narrow && this.checksNarrowing) assertNarrowed(text, bots);
     try {
       this.botsFile.write(text);
@@ -151,29 +166,47 @@ export class JsonRegistry implements RegistryStore {
       this.narrowedSinceWhole = narrow;
       if (!narrow) supersedeLaterSave(WHOLE_PASS);
     } else this.botsText.forget();
+    this.loaded.bots = undefined;
+    this.written("bots", texts);
   }
 
   writeGroups(groups: readonly GroupRecord[]): void {
-    this.groupsFile.write(JSON.stringify(persistedGroups(groups)));
+    const { text, texts, commit } = this.roomsText.build(groups, false);
+    this.groupsFile.write(text);
+    commit();
+    this.loaded.groups = undefined;
+    this.written("groups", texts);
   }
 
-  upsertThread(owner: RegistryOwner, _threadId: string | undefined, durability: RegistryDurability, write: () => void): void {
-    if (owner.kind === "bot" && this.narrows) {
-      this.botsText.name(owner.id); // a waiting "later" write is superseded by the next narrowed one, so it must hold this owner
-      // A "later" write is already one per moment however many changes wait; it stays whole, so nothing it queues can
-      // miss the flush at exit.
-      if (durability !== "later") {
-        const whole = write;
-        write = () => this.narrowed(whole);
-      }
+  /** The file now holds these owners' texts (written, or unchanged and skipped): what a layout that keeps rows beside
+   * the files writes them from. Nothing here. */
+  protected written(_file: "bots" | "groups", _owners: readonly OwnerText[]): void {}
+
+  upsertThread(owner: RegistryOwner, threadId: string | undefined, durability: RegistryDurability, write: () => void): void {
+    this.name(owner, threadId);
+    this.save(owner, durability, write);
+  }
+
+  /** Names what changed; a narrowed text serializes those threads (or the whole bot, when no thread is given) again. */
+  protected name(owner: RegistryOwner, threadId: string | readonly string[] | undefined): void {
+    // A waiting "later" write is superseded by the next narrowed one, so it must hold this owner.
+    if (owner.kind === "bot") this.botsText.name(owner.id, threadId);
+  }
+
+  private save(owner: RegistryOwner, durability: RegistryDurability, write: () => void): void {
+    // A "later" write is already one per moment however many changes wait; it stays whole, so nothing it queues can miss
+    // the flush at exit.
+    if (owner.kind === "bot" && this.narrows && durability !== "later") {
+      const whole = write;
+      write = () => this.narrowed(whole);
     }
     if (durability === "pass") saveSoon(owner.kind === "bot" ? this.botsFile : this.groupsFile, write);
     else if (durability === "later") saveLater(BOTS_FILE, write); // bots only (see RegistryDurability)
     else write();
   }
 
-  /** Runs the Store's save of the whole list serializing only the bots named since the last write, then queues a whole
-   * pass for what was changed in place on a bot no save named. */
+  /** Runs the Store's save of the whole list serializing only the bots (and of each, the threads) named since the last
+   * write, then queues a whole pass for what was changed in place that no save named. */
   private narrowed(write: () => void): void {
     this.narrowing = true;
     try {
@@ -184,18 +217,19 @@ export class JsonRegistry implements RegistryStore {
     if (this.narrowedSinceWhole) saveLater(WHOLE_PASS, write);
   }
 
-  /** One file holds every thread, so naming several is naming their owner. */
-  upsertThreads(owner: RegistryOwner, _threadIds: readonly string[] | undefined, durability: RegistryDurability, write: () => void): void {
-    this.upsertThread(owner, undefined, durability, write);
+  upsertThreads(owner: RegistryOwner, threadIds: readonly string[] | undefined, durability: RegistryDurability, write: () => void): void {
+    this.name(owner, threadIds);
+    this.save(owner, durability, write);
   }
 
-  changedInPlace(owner: RegistryOwner, _threadId?: string): void {
-    if (owner.kind === "bot") this.botsText.name(owner.id);
+  changedInPlace(owner: RegistryOwner, threadId?: string): void {
+    this.name(owner, threadId);
   }
 
-  /** The list without the threads, written now and narrowed to their owner, as any other change of it is. */
+  /** The list without the threads, written now and narrowed to their owner's record (its other threads are unchanged),
+   * as any other change of it is. A thread the deletion opens is named on its own (changedInPlace). */
   deleteThreads(owner: RegistryOwner, _threadIds: readonly string[], write: () => void): void {
-    this.upsertThread(owner, undefined, "now", write);
+    this.upsertThreads(owner, [], "now", write);
   }
 
   deleteOwner(_owner: RegistryOwner, write: () => void): void {
@@ -213,5 +247,5 @@ export class JsonRegistry implements RegistryStore {
 function assertNarrowed(text: string, bots: readonly BotRecord[]): void {
   if (text === JSON.stringify(persistedBots(bots))) return;
   const stale = bots.filter((bot) => !text.includes(JSON.stringify(persistedBot(bot)))).map((bot) => bot.id);
-  throw new Error(`a narrowed save of bots.json left out a change to ${stale.join(", ")}: name its owner, or save it whole`);
+  throw new Error(`a narrowed save of bots.json left out a change to ${stale.join(", ")}: name its owner (and the thread that changed), or save it whole`);
 }
