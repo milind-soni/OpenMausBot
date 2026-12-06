@@ -2639,6 +2639,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` tardó más de {seconds} segundos en responder a --version. Puede que el equipo esté ocupado; vuelve a comprobar.",
   "engineCliReason.cliVersionNoReport": "`{cli}` no pudo informar su versión. Comprueba que arranque en una terminal y vuelve a comprobar.",
   "engineCliReason.cliNotEngine": "`{cli}` no es la CLI de {engineName}: respondió a --version como otro programa.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` produjo más de {kilobytes} KiB de salida durante la comprobación de versión. Ejecútalo con --version en el servidor e inténtalo de nuevo.",
+  "engineCliReason.cliTestExitError": "`{cli}` terminó con el error {exitCode} durante la comprobación de versión. Detalles: {detail}",
   "engineSetup.copyCommand": "Copiar el comando",
   "engineSetup.setupTitle": "Configurar {name}",
   "engineSetup.terminalSignInCheck": "Instalado. Termina de iniciar sesión en tu cuenta en la Terminal y luego elige «Comprobar de nuevo».",

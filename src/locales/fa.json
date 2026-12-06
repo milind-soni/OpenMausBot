@@ -2295,6 +2295,8 @@
   "engineSetup.antigravity.oldCli": "Antigravity CLI در {path} نسخهٔ {version} است و نسخهٔ 1.5.1 یا جدیدتر لازم است. نسخهٔ {app} را اینجا نصب کنید یا نسخهٔ خودتان را به‌روز کنید.",
   "engineSetup.installDownloading": "در حال دانلود… {done} از {total} مگابایت",
   "engineSetup.installChecking": "در حال بررسی اجرای آن…",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` هنگام بررسی نسخه بیش از {kilobytes} KiB خروجی تولید کرد. آن را با --version روی سرور اجرا کنید، سپس دوباره امتحان کنید.",
+  "engineCliReason.cliTestExitError": "`{cli}` هنگام بررسی نسخه با خطای {exitCode} خارج شد. جزئیات: {detail}",
   "livesOn.on.computer": "روی این رایانه",
   "livesOn.on.cloud": "روی My Cloud",
   "livesOn.on.named": "روی {place}",

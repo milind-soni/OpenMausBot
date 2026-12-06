@@ -1486,6 +1486,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` відповідав на --version довше {seconds} с. Можливо, комп’ютер зайнятий; перевірте ще раз.",
   "engineCliReason.cliVersionNoReport": "`{cli}` не зміг повідомити свою версію. Перевірте, чи запускається він у терміналі, потім перевірте ще раз.",
   "engineCliReason.cliNotEngine": "`{cli}` не є CLI для {engineName}: на --version він відповів як інша програма.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` вивів понад {kilobytes} KiB даних під час перевірки версії. Запустіть його з --version на сервері, потім спробуйте ще раз.",
+  "engineCliReason.cliTestExitError": "`{cli}` завершився з помилкою {exitCode} під час перевірки версії. Подробиці: {detail}",
   "engineSetup.copyCommand": "Копіювати команду",
   "engineSetup.sameMachine": "Установіть і увійдіть на комп’ютері, де працює {app}, від імені того самого користувача. Під час віддаленого підключення це машина, на якій він працює, — не цей пристрій. Потім оберіть «Перевірити ще раз»; перезапуск застосунку не потрібен.",
   "engineSetup.invalidStatus": "Не вдалося отримати стан ваших ШІ. Спробуйте перевірити ще раз.",

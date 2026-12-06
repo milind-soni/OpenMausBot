@@ -2883,6 +2883,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` отвечал на --version дольше {seconds} с. Возможно, компьютер загружен; проверьте снова.",
   "engineCliReason.cliVersionNoReport": "`{cli}` не смог сообщить свою версию. Проверьте, запускается ли он в терминале, затем проверьте снова.",
   "engineCliReason.cliNotEngine": "`{cli}` не является CLI для {engineName}: на --version он ответил как другая программа.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` вывел более {kilobytes} KiB данных при проверке версии. Запустите его с флагом --version на сервере, затем повторите попытку.",
+  "engineCliReason.cliTestExitError": "`{cli}` завершился с ошибкой {exitCode} при проверке версии. Подробности: {detail}",
   "engineSetup.copyCommand": "Копировать команду",
   "engineSetup.setupTitle": "Настроить {name}",
   "engineSetup.terminalSignInCheck": "Установлено. Завершите вход в аккаунт в Терминале, затем снова выберите «Проверить».",

@@ -3924,6 +3924,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` が --version に応答するまで {seconds} 秒以上かかりました。マシンが混雑している可能性があります。再チェックしてください。",
   "engineCliReason.cliVersionNoReport": "`{cli}` がバージョンを返せませんでした。ターミナルで起動するか確認してから、再チェックしてください。",
   "engineCliReason.cliNotEngine": "`{cli}` は {engineName} の CLI ではありません。--version に対して別のプログラムとして応答しました。",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` がバージョン確認中に {kilobytes} KiB を超える出力を返しました。サーバー上で --version を付けて実行してから、もう一度お試しください。",
+  "engineCliReason.cliTestExitError": "`{cli}` はバージョン確認中にエラー {exitCode} で終了しました。詳細：{detail}",
   "engineSetup.copyCommand": "コマンドをコピー",
   "engineSetup.setupTitle": "{name}をセットアップ",
   "engineSetup.terminalSignInCheck": "インストールされました。ターミナルでアカウントへのサインインを完了してから、「再確認」を選択してください。",

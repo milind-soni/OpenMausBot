@@ -2310,6 +2310,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}`, --version komutuna {seconds} saniyeden uzun sürede yanıt verdi. Makine meşgul olabilir; yeniden kontrol edin.",
   "engineCliReason.cliVersionNoReport": "`{cli}` sürümünü bildiremedi. Terminalde açılıp açılmadığını kontrol edin, ardından yeniden kontrol edin.",
   "engineCliReason.cliNotEngine": "`{cli}`, {engineName} CLI'ı değil: --version komutuna başka bir program olarak yanıt verdi.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` sürüm kontrolü sırasında {kilobytes} KiB'tan fazla çıktı üretti. Sunucuda --version ile çalıştırın, ardından tekrar deneyin.",
+  "engineCliReason.cliTestExitError": "`{cli}` sürüm kontrolü sırasında {exitCode} hatasıyla sonlandı. Ayrıntılar: {detail}",
   "engineSetup.copyCommand": "Komutu kopyala",
   "engineSetup.setupTitle": "{name} kurulumunu yap",
   "engineSetup.terminalSignInCheck": "Kuruldu. Terminal'de hesabınızda oturum açmayı tamamlayın, ardından Yeniden kontrol et'i seçin.",

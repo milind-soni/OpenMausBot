@@ -1487,6 +1487,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` hat länger als {seconds} Sekunden gebraucht, um auf --version zu antworten. Der Rechner ist möglicherweise ausgelastet; prüfe erneut.",
   "engineCliReason.cliVersionNoReport": "`{cli}` konnte seine Version nicht melden. Prüfe, ob es in einem Terminal startet, und prüfe dann erneut.",
   "engineCliReason.cliNotEngine": "`{cli}` ist nicht die CLI von {engineName}: Es hat auf --version wie ein anderes Programm geantwortet.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` hat bei der Versionsprüfung mehr als {kilobytes} KiB Ausgabe erzeugt. Führe es auf dem Server mit --version aus und versuche es dann erneut.",
+  "engineCliReason.cliTestExitError": "`{cli}` wurde bei der Versionsprüfung mit Fehler {exitCode} beendet. Details: {detail}",
   "engineSetup.copyCommand": "Befehl kopieren",
   "engineSetup.sameMachine": "Installiere und melde dich auf dem Computer an, auf dem {app} läuft, als derselbe Benutzer. Bei einer Remote-Verbindung ist das der Rechner, auf dem es läuft – nicht dieses Gerät. Wähle dann „Erneut prüfen“; kein Neustart der App nötig.",
   "engineSetup.invalidStatus": "Der Status deiner KIs konnte nicht abgerufen werden. Versuche es erneut.",

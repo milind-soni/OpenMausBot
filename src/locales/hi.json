@@ -1318,6 +1318,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` ने --version का जवाब देने में {seconds} सेकंड से अधिक समय लिया। मशीन व्यस्त हो सकती है; फिर से जाँचें।",
   "engineCliReason.cliVersionNoReport": "`{cli}` अपना संस्करण नहीं बता सका। जाँचें कि यह टर्मिनल में शुरू होता है या नहीं, फिर फिर से जाँचें।",
   "engineCliReason.cliNotEngine": "`{cli}` {engineName} का CLI नहीं है: इसने --version का जवाब किसी दूसरे प्रोग्राम के रूप में दिया।",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` ने अपने संस्करण की जाँच के दौरान {kilobytes} KiB से अधिक आउटपुट दिया। इसे सर्वर पर --version के साथ चलाएँ, फिर फिर से कोशिश करें।",
+  "engineCliReason.cliTestExitError": "`{cli}` अपने संस्करण की जाँच के दौरान त्रुटि {exitCode} के साथ बंद हुआ। विवरण: {detail}",
   "engineSetup.copyCommand": "कमांड कॉपी करें",
   "engineSetup.sameMachine": "{app} चला रहे कंप्यूटर पर, उसी उपयोगकर्ता के रूप में इंस्टॉल और साइन इन करें। रिमोट कनेक्शन पर इसका मतलब वह मशीन है जिस पर यह चलता है — यह डिवाइस नहीं। फिर दोबारा जाँचें चुनें; ऐप रीस्टार्ट करने की ज़रूरत नहीं।",
   "engineSetup.invalidStatus": "आपके AI की स्थिति नहीं मिल सकी। फिर से जाँचकर देखें।",

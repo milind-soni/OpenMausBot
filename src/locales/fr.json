@@ -1320,6 +1320,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` a mis plus de {seconds} secondes pour répondre à --version. La machine est peut-être occupée ; revérifiez.",
   "engineCliReason.cliVersionNoReport": "`{cli}` n’a pas pu indiquer sa version. Vérifiez qu’il démarre dans un terminal, puis revérifiez.",
   "engineCliReason.cliNotEngine": "`{cli}` n’est pas la CLI de {engineName} : il a répondu à --version comme un autre programme.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` a produit plus de {kilobytes} KiB de sortie lors de la vérification de version. Exécutez-le avec --version sur le serveur, puis réessayez.",
+  "engineCliReason.cliTestExitError": "`{cli}` s’est terminé avec l’erreur {exitCode} lors de la vérification de version. Détails : {detail}",
   "engineSetup.copyCommand": "Copier la commande",
   "engineSetup.sameMachine": "Installez et connectez-vous sur l’ordinateur qui exécute {app}, avec le même utilisateur. En connexion à distance, c’est la machine où il tourne — pas cet appareil. Choisissez ensuite « Vérifier à nouveau » ; inutile de redémarrer l’app.",
   "engineSetup.invalidStatus": "Impossible d’obtenir l’état de vos IA. Réessayez la vérification.",

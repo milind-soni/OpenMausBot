@@ -2309,6 +2309,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` mất hơn {seconds} giây để phản hồi --version. Máy có thể đang bận; hãy kiểm tra lại.",
   "engineCliReason.cliVersionNoReport": "`{cli}` không thể báo cáo phiên bản. Hãy kiểm tra xem nó có khởi chạy trong terminal không rồi kiểm tra lại.",
   "engineCliReason.cliNotEngine": "`{cli}` không phải là CLI của {engineName}: nó đã phản hồi --version như một chương trình khác.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` đã tạo ra hơn {kilobytes} KiB đầu ra trong quá trình kiểm tra phiên bản. Hãy chạy nó với --version trên máy chủ rồi thử lại.",
+  "engineCliReason.cliTestExitError": "`{cli}` đã thoát với lỗi {exitCode} trong quá trình kiểm tra phiên bản. Chi tiết: {detail}",
   "engineSetup.copyCommand": "Sao chép lệnh",
   "engineSetup.setupTitle": "Thiết lập {name}",
   "engineSetup.terminalSignInCheck": "Đã cài đặt. Hoàn tất đăng nhập vào tài khoản của bạn trong Terminal, sau đó chọn Kiểm tra lại.",

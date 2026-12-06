@@ -3864,6 +3864,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` 响应 --version 用时超过 {seconds} 秒。机器可能正忙；请重新检测。",
   "engineCliReason.cliVersionNoReport": "`{cli}` 无法报告其版本。请检查它能否在终端中启动，然后再重新检测。",
   "engineCliReason.cliNotEngine": "`{cli}` 不是 {engineName} 的 CLI：它以另一个程序的身份响应了 --version。",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` 在版本检查期间产生了超过 {kilobytes} KiB 的输出。请在服务器上带 --version 运行它，然后重试。",
+  "engineCliReason.cliTestExitError": "`{cli}` 在版本检查期间因错误 {exitCode} 退出。详情：{detail}",
   "engineSetup.copyCommand": "复制命令",
   "engineSetup.setupTitle": "设置 {name}",
   "engineSetup.terminalSignInCheck": "已安装。请在终端完成账户登录，然后选择重新检查。",

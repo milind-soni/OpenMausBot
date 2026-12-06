@@ -3390,6 +3390,8 @@
   "engineCliReason.cliVersionSlow": "`{cli}` 回應 --version 花費超過 {seconds} 秒。機器可能正忙；請重新檢查。",
   "engineCliReason.cliVersionNoReport": "`{cli}` 無法回報版本。請檢查它能否在終端機中啟動，然後重新檢查。",
   "engineCliReason.cliNotEngine": "`{cli}` 不是 {engineName} 的 CLI：它以另一個程式的身分回應了 --version。",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` 在版本檢查期間產生了超過 {kilobytes} KiB 的輸出。請在伺服器上加上 --version 執行它，然後再試一次。",
+  "engineCliReason.cliTestExitError": "`{cli}` 在版本檢查期間以錯誤 {exitCode} 結束。詳細資訊：{detail}",
   "engineSetup.copyCommand": "複製指令",
   "engineSetup.setupTitle": "設定 {name}",
   "engineSetup.terminalSignInCheck": "已安裝。請在終端機中完成帳號登入，然後選擇「重新檢查」。",
