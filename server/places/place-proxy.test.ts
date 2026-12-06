@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { json, readBody } from "../harness/http.ts";
-import { createPlaceProxy, frameForBot, parsePlaceSession, placedPath, relayFrames, type PlaceProxy } from "./place-proxy.ts";
+import { createPlaceProxy, frameForBot, listenPlacePort, parsePlaceSession, placedPath, placedRequest, relayFrames, type PlaceProxy } from "./place-proxy.ts";
 
 const TOKEN = "omb_sess_test-token-0123456789";
 const OWNER = "o".repeat(43);
@@ -440,5 +440,139 @@ describe("relaying the stream", () => {
     await relayFrames(events(), { bot: "scout", threads: new Set(["t1"]), signal: stop.signal, write: async (chunk) => { written.push(chunk); return true; } });
     expect(written.join("")).toContain("first");
     expect(written.join("")).not.toContain("after");
+  });
+});
+
+describe("places by key", () => {
+  const SERVER = "s0123abcd";
+
+  it("names the place a request is for, by its key", () => {
+    expect(placedRequest("/api/bots/cloud%3Ascout/tasks/cloud:t1")).toEqual({ place: "cloud", path: "/api/bots/scout/tasks/t1" });
+    expect(placedRequest(`/api/threads/${SERVER}:t1/respond`)).toEqual({ place: SERVER, path: "/api/threads/t1/respond" });
+    expect(placedRequest(`/api/attachments/${SERVER}--a1.png`)).toEqual({ place: SERVER, path: "/api/attachments/a1.png" });
+    expect(placedRequest(`/api/bots/cloud:scout/tasks/${SERVER}:t1`)).toBe("");
+    expect(placedRequest("/api/bots/s0123ABCD:scout")).toBeNull();
+  });
+
+  it("takes a session for My Cloud only: another place's key is refused and leaves My Cloud's as it was", async () => {
+    let listener!: (event: { data?: unknown }) => void;
+    listenPlacePort({ on: (_event, next) => { listener = next; } }, proxy);
+    listener({ data: { type: "openmausbot:place-session", place: SERVER, origin: cloudUrl, token: TOKEN } });
+    expect(proxy.setSession({ origin: cloudUrl, token: TOKEN }, SERVER)).toBe(false);
+    expect(proxy.setSession({ origin: cloudUrl, token: TOKEN }, "elsewhere")).toBe(false);
+    expect(proxy.hasSession(SERVER)).toBe(false);
+    expect(proxy.hasSession()).toBe(true);
+    for (const path of [`/api/bots/${SERVER}%3Ascout`, `/api/threads/${SERVER}:t1/messages`, `/api/attachments/${SERVER}--a1.png`, `/api/places/${SERVER}/events?bot=${SERVER}:scout`]) {
+      const answer = await ask(path);
+      expect(answer.status, path).toBe(404);
+      expect(await codeOf(answer), path).toBe("place_unsupported");
+    }
+    expect(seen).toEqual([]);
+    listener({ data: { type: "openmausbot:place-session", place: SERVER, token: null } });
+    expect(proxy.hasSession()).toBe(true);
+    expect((await ask("/api/bots/cloud%3Ascout")).status).toBe(200);
+    expect(seen.map((one) => one.url)).toEqual(["/api/bots/scout"]);
+  });
+
+  it("ends My Cloud's session over the port as before", () => {
+    let listener!: (event: { data?: unknown }) => void;
+    listenPlacePort({ on: (_event, next) => { listener = next; } }, proxy);
+    listener({ data: { type: "openmausbot:place-session", place: "cloud", token: null } });
+    expect(proxy.hasSession()).toBe(false);
+  });
+});
+
+describe("the model of a conversation opened in place", () => {
+  const engines = {
+    claudeSignIn: "terminal",
+    instances: [
+      {
+        instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription", icon: { kind: "preset", preset: "anthropic" },
+        url: "https://internal.example/v1", cliPath: "/home/app/.local/bin/claude", apiKey: "sk-ant-secret", managed: { organizationId: "org_1", organizationName: "Acme" },
+        authentication: { method: "paste-code", signOut: true }, install: { command: "npm i -g claude" }, aiTest: "ok", trialCredit: "active",
+        snapshot: { state: "available", authenticated: true, version: "2.1.300", billing: "subscription", account: { email: "person@example.com", organization: "Acme", plan: "max" }, update: { title: "Update", message: "Run it", command: "claude update" } },
+        models: { default: "opus", options: [
+          { id: "opus", label: "Claude Opus", effortLevels: ["low", "high", "bogus"], local: { size: 1 }, pricing: { input: 1 } },
+          { id: "sonnet", label: "Claude Sonnet", provider: "Anthropic", variants: [{ id: "fast", label: "Fast", secret: "x" }] },
+          { id: "blocked", label: "Blocked", orgBlocked: true },
+        ] },
+        capabilities: { effortLevels: ["low", "medium", "high"], computerMcp: true, images: true },
+      },
+      { instanceId: "codex", driverKind: "codex", displayName: "person@example.com", snapshot: { state: "available", authenticated: false, account: { email: "person@example.com" } }, models: { default: "gpt", options: [{ id: "gpt", label: "GPT" }] } },
+      { instanceId: "grok", driverKind: "grok", displayName: "Grok", snapshot: { state: "unavailable", reason: "not installed" }, models: { default: "g", options: [{ id: "g", label: "G" }] } },
+      { instanceId: "managed", driverKind: "codex", displayName: "Managed", policy: { organizationName: "Acme", reason: "off" }, snapshot: { state: "available", authenticated: true }, models: { default: "m", options: [{ id: "m", label: "M" }] } },
+    ],
+  };
+  const listEngines = () => {
+    answerWith = (req, res) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(req.url === "/api/instances" ? engines : { ok: true }));
+  };
+
+  it("lists the place's ready engines by name only: no account, plan, key, address, CLI path, sign-in or update of the place", async () => {
+    listEngines();
+    const answer = await ask("/api/places/cloud/models?fresh=1&x=cloud%3Ascout");
+    expect(answer.status).toBe(200);
+    const text = await answer.text();
+    expect(JSON.parse(text)).toEqual({ instances: [{
+      instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", access: "subscription", icon: { kind: "preset", preset: "anthropic" },
+      snapshot: { state: "available", authenticated: true },
+      models: { default: "opus", options: [
+        { id: "opus", label: "Claude Opus", effortLevels: ["low", "high"] },
+        { id: "sonnet", label: "Claude Sonnet", provider: "Anthropic", variants: [{ id: "fast", label: "Fast" }] },
+      ] },
+      capabilities: { effortLevels: ["low", "medium", "high"] },
+    }] });
+    for (const secret of ["person@example.com", "sk-ant", "internal.example", ".local/bin", "Acme", "max", "claude update", "terminal", "paste-code", TOKEN, cloudUrl]) expect(text).not.toContain(secret);
+    // The place is asked for its list as it stands: never a fresh scan, and nothing the page put in the query.
+    expect(seen).toEqual([{ method: "GET", url: "/api/instances", authorization: `Bearer ${TOKEN}`, body: "" }]);
+  });
+
+  it("reads it as background work when the page says so, and only ever reads", async () => {
+    listEngines();
+    await ask("/api/places/cloud/models", { headers: { "x-omb-background": "1" } });
+    expect(seen[0]).toMatchObject({ url: "/api/instances", background: "1" });
+    seen.length = 0;
+    for (const method of ["POST", "PATCH", "PUT", "DELETE"]) expect((await ask("/api/places/cloud/models", { method, body: JSON.stringify({ instanceId: "claude" }) })).status).toBe(405);
+    expect(seen).toEqual([]);
+  });
+
+  it("answers the app's own window only, for a place it holds a session for", async () => {
+    listEngines();
+    expect((await ask("/api/places/cloud/models", {}, null)).status).toBe(404);
+    expect((await ask("/api/places/cloud/models", {}, "x".repeat(43))).status).toBe(404);
+    callerAuth = { kind: "loopback", scopes: [], companionDevice: "phone-1" };
+    expect((await ask("/api/places/cloud/models")).status).toBe(404);
+    callerAuth = { kind: "loopback", scopes: [] };
+    expect(await codeOf(await ask("/api/places/s0123abcd/models"))).toBe("place_unsupported");
+    expect((await ask("/api/places/elsewhere/models")).status).toBe(418);
+    proxy.setSession(null);
+    expect(await codeOf(await ask("/api/places/cloud/models"))).toBe("place_closed");
+    expect(seen).toEqual([]);
+  });
+
+  it("says a sleeping place, one that can't be reached and one whose answer is no list, so the page keeps its plain pill", async () => {
+    answerWith = (_req, res) => res.writeHead(503, { "content-type": "application/json", "x-omb-cloud-power": "asleep" }).end("{}");
+    expect(await codeOf(await ask("/api/places/cloud/models"))).toBe("place_asleep");
+    answerWith = (_req, res) => res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+    expect(await codeOf(await ask("/api/places/cloud/models"))).toBe("place_unsupported");
+    answerWith = (_req, res) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ engines: [] }));
+    expect(await codeOf(await ask("/api/places/cloud/models"))).toBe("place_unsupported");
+    answerWith = (_req, res) => res.writeHead(401, { "content-type": "application/json" }).end("{}");
+    expect(await codeOf(await ask("/api/places/cloud/models"))).toBe("place_signin");
+    proxy.setSession({ origin: "http://127.0.0.1:9", token: TOKEN });
+    expect(await codeOf(await ask("/api/places/cloud/models"))).toBe("place_offline");
+  });
+
+  it("sets the conversation's model by its own settings route, the engine's id as the place knows it, and no other setting of the bot", async () => {
+    const picked = { modelSelection: { instanceId: "claude", model: "sonnet", effort: "high" } };
+    expect((await ask("/api/bots/cloud%3Ascout/tasks/cloud%3At1", { method: "PATCH", body: JSON.stringify(picked) })).status).toBe(200);
+    expect(seen).toEqual([{ method: "PATCH", url: "/api/bots/scout/tasks/t1", authorization: `Bearer ${TOKEN}`, body: JSON.stringify(picked) }]);
+    seen.length = 0;
+    for (const [method, path] of [
+      ["PATCH", "/api/bots/cloud%3Ascout"], ["PUT", "/api/bots/cloud%3Ascout"], ["PATCH", "/api/bots/cloud%3Ascout/model"],
+      ["POST", "/api/bots/cloud%3Ascout/instances"], ["GET", "/api/bots/cloud%3Ascout/instances"],
+    ] as const) expect(await codeOf(await ask(path, { method, ...(method === "GET" ? {} : { body: JSON.stringify(picked) }) }))).toBe("place_unsupported");
+    // The place's engines themselves are this computer's own routes here: nothing of the place's is reached by them.
+    for (const path of ["/api/instances", "/api/instances/claude/refresh-models", "/api/places/cloud/instances", "/api/places/cloud/models/claude"]) expect((await ask(path, { method: "POST", body: "{}" })).status).toBe(418);
+    expect(seen).toEqual([]);
   });
 });

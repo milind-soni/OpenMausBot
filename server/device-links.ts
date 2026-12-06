@@ -4,7 +4,9 @@ import { isIP, type Socket } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 
-import { createLinkMux, LINK_ASLEEP, LINK_ENDED, MAX_CHUNK, type LinkMux, type LinkOpened } from "../electron/device-link-protocol.mjs";
+import { createLinkMux, LINK_ASLEEP, LINK_ENDED, MAX_CHUNK, type LinkMux, type LinkOpened, type LinkStream } from "../electron/device-link-protocol.mjs";
+
+export { createLinkMux, LINK_ASLEEP, MAX_CHUNK, type LinkMux, type LinkOpened, type LinkStream };
 
 const PING_MS = 10_000;
 /** A page opens many connections: the computer is marked used at most this often. */
@@ -16,10 +18,21 @@ export interface DeviceRoute { open(target: { host: string; port: number }): Pro
 /** A lent computer's real Chrome, as one connection's way in. */
 export interface ChromeRoute { open(): Promise<LinkOpened> }
 
+/** Optional targeting when a person has multiple computers online at once: prefer the named computer, or the computer
+ * belonging to the session they are typing from, before falling back to the newest connected link. */
+export interface DeviceRoutePreference {
+  computerId?: string | null;
+  session?: string | null;
+}
+
 export interface LinkedComputer {
   /** The lending registration's own key: its session and computer id. */
   key: string;
   person: string;
+  /** The lent computer's id, when known, for deterministic multi-computer routing. */
+  computerId?: string;
+  /** The sign-in session that registered this computer, so traffic prefers the machine the user is typing on. */
+  session?: string;
   internet: boolean;
   chrome: boolean;
   /** Its sign-in is still live: asked at each page and each ping, so a session signed out carries no more browsing and
@@ -29,6 +42,15 @@ export interface LinkedComputer {
   seenAs: string | null;
   /** A page opened through it: its "Last used" moves. */
   used?: () => void;
+}
+
+export interface ActiveDeviceLink {
+  key: string;
+  computerId?: string;
+  session?: string;
+  internet: boolean;
+  chrome: boolean;
+  since: number;
 }
 
 interface Link { ws: WebSocket; mux: LinkMux; computer: LinkedComputer; since: number; heard: boolean; usedAt: number }
@@ -62,6 +84,27 @@ export class DeviceLinks {
       }
     }, this.#pingMs);
     this.#pingTimer.unref?.();
+  }
+
+  /** Picks the best live link for `person` supporting `capability`: explicit `computerId` match first, then matching
+   * `session` (the machine the user is currently typing from), then newest connected link. */
+  #pick(person: string, capability: "internet" | "chrome", prefer?: DeviceRoutePreference | null): Link | null {
+    const score = (link: Link): number => {
+      if (prefer?.computerId && link.computer.computerId === prefer.computerId) return 2;
+      if (prefer?.session && link.computer.session === prefer.session) return 1;
+      return 0;
+    };
+    let best: Link | null = null;
+    let bestScore = -1;
+    for (const link of this.#links.values()) {
+      if (link.computer.person !== person || !link.computer[capability] || link.ws.readyState !== link.ws.OPEN || !link.computer.live()) continue;
+      const rank = score(link);
+      if (!best || rank > bestScore || (rank === bestScore && link.since > best.since)) {
+        best = link;
+        bestScore = rank;
+      }
+    }
+    return best;
   }
 
   /** Answers the handshake for a computer the route has authorized. A Cloud going to sleep closes it as asleep, so the
@@ -98,14 +141,26 @@ export class DeviceLinks {
     });
   }
 
-  /** The newest open link of `person`'s computers that lends its internet connection, or null. */
-  route(person: string): DeviceRoute | null {
-    let newest: Link | null = null;
+  /** All live open device links belonging to `person`, newest first. */
+  activeLinks(person: string): ActiveDeviceLink[] {
+    const out: ActiveDeviceLink[] = [];
     for (const link of this.#links.values()) {
-      if (link.computer.person !== person || !link.computer.internet || link.ws.readyState !== link.ws.OPEN || !link.computer.live()) continue;
-      if (!newest || link.since > newest.since) newest = link;
+      if (link.computer.person !== person || link.ws.readyState !== link.ws.OPEN || !link.computer.live()) continue;
+      out.push({
+        key: link.computer.key,
+        ...(link.computer.computerId ? { computerId: link.computer.computerId } : {}),
+        ...(link.computer.session ? { session: link.computer.session } : {}),
+        internet: link.computer.internet,
+        chrome: link.computer.chrome,
+        since: link.since,
+      });
     }
-    const chosen = newest;
+    return out.sort((a, b) => b.since - a.since);
+  }
+
+  /** Best open link of `person`'s computers that lends its internet connection, or null. */
+  route(person: string, prefer?: DeviceRoutePreference | null): DeviceRoute | null {
+    const chosen = this.#pick(person, "internet", prefer);
     return chosen ? { open: async (target) => {
       const opened = await chosen.mux.open(target);
       if ("join" in opened && Date.now() - chosen.usedAt >= USED_EVERY_MS) { chosen.usedAt = Date.now(); chosen.computer.used?.(); }
@@ -113,14 +168,9 @@ export class DeviceLinks {
     } } : null;
   }
 
-  /** The newest open link of `person`'s computers that lends its Chrome, or null. */
-  chromeRoute(person: string): ChromeRoute | null {
-    let newest: Link | null = null;
-    for (const link of this.#links.values()) {
-      if (link.computer.person !== person || !link.computer.chrome || link.ws.readyState !== link.ws.OPEN || !link.computer.live()) continue;
-      if (!newest || link.since > newest.since) newest = link;
-    }
-    const chosen = newest;
+  /** Best open link of `person`'s computers that lends its Chrome, or null. */
+  chromeRoute(person: string, prefer?: DeviceRoutePreference | null): ChromeRoute | null {
+    const chosen = this.#pick(person, "chrome", prefer);
     return chosen ? { open: async () => {
       const opened = await chosen.mux.open({ chrome: true });
       if ("join" in opened && Date.now() - chosen.usedAt >= USED_EVERY_MS) { chosen.usedAt = Date.now(); chosen.computer.used?.(); }

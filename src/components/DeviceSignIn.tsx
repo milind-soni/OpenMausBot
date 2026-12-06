@@ -5,6 +5,7 @@ import { api, ApiError } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
 import { openExternalLink } from "@/lib/app-links";
 import { useCopyFeedback } from "@/lib/copy-text";
+import { CopySignInLink, SignInPlaceNote, useRemoteSignInPlace } from "./SignInPlace";
 import { engineSignedIn } from "@/lib/product-events";
 import type { LocaleKey } from "@/locales";
 import { deviceSignInHasCode, deviceSignInLink, isDeviceSignInCode, type DeviceSignInProvider } from "../../shared/device-sign-in";
@@ -20,6 +21,8 @@ export interface DeviceSignInStatus {
   message?: string;
   /** Why it ended, as a fixed code (shared/sign-in-outcome.ts); older servers send none. */
   reason?: SignInOutcome;
+  /** The sign-in command's own words so far, never anything the person typed or pasted. */
+  output?: string[];
 }
 
 export function signInReason(source: unknown): SignInOutcome | null {
@@ -37,9 +40,9 @@ export function signInInterrupted(source: unknown): boolean {
 
 export function deviceSignInProvider(driverKind: string): DeviceSignInProvider {
   switch (driverKind) {
+    case "grokBuild": return "grokBuild";
     case "grokAgent": return "grok";
     case "kimiAgent": return "kimi";
-    case "cursorAgent": return "cursor";
     default: return "codex";
   }
 }
@@ -78,17 +81,17 @@ export const DEVICE_SIGN_IN_COPY: Record<DeviceSignInProvider, Record<"descripti
     failed: "engineSetup.kimi.failed",
     invalidChallenge: "engineSetup.kimi.invalidChallenge",
   },
-  cursor: {
-    description: "engineSetup.cursor.description",
-    start: "engineSetup.cursor.start",
-    // Cursor prints no code: its link alone finishes the sign-in.
-    enterCode: "engineSetup.cursor.open",
-    open: "engineSetup.cursor.open",
-    security: "engineSetup.cursor.security",
-    connected: "engineSetup.cursor.connected",
-    connectedAccount: "engineSetup.cursor.connectedAccount",
-    failed: "engineSetup.cursor.failed",
-    invalidChallenge: "engineSetup.cursor.invalidChallenge",
+  grokBuild: {
+    description: "engineSetup.grokBuild.description",
+    start: "engineSetup.grokBuild.start",
+    // The SDK's login shows no code: its link alone finishes the sign-in.
+    enterCode: "engineSetup.grokBuild.open",
+    open: "engineSetup.grokBuild.open",
+    security: "engineSetup.grokBuild.security",
+    connected: "engineSetup.grokBuild.connected",
+    connectedAccount: "engineSetup.grokBuild.connectedAccount",
+    failed: "engineSetup.grokBuild.failed",
+    invalidChallenge: "engineSetup.grokBuild.invalidChallenge",
   },
 };
 
@@ -124,6 +127,8 @@ const chatgptButton = "flex w-full items-center justify-center gap-2 rounded-lg 
 
 export function DeviceSignInProgress({ auth, browserPkce = false, provider = "codex" }: { auth: DeviceSignInStatus; browserPkce?: boolean; provider?: DeviceSignInProvider }) {
   const { state: codeCopy, copy: copyCode } = useCopyFeedback(auth.userCode ?? "");
+  // On another place's page the provider's page opens in this computer's browser; the link can go to another one.
+  const remotePlace = useRemoteSignInPlace();
   const copy = DEVICE_SIGN_IN_COPY[provider];
   const link = browserPkce ? chatgptPlanLink(auth.authorizationUrl) : deviceSignInLink(provider, auth.authorizationUrl, auth.userCode);
   const copyLabel = t(codeCopy === "failed" ? "common.copyFailed" : "engineSetup.device.copyCode");
@@ -166,6 +171,7 @@ export function DeviceSignInProgress({ auth, browserPkce = false, provider = "co
         {browserPkce && <CodexMark size={16} className="fill-current" />}
         {t(browserPkce ? "engineSetup.chatgpt.start" : copy.open)} <ExternalLink size={13} />
       </a>
+      {remotePlace && <CopySignInLink link={link} />}
       <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
         <Loader2 size={12} className="animate-spin" /> {t("engineSetup.device.waiting")}
       </p>
@@ -198,7 +204,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
   const refresh = async () => {
-    engineSignedIn(provider, browserPkce ? "browser" : "device_code");
+    engineSignedIn(provider === "grokBuild" ? "grok_build" : provider, browserPkce ? "browser" : "device_code");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
     onDone?.(true);
@@ -280,6 +286,7 @@ export function DeviceSignIn({ instanceId, browserPkce = false, provider = "code
 
   return (
     <div className="mt-3 space-y-2" data-device-sign-in={provider} data-chatgpt-plan-sign-in={browserPkce || undefined}>
+      {!browserPkce && auth?.phase !== "succeeded" && <SignInPlaceNote />}
       {auth && <DeviceSignInProgress auth={auth} browserPkce={browserPkce} provider={provider} />}
       {auth?.phase === "waiting" ? (
         <button type="button" disabled={busy} onClick={() => void cancel()} className="w-full rounded-lg bg-control px-3 py-2 text-[12px] font-medium text-ink disabled:opacity-50">

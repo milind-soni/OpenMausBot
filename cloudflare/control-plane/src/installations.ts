@@ -418,19 +418,6 @@ export async function requireInstallationAndRead<T>(
   return { installation, row };
 }
 
-/** Keeps `app_version` current: registration is not the only time an app
- * says which release it runs, and endpoint allocation can depend on it. The
- * caller has already compared it with the stored value. */
-export async function recordReportedAppVersion(
-  env: Env,
-  installationId: string,
-  appVersion: string,
-): Promise<void> {
-  await env.DB.prepare(
-    "UPDATE installations SET app_version = ? WHERE id = ? AND revoked_at IS NULL",
-  ).bind(appVersion, installationId).run();
-}
-
 /** Stores the kind a client reported. Best effort: without migration 0016 nothing is stored. */
 export async function recordInstallationKind(env: Env, installationId: string, kind: InstallationKind): Promise<void> {
   await env.DB.prepare(

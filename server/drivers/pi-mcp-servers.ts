@@ -5,9 +5,30 @@ import type { SendTurnInput } from "../contracts.ts";
 import { appMountFor, customServerGate, gateServer, mcpStdioServer } from "../mcp-gate-config.ts";
 import { remoteMcpSpec } from "../mcp-http.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
+import { CALL_TOOL } from "../mcp-directory.ts";
+import type { MenuOptions } from "../mcp-tool-menu.ts";
+import { modelContextWindow } from "../model-context-window.ts";
+import { conversationServerRank } from "../tool-usage.ts";
+import { CHAT_TOOL_LIMIT } from "../../shared/tool-budget.ts";
 import { agentsStartupMs } from "./chat-mcp-tools.ts";
 
 const NODE_ENV_FLAG = { ELECTRON_RUN_AS_NODE: "1" };
+/** Pi's own tools (read, bash, edit, write, grep, find, ls) and ask_user, beside the MCP tools in one request. */
+const PI_OWN_TOOLS = 8;
+/** The registered name of the extension's tool search call (server "mcp", tool call_tool). */
+const SEARCH_CALL = `mcp_${CALL_TOOL}`;
+
+/** How the extension lists a turn's MCP tools: Pi has no tool search of its own and its provider may refuse more than 128
+ * tools, so past that or a share of the context the extension searches the rest. */
+export function piToolMenu(turn: SendTurnInput, contextWindow: number | undefined): MenuOptions {
+  return { limit: CHAT_TOOL_LIMIT - PI_OWN_TOOLS, contextWindow: contextWindow ?? modelContextWindow(turn.model), rank: conversationServerRank(turn.botId, turn.threadId) };
+}
+
+/** A step's title: for the tool search's call, the tool it runs, as the extension names it. */
+export function piToolTitle(name: unknown, args: unknown): string {
+  const target = name === SEARCH_CALL && args && typeof args === "object" ? (args as { name?: unknown }).name : undefined;
+  return String(typeof target === "string" && target ? target : name ?? "tool").slice(0, 80);
+}
 
 export function buildMcpServers(turn: SendTurnInput): Record<string, unknown> | null {
   const parsed = parseToolScope(turn.toolScope);

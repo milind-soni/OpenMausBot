@@ -1,22 +1,24 @@
 // Security: local browse only, with no registry and no network fetch, so an import is exactly the bytes pasted here.
-import { Search, X } from "lucide-react";
+import { Pencil, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { intlLocale, t } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { sameItems, useStoreSelector } from "@/state/store-select";
 import { Card, Switch } from "./SettingsPrimitives";
-import type { SkillsLibrarySkillWire } from "../../shared/wire";
+import { isSkillName } from "../../shared/skill-md";
 import { Layer } from "./Layer";
 import { Select } from "./Select";
 import { serverFetch } from "@/lib/relay-server";
 import { SKILL_FILE_ACCEPT, skillFilesOf } from "@/lib/skill-files";
+import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-usage";
+import { SkillUsageLine } from "./SkillUsageLine";
 
 export function filterLibrarySkills(
-  skills: readonly SkillsLibrarySkillWire[],
+  skills: readonly SkillsLibrarySkillUsageWire[],
   query: string,
   tag: string | null,
-): SkillsLibrarySkillWire[] {
+): SkillsLibrarySkillUsageWire[] {
   const q = query.trim().toLowerCase();
   return skills.filter((skill) => {
     if (tag && !skill.tags.includes(tag)) return false;
@@ -25,12 +27,20 @@ export function filterLibrarySkills(
   });
 }
 
-export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
+export function unassignedBots(
+  skill: SkillsLibrarySkillUsageWire,
+  bots: readonly { id: string; name: string }[],
+): { id: string; name: string }[] {
+  return bots.filter((bot) => !skill.assignedBots.some((assigned) => assigned.id === bot.id));
+}
+
+export function LibrarySkillMeta({ skill, botName }: { skill: SkillsLibrarySkillUsageWire; botName?: string }) {
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-secondary">
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-secondary">
       <span className="truncate" title={skill.source}>{t("skills.source", { source: skill.source })}</span>
       <span>{skill.version ? t("skills.library.version", { version: skill.version }) : t("skills.library.noVersion")}</span>
-      <span>{t("skills.library.importedAt", { date: new Date(skill.importedAt).toLocaleDateString(intlLocale()) })}</span>
+      <span>{t("skills.library.importedAt", { date: new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(skill.importedAt)) })}</span>
+      <SkillUsageLine usage={skill.usage} botName={botName} />
       {skill.tags.map((tag) => (
         <span key={tag} className="rounded bg-control px-1.5 py-0.5 font-mono">{tag}</span>
       ))}
@@ -39,17 +49,22 @@ export function LibrarySkillMeta({ skill }: { skill: SkillsLibrarySkillWire }) {
 }
 
 export function SkillsSection() {
-  const [skills, setSkills] = useState<SkillsLibrarySkillWire[]>([]);
+  const [skills, setSkills] = useState<SkillsLibrarySkillUsageWire[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [viewing, setViewing] = useState<{ skill: SkillsLibrarySkillWire; text: string; review: boolean } | null>(null);
+  const [viewing, setViewing] = useState<{ skill: SkillsLibrarySkillUsageWire; text: string; review: boolean } | null>(null);
   const [working, setWorking] = useState("");
   const [importText, setImportText] = useState("");
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
-  const [assignBot, setAssignBot] = useState("");
+  const [renaming, setRenaming] = useState<SkillsLibrarySkillUsageWire | null>(null);
+  const [renameError, setRenameError] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameFocus, setRenameFocus] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const renameButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const advanced = useAdvancedMode();
@@ -61,10 +76,17 @@ export function SkillsSection() {
   );
   const visible = filterLibrarySkills(skills, query, activeTag);
 
+  useEffect(() => {
+    if (!renameFocus) return;
+    const target = renameButtons.current.get(renameFocus) ?? searchRef.current;
+    setRenameFocus(null);
+    target?.focus();
+  }, [renameFocus, skills]);
+
   const refresh = async (cancelled?: () => boolean) => {
     try {
       const response = await serverFetch("/api/skills-library");
-      const body = (await response.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
+      const body = (await response.json()) as { skills?: SkillsLibrarySkillUsageWire[]; error?: string };
       if (!response.ok) throw new Error(body.error ?? t("skills.library.loadError"));
       if (cancelled?.()) return;
       setSkills(body.skills ?? []);
@@ -95,7 +117,7 @@ export function SkillsSection() {
       // Read the complete current list while mutations are serialized, so a second row never overwrites an earlier
       // assignment.
       const listing = await serverFetch("/api/skills-library");
-      const listed = (await listing.json()) as { skills?: SkillsLibrarySkillWire[]; error?: string };
+      const listed = (await listing.json()) as { skills?: SkillsLibrarySkillUsageWire[]; error?: string };
       if (!listing.ok) throw new Error(listed.error ?? t("skills.library.loadError"));
       const current = (listed.skills ?? []).filter((skill) => skill.assignedBots.some((bot) => bot.id === botId)).map((skill) => skill.name);
       const next = remove ? current.filter((skill) => skill !== name) : [...new Set([...current, name])];
@@ -115,16 +137,15 @@ export function SkillsSection() {
     }
   };
 
-  const assign = async (skill: SkillsLibrarySkillWire) => {
-    if (!assignBot) return;
-    await putAssignments(assignBot, skill.name, false);
+  const assign = async (skill: SkillsLibrarySkillUsageWire, botId: string) => {
+    await putAssignments(botId, skill.name, false);
   };
 
-  const unassign = async (skill: SkillsLibrarySkillWire, botId: string) => {
+  const unassign = async (skill: SkillsLibrarySkillUsageWire, botId: string) => {
     await putAssignments(botId, skill.name, true);
   };
 
-  const toggle = async (skill: SkillsLibrarySkillWire, reviewed = false) => {
+  const toggle = async (skill: SkillsLibrarySkillUsageWire, reviewed = false) => {
     if (busy.current) return;
     if (!skill.enabled && !reviewed) return view(skill, true);
     busy.current = true;
@@ -148,7 +169,7 @@ export function SkillsSection() {
     }
   };
 
-  const toggleEveryBot = async (skill: SkillsLibrarySkillWire) => {
+  const toggleEveryBot = async (skill: SkillsLibrarySkillUsageWire) => {
     if (busy.current) return;
     busy.current = true;
     setWorking(skill.name);
@@ -170,7 +191,7 @@ export function SkillsSection() {
     }
   };
 
-  const view = async (skill: SkillsLibrarySkillWire, review = false) => {
+  const view = async (skill: SkillsLibrarySkillUsageWire, review = false) => {
     setError("");
     try {
       const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`);
@@ -244,6 +265,52 @@ export function SkillsSection() {
     }
   };
 
+  const renameSkill = async (skill: SkillsLibrarySkillUsageWire, nextName: string) => {
+    if (busy.current) return;
+    busy.current = true;
+    setRenameBusy(true);
+    setRenameError("");
+    try {
+      // The PATCH compares the hash of the SKILL.md the person read, so read it now rather than trusting the list.
+      const current = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`);
+      const currentBody = (await current.json()) as { text?: string; error?: string };
+      if (!current.ok || typeof currentBody.text !== "string") {
+        setRenameError(t("skills.library.renameStale"));
+        await refresh();
+        return;
+      }
+      const sha256 = await sha256Hex(currentBody.text);
+      const response = await serverFetch(`/api/skills-library/${encodeURIComponent(skill.name)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rename: nextName, sha256 }),
+      });
+      const body = (await response.json()) as { error?: string };
+      if (response.status === 409) {
+        setRenameError(t("skills.library.renameStale"));
+        await refresh();
+        return;
+      }
+      if (!response.ok) {
+        setRenameError(
+          response.status === 422 && /already in the library|already exists|folder named/i.test(body.error ?? "")
+            ? t("skills.library.renameCollision", { name: nextName })
+            : body.error ?? t("skills.error.rename"),
+        );
+        if (response.status === 422) await refresh();
+        return;
+      }
+      setRenaming(null);
+      await refresh();
+      setRenameFocus(nextName);
+    } catch (cause) {
+      setRenameError(cause instanceof Error ? cause.message : t("skills.error.rename"));
+    } finally {
+      busy.current = false;
+      setRenameBusy(false);
+    }
+  };
+
   const inputClass =
     "w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[14px] text-ink placeholder:text-ink-secondary focus:outline-none";
 
@@ -254,6 +321,7 @@ export function SkillsSection() {
           <div className="flex items-center gap-2">
             <Search size={15} className="shrink-0 text-ink-secondary" />
             <input
+              ref={searchRef}
               className={inputClass}
               placeholder={t("skills.library.searchPlaceholder")}
               aria-label={t("skills.library.searchPlaceholder")}
@@ -306,6 +374,23 @@ export function SkillsSection() {
                       <div className="truncate font-mono text-[13px] text-ink">{skill.name}</div>
                       <div className="mt-0.5 line-clamp-2 text-[12px] text-ink-secondary">{skill.description}</div>
                     </button>
+                    <button
+                      ref={(node) => {
+                        if (node) renameButtons.current.set(skill.name, node);
+                        else renameButtons.current.delete(skill.name);
+                      }}
+                      type="button"
+                      aria-label={t("skills.library.renameNamed", { skill: skill.name })}
+                      disabled={Boolean(working || importing)}
+                      onClick={() => {
+                        setRenameError("");
+                        setRenaming(skill);
+                      }}
+                      className="ui-button ui-button-sm shrink-0"
+                    >
+                      <Pencil size={14} aria-hidden="true" />
+                      {t("skills.library.rename")}
+                    </button>
                     <Switch
                       checked={skill.enabled}
                       aria-label={skill.enabled ? t("skills.library.disable", { skill: skill.name }) : t("skills.library.enable", { skill: skill.name })}
@@ -313,11 +398,11 @@ export function SkillsSection() {
                       onClick={() => void toggle(skill)}
                     />
                   </div>
-                  <LibrarySkillMeta skill={skill} />
+                  <LibrarySkillMeta skill={skill} botName={bots.find((bot) => bot.id === skill.usage?.lastBotId)?.name} />
                   <div className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-inset px-2.5 py-2">
                     <div>
                       <div className="text-[12px] font-medium text-ink">{t("skills.library.everyBot")}</div>
-                      <div className="text-[11px] text-ink-secondary">{t("skills.library.everyBotHint")}</div>
+                      <div className="text-[12px] text-ink-secondary">{t("skills.library.everyBotHint")}</div>
                     </div>
                     <Switch
                       checked={skill.everyBot}
@@ -327,9 +412,9 @@ export function SkillsSection() {
                     />
                   </div>
                   {skill.warnings.length > 0 && (
-                    <div className="mt-1 text-[11px] text-warning">{skill.warnings.join(" · ")}</div>
+                    <div className="mt-1 text-[12px] text-warning">{skill.warnings.join(" · ")}</div>
                   )}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-secondary">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-secondary">
                     {skill.assignedBots.length === 0 ? (
                       <span>{t("skills.library.notAssigned")}</span>
                     ) : (
@@ -342,37 +427,31 @@ export function SkillsSection() {
                             title={t("skills.library.removeAssignment", { bot: bot.name })}
                             disabled={Boolean(working || importing)}
                             onClick={() => void unassign(skill, bot.id)}
-                            className="flex size-4 items-center justify-center rounded-full text-ink-secondary hover:bg-danger/10 hover:text-danger disabled:opacity-40"
+                            className="flex size-5 items-center justify-center rounded-full text-ink-secondary hover:bg-danger/10 hover:text-danger disabled:opacity-40 touch:size-6"
                           >
-                            <X size={11} />
+                            <X size={12} />
                           </button>
                         </span>
                       ))
                     )}
                   </div>
-                  {bots.length > 0 && (
+                  {unassignedBots(skill, bots).length > 0 && (
                     <div className="mt-1.5 flex items-center gap-1.5">
                       <Select
                         size="sm"
-                        aria-label={t("skills.library.assignLabel")}
-                        value={assignBot}
+                        aria-label={`${t("skills.library.assignLabel")}: ${skill.name}`}
+                        value=""
                         disabled={Boolean(working || importing)}
-                        onChange={(e) => setAssignBot(e.target.value)}
+                        onChange={(e) => {
+                          if (e.target.value) void assign(skill, e.target.value);
+                        }}
                         className="max-w-45"
                       >
                         <option value="">{t("skills.library.assignPickBot")}</option>
-                        {bots.map((bot) => (
+                        {unassignedBots(skill, bots).map((bot) => (
                           <option key={bot.id} value={bot.id}>{bot.name}</option>
                         ))}
                       </Select>
-                      <button
-                        type="button"
-                        disabled={!assignBot || Boolean(working || importing)}
-                        onClick={() => void assign(skill)}
-                        className="rounded-lg bg-control px-2.5 py-1 text-[12px] text-ink hover:bg-raised-hover disabled:opacity-50"
-                      >
-                        {t("skills.library.assign")}
-                      </button>
                     </div>
                   )}
                 </div>
@@ -427,12 +506,98 @@ export function SkillsSection() {
       </Card>
 
       {viewing && <Layer modal><SkillSourceDialog viewing={viewing} error={error} working={Boolean(working)} onClose={() => { if (!working) setViewing(null); }} onEnable={() => void toggle(viewing.skill, true)} /></Layer>}
+      {renaming && (
+        <Layer modal>
+          <RenameSkillDialog
+            skill={renaming}
+            error={renameError}
+            busy={renameBusy}
+            onClose={() => { if (!renameBusy) setRenaming(null); }}
+            onSubmit={(name) => void renameSkill(renaming, name)}
+          />
+        </Layer>
+      )}
+    </div>
+  );
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error(t("skills.error.rename"));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function RenameSkillDialog({ skill, error, busy, onClose, onSubmit }: {
+  skill: SkillsLibrarySkillUsageWire;
+  error: string;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (name: string) => void;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [name, setName] = useState(skill.name);
+  useModalDialog(dialogRef, onClose);
+  useEffect(() => inputRef.current?.focus(), []);
+  const nextName = name.trim();
+  const same = nextName === skill.name;
+  const valid = isSkillName(nextName);
+  const problem = nextName !== "" && !same && !valid ? t("skills.library.renameInvalid") : "";
+  return (
+    <div
+      className="ui-scrim fixed inset-0 z-[90] flex items-center justify-center p-6"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="skills-library-rename-title"
+        className="ui-modal flex w-full max-w-sm flex-col p-5"
+      >
+        <h2 id="skills-library-rename-title" className="text-[17px] font-semibold text-ink">
+          {t("skills.library.renameTitle", { skill: skill.name })}
+        </h2>
+        <form
+          className="mt-3 flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy && valid && !same) onSubmit(nextName);
+          }}
+        >
+          <label htmlFor="skills-library-rename-input" className="text-[13px] text-ink-secondary">
+            {t("skills.library.renameLabel")}
+          </label>
+          <input
+            ref={inputRef}
+            id="skills-library-rename-input"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? "skills-library-rename-problem" : undefined}
+            className="w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 font-mono text-[14px] text-ink focus:outline-none"
+          />
+          {problem && <div id="skills-library-rename-problem" className="text-[12px] text-danger">{problem}</div>}
+          {error && <div role="alert" className="text-[12px] text-danger">{error}</div>}
+          <div className="mt-2 flex justify-end gap-2">
+            <button type="button" disabled={busy} onClick={onClose} className="ui-button">
+              {t("common.cancel")}
+            </button>
+            <button type="submit" disabled={busy || same || !valid} className="ui-button ui-button-primary">
+              {busy ? t("skills.library.renaming") : t("skills.library.rename")}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }
 
 function SkillSourceDialog({ viewing, error, working, onClose, onEnable }: {
-  viewing: { skill: SkillsLibrarySkillWire; text: string; review: boolean };
+  viewing: { skill: SkillsLibrarySkillUsageWire; text: string; review: boolean };
   error: string;
   working: boolean;
   onClose: () => void;

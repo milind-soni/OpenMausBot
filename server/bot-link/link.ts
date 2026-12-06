@@ -3,99 +3,75 @@
 // both directions travel over that one standing exchange. Nothing here runs until the person turns the link on: without
 // its state file no frame is sent, taken or acted on.
 //
-// The Cloud keeps one link for each computer; a computer keeps one, to its Cloud. A bot of another place is a teammate
+// A place holds several links at once, each with its own side: it asks some places (a computer its Cloud and its own
+// servers, a server its Cloud) and is asked by others (link-state.ts). A bot of another place is a teammate
 // addressed as `link-<that place's key>-<its id there>`. Work handed to one is an assignment in this place's runtime
 // whose turn the other place runs: `run` sends the hand-off and resolves with its result. The working side takes a
 // hand-off once per assignment id, runs it as work of its own bot, and keeps its result until the requester has it. A
 // hand-off, its result and its stop go only to the place they belong to.
 //
 // Security: the link joins only servers the same person signs in to as owner (server/routes/bot-link.ts), and work that
-// crosses it counts as the person's own, as it does between two bots of one place. Work the Cloud hands a computer, and
-// any turn there that what the Cloud wrote started (a far room member's answer that names a bot), follows the person's
-// grant to their Clouds on that computer (server/bot-link/far-side.ts; turning this link on grants it, the OpenMausBot
-// icon takes it back). While "Let Clouds run commands on this computer" is off, such a turn runs in its thread's own
-// scratch folder with no shell, computer use, browser, phones, own MCP servers, Data tools or reads outside that folder;
-// connected apps and Email only read; it writes no memory, schedules nothing, changes no setting, answers nothing for the
-// person and leaves no words in another conversation; an engine that can't be held to that refuses it. Work a computer
-// hands its Cloud runs in the Cloud's box. Still open: what comes back (results, files, a far member's line in a room) is
-// read by the person's own turns at their level, and the grant is read when each turn starts. Turning the link off on
-// the computer ends all of it.
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
-
-import { writeFileAtomic } from "../atomic.ts";
+// crosses it counts as the person's own, as it does between two bots of one place. What arriving work may do depends on
+// what the receiving place is and which place sent it (server/bot-link/far-side.ts): a computer confines work from every
+// other place unless that place has the person's commands grant there; a server or a Cloud runs its person's computer's
+// work at the bot's own level and confines another server's or Cloud's unless the person let that place run commands
+// there. A confined turn, and any turn that what a far room member wrote started, runs in its thread's own scratch
+// folder with no shell, computer use, browser, phones, own MCP servers, Data tools or reads outside that folder;
+// connected apps and Email only read; it writes no memory, schedules nothing, changes no setting, answers nothing for
+// the person and leaves no words in another conversation; an engine that can't be held to that refuses it.
+//
+// What is sent: work that came in from one place never goes on to another, where it would arrive as this place's own.
+// Where the person's places work together (`lineage`, owner-lineage.ts; off, sending is as it always was), only work
+// whose lineage started with the person is sent, and briefs and results cross with the secrets in them masked, which the
+// words themselves then say. Still open: what comes back (results, files, a far member's line in a room) is read by the person's own
+// turns at their level, and a grant is read when each turn starts. Turning the link off on the computer ends all of it.
 import type { CoordinateBotsCall, Coordinator, CoordinatorHost, HandoffView, HostTurnResult } from "../coordinator.ts";
 import type { PassedFile } from "../host/handoff-files.ts";
-import { foldName, withTargetsHere, type CoordinateResult, type PeerDeliveryReceipt } from "../peer-delivery.ts";
-import { isIdStart } from "../peer-roster.ts";
+import { withTargetsHere, type CoordinateResult, type PeerDeliveryReceipt } from "../peer-delivery.ts";
 import type { Level } from "../runtime/types.ts";
+import { redactSecretsInText } from "../redact.ts";
 import { receiveFrames } from "./ack-batch.ts"; import { bothPlaces } from "./both-places.ts";
+import { FAR_ROOT_ID, farRoot, farRootPeer } from "./far-side.ts";
+import { LINK_NOT_PASSED_ON, type OwnerLineage } from "./owner-lineage.ts";
 import { armBackground, BACKGROUND_WAIT_MS, backgroundWaitNote, cloudUnreachableTooLong, neverSent } from "./away.ts";
-import { endedSchema, stateSchema, type EndedLink, type LinkState, type Work } from "./link-state.ts";
-import { BRIEF_MAX, EXCHANGE_BYTES, FILES_MAX, LINK_EXPIRES_MS, PEERS_MAX, handoffOfRoot, isLinkedId, linkRoot, linkedId, parseLinked, peerKey,
-  type FileMeta, type FileWay, type Frame, type HandoffFrame, type LinkedBot, type Numbered, type Place, type ResultFrame } from "./protocol.ts";
+import { FILE_TRIES, createLinkFiles, isGone, metaOf, said } from "./link-files.ts";
+import { DAY_MS, createLinkPeers, movedAway, type LocalBot, type Remote } from "./link-peers.ts";
+import type { FileTransfer } from "./link-files.ts";
+import type { LinkState, Work } from "./link-state.ts";
+import { BRIEF_MAX, CLOUD_PEERS_MAX, FILES_MAX, LINK_EXPIRES_MS, PEERS_MAX, handoffOfRoot, isLinkedId, linkRoot, linkedId, parseLinked, peerKey,
+  type FileWay, type Frame, type HandoffFrame, type LinkedBot, type Place, type PlaceKind, type ResultFrame } from "./protocol.ts";
 
-const FILE = "bot-link.json";
-const ENDED_FILE = "bot-link-ended.json";
-const DAY_MS = 24 * 60 * 60_000;
-/** A result the requester has is kept this long, so the same hand-off sent again after a restart is answered from it. */
-const KEEP_ACKED_MS = 7 * DAY_MS;
-/** One never acknowledged is kept as long as the runtime keeps its row. */
-const KEEP_RESULTS_MS = 30 * DAY_MS;
-const KEEP_THREADS_MS = 30 * DAY_MS;
-const RECORDS_MAX = 1_000;
 /** While a hand-off runs in a place that is connected, its node is told it is alive this often; that place's own clocks
  * bound the work. While that place cannot be reached the node is held as `away` instead. */
 const ALIVE_EVERY_MS = 60_000;
-/** How often a place's last contact is written down. */
-const SEEN_WRITE_MS = 60 * 60_000;
 const STOPPED = "Coordinated work was stopped";
 const OFF_STOP = "The link to the person's other place was turned off, so this work was stopped.";
-const SPOOL = "bot-link-files";
-/** Bytes that crossed and were never stored (their hand-off was dropped, a side restarted) are removed after this long,
- * and the oldest go first when all of them together pass the size. */
-export const SPOOL_KEEP_MS = DAY_MS;
-export const SPOOL_MAX_BYTES = 2 * 1024 * 1024 * 1024;
-/** A file the other side refuses is not offered for ever. */
-const FILE_TRIES = 3;
-/** A file that could not cross yet is tried again after this long, doubling up to five minutes. */
-const FILE_RETRY_MS = 5_000;
-const FILE_RETRY_MAX_MS = 5 * 60_000;
 /** This place's bots changed: the other places hear the new list once changes settle, so a burst of them is one hello. */
 const TELL_AFTER_MS = 250;
 /** Under changes that do not stop, the other places still hear at least this often. */
 const TELL_WITHIN_MS = 1_500;
-
-/** How a computer moves a file's bytes: it puts the ones it sends and gets the ones it is sent. `holds`: the Cloud already
- * has this file, so it is not sent again. `gone` on an error: the Cloud said it will not take it or has no such file, so
- * asking again would not help. */
-export interface FileTransfer {
-  holds(id: string, way: FileWay, index: number, file: PassedFile): Promise<boolean>;
-  push(id: string, way: FileWay, index: number, file: PassedFile): Promise<void>;
-  pull(id: string, way: FileWay, index: number, meta: FileMeta, to: string): Promise<void>;
-}
-const gone = (message: string) => Object.assign(new Error(message), { gone: true });
-const isGone = (error: unknown) => Boolean((error as { gone?: unknown } | null)?.gone);
-const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const metaOf = (files: readonly PassedFile[]): FileMeta[] => files.slice(0, FILES_MAX).map(({ name, mime, kind, bytes }) => ({ name: name.slice(0, 255), mime: mime.slice(0, 200), kind, bytes }));
 const GONE = "The result is no longer kept.";
+/** Said in words that crossed with a secret masked, and to the bot that sent them. */
+const MASKED = "(Something here read as a secret, so it was masked before this crossed to the other place.)";
+const MASKED_TOLD = "Something in it read as a secret (a key, a token, a password), so it was masked before it was sent: the other place did not get it. If the work needs it, say so to the person.";
 
 export type { EndedLink, LinkState } from "./link-state.ts";
-
-interface LocalBot { id: string; name: string; color?: string; hidden?: boolean; title?: string; description?: string; movedTo?: unknown;
-  mascotBody?: string | null; mascotFaceColor?: string | null; mascotBodyColor?: string | null; mascotMaterial?: string | null; chiefOfStaff?: boolean; threadId?: string }
+export { SPOOL_KEEP_MS, SPOOL_MAX_BYTES, type FileTransfer } from "./link-files.ts";
 
 export interface BotLinkDeps {
   dataDir: string;
+  /** What this place is: said to the places it links (which decide nothing by it), and how many may ask it. */
+  kind?: PlaceKind;
+  /** As much as one place's crossing files may wait at (link-files.ts SPOOL_MAX_BYTES). */
+  spoolMaxBytes?: number;
   coordinator(): Coordinator;
   bots(): readonly LocalBot[];
   bot(id: string): LocalBot | null | undefined;
   /** Why this bot takes no work now (it moved away, it is paused), or null. */
   refusal?(bot: LocalBot): string | null;
   /** Why this bot cannot take work from the other place now, though it takes other work (its engine cannot be held to
-   * what such work may do here): asked only as a hand-off arrives, never part of what the other places are told. */
-  acceptRefusal?(bot: LocalBot): string | null;
+   * what work from `peer` may do here): asked only as a hand-off arrives, never part of what the other places are told. */
+  acceptRefusal?(bot: LocalBot, peer: string): string | null;
   model?(bot: LocalBot): string | undefined;
   level(bot: LocalBot): Level;
   /** Opens the thread another place's work runs in, and returns its id. */
@@ -149,6 +125,10 @@ export interface BotLinkDeps {
   tellWithinMs?: number;
   /** The person paused this bot, or the plan keeps it asleep: it takes no work now. */
   paused?(bot: LocalBot): boolean;
+  /** What is kept from crossing where the person's places work together (owner-lineage.ts). Absent, or off: nothing is. */
+  lineage?: Pick<OwnerLineage, "on" | "recorded">;
+  /** A place was linked, or linked again. */
+  linked?(peer: string): void;
 }
 
 export interface CoordinateContext {
@@ -160,12 +140,10 @@ export interface CoordinateContext {
   external: boolean;
   /** Why this conversation may not hand work on at all (it left its room, its task is gone), as for any hand-off. */
   problem?: string;
+  /** Security: why this conversation's work is not sent to another place (owner-lineage.ts `turn`), or null. */
+  notOwners?: string | null;
   handed(nodeId: string): void;
 }
-type Remote = { peer: string; bot: LinkedBot };
-/** `level`: what that place's version reads (protocol.ts), 1 until it says more. `told`: the level its last hello was made
- * for, and `bots` the list it carried. */
-type Live = { online: boolean; seq: number; outbox: Numbered[]; level: number; told?: number; bots?: string };
 
 export type BotLink = ReturnType<typeof createBotLink>;
 
@@ -175,23 +153,23 @@ export function createBotLink(deps: BotLinkDeps) {
   /** A computer's own word, from its dialer, that the Cloud was woken too often this hour for work a person waits on: until when. */
   const wakeLater = new Map<string, number>();
   const log = deps.log ?? (() => {});
-  const file = join(deps.dataDir, FILE), endedFile = join(deps.dataDir, ENDED_FILE);
-  let state: LinkState | null = null;
-  try {
-    const parsed = stateSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    state = parsed.success ? parsed.data : null;
-  } catch { state = null; }
+  const table = createLinkPeers({ dataDir: deps.dataDir, now, log, kick: () => deps.kick(), bots: () => deps.bots(), state: () => state });
+  const { save, roleOf, targetOf, kindOf, peersAs, live, waking, linkOf, isOnline, placeName, setOnline, farName, remoteOf, resolve, candidates, sharedName, prune, readEnded, writeEnded } = table;
+  let state: LinkState | null = table.load();
+  /** How files cross to each place this one asks, by its key; "" is the first link's. */
+  const transfers = new Map<string, FileTransfer>();
+  const spool = createLinkFiles({ dataDir: deps.dataDir, now, on: () => state !== null, dialer: (peer) => roleOf(peer) === "dialer", files: () => deps.files, ...(deps.spoolMaxBytes ? { maxBytes: deps.spoolMaxBytes } : {}),
+    // Security: a link of its own never falls back to the first link's transfer, which would send its files to another place.
+    transfer: (peer) => transfers.get(peer) ?? (state?.peers[peer] && !state.peers[peer]!.link ? transfers.get("") ?? null : null) });
+  const { retryLater, settled, carry, fetched, sweep, unspool } = spool;
 
-  const live = new Map<string, Live>();
   const outboundListeners = new Set<(peer: string) => void>();
-  /** `person`: the work traces to a person's own line, so they wait on it (dial.ts may wake a sleeping Cloud for it). */
-  const wantedListeners = new Set<(person: boolean) => void>();
+  /** `person`: the work traces to a person's own line, so they wait on it (dial.ts may wake a sleeping Cloud for it).
+   * `peer`: the place it is for; none named means any. */
+  const wantedListeners = new Set<(person: boolean, peer?: string) => void>();
   /** Hand-offs this side sent whose result has not come back. */
   type Pending = { peer: string; frame: HandoffFrame; files: readonly PassedFile[]; settle(result: HostTurnResult): void; threadId: string; cancelled: boolean; busy?: boolean; tries: number };
   const pending = new Map<string, Pending>();
-  /** What each bot of another place was called when work went to it: kept so a hand-off that ends after the link went
-   * still names its bot. */
-  const namedHere = new Map<string, string>();
   /** Hand-offs whose result came: the rest that end here (cut by restarts, refused, stopped) are stopped where they run. */
   const resulted = new Set<string>();
   let alive: NodeJS.Timeout | undefined;
@@ -199,18 +177,6 @@ export function createBotLink(deps: BotLinkDeps) {
   let telling: NodeJS.Timeout | undefined, tellingSince = 0;
   /** Hand-offs whose files are being taken in, and results whose files are being sent: one at a time each. */
   const accepting = new Set<string>(), resultsGoing = new Set<string>();
-  /** What waits to be tried again because a file could not cross yet, by what it is for. */
-  const retries = new Map<string, { timer: NodeJS.Timeout; delay: number }>();
-  let transfer: FileTransfer | null = null;
-
-  const save = () => { if (state) writeFileAtomic(file, JSON.stringify(state), { mode: 0o600 }); };
-  const linkOf = (peer: string): Live => { let one = live.get(peer); if (!one) { one = { online: false, seq: 0, outbox: [], level: 1 }; live.set(peer, one); } return one; };
-  const isOnline = (peer: string) => live.get(peer)?.online === true;
-  /** Places asleep that this computer is waking for work a person waits on (the dialer says so; never persisted). */
-  const waking = new Set<string>();
-  const placeName = (peer: string) => state?.peers[peer]?.place.name ?? "the other place";
-  /** A bot that moved to another place for good leaves a hidden stub here; one still moving is here and says so. */
-  const movedAway = (bot: LocalBot) => (bot.movedTo as { state?: unknown } | null | undefined)?.state === "moved";
   const directory = (): LinkedBot[] => deps.bots().filter((bot) => !bot.hidden && !movedAway(bot) && /^[\w-]{1,128}$/u.test(bot.id)).map((bot) => ({
     id: bot.id, name: bot.name, ...(bot.title ? { title: bot.title.slice(0, 200) } : {}), ...(bot.description ? { description: bot.description.slice(0, 400) } : {}),
     ...(deps.model?.(bot) ? { model: deps.model(bot)!.slice(0, 200) } : {}), level: deps.level(bot),
@@ -235,7 +201,7 @@ export function createBotLink(deps: BotLinkDeps) {
     one.told = one.level;
     // A hello not yet taken says less than this one: only the newest goes.
     one.outbox = one.outbox.filter((entry) => entry.frame.t !== "hello");
-    send(peer, { t: "hello", place: state.self, bots: one.level >= 2 ? bots : bots.map(basic) });
+    send(peer, { t: "hello", place: one.level >= 3 && deps.kind ? { ...state.self, kind: deps.kind } : state.self, bots: one.level >= 2 ? bots : bots.map(basic) });
   };
   /** Each place that was told this place's bots and now holds another list hears the new one. A place not yet in a session
    * hears it when its session starts, and one that is away when it is back. */
@@ -246,127 +212,10 @@ export function createBotLink(deps: BotLinkDeps) {
     for (const peer of Object.keys(state.peers)) { const one = live.get(peer); if (one?.bots !== undefined && one.bots !== listed) hello(peer, bots); }
   };
 
-  const spoolRoot = join(deps.dataDir, SPOOL);
-  const spoolOf = (peer: string, id: string) => join(spoolRoot, createHash("sha256").update(`${peer}\0${id}`).digest("hex").slice(0, 32));
-  /** Where one crossing file's bytes wait before they are stored: named for its type, never by a path the other side chose. */
-  const spoolFile = (peer: string, id: string, way: FileWay, index: number, name: string) =>
-    join(spoolOf(peer, id), way, `${index}-${basename(name.replace(/\\/gu, "/")).replace(/[^\w.-]+/gu, "_").slice(-120) || "file"}`);
-  const unspool = (peer: string, id: string) => { rmSync(spoolOf(peer, id), { recursive: true, force: true }); };
-
-  /** Tries `again` later, after a wait that doubles; `settled` forgets it. */
-  function retryLater(key: string, again: () => void): void {
-    const delay = Math.min((retries.get(key)?.delay ?? FILE_RETRY_MS / 2) * 2, FILE_RETRY_MAX_MS);
-    clearTimeout(retries.get(key)?.timer);
-    const timer = setTimeout(() => { if (retries.get(key)?.timer === timer && state) again(); }, delay);
-    timer.unref?.();
-    retries.set(key, { timer, delay });
-  }
-  const settled = (key: string) => { clearTimeout(retries.get(key)?.timer); retries.delete(key); };
-
-  /** A computer puts the files a frame names before it sends the frame, each only if the Cloud does not hold it already;
-   * the Cloud sends the frame and the computer gets them. */
-  async function carry(id: string, way: FileWay, files: readonly PassedFile[]): Promise<void> {
-    if (!files.length || state?.role !== "dialer") return;
-    if (!transfer) throw new Error("not connected");
-    for (const [index, file] of files.slice(0, FILES_MAX).entries()) if (!await transfer.holds(id, way, index, file)) await transfer.push(id, way, index, file);
-  }
-
-  /** The files a frame names, in the attachment store: got from the Cloud, or already put here by the computer. */
-  async function fetched(peer: string, id: string, way: FileWay, metas: readonly FileMeta[] | undefined): Promise<PassedFile[]> {
-    if (!metas?.length || !deps.files) return [];
-    const waiting = metas.map((meta, index) => ({ path: spoolFile(peer, id, way, index, meta.name), name: meta.name, meta }));
-    if (state?.role === "dialer") {
-      if (!transfer) throw new Error("not connected");
-      mkdirSync(join(spoolOf(peer, id), way), { recursive: true, mode: 0o700 });
-      for (const [index, file] of waiting.entries()) {
-        let have = -1;
-        try { have = statSync(file.path).size; } catch { /* not got yet */ }
-        if (have !== file.meta.bytes) await transfer.pull(id, way, index, file.meta, file.path);
-      }
-    } else if (waiting.some((file) => !existsSync(file.path))) throw gone("its files did not arrive");
-    let stored: PassedFile[];
-    try {
-      stored = await deps.files.store(waiting);
-    } catch (error) {
-      unspool(peer, id);
-      throw gone(said(error));
-    }
-    unspool(peer, id);
-    return stored;
-  }
-
-  /** Bytes left behind by hand-offs that never came to be stored: the old go, and the oldest go while there are too many. */
-  function sweep(): void {
-    let entries: Array<{ path: string; at: number; bytes: number }>;
-    try {
-      entries = readdirSync(spoolRoot).map((name) => {
-        const path = join(spoolRoot, name);
-        let at = 0, bytes = 0;
-        const walk = (dir: string) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const full = join(dir, entry.name); if (entry.isDirectory()) walk(full); else { const stat = statSync(full); bytes += stat.size; at = Math.max(at, stat.mtimeMs); } } };
-        try { walk(path); if (at === 0) at = statSync(path).mtimeMs; } catch { /* going */ }
-        return { path, at, bytes };
-      });
-    } catch { return; }
-    let total = entries.reduce((sum, entry) => sum + entry.bytes, 0);
-    for (const entry of entries.sort((a, b) => a.at - b.at)) {
-      if (now() - entry.at <= SPOOL_KEEP_MS && total <= SPOOL_MAX_BYTES) continue;
-      rmSync(entry.path, { recursive: true, force: true });
-      total -= entry.bytes;
-    }
-  }
-
-  function setOnline(peer: string, next: boolean): void {
-    const peerState = state?.peers[peer];
-    if (!peerState) return;
-    if (next) waking.delete(peer);
-    if (next && now() - peerState.seenAt > SEEN_WRITE_MS) { peerState.seenAt = now(); save(); }
-    const one = linkOf(peer);
-    if (one.online === next) return;
-    one.online = next;
-    deps.kick();
-  }
-
-  /** A far bot's name and place, as the last time it was known (`namedHere`), so work that ends after its link went names it. */
-  const farName = (linked: string) => { const remote = remoteOf(linked); if (remote) namedHere.set(linked, `${remote.bot.name} (${placeName(remote.peer)})`); return namedHere.get(linked) ?? "Teammate"; };
-  const remoteOf = (linked: string): Remote | undefined => {
-    const address = parseLinked(linked), bot = address ? state?.peers[address.peer]?.bots.find((one) => one.id === address.botId) : undefined;
-    return address && bot ? { peer: address.peer, bot } : undefined;
-  };
-  /** The bot of another place `raw` names: by its address here, or by a name no bot here has and only one bot elsewhere has.
-   * A bot's id here, in any case, or the start of one (8+ characters), stays with the local resolver, so a bot elsewhere
-   * named after it never takes that bot's work or its files. */
-  function resolve(raw: string): Remote | undefined {
-    const matches = candidates(raw), awake = matches.length > 1 ? matches.filter((remote) => !remote.bot.paused) : matches;
-    return awake.length === 1 ? awake[0] : undefined;
-  }
-  /** Every bot of another place `raw` could name, by the rules of `resolve`: one is that bot, more say nothing. */
-  function candidates(raw: string): Remote[] {
-    if (!state) return [];
-    const wanted = raw.trim(), lower = wanted.toLowerCase();
-    // A bot that moved away is named by its own id still: that is the bot of the place it moved to, never its stub here.
-    const stub = deps.bots().find((bot) => movedAway(bot) && bot.id.toLowerCase() === lower);
-    if (stub) return Object.entries(state.peers).flatMap(([peer, known]) => known.bots.filter((bot) => bot.id === stub.id).map((bot) => ({ peer, bot })));
-    const local = deps.bots().filter((bot) => !movedAway(bot));
-    if (local.some((bot) => bot.id.toLowerCase() === lower)) return [];
-    if (isLinkedId(wanted)) { const remote = remoteOf(wanted); return remote ? [remote] : []; }
-    if (isIdStart(wanted) && local.some((bot) => bot.id.toLowerCase().startsWith(lower))) return [];
-    const named = foldName(wanted);
-    if (!named || local.some((bot) => !bot.hidden && foldName(bot.name) === named)) return [];
-    return Object.entries(state.peers).flatMap(([peer, known]) => known.bots.filter((bot) => foldName(bot.name) === named).map((bot) => ({ peer, bot })));
-  }
-  /** A name more than one bot of the other places has (and no bot here): which one is meant, by its address. */
-  function sharedName(raw: string): string | null {
-    // A bot its place paused would refuse the work, so it is no choice to offer.
-    const matches = candidates(raw).filter((remote) => !remote.bot.paused);
-    if (matches.length < 2) return null;
-    const listed = matches.slice(0, 12).map((remote) => `${remote.bot.name} on ${placeName(remote.peer)} (id ${linkedId(remote.peer, remote.bot.id)})`).join("; ");
-    return `${matches.length} bots of the person's other places are named "${raw.trim().slice(0, 120)}", so nothing was sent: ${listed}${matches.length > 12 ? `; and ${matches.length - 12} more` : ""}. Send it again with the id of the one you mean.`;
-  }
-
   /** `person`: work a person waits on (it may wake a sleeping Cloud); other work never wakes it, and may be given up. */
   const offlineNote = (peer: string, person = true) => waking.has(peer) ? wakingNote(peer)
-    : state?.role === "dialer" && !person ? backgroundWaitNote(placeName(peer), backgroundWait)
-    : state?.role === "dialer" && (wakeLater.get(peer) ?? 0) > now() ? `${placeName(peer)} was woken for work several times in the last hour already, so this waits and is sent by itself when it may be woken again, in about ${Math.max(1, Math.ceil(((wakeLater.get(peer) ?? 0) - now()) / 60_000))} minutes, or sooner if it wakes`
+    : roleOf(peer) === "dialer" && !person ? backgroundWaitNote(placeName(peer), backgroundWait)
+    : roleOf(peer) === "dialer" && (wakeLater.get(peer) ?? 0) > now() ? `${placeName(peer)} was woken for work several times in the last hour already, so this waits and is sent by itself when it may be woken again, in about ${Math.max(1, Math.ceil(((wakeLater.get(peer) ?? 0) - now()) / 60_000))} minutes, or sooner if it wakes`
     : `${placeName(peer)} is offline now (off, asleep or not connected), so this waits and is delivered when it is back`;
   const wakingNote = (peer: string) => `${placeName(peer)} was asleep and is waking up for this now, so this is delivered as soon as it answers`;
 
@@ -377,6 +226,24 @@ export function createBotLink(deps: BotLinkDeps) {
     alive.unref?.();
   }
 
+  const masks = () => deps.lineage?.on() === true;
+  /** Words as they cross. Where the person's places work together, secrets in them are masked first and the words say
+   * so; then they are cut to what a frame carries (a frame over its size is dropped whole by the place that reads it). */
+  const crossing = (text: string, max: number, says = true): string => {
+    const masked = masks() ? redactSecretsInText(text) : text;
+    return masked === text || !says ? masked.slice(0, max) : `${masked.slice(0, max - MASKED.length - 2)}\n\n${MASKED}`;
+  };
+  /** The place work running here under `rootId` came from, by this place's own records; undefined for its own work. */
+  const cameFrom = (rootId: string): string | undefined => (farRoot(rootId) ? state?.work[handoffOfRoot(rootId)]?.peer ?? farRootPeer(rootId) ?? "" : undefined);
+  /** Security: work that came in from one place goes on only to that place. Sent to another it would arrive as this
+   * place's own work, at whatever that place lets this one do. Why not, or null. */
+  const staysHere = (rootId: string, to: string): string | null => {
+    // With one link there is no other place: what came over it only ever goes back over it.
+    if (Object.keys(state?.peers ?? {}).length < 2) return null;
+    const from = cameFrom(rootId);
+    return from !== undefined && from !== to ? LINK_NOT_PASSED_ON : null;
+  };
+
   /** The requester's side of one hand-off: sent now and again at every new session until its result is here. */
   function runRemote(node: HandoffView, signal: AbortSignal): Promise<HostTurnResult> {
     const coordinator = deps.coordinator();
@@ -386,18 +253,22 @@ export function createBotLink(deps: BotLinkDeps) {
     const sender = parent ? deps.bot(parent.botId) : undefined;
     const record = coordinator.status(node.id)?.assignment;
     const origin = record?.origin;
+    // Security: every hand-off leaves through here, whoever queued it (a bot's call, a room's turn), so this is where
+    // work that is not the person's own, or that came in from a third place, is kept from going.
+    const stays = staysHere(node.rootId, address.peer) ?? deps.lineage?.recorded(origin?.source, coordinator.node(node.rootId)?.threadId) ?? null;
+    if (stays) { resulted.add(node.id); return Promise.resolve({ ok: false, text: stays }); }
     const frame: HandoffFrame = {
       t: "handoff", id: node.id, to: address.botId,
       from: { botId: parent?.botId ?? "unknown", name: (sender?.name ?? "Teammate").slice(0, 120), threadId: parent?.threadId ?? node.threadId },
-      thread: node.threadId, text: node.text.slice(0, BRIEF_MAX), mode: node.mode,
-      origin: { kind: origin?.kind ?? "outside", ...(origin?.kind === "person" && origin.quote ? { quote: origin.quote.slice(0, 2_000) } : {}) },
+      thread: node.threadId, text: crossing(node.text, BRIEF_MAX), mode: node.mode,
+      origin: { kind: origin?.kind ?? "outside", ...(origin?.kind === "person" && origin.quote ? { quote: crossing(origin.quote, 2_000, false) } : {}) },
       ...(parent && deps.personName(parent.threadId) ? { person: deps.personName(parent.threadId)!.slice(0, 120) } : {}),
-      ...(record?.doneWhen ? { doneWhen: record.doneWhen.slice(0, 2_000) } : {}),
+      ...(record?.doneWhen ? { doneWhen: crossing(record.doneWhen, 2_000) } : {}),
     };
     const room = deps.rooms?.brief(node);
     if (room) {
       frame.from = { botId: room.from.botId.slice(0, 200), name: room.from.name.trim().slice(0, 120) || "Room", threadId: frame.from.threadId };
-      frame.text = room.text.slice(0, BRIEF_MAX);
+      frame.text = crossing(room.text, BRIEF_MAX);
       if (room.person) frame.person = room.person.slice(0, 120); else delete frame.person;
     }
     const files = deps.files?.carried(node.id, "sent") ?? [];
@@ -422,10 +293,10 @@ export function createBotLink(deps: BotLinkDeps) {
   function dispatch(entry: Pending): void {
     const id = entry.frame.id, mine = () => !entry.cancelled && pending.get(id) === entry;
     if (!mine()) return;
-    if (!entry.files.length || state?.role !== "dialer") { send(entry.peer, entry.frame); return; }
+    if (!entry.files.length || roleOf(entry.peer) !== "dialer") { send(entry.peer, entry.frame); return; }
     if (entry.busy) return;
     entry.busy = true;
-    carry(id, "sent", entry.files).then(() => { settled(`out:${id}`); if (mine()) send(entry.peer, entry.frame); }, (error) => {
+    carry(entry.peer, id, "sent", entry.files).then(() => { settled(`out:${id}`); if (mine()) send(entry.peer, entry.frame); }, (error) => {
       log(`bot link: the files of ${id} did not go (${said(error)})`);
       if (!mine()) return;
       if (!isGone(error) || (entry.tries += 1) < FILE_TRIES) { retryLater(`out:${id}`, () => dispatch(entry)); return; }
@@ -441,7 +312,7 @@ export function createBotLink(deps: BotLinkDeps) {
   function resultFrame(id: string, work: Work): ResultFrame | null {
     if (!work.done) return null;
     const text = work.done.text ?? (work.child ? deps.coordinator().status(work.child)?.assignment.result : undefined) ?? (work.done.ok ? GONE : "");
-    return { t: "result", id, ok: work.done.ok, text: text.slice(0, 200_000), ...(work.done.outcome ? { outcome: work.done.outcome } : {}) };
+    return { t: "result", id, ok: work.done.ok, text: crossing(text, 200_000), ...(work.done.outcome ? { outcome: work.done.outcome } : {}) };
   }
   /** The files a finished assignment here returns to its requester. */
   const returned = (work: Work): readonly PassedFile[] => (work.done?.ok && work.child && work.ackedAt === undefined ? deps.files?.carried(work.child, "returned") ?? [] : []);
@@ -452,10 +323,10 @@ export function createBotLink(deps: BotLinkDeps) {
     const files = returned(work);
     if (!files.length) { send(work.peer, frame); return; }
     const withFiles: ResultFrame = { ...frame, files: metaOf(files) };
-    if (state?.role !== "dialer") { send(work.peer, withFiles); return; }
+    if (roleOf(work.peer) !== "dialer") { send(work.peer, withFiles); return; }
     if (resultsGoing.has(id)) return;
     resultsGoing.add(id);
-    carry(id, "returned", files).then(() => { settled(`back:${id}`); send(work.peer, withFiles); }, (error) => {
+    carry(work.peer, id, "returned", files).then(() => { settled(`back:${id}`); send(work.peer, withFiles); }, (error) => {
       log(`bot link: the files of ${id}'s result did not go (${said(error)})`);
       if (isGone(error)) { settled(`back:${id}`); send(work.peer, { ...frame, text: `${frame.text}\n\n(The files it attached could not be sent across.)` }); }
       else retryLater(`back:${id}`, () => dispatchResult(id));
@@ -476,6 +347,8 @@ export function createBotLink(deps: BotLinkDeps) {
   /** The working side of one hand-off. A second arrival of the same id starts nothing: it is answered from the record. */
   function accept(peer: string, frame: HandoffFrame): void {
     if (!state) return;
+    // Security: an id that reads as one of this place's own roots for far work would be taken for another place's.
+    if (FAR_ROOT_ID.test(frame.id)) { log("bot link: a hand-off whose id is not one a place gives its work was dropped"); return; }
     const known = state.work[frame.id];
     if (known) { if (known.peer === peer && known.done) dispatchResult(frame.id); return; }
     if (!frame.files?.length || !deps.files) { start(peer, frame, []); return; }
@@ -499,7 +372,7 @@ export function createBotLink(deps: BotLinkDeps) {
     const refuse = (text: string) => { state!.work[frame.id] = work; recordResult(frame.id, { ok: false, text, outcome: "refused" }); };
     const bot = deps.bot(frame.to);
     if (!bot || bot.hidden) return refuse("That bot is no longer here.");
-    const refusal = deps.refusal?.(bot) ?? deps.acceptRefusal?.(bot);
+    const refusal = deps.refusal?.(bot) ?? deps.acceptRefusal?.(bot, peer);
     if (refusal) return refuse(refusal);
     const coordinator = deps.coordinator();
     try {
@@ -543,7 +416,9 @@ export function createBotLink(deps: BotLinkDeps) {
         const known = state.peers[peer]!;
         // A computer is the place it paired as: its name may change, its identity may not.
         if (frame.place.id !== known.place.id) { log("bot link: a hello from another place than the one paired was dropped"); return; }
-        if (JSON.stringify([frame.place, frame.bots]) !== JSON.stringify([known.place, known.bots])) { known.place = frame.place; known.bots = frame.bots; save(); deps.kick(); deps.directoryChanged?.(); }
+        // Security: the kind a hello carries is that place's own claim, so it is neither kept nor acted on.
+        const place: Place = { id: frame.place.id, name: frame.place.name };
+        if (JSON.stringify([place, frame.bots]) !== JSON.stringify([known.place, known.bots])) { known.place = place; known.bots = frame.bots; save(); deps.kick(); deps.directoryChanged?.(); }
         return;
       }
       case "handoff": return accept(peer, frame);
@@ -586,33 +461,15 @@ export function createBotLink(deps: BotLinkDeps) {
         deps.coordinator().cancelDirect(work.root, `Stopped by ${work.from || "the requester"}`);
         return;
       }
-      case "bye": return state.role === "acceptor" ? dropPeer(peer, `The link to ${placeName(peer)} was turned off before the work came back.`, `The link to ${placeName(peer)} was turned off, so this work was stopped.`) : off(true, OFF_STOP);
+      case "bye": return roleOf(peer) === "acceptor" ? dropPeer(peer, `The link to ${placeName(peer)} was turned off before the work came back.`, `The link to ${placeName(peer)} was turned off, so this work was stopped.`) : endDial(peer, true);
     }
   }
 
-  function prune(): void {
-    if (!state) return;
-    const at = now();
-    let dropped = false;
-    for (const [id, work] of Object.entries(state.work)) {
-      if (work.done && (work.ackedAt !== undefined ? at - work.ackedAt > KEEP_ACKED_MS : at - work.at > KEEP_RESULTS_MS)) { delete state.work[id]; dropped = true; }
-    }
-    for (const [key, thread] of Object.entries(state.threads)) if (at - thread.at > KEEP_THREADS_MS) { delete state.threads[key]; dropped = true; }
-    const oldest = <T extends { at: number }>(records: Record<string, T>, keep: (record: T) => boolean) => {
-      const extra = Object.keys(records).length - RECORDS_MAX;
-      if (extra <= 0) return;
-      for (const [id] of Object.entries(records).filter(([, record]) => !keep(record)).sort(([, a], [, b]) => a.at - b.at).slice(0, extra)) { delete records[id]; dropped = true; }
-    };
-    oldest(state.work, (work) => !work.done);
-    oldest(state.threads, () => false);
-    if (dropped) save();
-  }
-
-  /** On the Cloud: a computer that has not asked for LINK_EXPIRES_MS is no longer linked. */
+  /** A place that asks this one and has not for LINK_EXPIRES_MS is no longer linked. */
   function expire(): void {
-    if (state?.role !== "acceptor") return;
-    for (const [peer, known] of Object.entries(state.peers)) {
-      if (isOnline(peer) || now() - known.seenAt <= LINK_EXPIRES_MS) continue;
+    for (const peer of peersAs("acceptor")) {
+      const known = state?.peers[peer];
+      if (!known || isOnline(peer) || now() - known.seenAt <= LINK_EXPIRES_MS) continue;
       log(`bot link: ${known.place.name} has not connected for ${Math.round(LINK_EXPIRES_MS / DAY_MS)} days; its link ended`);
       dropPeer(peer, `${known.place.name} has not connected for ${Math.round(LINK_EXPIRES_MS / DAY_MS)} days, so the link to it ended and this was not done.`);
       deps.rooms?.expired?.(peer, known.place.name);
@@ -638,51 +495,61 @@ export function createBotLink(deps: BotLinkDeps) {
     keepAlive();
   }
 
-  /** On the Cloud: one computer's link ends. Its session is revoked and work waiting for it ends with the reason. */
-  /** `stopped`: the link was turned off, so the work this place runs for that computer stops, with these words. */
-  function dropPeer(peer: string, reason: string, stopped?: string): void {
+  /** Links this place asked that ended while the other side could not be told: it is told when it can next be reached. */
+  const rememberEnded = (targets: ReadonlyArray<{ origin: string; token: string }>) => {
+    if (targets.length) writeEnded([...readEnded().filter((one) => !targets.some((target) => target.token === one.token)), ...targets.map((target) => ({ ...target, at: now() }))]);
+  };
+  /** One place's link ends; the others stay. Its session here is revoked and work waiting for it ends with the reason.
+   * `stopped`: the link was turned off, so the work this place runs for that place stops, with these words. `told`: that
+   * place knows. */
+  function dropPeer(peer: string, reason: string, stopped?: string, told = true): void {
     const known = state?.peers[peer];
     if (!state || !known) return;
+    const target = targetOf(peer);
+    if (!told && target) rememberEnded([target]);
     if (stopped) stopWorkFor(peer, stopped);
+    if (!known.link && state.role === "dialer") { delete state.origin; delete state.token; delete state.account; delete state.sleeps; }
     delete state.peers[peer];
     live.delete(peer);
+    waking.delete(peer);
+    wakeLater.delete(peer);
     if (known.sessionId) deps.revoke?.(known.sessionId);
     failPending(peer, reason);
     if (Object.keys(state.peers).length === 0) { off(true, stopped); return; }
+    spool.removeSpoolOf(peer);
     save();
     deps.directoryChanged?.();
     for (const listener of outboundListeners) listener(peer);
     deps.kick();
   }
 
-  function readEnded(): EndedLink[] {
-    try { const parsed = endedSchema.safeParse(JSON.parse(readFileSync(endedFile, "utf8"))); return parsed.success ? parsed.data.filter((one) => now() - one.at <= LINK_EXPIRES_MS) : []; } catch { return []; }
-  }
-  function writeEnded(ended: EndedLink[]): void {
-    if (ended.length === 0) { rmSync(endedFile, { force: true }); return; }
-    writeFileAtomic(endedFile, JSON.stringify(ended.slice(-10)), { mode: 0o600 });
+  /** A link this place asked was turned off, here or there. The only link going is the whole link going. */
+  function endDial(peer: string, told: boolean): void {
+    if (!state?.peers[peer]) return;
+    if (Object.keys(state.peers).length === 1) off(told, OFF_STOP);
+    else dropPeer(peer, `The link to ${placeName(peer)} was turned off before the work came back.`, `The link to ${placeName(peer)} was turned off, so this work was stopped.`, told);
   }
 
-  /** The link is off here: nothing more is sent, and work waiting on another place ends with the reason. `told`: the other
-   * side knows. A computer whose Cloud could not be told keeps what it takes to tell it later. */
+  /** Every link is off here: nothing more is sent, and work waiting on another place ends with the reason. `told`: the
+   * other sides know. A place whose other side could not be told keeps what it takes to tell it later. */
   function off(told: boolean, stopped?: string): void {
     if (!state) return;
     // Only a real turn-off (the person's switch, the other side's goodbye) stops what runs here for the other place.
     if (stopped) stopWorkFor(null, stopped);
-    const was = state;
+    const was = state, untold = told ? [] : peersAs("dialer").flatMap((peer) => targetOf(peer) ?? []);
     state = null;
     clearTimeout(telling);
     telling = undefined;
     // The end is written down before the link's record goes, so a server stopped in between still tells its Cloud later.
-    if (!told && was.role === "dialer" && was.origin && was.token) writeEnded([...readEnded().filter((one) => one.token !== was.token), { origin: was.origin, token: was.token, at: now() }]);
-    try { rmSync(file, { force: true }); } catch (error) { log(`bot link: its record was not removed (${String(error)})`); }
-    if (was.role === "acceptor") for (const known of Object.values(was.peers)) if (known.sessionId) deps.revoke?.(known.sessionId);
+    rememberEnded(untold);
+    table.removeRecord();
+    for (const known of Object.values(was.peers)) if (known.sessionId) deps.revoke?.(known.sessionId);
     const peers = [...live.keys()];
     live.clear();
     waking.clear();
-    for (const retry of retries.values()) clearTimeout(retry.timer);
-    retries.clear();
-    rmSync(spoolRoot, { recursive: true, force: true });
+    wakeLater.clear();
+    spool.stopRetries();
+    spool.removeSpool();
     failPending(null, "The link between this place and the person's other place was turned off before the work came back.");
     for (const peer of peers) for (const listener of outboundListeners) listener(peer);
     deps.kick();
@@ -707,14 +574,18 @@ export function createBotLink(deps: BotLinkDeps) {
     const targets = [...new Map([...away.values()].map((remote) => [linkedId(remote.peer, remote.bot.id), remote])).values()];
     const mode = call.consult ? "consult" as const : call.reply === "none" ? "notify" as const : "work" as const;
     const coordinator = deps.coordinator();
+    const rootId = (context.parentId ? coordinator.node(context.parentId)?.rootId : undefined) ?? context.generation;
     for (const remote of targets) {
       const place = placeName(remote.peer), linked = linkedId(remote.peer, remote.bot.id);
-      const unsupported = unsupportedHere(call, context, place);
+      const unsupported = unsupportedHere(call, context, place) ?? context.notOwners ?? staysHere(rootId, remote.peer);
       if (unsupported) { refused.push(unsupported); receipts.push(receipt(remote, "failed", unsupported)); continue; }
       const threadId = `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
       try {
-        const { node, duplicate } = coordinator.enqueue(context.address, context.generation, context.parentId, { botId: linked, threadId }, call.message, {
-          mode, reply: call.reply === "none" ? "none" : "resume", thread: call.thread === "new" ? "new" : "standing", rework: call.rework, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}) });
+        // Masked here, before the runtime cuts the brief to its own size: a secret cut in half is no longer known as one.
+        const brief = masks() ? redactSecretsInText(call.message) : call.message, doneWhen = call.doneWhen && masks() ? redactSecretsInText(call.doneWhen) : call.doneWhen;
+        const masked = brief !== call.message || doneWhen !== call.doneWhen ? ` ${MASKED_TOLD}` : "";
+        const { node, duplicate } = coordinator.enqueue(context.address, context.generation, context.parentId, { botId: linked, threadId }, brief, {
+          mode, reply: call.reply === "none" ? "none" : "resume", thread: call.thread === "new" ? "new" : "standing", rework: call.rework, ...(doneWhen ? { doneWhen } : {}) });
         const returns = mode === "notify" ? "nothing comes back from it" : "its result will resume you";
         if (!duplicate && call.files?.length) deps.files?.crossed(node.id, "sent", { botId: context.sender.id, name: context.sender.name }, call.files);
         const files = call.files?.length && !deps.files ? " Its files were not sent: files do not cross to the other place here, so put what it needs in the message." : "";
@@ -722,13 +593,13 @@ export function createBotLink(deps: BotLinkDeps) {
         // Said first, so a computer whose Cloud sleeps has asked it to wake before the bot is told what happens next. Only
         // work a person's own line started may wake it; a routine's or a scheduled run's waits as before.
         const person = coordinator.status(node.id)?.assignment?.origin?.kind === "person";
-        if (!online) for (const listener of wantedListeners) listener(person);
-        // On a computer, work no person waits on is looked at again once its wait is over (host.validate, away.ts).
-        if (!online && state?.role === "dialer" && !person) { const later = setTimeout(() => deps.kick(), backgroundWait + 50); later.unref?.(); }
+        if (!online) for (const listener of wantedListeners) listener(person, remote.peer);
+        // Where this place asks, work no person waits on is looked at again once its wait is over (host.validate, away.ts).
+        if (!online && roleOf(remote.peer) === "dialer" && !person) { const later = setTimeout(() => deps.kick(), backgroundWait + 50); later.unref?.(); }
         const told = !online && waking.has(remote.peer) ? `Finish your turn and tell the person ${place} is waking up for it.` : `Finish your turn and tell the person it waits for ${place}.`;
         receipts.push(receipt(remote, duplicate && node.status !== "queued" ? "injected" : "queued",
           duplicate ? `already sent to ${remote.bot.name} on ${place}: it is ${node.status === "queued" ? "queued" : "under way"} and ${returns}`
-            : online ? `sent to ${remote.bot.name} on ${place}; ${returns}.${files}` : `${offlineNote(remote.peer, person)}; ${returns} then. ${told}${files}`,
+            : online ? `sent to ${remote.bot.name} on ${place}; ${returns}.${files}${masked}` : `${offlineNote(remote.peer, person)}; ${returns} then. ${told}${files}${masked}`,
           { requestId: node.id }));
         if (!duplicate) {
           context.handed(node.id);
@@ -755,7 +626,7 @@ export function createBotLink(deps: BotLinkDeps) {
   /** On a computer: work no person waits on, for a Cloud that cannot be reached now, that waits no longer (away.ts): why, or
    * undefined. Only work the Cloud never took is given up, so nothing is stopped there for it. On the Cloud nothing is. */
   function givenUp(node: HandoffView, peer: string): string | undefined {
-    if (state?.role !== "dialer" || deps.coordinator().status(node.id)?.assignment?.origin?.kind === "person") return undefined;
+    if (roleOf(peer) !== "dialer" || deps.coordinator().status(node.id)?.assignment?.origin?.kind === "person") return undefined;
     const one = live.get(peer), queued = one?.outbox.some((entry) => entry.frame.t === "handoff" && entry.frame.id === node.id) === true;
     const said = cloudUnreachableTooLong(node, placeName(peer), neverSent(node) || queued, now(), backgroundWait);
     if (!said) return undefined;
@@ -827,7 +698,11 @@ export function createBotLink(deps: BotLinkDeps) {
     };
   }
 
-  const cloudPeer = () => (state?.role === "dialer" ? Object.keys(state.peers)[0] ?? null : null);
+  /** The first link's place where this place asks: its Cloud, on a computer. */
+  const cloudPeer = () => (state?.role === "dialer" ? Object.keys(state.peers).find((peer) => !state!.peers[peer]!.link) ?? null : null);
+  /** Work for another place that has not ended, for its give-up to be looked at again when its wait is over. */
+  const waitingWork = () => [deps.coordinator().active().filter((node) => isLinkedId(node.botId) && node.parentId), now(), backgroundWait, deps.kick] as const;
+  const anyOnline = () => [...live.values()].some((one) => one.online);
 
   return {
     host, coordinate, resolve, candidates,
@@ -838,71 +713,100 @@ export function createBotLink(deps: BotLinkDeps) {
     /** This place is linked here now. */
     has: (peer: string) => Boolean(state?.peers[peer]),
     /** One place is connected, or (with no place named) any is. */
-    online: (peer?: string) => (peer === undefined ? [...live.values()].some((one) => one.online) : isOnline(peer)),
-    role: () => state?.role ?? null,
-    /** On a computer: its one link's other end. */
+    online: (peer?: string) => (peer === undefined ? anyOnline() : isOnline(peer)),
+    /** Which side this place is. Security: one that asks any place answers `dialer`, so what limits work from the places
+     * it asks (far-side.ts) holds for a place that is also asked. */
+    role: () => (peersAs("dialer").length ? "dialer" as const : peersAs("acceptor").length ? "acceptor" as const : null),
+    /** Which side this place is of its link with one place. */
+    roleOf,
+    /** What a linked place is, as this place recorded it when the link was made. Security: undefined for a place that is
+     * not linked now, so nothing is ever decided for it by a default. */
+    kindOfLinked: (peer: string): PlaceKind | undefined => (state?.peers[peer] ? kindOf(peer) : undefined),
+    /** The place a hand-off taken here came from, by the hand-off's id. Security: from this place's own record, written
+     * for the session that carried it. */
+    sourceOf: (handoffId: string): string | undefined => state?.work[handoffId]?.peer,
+    /** The first link's other end, where this place asks. */
     cloudPeer,
-    /** For the transport: where to ask, and as whom. */
-    dial: () => (state?.role === "dialer" && state.origin && state.token ? { origin: state.origin, token: state.token } : null),
-    /** On the Cloud: the computer whose link this session is. */
-    peerOfSession: (sessionId: string) => (state?.role === "acceptor" ? Object.entries(state.peers).find(([, known]) => known.sessionId === sessionId)?.[0] ?? null : null),
-    status: () => (state ? { on: true as const, role: state.role, online: [...live.values()].some((one) => one.online), self: state.self,
-      ...(state.role === "dialer" ? { origin: state.origin ?? null, account: state.account ?? null, peer: Object.values(state.peers)[0]?.place ?? null } : {}),
-      peers: Object.entries(state.peers).map(([peer, known]) => ({ ...known.place, online: isOnline(peer), bots: known.bots.length })),
+    /** For the transport: where to ask the first link's place, and as whom. */
+    dial: () => { const peer = cloudPeer(); return peer ? targetOf(peer) : null; },
+    /** For the transport: where to ask one place, and as whom. */
+    targetOf,
+    /** Every place this one asks: its key, and whether the sleep of a Cloud applies to it. */
+    dials: () => peersAs("dialer").map((peer) => ({ peer, cloud: kindOf(peer) === "cloud" })),
+    /** The place whose link this session is, where it asks this place. */
+    peerOfSession: (sessionId: string) => peersAs("acceptor").find((peer) => state?.peers[peer]?.sessionId === sessionId) ?? null,
+    /** `role`, `origin`, `account`, `peer` and `peers` are the first link's, as a version that knows one link reads them;
+     * `links` is every link. Never a sign-in. */
+    status: () => (state ? { on: true as const, role: state.role, online: anyOnline(), self: state.self,
+      ...(state.role === "dialer" ? { origin: state.origin ?? null, account: state.account ?? null, peer: state.peers[cloudPeer() ?? ""]?.place ?? null } : {}),
+      peers: Object.entries(state.peers).filter(([, known]) => !known.link).map(([peer, known]) => ({ ...known.place, online: isOnline(peer), bots: known.bots.length })),
+      links: Object.entries(state.peers).map(([peer, known]) => ({ key: peer, role: roleOf(peer)!, kind: kindOf(peer), environmentId: known.place.id, name: known.place.name, online: isOnline(peer), bots: known.bots.length, seenAt: known.seenAt,
+        ...(roleOf(peer) === "dialer" ? { origin: (known.link ?? state!).origin ?? null, ...((known.link ?? state!).account ? { account: (known.link ?? state!).account } : {}) } : {}), ...(known.link?.via ? { via: known.link.via } : {}) })),
       bots: Object.values(state.peers).reduce((sum, known) => sum + known.bots.length, 0), waiting: pending.size }
       : (() => { const ended = [...new Set(readEnded().map((one) => one.origin))]; return { on: false as const, ...(ended.length ? { ended } : {}) }; })()),
-    /** Every bot of every linked place, with its address here. `kind`: what that place is, in the words the sidebar's
-     * own rows use for where a bot lives: a computer links to its Cloud, a Cloud to computers. */
-    linked: () => Object.entries(state?.peers ?? {}).flatMap(([peer, known]) => known.bots.map((bot) => ({ id: linkedId(peer, bot.id), peer, place: known.place, kind: state!.role === "dialer" ? "cloud" as const : "computer" as const, online: isOnline(peer), bot }))),
-    /** What a bot that named no bot here or there is told past "no such bot" while the link is on: the other places' bots
-     * it can reach through the link, each by the id that reaches it. */
-    reachableElsewhere(): string {
-      if (!state) return "";
-      const far = Object.entries(state.peers).flatMap(([peer, known]) => known.bots.filter((bot) => !bot.paused).map((bot) => ({ peer, bot })));
-      const places = [...new Set(Object.keys(state.peers).map(placeName))].join(", ");
-      if (!far.length) return `This place is linked to ${places}, but no bot there can be reached through the link now.`;
-      const listed = far.slice(0, 12).map(({ peer, bot }) => `${bot.name} on ${placeName(peer)} (id ${linkedId(peer, bot.id)})`).join(", ");
-      return `Through the link to ${places} you can also reach: ${listed}${far.length > 12 ? `, and ${far.length - 12} more` : ""}.`;
-    },
+    /** Every bot of every linked place, with its address here. `kind`: what that place is, as this place recorded it when
+     * the link was made. */
+    linked: () => Object.entries(state?.peers ?? {}).flatMap(([peer, known]) => known.bots.map((bot) => ({ id: linkedId(peer, bot.id), peer, place: known.place, kind: kindOf(peer), online: isOnline(peer), bot }))),
+    reachableElsewhere: table.reachableElsewhere,
     /** On a computer: the Cloud was woken for work a person waits on as often as an hour allows; it is woken again by itself in `ms`. */
     wakeLater(peer: string, ms: number): void { if (ms > 0) wakeLater.set(peer, now() + ms); else wakeLater.delete(peer); },
-    /** Other places' bots as list_bots names them. */
-    agents: () => Object.entries(state?.peers ?? {}).flatMap(([peer, known]) => known.bots.map((bot) => ({ id: linkedId(peer, bot.id), name: bot.name, section: "", model: bot.model ?? "", busy: false,
-      status: isOnline(peer) ? "linked" : "offline", statusText: isOnline(peer) ? `on ${known.place.name}` : waking.has(peer) ? `on ${known.place.name}, waking up now: work for it is delivered as soon as it answers` : `on ${known.place.name}, offline now: work for it waits until it is back`,
-      title: bot.title || undefined, description: bot.description || undefined }))),
-    /** Turned on, on a computer: it keeps the Cloud's address, its sign-in there and the account that was for. */
-    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place }): void {
-      const key = peerKey(input.peer.id);
-      const kept = state?.role === "dialer" && state.origin === input.origin && state.peers[key] ? state : null;
-      if (state && !kept) off(false);
-      state = { v: 2, role: "dialer", self: input.self, origin: input.origin, token: input.token, ...(input.account ? { account: input.account } : {}), ...(kept?.sleeps ? { sleeps: true } : {}),
-        peers: { [key]: { place: input.peer, bots: kept?.peers[key]?.bots ?? [], seenAt: now() } }, threads: kept?.threads ?? {}, work: kept?.work ?? {} };
+    agents: table.agents,
+    /** This place asks another from now on: it keeps that place's address, its sign-in there and the account that was for.
+     * A Cloud is the first link where this place has none or asks in it already; every other place is a link of its own.
+     * The same place at the same address keeps its bots and work. Answers why not, or null. */
+    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel" }): string | null {
+      const key = peerKey(input.peer.id), kind = input.kind ?? "cloud", before = state?.peers[key];
+      if (roleOf(key) === "acceptor") return `${placeName(key)} is linked to this place already, from its side.`;
+      const firstLink = () => kind === "cloud" && (!state || state.role === "dialer");
+      const same = before && !before.link === firstLink() && (before.link ?? state!).origin === input.origin ? before : undefined;
+      const replaced = [...(before && !same ? [key] : []), ...(firstLink() && cloudPeer() && cloudPeer() !== key ? [cloudPeer()!] : [])];
+      if (peersAs("dialer").filter((peer) => peer !== key && !replaced.includes(peer)).length >= PEERS_MAX) return "This place already links as many places as it can. Turn the link to one of them off first.";
+      for (const peer of replaced) { if (state && Object.keys(state.peers).length === 1) off(false); else dropPeer(peer, `The link to ${placeName(peer)} was replaced before the work came back.`, undefined, false); }
+      state ??= { v: 2, role: "dialer", self: input.self, peers: {}, threads: {}, work: {} };
+      state.self = input.self;
+      const sleeps = (same?.link ?? (same ? state : undefined))?.sleeps === true, known = { place: input.peer, bots: same?.bots ?? [], seenAt: now() };
+      const asks = { origin: input.origin, token: input.token, ...(input.account ? { account: input.account } : {}), ...(sleeps ? { sleeps } : {}) };
+      if (firstLink()) {
+        delete state.account; delete state.sleeps;
+        Object.assign(state, asks);
+        state.peers[key] = known;
+      } else state.peers[key] = { ...known, kind, link: { role: "dialer", ...asks, ...(input.via ? { via: input.via } : {}) } };
       save();
+      if (!same) deps.linked?.(key);
       deps.kick();
       deps.directoryChanged?.();
+      return null;
     },
-    /** On the Cloud: one computer is paired. The session its link used before is returned, for the caller to end; other
-     * computers' links are left as they are. Null when no more computers fit. */
-    pair(input: { self: Place; sessionId: string; computer: Place }): { peer: string; replaced?: string } | null {
+    /** One place that asks this one is paired. The session its link used before is returned, for the caller to end; other
+     * links are left as they are. Null when no more fit, or when this place asks that one itself. */
+    pair(input: { self: Place; sessionId: string; computer: Place; kind?: PlaceKind }): { peer: string; replaced?: string } | null {
       const key = peerKey(input.computer.id);
-      const known = state?.role === "acceptor" ? state.peers[key] : undefined;
-      if (!known && state?.role === "acceptor" && Object.keys(state.peers).length >= PEERS_MAX) return null;
-      if (state?.role !== "acceptor") state = { v: 2, role: "acceptor", self: input.self, peers: {}, threads: {}, work: {} };
+      if (roleOf(key) === "dialer") return null;
+      const known = state?.peers[key];
+      if (!known && peersAs("acceptor").length >= (deps.kind === "cloud" ? CLOUD_PEERS_MAX : PEERS_MAX)) return null;
+      state ??= { v: 2, role: "acceptor", self: input.self, peers: {}, threads: {}, work: {} };
       state.self = input.self;
-      state.peers[key] = { place: input.computer, bots: known?.place.id === input.computer.id ? known.bots : [], sessionId: input.sessionId, seenAt: now() };
+      const own = state.role !== "acceptor";
+      state.peers[key] = { place: input.computer, bots: known?.place.id === input.computer.id ? known.bots : [], sessionId: input.sessionId, seenAt: now(),
+        ...(own || (input.kind && input.kind !== "computer") ? { kind: input.kind ?? "computer" } : {}), ...(own ? { link: { role: "acceptor" as const } } : {}) };
       save();
+      deps.linked?.(key);
       deps.kick();
       deps.directoryChanged?.();
       return { peer: key, ...(known?.sessionId ? { replaced: known.sessionId } : {}) };
     },
-    /** On the Cloud: one computer's link ends (all of them when none is named). */
+    /** One place that asks this one is unlinked (all of them when none is named). */
     unpair(computerId?: string): void {
-      if (state?.role !== "acceptor") return;
       const reason = "The link to that computer was turned off before the work came back.";
-      for (const peer of computerId === undefined ? Object.keys(state.peers) : [peerKey(computerId)]) dropPeer(peer, reason, `The link to ${placeName(peer)} was turned off, so this work was stopped.`);
+      for (const peer of peersAs("acceptor")) if (computerId === undefined || peer === peerKey(computerId)) dropPeer(peer, reason, `The link to ${placeName(peer)} was turned off, so this work was stopped.`);
     },
-    /** Turned off on a computer. `told`: its Cloud knows; otherwise the Cloud is told when it can next be reached. */
-    turnOff(told: boolean): void { off(told, OFF_STOP); },
+    /** Turned off where this place asks: one place's link, or (none named) every one. `told`: the other side knows;
+     * otherwise it is told when it can next be reached. Places that ask this one stay linked. */
+    turnOff(told: boolean, peer?: string): void {
+      if (peer !== undefined) { if (roleOf(peer) === "dialer") endDial(peer, told); return; }
+      if (!peersAs("acceptor").length) { off(told, OFF_STOP); return; }
+      for (const one of peersAs("dialer")) endDial(one, told);
+    },
     ended: readEnded,
     /** These ended links' Clouds know now. */
     forgetEnded(tokens: readonly string[]): void { writeEnded(readEnded().filter((one) => !tokens.includes(one.token))); },
@@ -916,7 +820,7 @@ export function createBotLink(deps: BotLinkDeps) {
       for (const [id, work] of Object.entries(state.work)) if (work.peer === peer && work.done && work.ackedAt === undefined) dispatchResult(id);
     },
     /** Housekeeping, at start and once a day: old records go, and on the Cloud a computer long gone is unlinked. */
-    tidy(): void { prune(); expire(); sweep(); if (state?.role === "dialer") armBackground(deps.coordinator().active().filter((node) => isLinkedId(node.botId) && node.parentId), now(), backgroundWait, deps.kick); },
+    tidy(): void { prune(); expire(); sweep(); if (state?.role === "dialer") armBackground(...waitingWork()); else if (peersAs("dialer").length) armBackground(...waitingWork()); },
     /** This place's bots changed (one was made, renamed, hidden, moved, deleted, paused, its look, model or level changed):
      * once changes settle (or every TELL_WITHIN_MS while they do not), the other places hear the new list, and nothing when
      * what they are told did not change. */
@@ -930,28 +834,27 @@ export function createBotLink(deps: BotLinkDeps) {
     },
     setOnline,
     /** What that place's version reads, as its last exchange said. One that turns out to read more than its last hello
-     * was made for is told again, in full. */
+     * was made for is told again, in full; so is one that reads a place strictly after all, which dropped that hello. */
     setLevel(peer: string, level: number): void {
       if (!state?.peers[peer]) return;
       const one = linkOf(peer);
       one.level = level;
-      if (one.told !== undefined && level > one.told) hello(peer);
+      if (one.told !== undefined && (level > one.told || (one.told >= 3 && level < 3))) hello(peer);
     },
-    /** A computer's way to move a file's bytes, while it has one. */
-    setTransfer(next: FileTransfer | null): void { transfer = next; },
+    /** How this place moves a file's bytes to a place it asks, while it has a way: the first link's, or `peer`'s own. */
+    setTransfer(next: FileTransfer | null, peer = ""): void { if (next) transfers.set(peer, next); else transfers.delete(peer); },
     /** On the Cloud: whether a file a computer is about to put is one it need not send: the Cloud has its bytes, or the
      * hand-off or result it belongs to is already known, finished or given up. */
     holds(peer: string, id: string, way: FileWay, index: number, name: string, bytes: number): boolean {
       if (!state?.peers[peer] || !deps.files) return true;
       if (way === "sent" ? Boolean(state.work[id]) : pending.get(id)?.peer !== peer) { unspool(peer, id); return true; }
-      try { return statSync(spoolFile(peer, id, way, index, name)).size === bytes; } catch { return false; }
+      return spool.spooled(peer, id, way, index, name, bytes);
     },
     /** On the Cloud: where the bytes of a file a computer puts go. Null when they are not wanted. */
     incoming(peer: string, id: string, way: FileWay, index: number, name: string): string | null {
       if (!state?.peers[peer] || !deps.files || index < 0 || index >= FILES_MAX) return null;
       if (way === "sent" ? Boolean(state.work[id]) : pending.get(id)?.peer !== peer) return null;
-      mkdirSync(join(spoolOf(peer, id), way), { recursive: true, mode: 0o700 });
-      return spoolFile(peer, id, way, index, name);
+      return spool.spoolTo(peer, id, way, index, name);
     },
     /** On the Cloud: a file a computer gets: one a hand-off out to that computer carries, or one a result for it returns. */
     outgoingFile(peer: string, id: string, way: FileWay, index: number): PassedFile | undefined {
@@ -962,32 +865,23 @@ export function createBotLink(deps: BotLinkDeps) {
     },
     /** Frames from a place, each checked; one that does not parse is dropped. */
     receive(peer: string, frames: readonly unknown[]): void { receiveFrames(frames, (frame, saveAcknowledgment) => take(peer, frame, saveAcknowledgment), save, log); },
-    /** What waits to go to a place, after `ack` (frames up to it were taken and are dropped), as much as one exchange carries. */
-    outgoing(peer: string, ack: number): Numbered[] {
-      const one = live.get(peer);
-      if (!one) return [];
-      one.outbox = one.outbox.filter((entry) => entry.seq > ack);
-      const taken: Numbered[] = [];
-      let bytes = 0;
-      for (const entry of one.outbox) {
-        bytes += Buffer.byteLength(JSON.stringify(entry.frame), "utf8");
-        if (taken.length > 0 && (bytes > EXCHANGE_BYTES || taken.length >= 500)) break;
-        taken.push(entry);
-      }
-      return taken;
-    },
-    hasOutgoing: (peer: string, ack = 0) => live.get(peer)?.outbox.some((entry) => entry.seq > ack) === true,
+    outgoing: table.outgoing,
+    hasOutgoing: table.hasOutgoing,
     /** Work a person waits on, for `peer`, that has not ended (held while the link is parked, so not in the outbox). */
     personWaiting: (peer: string) => deps.coordinator().active().some((node) => parseLinked(node.botId)?.peer === peer && Boolean(node.parentId) && deps.coordinator().status(node.id)?.assignment?.origin?.kind === "person"),
     onOutgoing(listener: (peer: string) => void): () => void { outboundListeners.add(listener); return () => outboundListeners.delete(listener); },
     /** Work was handed to a place that is not connected: a computer asks its Cloud for it now. */
     /** There is work for a place that is not connected, handed over outside `coordinate` (a room turn). */
-    wanted(person = false): void { for (const listener of wantedListeners) listener(person); },
-    onWanted(listener: (person: boolean) => void): () => void { wantedListeners.add(listener); return () => wantedListeners.delete(listener); },
+    wanted(person = false, peer?: string): void { for (const listener of wantedListeners) listener(person, peer); },
+    onWanted(listener: (person: boolean, peer?: string) => void): () => void { wantedListeners.add(listener); return () => wantedListeners.delete(listener); },
     /** The dialer is waking this place, asleep, for work a person waits on (until it answers or parks again). */
     setWaking(peer: string, on: boolean): void { if (on) waking.add(peer); else waking.delete(peer); },
-    sleeps: () => state?.sleeps === true,
-    setSleeps(sleeps: boolean): void { if (state && state.role === "dialer" && (state.sleeps === true) !== sleeps) { state.sleeps = sleeps; save(); } },
-    close(): void { if (alive) clearInterval(alive); alive = undefined; clearTimeout(telling); telling = undefined; for (const retry of retries.values()) clearTimeout(retry.timer); retries.clear(); outboundListeners.clear(); wantedListeners.clear(); },
+    /** The first link's Cloud is on a plan that sleeps, or `peer` is. */
+    sleeps: (peer = cloudPeer() ?? "") => (state?.peers[peer]?.link ?? (peer === cloudPeer() ? state : undefined))?.sleeps === true,
+    setSleeps(sleeps: boolean, peer = cloudPeer() ?? ""): void {
+      const asks = state?.peers[peer]?.link ?? (peer && peer === cloudPeer() ? state : undefined);
+      if (asks && (asks.sleeps === true) !== sleeps) { asks.sleeps = sleeps; save(); }
+    },
+    close(): void { if (alive) clearInterval(alive); alive = undefined; clearTimeout(telling); telling = undefined; spool.stopRetries(); outboundListeners.clear(); wantedListeners.clear(); },
   };
 }

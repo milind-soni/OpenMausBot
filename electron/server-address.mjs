@@ -1,6 +1,8 @@
 // What a person types or pastes to reach a MausBot server: a pairing link, an address, an address and a code typed
 // apart, or a code on its own. One reader for the desktop's Connect sheet, `openmausbot connect` and the MCP bridge.
-import { isTailnetHost, isTailnetName } from "./tailnet.mjs";
+import { isTailnetHost, isTailnetName, sameTailnet, tailnetSuffix } from "./tailnet.mjs";
+
+export { tailnetSuffix };
 
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_CODE_LENGTH = 12;
@@ -50,6 +52,23 @@ export function serverTransport(origin) {
   if (isTailnetName(bareHost(url.hostname))) return "tailscale";
   if (url.protocol === "https:") return "https";
   return isLoopbackHost(url.hostname) ? "loopback" : "private-http";
+}
+
+/** When a saved server's `*.ts.net` tailnet differs from this computer's currently active Tailscale tailnet, returns
+ * `{ targetTailnet, activeTailnet }` so the UI can explain why the server isn't reachable (e.g. switched work/personal tailnet). */
+export function tailnetMismatch(origin, activeTailnet) {
+  if (!origin || !activeTailnet) return null;
+  let host;
+  try {
+    host = bareHost(new URL(origin).hostname);
+  } catch {
+    return null;
+  }
+  if (!isTailnetName(host)) return null;
+  const targetTailnet = tailnetSuffix(host);
+  const current = bareHost(activeTailnet);
+  if (!targetTailnet || !current || sameTailnet(host, current)) return null;
+  return { targetTailnet, activeTailnet: current };
 }
 
 /** An origin a client may talk to: https anywhere, http only on a private network. Everything else is refused. */

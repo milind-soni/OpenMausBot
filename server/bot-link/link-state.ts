@@ -2,7 +2,7 @@
 // Cloud could not be told, `bot-link-ended.json`.
 import { z } from "zod";
 
-import { linkedBotSchema, placeSchema } from "./protocol.ts";
+import { linkedBotSchema, placeKind, placeSchema } from "./protocol.ts";
 
 export const workSchema = z.object({
   /** The place it came from: its result goes there and nowhere else. */
@@ -19,11 +19,27 @@ export const peerSchema = z.object({
   /** On the Cloud: the one session that may use this computer's link. */
   sessionId: z.string().optional(),
   seenAt: z.number(),
+  /** What that place is, as this place recorded it when the link was made. Absent: a Cloud where this place asks, a
+   * computer where it answers. */
+  kind: placeKind.optional(),
 });
+const role = z.enum(["dialer", "acceptor"]);
+/** What a link of its own keeps beside its place: which side this place is, and where and as whom it asks. */
+const ownLink = z.object({
+  role,
+  origin: z.string().optional(), token: z.string().optional(), account: z.string().optional(),
+  /** That place is on a plan that sleeps. */
+  sleeps: z.boolean().optional(),
+  /** Its address is this computer's end of an SSH tunnel. */
+  via: z.literal("tunnel").optional(),
+});
+/** `environmentId`: the identity that place had when it was linked; it is never linked as another. */
+const linkSchema = peerSchema.extend(ownLink.shape).extend({ kind: placeKind, environmentId: z.string() });
 export const stateSchema = z.object({
   v: z.literal(2),
-  /** `dialer`: a computer, which asks. `acceptor`: the Cloud, which answers. */
-  role: z.enum(["dialer", "acceptor"]),
+  /** The first link's side, which the fields beside it describe. `dialer`: this place asks (a computer, its Cloud).
+   * `acceptor`: it answers (a Cloud or a server, the computers in `peers`). */
+  role,
   self: placeSchema,
   /** dialer: the Cloud's address, this link's sign-in there, and the account it was made for. */
   origin: z.string().optional(), token: z.string().optional(), account: z.string().optional(),
@@ -34,8 +50,40 @@ export const stateSchema = z.object({
   threads: z.record(z.string(), z.object({ threadId: z.string(), at: z.number() })),
   /** Hand-offs taken from another place, by assignment id. */
   work: z.record(z.string(), workSchema),
+  /** Every other link, by its place's key, each with its own side. A version that does not know them drops them as it
+   * reads and keeps the first link. */
+  links: z.record(z.string(), linkSchema).optional(),
 });
-export type LinkState = z.infer<typeof stateSchema>;
+type Stored = z.infer<typeof stateSchema>;
+export type Role = z.infer<typeof role>;
+export type OwnLink = z.infer<typeof ownLink>;
+/** A linked place. `link`: it is a link of its own; without it, it belongs to the first link. */
+export type Peer = z.infer<typeof peerSchema> & { link?: OwnLink };
+/** The record as the link works with it: every linked place in `peers`, whichever link it belongs to. */
+export type LinkState = Omit<Stored, "peers" | "links"> & { peers: Record<string, Peer> };
+
+/** The record as it is read: places of links of their own join the others. One whose identity is not the one it was
+ * linked as, or whose key another place has, is left out. */
+export function readState(raw: unknown): LinkState | null {
+  const parsed = stateSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const { links = {}, ...first } = parsed.data;
+  const peers: Record<string, Peer> = { ...first.peers };
+  for (const [key, { role: side, origin, token, account, sleeps, via, environmentId, ...known }] of Object.entries(links)) {
+    if (peers[key] || environmentId !== known.place.id) continue;
+    peers[key] = { ...known, link: { role: side, ...(origin ? { origin } : {}), ...(token ? { token } : {}), ...(account ? { account } : {}), ...(sleeps ? { sleeps } : {}), ...(via ? { via } : {}) } };
+  }
+  return { ...first, peers };
+}
+/** The record as it is written: the first link as every version reads it, the others under `links`. */
+export function storedState(state: LinkState): Stored {
+  const peers: Stored["peers"] = {}, links: NonNullable<Stored["links"]> = {};
+  for (const [key, { link, ...known }] of Object.entries(state.peers)) {
+    if (link) links[key] = { ...known, ...link, kind: known.kind ?? (link.role === "dialer" ? "server" : "computer"), environmentId: known.place.id };
+    else peers[key] = known;
+  }
+  return { ...state, peers, ...(Object.keys(links).length ? { links } : {}) };
+}
 export type Work = z.infer<typeof workSchema>;
 export const endedSchema = z.array(z.object({ origin: z.string(), token: z.string(), at: z.number() })).max(10);
 /** A link that was turned off while its Cloud could not be told: the Cloud is told when it can next be reached. */

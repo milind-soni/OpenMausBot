@@ -66,6 +66,9 @@ where they belong instead of adding new places.
   (`app_settings`), in either mode. How plan usage shows beside the model (bars,
   the default, or one ring) has a row in Appearance in Advanced mode; the order of
   the composer's end buttons has no row. Both default to what the app drew before.
+  A third, by the owner's call: **Chat text size** in Appearance (Small, Medium
+  or Large, on this device), in either mode. Medium is the default and draws
+  today's 15 / 22px.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
@@ -129,12 +132,13 @@ are never tracked. Titles of 17px and up keep `tracking-[-0.01em]`.
 |---|---|---|---|
 | Page or dialog title | 20px, `tracking-[-0.01em]` | 600 | `ink` |
 | Sheet, section or Settings page title | 17px | 600 | `ink` |
-| Chat text, both modes | 15 / 22px | 415 | `ink` |
+| Chat text, both modes | 15 / 22px (Small 13 / 20, Large 17 / 24 by choice) | 415 | `ink` |
 | Inline code | 0.93em of its text, on ink at 4% | 415 | `ink-secondary` |
 | Menu item (`MENU_ITEM`) | 14 / 18px; the composer's menu 14 / 20px in 32px rows | 415 | `ink` |
 | Body, rows, menu rows (`MENU_ROW`) | 13 / 18px | 415 | `ink` or `ink-secondary` |
 | Names in lists (bots in the sidebar 14 / 20px) | 13 / 18px | 500 | `ink` |
-| Sidebar group labels ("Bots", "Tools", a department) | 13 / 18px | 415 | `ink-secondary` |
+| Sidebar group labels ("Bots", "Tools") | 13 / 18px | 415 | `ink-secondary` |
+| Department headings in the sidebar | 15 / 20px | 600 | `ink` |
 | Sidebar places (the rows under "Tools") | 14 / 20px | 415 | `ink` |
 | Pinned bot captions | 12 / 16px | 415 | `ink` |
 | Speaker names in transcripts (people and bots) | 13px | 600 | bot colour, else `ink-secondary` |
@@ -199,6 +203,10 @@ element's job and never a pixel value:
   36px avatar; every row hovers at `bg-ink/[0.06]`. The sidebar is 280px wide
   in both modes; pinned bots are 95 × 92px tiles with a 60px avatar. Pinned
   pages never join them: a bot's pages are in its bot panel's Library tab.
+- **A department's heading is the landmark of a long list.** It leads with an
+  18px folder that is open while its rows show and closed once collapsed. In
+  Simple it is a 36px line with 12px of space above it, and the folder sits in
+  the avatar column, so the name lines up with the bot names under it.
 - **A room is a feed of its threads** (no switch; a home older than 0.1.181,
   which lacks the feed's routes, keeps the single transcript). Each row is a
   thread's first line, its reply count, who replied and when; a row, a room
@@ -235,6 +243,14 @@ element's job and never a pixel value:
   of the controls beside it and gives way first: the thread's name shortens,
   then steps out of the pill, then the bot's name shortens. The controls never
   wrap under it and never shrink below their tap size.
+- **Replies use the phone's width.** On a desktop or tablet a bubble stops at
+  560px and 80% of the column (82px short of its far edge in Simple mode);
+  below 768px a bot's bubble grows to 96% (12px short of the column),
+  formatted replies and table cards take the whole column, and the person's
+  own bubble stops at 88% (44px from the start edge) so the two sides stay
+  distinct. Hover-only message actions float over the row's corner on touch
+  screens and narrow windows instead of holding empty gutter width at rest,
+  making room below the bubble while raw view or read-aloud holds them open.
 - **Group with space before you group with lines.** Add a divider only between
   groups that space alone can't separate. Never a divider under a heading.
 - **No cards inside cards.** If a card needs sections, use spacing and a group
@@ -251,7 +267,8 @@ element's job and never a pixel value:
   hand-drawn SVGs for things Lucide has. Product marks (the Maus, third-party
   logos) are the exception.
 - **Sizes:** 16px in menus, rows and toolbars, and in every 36px or 28px
-  button; 14px next to 12–13px text; 12px for disclosure chevrons.
+  button; 14px next to 12–13px text; 12px for disclosure chevrons; 18px for
+  the folder beside a department's 15px heading.
 - **Don't set `strokeWidth`.** The stylesheet draws every Lucide icon at 1.9,
   menus included. The only exceptions are a glyph on a filled control (the
   send arrow) and deliberately heavy marks (a check, a filled badge).
@@ -274,16 +291,18 @@ element's job and never a pixel value:
   ring at rest and gets it back on hover and focus.
 - **Simple's chat header has no band.** The transcript runs up to the
   window's top edge under the floating pill and buttons and fades in, in even
-  steps, over the header's 60px (a mask on the scroller, so any skin's ground
-  shows through). A solid band cut messages off at the header; the floating
-  controls already carry their own lift. Advanced keeps its band.
+  steps, over the header's 60px (over its bottom 12px on a phone, so nothing
+  shows behind the controls across the narrow row; a mask on the scroller, so
+  any skin's ground shows through). A solid band cut messages off at the
+  header; the floating controls already carry their own lift. Advanced keeps
+  its band, fading out over its bottom 12px on a phone.
 - **The composer is cut into the transcript.** Plain canvas starts at the
   composer's middle, so a message scrolling under it runs on into the corners
   around the composer's top half and meets its curve; the composer's lower half
   and the strip under it sit on solid canvas, and nothing shows below it.
   Starting that canvas at the composer's top edge cut messages off in a
-  straight line and squared off its corners. Simple's phone row, whose + stands
-  apart from the pill, keeps canvas from its top edge.
+  straight line and squared off its corners. The phone row, whose + stands
+  apart from the pill in both modes, keeps canvas from its top edge.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:
@@ -304,10 +323,10 @@ and use it everywhere, rather than styling a one-off.
 | You need | Use |
 |---|---|
 | Class merging | `cn()` from `src/lib/cn.ts` |
-| A button | `.ui-button` with `-sm` / `-md` / `-lg`, `-pill`, `-primary`, or `.ui-icon-button` |
+| A button | `.ui-button` with `-sm` / `-md` / `-lg`, `-pill`, `-primary`, or `.ui-icon-button`; `.ui-button-ghost` on either for a quiet action beside a label (no border or fill at rest) |
 | A chip or pill | `.ui-chip` (static), `.ui-pill` (clickable) |
 | A menu | `MENU_SHEET`, `MENU_ROW`, `MENU_LABEL`, `MENU_SEPARATOR`, `MENU_META` and the rest of `src/components/menu-recipe.ts`; `SidebarPopoverMenu` for anchored menus; `useMenuMotion` |
-| A dropdown | `Select` from `src/components/Select.tsx`; never a native `<select>` |
+| A dropdown | `Select` from `src/components/Select.tsx`; never a native `<select>`. With a mouse or trackpad it opens the app's rounded menu (`MENU_SHEET`), on a touch screen the platform's picker. Write `<option>` and `<optgroup>` children and read `event.target.value` as on a native select; tests pick with `pickOption` from `src/testing/select.ts` |
 | A dialog | `.ui-modal`; `useModalDialog` for the focus trap, Escape and returning focus |
 | A confirmation | Don't add one (see [section 2](#2-where-things-go)). Existing ones use `ConfirmDialog` |
 | Closing on Escape or outside click | `usePopoverDismiss` |
