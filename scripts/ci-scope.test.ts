@@ -119,28 +119,30 @@ describe("slow e2e files on a pull request", () => {
     }
     return [...seen];
   } };
-  const deferred = (files: string[]) => prDeferredE2e(files, graph).includes("server/slow.e2e.test.ts");
-
   it("runs one when the change reaches its own code, and leaves it to main otherwise", () => {
-    const listed = [...PR_DEFERRED_E2E];
-    PR_DEFERRED_E2E.splice(0, PR_DEFERRED_E2E.length, "server/slow.e2e.test.ts");
-    try {
-      for (const file of ["server/slow.e2e.test.ts", "server/feature.ts", "server/feature-helper.ts", "server/feature-fixture.json"]) expect(deferred([file]), file).toBe(false);
-      // What only the server it starts loads, the server's entry itself, and the harness every e2e file shares.
-      for (const file of ["server/other.ts", "server/index.ts", "scripts/control-omb.ts", "server/headless/client.ts", "src/App.tsx"]) expect(deferred([file]), file).toBe(true);
-    } finally {
-      PR_DEFERRED_E2E.splice(0, PR_DEFERRED_E2E.length, ...listed);
-    }
+    const deferred = (files: string[]) => prDeferredE2e(files, graph, { "server/slow.e2e.test.ts": ["server/wired/"] }).length === 1;
+    // The test, what it loads, a file named for it, a path listed with it, and anything but code beside its own files.
+    for (const file of ["server/slow.e2e.test.ts", "server/feature.ts", "server/feature-helper.ts", "server/feature-fixture.json",
+      "electron/slow-main.mjs", "server/wired/part.ts"]) expect(deferred([file]), file).toBe(false);
+    // What only the server it starts loads, the server's entry itself, and the harness every e2e file shares.
+    for (const file of ["server/other.ts", "server/index.ts", "scripts/control-omb.ts", "server/headless/client.ts", "src/App.tsx"]) expect(deferred([file]), file).toBe(true);
   });
 
   it("lists only e2e files there are, slow ones, never cloud-team's", () => {
-    for (const file of PR_DEFERRED_E2E) expect(existsSync(join(ROOT, file)), file).toBe(true);
-    expect(PR_DEFERRED_E2E.every((file) => file.endsWith(".e2e.test.ts"))).toBe(true);
-    expect(PR_DEFERRED_E2E).not.toContain("server/cloud-team.e2e.test.ts");
+    const listed = Object.keys(PR_DEFERRED_E2E);
+    for (const file of listed) expect(existsSync(join(ROOT, file)), file).toBe(true);
+    expect(listed.every((file) => file.endsWith(".e2e.test.ts"))).toBe(true);
+    expect(listed).not.toContain("server/cloud-team.e2e.test.ts");
     // On this repository a change to delta-context's own module keeps it, and a change only server/index.ts makes does not.
     const real = importGraph(ROOT);
     expect(prDeferredE2e(["server/delta-context.ts"], real)).not.toContain("server/delta-context.e2e.test.ts");
-    expect(prDeferredE2e(["server/index.ts"], real)).toEqual(PR_DEFERRED_E2E);
+    expect(prDeferredE2e(["server/index.ts"], real)).toEqual(listed);
+    // The code each one exercises through its fixture or the server, not its imports: the move's main-process side, the
+    // retries, the limit resets.
+    for (const [changed, test] of [["electron/one-home-main.mjs", "server/one-home.e2e.test.ts"], ["server/routine-recovery.ts", "server/routine-recovery.e2e.test.ts"],
+      ["server/routine-recovery.ts", "server/automation-reports.e2e.test.ts"], ["server/limit-resets.ts", "server/limit-reset.e2e.test.ts"],
+      ["server/automatic-recovery.ts", "server/automatic-recovery.e2e.test.ts"], ["server/own-home.ts", "server/own-home.e2e.test.ts"],
+      ["server/lending-memory.ts", "server/cloud-lending-memory.e2e.test.ts"]]) expect(prDeferredE2e([changed], real), changed).not.toContain(test);
   });
 });
 
@@ -598,6 +600,11 @@ describe("Windows on a pull request", () => {
       "--- a/server/Windows.ts", "+++ b/server/Windows.ts", "@@ -1 +1 @@ Windows", " Windows context", "+const frame = window.open(url);",
       "-  new BrowserWindow()", "+// two windows side by side",
     ])).toBeNull();
+  });
+
+  it("runs for the Electron modules that start computer control, which the Windows CUA smoke runs", () => {
+    expect(reason(["electron/cua.mjs"])).toBe("electron/cua.mjs");
+    expect(reason(["electron/paced-typing.mjs"])).toBe("electron/paced-typing.mjs");
   });
 
   it("reads the lines only when no label or path decided, and runs Windows when they cannot be read", () => {
