@@ -18,6 +18,11 @@ export async function connectOnePassword(token: string): Promise<OnePasswordStat
   return (await api<{ onePassword: OnePasswordStatus }>("/api/logins/1password", { method: "POST", body: JSON.stringify({ token }) })).onePassword;
 }
 
+/** The vaults a key reads, by title. The server asks 1Password and keeps nothing. */
+export async function checkOnePasswordKey(token: string): Promise<string[]> {
+  return (await api<{ vaults: string[] }>("/api/logins/1password/check", { method: "POST", body: JSON.stringify({ token }) })).vaults;
+}
+
 export async function refreshOnePassword(): Promise<OnePasswordStatus> {
   return (await api<{ onePassword: OnePasswordStatus }>("/api/logins/1password/refresh", { method: "POST", body: "{}" })).onePassword;
 }

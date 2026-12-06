@@ -11,9 +11,10 @@ import { EMPTY_ONBOARDING, MET_CHIEF_HINT, WELCOME_VERSION } from "@/lib/onboard
 import type { InstanceInfo } from "@/state/store";
 
 const f = vi.hoisted(() => ({ state: {} as Record<string, unknown>, dispatch: vi.fn(), api: vi.fn(), onDone: vi.fn(), track: vi.fn(),
-  checks: [] as string[] }));
+  checks: [] as string[], usageData: vi.fn() }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f.dispatch }), api: f.api }));
-vi.mock("@/lib/analytics", () => ({ track: f.track, setEmailGateDone: vi.fn(), emailGateDone: () => false }));
+vi.mock("@/state/api", () => ({ api: f.api }));
+vi.mock("@/lib/analytics", () => ({ track: f.track, setEmailGateDone: vi.fn(), emailGateDone: () => false, setAnalyticsEnabled: f.usageData }));
 vi.mock("@/components/Avatar", () => ({ BotAvatar: () => null, MausAvatar: () => null }));
 vi.mock("@/components/EngineSetup", async (original) => {
   const { createElement: h } = await import("react");
@@ -61,6 +62,7 @@ beforeEach(() => {
   f.onDone.mockReset();
   f.track.mockReset();
   f.api.mockReset();
+  f.usageData.mockReset();
   f.checks = [];
   f.api.mockImplementation(async (path: string, init?: { body?: string }) => {
     if (path.endsWith("/check")) { f.checks.push(path); return { ok: true }; }
@@ -150,6 +152,50 @@ describe("What's new", () => {
     await act(async () => {});
     expect(saved()[0].onboarding.hintsSeen).toEqual([MET_CHIEF_HINT]);
     expect(localStorage.getItem(WHATS_NEW_NOTICE)).toBeNull();
+  });
+});
+
+describe("the usage-data box", () => {
+  const box = () => host.querySelector<HTMLInputElement>("[data-welcome-usage-data]");
+  const privacy = () => saved().filter((patch) => patch.privacy).map((patch) => patch.privacy);
+
+  it("is ticked on the first screen, links to the privacy docs, and left ticked keeps usage data on, here and on the server", async () => {
+    f.state = { ...f.state, instances: [signIn()] };
+    await show();
+    expect(box()?.checked).toBe(true);
+    expect(box()!.closest("label")!.querySelector("a")?.getAttribute("href")).toBe("https://docs.openmausbot.com/docs/security/analytics");
+    await press("Set up later");
+    expect(f.usageData).toHaveBeenCalledExactlyOnceWith(true);
+    expect(privacy()).toEqual([{ usageData: true }]);
+  });
+
+  it("unticked, keeps it off, here and on the server", async () => {
+    f.state = { ...f.state, instances: [signIn()] };
+    await show();
+    await act(async () => { box()!.click(); });
+    expect(box()?.checked).toBe(false);
+    await press("Set up later");
+    expect(f.usageData).toHaveBeenCalledExactlyOnceWith(false);
+    expect(privacy()).toEqual([{ usageData: false }]);
+  });
+
+  it("starts unticked where usage data was turned off before, so showing the welcome again never turns it back on", async () => {
+    await (await import("@/lib/usage-data")).setLocalUsageChoice(false);
+    f.state = { ...f.state, instances: [signIn()] };
+    await show();
+    expect(box()?.checked).toBe(false);
+    await press("Set up later");
+    expect(f.usageData).toHaveBeenCalledExactlyOnceWith(false);
+    await (await import("@/lib/usage-data")).setLocalUsageChoice(true);
+  });
+
+  it("is not shown when no screen is: the choice kept stands", async () => {
+    await (await import("@/lib/usage-data")).setLocalUsageChoice(false);
+    await show();
+    expect(box()).toBeNull();
+    expect(localStorage.getItem("omb-analytics-opt-out")).toBe("1");
+    expect(privacy()).toEqual([]);
+    await (await import("@/lib/usage-data")).setLocalUsageChoice(true);
   });
 });
 
