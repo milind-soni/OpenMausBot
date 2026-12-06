@@ -7010,6 +7010,7 @@
   "call.live.provider": "Serviço",
   "call.live.provider.openai": "OpenAI",
   "call.live.provider.codex": "Codex (login do ChatGPT)",
+  "call.live.disclosureCodex": "Esta chamada usa o login da CLI do Codex no seu próprio servidor e envia o áudio do seu microfone, as respostas faladas do bot e breves atualizações do trabalho para a OpenAI. Aprove as ações na conversa.",
   "call.live.provider.azure": "Azure OpenAI",
   "call.live.azureEndpoint": "Endereço do recurso do Azure",
   "call.live.azureDeployment": "Nome da implantação do GPT-Live",
