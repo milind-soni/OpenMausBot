@@ -62,6 +62,12 @@ text and extra work can increase token usage.
 | `placesWorkTogether` | Off | Where a person's places hand work to each other over the bot link: this place sends another place only work its owner started (not a webhook's, a Bot API key's, an outside runtime's or a guest's, and nothing while someone else can sign in here), and masks what reads as a secret in the words it sends, saying so. | Read from each place's own `config.json`. Off, a computer linked to My Cloud sends as it always has. What arriving work may do does not depend on it. |
 | `allPlaces` | Off | In the desktop app, this computer's page is given every place that is the person's own (My Cloud, servers they connected or set up that say they are the one owner, and their computers at home) with each one's bots, for one list. | Read from this computer's own `config.json` only; other servers need no setting. While it and "together" are on, the app asks each such server for its bots once a minute while its window is in use, and keeps their names in `places-seen.json`. |
 
+With `skillsLibrary` on, every time a bot loads a library skill (a `Skill` call
+naming it, a read of its `SKILL.md` by its full path, or a saved workflow it
+starts with `run_workflow`, in a chat, a routine or a hand-off) its use count,
+time and bot are written to `<data>/skills-library/usage.json`, once per bot per
+turn; Settings shows them on each skill. Renaming a skill keeps its count.
+
 With `skillsLibrary` on, the every-bot skills a bot was taken off live in
 `<data>/skill-state/<bot id>/library-opt-out.json`. If that file is there but
 can't be read or isn't a list of names, the bot keeps every every-bot skill and
