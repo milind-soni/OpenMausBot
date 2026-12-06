@@ -512,7 +512,7 @@ describe("a link to an own server checks where it asks", () => {
   });
 
   it("a word on a tunnel changes nothing for a link that does not go through one", async () => {
-    const { computer, server, serverOrigin } = await three();
+    const { computer, serverOrigin } = await three();
     expect(serverOrigin.startsWith("http://127.0.0.1:")).toBe(true);
     const held = await computer.fetch("PUT", STATE_PATH, { tunnel: "down", peer: keyOf("server") });
     expect(held.body.links.find((one: { key: string }) => one.key === keyOf("server"))).not.toHaveProperty("held");

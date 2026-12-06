@@ -55,7 +55,7 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
         else if (sent.tunnel) { const link = the.links.get(sent.peer.replace(/^s/u, "")); if (link?.via === "tunnel") link.held = sent.tunnel === "down"; }
       }
       const { links, ...rest } = status();
-      return answer(200, links ? { ...rest, links: links.map(({ token, ...link }) => link) } : rest);
+      return answer(200, links ? { ...rest, links: links.map(({ token: _token, ...link }) => link) } : rest);
     },
     fetch: async (url, init) => {
       const at = new URL(url);

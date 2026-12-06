@@ -20,7 +20,6 @@
 // - With the flag off nothing here asks any server anything, or sends this computer's server anything new.
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 
-const STATE = "/api/bot-link";
 const PAIR = "/api/bot-link/pair";
 const IDENTITY = "/.well-known/openmausbot/environment";
 /** The flag is read from this computer's server this often. */
@@ -166,7 +165,7 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     if (Array.isArray(places)) for (const place of places) if (typeof place?.key === "string") listed.add(place.key);
     const byKey = new Map((places ?? []).map((place) => [place.key, place]));
     const linkedKeys = new Set();
-    for (const link of [...known]) {
+    for (const link of known) {
       const key = keyOf(link), place = byKey.get(key);
       linkedKeys.add(key);
       // The link saw another place answer at its address: nothing is said there, and the one list decides again.
