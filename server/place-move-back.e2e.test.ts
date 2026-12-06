@@ -47,6 +47,8 @@ interface Main {
   close(): void;
 }
 let main: Main;
+/** The server is no place this app can reach or name now. */
+let gone = false;
 const journal = () => { try { return (JSON.parse(readFileSync(join(fx.root, "place-moves.json"), "utf8")) as { moves: any[] }).moves; } catch { return []; } };
 
 /** Main's wiring for the move, as the app that is open now runs it. `beforeJournalWrite`: a look at each write of the
@@ -71,7 +73,7 @@ function wire(): Main {
     return fx.windowFetch(url, init);
   }) as typeof fetch;
   const own = createOwnPlaces({
-    environments: () => [garage.place], fetch: windowFetch, local: localRequest, seen: file("places-seen.json"),
+    environments: () => (gone ? [] : [garage.place]), fetch: windowFetch, local: localRequest, seen: file("places-seen.json"),
     rows: () => ({ bots: [], sections: [], newBot: false }), account: () => "person", switchedOn: () => true, focused: () => true, changed: () => {},
   });
   const moves = installPlaceMove({
@@ -232,7 +234,7 @@ it.each(KILL_POINTS)("coming back, the app killed as the move reaches %s goes on
   await placesKnown();
   const second = await watching(bot.id, async () => { await main.moves.kick(); await settled(bot.id, ["done", "failed", "refused"]); });
   expect(view(bot.id), logs.slice(-2000)).toMatchObject({ state: "done" });
-  expect([...first, ...second].filter((at) => at.includes("+")), "never live in two places").toEqual([]);
+  expect([...first, ...second.seen].filter((at) => at.includes("+")), "never live in two places").toEqual([]);
   expect(await where(bot.id)).toBe("computer");
   expect((await rows(fx.local, bot.threadId)).map((row) => row.text).join("\n")).toContain(`Done on the server, ${point}.`);
   expect(await routineOn(fx.local, routine), "on here").toBe(true);
@@ -291,10 +293,12 @@ it("the server let go of the bot before the switch (its hold lapsed): nothing sw
 
 it("once the server switched, the move finishes here even while the server can't be reached", async () => {
   const { bot } = await onGarage("Islander");
-  await backKilledAt(bot, (move) => move?.phase === "done");
+  // Killed right after the server's switch was written down, before this computer made the bot live.
+  await backKilledAt(bot, (move) => move?.teamDone === true);
+  const kept = JSON.parse(readFileSync(join(fx.root, "place-moves.json"), "utf8"));
+  writeFileSync(join(fx.root, "place-moves.json"), JSON.stringify({ ...kept, moves: kept.moves.map((move: any) => (move.bot.id === bot.id ? { ...move, teamDone: true } : move)) }));
   expect(await where(bot.id), "between the two switch steps: live nowhere").toBe("none");
-  const saved = garage.place;
-  garage.place = { ...saved, origin: "http://127.0.0.1:9" };
+  gone = true;
   try {
     main = wire();
     await main.moves.kick();
@@ -303,7 +307,7 @@ it("once the server switched, the move finishes here even while the server can't
     expect(await where(bot.id)).toBe("computer");
   } finally {
     main.close();
-    garage.place = saved;
+    gone = false;
     main = wire();
     await placesKnown();
   }
