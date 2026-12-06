@@ -193,6 +193,42 @@ describe.skipIf(process.platform === "win32")("updating the app's engine copies"
     expect(npmCopyVersion("fake-engine", base)).toBe("2.1.319");
   });
 
+  it("Update all's first look learns npm's newest for an engine that tracks it", async () => {
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "2.1.300" });
+    process.env.FAKE_NPM_LATEST = "2.1.319";
+    const engines = updater([plan({ target: LATEST, minimum: "2.1.267" })]);
+    expect(await engines.engines()).toEqual([{ driverKind: "fakeEngine", name: "Fake Engine", current: "2.1.300", latest: "2.1.319", state: "behind" }]);
+  });
+
+  it("Update all's forced pass never interrupts a running turn: the engine shows waiting, then updates once idle", async () => {
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "1.19.4" });
+    const engines = updater([plan()]);
+    expect(await engines.engines()).toEqual([{ driverKind: "fakeEngine", name: "Fake Engine", current: "1.19.4", latest: "2.2.5", state: "behind" }]);
+    turn = true;
+    await engines.check({ force: true });
+    expect(npmCopyVersion("fake-engine", base)).toBe("1.19.4");
+    expect(installs()).toHaveLength(1);
+    expect((await engines.engines())[0]).toMatchObject({ state: "waiting", current: "1.19.4" });
+
+    turn = false;
+    await engines.check({ force: true });
+    expect(npmCopyVersion("fake-engine", base)).toBe("2.2.5");
+    expect((await engines.engines())[0]).toMatchObject({ state: "updated", current: "2.2.5", latest: "2.2.5" });
+  });
+
+  it("a forced pass skips an engine's failure backoff; a scheduled one keeps it", async () => {
+    await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "1.19.4" });
+    let fail = true;
+    const engines = updater([plan()], { steps: { updateNpm: async (options) => { if (fail) throw new Error("registry down"); await updateNpmEngineStaged(options); } } });
+    await engines.check();
+    expect((await engines.engines())[0]).toMatchObject({ state: "failed", reason: "registry down" });
+    fail = false;
+    await engines.check();
+    expect(npmCopyVersion("fake-engine", base)).toBe("1.19.4");
+    await engines.check({ force: true });
+    expect(npmCopyVersion("fake-engine", base)).toBe("2.2.5");
+  });
+
   it("waits while a turn runs or the engine's process is up, then updates once idle", async () => {
     await installNpmEngine("fake-engine", { baseDir: base, cli: "fakebin", version: "1.19.4" });
     const engines = updater([plan()]);
@@ -326,6 +362,42 @@ describe.skipIf(process.platform === "win32")("updating the app's engine copies"
 });
 
 describe("a runtime the app manages itself", () => {
+  it("shows on Update all from the runtime's own versions: current, behind, updating, updated, failed, and none when the app installed none", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-engine-updates-"));
+    try {
+      let versions: { current: string; latest: string | null } | null = null;
+      let older: string | null = null;
+      let install = async (): Promise<string | void> => {};
+      const managed = { older: async () => older, install: () => install(), versions: async () => versions, folder: join(scratch, "runtimes") };
+      const engines = createEngineUpdater({
+        plans: [{ driverKind: "antigravityAgent", name: "Antigravity", pin: { target: LATEST, minimum: "1.5.1" }, managed }],
+        baseDir: scratch, statePath: join(scratch, "state.json"), turnRunning: () => false, log: () => {}, liveCommands: () => [], steps: noSteps(),
+      });
+      expect(await engines.engines(), "a CLI the person installed by hand is never the app's to update").toEqual([]);
+      versions = { current: "1.5.2", latest: "1.5.2" };
+      expect(await engines.engines()).toEqual([{ driverKind: "antigravityAgent", name: "Antigravity", current: "1.5.2", latest: "1.5.2", state: "current" }]);
+      versions = { current: "1.5.2", latest: "1.6.0" };
+      expect((await engines.engines())[0]).toMatchObject({ current: "1.5.2", latest: "1.6.0", state: "behind" });
+      older = "1.5.2";
+      let finishInstall!: () => void;
+      install = () => new Promise<string>((resolve) => { finishInstall = () => resolve("1.6.0"); });
+      const pass = engines.check({ force: true });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect((await engines.engines())[0]?.state).toBe("updating");
+      finishInstall();
+      await pass;
+      versions = { current: "1.6.0", latest: "1.6.0" };
+      expect((await engines.engines())[0]).toMatchObject({ current: "1.6.0", state: "updated" });
+      versions = { current: "1.6.0", latest: "1.7.0" };
+      older = "1.6.0";
+      install = async () => { throw new Error("Google's channel did not answer"); };
+      await engines.check({ force: true });
+      expect((await engines.engines())[0]).toMatchObject({ state: "failed", reason: "Google's channel did not answer" });
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+
   it("installs the pinned runtime beside an older one, and leaves one it never installed alone", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "omb-engine-updates-"));
     try {

@@ -1,5 +1,5 @@
 import { groupDisplayName } from "@/lib/group-name";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { ChevronRight, Pause, Plus, Search } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -69,7 +69,10 @@ export function DefaultResponderSelect({ group, members }: { group: Group; membe
 function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEntry) => string | undefined) {
   const contextWarnings = roomContextWarnings(group, members);
   const speakersElsewhere = new Set(roomSpeakerIds(group).filter((id) => id !== group.busyBotId));
-  return members.map((b) => {
+  // Only the first few faces show, so the ones with something to say come first: working, then working elsewhere or
+  // queued, then held; the rest keep the room's order.
+  const rank = (b: Bot) => group.busyBotId === b.id ? 0 : speakersElsewhere.has(b.id) || roomMemberQueueTitle(group, members, b, placeOf) ? 1 : !group.dm && group.holds?.[b.id] ? 2 : 3;
+  return [...members].sort((a, b) => rank(a) - rank(b)).map((b) => {
     const busy = group.busyBotId === b.id;
     const queueTitle = busy ? undefined : roomMemberQueueTitle(group, members, b, placeOf);
     const contextWarning = contextWarnings.find((warning) => warning.bot.id === b.id);
@@ -128,6 +131,22 @@ function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEn
 }
 
 const SIMPLE_FACES = 3;
+/** Advanced shows a few more, and never so many that a big team's faces run under the panels beside the room. */
+const ADVANCED_FACES = 6;
+
+function cappedFaces(faces: ReactNode[], max: number) {
+  const more = faces.length - max;
+  return (
+    <>
+      {faces.slice(0, max)}
+      {more > 0 && (
+        <span className="relative flex h-6 min-w-6 items-center justify-center rounded-full border border-app bg-raised px-1 text-[11px] font-medium tabular-nums text-ink-secondary">
+          +{more}
+        </span>
+      )}
+    </>
+  );
+}
 
 export function RoomHeader({
   group,
@@ -266,7 +285,7 @@ export function RoomHeader({
           {!remoteClient && !group.dm && <RoomWorkingFolderChip group={group} onToggle={onToggleFolder} />}
           {!remoteClient && !group.dm && <DefaultResponderSelect group={group} members={members} />}
           {group.dm || remoteClient ? (
-            faces
+            <span className="flex items-center gap-1.5">{cappedFaces(faces, ADVANCED_FACES)}</span>
           ) : (
             <button
               ref={membersTriggerRef}
@@ -276,7 +295,7 @@ export function RoomHeader({
               aria-label={membersLabel}
               className="flex items-center gap-1.5 rounded-full py-0.5 pl-1 pr-1.5 hover:bg-raised/60"
             >
-              {faces}
+              {cappedFaces(faces, ADVANCED_FACES)}
               <span className="flex size-[18px] items-center justify-center rounded-full border border-dashed border-hairline/70 text-ink-secondary">
                 <Plus size={11} />
               </span>

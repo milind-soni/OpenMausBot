@@ -892,3 +892,33 @@ describe("a member's own phone on a Team Cloud", () => {
     expect(heard).toEqual([""]);
   });
 });
+
+describe("whether someone other than the server's own person has signed in", () => {
+  const pair = (input: Parameters<SessionRegistry["openPairing"]>[0]) => {
+    const { credential } = registry.openPairing(input);
+    expect(registry.exchange({ code: credential, label: input?.label ?? "", source: "10.0.0.7" }).ok).toBe(true);
+  };
+
+  it("counts nobody for a code or link that is only open", () => {
+    registry.openPairing({ scopes: ["client"], label: "Kitchen phone" });
+    registry.openPairing({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasChatOnlyAccess()).toBe(true);
+    expect(registry.hasOtherPeople()).toBe(false);
+  });
+
+  it("counts nobody for the person's own admin device or a device shared to their own", () => {
+    pair({ scopes: ["admin", "client"], label: "Ada's laptop" });
+    pair({ scopes: ["client"], label: "Ada's phone", audience: "own" });
+    expect(registry.hasOtherPeople()).toBe(false);
+  });
+
+  it("counts a device paired to chat only once it has signed in", () => {
+    pair({ scopes: ["client"], label: "Kitchen phone" });
+    expect(registry.hasOtherPeople()).toBe(true);
+  });
+
+  it("counts a guest who opened their link", () => {
+    pair({ scopes: ["client"], label: "Guest", audience: "guest" });
+    expect(registry.hasOtherPeople()).toBe(true);
+  });
+});

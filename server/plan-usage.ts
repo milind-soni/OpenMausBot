@@ -142,7 +142,7 @@ export function planAccountsFromInstances(instances: InstanceConfigMap, env: Nod
     const driver = DRIVER_OF[entry.driver];
     if (!driver) continue;
     const config = asRecord(entry.config), configDir = typeof config?.configDir === "string" ? config.configDir : undefined;
-    const ownCodexHome = driver === "codex" && chatgptAccountSignsInByDevice(config, env);
+    const ownCodexHome = driver === "codex" && chatgptAccountSignsInByDevice(config, env, id);
     accounts.push({
       id,
       name: entry.displayName?.trim() || PRODUCT_NAME[driver],
