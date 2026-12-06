@@ -343,7 +343,7 @@ export class BrowserRuntime {
   private room?: BrowserRoom;
   private listings = new SharedToolLists();
   private relayCommand?: RelayCommand; private remote?: RemoteOf;
-  private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook">;
+  private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook"> & Partial<Pick<BrowserSteps, "planned" | "plan" | "endPlan">>;
   private lanes = new BrowserLanes();
   /** The page size people's views want; the agent-browser live view sets it, and every bot call applies it first. */
   readonly pageSizes = new PageSizes({
@@ -533,7 +533,7 @@ export class BrowserRuntime {
         if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
       }
       phases.launchMs = performance.now() - launchStarted;
-      const remote = method === "tools/call" ? this.remote?.(session) ?? null : null; // where the session's browser opened (browser-remote.ts)
+      let remote = method === "tools/call" ? this.remote?.(session) ?? null : null; // where the session's browser opened (browser-remote.ts)
       const callTool = (name: string, toolArgs: unknown, timeoutMs: number) => remote ? remote.tool(name, (toolArgs && typeof toolArgs === "object" ? toolArgs : {}) as Record<string, unknown>, timeoutMs) : entry.client.rpc("tools/call", { name, arguments: toolArgs }, timeoutMs);
       try {
         const pageUrl = () => callTool("agent_browser_get_url", {}, Math.max(1, Math.min(followUpMs(), 5_000)))
@@ -548,6 +548,7 @@ export class BrowserRuntime {
           alive: () => { try { beforeDispatch?.(); return true; } catch { return false; } },
           resize: () => this.pageSizes.again(session),
         } : null;
+        if (call && remote && this.steps!.plan && this.steps!.planned?.(call)) remote = await this.steps!.plan(call, remote, () => { beforeDispatch?.(); if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL); dispatched = true; gate.dispatched++; }, Math.max(1, Math.min(this.options.requestTimeoutMs, deadline - Date.now() - this.options.followUpReserveMs))); // one request, dispatched as it goes out (browser-plan.ts)
         const stepsStarted = performance.now();
         const stepState = call ? await this.steps!.before(call) : null;
         phases.stepsMs = performance.now() - stepsStarted;
@@ -568,10 +569,10 @@ export class BrowserRuntime {
         if (method === "tools/call" && toolName !== undefined && PAGE_ACTIONS.has(toolName)) {
           before = await observePage();
           beforeDispatch?.();
-          if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          if (!dispatched && this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
         }
         const engineStarted = performance.now();
-        if (method === "tools/call") { dispatched = true; gate.dispatched++; }
+        if (method === "tools/call" && !dispatched) { dispatched = true; gate.dispatched++; }
         const engineTimeoutMs = Math.max(1, Math.min(this.options.requestTimeoutMs, deadline - Date.now() - this.options.followUpReserveMs));
         const relayed = method === "tools/call" && toolName !== undefined ? RELAYED_TOOLS.get(toolName) : undefined;
         let result = relayed
@@ -639,7 +640,7 @@ export class BrowserRuntime {
         }
         throw error;
       }
-      finally { if (dispatched) gate.dispatched--; }
+      finally { if (dispatched) gate.dispatched--; this.steps?.endPlan?.(session); }
     };
     if (method !== "tools/call") return this.listings.get(spec, invoke, () => this.sameLaunch(session, spec));
     try {
@@ -708,8 +709,7 @@ export class BrowserRuntime {
     gate.agents++;
     gate.probes++;
     try {
-      const remote = this.remote?.(session) ?? null;
-      const client = remote ? null : this.connect(session, spec).client;
+      const remote = this.remote?.(session) ?? null, client = remote ? null : this.connect(session, spec).client;
       await client?.ready;
       const result = remote ? await remote.tool("agent_browser_get_url", {}, this.options.recoveryCheckMs) : await client!.rpc("tools/call", { name: "agent_browser_get_url", arguments: {} }, this.options.recoveryCheckMs);
       if (gate.closing || !gate.uncertain || gate.lostCall === null) return null;

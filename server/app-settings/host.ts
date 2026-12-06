@@ -162,7 +162,10 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (!bot) return refuse(404, "This bot no longer exists.");
     if (entry.tier === "owner-only") return refuse(403, personOnly(entry.label, entry.where));
     const notOwner = notOwners(turn);
-    if (notOwner) return refuse(403, `Settings change only in the owner's own conversation. Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
+    if (notOwner) {
+      const refused = notOwner === "shared" ? "Bots can't change settings on this server." : "Settings change only in the owner's own conversation.";
+      return refuse(403, `${refused} Nothing changed; you may still read settings. ${whyNotOwners(notOwner, placePath(entry.where), entry.where === "bot-settings")}`);
+    }
     if (entry.tier === "secret") {
       if (body.value !== undefined) return refuse(400, `Never send a key or token as a value. Call set on ${entry.id} with no value: a secure card asks the user for it, and you never see it.`);
       const budget = spendWrite(turn);
@@ -222,7 +225,10 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
     const notOwner = notOwners(turn);
-    if (notOwner) return refuse(403, `A settings card shows only in the owner's own conversation, when they asked. Nothing was shown. ${whyNotOwners(notOwner, "Settings")}`);
+    if (notOwner) {
+      const refused = notOwner === "shared" ? "Bots can't show settings cards on this server." : "A settings card shows only in the owner's own conversation, when they asked.";
+      return refuse(403, `${refused} Nothing was shown. ${whyNotOwners(notOwner, "Settings")}`);
+    }
     if (!deps.cards?.here(body.card)) return reply(200, { text: cardElsewhere(card) });
     if (deps.connectorThread(bot.id, turn.threadId)?.group) return reply(200, { text: cardNotInRoom(card) });
     const budget = spendWrite(turn);
@@ -288,8 +294,8 @@ export function whyNotOwners(why: NotOwners, where: string, perBot = false): str
   const fresh = "Or they ask again in a new conversation with this bot that only they write in.";
   switch (why) {
     case "shared": return perBot
-      ? `Several people share this server, so bots never change settings here, not even a bot's own. ${themselves}`
-      : `Several people share this server, so bots never change its settings. ${themselves}`;
+      ? `Several people share this server, so bots never change settings in any chat on it, a room or a 1:1 chat, not even a bot's own. Asking again in another chat won't help. ${themselves}`
+      : `Several people share this server, so bots never change its settings in any chat on it. Asking again in another chat won't help. ${themselves}`;
     case "service": return `This server is set up as a shared or hosted server, so bots never change its settings. ${themselves}`;
     case "guest": return `A guest writes in this conversation, so it is not the owner's own. ${themselves}`;
     case "someone-else": return `Someone else wrote or answered in this conversation, or a bot opened it, so asking again here won't work. ${themselves} ${fresh}`;
