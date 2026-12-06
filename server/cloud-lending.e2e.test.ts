@@ -333,7 +333,7 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
     method: "POST", headers: { authorization: `Bearer ${apiOn.body.key}`, "content-type": "application/json" }, body: JSON.stringify({ message: apiMessage, wait: 0 }),
   });
   expect(apiAnswered.status).toBe(202);
-  let apiTurn: { argv: string[]; mcpConfig: { mcpServers: Record<string, unknown> } } | undefined;
+  let apiTurn: { argv: string[]; mcpConfig: { mcpServers: Record<string, unknown> } | null; sdkMcpServers: string[] } | undefined;
   await expect.poll(() => {
     for (const name of readdirSync(join(home, "turns"))) {
       try {
@@ -344,7 +344,9 @@ it("the person's Mac, lent by itself through the real connector, is usable by th
     return false;
   }, { timeout: 15_000 }).toBe(true);
   expect(apiTurn!.argv).toContain("--restricted");
-  expect(Object.keys(apiTurn!.mcpConfig.mcpServers)).toEqual(["ogb"]);
+  // Only the question tool, served in the server's own process; no MCP server is launched.
+  expect(Object.keys(apiTurn!.mcpConfig?.mcpServers ?? {})).toEqual([]);
+  expect(apiTurn!.sdkMcpServers).toEqual(["ogb"]);
   expect((await api("POST", `/api/bots/${apiBot.id}/interrupt`, { token: owner, body: { threadId: (await apiAnswered.json() as { thread: string }).thread } })).status).toBe(200);
   const router = await newAcpBot("Router bot");
   const routerHook = await newHook(router.id);

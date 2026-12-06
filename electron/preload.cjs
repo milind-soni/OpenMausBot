@@ -50,7 +50,7 @@ ipcRenderer.on("desktop-notifications:open", (_event, target) => {
 
 // Only fixed actions are retained, never a destination supplied by a renderer.
 const FIXED_SETTINGS_ACTIONS = new Set(["organization", "cloud", "cloud-settings", "cloud-add", "cloud-add-howto",
-  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "appearance", "features"]);
+  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "appearance", "privacy", "features"]);
 let pendingSettingsAction = null;
 const appSettingsListeners = new Set();
 ipcRenderer.on("app:open-settings", (_event, section) => {
@@ -207,6 +207,10 @@ const bridge = {
       ? ipcRenderer.invoke("workspaces:make-home", String(id)) : Promise.reject(new Error("Choose Make my home.")),
     // The ids of the servers main offers Make … my home for now (this computer's own page and the rail's only).
     homeOffers: () => ipcRenderer.invoke("workspaces:home-offers"),
+    // Settings' place switch: how many places there are, and main's menu of them from the person's click.
+    settingsPlaces: () => ipcRenderer.invoke("settings:places"),
+    settingsMenu: (page) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("settings:place-menu", String(page ?? "")) : Promise.reject(new Error("Choose a place.")),
     // Show bots together (This computer and My Cloud together), from a click in a circle's menu on the rail's own page (main refuses any other page).
     together: (on) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:rail-set", on === true) : Promise.reject(new Error("Choose Show bots together.")),
@@ -545,6 +549,29 @@ const bridge = {
     },
   },
 
+  /** Add a server over ssh, on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender
+   * again). `start({ target, name?, sshPort?, port?, folder? })`; `onState` and `onTunnels` call back at once and on each
+   * change. */
+  serverInstall: {
+    hosts: () => ipcRenderer.invoke("server-install:hosts"),
+    start: (input) => ipcRenderer.invoke("server-install:start", input),
+    cancel: () => ipcRenderer.invoke("server-install:cancel"),
+    reconnect: (id) => ipcRenderer.invoke("server-install:reconnect", String(id)),
+    uninstall: (id, removeData) => ipcRenderer.invoke("server-install:uninstall", String(id), removeData === true),
+    onState: (cb) => {
+      ipcRenderer.invoke("server-install:state").then((view) => cb(view)).catch(() => {});
+      const handler = (_event, view) => cb(view);
+      ipcRenderer.on("server-install:state", handler);
+      return () => ipcRenderer.removeListener("server-install:state", handler);
+    },
+    onTunnels: (cb) => {
+      ipcRenderer.invoke("server-install:tunnels").then((view) => cb(view)).catch(() => {});
+      const handler = (_event, view) => cb(view);
+      ipcRenderer.on("server-install:tunnels", handler);
+      return () => ipcRenderer.removeListener("server-install:tunnels", handler);
+    },
+  },
+
   /** Saved apps as launchers on this computer: this app's own page only (never REMOTE_SAFE; main checks the sender
    * again). `install({ id, name, iconPng?, desktopShortcut? })`, `uninstall(id)`, `addToDesktop(id)`, `removeFromDesktop(id)`,
    * `list()`, `cleanup(ids)` (every saved app's id). */
@@ -563,6 +590,9 @@ const bridge = {
   environments: {
     state: () => ipcRenderer.invoke("environments:state"),
     switch: (id) => ipcRenderer.invoke("environments:switch", id),
+    // The ＋'s New bot on…: that saved place opens and makes the bot itself, only from the person's click.
+    newBotThere: (id) => navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("environments:new-bot-there", String(id)) : Promise.reject(new Error("Choose where the new bot lives.")),
     addFromLink: (link, name) => ipcRenderer.invoke("environments:add-from-link", link, name),
     create: (name, dataDir) => ipcRenderer.invoke("environments:create", name, dataDir),
     pickDir: () => ipcRenderer.invoke("environments:pick-dir"),
@@ -682,6 +712,7 @@ const bridge = {
     open: botId => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:open", String(botId)) : Promise.reject(new Error("Choose a bot to open it.")),
     // A My Cloud bot opened in this computer's window (main readies the session this computer's server forwards it with).
+    setPlace: (key, on) => (isLocalPage ? ipcRenderer.invoke("places-together:place", String(key), on === true) : Promise.reject(new Error("Turn a place on or off from this computer's page."))),
     cloudAwake: () => (isLocalPage ? ipcRenderer.invoke("places-together:cloud-awake") : Promise.resolve(false)),
     openInPlace: (botId, fresh) => (isLocalPage ? ipcRenderer.invoke("places-together:open-in-place", String(botId), fresh === true) : Promise.resolve({ ok: false })),
     // Where the person dragged bots in the one list: main keeps it beside the switch, and checks every entry.
@@ -743,6 +774,7 @@ const bridge = {
   // Any place's page: opens the accounts sheet on the rail's page, from the person's click. The page learns nothing of them.
   accountSheet: process.argv.includes("--omb-company-desktop=1") ? {
     offered: () => ipcRenderer.invoke("accounts:offered"),
+    who: () => ipcRenderer.invoke("accounts:who"),
     open: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("accounts:open") : Promise.reject(new Error("Choose your account to open it.")),
   } : undefined,
@@ -862,6 +894,9 @@ const bridge = {
   // A bot's notification, shown by main so its click outlives this page; older apps have no such key and the page shows its own.
   desktopNotifications: {
     show: (note) => ipcRenderer.invoke("desktop-notifications:show", note),
+    status: () => ipcRenderer.invoke("desktop-notifications:status"),
+    test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
+    openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),
     onOpen: (cb) => {
       notificationOpenListeners.add(cb);
       if (pendingNotificationOpen) {
