@@ -12,6 +12,7 @@ import { catalogProfileFromEnv, fullInputSchema, SHARED_COMPUTER_TOOL_NAMES } fr
 import { harnessClientFromEnv } from "./agents-client.ts";
 import type { HarnessClient, Json } from "./agents-client.ts";
 import { memoryMovedText, memorySavedText, memorySearchText, threadReadText, threadsListText } from "./memory-search-text.ts";
+import { TEAM_MEMORY_TOOL, teamMemoryRequest } from "./agents-team-memory-tool.ts";
 import { apiAnswer, boundedAgentResult } from "./agents-result.ts";
 import { completedProposalResult } from "./agents-proposal-result.ts";
 import { callSkillTool, SKILL_TOOL_NAMES } from "./agents-skill-tools.ts";
@@ -78,7 +79,6 @@ const STATUS_WORDS: Record<string, string> = {
   failed: "failed",
   cancelled: "cancelled",
 };
-const RESULT_HEAD = 2_000;
 
 function assignmentLine(a: Json): string {
   const id = typeof a.id === "string" && a.id ? a.id : "?";
@@ -100,7 +100,7 @@ function renderAssignmentStatus(r: Json, id: string): string {
     lines.push(`It is parked on a question for the person: ${JSON.stringify(question)}. Nothing moves until the person answers it in that thread; tell them and do not keep checking.`);
   }
   const result = typeof a.result === "string" ? a.result.trim() : "";
-  if (result) lines.push(`Result${result.length > RESULT_HEAD ? " (first part)" : ""}: ${result.slice(0, RESULT_HEAD)}`);
+  if (result) lines.push(`Result: ${result}`);
   const children = Array.isArray(r.children) ? r.children.filter(jsonRecord) : [];
   if (children.length) lines.push("Its own hand-offs:", ...children.map((child) => `- ${assignmentLine(child)}`));
   const settled = a.status === "completed" || a.status === "failed" || a.status === "cancelled" || a.status === "done";
@@ -127,7 +127,7 @@ function forgetText(passage: string, r: Json): string {
   const notes = list(r.forgotten);
   const aboutMe = list(r.aboutMe);
   if (!notes.length && !aboutMe.length) {
-    return `Nothing saved mentions ${JSON.stringify(passage)}: not in your notes, not in About me. Try other words for it once; if nothing matches, tell the person it was not saved.`;
+    return `Nothing saved mentions ${JSON.stringify(passage)}: not in your notes, not in About me. Try other words for it once; if nothing matches, tell the person it was not saved. Team memory is not in your notes: remove a team entry with propose_team_memory action=forget.`;
   }
   const facts = [...new Set([...notes, ...aboutMe])];
   const shown = facts.slice(0, FORGOTTEN_SHOWN).map((fact) => JSON.stringify(fact)).join(", ");
@@ -744,23 +744,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (r.error || r.ok !== true) return { text: String(r.error ?? "The log line was not confirmed."), isError: true };
     return { text: `Logged to ${String(r.file)}: ${String(r.line)}` };
   }
-  if (name === "propose_team_memory") {
-    const kind = String(args.kind ?? "").trim();
-    const entryName = String(args.name ?? "").trim();
-    const detail = String(args.detail ?? "").trim();
-    if (!kind || !entryName || !detail) return { text: "propose_team_memory needs kind, name, and detail.", isError: true };
-    const r = await api("/api/internal/team-memory", {
-      method: "POST", body: JSON.stringify({
-        fromBotId: BOT_ID,
-        fromThreadId: THREAD_ID,
-        kind,
-        key: typeof args.key === "string" ? args.key : undefined,
-        name: entryName,
-        detail,
-        aliases: Array.isArray(args.aliases) ? args.aliases.filter((alias) => typeof alias === "string") : undefined,
-      }),
-    });
-    return confirmationResult(r, `the team memory entry for ${entryName}`, "entry");
+  if (name === TEAM_MEMORY_TOOL) {
+    const request = teamMemoryRequest(args, BOT_ID, THREAD_ID);
+    if ("error" in request) return { text: request.error, isError: true };
+    return confirmationResult(await api("/api/internal/team-memory", { method: "POST", body: JSON.stringify(request.body) }), request.subject, "entry");
   }
   if (member === "session_search") {
     const q = String(args.query ?? "").trim();

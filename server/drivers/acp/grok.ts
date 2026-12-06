@@ -510,7 +510,7 @@ export const GROK_SUPPORT: AcpSupport = {
     "x.ai/ask_user_question": GROK_ASK_USER_QUESTION,
   },
   askTool: "ask_user_question",
-  displayName: "Grok",
+  displayName: "Grok (SuperGrok)",
   images: true,
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
   get models() { return currentEngineCatalog("grok"); },
@@ -520,7 +520,7 @@ export const GROK_SUPPORT: AcpSupport = {
   defaultCli: "grok",
   nativeSource: "grok.acp",
   ownMcpOverHttp: "advertised",
-  loginNote: "Grok is not signed in to your grok.com account — choose Sign in to Grok in engine setup",
+  loginNote: "Grok (SuperGrok) is not signed in to your grok.com account — choose Sign in to Grok in engine setup",
 
   // No Windows one-liner: the installer is a POSIX shell script.
   install: {

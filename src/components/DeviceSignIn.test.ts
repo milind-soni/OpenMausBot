@@ -136,82 +136,43 @@ describe("ChatGPT plan browser sign-in", () => {
   });
 });
 
-describe("Grok Build device sign-in UI", () => {
-  const grok: DeviceSignInStatus = { ...waiting, authorizationUrl: "https://accounts.x.ai/device", userCode: "WDJB-MJHT" };
-  const renderGrok = (auth: DeviceSignInStatus) => renderToStaticMarkup(createElement(DeviceSignInProgress, { auth, provider: "grok" }));
+describe("Grok Build sign-in, which shows only a link", () => {
+  const link = "https://cursor.com/loginDeepControl?challenge=Jx1fQ3-Vq8kP0Yb_5rT2aWm7nC4dE6gH9iL0oS1uZ2y&uuid=3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e&mode=login&redirectTarget=sdk";
+  const grokBuild: DeviceSignInStatus = { phase: "waiting", flowId: "fixture-flow", authorizationUrl: link, expiresAt: "2030-01-01T12:00:00.000Z" };
+  const renderGrokBuild = (auth: DeviceSignInStatus) => renderToStaticMarkup(createElement(DeviceSignInProgress, { auth, provider: "grokBuild" }));
 
-  it("shows the code and xAI's own page, in Grok's words, not ChatGPT's", () => {
-    expect(deviceSignInProvider("grokAgent")).toBe("grok");
+  it("is Grok Build's own sign-in", () => {
+    expect(deviceSignInProvider("grokBuild")).toBe("grokBuild");
     expect(deviceSignInProvider("codex")).toBe("codex");
-    const html = renderGrok(grok);
-    expect(html).toContain("WDJB-MJHT");
-    expect(html).toContain('href="https://accounts.x.ai/device"');
-    expect(html).toContain('rel="noopener noreferrer"');
-    expect(html).toContain("Enter this one-time code on xAI&#x27;s sign-in page");
-    expect(html).toContain("Open Grok sign-in");
-    expect(html).toContain("grok.com subscription");
-    expect(html).not.toMatch(/ChatGPT|OpenAI/);
-    expect(html).not.toContain("1. ");
   });
 
-  it("follows the page that carries the code, only for that code", () => {
-    const complete = "https://accounts.x.ai/device?user_code=WDJB-MJHT";
-    expect(renderGrok({ ...grok, authorizationUrl: complete })).toContain(`href="${complete}"`);
-    expect(renderGrok({ ...grok, authorizationUrl: "https://accounts.x.ai/device?user_code=ZZZZ-ZZZZ" })).not.toContain("href=");
-  });
-
-  it.each([
-    "https://x.ai.evil.test/device",
-    "https://accounts.x.ai/device?token=secret",
-    "https://accounts.x.ai/device#token",
-    "https://auth.openai.com/codex/device",
-    "javascript:alert(1)",
-  ])("does not expose an unexpected Grok sign-in URL: %s", (url) => {
-    const html = renderGrok({ ...grok, authorizationUrl: url });
-    expect(html).toContain('role="alert"');
-    expect(html).toContain("Grok did not return a valid xAI sign-in link and code");
-    expect(html).not.toContain("href=");
-    expect(html).not.toContain(grok.userCode);
-  });
-
-  it.each([
-    ["failed", { message: "Grok sign-in was declined in the browser. Start sign-in again to try once more." }, "declined in the browser"],
-    ["expired", {}, "This code expired"],
-    ["cancelled", {}, "Sign-in cancelled"],
-    ["succeeded", {}, "Grok connected"],
-  ] as const)("ends a %s sign-in with one plain line and no code", (phase, extra, line) => {
-    const html = renderGrok({ ...grok, phase, ...extra });
-    expect(html).toContain(line);
-    expect(html).not.toContain(grok.userCode);
-    expect(html).not.toContain("href=");
-  });
-});
-
-describe("Cursor sign-in, which prints only a link", () => {
-  const link = "https://cursor.com/loginDeepControl?challenge=Jx1fQ3-Vq8kP0Yb_5rT2aWm7nC4dE6gH9iL0oS1uZ2y&uuid=3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true";
-  const cursor: DeviceSignInStatus = { phase: "waiting", flowId: "fixture-flow", authorizationUrl: link, expiresAt: "2030-01-01T12:00:00.000Z" };
-  const renderCursor = (auth: DeviceSignInStatus) => renderToStaticMarkup(createElement(DeviceSignInProgress, { auth, provider: "cursor" }));
-
-  it("is Cursor's own sign-in for the Cursor engine", () => {
-    expect(deviceSignInProvider("cursorAgent")).toBe("cursor");
-  });
-
-  it("shows Cursor's link to open on any device, with no code and no terminal command", () => {
-    const html = renderCursor(cursor);
+  it("shows the sign-in link to open on any device, with no code and no terminal command", () => {
+    const html = renderGrokBuild(grokBuild);
     expect(html).toContain(`href="${link.replaceAll("&", "&amp;")}"`);
-    expect(html).toContain("Open Cursor sign-in");
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain("Open Grok Build sign-in");
     expect(html).not.toContain("Copy sign-in code");
-    expect(html).not.toContain("cursor-agent login");
+    expect(html).not.toMatch(/ChatGPT|OpenAI/);
     expect(html).not.toContain('role="alert"');
   });
 
   it.each([
     "https://cursor.com.evil.test/loginDeepControl?challenge=Jx1fQ3-Vq8kP0Yb_5rT2aWm7nC4dE6gH9iL0oS1uZ2y&uuid=3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e",
     `${link}&token=secret`,
+    "https://accounts.x.ai/device",
     "javascript:alert(1)",
-  ])("does not expose an unexpected Cursor sign-in URL: %s", (url) => {
-    const html = renderCursor({ ...cursor, authorizationUrl: url });
-    expect(html).toContain("Cursor did not return a valid sign-in link");
+  ])("does not expose an unexpected sign-in URL: %s", (url) => {
+    const html = renderGrokBuild({ ...grokBuild, authorizationUrl: url });
+    expect(html).toContain("Grok Build did not return a valid sign-in link");
+    expect(html).not.toContain("href=");
+  });
+
+  it.each([
+    ["cancelled", {}, "Sign-in cancelled"],
+    ["succeeded", {}, "Grok Build connected"],
+  ] as const)("ends a %s sign-in with one plain line", (phase, extra, line) => {
+    const html = renderGrokBuild({ ...grokBuild, phase, ...extra });
+    expect(html).toContain(line);
     expect(html).not.toContain("href=");
   });
 });

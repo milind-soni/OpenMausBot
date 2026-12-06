@@ -23,6 +23,9 @@ export type RequestAuth =
     companionDevice?: string;
     /** Set only when the desktop's capability came from no browser page: the app's own main process (move-back.ts). */
     desktopMain?: true;
+    /** Set only for a person at this computer: the desktop app's own window or main process with its verified capability,
+     * or, on a development server run from source, this machine's own browser. Never a phone, a proxy or another machine. */
+    desktopViewer?: true;
   }
   | { kind: "session"; session: SessionRecord; via: "bearer" | "cookie" | "ticket"; scopes: readonly Scope[] };
 
@@ -700,6 +703,10 @@ function mutatingPublicRoute(method: string, path: string): boolean {
   if (upper === "GET" && (/^\/api\/webhooks\/[\w-]+\/address$/.test(path) || /^\/api\/(?:bots\/[\w-]+\/)?local-computer$/.test(path))) return true;
   // Hands out what a Grok Bot wrote about the person, from their Downloads folder.
   if (upper === "GET" && path === "/api/setup-import/grok") return true;
+  // Tells how many chats answer and asks npm for engine versions: Update all's, never a local program's.
+  if (path === "/api/updates/engines") return true;
+  // Holds this server's restart for an update: the updater's (Update all or the quiet install), never a local program's.
+  if (path === "/api/updates/hold") return true;
   // Drives a bot's browser: a WebSocket upgrade is a GET, but what it carries is input.
   if (/^\/api\/bots\/[\w-]+\/browser\/(?:stream|desktop)$/.test(path)) return true;
   // Shows the bots' USB phone: a WebSocket upgrade is a GET that a local process could send without an Origin.
@@ -805,7 +812,16 @@ export function resolveRequestAuth(req: IncomingMessage, options: ResolveOptions
       }
       return { auth: { kind: "loopback", scopes: SERVICE_SCOPES, trust: "service" }, status: 401, error: "" };
     }
-    return { auth: { kind: "loopback", scopes: LOOPBACK_SCOPES, ...(desktopOwner && !fromBrowser(req) ? { desktopMain: true as const } : {}) }, status: 401, error: "" };
+    const atThisComputer = req.headers["x-openmausbot-companion"] === undefined
+      && (desktopOwner || (options.loopbackMutationToken === undefined && options.trustLocalBrowser === true && fromBrowser(req)));
+    return {
+      auth: {
+        kind: "loopback", scopes: LOOPBACK_SCOPES,
+        ...(desktopOwner && !fromBrowser(req) ? { desktopMain: true as const } : {}),
+        ...(atThisComputer ? { desktopViewer: true as const } : {}),
+      },
+      status: 401, error: "",
+    };
   }
 
   if (proxied) {
