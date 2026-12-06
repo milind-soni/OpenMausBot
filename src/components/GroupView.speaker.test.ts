@@ -117,6 +117,8 @@ describe("room speaker names", () => {
       said({ name: "Olive", id: "p_olive" }, "can you check the draft"),
       // A line this computer sent carries no sender: it is the viewer's own, never labelled.
       line("u2", "user", "on my side too"),
+      // A line sourced with the viewer's own id is theirs too, and is never labelled over.
+      said({ name: "Ada", id: "loopback" }, "and again from here"),
     ]);
     expect(html).toContain(">Olive<");
     expect(html).not.toContain(">Ada<");

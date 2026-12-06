@@ -59,6 +59,13 @@ describe("whose reactions the viewer's are", () => {
     await refreshReactor(answer({ kind: "loopback", scopes: ["admin", "client"], speaker: "loopback" }));
     expect(currentReactor()).toBe("user");
 
+    // A read that never reached the server keeps the key the page already had.
+    await refreshReactor(signedIn({ reactor: "p_ada" }));
+    await refreshReactor((async () => { throw new Error("offline"); }) as unknown as typeof fetch);
+    expect(currentReactor()).toBe("p_ada");
+    await refreshReactor(signedIn({}));
+    expect(currentReactor()).toBe("user");
+
     let forgotten = 0;
     const stop = onSharedSessionForgotten(() => { forgotten += 1; });
     forgetSharedSession();

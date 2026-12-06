@@ -53,10 +53,13 @@ export function speakerOf(state: SessionState | null): string | null {
 let reactor = "user";
 let speaker: string | null = null;
 let reactorRead: Promise<void> | null = null;
+let reactorGeneration = 0;
 let stopWatchingReactor: (() => void) | null = null;
 const reactorListeners = new Set<() => void>();
 
+/** A read that never reached the server says nothing about who this person is: keep what was known. */
 function applyReactor(state: SessionState | null): void {
+  if (!state || state.kind === "unreachable") return;
   const next = reactorOf(state) ?? "user", nextSpeaker = speakerOf(state);
   if (next === reactor && nextSpeaker === speaker) return;
   reactor = next;
@@ -66,9 +69,11 @@ function applyReactor(state: SessionState | null): void {
 
 /** Re-reads the server's current reactor key and speaker id and syncs subscribers in both directions. */
 export function refreshReactor(fetchImpl?: typeof fetch): Promise<void> {
+  // Only the newest read may apply: an older one still under way must not overwrite it.
+  const generation = ++reactorGeneration;
   const request = (fetchImpl ? readSessionState(fetchImpl) : read(true))
     .catch(() => null)
-    .then(applyReactor)
+    .then((state) => { if (generation === reactorGeneration) applyReactor(state); })
     .finally(() => { if (reactorRead === request) reactorRead = null; });
   reactorRead = request;
   return request;
@@ -82,7 +87,7 @@ function subscribeReactor(listener: () => void): () => void {
       if (reactorListeners.size > 0) void refreshReactor();
     });
   }
-  reactorRead ??= read().then(applyReactor).finally(() => { reactorRead = null; });
+  reactorRead ??= read(true).then(applyReactor).finally(() => { reactorRead = null; });
   return () => {
     reactorListeners.delete(listener);
     if (reactorListeners.size === 0 && stopWatchingReactor) {
