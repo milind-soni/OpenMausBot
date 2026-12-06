@@ -164,6 +164,8 @@ const CHOICES = Object.freeze(["cloud", "link", "address"]);
  * The rail's and ＋'s channels, each behind main's guard (`guard`: the window's page, or the rail's own). Only the rail's
  * page (`lists`) reads the list and opens or adds a place; ＋'s buying sheet also runs on a page `trusted` vouches for
  * (the rail's, or this computer's own). Any other page learns only whether the rail stands beside it (`beside`).
+ * `acts(event, id)`: who may rename or remove the place with that circle: the rail's page, and this computer's own
+ * page for a place its list shows (places-together.mjs `listsCircle`), whose header carries the circle's menu.
  * `places()` is railPlaces' list now; `open(id)` main's own switch; `add` the ＋ sheet's fixed actions; `account()` the
  * MausBot Cloud sign-in; `targets()` the pages told when something changed; `makeHome(id)` starts the move to a server
  * of the person's own (own-home-main.mjs `start`). `switchAccount(id)`: that account becomes the one in use (cloud-accounts.mjs).
@@ -172,7 +174,7 @@ const CHOICES = Object.freeze(["cloud", "link", "address"]);
  * workspaces' ＋, names, colours and removal (local-profiles.mjs), and the end of a switch still waiting when another place opens.
  * `ask(id, run)`: a circle's click, listed at once, `run` told when a newer one came (place-switch.mjs); `switching()`: the place it opens, or null.
  */
-export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, beside = () => false, places, open, add, account, clipboard, openCloud, targets, makeHome = null, forget = null, rename = null, switchAccount = null, openProfile = null, local = null, ask = (_id, run) => run(() => false), switching = () => null, t = nativeText.englishText.t }) {
+export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, acts = lists, beside = () => false, places, open, add, account, clipboard, openCloud, targets, makeHome = null, forget = null, rename = null, switchAccount = null, openProfile = null, local = null, ask = (_id, run) => run(() => false), switching = () => null, t = nativeText.englishText.t }) {
   let sheetOpen = false, sent = "";
   const allowed = (channel, handler) => guard((event, ...args) => {
     if (!trusted(event)) throw new Error(`${channel} is only available in this app's window`);
@@ -183,6 +185,10 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
     if (!lists(event)) throw new Error(`${channel} is only available in this app's window`);
     return handler(event, ...args);
   }));
+  const acted = (channel, handler) => ipcMain.handle(channel, guard((event, id, ...args) => {
+    if (!acts(event, plain(id))) throw new Error(`${channel} is only available in this app's window`);
+    return handler(event, id, ...args);
+  }));
   const view = async () => addCloudView(account()?.state() ?? null, account() ? await account().offer().catch(() => null) : null);
   // ＋'s choices: main's, and a new organization while this account runs a Team plan's organizations (unless the Admin has
   // turned adding them off).
@@ -192,7 +198,10 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
   // A Cloud the Admin is still making has no saved place: its own screen opens, by main's word for which Cloud it is.
   const opening = (place, stale) => {
     if (place.id.startsWith(PENDING)) { local?.cancel(); return openCloud(place.cloudId); }
-    if (!place.profile) { local?.cancel(); return open(place.id, stale); }
+    if (!place.profile) {
+      if (place.id !== environments.LOCAL_ID || place.settling === undefined) local?.cancel();
+      return open(place.id, stale);
+    }
     if (!openProfile) throw new Error(t("native.places.noLongerHere"));
     return openProfile(place.profile, stale);
   };
@@ -218,7 +227,7 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
   }));
   // Remove from list, from a circle's menu (the page asked the person first): only a Cloud or a server saved by hand that
   // main listed as removable. A server is forgotten here; a Cloud is taken off the person's list at the Admin.
-  listed("workspaces:remove", async (_event, id) => {
+  acted("workspaces:remove", async (_event, id) => {
     const place = places().find(entry => entry.id === plain(id) && entry.removable && (entry.cloudId || entry.forget));
     if (!place) throw new Error(t("native.places.noLongerHere"));
     if (place.forget) return { outcome: forget ? ((await forget(place.id)) === false ? "failed" : "removed") : "unsupported" };
@@ -226,7 +235,7 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
     return { outcome: client?.hideCloud ? (await client.hideCloud(place.cloudId)).outcome : "unsupported" };
   });
   // Rename, from a circle's menu: only a server saved by hand that main listed with it; its new name is this app's own.
-  listed("workspaces:rename", (_event, id, name) => {
+  acted("workspaces:rename", (_event, id, name) => {
     const place = places().find(entry => entry.id === plain(id) && entry.renames);
     if (!place) throw new Error(t("native.places.noLongerHere"));
     if (!rename) return { outcome: "unsupported" };
@@ -254,13 +263,13 @@ export function installCloudRail({ ipcMain, guard, trusted, lists = trusted, bes
     if (!place || !local) throw new Error(t("native.places.noLongerHere"));
     return place.profile;
   };
-  listed("workspaces:local-edit", (_event, id, changes) => {
+  acted("workspaces:local-edit", (_event, id, changes) => {
     const profile = profileListed(id);
     if (changes && typeof changes.name === "string") return local.rename(profile, changes.name);
     if (changes && Object.hasOwn(changes, "color")) return local.recolor(profile, changes.color === null ? null : plain(changes.color));
     throw new Error(t("native.places.noLongerHere"));
   });
-  listed("workspaces:local-remove", (_event, id) => local.remove(profileListed(id)));
+  acted("workspaces:local-remove", (_event, id) => local.remove(profileListed(id)));
   // The Connect sheet's address (a link, or an address with the code typed apart): main finds the server there first,
   // then connects only to what it found. The sheet runs on the rail's page and in Settings → Servers on this computer's
   // own page, so both channels take a page main vouches for, not only the rail's.
