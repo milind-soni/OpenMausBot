@@ -1,0 +1,488 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { botOnlyRead, botOnlyRefusal, botOnlySession, createGate, createPlaceMove, pairFile, PLACE_MOVE_LIMITS, PLACE_WAIT_MS } from "./place-move.mjs";
+import { BUSY_POLL_MS } from "./team-move.mjs";
+
+const ROVER = { id: "rover-1", name: "Rover" };
+const LAPTOP_ENV = "11111111-1111-4111-8111-111111111111", MINI_ENV = "22222222-2222-4222-8222-222222222222";
+const LAPTOP = { id: "computer-inst-1", name: "Work laptop" }, MINI = { id: "place-s0a1b2c3d", name: "Mac mini" };
+const KEY = "s0a1b2c3d";
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const parsed = async (response) => ({ ok: response.ok, status: response.status, body: await response.json().catch(() => null) });
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Two fake places and a fake send between them. Each place answers the routes a move asks, keeps its hold on the bot as
+ * a server does, and writes every request down (`calls`); `hang` makes a route wait until its request is aborted. */
+function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversations: 1, rows: 4, cap: 200_000, overCap: false }, attachments = [], memory = { files: [], journal: [] }, free = 10 * 1024 ** 3,
+  hereMoves = 1, thereMoves = 1, shared = false, busy = 0, limits, checks = [] } = {}) {
+  const flags = { shared };
+  let journal = null, clock = 1_000_000;
+  const timers = [];
+  const w = {
+    calls: [], here: { movedTo: null }, there: { bot: null, movedTo: null, arrived: null }, sends: [], flags, known: true, forgotten: false, hang: null, arrivedAnswers: [], signals: [],
+    get journal() { return journal; },
+    set journal(value) { journal = value; },
+    move: () => journal?.moves.find((entry) => entry.bot.id === bot.id) ?? null,
+    advance(ms) { clock += ms; },
+    async tick() { const due = timers.splice(0); for (const timer of due) timer.work(); await w.moves.kick(); },
+    timers,
+  };
+  const hold = (side, where) => async (method, route, body, signal) => {
+    w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}`);
+    if (signal) w.signals.push(signal);
+    if (w.hang && w.hang.where === where && route.startsWith(w.hang.route)) {
+      await new Promise((_, reject) => { signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); });
+    }
+    return side(method, route, body);
+  };
+  const here = hold((method, route, body) => {
+    if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: hereMoves ? { botMove: 1 } : {} });
+    if (route === "/api/bots?messages=0") return json(200, { bots: bot ? [{ ...bot, ...(w.here.movedTo ? { movedTo: w.here.movedTo } : {}) }] : [] });
+    if (route === "/api/cloud-send/scope") return json(200, { v: 1, scope: "scope-1" });
+    if (route === `/api/bot-moves/${ROVER.id}/size`) return json(200, { v: 1, ...size });
+    if (route.startsWith("/api/cloud-send/chats?attachments=1")) return json(200, { attachments });
+    if (route === `/api/cloud-send/memory?bot=${ROVER.id}`) return json(200, memory);
+    if (route === `/api/bot-moves/${ROVER.id}` && method === "DELETE") {
+      if (w.here.movedTo?.state === "moved") return json(409, { error: "moved" });
+      w.here.movedTo = null;
+      return json(200, { v: 1, released: true });
+    }
+    if (route === `/api/bot-moves/${ROVER.id}` && body.state === "place-moving") {
+      if (busy-- > 0) return json(409, { error: "answering", busy: "Rover" });
+      w.here.movedTo = { team: body.team, state: "moving", held: ["routine:r1", "app-event:e1"] };
+      return json(200, { v: 1, movedTo: w.here.movedTo });
+    }
+    if (route === `/api/bot-moves/${ROVER.id}` && body.state === "place-moved") {
+      if (!w.here.movedTo) return json(409, { error: "not moving", held: false });
+      w.here.movedTo = { ...w.here.movedTo, state: "moved" };
+      return json(200, { v: 1, movedTo: w.here.movedTo });
+    }
+    return json(404, { error: `no fake for ${method} ${route}` });
+  }, "here");
+  const there = hold((method, route, body) => {
+    if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: MINI_ENV, capabilities: thereMoves && !flags.shared ? { botMove: 1, move: 1 } : {} });
+    if (route === `/api/cloud-send/files?bot=${ROVER.id}`) return json(200, { files: [], space: { freeBytes: free } });
+    if (route === "/api/bots?messages=0") return json(200, { bots: w.there.bot ? [{ ...w.there.bot, ...(w.there.movedTo ? { movedTo: w.there.movedTo } : {}) }] : [] });
+    if (route === `/api/bot-moves/${ROVER.id}` && method === "GET") return w.there.bot ? json(200, { v: 1, movedTo: w.there.movedTo, holding: Boolean(w.there.movedTo), arrived: w.there.arrived }) : json(404, { error: "This bot is no longer here." });
+    if (route === `/api/bot-moves/${ROVER.id}` && method === "DELETE") {
+      if (w.there.movedTo) w.there.movedTo = { team: w.there.movedTo.team, state: "moved" };
+      return json(200, { v: 1, released: true });
+    }
+    if (route === `/api/bot-moves/${ROVER.id}` && body.state === "place-returning") {
+      if (!thereMoves) return json(404, { error: "Bots move into a team from My Cloud." });
+      if (flags.shared) return json(409, { error: "Other people can sign in here.", shared: true });
+      if (!w.there.bot) return json(409, { error: "This bot is no longer here." });
+      if (!w.there.movedTo) return json(409, { error: "Rover is already here.", here: true });
+      w.there.movedTo = { team: body.team, state: "moving", back: true };
+      return json(200, { v: 1, movedTo: w.there.movedTo });
+    }
+    if (route === `/api/bot-moves/${ROVER.id}` && body.state === "place-arrived") {
+      const forced = w.arrivedAnswers.shift();
+      if (forced) return json(forced.status, forced.body);
+      if (!w.there.movedTo && w.there.arrived) return json(200, { v: 1, arrived: w.there.arrived });
+      if (!w.there.movedTo?.back) return json(409, { error: "This bot is not coming here.", held: false });
+      w.there.arrived = { from: body.team, on: body.on, switching: w.move()?.switching === true };
+      w.there.movedTo = null;
+      return json(200, { v: 1, arrived: w.there.arrived });
+    }
+    return json(404, { error: `no fake for ${method} ${route}` });
+  }, "there");
+  const place = (base, ask) => {
+    const build = (through) => ({
+      ...base,
+      read: (route, init = {}) => through((signal) => ask(init.method ?? "GET", route, init.body ? JSON.parse(init.body) : undefined, signal)),
+      session: async () => ({
+        call: async (method, route, body) => parsed(await through((signal) => ask(method, route, body, signal))),
+        upload: async () => ({ ok: true, status: 201, body: {} }),
+        close: async () => {},
+      }),
+      via: (gate) => build(gate),
+    });
+    return build((work) => work(undefined));
+  };
+  const laptop = place({ key: "computer", ...LAPTOP, environmentId: LAPTOP_ENV }, here);
+  const mini = place({ key: KEY, ...MINI, environmentId: MINI_ENV }, there);
+  w.make = () => createPlaceMove({
+    from: () => laptop,
+    to: (key) => (key === KEY && w.known ? mini : null),
+    forgotten: () => w.forgotten,
+    journal: { read: () => structuredClone(journal), write: (value) => { w.beforeWrite?.(value); journal = structuredClone(value); } },
+    sendState: (file) => { w.sendFile = file; return { read: () => null, write: () => {} }; },
+    now: () => clock, lookMs: 5, ...(limits ? { limits } : {}),
+    timers: { set: (work, ms) => { const timer = { work, ms }; timers.push(timer); return timer; }, clear: (timer) => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); } },
+    // The send between the two places: it makes the bot there, held, through the session the move hands it.
+    createSend: ({ local, cloud, handoff, store }) => ({
+      async send({ final }) {
+        w.sends.push(final ? "final" : "copy");
+        void store;
+        await handoff({ kind: "login" }).then(() => assert.fail("a secret was handed over"), () => {});
+        await w.duringSend?.({ local, cloud, final });
+        const session = await cloud.open({ move: true });
+        if (!w.there.bot) {
+          const made = await session.call("POST", "/api/bots", { id: ROVER.id, name: ROVER.name });
+          w.made = made;
+        }
+        return { result: { failed: [] } };
+      },
+      async check() { w.sends.push("check"); return { ok: checks.length ? checks.shift() : true }; },
+    }),
+  });
+  // The fake server makes an arriving bot held, as POST /api/bots `arriving` does.
+  const plainThere = there;
+  w.thereAsk = async (method, route, body, signal) => {
+    if (method === "POST" && route === "/api/bots") {
+      w.calls.push(`there POST /api/bots${body.arriving ? " arriving" : ""}`);
+      if (shared) return json(409, { error: "Other people can sign in here." });
+      w.there.bot = { id: body.id, name: body.name };
+      w.there.movedTo = body.arriving ? { team: body.arriving.team, state: "moving", back: true, arrival: true } : null;
+      return json(201, { bot: w.there.bot });
+    }
+    return plainThere(method, route, body, signal);
+  };
+  mini.via = (gate) => place({ key: KEY, ...MINI, environmentId: MINI_ENV }, w.thereAsk).via(gate);
+  mini.session = place({ key: KEY, ...MINI, environmentId: MINI_ENV }, w.thereAsk).session;
+  mini.read = place({ key: KEY, ...MINI, environmentId: MINI_ENV }, w.thereAsk).read;
+  w.moves = w.make();
+  w.view = () => w.moves.views()[0] ?? null;
+  w.writesThere = () => w.calls.filter((call) => call.startsWith("there ") && !call.startsWith("there GET"));
+  return w;
+}
+
+test("copy, hold, final pass, check, switch, done: each phase in its order, and the bot read live there before done", async () => {
+  const w = world();
+  let switchedAfterJournal = null;
+  w.beforeWrite = () => {};
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(w.view().state, "done");
+  assert.deepEqual(w.sends, ["copy", "final", "check"]);
+  const order = w.calls.filter((call) => / (POST|DELETE) /.test(call) && !call.includes("/scope"));
+  assert.deepEqual(order, ["there POST /api/bots arriving", `here POST /api/bot-moves/${ROVER.id} place-moving`, `there POST /api/bot-moves/${ROVER.id} place-arrived`, `here POST /api/bot-moves/${ROVER.id} place-moved`]);
+  switchedAfterJournal = w.there.arrived.switching;
+  assert.equal(switchedAfterJournal, true, "the switch is in the journal before it is sent");
+  assert.deepEqual(w.there.arrived.on, ["routine:r1"], "what was on here is switched on there; an app event is not carried");
+  assert.deepEqual(w.there.arrived.from, LAPTOP);
+  assert.equal(w.there.movedTo, null, "live there");
+  assert.deepEqual(w.here.movedTo, { team: MINI, state: "moved", held: ["routine:r1", "app-event:e1"] }, "a line here; nothing deleted");
+  assert.equal(w.calls.some((call) => call.includes("here DELETE")), false);
+  assert.equal(w.sendFile, pairFile(LAPTOP_ENV, MINI_ENV), "the send's state is named by both identities");
+  const after = w.calls.lastIndexOf(`here POST /api/bot-moves/${ROVER.id} place-moved`);
+  assert.ok(w.calls.slice(after).includes(`there GET /api/bot-moves/${ROVER.id}`), "read there after the switch");
+  assert.deepEqual(w.moves.moving(), []);
+});
+
+test("both places are asked whether they move one bot before the first hold, and again just before the switch", async () => {
+  const w = world();
+  await w.moves.start({ bot: ROVER, key: KEY });
+  const described = w.calls.map((call, at) => (call.endsWith("/.well-known/openmausbot/environment") ? at : -1)).filter((at) => at >= 0);
+  const held = w.calls.indexOf(`here POST /api/bot-moves/${ROVER.id} place-moving`), arrived = w.calls.indexOf(`there POST /api/bot-moves/${ROVER.id} place-arrived`);
+  assert.ok(described.filter((at) => at < held).length >= 2);
+  assert.ok(described.filter((at) => at > held && at < arrived).length >= 2);
+});
+
+test("the copy there is made held from its first write", async () => {
+  const w = world();
+  w.duringSend = () => { assert.equal(w.there.bot, null); };
+  let seen = null;
+  w.beforeWrite = (value) => { const move = value.moves[0]; if (move?.phase === "freeze" && !seen) seen = structuredClone(w.there.movedTo); };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual(seen, { team: LAPTOP, state: "moving", back: true, arrival: true });
+});
+
+for (const [name, options, code] of [
+  ["its files, chat attachments and memory together are over 5 GB", { size: { bytes: 4 * 1024 ** 3, files: 3, cap: 200_000, overCap: false }, attachments: [{ name: "a.png", size: 1024 ** 3 }], memory: { files: [{ path: "MEMORY.md", text: "x".repeat(64) }] } }, "tooBig"],
+  ["it has more than 50,000 files", { size: { bytes: 10, files: 50_001, cap: 200_000, overCap: false } }, "tooManyFiles"],
+  ["it has more files than a listing holds", { size: { bytes: 10, files: 200_001, cap: 200_000, overCap: true } }, "overCap"],
+  ["the destination has no room", { size: { bytes: 1024 ** 3, files: 3, cap: 200_000, overCap: false }, free: 1024 ** 3 }, "noRoom"],
+]) {
+  test(`refused before anything is copied or held: ${name}`, async () => {
+    const w = world(options);
+    await w.moves.start({ bot: ROVER, key: KEY });
+    assert.equal(w.view().state, "refused");
+    assert.equal(w.view().code, code);
+    assert.match(w.view().error, /Rover|Mac mini/u);
+    assert.deepEqual(w.sends, []);
+    assert.deepEqual(w.writesThere(), []);
+    assert.equal(w.here.movedTo, null);
+    assert.equal(w.timers.length, 0, "it does not try again by itself");
+  });
+}
+test("the limits are 5 GB and 50,000 files, and each refusal says the number", async () => {
+  assert.deepEqual(PLACE_MOVE_LIMITS, { bytes: 5 * 1024 ** 3, files: 50_000 });
+  const big = world({ size: { bytes: 12 * 1024 ** 3, files: 3, cap: 200_000, overCap: false } });
+  await big.moves.start({ bot: ROVER, key: KEY });
+  assert.match(big.view().error, /Rover has 12 GB to carry \(files, chat attachments and memory\)\. A move carries up to 5 GB\./u);
+  const many = world({ size: { bytes: 1, files: 200_001, cap: 200_000, overCap: true } });
+  await many.moves.start({ bot: ROVER, key: KEY });
+  assert.match(many.view().error, /more than 200,000 files\. A move carries up to 50,000\./u);
+  const full = world({ size: { bytes: 4 * 1024 ** 3, files: 3, cap: 200_000, overCap: false }, free: 2 * 1024 ** 3 });
+  await full.moves.start({ bot: ROVER, key: KEY });
+  assert.match(full.view().error, /Mac mini has 2 GB free and Rover needs 4\.3 GB\./u);
+});
+
+for (const [name, bot, code] of [["the Chief of Staff", { ...ROVER, chiefOfStaff: true }, "chief"], ["the default MausBot", { ...ROVER, defaultBot: true }, "default"]]) {
+  test(`${name} does not move alone`, async () => {
+    const w = world({ bot });
+    await w.moves.start({ bot: ROVER, key: KEY });
+    assert.equal(w.view().state, "refused");
+    assert.equal(w.view().code, code);
+    assert.deepEqual(w.sends, []);
+    assert.deepEqual(w.writesThere(), []);
+    assert.equal(w.here.movedTo, null);
+  });
+}
+
+test("a server that does not say it moves one bot: older, or with other people on it", async () => {
+  const old = world({ thereMoves: 0 });
+  await old.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(old.view().code, "update");
+  assert.equal(old.view().error, "Update Mac mini to move bots here.");
+  const shared = world({ shared: true });
+  await shared.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(shared.view().code, "shared");
+  assert.equal(shared.view().error, "Mac mini has other people on it, so bots don't move there.");
+  for (const w of [old, shared]) { assert.deepEqual(w.sends, []); assert.equal(w.here.movedTo, null); assert.equal(w.there.bot, null); }
+  const mine = world({ hereMoves: 0 });
+  await mine.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(mine.view().code, "sharedHere");
+});
+
+test("a bot that is answering is waited for, and the move can be cancelled meanwhile", async () => {
+  const w = world({ busy: 2 });
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(w.view().step, "freeze");
+  assert.equal(w.timers[0].ms, BUSY_POLL_MS);
+  assert.equal(w.here.movedTo, null);
+  for (let tries = 0; tries < 5 && w.view().state !== "done"; tries++) await w.tick();
+  assert.equal(w.view().state, "done");
+  assert.equal(w.calls.filter((call) => call.endsWith("place-moving")).length, 3, "asked again until it was done answering");
+  const other = world({ busy: 5 });
+  await other.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(other.moves.cancel(ROVER.id), true);
+  await other.moves.kick();
+  assert.equal(other.view(), null);
+  assert.equal(other.here.movedTo, null);
+});
+
+test("cancel aborts the request under way, lets go of both holds and ends the move; the bot is live here as it was", async () => {
+  const w = world();
+  w.duringSend = async ({ cloud, final }) => { if (final) { w.hang = { where: "there", route: "/api/cloud-send" }; await cloud.read("/api/cloud-send"); } };
+  const run = w.moves.start({ bot: ROVER, key: KEY });
+  while (!w.hang) await flush();
+  await flush();
+  assert.equal(w.here.movedTo?.state, "moving", "held here for the final pass");
+  assert.equal(w.view().cancel, true);
+  assert.equal(w.moves.cancel(ROVER.id), true);
+  assert.equal(w.move().cancelled, true, "the decision is in the journal before anything acts on it");
+  await run;
+  await w.moves.kick();
+  assert.equal(w.signals.at(-1)?.aborted ?? w.signals.some((signal) => signal.aborted), true, "the fetch under way was aborted");
+  assert.equal(w.view(), null);
+  assert.equal(w.journal.moves.length, 0);
+  assert.equal(w.here.movedTo, null, "its hold here is let go of");
+  assert.deepEqual(w.there.movedTo, { team: LAPTOP, state: "moved" }, "its copy there is let go of too: a hidden line, never live");
+  assert.equal(w.there.arrived, null);
+  assert.equal(w.timers.length, 0, "no retry is left behind");
+});
+
+test("a cancel written to the journal by anything is read by the running try at its next request", async () => {
+  const w = world();
+  w.duringSend = async ({ local }) => {
+    // Not through cancel(): the decision as storage holds it.
+    w.journal = { ...w.journal, moves: w.journal.moves.map((move) => ({ ...move, cancelled: true })) };
+    await assert.rejects(() => local("/api/bots?messages=0"), { code: "cancelled" });
+  };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(w.view(), null);
+  assert.equal(w.here.movedTo, null);
+  assert.equal(w.there.bot, null, "nothing was made there after the cancel");
+});
+
+test("the send's waits end at once on a cancel, and never as a network error it would ask again", async () => {
+  let cancelled = false;
+  const gate = createGate({ cancelled: () => cancelled, lookMs: 5 });
+  const waiting = gate.sleep(60_000);
+  cancelled = true;
+  await assert.rejects(waiting, (error) => error.code === "cancelled" && error.name === "Error" && error.cause === undefined);
+  await assert.rejects(() => gate.through(async () => "sent"), { code: "cancelled" });
+});
+
+test("at the switch there is no cancel", async () => {
+  const w = world();
+  let answer = null;
+  w.beforeWrite = (value) => { if (value.moves[0]?.switching && answer === null) queueMicrotask(() => { answer = w.moves.cancel(ROVER.id); }); };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(answer, false);
+  assert.equal(w.view().state, "done");
+  assert.equal(w.view().cancel, false);
+  assert.equal(w.calls.some((call) => call.includes("DELETE")), false);
+});
+
+test("a cancel that lands as the check ends wins over the switch: nothing switches", async () => {
+  const w = world();
+  w.beforeWrite = (value) => { const move = value.moves[0]; if (move?.phase === "switch" && !move.switching && !move.cancelled) queueMicrotask(() => w.moves.cancel(ROVER.id)); };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  await w.moves.kick();
+  assert.equal(w.view(), null);
+  assert.equal(w.calls.some((call) => call.includes("place-arrived")), false);
+  assert.equal(w.here.movedTo, null);
+});
+
+test("killed after the switch was written down: it goes forward from the journal and never lets go here", async () => {
+  const w = world();
+  w.beforeWrite = (value) => { if (value.moves[0]?.teamDone) throw new Error("killed"); };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(w.move().switching, true);
+  assert.equal(w.there.movedTo, null, "it arrived there");
+  assert.equal(w.moves.cancel(ROVER.id), false);
+  w.moves.close();
+  w.beforeWrite = null;
+  w.moves = w.make();
+  w.advance(10 * 60_000);
+  await w.moves.kick();
+  assert.equal(w.view().state, "done");
+  assert.equal(w.calls.filter((call) => call.includes("place-arrived")).length, 2, "asked again, the same answer");
+  assert.equal(w.calls.some((call) => call.includes("here DELETE")), false);
+  assert.equal(w.here.movedTo.state, "moved");
+});
+
+test("the copy there no longer held at the switch: nothing switched, the bot goes on here and the move copies again", async () => {
+  const w = world();
+  w.arrivedAnswers.push({ status: 409, body: { error: "This bot is not coming here.", held: false } });
+  let released = false;
+  w.beforeWrite = (value) => { if (value.moves[0]?.phase === "copy" && value.moves[0]?.failing) released = w.here.movedTo === null; };
+  // Its copy there was let go of meanwhile: a line, not held.
+  const start = w.moves.start({ bot: ROVER, key: KEY });
+  await start;
+  assert.equal(w.view().state, "failed");
+  assert.equal(released, true);
+  assert.equal(w.move().switching, undefined);
+  assert.equal(w.move().phase, "copy");
+  assert.equal(w.view().detail, "This bot is not coming here.");
+  assert.match(w.view().error, /It's still here and working\. It tries again by itself\./u);
+  w.advance(10 * 60_000);
+  await w.tick();
+  assert.equal(w.view().state, "done");
+});
+
+test("after a restart the move waits for the place to be proved again, and lets go of nothing meanwhile", async () => {
+  const w = world();
+  w.beforeWrite = (value) => { if (value.moves[0]?.phase === "check") throw new Error("killed"); };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(w.here.movedTo?.state, "moving");
+  w.moves.close();
+  w.beforeWrite = null;
+  w.known = false;
+  w.timers.length = 0;
+  w.moves = w.make();
+  await w.moves.kick();
+  assert.equal(w.view().state, "waiting");
+  assert.equal(w.timers[0].ms, PLACE_WAIT_MS);
+  assert.equal(w.here.movedTo?.state, "moving", "still held: not let go of");
+  w.known = true;
+  await w.tick();
+  assert.equal(w.view().state, "done");
+});
+
+test("moving again after a cancel holds the copy left there again instead of making another", async () => {
+  const w = world();
+  w.duringSend = async ({ final }) => { if (final) { w.moves.cancel(ROVER.id); } };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  await w.moves.kick();
+  assert.equal(w.view(), null);
+  w.duringSend = null;
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(w.view().state, "done");
+  assert.equal(w.calls.filter((call) => call === "there POST /api/bots arriving").length, 1);
+  assert.ok(w.calls.includes(`there POST /api/bot-moves/${ROVER.id} place-returning`));
+});
+
+test("a bot live there with this id is the person's own and is never taken over", async () => {
+  const w = world();
+  w.there.bot = { ...ROVER };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(w.view().code, "alreadyThere");
+  assert.deepEqual(w.writesThere(), []);
+  assert.equal(w.here.movedTo, null);
+});
+
+test("only the bot is written there: every other write is refused before it is sent", async () => {
+  const id = ROVER.id;
+  const ok = [["POST", "/api/bots", { id }], ["PATCH", `/api/bots/${id}`, { soul: "x" }], ["POST", `/api/bots/${id}/skill-template`, {}], ["DELETE", `/api/bots/${id}/skills/notes`, undefined],
+    ["PUT", "/api/cloud-send/kind", { key: `bot:${id}` }], ["PUT", "/api/cloud-send/kind", { key: "routine:r1" }], ["PUT", "/api/cloud-send/kind", { key: "webhook:w1" }],
+    ["POST", "/api/cloud-send/memory", { bot: id, files: [] }], ["POST", "/api/cloud-send/memory", { about: { learned: [], removed: [] }, teams: [] }],
+    ["POST", `/api/cloud-send/files?path=workspaces/${id}/a.txt&size=1`, null], ["POST", "/api/cloud-send/chats", {}], ["POST", "/api/cloud-send/chats/attachment/abc.png", null], ["GET", "/api/logins", undefined]];
+  for (const [method, route, body] of ok) assert.equal(botOnlyRefusal(id, method, route, body), null, `${method} ${route}`);
+  const never = [["POST", "/api/logins", { site: "x" }], ["POST", "/api/vault/secrets", {}], ["POST", "/api/logins/1password", { token: "t" }], ["PUT", "/api/logins/1password/items", {}],
+    ["PATCH", "/api/config", { openai: { apiKey: "k" } }], ["PUT", "/api/cloud-connections/held-keys", {}], ["POST", "/api/cloud-connections/connected-apps", {}], ["PUT", "/api/cloud-connections/email", {}],
+    ["POST", "/api/mcp/servers", {}], ["PUT", "/api/mcp/servers/x", {}], ["POST", "/api/cloud-send/arrived", {}], ["POST", "/api/cloud-send/verify-secrets", {}],
+    ["POST", "/api/bots", { id: "another" }], ["PATCH", "/api/bots/another", {}], ["PUT", "/api/cloud-send/kind", { key: "app-event:e1" }], ["PUT", "/api/cloud-send/kind", { key: "call:c1" }],
+    ["POST", "/api/cloud-send/memory", { bot: "another" }], ["POST", "/api/cloud-send/memory", { about: { learned: ["likes tea"], removed: [] }, teams: [] }],
+    ["POST", "/api/cloud-send/files?path=workspaces/another/a.txt", null], ["DELETE", `/api/bots/${id}`, undefined]];
+  for (const [method, route, body] of never) assert.ok(botOnlyRefusal(id, method, route, body), `${method} ${route}`);
+  const sent = [];
+  const session = botOnlySession({ call: async (...args) => { sent.push(args); return { ok: true, status: 200, body: {} }; }, upload: async (...args) => { sent.push(args); return { ok: true, status: 201, body: {} }; } }, { botId: id, from: LAPTOP });
+  await session.call("POST", "/api/bots", { id, name: "Rover" });
+  assert.deepEqual(sent[0][2], { id, name: "Rover", arriving: { team: LAPTOP } });
+  assert.throws(() => session.call("POST", "/api/logins", { site: "x", password: "p" }), { code: "bot_only" });
+  assert.throws(() => session.upload("/api/cloud-send/files?path=workspaces/another/a.txt", new Uint8Array(1), "application/octet-stream"), { code: "bot_only" });
+  assert.equal(sent.length, 1, "nothing refused was sent");
+});
+
+test("the source is read as the bot alone: nothing of the person's is listed, and nothing is changed there", async () => {
+  const asked = [];
+  const read = botOnlyRead({ read: async (route) => {
+    asked.push(route);
+    if (route.startsWith("/api/cloud-connections")) return json(200, { computer: { environmentId: LAPTOP_ENV, label: "Work laptop" }, connections: [{ id: "key:openai", kind: "key", label: "OpenAI" }], engines: ["codex"], commands: ["npx"] });
+    if (route.startsWith("/api/cloud-send/manifest")) return json(200, { items: [{ kind: "bot", key: "bot:rover-1" }, { kind: "secret", key: "secret:s1" }], learned: ["likes tea"], forgotten: ["x"], teams: [{ section: "Sales" }], connections: ["key:openai"],
+      automations: [{ key: "routine:r1", on: true }, { key: "app-event:e1", on: true }], conversations: [{ threadId: "t1" }] });
+    return json(200, { v: 1, items: [{ kind: "bot", key: "bot:rover-1" }, { kind: "skill", key: "skill:a" }, { kind: "routine", key: "routine:r1" }, { kind: "webhook", key: "webhook:w1" }, { kind: "library-skill", key: "library-skill:x" },
+      { kind: "login", key: "login:shop" }, { kind: "secret", key: "secret:s1" }, { kind: "1password", key: "1password" }, { kind: "setting", key: "setting:profile" }, { kind: "app-event", key: "app-event:e1" }, { kind: "call", key: "call:c1" }] });
+  } });
+  const summary = await (await read("/api/cloud-send?move=1&scope=s")).json();
+  assert.deepEqual(summary.items.map((item) => item.kind), ["bot", "skill", "routine", "webhook", "library-skill"]);
+  const connections = await (await read("/api/cloud-connections")).json();
+  assert.deepEqual(connections, { computer: { environmentId: LAPTOP_ENV, label: "Work laptop" }, connections: [], engines: [], commands: [] });
+  const manifest = await (await read("/api/cloud-send/manifest?scope=s")).json();
+  assert.deepEqual([manifest.items.length, manifest.learned, manifest.forgotten, manifest.teams, manifest.connections, manifest.automations], [1, [], [], [], [], [{ key: "routine:r1", on: true }]]);
+  assert.deepEqual(manifest.conversations, [{ threadId: "t1" }]);
+  assert.deepEqual(await (await read("/api/cloud-send/memory")).json(), { v: 1, about: { learned: [], removed: [] }, teams: [] });
+  assert.deepEqual(await (await read("/api/connectors/connected")).json(), { services: {} });
+  assert.equal(asked.includes("/api/cloud-send/memory"), false, "what bots learned about the person is never read");
+  assert.equal(asked.includes("/api/connectors/connected"), false);
+  await assert.rejects(() => read("/api/cloud-send/kind?key=app-event%3Ae1", { method: "DELETE" }), { code: "bot_only" });
+});
+
+test("one bot moves to one place at a time, and a place this app can't name takes none", async () => {
+  const w = world({ busy: 50 });
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.throws(() => w.moves.start({ bot: ROVER, key: "sffffffff" }), /can't be reached/u);
+  assert.deepEqual(w.moves.moving(), [ROVER.id]);
+  assert.equal(pairFile(LAPTOP_ENV, MINI_ENV), `place-move-${LAPTOP_ENV}-${MINI_ENV}.json`);
+});
+
+test("someone else can sign in there by the time of the switch: nothing switches, the bot goes on here, and the move says why", async () => {
+  const w = world();
+  w.beforeWrite = (value) => { if (value.moves[0]?.phase === "switch") w.flags.shared = true; };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.equal(w.calls.some((call) => call.includes("place-arrived")), false);
+  assert.equal(w.move().switching, undefined);
+  assert.equal(w.here.movedTo, null, "let go of here");
+  assert.equal(w.there.arrived, null);
+  w.beforeWrite = null;
+  w.advance(10 * 60_000);
+  await w.tick();
+  assert.equal(w.view().state, "refused");
+  assert.equal(w.view().code, "shared");
+});
+
+test("at its switch with the place out of reach the line says so, with no Cancel", async () => {
+  const w = world();
+  w.arrivedAnswers.push({ status: 502, body: { error: "bad gateway" } });
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual([w.view().state, w.view().cancel, w.view().error], ["finishing", false, "Mac mini can't be reached. The move goes on when it's back."]);
+  assert.equal(w.moves.cancel(ROVER.id), false);
+  w.advance(10 * 60_000);
+  await w.tick();
+  assert.deepEqual([w.view().state, w.view().error], ["done", undefined]);
+});

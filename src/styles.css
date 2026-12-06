@@ -230,6 +230,7 @@
 :root {
   --chat-bubble-max: 35rem;
   --chat-bubble-pct: 80%;
+  --chat-bubble-inset: 82px;
   --chat-card-pct: 88%;
   --chat-prose-max: 44rem;
   /* .chat-column: fills a narrow pane, then stops at this width and centers, so wider windows only grow the gutters. */
@@ -261,6 +262,19 @@
   --chat-card-pct: 96%;
   --chat-prose-max: 100%;
   --chat-column-max: 100%;
+}
+@media (max-width: 767.98px) {
+  :root {
+    --chat-bubble-inset: 12px;
+  }
+  :root:not([data-chat-width]) {
+    --chat-bubble-pct: 96%;
+    --chat-card-pct: 100%;
+  }
+  :root:not([data-chat-width]) [data-look="user-bubble"] {
+    --chat-bubble-pct: 88%;
+    --chat-bubble-inset: 44px;
+  }
 }
 :root[data-chat-text-size="small"] {
   --chat-text-font-size: 13px;
@@ -2172,6 +2186,20 @@ body {
   --top-fade: 60px;
   -webkit-mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
   mask-image: linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px));
+}
+@media (max-width: 767.98px) {
+  .glass-bar[data-glass-fade] {
+    --glass-fade: 12px;
+  }
+  .glass-bar:where([data-glass-bar="top"])[data-glass-fade]::before {
+    background: linear-gradient(to bottom, var(--color-app) calc(100% - var(--glass-fade)), transparent);
+  }
+  .glass-bar:where([data-glass-bar="bottom"])[data-glass-fade]::before {
+    background: linear-gradient(to top, var(--color-app) calc(100% - var(--glass-fade)), transparent);
+  }
+  .glass-scroller[data-top-fade] {
+    --top-fade: 12px;
+  }
 }
 /* A room's feed of threads: its header is plain words, so nothing that scrolls under it shows through. Rows fade in over
    the last --feed-fade above the bar's edge, where the top row rests; a mask, so any skin's ground shows. */
