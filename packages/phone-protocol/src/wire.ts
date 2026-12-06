@@ -826,7 +826,7 @@ export interface GroupTask extends TaskCreation {
   lastThreadOrderAt?: number;
   /** Whether the title is eligible for automatic updates. Absent on older threads. */
   titleMode?: WireTask["titleMode"];
-  titleFromFirstMessage?: true;
+  titleFromFirstMessage?: true; /** The member bot that opened this thread (manage_room new_thread), the only bot that may rename it; absent when the person opened it. */ openedByBotId?: string;
   /** Whether a turn is actively running in this thread. */
   working?: boolean;
   /** The member bot currently speaking or generating in this thread, if any. */

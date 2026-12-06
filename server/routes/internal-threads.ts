@@ -25,7 +25,7 @@ interface ThreadRow {
 
 /** Only dispatch inside the internal capability gate: `from` and `fromThreadId` come from the caller's capability. */
 export function createInternalThreadRoutes(deps: {
-  store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "groupByThread" | "groupTaskByThread" | "createProject">;
+  store: Pick<Store, "bot" | "bots" | "tasks" | "taskByThread" | "appendMessage" | "patchTask" | "setTaskClosedBy" | "renameTask" | "patchBot" | "groupByThread" | "groupTaskByThread" | "patchGroupTask" | "createProject">;
   coordinator: Pick<Coordinator, "threadActivity" | "awaitingAnswer" | "activeDirect" | "releaseParkedIn">;
   from: BotRecord;
   fromThreadId: string;
@@ -93,17 +93,31 @@ export function createInternalThreadRoutes(deps: {
       });
       return json(res, 200, { threads, total: visible.length, page, pageSize: THREADS_PAGE });
     }
-    // rename_thread names only the conversation the turn speaks in. A room's thread is the room's, and an automation's
-    // chat keeps the name its runs find it by.
+    // rename_thread names only the conversation the turn speaks in. A room's thread is the room's, except for the bot that
+    // opened it there; an automation's chat keeps the name its runs find it by.
     if (method === "POST" && path === "/api/internal/thread-title") {
+      const room = store.groupByThread(fromThreadId);
+      const roomTask = room && !room.dm ? store.groupTaskByThread(room.id, fromThreadId) : undefined;
+      const goneFromRoom = roomTask?.openedByBotId === from.id && !room!.memberIds.includes(from.id);
+      if (goneFromRoom) return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
       if (!deps.ownsThread(from.id, fromThreadId)) {
         return json(res, 403, { error: "source conversation does not belong to sender" });
       }
       const body = await deps.readBody() as { title?: unknown } | null;
       const title = typeof body?.title === "string" ? body.title.replace(/\s+/g, " ").trim() : "";
       if (!title) return json(res, 400, { error: "rename_thread needs a title: one short line" });
+      if (room && !room.dm) {
+        if (!roomTask || !room.memberIds.includes(from.id)) return json(res, 404, { error: "this room thread is gone, or you are no longer in its room" });
+        if (roomTask.openedByBotId !== from.id) {
+          return json(res, 403, { error: `#${roomTask.title} keeps its name: only the bot that opened a room thread may rename it, and the person can rename it in the room` });
+        }
+        const previous = roomTask.title;
+        const renamed = store.patchGroupTask(room.id, fromThreadId, { title: threadTitleFrom(title) });
+        if (!renamed) return json(res, 404, { error: "this room thread is gone" });
+        return json(res, 200, { renamed: true, title: renamed.title, previous });
+      }
       const task = store.taskByThread(from.id, fromThreadId);
-      if (!task) return json(res, 404, { error: "this conversation is not one of your own threads (a room's thread keeps the room's name)" });
+      if (!task) return json(res, 404, { error: "this conversation is not one of your own threads" });
       if (task.routineRunId || task.title.endsWith(" · Results")) {
         return json(res, 409, { error: `#${task.title} holds an automation's results and keeps its name` });
       }

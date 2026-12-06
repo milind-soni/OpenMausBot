@@ -187,17 +187,21 @@ describe("list_threads with the real runtime store", () => {
 });
 
 describe("rename_thread on the conversation the turn speaks in", () => {
-  async function rename(body: unknown, opts: { own?: TaskRecord; owns?: boolean } = {}) {
+  async function rename(body: unknown, opts: { own?: TaskRecord; owns?: boolean; room?: { memberIds: string[]; openedByBotId?: string } } = {}) {
     const own = opts.own ?? task("t-own", "Terminei o design e a skill de carrossel pra cl…");
     const renamed: Array<[string, string, string]> = [];
+    const roomThread = { ...task("t-own", "Launch plan"), openedByBotId: opts.room?.openedByBotId };
     const route = createInternalThreadRoutes({
       store: {
         bot: () => lead, bots: [lead, ops], tasks: () => [own],
         taskByThread: (botId: string, threadId: string) => botId === lead.id && threadId === own.threadId ? own : undefined,
         renameTask: (botId: string, threadId: string, title: string) => { renamed.push([botId, threadId, title]); return { ...own, title }; },
+        groupByThread: (threadId: string) => opts.room && threadId === "t-own" ? { id: "room-1", memberIds: opts.room.memberIds } : undefined,
+        groupTaskByThread: (groupId: string, threadId: string) => groupId === "room-1" && threadId === "t-own" ? roomThread : undefined,
+        patchGroupTask: (groupId: string, threadId: string, patch: { title: string }) => { renamed.push([groupId, threadId, patch.title]); return Object.assign(roomThread, { title: patch.title }); },
       } as never,
       coordinator: {} as never,
-      from: lead, fromThreadId: "t-own", ownsThread: () => opts.owns ?? true, shown: () => true, mainThreadTasks: () => [],
+      from: lead, fromThreadId: "t-own", ownsThread: (botId: string) => opts.room ? opts.room.memberIds.includes(botId) : opts.owns ?? true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
       readBody: async () => body,
     });
@@ -227,6 +231,24 @@ describe("rename_thread on the conversation the turn speaks in", () => {
       expect(refused.status).toBe(409);
       expect(refused.renamed).toEqual([]);
     }
+  });
+
+  it("lets the bot that opened a room thread rename it, and only that bot", async () => {
+    const opened = await rename({ title: "Launch plan · waiting on design" }, { room: { memberIds: [lead.id, ops.id], openedByBotId: lead.id } });
+    expect(opened.status).toBe(200);
+    expect(opened.renamed).toEqual([["room-1", "t-own", "Launch plan · waiting on design"]]);
+    expect(opened.answer).toMatchObject({ title: "Launch plan · waiting on design", previous: "Launch plan" });
+    for (const openedByBotId of [ops.id, undefined]) {
+      const refused = await rename({ title: "New name" }, { room: { memberIds: [lead.id, ops.id], openedByBotId } });
+      expect(refused.status).toBe(403);
+      expect(refused.renamed).toEqual([]);
+    }
+    const left = await rename({ title: "New name" }, { room: { memberIds: [ops.id], openedByBotId: lead.id } });
+    expect(left.status).toBe(404);
+    expect(left.renamed).toEqual([]);
+    const stranger = await rename({ title: "New name" }, { room: { memberIds: [ops.id], openedByBotId: ops.id } });
+    expect(stranger.status).toBe(403);
+    expect(stranger.renamed).toEqual([]);
   });
 });
 
