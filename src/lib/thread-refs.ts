@@ -1,3 +1,4 @@
+import { isWebLink } from "./paste-link";
 import { replaceUrl } from "./replace-url";
 
 export interface ThreadRefCandidate {
@@ -240,7 +241,7 @@ export function threadRefMarkdown(ref: ResolvedThreadRef): string {
 
 interface MarkdownLinkSpan {
   raw: string;
-  link?: { label: string; address: ThreadRefAddress | null };
+  link?: { label: string; destination: string; address: ThreadRefAddress | null };
   code?: boolean;
 }
 
@@ -327,7 +328,7 @@ function splitThreadLinkMarkdown(text: string): MarkdownLinkSpan[] {
     if (open && tail) {
       flush();
       const raw = rest.slice(0, open[0].length + tail.tail);
-      spans.push({ raw, link: { label: open[1], address: parseThreadRefUrl(tail.destination) } });
+      spans.push({ raw, link: { label: open[1], destination: tail.destination, address: parseThreadRefUrl(tail.destination) } });
       at += raw.length;
       continue;
     }
@@ -351,14 +352,19 @@ export function serializeThreadRefs(text: string, threads: ThreadRefCandidate[],
 export interface ThreadRefDisplaySpan {
   text: string;
   ref?: ResolvedThreadRef;
+  /** Security: only ever an http or https address, so a pasted `javascript:` link stays text. */
+  href?: string;
 }
 
 export function splitThreadRefsForDisplay(text: string, threads: ThreadRefCandidate[], currentBotId?: string): ThreadRefDisplaySpan[] {
   const spans: ThreadRefDisplaySpan[] = [];
   for (const span of splitThreadLinkMarkdown(text)) {
     if (span.link) {
-      const ref = span.link.address ? resolveThreadRefAddress(threads, span.link.address, currentBotId) : null;
-      spans.push(ref ? { text: unescapeThreadLabel(span.link.label), ref } : { text: span.raw });
+      const { label, destination, address } = span.link;
+      const ref = address ? resolveThreadRefAddress(threads, address, currentBotId) : null;
+      if (ref) spans.push({ text: unescapeThreadLabel(label), ref });
+      else if (!address && label.trim() && isWebLink(destination)) spans.push({ text: unescapeThreadLabel(label), href: destination });
+      else spans.push({ text: span.raw });
     } else if (span.code) {
       spans.push({ text: span.raw });
     } else {
