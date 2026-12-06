@@ -2,11 +2,42 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import afterPack from "./after-pack.mjs";
 import { LICENSE_FILES } from "./cua-linux-release.mjs";
+import { verifyCloudflaredExecutable } from "./prepare-cloudflared.mjs";
+import { pinnedClaudeSdkVersion, pinnedCursorSdkVersion } from "./prepare-duckdb.mjs";
+import { duckdbInstall } from "./testing/duckdb-fixture.mjs";
+import { verifyBrowserBundle } from "./prepare-browser.mjs";
+
+vi.mock("./prepare-cloudflared.mjs", async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, verifyCloudflaredExecutable: vi.fn(original.verifyCloudflaredExecutable) };
+});
+vi.mock("./prepare-browser.mjs", async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, verifyBrowserBundle: vi.fn(original.verifyBrowserBundle) };
+});
 
 const temporaryDirectories = [];
+
+describe("electron-builder.yml linux targets", () => {
+  it("pins every linux target to the host arch, or CI's x64 job expands to arm64 without staged natives", () => {
+    const config = parse(readFileSync(new URL("../electron-builder.yml", import.meta.url), "utf8"));
+    for (const target of config.linux.target) {
+      expect(target.arch).toBe("x64");
+      expect(target.target).toBeTypeOf("string");
+    }
+    for (const resource of config.linux.extraResources) {
+      if (resource.from.startsWith("dist-native/")) {
+        expect(resource.from).toContain("${arch}");
+      }
+    }
+  });
+});
 
 function fixture() {
   const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "omb-after-pack-"));
@@ -28,6 +59,7 @@ function fixture() {
 }
 
 afterEach(() => {
+  vi.resetAllMocks();
   for (const directory of temporaryDirectories.splice(0)) {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -89,6 +121,59 @@ describe("desktop browser package gate", () => {
     fs.mkdirSync(path.join(resources, "browser-engine"));
     await expect(afterPack({ electronPlatformName: "win32", arch: 0, appOutDir }))
       .rejects.toThrow(/Unsupported desktop browser package architecture/);
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("Linux arm64 package resources", () => {
+  it("rejects missing and wrong-architecture cloudflared resources", async () => {
+    const { appOutDir, resources, cua } = fixture();
+    fs.rmSync(cua, { recursive: true });
+    const context = { electronPlatformName: "linux", arch: 3, appOutDir, packager: { getResourcesDir: () => resources } };
+    await expect(afterPack(context)).rejects.toThrow(/cloudflared/);
+
+    const cloudflared = path.join(resources, "cloudflared");
+    fs.mkdirSync(cloudflared);
+    const executable = path.join(cloudflared, "cloudflared");
+    const binary = Buffer.alloc(128);
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1]).copy(binary);
+    binary.writeUInt16LE(62, 18);
+    fs.writeFileSync(executable, binary);
+    fs.mkdirSync(path.join(resources, "licenses"));
+    fs.copyFileSync(new URL("../LICENSE", import.meta.url), path.join(resources, "licenses", "cloudflared-LICENSE.txt"));
+    fs.copyFileSync(new URL("../third_party/cloudflared/README.md", import.meta.url), path.join(resources, "licenses", "cloudflared-README.md"));
+    await expect(afterPack(context)).rejects.toThrow(/wrong cloudflared target/);
+  });
+
+  it("requires every supported resource but not the unavailable CUA driver", async () => {
+    const { appOutDir, resources, cua } = fixture();
+    fs.rmSync(cua, { recursive: true });
+    const context = { electronPlatformName: "linux", arch: 3, appOutDir, packager: { getResourcesDir: () => resources } };
+    const cloudflared = path.join(resources, "cloudflared");
+    fs.mkdirSync(cloudflared);
+    const executable = path.join(cloudflared, "cloudflared");
+    fs.mkdirSync(path.join(resources, "licenses"));
+    fs.copyFileSync(new URL("../LICENSE", import.meta.url), path.join(resources, "licenses", "cloudflared-LICENSE.txt"));
+    fs.copyFileSync(new URL("../third_party/cloudflared/README.md", import.meta.url), path.join(resources, "licenses", "cloudflared-README.md"));
+    const binary = Buffer.alloc(128);
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1]).copy(binary);
+    binary.writeUInt16LE(183, 18);
+    fs.writeFileSync(executable, binary);
+    vi.mocked(verifyCloudflaredExecutable).mockImplementation(() => {});
+    await expect(afterPack(context)).rejects.toThrow(/browser-engine/);
+
+    const browser = path.join(resources, "browser-engine");
+    fs.mkdirSync(browser);
+    vi.mocked(verifyBrowserBundle).mockImplementation(() => {});
+    await expect(afterPack(context)).rejects.toThrow(/duckdb/);
+    expect(verifyCloudflaredExecutable).toHaveBeenCalledWith(executable, "linux-arm64");
+    expect(verifyBrowserBundle).toHaveBeenCalledWith(browser, "linux-arm64");
+
+    const duckdbRoot = fs.mkdtempSync(path.join(os.tmpdir(), "omb-arm64-duckdb-"));
+    temporaryDirectories.push(duckdbRoot);
+    const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+    const nodeModules = duckdbInstall(duckdbRoot, { version: "1.5.6-r.1", platform: "linux", arch: "arm64", resvgVersion: "2.6.2", onePasswordVersion: "0.5.0", cursorSdkVersion: pinnedCursorSdkVersion(repoRoot), claudeSdkVersion: pinnedClaudeSdkVersion(repoRoot) });
+    fs.cpSync(nodeModules, path.join(resources, "duckdb", "node_modules"), { recursive: true });
+    await expect(afterPack(context)).resolves.toBeUndefined();
   });
 });
 

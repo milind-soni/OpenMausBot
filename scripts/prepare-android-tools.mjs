@@ -14,6 +14,11 @@ const archive = archiveNames[process.platform];
 if (!platform || !archive) throw new Error(`Android Platform Tools are unsupported on ${process.platform}`);
 
 const finalDir = join(root, "dist-native", "android-platform-tools", platform);
+if (process.platform === "linux" && process.arch === "arm64" && !process.env.OMB_ANDROID_PLATFORM_TOOLS_SOURCE) {
+  rmSync(finalDir, { recursive: true, force: true });
+  console.log("Android Platform Tools are unavailable for Linux arm64");
+  process.exit(0);
+}
 const override = process.env.OMB_ANDROID_PLATFORM_TOOLS_SOURCE;
 const temporary = mkdtempSync(join(tmpdir(), "openmaus-android-tools-"));
 const staged = join(temporary, platform);
