@@ -9,6 +9,9 @@
 // and its files. Anything else asked of such a bot is refused plainly
 // with the words to open My Cloud's own page, which the bot's row offers.
 //
+// One more thing is read for the conversation's model button: the models the place can run, by name (place-models.ts).
+// The conversation's model is then set by its own settings route; the bot's other settings are never forwarded.
+//
 // Who may ask: only the app's own window, by the desktop capability Chromium adds to its requests below JavaScript, from
 // this server's own page (the same proof request-auth.ts asks of a change). A shell, a phone, a remote session, a bot's
 // browser or another site never reaches My Cloud through here, reads included.
@@ -20,11 +23,12 @@
 import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
-import { CLOUD_PLACE, intoPlace, isPlaceKey, outOfPlace, ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, placeOfEventsPath, type PlaceKey } from "../../shared/place-ids.ts";
+import { CLOUD_PLACE, intoPlace, isPlaceKey, outOfPlace, ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
 import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
+import { placeModels } from "./place-models.ts";
 
 const OWNER_HEADER = "x-openmausbot-desktop-owner";
 const CLOUD_POWER_HEADER = "x-omb-cloud-power";
@@ -394,6 +398,28 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     } finally { clearTimeout(timer); res.off("close", gone); }
   }
 
+  /** The models a conversation of the place can be given, for this page's model button: the place's own list of its
+   * engines, read as the person and cut here to names (place-models.ts). Never a fresh scan there, and never its query. */
+  async function models(ctx: RouteContext, place: PlaceKey, own: PlaceSession): Promise<void> {
+    const { req, res, json } = ctx;
+    const stop = new AbortController();
+    const gone = () => { if (!res.writableEnded) stop.abort(); };
+    res.once("close", gone);
+    const timer = setTimeout(() => stop.abort(), requestMs);
+    try {
+      const upstream = await fetchImpl(`${own.origin}/api/instances`, {
+        redirect: "error", cache: "no-store", signal: stop.signal,
+        headers: { accept: "application/json", authorization: `Bearer ${own.token}`, ...(req.headers[BACKGROUND_HEADER] ? { [BACKGROUND_HEADER]: "1" } : {}) },
+      });
+      spent(place, own, upstream);
+      if (!upstream.ok) return await answer(ctx, place, upstream);
+      const listed = placeModels(await upstream.json().catch(() => null));
+      return listed ? json(res, 200, listed) : refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
+    } catch {
+      if (!res.headersSent && !res.destroyed) refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
+    } finally { clearTimeout(timer); res.off("close", gone); }
+  }
+
   /** The bot's live stream: My Cloud's own stream, opened as the person, cut to this bot's frames and passed on frame by
    * frame as each arrives. It lives exactly as long as the page's connection: closing either closes the other. */
   async function stream(ctx: RouteContext, place: PlaceKey, own: PlaceSession): Promise<void> {
@@ -453,17 +479,19 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
   const route: RouteHandler = async (ctx) => {
     const { path, method, res, json } = ctx;
     const events = placeOfEventsPath(path);
-    const placed = events ? null : placedRequest(path);
-    if (!events && placed === null) return PASS;
+    const listing = events ? null : placeOfModelsPath(path);
+    const placed = events || listing ? null : placedRequest(path);
+    if (!events && !listing && placed === null) return PASS;
     if (placed === "") { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     if (!ownWindow(ctx)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
-    const place = events ?? placed!.place;
+    const place = events ?? listing ?? placed!.place;
     const session = sessions.get(place);
     // My Cloud without a session is one main has not opened yet. A server's key without one is no place this server
     // knows: main never said it is the person's own.
     if (!session && place !== CLOUD_PLACE) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
     if (!session) { ctx.req.resume(); return refuse(res, json, 503, "serverError.place.offline", "place_closed"); }
     if (events) return method === "GET" ? stream(ctx, place, session) : json(res, 405, { error: "Use GET." });
+    if (listing) { if (method !== "GET") ctx.req.resume(); return method === "GET" ? models(ctx, place, session) : json(res, 405, { error: "Use GET." }); }
     if (!allowed(method, placed!.path)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
     return forward(ctx, place, session, placed!.path);
   };

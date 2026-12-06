@@ -311,8 +311,8 @@ function app(over = {}) {
     cloudFetch: async () => response(200, { bots: [bot("nova", "Nova")] }),
     shown: () => "computer", focused: () => true, openPlace: () => new Promise(() => {}), send: () => {}, changed: () => {},
     now: () => f.clock, setTimer: (run) => { f.tick = run; return {}; }, clearTimer: () => {}, later: () => ({}), cancelLater: () => {}, startQuietMs: 0,
-    inPlace: over.inPlace ?? f.chat, openServer: (place, target) => { f.opened.push([place, target]); },
-    own: { environments: () => f.environments, tunnels: () => Object.fromEntries(Object.entries(f.tunnels).map(([id, state]) => [id, { state }])), mine: () => f.cloud, home: () => null,
+    inPlace: over.inPlace ?? f.chat,
+    own: { openServer: (id, target) => { f.opened.push([id, target]); }, environments: () => f.environments, tunnels: () => Object.fromEntries(Object.entries(f.tunnels).map(([id, state]) => [id, { state }])), mine: () => f.cloud, home: () => null,
       seen: { read: () => f.seen ?? null, write: (value) => { f.seen = JSON.parse(JSON.stringify(value)); } }, fetch: w.fetch },
   });
   f.look = async () => {
@@ -410,7 +410,11 @@ test("what can't open in place opens that server's own page at the bot: only a l
   assert.deepEqual(f.opened, []);
   assert.equal(f.together.open("computer", "ada", KEY_A), true);
   await settle();
-  assert.deepEqual(f.opened, [[{ id: "a", origin: A }, { botId: "ada", threadId: "t-ada" }]]);
+  assert.deepEqual(f.opened, [["a", { botId: "ada", threadId: "t-ada" }]]);
+  // With no bot named, the server's page alone.
+  assert.equal(f.together.open("computer", "", KEY_A), true);
+  await settle();
+  assert.deepEqual(f.opened.at(-1), ["a", null]);
 });
 
 test("the page at that server is told which bot to open once it has loaded, and only there", async () => {
@@ -455,7 +459,7 @@ test("the channel takes a place's key in front, and without one means My Cloud, 
     ["openInPlace", "computer", "scout", { place: KEY_A, fresh: false }],
     ["openInPlace", "computer", "cloud", { place: KEY_A, fresh: true }],
     ["openInPlace", "computer", "scout", { place: "cloud", fresh: false }],
-    ["open", "computer", "scout", undefined],
+    ["open", "computer", "scout", "cloud"],
     ["open", "computer", "scout", KEY_A],
   ]);
 });
