@@ -101,33 +101,33 @@ describe("Settings → Engines → a Cloud's ChatGPT accounts", () => {
   });
 });
 
-describe("Settings → Engines → Grok", () => {
+describe("Settings → Engines → Grok Build", () => {
   function renderGrok(authenticated: boolean): string {
     vi.stubGlobal("window", {});
     vi.stubGlobal("navigator", { userAgent: "Linux" });
     fixture.instances = [{
-      instanceId: "grok", driverKind: "grokAgent", displayName: "Grok", cliDefault: "grok",
-      snapshot: { state: "available", authenticated, version: "grok 1.0.41" },
-      models: { default: "grok-4.7", options: [] },
-      authentication: { method: "device-code", signOut: false },
-      install: { command: { linux: "curl -fsSL https://x.ai/cli/install.sh | bash" }, signInCommand: "grok login" },
+      instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build", cliDefault: "grok-build",
+      snapshot: { state: "available", authenticated, version: "1.5.3" },
+      models: { default: "auto", options: [] },
+      authentication: { method: "device-code", signOut: true },
+      install: { docsUrl: "https://cursor.com/docs/api/sdk/typescript" },
     }];
     fixture.bots = [];
     return renderToStaticMarkup(createElement(EnginesSettings));
   }
 
-  it("signs in from Settings with a code, never ChatGPT's card", () => {
+  it("signs in from Settings with its link, never ChatGPT's card", () => {
     const html = renderGrok(false);
-    expect(html).toContain('data-device-sign-in="grok"');
-    expect(html).toContain("Sign in to Grok");
+    expect(html).toContain('data-device-sign-in="grokBuild"');
+    expect(html).toContain("Sign in to Grok Build");
     expect(html).not.toContain("ChatGPT");
   });
 
-  it("says Grok is connected once it is, in Grok's words", () => {
+  it("says Grok Build is connected once it is, in its own words", () => {
     const html = renderGrok(true);
-    expect(html).toContain("Grok connected");
+    expect(html).toContain("Grok Build connected");
     expect(html).not.toContain("ChatGPT");
-    expect(html).not.toContain("Sign in to Grok");
+    expect(html).not.toContain("Sign in to Grok Build");
   });
 });
 
@@ -434,7 +434,7 @@ describe("Settings → Engines → Claude accounts", () => {
 
   it("gives each account one clear action and no terminal steps until asked", () => {
     const html = renderClaude(claude("claude", "Personal", true), claude("claude-work", "Work", false), claude("claude-team", "Team", undefined));
-    expect(html).toContain("personal@example.test · Studio");
+    expect(html).toContain("Signed in as personal@example.test");
     expect(html).toContain("Not signed in");
     expect(html).toContain("Sign-in not confirmed yet");
     expect(html.match(/<button[^>]*>Sign in<\/button>/g)).toHaveLength(2);
@@ -453,6 +453,25 @@ describe("Settings → Engines → Claude accounts", () => {
     expect(accountActions("claude", claude("claude-work", "Work", false))).toEqual({ signOut: false, remove: true, hide: false });
     expect(accountActions("claude", claude("claude-work", "Work", true, { authentication: { method: "paste-code", signOut: false } }))).toEqual({ signOut: false, remove: true, hide: false });
     expect(renderClaude(claude("claude-work", "Work", true))).toContain(">Remove<");
+  });
+
+  it("signs out an account signed in at the computer, which offers no sign-in calls, but never a token from its environment", () => {
+    expect(accountActions("claude", claude("claude", "Personal", true, { authentication: undefined })).signOut).toBe(true);
+    const token = claude("claude", "Personal", true);
+    token.snapshot.account = { method: "token" };
+    expect(accountActions("claude", token).signOut).toBe(false);
+  });
+
+  it("names the plan, says when the sign-in ends, and asks to sign in again in its last week", () => {
+    const soon = claude("claude", "Personal", true);
+    soon.snapshot.account = { email: "personal@example.test", method: "login", plan: "max", signInEndsAt: new Date(Date.now() + 2.5 * 86_400_000).toISOString() };
+    const html = renderClaude(soon);
+    expect(html).toContain("Signed in as personal@example.test · Claude Max");
+    expect(html).toContain("Sign-in ends around");
+    expect(html).toContain("Your Claude sign-in ends in 3 days");
+    expect(html).toContain(">Sign in again</button>");
+    soon.snapshot.account = { ...soon.snapshot.account, signInEndsAt: new Date(Date.now() + 30 * 86_400_000).toISOString() };
+    expect(renderClaude(soon)).not.toContain("Sign in again");
   });
 
   it("shows Claude Code's setup instead of accounts while it is missing", () => {

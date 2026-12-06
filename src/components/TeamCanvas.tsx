@@ -186,7 +186,7 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
   }, [geometries, sections, viewportSize]);
   const tiles = useMemo(() => layoutTeams(sections, positions, columnsFor), [sections, positions, columnsFor]);
   const handoffs = useMemo(() => handoffLines(edges, botCardBoxes(sections, tiles, geometries, botOrders)), [edges, sections, tiles, geometries, botOrders]);
-  const deptLinks = useMemo(() => departmentLinkLines(sections, tiles, coordination), [sections, tiles, coordination]);
+  const deptLinks = useMemo(() => departmentLinkLines(sections, tiles, coordination, state.bots), [sections, tiles, coordination, state.bots]);
   const liveDeptLinks = useMemo(() => activeDepartmentLinks(edges, state.bots), [edges, state.bots]);
   const placedDeptLinks = useMemo(() => deptLinks.map((line) => {
     const others = [...handoffs.map((handoff) => handoff.path), ...deptLinks.filter((other) => other !== line).map((other) => other.path)];

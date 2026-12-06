@@ -202,7 +202,7 @@ export function ComposerAttachments({
                   )}
                 </button>
                 <div className="mt-1 truncate text-[11px] text-ink-tertiary">
-                  {a.uploading ? t("composer.chip.uploading") : sizeText(a.size)}
+                  {a.uploading ? t("composer.chip.uploading") : a.size ? sizeText(a.size) : a.name}
                 </div>
               </Chip>
             ) : (

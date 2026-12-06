@@ -174,8 +174,24 @@ describe("cache keep-warm", () => {
     stuck.keepWarm.noteTurnCompleted(T, BIG);
     await stuck.advance(CACHE_TTL_MS);
     expect(stuck.pings).toEqual([]);
-    expect(stuck.keepWarm.status("t1")).toBeUndefined();
+    expect(stuck.keepWarm.status("t1")).toMatchObject({ state: "stopped", stopped: expect.stringContaining("stayed busy") });
     expect(stuck.liveTimers()).toBe(0);
+  });
+
+  it("keeps the stop reason when a failed or empty turn follows, and clears it after a good one", async () => {
+    const h = harness();
+    h.state.ineligible = null;
+    h.reply({ ok: false, reason: "the account's usage limit refused the ping" });
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    await h.advance(PING_AFTER_MS);
+    const stopped = { state: "stopped", stopped: "the account's usage limit refused the ping" };
+    expect(h.keepWarm.status("t1")).toEqual(stopped);
+    h.keepWarm.noteTurnCompleted(T, { ok: false, contextTokens: 200_000 });
+    expect(h.keepWarm.status("t1")).toEqual(stopped);
+    h.keepWarm.noteTurnCompleted(T, { ok: true, contextTokens: 0 });
+    expect(h.keepWarm.status("t1")).toEqual(stopped);
+    h.keepWarm.noteTurnCompleted(T, BIG);
+    expect(h.keepWarm.status("t1")).toMatchObject({ state: "warm" });
   });
 
   it("stops at the spend cap, and when the engine is no longer eligible", async () => {

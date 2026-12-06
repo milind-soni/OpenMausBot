@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo } from "@/state/store";
+import { forgetFavoriteModelsForTest, toggleFavoriteModel } from "@/lib/favorite-models";
 
 const fixture = vi.hoisted(() => ({
   advanced: false,
@@ -81,6 +82,8 @@ const openWith = async (key: "ArrowDown" | "click") => {
 };
 
 beforeEach(() => {
+  localStorage.clear();
+  forgetFavoriteModelsForTest();
   fixture.advanced = false;
   fixture.bots = [];
   fixture.instances = [claude(three)];
@@ -202,6 +205,30 @@ describe("choosing a model with the keyboard", () => {
     expect(menu()).toBeNull();
     expect(focused()).toBe(chip());
     expect(parentKey).not.toHaveBeenCalledWith("Escape");
+  });
+
+  it("Enter in a search skips a blocked model's star and picks only an enabled row", async () => {
+    const options = numbered(13).map((option) => option.id === "model-0"
+      ? { ...option, label: "Blocked Zebra", orgBlocked: true as const }
+      : option.id === "model-1" ? { ...option, label: "Enabled Zebra" } : option);
+    toggleFavoriteModel("claude", "model-0");
+    fixture.instances = [claude(options)];
+    render(scout("model-2"));
+    await openWith("click");
+    const search = document.querySelector<HTMLInputElement>("[data-menu-search]")!;
+    const star = () => [...document.querySelectorAll<HTMLButtonElement>("[data-model-favorite]")]
+      .find((button) => button.dataset.favoriteKey === "claude\nmodel-0")!;
+    type(search, "Blocked Zebra");
+    expect(star().getAttribute("aria-pressed")).toBe("true");
+    press("Enter", search);
+    await Promise.resolve();
+    expect(star().getAttribute("aria-pressed")).toBe("true");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(menu()).not.toBeNull();
+    type(search, "Zebra");
+    press("Enter", search);
+    await settle();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ selection: expect.objectContaining({ model: "model-1" }) }));
   });
 
   it("closes when Tab leaves its last stop, and hands focus back to the chip", async () => {
@@ -435,22 +462,54 @@ describe("a model the organization turned off", () => {
       expect(row().disabled).toBe(true);
       expect(row().textContent).toContain("Sonnet 5.5");
       expect(row().textContent).toContain("Turned off by your organization");
+      const starred = () => [...document.querySelectorAll<HTMLButtonElement>("[data-model-favorite]")]
+        .find((star) => star.dataset.favoriteKey === "claude\nclaude-sonnet-5-5")!;
+      expect(starred().getAttribute("aria-pressed")).toBe("false");
+      flushSync(() => starred().click());
+      expect(starred().getAttribute("aria-pressed")).toBe("true");
+      expect(document.querySelector("[data-model-favorites]")).toBeNull();
       flushSync(() => row().click());
       await settle();
       expect(fixture.dispatch).not.toHaveBeenCalled();
       expect(menu()).not.toBeNull();
     });
 
-    it(`${name}: the arrows go past it`, async () => {
+    it(`${name}: the arrows go past the row and land on its star`, async () => {
       fixture.advanced = advanced;
       fixture.instances = [claude(blockedThree)];
       render();
       await openWith("ArrowDown");
       press("ArrowDown");
       expect(focused()?.hasAttribute("data-org-blocked")).toBe(false);
+      expect(focused()?.matches("[data-model-favorite]")).toBe(true);
+      expect(focused()?.getAttribute("aria-label")).toContain("Sonnet 5.5");
+      press("ArrowDown");
       expect(focused()?.textContent).toContain("Haiku 5.5");
     });
   }
+
+  it("the Simple menu unstars a blocked model from the keyboard without picking it", async () => {
+    fixture.instances = [claude(blockedThree)];
+    render();
+    await openWith("ArrowDown");
+    const star = () => [...document.querySelectorAll<HTMLButtonElement>("[data-model-favorite]")]
+      .find((button) => button.dataset.favoriteKey === "claude\nclaude-sonnet-5-5")!;
+    flushSync(() => star().click());
+    await Promise.resolve();
+    document.querySelector<HTMLElement>("[data-current-model]")!.focus();
+    press("ArrowDown");
+    expect(focused()).toBe(star());
+    expect(star().getAttribute("aria-pressed")).toBe("true");
+    press("Enter");
+    await Promise.resolve();
+    expect(star().getAttribute("aria-pressed")).toBe("false");
+    press(" ");
+    await Promise.resolve();
+    expect(star().getAttribute("aria-pressed")).toBe("true");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(row().disabled).toBe(true);
+    expect(menu()).not.toBeNull();
+  });
 
   it("a selection the organization turned off shows on the chip and the current row", async () => {
     fixture.instances = [claude(blockedThree)];
@@ -552,5 +611,61 @@ describe("the header pill beside an open side panel", () => {
     flushSync(() => root.render(createElement(ModelPicker, { bot: scout(), threadId: "thread-scout", contained: true, folded: true })));
     expect(host.querySelector("[data-model-pill]")).toBeNull();
     expect(chip().hasAttribute("aria-label")).toBe(false);
+  });
+});
+
+describe("starring a model", () => {
+  const showAll = () => [...document.querySelectorAll<HTMLElement>("[data-menu-row]")].find((row) => row.textContent?.includes("Show all"));
+  const starFor = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-model-favorite]")]
+    .find((star) => star.getAttribute("aria-label")?.includes(name));
+
+  it("moves it to the top of the open Advanced list, above the rest, without hiding the rail", async () => {
+    fixture.advanced = true;
+    fixture.instances = [claude(numbered(8))];
+    render(scout("model-0"));
+    await openWith("click");
+    flushSync(() => showAll()!.click());
+    const star = starFor("Model 7")!;
+    expect(star.getAttribute("aria-pressed")).toBe("false");
+    flushSync(() => star.click());
+    const names = [...document.querySelectorAll("[data-model-list] [data-menu-row]")].map((row) => row.textContent ?? "");
+    expect(names[0]).toContain("Model 7");
+    expect(starFor("Model 7")!.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-model-picker-content]")!.textContent).toContain("Cloud");
+  });
+
+  it("keeps the keyboard on a custom model's star after the row moves into Favorites", async () => {
+    const options: Option[] = [
+      { id: "model-0", label: "Model 0" },
+      { id: "qwen", label: "Qwen 3", custom: true },
+      { id: "mistral", label: "Mistral Small", custom: true },
+    ];
+    fixture.advanced = true;
+    fixture.instances = [claude(options)];
+    render(scout("model-0"));
+    await openWith("click");
+    flushSync(() => document.querySelector<HTMLElement>("[data-model-local-entry]")!.click());
+    const star = starFor("Mistral Small")!;
+    star.focus();
+    flushSync(() => star.click());
+    await Promise.resolve();
+    const kept = starFor("Mistral Small")!;
+    expect(kept.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(kept);
+    const names = [...document.querySelectorAll("[data-model-list] [data-menu-row]")].map((row) => row.textContent ?? "");
+    expect(names[0]).toContain("Mistral Small");
+  });
+
+  it("pins it above its provider in the open Simple list", async () => {
+    fixture.instances = [claude(numbered(8))];
+    render(scout("model-0"));
+    await openWith("click");
+    flushSync(() => document.querySelector<HTMLElement>("[data-simple-show-all]")!.click());
+    flushSync(() => starFor("Model 7")!.click());
+    const favorites = document.querySelector("[data-model-favorites]")!;
+    const provider = document.querySelector("[data-simple-provider]")!;
+    expect(favorites.textContent).toContain("Favorites");
+    expect(favorites.textContent).toContain("Model 7");
+    expect(provider.compareDocumentPosition(favorites) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 });

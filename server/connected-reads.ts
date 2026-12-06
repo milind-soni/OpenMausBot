@@ -101,7 +101,7 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 export const isAddress = (value: string): boolean => ADDRESS.test(value);
 
 /** The tool itself answered that it failed, as opposed to the relay or Composio failing around it. */
-class ToolAnswerError extends Error {}
+export class ToolAnswerError extends Error {}
 /** The connected-apps service sends an answer past its size limit as a short preview with no data: the read must ask for less. */
 class ShortenedAnswerError extends Error {}
 
@@ -142,7 +142,7 @@ export function toolData(slug: string, frame: Record<string, unknown> | null): u
     throw new Error(`${slug}: the answer was not JSON`);
   }
   if (!body) throw new Error(`${slug}: the answer was not an object`);
-  if (body.successful === false) throw new Error(String(body.error ?? `${slug} failed`).slice(0, 300));
+  if (body.successful === false) throw new ToolAnswerError(String(body.error ?? `${slug} failed`).slice(0, 300));
   const results = record(body.data)?.results;
   if (Array.isArray(results)) {
     const response = record(results.map(record).find((item) => item?.tool_slug === slug)?.response);
@@ -430,8 +430,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () =
 type AppAccounts = Partial<Record<ReadApp, string>>;
 
 export interface ConnectedReadDeps {
-  /** Null when connected apps are not set up here; else which of the read apps are connected. */
-  connected(): Promise<Partial<Record<ReadApp, boolean>> | null>;
+  /** Null when connected apps are not set up here; else which of the read apps are connected, or "pending" while one is
+   * being connected and cannot be read yet. */
+  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** The account to read for each app with several connected (Composio refuses a read that names none then); an app
    *  with one is left out, and its reads name no account. Asked once per session, with the bot the session reads for. */
   accounts?(botId?: string): Promise<AppAccounts>;
@@ -469,7 +470,7 @@ export interface MailBodySession extends ReadSession {
 }
 
 export interface ConnectedReads {
-  connected(): Promise<Partial<Record<ReadApp, boolean>> | null>;
+  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** `botId`: the bot the reads are for, so an account limit of its own picks the account. */
   session(botId?: string): ReadSession;
 }
