@@ -32,6 +32,9 @@ export type CoordinateBotsCall = {
   oneShot?: true;
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */
   post?: { deliveryId: string; wake: boolean };
+  /** handoff continue: the ended hand-off this follows up. The message is new work in that hand-off's thread, never
+   * relayed into other work running there or a question parked there. */
+  continues?: string;
 };
 
 export type { LegacyThreadResolver };

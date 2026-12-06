@@ -317,6 +317,7 @@
   "server.teammates.repliedInRoom": "{bot} respondió · {room}",
   "server.teammates.failed": "{bot}: falló: {detail}",
   "server.teammates.cancelled": "{bot}: cancelado: {detail}",
+  "server.teammates.stopped": "{bot} — detenido",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "Compañero",
   "server.teammates.room": "Sala",

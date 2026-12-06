@@ -319,6 +319,17 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       text: `Outstanding assignments of this conversation (${outstanding.length}):\n${outstanding.map((a) => `- ${assignmentLine(a)}`).join("\n")}\nEach resumes you when it settles; do not wait on them in this turn.`,
     };
   }
+  if (name === "handoff") {
+    const action = String(args.action ?? ""), id = String(args.id ?? "").trim();
+    if (!["stop", "continue"].includes(action) || !/^[\w-]{4,64}$/.test(id)) {
+      return { text: 'handoff takes action ("stop" or "continue"), id (the assignment id from your receipt) and, for continue, follow_up.', isError: true };
+    }
+    const message = typeof args.follow_up === "string" ? args.follow_up.trim() : "";
+    const { ok, status, body: r } = await apiResponse(`/api/internal/handoffs/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify(message ? { message } : {}) });
+    if (action === "continue") return apiAnswer(ok, status, r);
+    if (!ok) return { text: `Couldn't ${action} hand-off ${id}: ${String(r.error ?? `HTTP ${status}`)}.`, isError: true };
+    return { text: r.outcome === "already-ended" ? `Hand-off ${id} had already ended (${String(r.status ?? "")}); nothing was stopped.` : `Stopped hand-off ${id} and what it handed on. Its report comes back to you as stopped; check what it already did before handing the work on again.` };
+  }
   if (name === "list_bots") {
     const r = await api(`/api/internal/agents?self=${encodeURIComponent(BOT_ID)}`);
     // `elsewhere`: the person's bots in their other places, which can't be reached from here, so none is "no such bot".

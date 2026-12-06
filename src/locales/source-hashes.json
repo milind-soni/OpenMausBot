@@ -5031,6 +5031,7 @@
       "serverSetup.next.noexec": "98ed7125ee61b5682b618ccb74170781f1b0741dac592e0343ecadf544dfad98",
       "serverSetup.uninstallAsk": "10968cedf88b1a9c573479c8d58c6841d9f4ee1dd5d6742e0c85ff91f3ec4ff3",
       "serverSetup.uninstallAskBody": "8fd02d90c512c68d6e27ddaf0c25e39400df30a5d98bc7f741ba9220013bf6da",
+      "server.teammates.stopped": "68d65cdee6625995c7f275c03978cb3bd3c79ae980b5f81f50d81860cc5960b8",
       "keys.composio.keyLabel": "8805e5b7dccf765c80684163b128ad4dee399db0cc8465a0c46fd512476ce566",
       "keys.composio.note": "233f7710c1208b63e1c20263535acb24ad6a3e2662d14d19b30eb0554cb4e79a",
       "keys.composio.signIn.button": "61e52b10367337554790b1bc5c9a39576ed24eecfaf0b418ec08f7644a6035dd",
