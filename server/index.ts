@@ -8016,7 +8016,7 @@ async function beginTurn(
         } else if (wants === "local") wants = undefined;
 
           // Auto stays read-only on the VPS unless the person opted this bot into remote lifecycle actions.
-        if ((wants === "cloud" || (wants === undefined && managedPolicy.computerAllowed("vps"))) && cloudBackend === "vps" &&
+        if ((wants === "cloud" || (wants === undefined && managedPolicy.computerAllowed("vps") && !computerProviderConfigTransitions.has("vps") && !computerToolsRefusal(toolScope, "works-on", bot.name))) && cloudBackend === "vps" &&
             canWorkOnCloud(cloudEngine(instance))) {
           vpsThreadStarted(bot.id, threadId);
           const mounted = await mountBotVps(bot, resourceOwner, {
@@ -8067,7 +8067,7 @@ async function beginTurn(
       } setup.lap("computer");
 
       // Electron owns cua-driver and its TCC attribution; the harness only reads its running connection descriptor.
-      if (wants === undefined && !integrations.localComputer && !computerPlaceRefusal("localVm") && await attachLocalVm(false)) computerKind = "vm"; setup.lap("localVm");
+      if (wants === undefined && !integrations.localComputer && !computerPlaceRefusal("localVm") && !computerToolsRefusal(toolScope, "works-on", bot.name) && await attachLocalVm(false)) computerKind = "vm"; setup.lap("localVm");
       // An unattended run with a VPS configured never lands on the host's own desktop, nor does a bot whose own desktop awaits an update.
       const hostBarred = (cloudBackend === "vps" && Boolean(opts?.automationSource)) || autoVpsOutdated || Boolean(vmUpdateNote);
       if (
@@ -8075,6 +8075,7 @@ async function beginTurn(
         wants === undefined &&
         !hostBarred &&
         !computerPlaceRefusal("thisComputer") &&
+        !computerToolsRefusal(toolScope, "works-on", bot.name) &&
         shouldMountLocalComputer({
           requested: undefined,
           hostPlatform: process.platform,
