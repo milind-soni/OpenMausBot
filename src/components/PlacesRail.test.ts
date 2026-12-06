@@ -134,6 +134,24 @@ it("the same place clicked twice while it is pending is one click; the place on 
   await act(async () => { first.resolve(undefined); await first.promise; });
 });
 
+it("a second click on a workspace waiting for a bot asks main to open it immediately", async () => {
+  const computer = place("local", "This computer", { kind: "computer" });
+  const work = place("profile:work", "Work", { kind: "computer", profile: "work", active: true });
+  rail = { ...rail, places: [computer, work] };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const first = openWaits(), second = openWaits();
+  await click(tile("local"));
+  await act(async () => { rail = { ...rail, places: [{ ...computer, settling: "Coder" }, work] }; await refreshPlaces(); });
+
+  await click(tile("local"));
+  await click(tile("local"));
+  expect(workspaces.open.mock.calls).toEqual([["local"], ["local"]]);
+  await act(async () => { first.resolve(undefined); await first.promise; });
+  expect(pending()).toEqual(["local"]);
+  await act(async () => { second.resolve(undefined); await second.promise; });
+  expect(pending()).toEqual([]);
+});
+
 it("on the window's own rail the new place's shell covers the page at once and says waking when main does; a place waiting on a bot keeps its ring only", async () => {
   await mount(createElement(PlacesRail, { chrome: true }));
   Object.assign(window, { ogb: { workspaces, cloudAdd, rail: { expand: vi.fn(async () => {}) } } });

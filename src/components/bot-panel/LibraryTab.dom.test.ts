@@ -125,3 +125,36 @@ it("shows the newest few of a long group, then Show all opens the rest in place"
   expect(host.querySelector('[data-library-more="apps"]')).toBeNull();
   expect(host.querySelector('[data-library-more="pages"]')).toBeNull();
 });
+
+it("draws a shared picture small in front of its name, and keeps the file-type icon for other files", async () => {
+  library = { pages: [], apps: [], files: [{ threadId: "t2", messageId: "f2", at: 5, attachments: [{ path: "/work/chart.png", kind: "file", name: "chart.png" }, { path: "/work/report.pdf", kind: "file", name: "report.pdf" }, { path: "/work/huge.jpg", kind: "file", name: "huge.jpg" }], links: [] }] };
+  const files: string[] = [];
+  const { createObjectURL, revokeObjectURL } = URL;
+  const revoked: string[] = [];
+  URL.createObjectURL = () => "blob:chart";
+  URL.revokeObjectURL = (made: string) => { revoked.push(made); };
+  try {
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://x");
+      if (url.pathname === "/api/bots/scout/library") return new Response(JSON.stringify(library), { status: 200, headers: { "content-type": "application/json" } });
+      const path = (JSON.parse(String(init?.body)) as { path: string }).path;
+      files.push(`${url.pathname} ${path}`);
+      if (path === "/work/huge.jpg") return new Response("x", { status: 200, headers: { "content-type": "image/jpeg", "content-length": String(9 * 1024 * 1024) } });
+      return new Response(new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }), { status: 200 });
+    }));
+    await render(makeBot({ messages: [] }));
+    expect(files).toEqual(["/api/threads/t2/messages/f2/file /work/chart.png", "/api/threads/t2/messages/f2/file /work/huge.jpg"]);
+    const pictures = [...host.querySelectorAll<HTMLImageElement>("[data-library-thumbnail]")];
+    expect(pictures.map((image) => image.getAttribute("src"))).toEqual(["blob:chart"]);
+    expect(pictures[0]!.closest("button")!.textContent).toContain("chart.png");
+    act(() => { pictures[0]!.dispatchEvent(new Event("error")); });
+    expect(host.querySelector("[data-library-thumbnail]")).toBeNull();
+    expect([...host.querySelectorAll("button")].some((button) => button.textContent?.includes("chart.png"))).toBe(true);
+    act(() => root.unmount());
+    expect(revoked).toEqual(["blob:chart"]);
+    root = createRoot(host);
+  } finally {
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+  }
+});
