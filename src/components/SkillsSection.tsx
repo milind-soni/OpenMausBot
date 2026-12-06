@@ -130,8 +130,9 @@ export function SkillsSection() {
       method,
       ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     });
-    const parsed = (await response.json()) as { error?: string };
+    const parsed = (await response.json()) as { error?: string; departments?: string[] };
     if (!response.ok) throw new Error(parsed.error ?? fallback);
+    return parsed;
   };
 
   const assign = (skill: SkillsLibrarySkillUsageWire, botId: string) =>
@@ -148,10 +149,11 @@ export function SkillsSection() {
   /** Takes the skill from this bot however it has it: an assignment is dropped, and a skill from every bot or its
    * department is switched off for this bot alone. */
   const unassign = (skill: SkillsLibrarySkillUsageWire, botId: string) =>
-    mutate(`${skill.name}:${botId}`, t("skills.error.assignments"), () =>
-      send(`/api/bots/${encodeURIComponent(botId)}/skills-library/${encodeURIComponent(skill.name)}`, "DELETE", t("skills.error.assignments")));
+    mutate(`${skill.name}:${botId}`, t("skills.error.assignments"), async () => {
+      await send(`/api/bots/${encodeURIComponent(botId)}/skills-library/${encodeURIComponent(skill.name)}`, "DELETE", t("skills.error.assignments"));
+    });
 
-  const patchSkill = (skill: SkillsLibrarySkillUsageWire, change: { enabled: boolean } | { everyBot: boolean } | { departments: string[] }, after?: () => void) =>
+  const patchSkill = (skill: SkillsLibrarySkillUsageWire, change: { enabled: boolean } | { everyBot: boolean }, after?: () => void) =>
     mutate(skill.name, t("skills.error.update"), async () => {
       await send(`/api/skills-library/${encodeURIComponent(skill.name)}`, "PATCH", t("skills.error.update"), change);
       after?.();
@@ -163,7 +165,14 @@ export function SkillsSection() {
     await patchSkill(skill, { enabled: !skill.enabled }, reviewed ? () => setViewing(null) : undefined);
   };
 
-  const setDepartments = (skill: SkillsLibrarySkillUsageWire, departments: string[]) => patchSkill(skill, { departments });
+  /** The saved departments are kept from the PATCH's own answer, so a reload that fails after it never leaves the row
+   * showing the old ones for the next edit to be built on. */
+  const setDepartments = (skill: SkillsLibrarySkillUsageWire, departments: string[]) =>
+    mutate(skill.name, t("skills.error.update"), async () => {
+      const saved = await send(`/api/skills-library/${encodeURIComponent(skill.name)}`, "PATCH", t("skills.error.update"), { departments });
+      const confirmed = saved.departments ?? departments;
+      setSkills((current) => current.map((one) => (one.name === skill.name ? { ...one, departments: confirmed } : one)));
+    });
 
   const toggleEveryBot = (skill: SkillsLibrarySkillUsageWire) => patchSkill(skill, { everyBot: !skill.everyBot });
 
