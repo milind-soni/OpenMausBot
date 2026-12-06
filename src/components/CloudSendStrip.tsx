@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { CloudSendNotice, CloudSendPageBridge } from "../../electron/cloud-send.mjs";
 import { moveQuietUntil } from "@/lib/cloud-send";
 import { BotMoveLine, MoveChooser } from "./MoveToMyCloud";
+import { PlaceMoveLines } from "./MoveToPlace";
 import { TeamMoveLine } from "./MoveToTeam";
 
 /** My Cloud's notice from main, kept fresh: undefined until main first answers, null when it can't. */
@@ -42,8 +43,9 @@ export function CloudSendStrip({ cloudHome }: { cloudHome: boolean }) {
   const bridge = !window.ogb?.remoteClient?.active ? window.ogb?.cloudSendPage : undefined;
   const [notice, setNotice] = useCloudSendNotice(bridge);
   const [notNow, setNotNow] = useState(false);
-  if (!bridge || !notice) return null;
+  if (!bridge || !notice) return cloudHome ? null : <PlaceMoveLines />;
   return <>
+    {!cloudHome && <PlaceMoveLines />}
     {notice.move?.phase === "choose" && !notNow && <MoveChooser onClose={() => setNotNow(true)} />}
     {cloudHome && notice.teamMove && <TeamMoveLine move={notice.teamMove} onChange={(next) => setNotice({ ...notice, teamMove: next ?? undefined })} />}
     {!cloudHome && notice.botMove && <BotMoveLine move={notice.botMove} onChange={(next) => setNotice({ ...notice, botMove: next ?? undefined })} />}

@@ -6,8 +6,11 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { loginPlace } from "../../../shared/logins.ts";
+import { fillLogin } from "../../login-fill.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { hostTimeout } from "../../testing/host-timeout.ts";
+import { loginFrames } from "../login-frames.ts";
 import type { CdpPage } from "./page.ts";
 import { FixtureServer } from "./testing/fixtures.ts";
 import { CHROME, forbiddenCommands, inPageWorld, startChrome, testRoot, type RunningChrome } from "./testing/real-chrome.ts";
@@ -86,6 +89,106 @@ suite("S4 snapshot, refs and actions on real Chrome", () => {
     await page.click({ ref: refOf(tree, "button", "delete", 4) }, { timeoutMs: 1_000 });
     expect(await read(`[...document.querySelectorAll("li")].map((li) => li.textContent)`)).toEqual(["row 1delete", "row 2delete", "row 3delete", "row 4delete"]);
   });
+
+  it("submits an embedded login with trusted clicks across a cross-site frame replacement", async () => {
+    const account = "fixture@example.test";
+    const password = "fake-iframe-fixture";
+    fx.page("/vault-user", `<input autocomplete="username"><button>Continue</button><script>
+      document.querySelector('button').onclick = (event) => {
+        if (event.isTrusted && document.querySelector('input').value === ${JSON.stringify(account)}) parent.postMessage('password', '*');
+      };
+    </script>`);
+    fx.page("/vault-password", `<input type="password"><button>Sign in</button><script>
+      document.querySelector('button').onclick = (event) => {
+        if (event.isTrusted && document.querySelector('input').value === ${JSON.stringify(password)}) {
+          document.body.innerHTML = '<h1>Fixture signed in</h1>';
+          parent.postMessage('done', '*');
+        }
+      };
+    </script>`);
+    const child = fx.crossSiteUrl("/vault-user");
+    await open(`<iframe src="${child}"></iframe><script>
+      addEventListener('message', (event) => {
+        if (event.origin !== ${JSON.stringify(new URL(child).origin)}) return;
+        if (event.data === 'password') {
+          const next = document.createElement('iframe');
+          next.src = ${JSON.stringify(fx.crossSiteUrl("/vault-password"))};
+          document.querySelector('iframe').replaceWith(next);
+        } else if (event.data === 'done') document.body.dataset.signedIn = 'true';
+      });
+    </script>`);
+    const login = { ...loginPlace("127.0.0.1", ["127.0.0.1", "localhost"]), id: "fixture", username: account, source: "settings" as const, secrets: async () => ({ password, totp: null }) };
+    const result = await fillLogin({ candidates: async () => [login], available: async () => [] }, {
+      engine: async (args) => args[0] === "get" ? { url: page.url() } : { result: await page.evaluate(args[1]!) },
+      frames: () => loginFrames(page),
+      insertText: (text) => page.keyboard.insertText(text),
+      press: async (key) => { await page.press(key); },
+      click: async (selector) => { await page.click({ selector }); },
+      remember: () => {},
+    });
+    expect(result).toMatchObject({ ok: true, filled: ["username", "password"] });
+    expect(await read("document.body.dataset.signedIn")).toBe("true");
+  }, hostTimeout(35_000));
+
+  it("waits for the password step in a frame that keeps the account field and replaces the password input", async () => {
+    const account = "fixture@example.test";
+    const password = "fake-staged-fixture";
+    const child = fx.page("/vault-staged", `<!doctype html>
+      <form><input id="account" autocomplete="username">
+        <div id="password-row" style="height:0; overflow:hidden"><input type="password" autocomplete="current-password"></div>
+        <button type="submit">Continue</button><div role="status"></div>
+      </form>
+      <script>
+        const form = document.querySelector('form');
+        const account = document.querySelector('#account');
+        const row = document.querySelector('#password-row');
+        const button = document.querySelector('button');
+        const status = document.querySelector('[role=status]');
+        let ready = false;
+        row.addEventListener('input', () => {
+          if (!ready) parent.postMessage('password filled before the account step completed', '*');
+          else button.disabled = !row.firstElementChild.value;
+        });
+        form.addEventListener('submit', (event) => {
+          event.preventDefault();
+          if (!event.isTrusted || account.value !== ${JSON.stringify(account)}) return;
+          if (ready) {
+            if (row.firstElementChild.value !== ${JSON.stringify(password)}) return;
+            document.body.innerHTML = '<h1>Fixture signed in</h1>';
+            parent.postMessage('signed in', '*');
+            return;
+          }
+          status.textContent = 'Loading…';
+          row.style.height = 'auto';
+          button.disabled = true;
+          setTimeout(() => {
+            row.firstElementChild.replaceWith(row.firstElementChild.cloneNode());
+            row.firstElementChild.value = '';
+            status.textContent = '';
+            button.textContent = 'Sign in';
+            ready = true;
+          }, 600);
+        });
+      </script>`);
+    await open(`<iframe src="${child}"></iframe><script>
+      document.body.dataset.events = '';
+      addEventListener('message', (event) => {
+        if (event.origin === location.origin) document.body.dataset.events += event.data + '\\n';
+      });
+    </script>`);
+    const login = { ...loginPlace("127.0.0.1"), id: "staged", username: account, source: "settings" as const, secrets: async () => ({ password, totp: null }) };
+    const result = await fillLogin({ candidates: async () => [login], available: async () => [] }, {
+      engine: async (args) => args[0] === "get" ? { url: page.url() } : { result: await page.evaluate(args[1]!) },
+      frames: () => loginFrames(page),
+      insertText: (text) => page.keyboard.insertText(text),
+      press: async (key) => { await page.press(key); },
+      click: async (selector) => { await page.click({ selector }); },
+      remember: () => {},
+    });
+
+    expect(await read("document.body.dataset.events")).toBe("signed in\n");
+    expect(result).toMatchObject({ ok: true, filled: ["username", "password"] });
+  }, hostTimeout(35_000));
 
   it("rejects ambiguous CSS controls without clicking any row (t3)", async () => {
     await open(repeatedRows);
