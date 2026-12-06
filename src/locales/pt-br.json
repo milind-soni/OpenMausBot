@@ -4146,7 +4146,7 @@
   "keys.composio.users.connectHint": "Já conectou seus apps no próprio app do Composio? Entre com o Composio Connect em Apps para usá-los.",
   "keys.composio.users.unattributed": "O Composio não informou de quem são algumas conexões, então elas não podem ser oferecidas aqui.",
   "keys.composio.keyLabel": "Chave do Composio",
-  "keys.composio.note": "Mais fácil: Entrar com o Composio, abaixo. Ou cole uma chave que você tem: uma chave pessoal (uak_), por exemplo da CLI do Composio após composio login, ou uma chave de projeto (ak_) de Settings → API Keys de um projeto no composio.dev. A chave MCP de consumidor (ck_) não funciona aqui.",
+  "keys.composio.note": "Mais fácil: Entrar com o Composio, abaixo. Ou cole uma chave que você tem: uma chave pessoal (uak_), por exemplo da CLI do Composio após composio login, ou uma chave de projeto (ak_) da página API Keys nas configurações de um projeto no composio.dev. A chave MCP de consumidor (ck_) não funciona aqui.",
   "keys.composio.signIn.button": "Entrar com o Composio",
   "keys.composio.signIn.waiting": "Esperando você no navegador: aprove o OpenMausBot no composio.dev.",
   "keys.composio.signIn.saving": "Conectado. Procurando seus apps do Composio For You…",

@@ -4300,7 +4300,7 @@
   "keys.composio.users.connectHint": "Composio 自身のアプリでアプリを接続済みですか？使うには「アプリ」で Composio Connect にサインインしてください。",
   "keys.composio.users.unattributed": "一部の接続について、Composio が誰のものかを示さなかったため、ここでは選べません。",
   "keys.composio.keyLabel": "Composio キー",
-  "keys.composio.note": "いちばん簡単: 下の「Composio でサインイン」。または手持ちのキーを貼り付け: 個人キー（uak_、例: composio login 後の Composio CLI から）か、composio.dev のプロジェクトの Settings → API Keys にあるプロジェクトキー（ak_）。コンシューマー MCP キー（ck_）はここでは使えません。",
+  "keys.composio.note": "いちばん簡単: 下の「Composio でサインイン」。または手持ちのキーを貼り付け: 個人キー（uak_、例: composio login 後の Composio CLI から）か、composio.dev のプロジェクト設定の API Keys ページにあるプロジェクトキー（ak_）。コンシューマー MCP キー（ck_）はここでは使えません。",
   "keys.composio.signIn.button": "Composio でサインイン",
   "keys.composio.signIn.waiting": "ブラウザでお待ちしています: composio.dev で OpenMausBot を承認してください。",
   "keys.composio.signIn.saving": "サインインしました。Composio For You のアプリを探しています…",

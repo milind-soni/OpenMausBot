@@ -4263,7 +4263,7 @@
   "keys.composio.users.connectHint": "Sudah menghubungkan aplikasi Anda di aplikasi Composio sendiri? Masuklah dengan Composio Connect di bagian Aplikasi untuk menggunakannya.",
   "keys.composio.users.unattributed": "Composio tidak menyebutkan pemilik beberapa koneksi, sehingga koneksi tersebut tidak dapat ditawarkan di sini.",
   "keys.composio.keyLabel": "Kunci Composio",
-  "keys.composio.note": "Paling mudah: Masuk dengan Composio di bawah. Atau tempel kunci yang Anda punya: kunci pribadi (uak_), misalnya dari CLI Composio setelah composio login, atau kunci proyek (ak_) dari Settings → API Keys sebuah proyek di composio.dev. Kunci MCP konsumen (ck_) tidak berfungsi di sini.",
+  "keys.composio.note": "Paling mudah: Masuk dengan Composio di bawah. Atau tempel kunci yang Anda punya: kunci pribadi (uak_), misalnya dari CLI Composio setelah composio login, atau kunci proyek (ak_) dari halaman API Keys di pengaturan sebuah proyek di composio.dev. Kunci MCP konsumen (ck_) tidak berfungsi di sini.",
   "keys.composio.signIn.button": "Masuk dengan Composio",
   "keys.composio.signIn.waiting": "Menunggu Anda di browser: setujui OpenMausBot di composio.dev.",
   "keys.composio.signIn.saving": "Sudah masuk. Mencari aplikasi Composio For You Anda…",

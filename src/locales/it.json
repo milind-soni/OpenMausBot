@@ -12712,7 +12712,7 @@
   "engineSetup.grok.invalidChallenge": "Grok non ha restituito un link e un codice di accesso xAI validi. Annulla e riprova.",
   "botAccess.tools.grok": "La selezione nativa di Grok CLI richiede la versione 1.0.41. Per gli strumenti MCP, consenti anche native:search_tool e native:use_tool, oppure usa Pi.",
   "keys.composio.keyLabel": "Chiave Composio",
-  "keys.composio.note": "Il modo più semplice: Accedi con Composio, qui sotto. Oppure incolla una chiave che hai: una chiave personale (uak_), ad esempio dalla CLI di Composio dopo composio login, o una chiave di progetto (ak_) da Settings → API Keys di un progetto su composio.dev. La chiave MCP consumer (ck_) qui non funziona.",
+  "keys.composio.note": "Il modo più semplice: Accedi con Composio, qui sotto. Oppure incolla una chiave che hai: una chiave personale (uak_), ad esempio dalla CLI di Composio dopo composio login, o una chiave di progetto (ak_) dalla pagina API Keys delle impostazioni di un progetto su composio.dev. La chiave MCP consumer (ck_) qui non funziona.",
   "keys.composio.signIn.button": "Accedi con Composio",
   "keys.composio.signIn.waiting": "In attesa nel browser: approva OpenMausBot su composio.dev.",
   "keys.composio.signIn.saving": "Accesso effettuato. Cerco le tue app di Composio For You…",

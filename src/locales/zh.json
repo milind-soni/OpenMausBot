@@ -4225,7 +4225,7 @@
   "keys.composio.desc": "通过你自己的 Composio 项目连接 Gmail、GitHub、Slack、Notion 等应用。",
   "keys.composio.link": "创建或复制项目密钥",
   "keys.composio.keyLabel": "Composio 密钥",
-  "keys.composio.note": "最简单：使用下方的“使用 Composio 登录”。或粘贴你已有的密钥：个人密钥（uak_，例如运行 composio login 后来自 Composio 的 CLI），或 composio.dev 上项目的 Settings → API Keys 中的项目密钥（ak_）。消费者 MCP 密钥（ck_）在这里无效。",
+  "keys.composio.note": "最简单：使用下方的“使用 Composio 登录”。或粘贴你已有的密钥：个人密钥（uak_，例如运行 composio login 后来自 Composio 的 CLI），或 composio.dev 上项目设置的 API Keys 页面中的项目密钥（ak_）。消费者 MCP 密钥（ck_）在这里无效。",
   "keys.composio.signIn.button": "使用 Composio 登录",
   "keys.composio.signIn.waiting": "正在浏览器中等你：在 composio.dev 上批准 OpenMausBot。",
   "keys.composio.signIn.saving": "已登录。正在查找你的 Composio For You 应用…",
