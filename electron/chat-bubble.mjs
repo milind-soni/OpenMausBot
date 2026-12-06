@@ -6,7 +6,7 @@ import skins from "./skin-overlay.cjs";
 const require = createRequire(import.meta.url);
 const { parseWindowState, resolveWindowState } = require("./window-state.cjs");
 
-export const CHAT_BUBBLE = Object.freeze({ width: 120, height: 48, margin: 24, saveMs: 250 });
+export const CHAT_BUBBLE = Object.freeze({ width: 120, height: 48, margin: 24, saveMs: 250, settleMs: 1000, recheckMs: 50 });
 const SIZE = Object.freeze({ width: CHAT_BUBBLE.width, height: CHAT_BUBBLE.height });
 const MASCOT_PX = 28;
 const LIGHT = "color-scheme:light;--panel:#f7f7f7f5;--border:#0000001a;--ink:#0d0d0d;--ink2:#444444;--accent:#0b62c4;--hover:#0000000d";
@@ -67,9 +67,10 @@ function mascotPng(nativeImage, iconPath) {
 
 /**
  * A small window that stays on top of other apps; its open button brings the main window back. `store` keeps
- * `{ shown, bounds }` (desktop-prefs.mjs jsonFile). `onOpen` shows the main window on the chat it had open.
+ * `{ shown, bounds }` (desktop-prefs.mjs jsonFile). `onOpen` shows the main window on the chat it had open. `app`
+ * keeps the bubble on screen when the app hides on macOS.
  */
-export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath, store, onOpen, onChange = () => {}, platform = process.platform, t = nativeText.englishText.t, log = () => {} }) {
+export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath, store, onOpen, onChange = () => {}, app = null, windows = () => BrowserWindow.getAllWindows(), platform = process.platform, t = nativeText.englishText.t, log = () => {} }) {
   let record = { shown: false, bounds: null };
   try { record = chatBubbleRecord(store.read()); } catch {}
   let win = null;
@@ -77,6 +78,8 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
   let theme = null;
   let page = null;
   let saveTimer = null;
+  const putAway = new Set();
+  let settling = null;
 
   const live = target => target && !target.isDestroyed();
   const workAreas = () => {
@@ -99,6 +102,49 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
     saveTimer = setTimeout(save, CHAT_BUBBLE.saveMs);
     saveTimer.unref?.();
   }
+
+  function stopSettling() {
+    if (!settling) return;
+    clearTimeout(settling.timer);
+    clearInterval(settling.recheck);
+    for (const [other, listener] of settling.listeners) if (live(other)) other.removeListener("show", listener);
+    settling = null;
+  }
+
+  // AppKit: hiding the app hides all its windows, and ordering one in again unhides the app without activating it,
+  // which brings back every window the hide took. Electron 43 on macOS reports some of them visible only after the
+  // unhide returns, and with no show event, so the bubble looks again every recheckMs until settleMs has passed.
+  function stayWhileAppHidden(target) {
+    if (settling || win !== target || !app?.isHidden()) return;
+    const others = windows().filter(other => live(other) && other !== target);
+    const takeBack = other => {
+      if (!live(other) || other.isMinimized()) return;
+      putAway.add(other);
+      other.hide();
+    };
+    const recheck = () => { for (const other of others) if (live(other) && other.isVisible()) takeBack(other); };
+    settling = {
+      listeners: others.map(other => { const listener = () => takeBack(other); other.on("show", listener); return [other, listener]; }),
+      recheck: setInterval(recheck, CHAT_BUBBLE.recheckMs),
+      timer: setTimeout(stopSettling, CHAT_BUBBLE.settleMs),
+    };
+    settling.recheck.unref?.();
+    settling.timer.unref?.();
+    target.showInactive();
+    recheck();
+  }
+
+  function returnWindows() {
+    stopSettling();
+    const taken = [...putAway];
+    putAway.clear();
+    for (const other of taken) {
+      if (!live(other)) continue;
+      if (other.isFocusable()) other.show();
+      else other.showInactive();
+    }
+  }
+  if (platform === "darwin") app?.on("did-become-active", returnWindows);
 
   function paint() {
     if (!live(win) || !loaded) return;
@@ -150,13 +196,14 @@ export function createChatBubble({ BrowserWindow, screen, nativeImage, iconPath,
     });
     target.webContents.on("ipc-message", (_event, channel) => {
       try {
-        if (channel === "chat-bubble:open") onOpen();
+        if (channel === "chat-bubble:open") { returnWindows(); onOpen(); }
         else if (channel === "chat-bubble:hide") bubble.set(false);
       } catch (error) {
         log(`chat bubble ${channel} failed: ${error?.message ?? error}`);
       }
     });
     target.on("move", saveSoon);
+    if (mac) target.on("hide", () => setTimeout(() => stayWhileAppHidden(target), 0));
     target.on("closed", () => {
       if (win !== target) return;
       win = null;
