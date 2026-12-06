@@ -52,3 +52,22 @@ You'll get a response as soon as possible, normally within a few days.
   anything identifying the install or the person is a vulnerability.
 - Spawning must never route user-influenced strings through a shell. Report any `shell: true` /
   `cmd.exe` string-building you find.
+
+## Known open risks
+
+These are known and not yet closed; reports of them are welcome only with a new way in or a fix.
+
+- **Windows updates are not code-signed.** `electron-updater` checks an update only against the sha512 in
+  `latest.yml`, which comes from the same GitHub release as the installer (see the signing note in
+  `electron-builder.yml`). Whoever can write to the releases (a maintainer's token, the release workflow) can ship code
+  that every Windows install then runs as its user. Planned fix: Authenticode signing with `win.publisherName` set.
+- **On the desktop, one bot can act as another while that bot's turn runs.** Every bot runs as the same OS user, so a
+  bot with Full access, or a shell command the person approved, can read another bot's live per-turn capability (the
+  Claude engine's temporary `--mcp-config` file, the hook token under `hook-tokens/`) and call the internal routes as
+  that bot until its turn ends. File permissions cannot separate processes of one user. The bot box (`docs/bot-box.md`)
+  closes this on a Cloud home; on the desktop the planned fix is a per-bot OS boundary.
+- **A local process can name any source address.** The server trusts the last `X-Forwarded-For` hop from a loopback
+  peer, because Caddy and cloudflared reach it that way, and a bot's shell reaches it the same way. That process can
+  spread pairing guesses over invented addresses, fill the `openmausbot login` waiting slots, and show an address of
+  its choosing on the Allow card. Pairing codes stay out of reach (60 bits, ten minutes by default). Planned fix: a secret the
+  proxy sends and the server checks before it reads the header.

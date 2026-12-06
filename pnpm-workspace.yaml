@@ -19,11 +19,13 @@ allowBuilds:
 onlyBuiltDependencies:
   - electron
   - esbuild
-# Transitive packages whose parents still allow a release with a published advisory: mermaid allows an older dompurify,
+# Transitive packages whose parents still allow a release with a published advisory: mermaid allows an older dompurify
+# and, with remark-math and rehype-katex, an older katex (no patched 0.16.x exists),
 # ajv an older fast-uri, and PostCSS and Tailwind an older source-map-js. Force the patched releases.
 overrides:
-  dompurify: 3.4.17
+  dompurify: 3.5.1
   fast-uri: 3.1.9
+  katex: 0.18.11
   source-map-js: 1.2.2
   # The Claude engine always gives the official Claude Agent SDK the person's own installed `claude`
   # (pathToClaudeCodeExecutable), so the SDK's bundled Claude Code binaries (about 330 MB each) are never installed.
