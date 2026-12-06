@@ -3876,6 +3876,7 @@
   "onboarding.import.nothingAdded": "新しく追加されたものはありません。",
   "onboarding.import.review": "{names}：スキャンで見つかった内容を、ボットのスキル設定で確認するまでオフになっています。",
   "onboarding.import.conflict": "{names}をスキップしました：同じ名前の別のスキルがすでにあります。",
+  "onboarding.import.conflictStale": "{names}をスキップしました：同じ名前の古いコピーが残っていますが、元の場所にそのスキルがもうありません。ボットのスキル設定でそのコピーを削除してから、もう一度取り込んでください。",
   "onboarding.import.toolConflict": "{names}をスキップしました：同じ名前の別のMCPサーバーがすでにあります。",
   "onboarding.import.failed": "{names} を取り込めませんでした。あとで「設定 → インポートとエクスポート → 取り込み → お使いの AI アプリから」でもう一度お試しください。",
   "onboarding.import.filesLeftOut": "スキルフォルダー内の大きなファイルやテキスト以外のファイルは除外されました。",

@@ -3722,6 +3722,7 @@
   "onboarding.import.nothingAdded": "Nada novo foi adicionado.",
   "onboarding.import.review": "Uso suspenso até você conferir o resultado da verificação nas configurações de Habilidades de um bot: {names}.",
   "onboarding.import.conflict": "Pulamos {names}: já existe aqui outra habilidade com esse nome.",
+  "onboarding.import.conflictStale": "Pulamos {names}: ainda há aqui uma cópia antiga com esse nome, mas a habilidade não está mais no lugar de onde veio. Remova essa cópia nas configurações de Habilidades de um bot e traga a habilidade de novo.",
   "onboarding.import.toolConflict": "Pulamos {names}: já existe aqui outro servidor MCP com esse nome.",
   "onboarding.import.failed": "Não foi possível trazer {names}. Tente novamente mais tarde em Configurações → Importar e exportar → Trazer coisas → Dos seus apps de IA.",
   "onboarding.import.filesLeftOut": "Nas pastas de habilidades, os arquivos grandes ou que não são de texto ficaram de fora.",

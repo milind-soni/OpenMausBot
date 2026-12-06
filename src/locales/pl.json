@@ -2810,6 +2810,7 @@
   "onboarding.import.nothingAdded": "Nie dodano nic nowego.",
   "onboarding.import.review": "{names}: wyłączone, dopóki nie sprawdzisz wyników skanowania w ustawieniach umiejętności bota.",
   "onboarding.import.conflict": "Pominięto: {names}; istnieje już inna umiejętność o tej nazwie.",
+  "onboarding.import.conflictStale": "Pominięto: {names}; nadal jest tu starsza kopia o tej nazwie, ale umiejętności nie ma już tam, skąd pochodziła. Usuń tę kopię w ustawieniach Umiejętności bota, a potem zaimportuj umiejętność ponownie.",
   "onboarding.import.toolConflict": "Pominięto: {names}; istnieje już inny serwer MCP o tej nazwie.",
   "onboarding.import.filesLeftOut": "Duże pliki i pliki inne niż tekstowe w folderach umiejętności zostały pominięte.",
   "onboarding.import.limit": "Brak miejsca dla: {names}; lista serwerów MCP jest pełna.",

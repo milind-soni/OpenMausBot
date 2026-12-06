@@ -3803,6 +3803,7 @@
   "onboarding.import.nothingAdded": "ไม่มีอะไรใหม่ถูกเพิ่ม",
   "onboarding.import.review": "{names}: ปิดไว้จนกว่าคุณจะตรวจผลการสแกนได้ในการตั้งค่า skill ของบอท",
   "onboarding.import.conflict": "ข้าม {names}: มี skill ชื่อนี้แต่เนื้อหาแตกต่างกันอยู่แล้ว",
+  "onboarding.import.conflictStale": "ข้าม {names}: ยังมีสำเนาเก่าชื่อนี้อยู่ แต่ไม่มี skill นี้ในที่เดิมแล้ว ลบสำเนานั้นในการตั้งค่า Skills ของบอท แล้วนำ skill เข้ามาใหม่",
   "onboarding.import.toolConflict": "ข้าม {names}: มีเซิร์ฟเวอร์ MCP ชื่อนี้แต่ข้อมูลแตกต่างกันอยู่แล้ว",
   "onboarding.import.failed": "นำเข้า {names} ไม่สำเร็จ ลองอีกครั้งจาก การตั้งค่า → นำเข้าและส่งออก → นำเข้าข้อมูล → จากแอป AI",
   "onboarding.import.filesLeftOut": "ไม่นำเข้าไฟล์ขนาดใหญ่หรือไฟล์ที่ไม่ใช่ข้อความในโฟลเดอร์ skill",
