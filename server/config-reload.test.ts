@@ -3,6 +3,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { type BoxBroker } from "./bot-box/box.ts";
+import { brokerRemoteMcp, forgetBrokeredMcp } from "./bot-box/broker-mcp.ts";
 import { DATA_DIR, engineLaunches, instanceConfigs, loadConfig, type AppConfig } from "./config.ts";
 import { formatConfigReloadLog, installConfigReloadSignal, jsonErrorMessage, jsonErrorOffset, reloadConfig, RESTART_SECTIONS } from "./config-reload.ts";
 
@@ -217,5 +219,57 @@ describe("installConfigReloadSignal and formatConfigReloadLog", () => {
     expect(logs.at(-1)).toBe("config: reload failed (Error)");
     expect(logs.at(-1)).not.toContain(SECRET);
     dispose();
+  });
+
+  it("revokes brokered MCP grants when reload changes or removes a server, including via SIGHUP", () => {
+    const notion = { type: "http" as const, url: "https://mcp.notion.example/mcp", headers: { Authorization: `Bearer ${SECRET}` } };
+    const extra = { type: "http" as const, url: "https://mcp.other.example/mcp", headers: { Authorization: "Bearer other" } };
+    write({ mcpServers: { notion } });
+    const cfg = loadConfig();
+    const revoked: string[] = [];
+    const liveTokens = new Set<string>();
+    let seq = 0;
+    const broker = {
+      port: 18080,
+      mintForThread: () => {
+        const token = `omb_t0_test_${++seq}`;
+        liveTokens.add(token);
+        return { token };
+      },
+      touchThread: () => 0,
+      revoke: (token: string) => {
+        revoked.push(token);
+        return liveTokens.delete(token);
+      },
+      revokeThread: () => 0,
+      lookup: (token: string) => ({ ok: liveTokens.has(token) }),
+    } as unknown as BoxBroker;
+    try {
+      brokerRemoteMcp({ notion }, { botId: "b1", threadId: "t1" }, broker);
+      expect(liveTokens.size).toBe(1);
+
+      // Unrelated edits and adding another server keep the unchanged server's grant alive.
+      write({ everyBotRules: "Be concise.", mcpServers: { notion, extra } });
+      expect(reload(cfg)).toEqual({ ok: true, applied: ["everyBotRules", "mcpServers"], restart: [] });
+      expect(revoked).toEqual([]);
+
+      // Rotating headers revokes the old token.
+      write({ everyBotRules: "Be concise.", mcpServers: { notion: { ...notion, headers: { Authorization: "Bearer rotated" } }, extra } });
+      expect(reload(cfg)).toEqual({ ok: true, applied: ["mcpServers"], restart: [] });
+      expect(revoked).toEqual(["omb_t0_test_1"]);
+
+      // Re-minting then removing via SIGHUP also revokes the grant.
+      brokerRemoteMcp({ notion: { ...notion, headers: { Authorization: "Bearer rotated" } } }, { botId: "b1", threadId: "t1" }, broker);
+      const signals = new EventEmitter();
+      const dispose = installConfigReloadSignal({
+        cfg, file: FILE, load: loadConfig, engines: () => ({}), changed: () => {}, log: () => {}, platform: "linux", signals: signals as unknown as NodeJS.Process,
+      });
+      write({ everyBotRules: "Be concise.", mcpServers: { extra } });
+      signals.emit("SIGHUP");
+      expect(revoked).toEqual(["omb_t0_test_1", "omb_t0_test_2"]);
+      dispose();
+    } finally {
+      forgetBrokeredMcp();
+    }
   });
 });

@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 
+import { revokeChangedMcpGrants } from "./bot-box/broker-mcp.ts";
 import { parseStoredConfig, type AppConfig } from "./config.ts";
 import { parseJson } from "./schema.ts";
 
@@ -134,6 +135,7 @@ export function reloadConfig({ cfg, read, load, engines }: ConfigReloadDeps): Co
   // load() reads the file again and falls back to defaults on a bad one: only the text checked above is applied.
   if (readAgain(read) !== text) return { ok: false, code: "unreadable", error: `${NAME} changed while it was being read. Try again.` };
   const live = cfg as Record<string, unknown>;
+  const mcpBefore = live.mcpServers as Record<string, unknown> | undefined;
   const enginesBefore = engines(cfg);
   const applied: string[] = [];
   const restart: string[] = [];
@@ -148,6 +150,7 @@ export function reloadConfig({ cfg, read, load, engines }: ConfigReloadDeps): Co
     else delete live[key];
     applied.push(key);
   }
+  if (applied.includes("mcpServers")) revokeChangedMcpGrants(mcpBefore, live.mcpServers as Record<string, unknown> | undefined);
   return { ok: true, applied, restart };
 }
 
