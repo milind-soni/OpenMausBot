@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { SkillsLibrarySkillWire } from "../../shared/wire.ts";
+import type { SkillsLibrarySkillUsageWire } from "../../shared/skill-usage.ts";
 import type { AppConfig } from "../config.ts";
 import { purgeImportedSkill, readImportedSkills, removeImportedSkillForBot, setImportedSkillEnabled } from "../imported-skills.ts";
 import { setNativeSkillEnabled } from "../native-skill-choices.ts";
@@ -15,6 +15,7 @@ import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySki
 import type { BotRecord, Store } from "../store.ts";
 import { githubAudience } from "./github-sign-in.ts";
 import { withAllBotsOffer } from "./skills-for-all-bots.ts";
+import { renameSkillUsage, skillUsageFor } from "../skill-usage.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
@@ -176,10 +177,11 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
     if (m && method === "GET") {
       if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
       const index = readSkillLibraryIndex();
+      const usage = skillUsageFor();
       const departments = readDepartmentSkills(skillsLibraryRoot());
       const grants = store.bots.map((bot) => ({ bot, grant: libraryGrantFor(bot, bot.assignedSkills ?? [], { departments }) }));
-      const skills: SkillsLibrarySkillWire[] = listLibrarySkills()
-        .map((listing): SkillsLibrarySkillWire => ({
+      const skills: SkillsLibrarySkillUsageWire[] = listLibrarySkills()
+        .map((listing): SkillsLibrarySkillUsageWire => ({
           name: listing.name,
           description: listing.description,
           source: listing.source,
@@ -195,6 +197,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           assignedBots: grants
             .filter(({ grant }) => grant(listing) !== null)
             .map(({ bot }) => ({ id: bot.id, name: bot.name })),
+          ...(usage[listing.name] ? { usage: usage[listing.name] } : {}),
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
       return json(res, 200, { skills });
@@ -256,6 +259,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
         });
         if ("stale" in renamed) return json(res, 409, { error: "the skill changed since it was read — read it again first" });
         if ("error" in renamed) return json(res, 422, { error: renamed.error });
+        renameSkillUsage(m[1]!, renamed.name);
         return json(res, 200, { skill: renamed });
       }
       const result = body.enabled !== undefined
