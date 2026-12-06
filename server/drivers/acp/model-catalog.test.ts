@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ModelCatalog } from "../../contracts.ts";
 import { readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
@@ -52,6 +52,29 @@ describe("ACP model catalog reads", () => {
 
     expect(catalog.mergeVariants(MODELS[0], [])).toBe(true);
     expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBeGreaterThan(0);
+  });
+
+  it("keeps the confirmed account read timestamp when a later merge rewrites the cache", async () => {
+    const instanceId = `catalog-read-at-${Math.random().toString(36).slice(2)}`;
+    const catalog = acpModelCatalog({ instanceId, fixed: FIXED, startFromSaved: true, resolve: () => read("high") });
+    await catalog.refresh(true);
+    const readAt = readStartupModelCacheEntry(instanceId)?.checkedAt;
+    expect(readAt).toBeGreaterThan(0);
+
+    const now = vi.spyOn(Date, "now").mockReturnValue(readAt! + 6 * 60 * 60_000);
+    try {
+      expect(catalog.mergeVariants(MODELS[0], [])).toBe(true);
+      expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(readAt);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("keeps the cache unconfirmed when variants merge before this process read the account models", () => {
+    const instanceId = `catalog-before-read-${Math.random().toString(36).slice(2)}`;
+    const catalog = acpModelCatalog({ instanceId, fixed: FIXED, startFromSaved: false, resolve: () => read("high") });
+    expect(catalog.mergeVariants("agent-default", [])).toBe(true);
+    expect(readStartupModelCacheEntry(instanceId)?.checkedAt).toBe(0);
   });
 
 

@@ -30,6 +30,7 @@ export function acpModelCatalog(input: {
   let models = input.startFromSaved ? saved?.catalog ?? input.fixed : input.fixed;
   // A previous run's checkedAt only lets the file stand in. This process confirms the ids when its own read returns them.
   let readFromEngine = false;
+  let confirmedAt: number | null = null;
   let accountModels: ReadonlySet<string> | null = saved?.checkedAt ? idsOf(saved.catalog) : null;
   let current: { fresh: boolean; done: Promise<void> } | null = null;
   let problem: ModelListProblem | undefined;
@@ -38,12 +39,13 @@ export function acpModelCatalog(input: {
     if (!resolve) return;
     try {
       const resolved = await resolve(fresh);
+      const readAt = Date.now();
       if (resolved.options.length) {
         // A read whose effort lookups stopped early keeps the efforts an earlier read found, and is read again at the
         // next start instead of standing for hours.
         const cut = discoveryCutShort(resolved);
         models = cut ? withEarlierVariants(resolved, models) : resolved;
-        if (cut) unconfirmedModelCatalog(models);
+        if (cut) unconfirmedModelCatalog(models); else confirmedAt = readAt;
         readFromEngine = true;
         accountModels = idsOf(resolved);
         problem = undefined;
@@ -52,7 +54,7 @@ export function acpModelCatalog(input: {
       unconfirmedModelCatalog(models);
       try { problem = input.explain?.(error) ?? "failed"; } catch { problem = "failed"; }
     }
-    try { writeStartupModelCache(instanceId, models); } catch {}
+    try { writeStartupModelCache(instanceId, models, confirmedAt === null ? {} : { observedAt: confirmedAt }); } catch {}
   };
 
   return {
@@ -71,7 +73,7 @@ export function acpModelCatalog(input: {
       const next = { ...models, options: models.options.map((option, at) => at === index ? nextOption : option) };
       if (!readFromEngine || isUnconfirmedModelCatalog(models)) unconfirmedModelCatalog(next);
       models = next;
-      try { writeStartupModelCache(instanceId, models); } catch {}
+      try { writeStartupModelCache(instanceId, models, confirmedAt === null ? {} : { observedAt: confirmedAt }); } catch {}
       return true;
     },
     refresh(fresh = false) {
