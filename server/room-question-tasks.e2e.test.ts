@@ -47,10 +47,8 @@ it("keeps live room questions fenced but allows task changes after their turn se
       threadId: room.threadId, text: "Ask one question and finish without its answer.",
     })).status).toBe(202);
     await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 10_000 }).toBe(true);
-    const dump = z.object({ mcpConfig: z.object({ mcpServers: z.object({
-      ogb: z.object({ args: z.array(z.string()) }),
-    }) }) }).parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")));
-    questionSocket = connect(dump.mcpConfig.mcpServers.ogb.args[1]!);
+    const dump = z.object({ askSocket: z.string() }).parse(JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8")));
+    questionSocket = connect(dump.askSocket);
     let socketBuffer = "";
     let providerReply: unknown;
     questionSocket.on("data", (chunk) => {
@@ -99,7 +97,7 @@ it("keeps live room questions fenced but allows task changes after their turn se
 
     writeFileSync(finishGate, "finish");
     await expect.poll(async () => (await roomState()).working, { timeout: 5_000 }).toBe(false);
-    await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "answer" });
+    await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "allow", updatedInput: { answers: {} } });
     expect(await question()).toMatchObject({ requestType: "question", requestId });
     expect((await question())!.answered).toBeUndefined();
     expect((await question())!.dismissed).toBeUndefined();

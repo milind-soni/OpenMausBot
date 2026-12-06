@@ -28,7 +28,7 @@ describe("a row of the other place as a bot of the one list", () => {
   it("carries a name, a look, a state and a time, and nothing of the other place's engine or settings", () => {
     const bot = placedBot(row("cloud", "nova", { name: "Nova", title: "Research", color: "pink", mascotBody: "classic", unread: true, working: true, chief: true, lastAt: 42 }), "ready");
     expect(bot).toMatchObject({ name: "Nova", title: "Research", color: "pink", unread: true, busy: true, activity: "working", lastAt: 42, messages: [] });
-    expect(bot.placedFrom).toEqual({ place: { key: "cloud", kind: "my-cloud", label: "My Cloud" }, id: "nova", health: "ready" });
+    expect(bot.placedFrom).toEqual({ place: { key: "cloud", kind: "my-cloud", label: "My Cloud" }, id: "nova", health: "ready", chief: true });
     expect(bot.modelSelection).toEqual({ instanceId: "", model: "" });
     // The Chief stays where it started: the other place's is an ordinary row here.
     expect(bot.chiefOfStaff).toBeUndefined();

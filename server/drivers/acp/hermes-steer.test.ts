@@ -14,7 +14,6 @@ import { AntigravityDriver } from "../antigravity.ts";
 import { ClineAgentDriver } from "./cline.ts";
 import { CommandCodeAgentDriver } from "./command-code.ts";
 import { CopilotAgentDriver } from "./copilot.ts";
-import { CursorAgentDriver } from "./cursor.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { DeepSeekAgentDriver } from "./deepseek.ts";
 import { DroidAgentDriver } from "./droid.ts";
@@ -195,7 +194,7 @@ describe("Hermes's answers to /steer", () => {
 describe("other ACP engines", () => {
   // Each runs against an agent that offers /steer: an engine whose own support is unproven still never steers.
   it.each([
-    GeminiAgentDriver, KimiAgentDriver, DroidAgentDriver, CursorAgentDriver, QwenAgentDriver, ClineAgentDriver,
+    GeminiAgentDriver, KimiAgentDriver, DroidAgentDriver, QwenAgentDriver, ClineAgentDriver,
     CopilotAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver, DeepSeekAgentDriver, AntigravityDriver,
   ] as AnyProviderDriver[])("$driverKind does not steer", async (driver) => {
     await start(driver);

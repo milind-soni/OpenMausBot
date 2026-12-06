@@ -49,8 +49,15 @@ function skillsListing(skills: unknown[], staged: unknown[]): string {
 }
 
 function needed(args: Json): string | null {
+  if (args.action === "rename") {
+    const skillName = typeof args.skill_name === "string" ? args.skill_name.trim() : "";
+    const newName = typeof args.new_name === "string" ? args.new_name.trim() : "";
+    if (!skillName || !newName) return "skill_manage needs skill_name (the exact name from skills_list) and new_name to rename a skill.";
+    const baseRevision = typeof args.base_revision === "string" ? args.base_revision.trim() : "";
+    return baseRevision ? null : `skill_manage needs base_revision to rename skill “${skillName}”: call skills_list and pass the revision it lists for that skill.`;
+  }
   if (args.action !== "create" && args.action !== "update" && args.action !== "patch" && args.action !== "import") {
-    return `skill_manage action must be "create", "update", "patch", "import", "enable", "disable", "delete" or "teammates". It takes ${argumentNames(fullInputSchema("skill_manage"))}.`;
+    return `skill_manage action must be "create", "update", "patch", "rename", "import", "enable", "disable", "delete" or "teammates". It takes ${argumentNames(fullInputSchema("skill_manage"))}.`;
   }
   const skillName = typeof args.skill_name === "string" ? args.skill_name.trim() : "";
   if ((args.action === "update" || args.action === "patch") && !skillName) return `skill_manage needs skill_name for ${args.action === "patch" ? "a patch" : "an update"}. Copy the exact name from skills_list.`;
@@ -121,6 +128,19 @@ export async function callSkillTool(name: string, args: Json, context: ToolCallC
     const r = await api("/api/internal/skills/stage", { method: "POST", body: JSON.stringify({ ...from, action: args.action, skill_name: skillName }) });
     return completedProposalResult(r, `a request to ${verb} skill “${skillName}”`)
       ?? { text: `A confirmation card is now visible to the user to ${verb} skill “${skillName}”. Nothing changes until they approve it. End this turn and wait for the decision.` };
+  }
+  if (args.action === "rename") {
+    const problem = needed(args);
+    if (problem) return { text: problem, isError: true };
+    const skillName = String(args.skill_name).trim();
+    const newName = String(args.new_name).trim();
+    const baseRevision = String(args.base_revision).trim();
+    const r = await api("/api/internal/skills/stage", {
+      method: "POST",
+      body: JSON.stringify({ ...from, action: "rename", skill_name: skillName, new_name: newName, base_revision: baseRevision }),
+    });
+    return completedProposalResult(r, `renaming skill “${skillName}” to “${newName}”`)
+      ?? { text: `The rename of skill “${skillName}” to “${newName}” did not complete.`, isError: true };
   }
   return stageSkillWrite(args, context);
 }

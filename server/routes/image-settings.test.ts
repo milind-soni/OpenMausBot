@@ -7,6 +7,7 @@ import { IMAGE_DEFAULT_MODELS, IMAGE_MODEL_CHOICES } from "../../shared/image-ge
 import type { ImageCredentials } from "../image-generation.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createImageSettingsRoutes } from "./image-settings.ts";
+import { fakeModelgo } from "../testing/fake-modelgo.ts";
 import { PASS } from "./table.ts";
 
 const entry = (id: string, outputs: string[]) => ({ id, name: `Name of ${id}`, architecture: { output_modalities: outputs } });
@@ -138,5 +139,36 @@ describe("testing an image provider from Settings, without making an image", () 
   it("refuses a request that names no known provider", async () => {
     const { answer } = await call(createImageSettingsRoutes({ config: () => ({}), fetch: vi.fn<typeof fetch>() }), "/api/images/test", "POST", { provider: "acme" });
     expect(answer?.status).toBe(400);
+  });
+});
+
+describe("ModelGo images in Settings", () => {
+  const MODELGO: ImageCredentials = { modelgo: { key: "modelgo-secret" }, imageGen: { primary: { provider: "modelgo" } } };
+
+  it("lists the image models the ModelGo key may call on an API images are made with here, GPT Image 2 first, and the built-in list without a key", async () => {
+    const fake = fakeModelgo();
+    fake.script.models.push({ id: "not-in-catalog-image", output_modalities: ["image"] });
+    const list = async (cfg: ImageCredentials) => (await call(createImageSettingsRoutes({ config: () => cfg, fetch: fake.fetch }), "/api/images/modelgo-models", "GET")).answer?.body;
+    expect(await list(MODELGO)).toEqual({ source: "modelgo", models: ["gpt-image-2", "doubao-seedream-5.0-pro", "gemini-3-pro-image", "gemini-3.1-flash-image", "unified-image-1"].map((id) => ({ id, name: id, group: id === "gpt-image-2" ? "recommended" : "more" })) });
+    expect(await list({})).toEqual({ source: "builtin", models: [] });
+    expect(fake.requests.filter((request) => request.keyed).map((request) => `${request.host}${request.path}`)).toEqual(["api.modelgo.ai/v1/models"]);
+    const down = fakeModelgo();
+    down.script.catalogStatus = 503;
+    down.script.models.push({ id: "not-in-catalog-image", output_modalities: ["image"] });
+    const all = await call(createImageSettingsRoutes({ config: () => MODELGO, fetch: down.fetch }), "/api/images/modelgo-models", "GET");
+    expect(listSchema.parse(all.answer?.body).models.map((model) => model.id)).toContain("not-in-catalog-image");
+  });
+
+  it("tests the key, that the key lists the model, and that ModelGo offers it on an API images are made with here, without making an image", async () => {
+    const fake = fakeModelgo();
+    fake.script.endpoints = { status: 200, body: { data: { endpoints: [{ protocol: "openai_images" }, { protocol: "openai_images_edits" }] } } };
+    expect((await test(MODELGO, "modelgo", fake.fetch)).verdict).toEqual({ ok: true, check: "models" });
+    fake.script.endpoints = { status: 200, body: { data: { endpoints: [{ protocol: "gemini_interactions_managed" }] } } };
+    expect((await test(MODELGO, "modelgo", fake.fetch)).verdict).toEqual({ ok: false, reason: "protocol_missing", model: "gpt-image-2" });
+    fake.script.endpoints = { status: 200, body: { data: { endpoints: [{ protocol: "gemini_generate_content_managed" }] } } };
+    expect((await test({ ...MODELGO, imageGen: { primary: { provider: "modelgo", model: "gemini-3.1-flash-image" } } }, "modelgo", fake.fetch)).verdict).toEqual({ ok: true, check: "models" });
+    expect((await test({ ...MODELGO, imageGen: { primary: { provider: "modelgo", model: "acme/painter" } } }, "modelgo", fake.fetch)).verdict).toEqual({ ok: false, reason: "model_missing", model: "acme/painter" });
+    expect(fake.requests.filter((request) => request.method !== "GET")).toEqual([]);
+    expect(new Set(fake.requests.map((request) => request.host))).toEqual(new Set(["api.modelgo.ai"]));
   });
 });

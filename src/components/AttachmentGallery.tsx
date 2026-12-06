@@ -184,6 +184,16 @@ export function loadMessageVideo(
   return withStallRetry(signal, t("attach.videoUnavailable"), (attempt, progress) => readMessageVideo(file, message, attempt, progress));
 }
 
+/** The link a clip plays from without being downloaded first; null when this server has none for it. */
+export async function messageVideoLink(file: GalleryFile, message: MessageAttachmentContext, signal: AbortSignal): Promise<string | null> {
+  const response = await requestMessageFile(file.path, message, signal, { mediaLink: true });
+  if (response.headers.get("x-openmausbot-media") !== "1") {
+    await response.body?.cancel();
+    return null;
+  }
+  return messageMediaLink(await response.json().catch(() => null), message, VIDEO_MIMES, t("attach.videoUnavailable"));
+}
+
 async function readMessageVideo(
   file: GalleryFile,
   message: MessageAttachmentContext,
@@ -247,7 +257,7 @@ export function previewTooLarge(bytes: number): Error {
   return Object.assign(new Error(message), { code: "file_too_large" });
 }
 
-function VideoAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
+export function VideoAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
   const [preview, setPreview] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");

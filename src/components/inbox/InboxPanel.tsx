@@ -18,6 +18,7 @@ import { attentionUnpinAction, botFaces } from "../SidebarBotActivity";
 import { InboxReading } from "./InboxReading";
 import { InboxGroups } from "./InboxGroups";
 import { FINISHED_LIMIT, FinishedThreads, finishedThreads } from "./FinishedThreads";
+import { useEveryRoomWorkStatuses } from "../room-feed/use-room-work";
 import { PinnedThreads, pinnedThreadRows } from "./PinnedThreads";
 import { MyWorkList } from "./MyWorkList";
 import { matchesSearch, nextAfter } from "./inbox-answer";
@@ -91,6 +92,8 @@ export const InboxPanel = memo(function InboxPanel() {
     if (row) open(row);
   };
   const faces = useStoreSelector((state) => botFaces(state.bots), sameJson);
+  const botNames = useStoreSelector((state) => state.bots.map(({ id, name }) => ({ id, name })), sameJson);
+  const work = useEveryRoomWorkStatuses(botNames);
   const pinnedRows = useStoreSelector((state) => pinnedThreadRows(state.bots, state.groups, state.pendingQueued), sameJson);
   const pinnedThreads = useMemo(() => new Set(pinnedRows.map((row) => row.task.threadId)), [pinnedRows]);
   // The filter picks from every finished conversation before the list keeps its newest ten.
@@ -237,9 +240,9 @@ export const InboxPanel = memo(function InboxPanel() {
                   <button type="button" onClick={() => setFilter({})} className="text-[12px] text-accent hover:underline">{t("inbox.filter.clear")}</button>
                 </div>
               )}
-              {!query.trim() && <InboxActive view={view} current={openThread} exclude={pinnedThreads} faces={faces} filter={filter} />}
+              {!query.trim() && <InboxActive view={view} current={openThread} exclude={pinnedThreads} faces={faces} filter={filter} work={work} />}
               {/* The finished, already-read conversations. */}
-              {!query.trim() && <FinishedThreads rows={threads.finishedRows} faces={faces} now={now} current={openThread} onOpen={jump} />}
+              {!query.trim() && <FinishedThreads rows={threads.finishedRows} faces={faces} now={now} current={openThread} onOpen={jump} work={work} />}
               {done.length > 0 && (
                 <section data-inbox-done className="px-1.5 pb-1.5">
                   <button type="button" data-inbox-done-toggle aria-expanded={showDone} onClick={() => setShowDone(!showDone)}

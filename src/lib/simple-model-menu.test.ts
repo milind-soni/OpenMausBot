@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { favoriteKey, favoriteModels, forgetFavoriteModelsForTest, toggleFavoriteModel } from "./favorite-models";
 import { modelName, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
@@ -59,10 +59,50 @@ describe("a starred model", () => {
     forgetFavoriteModelsForTest();
     vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) });
   });
+  afterEach(() => {
+    stored.clear();
+    forgetFavoriteModelsForTest();
+  });
 
   it("comes first among its provider's suggestions, and counts against them", () => {
     toggleFavoriteModel("claude", "haiku-5");
-    expect(rows(menu([claude()]))).toEqual(["Haiku 5", "Fable 5.1", "Fable 5", "Opus 5.5"]);
+    const built = menu([claude()]);
+    expect(built.favorites.map((entry) => entry.row.label)).toEqual(["Haiku 5"]);
+    expect(rows(built)).toEqual(["Haiku 5", "Fable 5.1", "Fable 5", "Opus 5.5"]);
+  });
+
+  it("pins every provider's starred models above the providers, newest first", () => {
+    toggleFavoriteModel("claude", "haiku-5");
+    toggleFavoriteModel("codex", "gpt-5.5");
+    const built = menu([claude(), codex]);
+    expect(built.favorites.map((entry) => [entry.row.label, entry.row.route])).toEqual([
+      ["GPT-5.5", "OpenAI"],
+      ["Haiku 5", "Claude"],
+    ]);
+    expect(rows(built, 1)[0]).toBe("GPT-5.5");
+  });
+
+  it("stays first in a search", () => {
+    const many = Array.from({ length: 14 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}` }));
+    toggleFavoriteModel("claude", "model-13");
+    const found = menu([claude({}, many)], {
+      query: "model",
+      selection: { instanceId: "claude", model: "model-0" },
+      bot: { name: "Pepper", selection: { instanceId: "claude", model: "model-0" } },
+    });
+    expect(found.favorites).toEqual([]);
+    expect(rows(found)[0]).toBe("Model 13");
+  });
+
+  it("leaves a starred model out of Favorites when it cannot be picked", () => {
+    const models = claudeModels.map((option) => option.id === "haiku-5" ? { ...option, orgBlocked: true as const }
+      : option.id === "opus-5" ? { ...option, needsCliUpdate: "2.1.1" } : option);
+    toggleFavoriteModel("claude", "haiku-5");
+    toggleFavoriteModel("claude", "opus-5");
+    const built = menu([claude({}, models)]);
+    expect(built.favorites).toEqual([]);
+    const group = built.groups[0]!.body;
+    expect(group.kind === "models" && group.rows.filter((row) => row.blocked).map((row) => row.option.id)).toEqual(["opus-5", "haiku-5"]);
   });
 
   it("stays out of another provider, and goes back when unstarred", () => {
@@ -352,12 +392,10 @@ describe("custom ACP engine with a discovered catalog", () => {
   ]);
   const devinSelection: ModelSelection = { instanceId: "devin", model: "swe-2-high", variant: "high" };
 
-  it("lists discovered catalog models alongside hand-added ones", () => {
+  it("shows the selected catalog model as current and lists the other models", () => {
     const built = menu([devin], { selection: devinSelection, bot: { name: "Pepper", selection: devinSelection } });
-    const labels = rows(built);
-    expect(labels).toContain("SWE-2");
-    expect(labels).toContain("DeepSeek V4.1 Flash");
-    expect(labels).toContain("Agent default");
+    expect(built.current?.label).toBe("SWE-2");
+    expect(rows(built)).toEqual(["DeepSeek V4.1 Flash", "Agent default"]);
   });
 });
 

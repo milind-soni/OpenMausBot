@@ -57,7 +57,13 @@ export interface AntigravityCliInstallOptions {
   /** Wraps the final rename, which Windows refuses while a just-stopped runtime still holds its files. */
   retry?: <T>(step: () => Promise<T>) => Promise<T>;
   platform?: NodeJS.Platform;
+  /** Where the install is: bytes downloaded of the total Google's server named, then the check that it starts. */
+  progress?: (step: AntigravityInstallStep) => void;
 }
+
+export type AntigravityInstallStep = { phase: "downloading"; bytes: number; total: number | null } | { phase: "checking" };
+
+const PROGRESS_EVERY_BYTES = 1024 * 1024;
 
 /** Antigravity CLI 1.5.0+ serves ACP itself (`agy acp`), so it has no `localharness_external` sibling. A custom path
  * counts as that CLI only under the name `antigravity`: a saved `agy` path is the retired CLI's, which the pinned
@@ -147,21 +153,32 @@ function activate(root: string, releaseId: string): void {
   writeFileAtomic(join(root, ACTIVE_RELEASE), `${JSON.stringify({ releaseId })}\n`, { mode: 0o600 });
 }
 
-async function download(asset: AntigravityCliReleaseAsset, archivePath: string, fetchImpl: typeof fetch): Promise<void> {
+async function download(asset: AntigravityCliReleaseAsset, archivePath: string, fetchImpl: typeof fetch, progress?: AntigravityCliInstallOptions["progress"]): Promise<void> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
   timeout.unref?.();
   try {
-    const response = await fetchImpl(asset.url, { signal: controller.signal, redirect: "follow" });
+    const response = await fetchImpl(asset.url, { signal: controller.signal, redirect: "follow" }).catch((error: unknown) => {
+      throw new Error(controller.signal.aborted
+        ? "Google's download server did not answer in time. Check this computer's internet connection, then try again."
+        : `Could not reach Google's download server (${error instanceof Error ? error.message : String(error)}). Check this computer's internet connection, then try again.`);
+    });
     if (!response.ok || !response.body) throw new Error(`Google download failed (${response.status}).`);
     if (!(response.url || asset.url).startsWith(DOWNLOAD_ORIGIN)) throw new Error("The Antigravity download redirected away from Google's release folder.");
     const handle = await open(archivePath, "wx", 0o600);
     const hash = createHash("sha512");
-    let downloaded = 0;
+    const declared = Number(response.headers?.get?.("content-length"));
+    const total = Number.isSafeInteger(declared) && declared > 0 ? declared : null;
+    let downloaded = 0, told = 0;
+    progress?.({ phase: "downloading", bytes: 0, total });
     try {
       for await (const raw of response.body as unknown as AsyncIterable<Uint8Array>) {
         const chunk = Buffer.from(raw);
         downloaded += chunk.length;
+        if (downloaded - told >= PROGRESS_EVERY_BYTES) {
+          told = downloaded;
+          progress?.({ phase: "downloading", bytes: downloaded, total });
+        }
         if (downloaded > MAX_DOWNLOAD_BYTES) throw new Error("The Antigravity download exceeded its allowed size.");
         let offset = 0;
         while (offset < chunk.length) {
@@ -247,7 +264,8 @@ export async function installAntigravityCli(asset: AntigravityCliReleaseAsset, o
     const archivePath = join(staging, "download");
     const runtimeDirectory = join(staging, "runtime");
     await mkdir(runtimeDirectory, { mode: 0o700 });
-    await download(asset, archivePath, options.fetchImpl ?? fetch);
+    await download(asset, archivePath, options.fetchImpl ?? fetch, options.progress);
+    options.progress?.({ phase: "checking" });
     const executablePath = join(runtimeDirectory, asset.executable.name);
     if (asset.format === "executable") await copyFile(archivePath, executablePath);
     else await extractOnlyExecutable(archivePath, runtimeDirectory, asset.executable.name);

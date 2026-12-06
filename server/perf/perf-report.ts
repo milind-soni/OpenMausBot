@@ -18,7 +18,7 @@ import type { TurnTiming } from "./turn-record.ts";
 export const PERF_HEALTH_MAX_BYTES = 8 * 1024;
 export const PERF_HEALTH_VERSION = 1;
 const LIVE_SHOWN = 5, TOOLS_SHOWN = 8, HOLDS_SHOWN = 8, SETUP_STEPS_SHOWN = 6, TURN_SETUP_STEPS_SHOWN = 3;
-const LIMIT_DRIVERS = new Set(["claude", "codex", "grok", "opencode"]);
+const LIMIT_DRIVERS = new Set(["claude", "codex", "grokBuild", "opencode"]);
 const WINDOWS = new Set(["5-hour", "weekly", "other"]);
 
 export interface LimitHold { driver: string; window: string | null; usedPercent: number | null; resetsAt: number | null; blocked: boolean; held: boolean }
