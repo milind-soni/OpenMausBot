@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // scripts/mcp-server.ts snapshots process.env at import time: scrub ambient OMB_* / OPENMAUSBOT_* values first.
@@ -14,6 +17,7 @@ import {
   validateBaseUrl,
   validateToolArguments,
 } from "../scripts/mcp-server.ts";
+import { listenChallengeDigest, writeListenUrl } from "./listen-url.ts";
 
 const ORIGINAL_FETCH = globalThis.fetch;
 
@@ -765,7 +769,61 @@ describe("connection security and discovery", () => {
 
   it("requires an explicit destination before sending a bearer token", async () => {
     process.env.OPENMAUSBOT_TOKEN = "proxy-token";
-    await expect(resolveBaseUrl()).rejects.toThrow("OPENMAUSBOT_URL or OMB_PORT");
+    await expect(resolveBaseUrl(join(tmpdir(), "omb-mcp-no-listen-"))).rejects.toThrow("OPENMAUSBOT_URL or OMB_PORT");
+  });
+
+  it("uses the data-dir listen-url file when a token is set without OPENMAUSBOT_URL", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-"));
+    const proof = writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    globalThis.fetch = vi.fn(async (url: any, options: any) => {
+      expect(String(url)).toBe("http://127.0.0.1:18799/api/health");
+      const headers = new Headers(options?.headers);
+      expect(headers.get("Authorization")).toBeNull();
+      const nonce = headers.get("x-omb-listen-nonce");
+      expect(nonce).toMatch(/^[0-9a-f]+$/);
+      return new Response(listenChallengeDigest(proof, nonce!), {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }) as any;
+    await expect(resolveBaseUrl(dir)).resolves.toBe("http://127.0.0.1:18799");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a listen-url that is not OpenMausBot before sending the bearer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-foreign-"));
+    writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    globalThis.fetch = vi.fn(async () => new Response("nope", { status: 200, headers: { "content-type": "text/plain" } })) as any;
+    await expect(resolveBaseUrl(dir)).rejects.toThrow("not OpenMausBot");
+    expect(globalThis.fetch).toHaveBeenCalled();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a listen-url whose health cannot prove the listen proof", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-forge-"));
+    writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    globalThis.fetch = vi.fn(async () => new Response("deadbeef", { status: 200, headers: { "content-type": "text/plain" } })) as any;
+    await expect(resolveBaseUrl(dir)).rejects.toThrow("not OpenMausBot");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps caller cancellation as AbortError during listen-url health confirmation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-mcp-listen-cancel-"));
+    writeListenUrl("http://127.0.0.1:18799", dir, process.pid);
+    process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+    const controller = new AbortController();
+    globalThis.fetch = vi.fn(async (_url: any, options: any) => {
+      controller.abort(new DOMException("Request cancelled", "AbortError"));
+      await Promise.resolve();
+      const signal = options?.signal as AbortSignal | undefined;
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Request cancelled", "AbortError");
+      return jsonResponse({ app: "openmausbot" });
+    }) as any;
+    await expect(resolveBaseUrl(dir, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("validates direct tool arguments", () => {
