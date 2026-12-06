@@ -98,7 +98,7 @@ Besides the AI providers, apps and servers you connect yourself (their own APIs,
 | `cloud.openmausbot.com` | @devs reports and their status; MausBot Cloud sign-in, plans and checkout when you use Cloud | Usage data (for @devs) |
 | `logos.composio.dev`, `www.google.com` (`/s2/favicons`) | Icons of apps the app does not ship a mark for | Usage data |
 | `github.com`, `api.github.com`, `objects.githubusercontent.com` | The desktop app's updates (`latest.yml` and the installer); the server's check for a newer release | Settings → This app → Updates. Neither sends an id: the desktop app no longer sends electron-updater's `x-user-staging-id`, as MausBot uses no staged rollouts |
-| `raw.githubusercontent.com` | The model list's updates, the announcements file, team and skill libraries you open | Always; nothing about you is sent |
+| `raw.githubusercontent.com` | The model list's updates, the announcements file, team and skill libraries you open; the thread-rows switch (`announcements/thread-rows.json`), asked within a minute of the server starting and then hourly, while thread rows are on | Always; nothing about you is sent. `OMB_DISABLE_ANNOUNCEMENTS=1` stops the announcements file and the thread-rows switch, and `OMB_THREAD_ROWS=off` stops every ask for the switch |
 | `models.dev` | Model names and prices for some engines | Always; nothing about you is sent |
 | `accounts.openmausbot.com`, `relay1.openmausbot.com` | Phone pairing and the relay, a server's public address, Cloud's clock check | Only when you use them |
 | `backend.composio.dev` | Connected apps, while you connect or use one | Only when you use them |
@@ -158,7 +158,7 @@ Properties are counts, `true` or `false`, or words from fixed lists in the app's
 | List | Values |
 | --- | --- |
 | Key provider | `anthropic`, `openai`, `openrouter`, `openai_compat`, `xai`, `mistral`, `cerebras`, `groq`, `greenference`, `modelgo`, `meta`, `boat`, `composio`, `opencode_go`, `custom_endpoint`, `elevenlabs`, `fish_audio`, `jev`, `openrouter_decider`, `openai_image`, `custom_image`, `openai_live`, `onepassword`, `treg`, `postiz` |
-| Engine | `claude`, `codex`, `gemini`, `opencode`, `qwen`, `hermes`, `cline`, `custom_acp`, `pi`, `openai_compat`, `grok_build`, `grok_api`, `kimi`, `droid`, `antigravity`, `minimax`, `mistral`, `cerebras`, `groq`, `greenference`, `modelgo`, `meta`, `muse_code`, `deepseek`, `copilot`, `command_code`, `kiro`, `devin`, `omp`, `mistral_vibe`; older versions also sent `grok` and `cursor` (the Grok and Cursor engines, now Grok Build) |
+| Engine | `claude`, `codex`, `gemini`, `opencode`, `qwen`, `hermes`, `cline`, `custom_acp`, `pi`, `openai_compat`, `grok`, `grok_build`, `grok_api`, `kimi`, `droid`, `antigravity`, `minimax`, `mistral`, `cerebras`, `groq`, `greenference`, `modelgo`, `meta`, `muse_code`, `deepseek`, `copilot`, `command_code`, `kiro`, `devin`, `omp`, `mistral_vibe`; `grok` is Grok (SuperGrok), the official Grok CLI; older versions also sent `cursor` (the Cursor engine, now Grok Build) |
 | App | The 24 apps Connected apps lists by default: `slack`, `github`, `gmail`, `googlecalendar`, `googlesheets`, `googledocs`, `googledrive`, `notion`, `linear`, `sentry`, `posthog`, `discord`, `twitter`, `reddit`, `zapier`, `hubspot`, `salesforce`, `jira`, `asana`, `trello`, `dropbox`, `airtable`, `figma`, `stripe`. Every other app is `other`. |
 | Starting role | `assistant`, `inbox`, `research`, `coder`, `community`, `ops` |
 | Cloud plan | `starter`, `personal`, `pro`, `max` |
@@ -250,7 +250,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `bot_created` | You create a bot with New bot, or from a ready-made bot in Templates | `source`: `blank` (New bot), `template` (a starting role), `preset`; `template`: starting role, only when `source` is `template` |
 | `api_key_saved` | You save a key in Settings → AI → Other services, in the Screen panel, in the model picker, on the X card in Apps, from a bot's request in a chat, or by adding an OpenAI-compatible server | `provider`: key provider; `via`: `settings`, `computer_panel`, `model_picker`, `apps`, `chat_request`; `result`: `ok` (the provider accepted it), `rejected` (the provider refused it), `unverified` (saved, not checked), `error` (not saved) |
 | `api_key_removed` | You clear a key of your own in Settings → AI → Other services, the Screen panel, the model picker or the X card in Apps | `provider`: key provider; `via`: `settings`, `computer_panel`, `model_picker`, `apps` |
-| `engine_signed_in` | You finish signing in to an engine inside the app | `engine`: `claude`, `codex`, `grok_build`, `kimi` (older versions also sent `grok` and `cursor`); `method`: `code`, `device_code`, `browser` |
+| `engine_signed_in` | You finish signing in to an engine inside the app | `engine`: `claude`, `codex`, `grok`, `grok_build`, `kimi` (older versions also sent `cursor`); `method`: `code`, `device_code`, `browser` |
 | `connector_connect` | A Connect you started in Connected apps ends | `app`: app; `result`: `connected` (the account it added works), `failed` or `expired` (that account failed or expired), `timed_out` (neither within two minutes) |
 | `app_snapshot` | Once a day, as described above | The properties in the snapshot table |
 | `cloud_card_shown` | The MausBot Cloud card is shown | `variant`: `signed_out`, `free` |

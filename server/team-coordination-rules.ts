@@ -5,12 +5,15 @@ import type { TeamCoordinationRules } from "../shared/department-reach.ts";
 export interface TeamRoster {
   departments: string[];
   bots: { id: string; name: string; department: string; chief: boolean }[];
+  /** The AI models its bots can run on, by engine (driver kind), for the Roles card's model picker. */
+  models?: { engine: string; id: string; label: string }[];
 }
 
 interface Held { rules: TeamCoordinationRules | null; fresh(): boolean }
 
 let held: Held = { rules: null, fresh: () => false };
 let roster: (() => TeamRoster) | null = null;
+let models: (() => NonNullable<TeamRoster["models"]>) | null = null;
 
 export function setTeamCoordinationRules(next: Held): void { held = next; }
 
@@ -24,4 +27,8 @@ export function teamCoordinationRules(): TeamCoordinationRules | null {
 }
 
 export function setTeamRoster(read: (() => TeamRoster) | null): void { roster = read; }
-export const teamRoster = (): TeamRoster | null => roster?.() ?? null;
+export function setTeamModels(read: (() => NonNullable<TeamRoster["models"]>) | null): void { models = read; }
+export const teamRoster = (): TeamRoster | null => {
+  const read = roster?.();
+  return read ? { ...read, ...(models ? { models: models() } : {}) } : null;
+};

@@ -1,6 +1,42 @@
 /** Where a bot lives: this computer, or the person's My Cloud. */
 export type BotHome = "computer" | "cloud";
 
+/** A place's key in the one list: this computer, My Cloud, or a server of the person's own by `s` and the 8 hex the
+ * bot link knows it by (shared/place-ids.ts, electron/own-places.mjs `ownPlaceKey`). Never an address. */
+export type OwnPlaceKey = BotHome | `s${string}`;
+
+/** How a place of the person's own is doing. `reconnecting`: it is being reached (an ssh tunnel is connecting, or reads
+ * have failed for under two minutes). `signed-out`: this window's sign-in there ended. `outdated`: it is the person's own
+ * and answered, but not with a list of bots this app can read. All but `ready` keep the bots it gave last. */
+export type OwnPlaceState = "ready" | "asleep" | "waking" | "reconnecting" | "offline" | "signed-out" | "outdated";
+
+/** A row of `places`: as a row of `other`, with `home` its place's key. */
+export type OwnPlaceRow = Omit<PlaceBotRow, "home"> & { home: OwnPlaceKey };
+
+/** One place of the person's own, as this computer's page lists it. */
+export interface OwnPlace {
+  key: OwnPlaceKey;
+  kind: "this-computer" | "my-cloud" | "own-server" | "home-computer";
+  /** The name the person saved a server under; null for this computer and My Cloud, which the page words itself. */
+  name: string | null;
+  /** A server's identity; null for this computer and My Cloud. */
+  environmentId: string | null;
+  state: OwnPlaceState;
+  /** Epoch ms it last answered with its bots, kept through restarts for a server; null when it never did. */
+  lastSeenAt: number | null;
+  /** Its bots, each row's `home` its key. Rows kept from before a restart carry a name, a look and a department only.
+   * Empty for the place whose page asked (`here`), which has its own. */
+  bots: OwnPlaceRow[];
+  sections: string[];
+  newBot: boolean;
+  /** The place whose page asked. */
+  here?: true;
+  /** The person's home place, where main knows it: at most one entry. */
+  home?: true;
+  /** The person turned this place off on its own (`setPlace`): not asked, and no bots. */
+  off?: true;
+}
+
 /** A bot of the other place, as the sidebar draws it. */
 export interface PlaceBotRow {
   home: BotHome;
@@ -47,6 +83,12 @@ export interface PlacesTogetherState {
   other: { home: BotHome; state: "ready" | "loading" | "asleep" | "waking" | "offline" | "signin"; bots: PlaceBotRow[];
     /** That place's departments in its own order, while it said them. */
     sections?: string[]; newBot?: boolean } | null;
+  /** This computer's page only, while `features.allPlaces` and the switch are on: every place of the person's own, this
+   * computer first, then My Cloud (the same rows as `other`), then each server that proved it is theirs alone. Absent
+   * otherwise, and from older apps: `other` alone stands then. */
+  places?: OwnPlace[];
+  /** With `places`: the window's rail of places stands aside, since the list holds every place it had. */
+  railAside?: true;
   /** While the switch is on: where the person put bots in the one list, kept for their account through restarts and the
    * switch going off. A bot with no entry is where its own place keeps it (home) or in its place's department (other). */
   arranged?: ArrangedBot[];
@@ -74,11 +116,13 @@ export interface PlacesTogetherBridge {
   /** Turning it on is this computer's page's alone; main refuses it from My Cloud's page. */
   set(on: boolean, from?: "notice"): Promise<PlacesTogetherState>;
   /** Opens the other place at one of its listed bots. False when main does not list that bot. */
-  open(botId: string): Promise<boolean>;
+  open(botId: string, place?: string): Promise<boolean>;
   /** This computer's page only: gets one of My Cloud's listed bots ready to open in this window (main opens the session
    * this computer's server forwards it with, waking My Cloud first if it sleeps). `ok` false: open it with `open` instead.
    * Older apps lack it. */
   openInPlace?(botId: string, fresh?: boolean): Promise<{ ok: boolean }>;
+  /** This computer's page only: turns one listed place (`cloud` or a server's key) off or back on by itself. Older apps lack it. */
+  setPlace?(key: string, on: boolean): Promise<PlacesTogetherState>;
   /** This computer's page only: whether My Cloud is awake now, by the Admin's word (never asking My Cloud). */
   cloudAwake?(): Promise<boolean>;
   onChanged(callback: () => void): () => void;
@@ -88,7 +132,9 @@ export interface PlacesTogetherBridge {
   newBotChoice(): Promise<NewBotChoice | null>;
   /** Opens the other place, which makes a new bot there by its own rules. False with the switch off, and for a place
    * whose page would not hear it (`other.newBot` false: it runs a version from before this). */
-  newBot(): Promise<boolean>;
+  newBot(place?: string): Promise<boolean>;
+  /** This computer's page only: a listed place as the window's rail has it, for its menu in the list. Older apps lack it. */
+  placeOnRail?(place: string): Promise<import("./cloud-rail.mjs").RailPlace | null>;
   /** The other place asked this one to make a new bot. */
   onNewBot(callback: () => void): () => void;
   /** This computer's page drew the notice of the default: from now on it is on. True when it is on now. Older apps lack it. */
@@ -129,6 +175,18 @@ export interface PlacesTogether {
   chosen(): boolean | null;
   openInPlace(asking: BotHome, botId: string, options?: { fresh?: boolean }): Promise<{ ok: boolean }>;
   cloudAwake(asking: BotHome): Promise<boolean>;
+  setPlace(asking: BotHome, key: string, value: boolean): PlacesTogetherState;
+  open(asking: BotHome, botId: string, key?: string): boolean;
+  newBot(asking: BotHome, key?: string): boolean | Promise<boolean>;
+  railCovered(): boolean;
+  listsCircle(id: string): boolean;
+  placeOnRail(asking: BotHome, key: string): import("./cloud-rail.mjs").RailPlace | null;
+  arrange(asking: BotHome, entries: unknown): ArrangedBot[];
+  /** Main's own (own-places.mjs), null where it is not wired: `place(key)` is a listed server with its address and saved
+   * entry, `row(key, botId)` the row main listed for that bot. Both null for anything main does not list now. */
+  ownPlaces(): { on(): boolean; look(): void; settled(): Promise<unknown>; knows(key: string): boolean;
+    place(key: string): { id: string; origin: string; name: string; environmentId: string; state: OwnPlaceState } | null;
+    row(key: string, botId: string): OwnPlaceRow | null } | null;
   close(): void;
 }
 export function createPlacesTogether(deps: Record<string, unknown>): PlacesTogether;

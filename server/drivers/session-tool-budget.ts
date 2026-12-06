@@ -6,15 +6,15 @@
 // Measured on the native Antigravity CLI 1.5.18 (google-antigravity/antigravity-cli#1530): past the budget it leaves out
 // the session's largest tools first, whichever server they come from, so to a person the cut looks like a size limit for
 // one tool; and it refuses any tool whose `mcp_<server>_<tool>` is not 1 to 64 of [a-zA-Z0-9_-], whatever its size.
-// A session that cannot fit even at its shortest serves the person's own servers through a tool search instead, largest
-// first, as Codex does: each then lists only its search, describe and call tools, and every tool stays reachable.
+// A session that would have to leave tools out even at its shortest first serves the person's own servers through a tool
+// search, largest first, as Codex does: each then lists only its search, describe and call tools, and every tool stays reachable.
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 import { DATA_DIR } from "../config.ts";
 import { ToolDirectory, type CatalogTool } from "../mcp-directory.ts";
-import { toolListFloorBytes, type ListedTool } from "../tool-list-budget.ts";
+import { TOOL_KEEP_HEADROOM, toolListFloorBytes, type ListedTool } from "../tool-list-budget.ts";
 import { readRecordedToolList, TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV } from "../tool-list-share.ts";
 import { ownServerToolList, sessionToolShares, withOwnShare, withSessionToolShares } from "./own-mcp-session-budget.ts";
 import type { AcpMcpServer } from "./turn-mcp.ts";
@@ -72,7 +72,7 @@ function gatedOwnList(server: AcpMcpServer & { env: Env }): readonly ListedTool[
 
 type Planned =
   | { server: AcpMcpServer; kind: "own"; tools: readonly ListedTool[] }
-  | { server: Stdio; kind: "relay"; tools: readonly ListedTool[] | number; record: string; searched?: boolean }
+  | { server: Stdio; kind: "relay"; tools: readonly ListedTool[] | number; record: string; gatedOwn: boolean; searched?: boolean }
   | { server: AcpMcpServer; kind: "other" };
 
 /** `servers` with every server the session can size given its share of `budget`: OpenMausBot's own by their
@@ -88,33 +88,41 @@ export function withSessionToolBudget(servers: AcpMcpServer[], budget: number, o
     if (own) return { server, kind: "own", tools: own };
     if (!("command" in server) || !server.args.some((arg) => RELAY.test(arg))) return { server, kind: "other" };
     const record = toolListRecordPath(recordsDir, botId, server.name);
-    return { server, kind: "relay", tools: readRecordedToolList(record) ?? gatedOwnList(server) ?? UNKNOWN_LIST_RESERVE, record };
+    const gated = gatedOwnList(server);
+    return { server, kind: "relay", tools: readRecordedToolList(record) ?? gated ?? UNKNOWN_LIST_RESERVE, record, gatedOwn: gated !== null };
   });
   const unknown = planned.filter((entry) => entry.kind === "relay" && typeof entry.tools === "number");
   if (unknown.length) {
     const known = planned.reduce((sum, entry) => sum + (entry.kind === "other" ? UNKNOWN_LIST_RESERVE : typeof entry.tools === "number" ? 0 : toolListFloorBytes(entry.tools)), 0);
-    const reserve = Math.max(UNKNOWN_LIST_RESERVE, Math.floor((budget - known) / unknown.length));
+    const reserve = Math.max(UNKNOWN_LIST_RESERVE, Math.floor((budget + TOOL_KEEP_HEADROOM - known) / unknown.length));
     for (const entry of unknown) if (entry.kind === "relay") entry.tools = reserve;
   }
   if (!planned.some((entry) => entry.kind !== "other")) return servers;
   const others = planned.filter((entry) => entry.kind === "other");
   const sized = planned.filter((entry) => entry.kind !== "other");
   const lists = [...sized.map((entry) => entry.tools), ...others.map(() => UNKNOWN_LIST_RESERVE)];
-  let { shares, bytes, fits } = sessionToolShares(lists, budget);
-  if (!fits) {
-    const searchable = sized.filter((entry): entry is Extract<Planned, { kind: "relay" }> => entry.kind === "relay" && canSearch(entry.server))
+  // Connected apps keep their own search and run tools, so their actions stay reachable when some of their tools go. One of
+  // OpenMausBot's own servers behind a tool-selection gate is relayed, but keeps its place as its own. A relay already
+  // served through a search lists only its three search tools, which it keeps.
+  const yields = () => [...sized.map((entry) => entry.kind === "relay" && !entry.gatedOwn && !entry.searched), ...others.map(() => false)];
+  const over = (at: { bytes: number; fits: boolean }) => !at.fits && at.bytes > budget + TOOL_KEEP_HEADROOM;
+  let { shares, bytes, fits } = sessionToolShares(lists, budget, yields());
+  // Past the point where tools would be left out, the person's own servers are served through a tool search first, largest
+  // first, so their tools stay reachable; only what still does not fit leaves tools out.
+  if (over({ bytes, fits })) {
+    const searchable = sized.filter((entry): entry is Extract<Planned, { kind: "relay" }> => entry.kind === "relay" && !entry.gatedOwn && canSearch(entry.server))
       .sort((a, b) => listBytes(b.tools) - listBytes(a.tools));
     const moved: string[] = [];
     for (const entry of searchable) {
       entry.searched = true;
       moved.push(entry.server.name);
-      ({ shares, bytes, fits } = sessionToolShares([...sized.map(listOf), ...others.map(() => UNKNOWN_LIST_RESERVE)], budget));
-      if (fits) break;
+      ({ shares, bytes, fits } = sessionToolShares([...sized.map(listOf), ...others.map(() => UNKNOWN_LIST_RESERVE)], budget, yields()));
+      if (!over({ bytes, fits })) break;
     }
     if (moved.length) log(`[mcp] this session's MCP tools are over the ${budget}-byte tool budget, so ${moved.join(", ")} ${moved.length === 1 ? "is" : "are"} served through a tool search`);
-    if (!fits) {
-      log(`[mcp] this session's MCP tools (${sized.map((entry) => entry.server.name).join(", ")}) come to ${bytes} bytes at their shortest, ${bytes - budget} over the ${budget}-byte tool budget; the engine leaves out its largest tools first`);
-    }
+  }
+  if (over({ bytes, fits })) {
+    log(`[mcp] this session's MCP tools (${sized.map((entry) => entry.server.name).join(", ")}) come to ${bytes} bytes at their shortest, ${bytes - budget} over the ${budget}-byte tool budget; each server leaves out its largest tools, never a protected one, the relayed servers first, so the engine leaves out none`);
   }
   if (others.length) log(`[mcp] ${others.map((entry) => entry.server.name).join(", ")}: not relayed by OpenMausBot, so not fitted to the session's tool budget (${UNKNOWN_LIST_RESERVE} bytes set aside each)`);
   for (const entry of sized) {
