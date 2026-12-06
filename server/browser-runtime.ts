@@ -5,6 +5,7 @@ import { BrowserLanes } from "./browser-lane.ts";
 import { PageSizes, type PageSize } from "./browser-page-size.ts";
 import { SECRET_ON_PAGE, SecretHolds, type SecretHold } from "./browser-secret-hold.ts";
 import type { BrowserSteps, StepCall, StepContext } from "./browser-steps.ts";
+import type { RemoteOf } from "./browser-remote.ts";
 import { HARNESS_CALL_BUDGET_MS } from "./harness-budget.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
 import { refusedSlot, SharedToolLists, slotRefusal, type BrowserRoom } from "./browser-room.ts";
@@ -341,7 +342,7 @@ export class BrowserRuntime {
   private launch?: BrowserLaunch;
   private room?: BrowserRoom;
   private listings = new SharedToolLists();
-  private relayCommand?: RelayCommand;
+  private relayCommand?: RelayCommand; private remote?: RemoteOf;
   private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook">;
   private lanes = new BrowserLanes();
   /** The page size people's views want; the agent-browser live view sets it, and every bot call applies it first. */
@@ -355,12 +356,12 @@ export class BrowserRuntime {
   private scrub: (text: string, botId?: string) => string;
   private onTiming?: (timing: BrowserTiming) => void;
 
-  constructor({ closeBrowser, applyViewport, launch, room, relayCommand, steps, scrub, onTiming, ...options }: Partial<BrowserRuntime["options"]> & { closeBrowser?: CloseBrowser; applyViewport?: ApplyViewport; launch?: BrowserLaunch; room?: BrowserRoom; relayCommand?: RelayCommand; steps?: BrowserRuntime["steps"]; scrub?: (text: string, botId?: string) => string; onTiming?: (timing: BrowserTiming) => void } = {}) {
+  constructor({ closeBrowser, applyViewport, launch, room, relayCommand, remote, steps, scrub, onTiming, ...options }: Partial<BrowserRuntime["options"]> & { closeBrowser?: CloseBrowser; applyViewport?: ApplyViewport; launch?: BrowserLaunch; room?: BrowserRoom; relayCommand?: RelayCommand; remote?: RemoteOf; steps?: BrowserRuntime["steps"]; scrub?: (text: string, botId?: string) => string; onTiming?: (timing: BrowserTiming) => void } = {}) {
     this.options = { ...BROWSER_CALL_DEFAULTS, takeoverTimeoutMs: 15_000, idleMs: 60_000, maxPending: 16, resultBudget: DEFAULT_BROWSER_RESULT_BUDGET, recoveryCheckMs: 30_000, ...options };
     this.closeBrowser = closeBrowser ?? (async () => false);
     this.applyViewport = applyViewport;
     this.launch = launch; this.room = room;
-    this.relayCommand = relayCommand;
+    this.relayCommand = relayCommand; this.remote = remote;
     this.steps = steps;
     this.scrub = scrub ?? scrubHeldSecrets;
     this.onTiming = onTiming;
@@ -532,8 +533,10 @@ export class BrowserRuntime {
         if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
       }
       phases.launchMs = performance.now() - launchStarted;
+      const remote = method === "tools/call" ? this.remote?.(session) ?? null : null; // where the session's browser opened (browser-remote.ts)
+      const callTool = (name: string, toolArgs: unknown, timeoutMs: number) => remote ? remote.tool(name, (toolArgs && typeof toolArgs === "object" ? toolArgs : {}) as Record<string, unknown>, timeoutMs) : entry.client.rpc("tools/call", { name, arguments: toolArgs }, timeoutMs);
       try {
-        const pageUrl = () => entry.client.rpc("tools/call", { name: "agent_browser_get_url", arguments: {} }, Math.max(1, Math.min(followUpMs(), 5_000)))
+        const pageUrl = () => callTool("agent_browser_get_url", {}, Math.max(1, Math.min(followUpMs(), 5_000)))
           .then((result) => firstText(result).trim(), (error: unknown) => { if (error instanceof TransportError) throw error; return ""; });
         if (toolName === "agent_browser_eval" && await this.holds.refuses(session, pageUrl)) return { isError: true, content: [{ type: "text", text: SECRET_ON_PAGE }] };
         // Launch and session parameters OMB owns never reach the engine from a call.
@@ -553,9 +556,7 @@ export class BrowserRuntime {
           if (followUpMs() <= 0) return null;
           const observeStarted = performance.now();
           try {
-            return parsePageState(await entry.client.rpc("tools/call", {
-              name: "agent_browser_eval", arguments: { script: OBSERVE_PAGE_SCRIPT, timeoutMs: 5_000 },
-            }, followUpMs()));
+            return parsePageState(await callTool("agent_browser_eval", { script: OBSERVE_PAGE_SCRIPT, timeoutMs: 5_000 }, followUpMs()));
           } catch (error) {
             if (error instanceof TransportError) throw error;
             return null;
@@ -574,8 +575,8 @@ export class BrowserRuntime {
         const engineTimeoutMs = Math.max(1, Math.min(this.options.requestTimeoutMs, deadline - Date.now() - this.options.followUpReserveMs));
         const relayed = method === "tools/call" && toolName !== undefined ? RELAYED_TOOLS.get(toolName) : undefined;
         let result = relayed
-          ? await this.relayTool(session, spec, relayed, args, engineTimeoutMs)
-          : await entry.client.rpc(method, request, engineTimeoutMs);
+          ? await this.relayTool(session, spec, relayed, args, engineTimeoutMs, remote)
+          : remote && toolName !== undefined ? await callTool(toolName, args, engineTimeoutMs) : await entry.client.rpc(method, request, engineTimeoutMs);
         phases.engineMs = performance.now() - engineStarted;
         beforeDispatch?.();
         if (method === "tools/list") {
@@ -598,9 +599,7 @@ export class BrowserRuntime {
           let observation: unknown;
           const observeStarted = performance.now();
           try {
-            observation = followUpMs() <= 0 ? { isError: true, content: [] } : await entry.client.rpc("tools/call", {
-              name: "agent_browser_snapshot", arguments: { compact: true },
-            }, followUpMs());
+            observation = followUpMs() <= 0 ? { isError: true, content: [] } : await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
           } catch (error) {
             if (error instanceof TransportError) throw error;
             observation = { isError: true, content: [] };
@@ -652,14 +651,14 @@ export class BrowserRuntime {
     }
   }
 
-  private async relayTool(session: string, spec: BrowserSpawnSpec, tool: RelayedToolSpec, args: unknown, timeoutMs: number): Promise<unknown> {
+  private async relayTool(session: string, spec: BrowserSpawnSpec, tool: RelayedToolSpec, args: unknown, timeoutMs: number, remote: ReturnType<RemoteOf> = null): Promise<unknown> {
     const action = tool.name.replace("agent_browser_", "");
     const given = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const fields = Object.keys(tool.inputSchema.properties).filter((field) => field in given);
     const command = Object.fromEntries([["action", action], ...fields.map((field) => [field, given[field]])]);
     try {
-      if (!this.relayCommand) throw new Error(`This browser cannot ${action} here.`);
-      const answer = await this.relayCommand(spec, session, command, timeoutMs);
+      const answer = remote ? await remote.callCommand(command, timeoutMs) : this.relayCommand ? await this.relayCommand(spec, session, command, timeoutMs) : null;
+      if (!answer) throw new Error(`This browser cannot ${action} here.`);
       if (!answer.success) return { isError: true, content: [{ type: "text", text: answer.error ?? `The browser could not ${action} that element.` }] };
       return { content: [{ type: "text", text: JSON.stringify({ success: true, data: answer.data }) }] };
     } catch (error) {
@@ -709,9 +708,10 @@ export class BrowserRuntime {
     gate.agents++;
     gate.probes++;
     try {
-      const { client } = this.connect(session, spec);
-      await client.ready;
-      const result = await client.rpc("tools/call", { name: "agent_browser_get_url", arguments: {} }, this.options.recoveryCheckMs);
+      const remote = this.remote?.(session) ?? null;
+      const client = remote ? null : this.connect(session, spec).client;
+      await client?.ready;
+      const result = remote ? await remote.tool("agent_browser_get_url", {}, this.options.recoveryCheckMs) : await client!.rpc("tools/call", { name: "agent_browser_get_url", arguments: {} }, this.options.recoveryCheckMs);
       if (gate.closing || !gate.uncertain || gate.lostCall === null) return null;
       gate.uncertain = false;
       gate.lostCall = null;

@@ -31,6 +31,7 @@ export function SidebarSectionHeader({
   naming,
   dropInto = false,
   department = false,
+  quiet = false,
 }: {
   name: string;
   /** How many rows the section holds, for a section whose size is the point of it. */
@@ -57,10 +58,13 @@ export function SidebarSectionHeader({
   /** A dragged bot would go into this department. */
   dropInto?: boolean;
   department?: boolean;
+  /** A department under a place's header (PlaceGroups.tsx): one step quieter, so the place stays the landmark. */
+  quiet?: boolean;
 }) {
   const reorderable = canReorder && !naming;
   const Mark = collapsed ? Folder : FolderOpen;
-  const nameType = department ? "text-[15px] leading-5 font-semibold text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
+  const nameType = department && quiet ? "text-[13px] leading-[18px] font-medium text-ink-secondary" : department ? "text-[15px] leading-5 font-semibold text-ink" : "text-[13px] leading-[18px] text-ink-secondary";
+  const markSize = quiet ? 15 : 18, markTone = quiet ? "text-ink-tertiary" : "text-ink-secondary";
   const attentionLabel = attention ? sidebarAttentionLabel(attention) : "";
   const onHeaderKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!reorderable || !event.altKey) return;
@@ -86,7 +90,7 @@ export function SidebarSectionHeader({
 
   if (line) {
     const mark = department && (
-      <span data-section-mark-icon="" className="me-1 flex w-9 shrink-0 justify-center text-ink-secondary"><Mark size={18} aria-hidden="true" /></span>
+      <span data-section-mark-icon="" className={cn("me-1 flex w-9 shrink-0 justify-center", markTone)}><Mark size={markSize} aria-hidden="true" /></span>
     );
     const chevron = onToggle && <SectionChevron open={!collapsed} className="text-ink-tertiary group-hover/section:text-ink-secondary" />;
     return (
@@ -101,7 +105,7 @@ export function SidebarSectionHeader({
         onDragEnd={reorderable ? onDragEnd : undefined}
         className={cn(
           "group/section flex items-center gap-1.5 px-2",
-          department ? "mt-3 h-9 rounded-xl hover:bg-ink/[0.06] touch:h-10" : "h-[30px] rounded-[6px] pb-1.5 pt-2 hover:bg-raised/50",
+          department && quiet ? "h-[30px] rounded-[6px] hover:bg-raised/50 touch:h-9" : department ? "mt-3 h-9 rounded-xl hover:bg-ink/[0.06] touch:h-10" : "h-[30px] rounded-[6px] pb-1.5 pt-2 hover:bg-raised/50",
           reorderable && "cursor-grab", dragging && "opacity-40", naming && !department && "py-0.5", dropMark,
         )}
       >
@@ -149,7 +153,7 @@ export function SidebarSectionHeader({
     );
   }
 
-  const mark = department && <Mark size={18} aria-hidden="true" data-section-mark-icon="" className="shrink-0 text-ink-secondary" />;
+  const mark = department && <Mark size={markSize} aria-hidden="true" data-section-mark-icon="" className={cn("shrink-0", markTone)} />;
   return (
     <div className={cn("flex items-center gap-1 rounded-md px-2 pb-1", dropMark)} data-section={name} data-section-drop={dropInto ? "" : undefined} tabIndex={onContextMenu ? -1 : undefined} onContextMenu={naming ? undefined : onContextMenu}>
       {naming ? <>{mark}<SectionNameField {...naming} /></> : onToggle ? (
