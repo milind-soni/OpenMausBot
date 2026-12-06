@@ -64,7 +64,8 @@ export class SessionModelControls {
 
   confirms(model: string | undefined): boolean {
     if (!model || this.usesAgentDefault()) return true;
-    const selected = this.modelOf(this.input.state());
+    // A driver that sets its own model (no selection) may only have ACP's legacy models state to confirm against.
+    const selected = this.input.selection ? this.modelOf(this.input.state()) : acpModelOption(this.input.state())?.currentValue ?? null;
     return selected === model || (selected === null && this.input.selection?.unsetIds?.includes(model) === true);
   }
 
