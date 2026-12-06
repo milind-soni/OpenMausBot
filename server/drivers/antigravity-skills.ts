@@ -9,6 +9,18 @@ import { directoryEntryState } from "../skill-storage.ts";
 import { ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
 
 const PROMPT_FIELDS = ["text", "system", "systemStable", "systemVolatile", "recoveryText"] as const;
+const STAGED_SOURCES_MAX = 500;
+const stagedSources = new Map<string, string>();
+
+export function stagedSkillSources(): ReadonlyMap<string, string> {
+  return stagedSources;
+}
+
+function rememberStagedSource(staged: string, source: string): void {
+  stagedSources.delete(staged);
+  stagedSources.set(staged, source);
+  if (stagedSources.size > STAGED_SOURCES_MAX) stagedSources.delete(stagedSources.keys().next().value!);
+}
 
 function stagedSkillMatches(target: string, paths: string[], hash: string): boolean {
   const expected = new Set(paths);
@@ -83,6 +95,7 @@ export function stageAntigravitySkills(turn: SendTurnInput, profile: string): Se
       throw new Error("Antigravity staged skill files changed.");
     }
     stagedFiles.push(join(target, "SKILL.md"));
+    rememberStagedSource(join(target, "SKILL.md"), file);
     for (const field of PROMPT_FIELDS) {
       if (result[field] !== undefined) result[field] = result[field]!.replaceAll(quoted, JSON.stringify(join(target, "SKILL.md")));
     }

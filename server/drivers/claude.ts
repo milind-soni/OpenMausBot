@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { DATA_DIR, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
-import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
+import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { boxAudienceKey, describeSpawnFailure, killCliTree } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
@@ -653,7 +653,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
 
     /** `spare`: launch the thread's process as this turn would and stop there: nothing is written to it and no turn starts. */
     const sendTurn = async (turn: SendTurnInput, logicalTurnId?: string, spare = false, spareMs?: number) => {
-      if (startupModelRefresh) await startupModelRefresh;
+      if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       if (config.managedModels && (!turn.model || !config.managedModels.includes(turn.model))) throw new Error("This model is not assigned to this workspace.");
       if (config.requireApiKey && !input.environment.ANTHROPIC_API_KEY) throw new Error(NO_ANTHROPIC_KEY);

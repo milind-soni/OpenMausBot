@@ -49,7 +49,7 @@ function look(check: DoctorCheck, ctx: DoctorContext): Finding & { failed?: bool
   }
 }
 
-function resultOf(check: DoctorCheck, finding: Finding & { failed?: boolean }): CheckResult {
+export function resultOf(check: DoctorCheck, finding: Finding & { failed?: boolean }): CheckResult {
   return {
     id: check.id, title: check.title, looksAt: check.looksAt,
     status: finding.failed ? "failed" : finding.status,
@@ -145,20 +145,15 @@ export function runDoctor(options: RunDoctorOptions): DoctorReport {
     }
   }
 
-  const problems = results.filter((result) => result.status === "problem" || result.status === "failed").length;
+  return { dataDir: options.dataDir, version: options.version, at: new Date(now()).toISOString(), fix, checks: results, backup: backup.path, counts: countsOf(results) };
+}
+
+export function countsOf(results: readonly CheckResult[]): DoctorReport["counts"] {
   return {
-    dataDir: options.dataDir,
-    version: options.version,
-    at: new Date(now()).toISOString(),
-    fix,
-    checks: results,
-    backup: backup.path,
-    counts: {
-      checked: results.length,
-      problems,
-      fixed: results.filter((result) => result.repaired).length,
-      blocking: results.filter((result) => result.blocking).length,
-    },
+    checked: results.length,
+    problems: results.filter((result) => result.status === "problem" || result.status === "failed").length,
+    fixed: results.filter((result) => result.repaired).length,
+    blocking: results.filter((result) => result.blocking).length,
   };
 }
 

@@ -85,7 +85,7 @@ function leaveRailRoom() {
   railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; }`;
   if (!railRoom.isConnected) (document.head ?? document.documentElement).append(railRoom);
 }
-const RAIL_ACTIONS = new Set(["plan", "announcements", "shortcuts", "about"]);
+const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about"]);
 const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
 ipcRenderer.on("rail:beside", (_event, width) => { railBeside = Math.max(0, Math.min(200, Number(width) || 0)); leaveRailRoom(); });
 // The rail's own page keeps its size whatever the zoom of this app's page: Chromium gives every page of a host the same
@@ -702,6 +702,21 @@ const bridge = {
       const handler = (_event, notice) => cb(notice);
       ipcRenderer.on("cloud-send:notice-changed", handler);
       return () => ipcRenderer.removeListener("cloud-send:notice-changed", handler);
+    },
+  } : undefined,
+  // This computer's page only (main answers nothing anywhere else): one bot moved to a server of the person's own.
+  placeMove: process.argv.includes("--omb-company-desktop=1") && isLocalPage ? {
+    state: () => ipcRenderer.invoke("place-move:state"),
+    facts: (botId, key) => ipcRenderer.invoke("place-move:facts", String(botId), String(key)),
+    start: (botId, key) => ipcRenderer.invoke("place-move:start", String(botId), String(key)),
+    cancel: botId => ipcRenderer.invoke("place-move:cancel", String(botId)),
+    retry: () => ipcRenderer.invoke("place-move:retry"),
+    seen: botId => ipcRenderer.invoke("place-move:seen", String(botId)),
+    open: key => ipcRenderer.invoke("place-move:open", String(key)),
+    onChanged: cb => {
+      const handler = () => cb();
+      ipcRenderer.on("place-move:changed", handler);
+      return () => ipcRenderer.removeListener("place-move:changed", handler);
     },
   } : undefined,
   // This computer's page and My Cloud's own page (main refuses any other): the other one's bots, listed beside this one's.
