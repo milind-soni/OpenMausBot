@@ -16,7 +16,7 @@ export interface McpConfigDeps {
   cfg: Pick<AppConfig, "mcpServers" | "postiz">;
   sessions: Pick<SessionRegistry, "isLive">;
   mcpOAuth: McpOAuthManager;
-  teamConnections: Pick<TeamConnectionsHost, "personMcp" | "people">;
+  teamConnections: Pick<TeamConnectionsHost, "personMcp" | "people"> & Partial<Pick<TeamConnectionsHost, "serverAdded">>;
   cloudHome: Pick<CloudHomeConfig, "publicOrigin"> | null;
   fallbackPublicUrl: string | null;
   mcpConfigBusy: BusyFlag;
@@ -150,6 +150,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       if (refusal) return refusal;
       if (keys) deps.keys?.grant(name, keys);
       persistMcpServers({ ...current, [name]: server });
+      deps.teamConnections.serverAdded?.(name, server);
       appCatalog?.serverChanged(name);
       health?.changed(name);
       deps.connectionsChanged?.("added");
@@ -172,6 +173,7 @@ export function createMcpConfig(deps: McpConfigDeps & { changed(): void }): McpC
       const blocked = names.filter((name) => mcpPolicyRefusal(name, servers[name] as object));
       if (blocked.length) return { status: 403, error: `${mcpPolicyRefusal(blocked[0]!, servers[blocked[0]!] as object)} Not approved: ${blocked.join(", ")}.`, code: "managed_policy" };
       persistMcpServers({ ...current, ...servers });
+      for (const name of names) deps.teamConnections.serverAdded?.(name, servers[name]!);
       deps.connectionsChanged?.("added");
       return announced({ status: 201, body: { ...mcpServerResponse(), added: names } });
     }),

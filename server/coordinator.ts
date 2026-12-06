@@ -227,11 +227,14 @@ export interface Coordinator {
   followCard(threadId: string, from: string, to: string): void;
   /** Nothing can answer what this parked work waits on any more: it ends, and whoever waits on it hears why. */
   releaseParked(id: string, reason: string): void;
+  /** The thread was archived or closed: work parked there on a question or a card ends, as releaseParked. */
+  releaseParkedIn(threadId: string, reason: string): void;
   prune(before: number): number;
   sharedRequest(node: HandoffView): { id: string; botIds: string[] };
   cancelRoom(groupId: string, threadId?: string, reason?: string, status?: "failed" | "cancelled"): void;
   cancelDirect(threadId: string, reason?: string): void;
-  activeDirect(threadId: string): boolean;
+  /** besidesQuestions: leave out work parked on a question or a card for the person. */
+  activeDirect(threadId: string, besidesQuestions?: boolean): boolean;
   assignerOf(threadId: string): HandoffView | undefined;
   outstandingDirect(threadId: string): HandoffView[];
   /** Direct conversations whose turn waits on teammates: an open handoff it made that owes a reply, or a root parked to resume with no question for the person. */
