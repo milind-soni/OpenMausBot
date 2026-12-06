@@ -49,4 +49,5 @@ it("still rejects another program answering --version through vibe-acp's path", 
   const result = await testCliBinary("omb-vibe-acp-other", MistralVibeAgentDriver);
   expect(result.ok).toBe(false);
   expect(result.message).toBe("`omb-vibe-acp-other` is not Mistral (Vibe)'s CLI: it answered --version as another program.");
+  expect(result.messageCode).toEqual({ code: "cli-not-engine", params: { cli: "omb-vibe-acp-other", engineName: "Mistral (Vibe)" } });
 });
