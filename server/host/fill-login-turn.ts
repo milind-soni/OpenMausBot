@@ -4,7 +4,7 @@ import type { BotLogins } from "../bot-logins.ts";
 import { productName } from "../brand.ts";
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
 import type { StepContext } from "../browser-steps.ts";
-import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginOutcome } from "../login-fill.ts";
+import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginOutcome, type LoginBrowserInput } from "../login-fill.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { BotRecord } from "../store.ts";
 import { surfaceLabel } from "../surface.ts";
@@ -31,7 +31,7 @@ export interface FillLoginTurnDeps {
   logins: Pick<BotLogins, "candidates" | "sitesFor" | "markUsed">;
   /** Why 1Password's logins may be missing just now. */
   onePasswordTrouble(): string | undefined;
-  loginInput(session: string, spec: Spec, env: NodeJS.ProcessEnv): Pick<FillLoginDeps, "engine" | "insertText" | "press" | "click">;
+  loginInput(session: string, spec: Spec, env: NodeJS.ProcessEnv): LoginBrowserInput;
   remember: FillLoginDeps["remember"];
   stepContext(bot: BotRecord, turn: Turn): StepContext;
   /** Absent where no mailbox can be read for a sign-in. */
