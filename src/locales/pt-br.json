@@ -7461,6 +7461,7 @@
   "data.loadFailed": "Não foi possível carregar a planilha de dados: {reason}",
   "data.sources.label": "Tabelas",
   "data.sources.rows": "Linhas: {count}",
+  "data.sources.unknownRows": "Linhas desconhecidas",
   "data.card.running": "Executando…",
   "data.card.cancel": "Cancelar",
   "data.card.failed": "Esta consulta falhou",
