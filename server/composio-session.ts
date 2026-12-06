@@ -9,12 +9,15 @@ import {
   apiBase,
   canonicalToolkitSlug,
   forgetProjectAuthConfigs,
+  isPersonalKey,
   listConnectedAccounts,
   projectAuthConfigs,
   projectHeaders,
+  rememberPersonalScope,
   responseError,
   turnOnToolRouter,
   type AuthConfigChoice,
+  type PersonalScope,
   type ConnectedAccountResponse,
   type AuthConfigMap,
 } from "./composio-project.ts";
@@ -53,9 +56,43 @@ interface SessionCreateRequest {
   connected_accounts?: Record<string, string[]>;
 }
 
-/** A user's own project key wins over the managed broker; "" means cleared, so the broker takes over again. */
+let personalKeyHeld: () => boolean = () => false;
+
+/** Security: a personal key opens one person's own Composio For You apps, so while `held` says this server is one several
+ * people share it is not used at all, and every bot falls back as if no key were saved. */
+export function holdPersonalKeyWhile(held: () => boolean): void {
+  personalKeyHeld = held;
+}
+
+/** A personal key with the For You organization and project it was resolved to; null for a project key or none. */
+export function personalKeyScope(cfg: AppConfig): PersonalScope | null {
+  const key = cfg.composio?.apiKey?.trim();
+  const { orgId, projectId } = cfg.composio?.personal ?? {};
+  return key && isPersonalKey(key) && orgId && projectId ? { orgId, projectId } : null;
+}
+
+export function personalKeysHeld(): boolean {
+  return personalKeyHeld();
+}
+
+/** A saved personal key, for Settings and Apps: the Composio For You organization its apps are in, `held` while this
+ * server is one several people share, and `choose` while its organization is still to be chosen. */
+export function personalKeyStatus(cfg: AppConfig): { personal: { orgName: string; held?: true; choose?: true } } | Record<string, never> {
+  const key = cfg.composio?.apiKey?.trim();
+  if (!key || !isPersonalKey(key)) return {};
+  const orgName = cfg.composio?.personal?.orgName?.trim() || cfg.composio?.personal?.orgId || "";
+  return { personal: { orgName, ...(personalKeyHeld() ? { held: true as const } : {}), ...(personalKeyScope(cfg) ? {} : { choose: true as const }) } };
+}
+
+/** A user's own key wins over the managed broker; "" means cleared, so the broker takes over again. */
 export function projectApiKey(cfg: AppConfig): string | null {
-  return cfg.composio?.apiKey?.trim() || null;
+  const key = cfg.composio?.apiKey?.trim();
+  if (!key) return null;
+  if (!isPersonalKey(key)) return key;
+  const scope = personalKeyScope(cfg);
+  if (!scope || personalKeyHeld()) return null;
+  rememberPersonalScope(key, scope);
+  return key;
 }
 
 /** Composio's own hosts, or the origin of an explicit OMB_COMPOSIO_API backend; any other host is refused. */
@@ -207,7 +244,10 @@ export async function prepareProjectSession(
 ): Promise<{ apiKey: string; userId: string; sessionId: string }> {
   const trimmed = apiKey.trim();
   if (!trimmed) throw new Error("Enter a Composio project API key");
-  if (!trimmed.startsWith("ak_")) throw new Error("Composio project API keys start with ak_");
+  const personal = isPersonalKey(trimmed);
+  if (!personal && !trimmed.startsWith("ak_")) throw new Error("Composio project API keys start with ak_");
+  // Security: a personal key acts only as the Composio For You user it was resolved to, never one made or found here.
+  if (personal && !current?.userId) throw new Error("A personal Composio key needs its Composio For You user");
 
   // A Session names its auth configs at creation, so the project's are read before deciding to reuse it.
   const authConfigs = knownAuthConfigs ?? (await projectAuthConfigs(trimmed)).configs;
@@ -299,11 +339,11 @@ export async function ensureProjectSession(cfg: AppConfig, wanted?: AuthConfigMa
   const apiKey = projectApiKey(cfg);
   if (!composio || !apiKey) throw new Error("No Composio project key configured");
   const configs = wanted ?? (await projectAuthConfigs(apiKey)).configs;
-  const member = sessionKeepers.has(composio);
+  const ownUserOnly = sessionKeepers.has(composio) || isPersonalKey(apiKey);
   if (composio.sessionId) {
     const existing = await getProjectSession(apiKey, composio.sessionId);
-    // Security: a member's Session is used only while it is their own Composio user's, never the team's or another member's.
-    if (member && existing?.config?.user_id && existing.config.user_id !== composio.userId) delete composio.sessionId;
+    // Security: a member's or a personal key's Session is used only while it is that one Composio user's, never another's.
+    if (ownUserOnly && existing?.config?.user_id && existing.config.user_id !== composio.userId) delete composio.sessionId;
     else if (existing && (supportsMultiAccount(existing) || multiAccountUpgradeAttempted.has(existing.session_id)) && limitsReady(apiKey, existing, composio.userId)) {
       if (authConfigsReady(existing, configs)) return existing;
       const named = await nameAuthConfigsInPlace(apiKey, existing, configs);
@@ -311,7 +351,7 @@ export async function ensureProjectSession(cfg: AppConfig, wanted?: AuthConfigMa
     }
   }
   const prepared = await prepareProjectSession(apiKey, composio, configs);
-  if (member && prepared.userId !== composio.userId) throw new Error("Composio returned a Session for another user");
+  if (ownUserOnly && prepared.userId !== composio.userId) throw new Error("Composio returned a Session for another user");
   return adoptProjectSession(composio, apiKey, prepared.userId, prepared.sessionId);
 }
 
