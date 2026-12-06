@@ -8,8 +8,9 @@
 // Security: pairing needs the owner's session on a place that is one person's own (never a team's or a shared server),
 // and that is asked again on every pairing and exchange: once someone else can sign in, every link that asks this place
 // ends (`single`). A link to an own server or computer asks only an address that keeps its sign-in private (protocol.ts
-// `linkOriginAllowed`). A link through an SSH tunnel asks only while the app says that tunnel is up, and ends without a
-// word to its port: the app tells that server itself, over the person's own sign-in, once it knows who answers there.
+// `linkOriginAllowed`). A link through an SSH tunnel asks only while the app says that tunnel is up. A link to a server or
+// a computer ends without a word to its address: the app tells that place itself, over the person's own sign-in, once it
+// read who answers there.
 // The sign-in it issues is good for the link's own routes and nothing else (`linkSessionRefusal`), so the file that keeps
 // it on the computer (bot-link.json, mode 600) is not the person's sign-in to their Cloud. Each computer has its own; one
 // computer's never reads or answers another's work. Turning the link off on either side ends that session.
@@ -38,9 +39,8 @@ const switchBody = z.union([
    * is this computer's end of an SSH tunnel. */
   z.object({ on: z.literal(true), kind: z.enum(["server", "computer"]), origin, token, name, peer: placeSchema, environmentId: z.string().min(1).max(200), via: z.literal("tunnel").optional() }).strict(),
   /** `peer`: one link's key (`links[].key`, with or without the `s` a place's key starts with, or `cloud`); without it,
-   * every link this place asks. `quiet`: that place is not told, now or later: the app does not know that what answers
-   * at its address is still the place this link was made with. */
-  z.object({ on: z.literal(false), peer: z.string().regex(/^(?:cloud|s?[0-9a-f]{8})$/u).optional(), quiet: z.literal(true).optional() }).strict(),
+   * every link this place asks. */
+  z.object({ on: z.literal(false), peer: z.string().regex(/^(?:cloud|s?[0-9a-f]{8})$/u).optional() }).strict(),
   /** The app's word on the SSH tunnel one link asks through (`via: "tunnel"`): `up` once the tunnel is up and the server
    * behind it answered as the one the link was made with, `down` the moment it is not. */
   z.object({ tunnel: z.enum(["up", "down"]), peer: z.string().regex(/^s?[0-9a-f]{8}$/u) }).strict(),
@@ -135,15 +135,17 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
   };
   /** Links this place asks are turned off: these, or (`all`) every one. Each end is written down before its place is
    * asked, so a server stopped mid-way tells it later (when the app next says it is awake); a Cloud the app says sleeps is
-   * not woken to be told. Security: a link through an SSH tunnel, one whose place answered as another, and one the app
-   * ends as `quiet` end without a word to that address, and nothing is kept to say there later. */
-  const endHere = async (peers: readonly string[], all = false, quiet = false) => {
+   * not woken to be told. Security: only a Cloud is told here. A server or a computer ends without a word to its address,
+   * and nothing is kept to say there later: what answers there may not be the place the link was made with (an SSH
+   * tunnel's port while it is down, a server set up again), and the link's sign-in is not sent to it to find out. The app
+   * tells that place itself, over the person's own sign-in there, once it read who answers. */
+  const endHere = async (peers: readonly string[], all = false) => {
     const ended: string[] = [];
-    const tunnelled = new Set(link.dials().filter((one) => one.tunnel).map((one) => one.peer));
+    const clouds = new Set(link.dials().filter((one) => one.cloud).map((one) => one.peer));
     for (const peer of peers) {
-      const target = link.targetOf(peer), asking = asks.of(peer), said = asking?.state(), sleeping = said?.asleep === true;
+      const target = link.targetOf(peer), asking = asks.of(peer), sleeping = asking?.state().asleep === true;
       await asking?.stop();
-      if (quiet || tunnelled.has(peer) || said?.changed) link.turnOff(true, peer);
+      if (!clouds.has(peer)) link.turnOff(true, peer);
       else if (target && !sleeping) ended.push(target.origin);
     }
     if (all) link.turnOff(false); else for (const peer of peers) link.turnOff(false, peer);
@@ -193,7 +195,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
         const named = body.data.peer;
         if (named === undefined) { await endHere(dialed(), true); return json(res, 200, link.status()); }
         const peer = named === "cloud" ? link.dials().find((one) => one.cloud)?.peer : named.replace(/^s/u, "");
-        if (peer && link.roleOf(peer) === "dialer") await endHere([peer], false, body.data.quiet === true);
+        if (peer && link.roleOf(peer) === "dialer") await endHere([peer]);
         return json(res, 200, state());
       }
       const place = "cloud" in body.data ? body.data.cloud : body.data.peer, key = peerKey(place.id);
