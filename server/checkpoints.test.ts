@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a disposable home before config.ts loads.
-import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, refusalReason, release, snapshot } from "./checkpoints.ts";
+import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, refusalReason, release, serializeWorktree, snapshot } from "./checkpoints.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const scratchDirs: string[] = [];
@@ -761,4 +761,93 @@ describe("a collection cut short", () => {
     expect(() => userGit(shadow, "fsck", "--connectivity-only", "--no-dangling")).not.toThrow();
     await release(bot, cwd, "dispatch-S");
   }, process.platform === "win32" ? 120_000 : 60_000);
+});
+
+describe("shared workspace serialization", () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("serializes heavy work on the same canonical folder while running distinct folders concurrently", async () => {
+    const dirA = mkdtempSync(join(tmpdir(), "omb-ckpt-wt-a-"));
+    const dirB = mkdtempSync(join(tmpdir(), "omb-ckpt-wt-b-"));
+    scratchDirs.push(dirA, dirB);
+    const sameVariant = process.platform === "win32" ? dirA.toUpperCase() : dirA;
+
+    let activeSame = 0;
+    let maxSame = 0;
+    await Promise.all([
+      serializeWorktree(dirA, undefined, async () => {
+        activeSame += 1;
+        maxSame = Math.max(maxSame, activeSame);
+        await pause(25);
+        activeSame -= 1;
+      }),
+      serializeWorktree(sameVariant, undefined, async () => {
+        activeSame += 1;
+        maxSame = Math.max(maxSame, activeSame);
+        await pause(25);
+        activeSame -= 1;
+      }),
+    ]);
+    expect(maxSame).toBe(1);
+
+    let activeAcross = 0;
+    let maxAcross = 0;
+    await Promise.all([
+      serializeWorktree(dirA, undefined, async () => {
+        activeAcross += 1;
+        maxAcross = Math.max(maxAcross, activeAcross);
+        await pause(40);
+        activeAcross -= 1;
+      }),
+      serializeWorktree(dirB, undefined, async () => {
+        activeAcross += 1;
+        maxAcross = Math.max(maxAcross, activeAcross);
+        await pause(40);
+        activeAcross -= 1;
+      }),
+    ]);
+    expect(maxAcross).toBe(2);
+  });
+
+  it("rejects an aborted queued waiter without running it while keeping queue order for later waiters", async () => {
+    const { cwd } = workspace();
+    let releaseFirst!: () => void;
+    const holdFirst = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const events: string[] = [];
+    let abortedRan = false;
+    const ac = new AbortController();
+
+    const first = serializeWorktree(cwd, undefined, async () => {
+      events.push("first-start");
+      await holdFirst;
+      events.push("first-end");
+    });
+    const second = serializeWorktree(cwd, ac.signal, async () => {
+      abortedRan = true;
+    });
+    const third = serializeWorktree(cwd, undefined, async () => {
+      events.push("third");
+    });
+
+    await pause(10);
+    ac.abort(new Error("cancelled"));
+    await expect(second).rejects.toThrow("cancelled");
+    expect(abortedRan).toBe(false);
+    expect(events).toEqual(["first-start"]);
+
+    releaseFirst();
+    await Promise.all([first, third]);
+    expect(events).toEqual(["first-start", "first-end", "third"]);
+  });
+
+  it("takes concurrent snapshots from multiple bots sharing the same workspace without contention errors", async () => {
+    const { cwd } = workspace();
+    writeFileSync(join(cwd, "shared.txt"), "hello shared workspace");
+    const [hashA, hashB] = await Promise.all([
+      snapshot("ckpt-shared-bot-a", cwd, "turn-a"),
+      snapshot("ckpt-shared-bot-b", cwd, "turn-b"),
+    ]);
+    expect(hashA).toMatch(/^[0-9a-f]{40}$/);
+    expect(hashB).toMatch(/^[0-9a-f]{40}$/);
+  });
 });
