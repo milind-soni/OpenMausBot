@@ -118,6 +118,7 @@ describe("the chats a dream reads", () => {
     ["peer", { peerAsk: { botId: "peer", name: "Teammate" } }],
     ["aside", { aside: true }],
     ["webhook", { webhookPost: true }],
+    ["automated", { automated: true }],
   ])("omits replies associated with an excluded %s request", (_kind, extra) => {
     const path: Message[] = [
       { id: "owner", at: 100, role: "user", kind: "text", text: "Shorter please" },

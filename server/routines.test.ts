@@ -4610,3 +4610,186 @@ describe("one routine as it is held (server/routines.ts)", () => {
     expect(h.manager.routineHeld("missing")).toBeUndefined();
   });
 });
+
+describe("thread-targeted webhook events", () => {
+  const done = (h: ReturnType<typeof harness>, threadId: string, suffix: number) => h.manager.handleRuntimeEvent({
+    eventId: `done-${threadId}-${suffix}`, provider: "fake", threadId, createdAt: new Date().toISOString(), type: "turn.completed", ok: true,
+  });
+
+  it("executes in the supplied threadId without creating a new task, while preserving no-thread behavior", async () => {
+    const h = harness();
+    const targeted = h.manager.enqueueWebhook({
+      webhookId: "bg-work-thread-orig", webhookName: "Background work: album", prompt: "Done",
+      botId: "maus-1", runOn: "maus", deliveryId: "w1:terminal", receivedAt: Date.now(),
+      threadId: "thread-orig", resultsThreadId: "thread-orig", sameConversation: true,
+    });
+    await h.manager.tick();
+    expect(h.taskTitles).toHaveLength(0);
+    expect(h.started.map((turn) => turn.threadId)).toEqual(["thread-orig"]);
+    expect(h.runIds).toEqual([targeted.id]);
+
+    done(h, "thread-orig", 1);
+    h.manager.enqueueWebhook({
+      webhookId: "plain-hook", webhookName: "Plain", prompt: "Run", botId: "maus-1", runOn: "maus", deliveryId: "d1", receivedAt: Date.now(),
+    });
+    await h.manager.tick();
+    expect(h.taskTitles).toHaveLength(1);
+    expect(h.started[1].threadId).toBe("thread-1");
+  });
+
+  it("serializes two completions targeting the same thread under one stable webhookId", async () => {
+    const h = harness();
+    const first = h.manager.enqueueWebhook({
+      webhookId: "bg-work-same", webhookName: "Background work: job 1", prompt: "First",
+      botId: "maus-1", runOn: "maus", deliveryId: "job-1:terminal", receivedAt: Date.now(),
+      threadId: "thread-orig", resultsThreadId: "thread-orig", sameConversation: true,
+    });
+    const second = h.manager.enqueueWebhook({
+      webhookId: "bg-work-same", webhookName: "Background work: job 2", prompt: "Second",
+      botId: "maus-1", runOn: "maus", deliveryId: "job-2:terminal", receivedAt: Date.now(),
+      threadId: "thread-orig", resultsThreadId: "thread-orig", sameConversation: true,
+    });
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.runIds).toEqual([first.id]);
+    expect(h.manager.listRuns().find((run) => run.id === second.id)?.status).toBe("queued");
+
+    done(h, "thread-orig", 1);
+    await h.manager.tick();
+    expect(h.started.map((turn) => turn.threadId)).toEqual(["thread-orig", "thread-orig"]);
+    expect(h.runIds).toEqual([first.id, second.id]);
+  });
+
+  it("defers when target thread is busy and fails cleanly when target thread is missing", async () => {
+    const h = harness();
+    let target: "ready" | "busy" | "missing" = "busy";
+    h.options.threadState = () => target;
+    const queued = h.manager.enqueueWebhook({
+      webhookId: "bg-work-busy", webhookName: "Background work: job", prompt: "Done",
+      botId: "maus-1", runOn: "maus", deliveryId: "job-busy:terminal", receivedAt: Date.now(),
+      threadId: "thread-orig", resultsThreadId: "thread-orig", sameConversation: true,
+    });
+    await h.manager.tick();
+    expect(h.started).toHaveLength(0);
+    expect(h.manager.listRuns().find((run) => run.id === queued.id)?.status).toBe("queued");
+
+    target = "ready";
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.started[0].threadId).toBe("thread-orig");
+
+    target = "missing";
+    expect(() => h.manager.enqueueWebhook({
+      webhookId: "bg-work-gone", webhookName: "Background work: gone", prompt: "Done",
+      botId: "maus-1", runOn: "maus", deliveryId: "job-gone:terminal", receivedAt: Date.now(),
+      threadId: "thread-gone", resultsThreadId: "thread-gone", sameConversation: true,
+    })).toThrow();
+
+    target = "ready";
+    const deletedLater = h.manager.enqueueWebhook({
+      webhookId: "bg-work-gone", webhookName: "Background work: gone", prompt: "Done",
+      botId: "maus-1", runOn: "maus", deliveryId: "job-gone-later:terminal", receivedAt: Date.now(),
+      threadId: "thread-gone", resultsThreadId: "thread-gone", sameConversation: true,
+    });
+    target = "missing";
+    await h.manager.tick();
+    expect(h.started).toHaveLength(1);
+    expect(h.manager.listRuns().find((run) => run.id === deletedLater.id)).toMatchObject({
+      status: "failed",
+      error: "The assigned conversation no longer exists",
+    });
+  });
+
+  it("does not interrupt active thread when cancelling a queued run, and distinguishes dedicated routine runs", async () => {
+    const h = harness();
+    const first = h.manager.enqueueWebhook({
+      webhookId: "bg-work-cancel", webhookName: "Background work: 1", prompt: "First",
+      botId: "maus-1", runOn: "maus", deliveryId: "c1:terminal", receivedAt: Date.now(),
+      threadId: "thread-orig", resultsThreadId: "thread-orig", sameConversation: true,
+      eventSource: "background-work",
+    });
+    const second = h.manager.enqueueWebhook({
+      webhookId: "bg-work-cancel", webhookName: "Background work: 2", prompt: "Second",
+      botId: "maus-1", runOn: "maus", deliveryId: "c2:terminal", receivedAt: Date.now(),
+      threadId: "thread-orig", resultsThreadId: "thread-orig", sameConversation: true,
+      eventSource: "background-work",
+    });
+    await h.manager.tick();
+
+    expect(h.manager.hasDedicatedRoutineRun("thread-orig")).toBe(false);
+    expect((await h.manager.cancelRun(second.id))?.status).toBe("cancelled");
+    expect(h.interruptedTurns).toHaveLength(0);
+
+    expect((await h.manager.cancelRun(first.id))?.status).toBe("cancelled");
+    expect(h.interruptedTurns).toEqual([{ botId: "maus-1", threadId: "thread-orig" }]);
+
+    const dedicated = h.manager.enqueueWebhook({
+      webhookId: "plain-app-hook", webhookName: "Plain", prompt: "Run",
+      botId: "maus-1", runOn: "maus", deliveryId: "c3", receivedAt: Date.now(),
+    });
+    await h.manager.tick();
+    const dedicatedRun = h.manager.listRuns().find((run) => run.id === dedicated.id);
+    expect(h.manager.hasDedicatedRoutineRun(dedicatedRun!.threadId!)).toBe(true);
+  });
+
+  it("routes runtime events to the active wake run rather than an earlier waiting wait run, and avoids interrupting person turns on cancel", async () => {
+    const h = harness();
+    let currentOwnerRunId: string | undefined;
+    let isPersonTurn = false;
+    h.options.turnRunId = () => currentOwnerRunId;
+    h.options.personTurn = () => isPersonTurn;
+    h.options.routineTurn = () => currentOwnerRunId !== undefined;
+
+    const waitRun = h.manager.enqueueWebhook({
+      webhookId: "wait-hook", webhookName: "Wait", prompt: "Wait follow-up",
+      botId: "maus-1", runOn: "maus", deliveryId: "w1", receivedAt: Date.now(),
+      threadId: "thread-shared", resultsThreadId: "thread-shared", sameConversation: true,
+      eventSource: "wait",
+    });
+    currentOwnerRunId = waitRun.id;
+    await h.manager.tick();
+    h.options.hasPendingDelegations = () => true;
+    h.manager.handleRuntimeEvent({ eventId: "wait-done-1", provider: "fake", threadId: "thread-shared", createdAt: new Date().toISOString(), type: "turn.completed", ok: true });
+    expect(h.manager.listRuns().find((r) => r.id === waitRun.id)?.status).toBe("waiting");
+
+    // Start a background-work wake in the same thread while the wait run is waiting on teammates.
+    const wakeRun = h.manager.enqueueWebhook({
+      webhookId: "bg-hook", webhookName: "BG wake", prompt: "Wake done",
+      botId: "maus-1", runOn: "maus", deliveryId: "bg1:terminal", receivedAt: Date.now(),
+      threadId: "thread-shared", resultsThreadId: "thread-shared", sameConversation: true,
+      eventSource: "background-work",
+    });
+    currentOwnerRunId = wakeRun.id;
+    await h.manager.tick();
+    expect(h.manager.runForThread("thread-shared")?.id).toBe(wakeRun.id);
+
+    h.options.hasPendingDelegations = () => false;
+    h.manager.handleRuntimeEvent({ eventId: "wake-text", provider: "fake", threadId: "thread-shared", createdAt: new Date().toISOString(), type: "item.completed", itemType: "assistant_text", text: "Wake reply" });
+    h.manager.handleRuntimeEvent({ eventId: "wake-done", provider: "fake", threadId: "thread-shared", createdAt: new Date().toISOString(), type: "turn.completed", ok: true });
+
+    expect(h.manager.listRuns().find((r) => r.id === wakeRun.id)).toMatchObject({ status: "completed", output: "Wake reply" });
+    expect(h.manager.listRuns().find((r) => r.id === waitRun.id)).toMatchObject({ status: "waiting" });
+
+    // Cancelling the still-waiting waitRun must not interrupt when personTurn is active or when no live routine turn owns the thread.
+    currentOwnerRunId = undefined;
+    isPersonTurn = true;
+    expect((await h.manager.cancelRun(waitRun.id))?.status).toBe("cancelled");
+    expect(h.interruptedTurns).toHaveLength(0);
+
+    // Also simulate post-restart waiting wake with personTurn=false and no active routine turn.
+    const restartedWake = h.manager.enqueueWebhook({
+      webhookId: "bg-hook", webhookName: "BG wake 2", prompt: "Wake 2",
+      botId: "maus-1", runOn: "maus", deliveryId: "bg2:terminal", receivedAt: Date.now(),
+      threadId: "thread-shared", resultsThreadId: "thread-shared", sameConversation: true,
+      eventSource: "background-work",
+    });
+    currentOwnerRunId = restartedWake.id;
+    await h.manager.tick();
+    h.options.hasPendingDelegations = () => true;
+    h.manager.handleRuntimeEvent({ eventId: "wake2-wait", provider: "fake", threadId: "thread-shared", createdAt: new Date().toISOString(), type: "turn.completed", ok: true });
+    currentOwnerRunId = undefined;
+    isPersonTurn = false;
+    expect((await h.manager.cancelRun(restartedWake.id))?.status).toBe("cancelled");
+    expect(h.interruptedTurns).toHaveLength(0);
+  });
+});
