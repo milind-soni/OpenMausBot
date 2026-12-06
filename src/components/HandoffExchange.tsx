@@ -184,7 +184,7 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
                       <div className="mb-1"><ClusterLabel bot={botOf(row.speaker)} name={row.speaker.name} color={row.speaker.color ?? ""} /></div>
                     )}
                     <div
-                      data-chat-bubble="simple"
+                      data-chat-bubble="simple" data-look={person ? "user-bubble" : "bot-bubble"}
                       title={new Date(row.at).toLocaleString(intlLocale())}
                       className={cn("chat-text w-fit", SIMPLE_BUBBLE_MAX,
                         person ? cn(SIMPLE_USER_BUBBLE, "whitespace-pre-wrap [overflow-wrap:anywhere] text-ink") : SIMPLE_BOT_BUBBLE,
