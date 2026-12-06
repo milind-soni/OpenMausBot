@@ -2278,6 +2278,7 @@
   "onboarding.tour.model-simple": "Nhấp vào tên bot ở phía trên để mở bảng của bot. Hướng dẫn, lịch và ứng dụng của bot nằm ở thẻ Chi tiết, và bạn có thể thay đổi bất cứ lúc nào.",
   "onboarding.tour.computer-simple": "Bot cũng có đôi tay. Bảng của bot cho biết nó làm việc ở đâu, và bạn có thể xem màn hình của nó khi làm việc. Hãy mở nó nhé.",
   "onboarding.tour.computer-browser": "Màn hình của bot. Chuyển đổi giữa desktop của bot và trình duyệt riêng của nó tại đây. Trình duyệt là nơi bot đọc web và điền biểu mẫu cho bạn.",
+  "onboarding.tour.computer-browser-simple": "Màn hình của bot. Hiển thị desktop của bot, hoặc trình duyệt riêng khi bot đọc web và điền biểu mẫu cho bạn.",
   "onboarding.tour.tools": "Menu Công cụ. Ứng dụng đã kết nối, Tự động hóa và sơ đồ team đều nằm ở đây. Hãy cùng mở nó.",
   "onboarding.tour.apps": "Ứng dụng đã kết nối. Gmail, Slack, GitHub, Notion và hàng trăm ứng dụng khác. Hãy cùng xem thử.",
   "onboarding.tour.apps-panel": "Marketplace. Đăng nhập vào một ứng dụng một lần và mọi bot đều có thể sử dụng ứng dụng đó như một công cụ. Chúng ta sẽ đóng phần này và tiếp tục.",

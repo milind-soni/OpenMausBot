@@ -3856,6 +3856,7 @@
   "onboarding.tour.model-simple": "Klik nama bot di atas untuk membuka panelnya. Instruksi, jadwal, dan aplikasinya ada di tab Detail, dan dapat Anda ubah kapan saja.",
   "onboarding.tour.computer-simple": "Bot dapat mengoperasikan komputer. Panel bot menampilkan tempatnya bekerja, dan Anda dapat memantau layarnya saat bot bekerja. Mari buka.",
   "onboarding.tour.computer-browser": "Ini layar bot. Beralihlah antara desktop dan browser miliknya di sini. Melalui browser, bot membaca web dan mengisi formulir untuk Anda.",
+  "onboarding.tour.computer-browser-simple": "Layar bot. Menampilkan desktopnya, atau browser miliknya saat ia membaca web dan mengisi formulir untuk Anda.",
   "onboarding.tour.tools": "Ini menu Alat. Aplikasi terhubung, Otomatisasi, dan peta tim tersedia di sini. Mari buka.",
   "onboarding.tour.apps": "Aplikasi terhubung. Gmail, Slack, GitHub, Notion, dan ratusan lainnya. Mari lihat.",
   "onboarding.tour.apps-panel": "Ini marketplace. Masuk ke suatu aplikasi sekali, lalu semua bot dapat menggunakannya sebagai alat. Kita tutup panel ini dan lanjutkan.",

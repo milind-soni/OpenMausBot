@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { KeyRound, Monitor } from "lucide-react";
 
-import { writeComputerPanelView, type ComputerPanelView } from "@/lib/computer-panel-view";
+import { askComputerPanelView } from "@/lib/computer-panel-focus";
+import type { ComputerPanelView } from "@/lib/computer-panel-view";
 import { t } from "@/lib/i18n";
 import type { Place } from "@/lib/place";
 import { placeHasIssue, worksOnSimpleLabel } from "@/lib/place-view";
@@ -33,7 +34,7 @@ const OFF_LABEL = () => t("place.off");
 export function useOpenComputer(bot: Pick<Bot, "id">) {
   const dispatch = useStoreDispatch();
   return (view: ComputerPanelView = "computer") => {
-    writeComputerPanelView(bot.id, view);
+    askComputerPanelView(bot.id, view);
     dispatch({ type: "toggleSettings", open: false });
     dispatch({ type: "toggleComputer", open: true });
   };

@@ -3835,6 +3835,7 @@
   "onboarding.tour.model-simple": "Clicca il nome del bot qui sopra per aprire il suo pannello. Istruzioni, pianificazioni e app sono nella scheda Dettagli, e puoi cambiarle quando vuoi.",
   "onboarding.tour.computer-simple": "I bot hanno le mani. Il pannello del bot mostra dove lavora e puoi guardare il suo schermo mentre procede. Apriamolo.",
   "onboarding.tour.computer-browser": "Lo schermo del bot. Qui passi dal suo desktop al suo browser. Nel browser legge il web e compila i moduli per te.",
+  "onboarding.tour.computer-browser-simple": "Lo schermo del bot. Mostra il suo desktop, o il suo browser mentre legge il web e compila moduli per te.",
   "onboarding.tour.tools": "Il menu Strumenti. App connesse, Automazioni e la mappa del team stanno tutte qui. Apriamolo.",
   "onboarding.tour.apps": "App connesse. Gmail, Slack, GitHub, Notion e centinaia di altre. Diamo un'occhiata.",
   "onboarding.tour.apps-panel": "Il marketplace. Accedi a un'app una volta e ogni bot può usarla come strumento. Chiudiamo e andiamo avanti.",

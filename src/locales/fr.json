@@ -1308,6 +1308,7 @@
   "onboarding.tour.model-simple": "Cliquez sur le nom du bot en haut pour ouvrir son panneau. Ses instructions, ses plannings et ses apps se trouvent dans l'onglet « Details », et vous pouvez les modifier à tout moment.",
   "onboarding.tour.computer-simple": "Les bots ont des mains. Le panneau du bot montre où il travaille, et vous pouvez suivre son écran pendant qu'il avance. Ouvrons-le.",
   "onboarding.tour.computer-browser": "L'écran du bot. Passez ici de son bureau à son propre navigateur. C'est dans le navigateur qu'il lit le web et remplit des formulaires pour vous.",
+  "onboarding.tour.computer-browser-simple": "L'écran du bot. Il montre son bureau, ou son propre navigateur pendant qu'il lit le web et remplit des formulaires pour vous.",
   "chief.addBotStarter": "J'aimerais un autre bot pour m'aider. Demande-moi ce qu'il doit faire.",
   "engineSetup.copyCommand": "Copier la commande",
   "engineSetup.sameMachine": "Installez et connectez-vous sur l’ordinateur qui exécute {app}, avec le même utilisateur. En connexion à distance, c’est la machine où il tourne — pas cet appareil. Choisissez ensuite « Vérifier à nouveau » ; inutile de redémarrer l’app.",

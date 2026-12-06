@@ -3739,6 +3739,7 @@
   "onboarding.tour.model-simple": "Clique no nome do bot aqui em cima para abrir o painel dele. As instruções, agendamentos e apps ficam na aba Detalhes, e você pode mudá-los quando quiser.",
   "onboarding.tour.computer-simple": "Os bots têm mãos. O painel do bot mostra onde ele trabalha, e você pode acompanhar a tela dele durante o trabalho. Vamos abrir.",
   "onboarding.tour.computer-browser": "A tela do bot. Alterne aqui entre o desktop e o navegador dele. No navegador, ele lê páginas da web e preenche formulários para você.",
+  "onboarding.tour.computer-browser-simple": "A tela do bot. Mostra o desktop dele, ou o navegador próprio enquanto ele lê a web e preenche formulários para você.",
   "onboarding.tour.tools": "O menu Ferramentas. Apps conectados, Automações e o mapa da equipe ficam todos nele. Vamos abrir.",
   "onboarding.tour.apps": "Apps conectados. Gmail, Slack, GitHub, Notion e centenas de outros. Vamos dar uma olhada.",
   "onboarding.tour.apps-panel": "O marketplace. Faça login em um app uma vez e todos os bots podem usá-lo como ferramenta. Vamos fechar e continuar.",

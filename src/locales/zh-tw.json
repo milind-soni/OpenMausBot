@@ -3360,6 +3360,7 @@
   "onboarding.tour.model-simple": "點選上方的機器人名稱即可開啟它的面板。它的指示、排程和應用程式都在「詳細資料」分頁中，你可以隨時修改。",
   "onboarding.tour.computer-simple": "機器人有手。機器人的面板會顯示它在哪裡工作，你還可以看著它的螢幕。我們來打開它。",
   "onboarding.tour.computer-browser": "機器人的螢幕。在這裡切換它的桌面與專屬瀏覽器。在瀏覽器裡，它會閱讀網頁並替你填寫表單。",
+  "onboarding.tour.computer-browser-simple": "機器人的螢幕。會顯示它的桌面，或在它閱讀網頁、替你填寫表單時顯示它的專屬瀏覽器。",
   "onboarding.tour.tools": "「工具」選單。已連線的應用程式、自動化與團隊地圖都在裡面。我們來打開它。",
   "onboarding.tour.apps": "已連線的應用程式。Gmail、Slack、GitHub、Notion，還有數百個其他服務。我們來看看。",
   "onboarding.tour.apps-panel": "應用程式市集。登入一次即可連線應用程式；每個機器人都有自己的「設定 → 存取權 → 已連線的應用程式」存取權設定。我們會關掉這個，繼續往下。",

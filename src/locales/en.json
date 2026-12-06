@@ -3930,6 +3930,7 @@
   "onboarding.tour.model-simple": "Click the bot's name up here to open its panel. Its instructions, schedules and apps are on the Details tab, and you can change them any time.",
   "onboarding.tour.computer-simple": "Bots have hands. The bot's panel shows where it works, and you can watch its screen as it goes. Let's open that.",
   "onboarding.tour.computer-browser": "The bot's screen. Switch between its desktop and its own browser here. The browser is where it reads the web and fills in forms for you.",
+  "onboarding.tour.computer-browser-simple": "The bot's screen. It shows its desktop, or its own browser while it reads the web and fills in forms for you.",
   "onboarding.tour.tools": "The Tools menu. Connected apps, Automations, and the team map all live behind it. Let's open it.",
   "onboarding.tour.apps": "Connected apps. Gmail, Slack, GitHub, Notion, and hundreds more. Let's have a look.",
   "onboarding.tour.apps-panel": "The marketplace. Sign in to an app once and every bot can use it as a tool. We'll close this and move on.",

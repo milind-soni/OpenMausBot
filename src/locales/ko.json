@@ -3043,6 +3043,7 @@
   "onboarding.tour.model-simple": "위쪽의 봇 이름을 누르면 패널이 열려요. 지침, 일정, 앱은 세부 정보 탭에 있고 언제든 바꿀 수 있어요.",
   "onboarding.tour.computer-simple": "봇에게는 손이 있어요. 봇의 패널에서 봇이 일하는 곳을 볼 수 있고, 진행하는 동안 화면을 지켜볼 수 있어요. 열어 볼까요.",
   "onboarding.tour.computer-browser": "봇의 화면이에요. 여기서 데스크톱과 봇 전용 브라우저를 오갈 수 있어요. 브라우저에서 봇이 웹을 읽고 대신 양식을 채워요.",
+  "onboarding.tour.computer-browser-simple": "봇의 화면이에요. 데스크톱을 보여 주거나, 봇이 웹을 읽고 양식을 채울 때는 봇 전용 브라우저를 보여 줘요.",
   "onboarding.tour.tools": "도구 메뉴예요. 연결된 앱, 자동화, 팀 맵이 모두 여기 있어요. 열어 볼까요.",
   "onboarding.tour.apps": "연결된 앱이에요. Gmail, Slack, GitHub, Notion 외에도 수백 가지가 있어요. 살펴볼까요.",
   "onboarding.tour.apps-panel": "마켓플레이스예요. 앱에 한 번만 로그인하면 모든 봇이 도구로 쓸 수 있어요. 이건 닫고 넘어갈게요.",

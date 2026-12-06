@@ -3,7 +3,7 @@
  * is a lazy screen, so the intent is recorded on open and taken by the panel's
  * first render, never by a timer on the opener's side. */
 import { useEffect, useRef, type RefObject } from "react";
-import { writeComputerPanelView } from "./computer-panel-view";
+import { writeComputerPanelView, type ComputerPanelView } from "./computer-panel-view";
 
 export type ComputerPanelOpen = {
   botId: string;
@@ -22,6 +22,11 @@ export function rememberComputerPanelOpen(open: ComputerPanelOpen): void {
   opener = { botId: open.botId, element: open.opener };
   pendingTabFocus = open.tabs ? open.botId : null;
   pendingBrowserView = open.browser ? open.botId : null;
+}
+
+export function askComputerPanelView(botId: string, view: ComputerPanelView): void {
+  writeComputerPanelView(botId, view);
+  pendingBrowserView = view === "browser" ? botId : null;
 }
 
 /** Opens the bot's panel on one view, whatever was viewed last. */
@@ -56,10 +61,10 @@ function entryTab(root: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-/** The first thing a keyboard user should reach: the active tab, or the close
+/** The first thing a keyboard user should reach: the active tab, or the close or back
  * button when the panel has no tab row. */
 export function focusComputerPanelEntry(root: HTMLElement | null): void {
-  (entryTab(root) ?? root?.querySelector<HTMLElement>("[data-computer-panel-close]"))?.focus();
+  (entryTab(root) ?? root?.querySelector<HTMLElement>("[data-computer-panel-close], [data-computer-panel-back]"))?.focus();
 }
 
 /** A panel's side of the hand-off: the one-shot intent is taken on the first
