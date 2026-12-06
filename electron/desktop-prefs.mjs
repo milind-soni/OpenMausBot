@@ -15,7 +15,7 @@ export { DESKTOP_PORTS } from "./desktop-ports.mjs";
  * retired: this app shows no such card, but a Cloud on an older version still asks, and a desktop that closed the card
  * goes on answering that it was seen. */
 export const DESKTOP_NOTICES = Object.freeze(["whats-new-2026-11", "boat-credit-2026-11", "grok-move-2026-11", "modelgo-offer-2026-11", "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c",
-  "modelgo-offer-2026-12", "cloud-offer-2026-12"]);
+  "modelgo-offer-2026-12", "cloud-offer-2026-12", "whats-new-2026-12"]);
 const WHATS_NEW = DESKTOP_NOTICES[0];
 /** A card from the project's announcements file someone closed (src/lib/announcements.ts), and the last day a sponsor's
  * card was shown: kept beside the fixed notices, the newest few only. */
@@ -66,11 +66,12 @@ function parse(raw) {
   const quickAsks = record.quickAsks && typeof record.quickAsks === "object" && !Array.isArray(record.quickAsks)
     ? Object.fromEntries(Object.entries(record.quickAsks).flatMap(([server, chat]) => { const parsed = parseChat(chat); return parsed ? [[server, parsed]] : []; }))
     : {};
-  // Security: with usage analytics off, its id and its last active day are not kept, whatever the file says.
+  // Security: with usage data off, its id is not kept, whatever the file says.
   const analyticsOn = record.analytics !== false;
   return { seen, ...(typeof record.analytics === "boolean" ? { analytics: record.analytics } : {}),
     ...(analyticsOn && typeof record.analyticsId === "string" && INSTALL_ID.test(record.analyticsId) ? { analyticsId: record.analyticsId } : {}),
-    ...(analyticsOn && typeof record.activeDay === "string" && LOCAL_DAY.test(record.activeDay) ? { activeDay: record.activeDay } : {}),
+    ...(typeof record.checkinId === "string" && INSTALL_ID.test(record.checkinId) ? { checkinId: record.checkinId } : {}),
+    ...(typeof record.activeDay === "string" && LOCAL_DAY.test(record.activeDay) ? { activeDay: record.activeDay } : {}),
     ...(isLanguage(record.language) ? { language: record.language } : {}),
     ...(typeof record.installId === "string" && INSTALL_ID.test(record.installId) ? { installId: record.installId } : {}),
     ...(updatesConsent ? { updatesConsent } : {}),
@@ -118,9 +119,10 @@ export function createDesktopPrefs({ read, write }) {
     },
     /** null until a choice is saved. */
     analytics: () => current().analytics ?? null,
-    /** Security: turning the switch off deletes the analytics id and the day; turning it on again starts a new id. */
+    /** Security: turning the switch off deletes the analytics id; turning it on again starts a new id. The daily
+     * check-in keeps its own id and day: it has a switch of its own. */
     setAnalytics(enabled) {
-      const { analyticsId: _id, activeDay: _day, ...rest } = current();
+      const { analyticsId: _id, ...rest } = current();
       save(enabled === true ? { ...current(), analytics: true } : { ...rest, analytics: false });
     },
     /**
@@ -136,11 +138,27 @@ export function createDesktopPrefs({ read, write }) {
       save({ ...saved, analyticsId });
       return analyticsId;
     },
-    /** The last local day (YYYY-MM-DD) the app itself reported use; null before any, and with the switch off. */
-    activeDay: () => (current().analytics === false ? null : current().activeDay ?? null),
+    /**
+     * The daily check-in's own name for this install (desktop-active.mjs): random, made on first use, from nothing of the
+     * computer or the person, and never the analytics id, so turning usage data off leaves it and the check-in alone.
+     */
+    checkinId() {
+      const saved = current();
+      if (saved.checkinId) return saved.checkinId;
+      const checkinId = randomBytes(24).toString("base64url");
+      save({ ...saved, checkinId });
+      return checkinId;
+    },
+    /** Security: the daily check-in turned off deletes its id and its day; turned on again, it starts a new id. */
+    forgetCheckin() {
+      const { checkinId, activeDay, ...rest } = current();
+      if (checkinId !== undefined || activeDay !== undefined) save(rest);
+    },
+    /** The last local day (YYYY-MM-DD) the app itself checked in; null before any. */
+    activeDay: () => current().activeDay ?? null,
     setActiveDay(day) {
       const saved = current();
-      if (saved.analytics !== false && typeof day === "string" && LOCAL_DAY.test(day) && saved.activeDay !== day) save({ ...saved, activeDay: day });
+      if (typeof day === "string" && LOCAL_DAY.test(day) && saved.activeDay !== day) save({ ...saved, activeDay: day });
     },
     /** null until a language is picked; "" is a pick too: follow the system. */
     language: () => current().language ?? null,
@@ -211,8 +229,9 @@ export function createDesktopPrefs({ read, write }) {
  * `onLanguage(language)`: tells main, which draws its menus, tray and dialogs in it. `onShown(language, sender)`: the
  * language a page of the window shows, which main's words follow while nothing is picked. `prefs`: the record main reads too.
  * `silenced()`: this run sends no analytics whatever the switch says (launch-analytics.mjs analyticsSilenced).
+ * `analyticsChosen()`: this computer's page saved the usage-data choice.
  */
-export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page, cloudOffered, cloudAccount, localConfig = () => null, languageChanged = () => {}, onLanguage = () => {}, onShown = () => {}, frame = null, silenced = () => false, now = Date.now, systemName = accountFullName }) {
+export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page, cloudOffered, cloudAccount, localConfig = () => null, languageChanged = () => {}, onLanguage = () => {}, onShown = () => {}, frame = null, silenced = () => false, analyticsChosen = () => {}, now = Date.now, systemName = accountFullName }) {
   let prefs = given ?? null;
   const store = () => prefs ??= createDesktopPrefs({ read, write });
   const from = (channel, pages, handler) => (event, ...args) => {
@@ -246,7 +265,10 @@ export function registerDesktopPrefs({ prefs: given, ipcMain, read, write, page,
   ipcMain.on("desktop-analytics:id", event => {
     try { event.returnValue = page(event) === "local" && !silenced() ? store().analyticsId() : null; } catch { event.returnValue = null; }
   });
-  ipcMain.handle("desktop-analytics:set", from("desktop-analytics:set", ["local"], (_, enabled) => { store().setAnalytics(enabled === true); }));
+  ipcMain.handle("desktop-analytics:set", from("desktop-analytics:set", ["local"], (_, enabled) => {
+    store().setAnalytics(enabled === true);
+    try { analyticsChosen(); } catch {}
+  }));
   ipcMain.on("desktop-language:read", event => {
     try { event.returnValue = page(event) ? store().language() : null; } catch { event.returnValue = null; }
   });

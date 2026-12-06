@@ -183,7 +183,7 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     // there with no shell and no writes outside its working folder, and was told why. Nothing asked the person.
     const drafted = computer.providerTurns().filter((turn) => turn.botId === writer.id).at(-1);
     expect(drafted).toMatchObject({ permissionMode: "acceptEdits", restricted: true });
-    expect(JSON.stringify(drafted.prompt)).toContain("Running commands on this computer is off for work from My Cloud");
+    expect(JSON.stringify(drafted.prompt)).toContain("Running commands on this server is off for work from My server");
     expect(JSON.stringify(drafted.evidence)).toContain("it may not change settings, add tools, or start or schedule work outside this conversation");
     expect(drafted.approval).toMatchObject({ behavior: "deny" });
     const workHere = (await computer.api("GET", "/api/bots")).bots.find((bot: any) => bot.id === writer.id).tasks.find((task: any) => /Atlas/.test(task.title ?? ""));
@@ -222,7 +222,7 @@ it("a bot on the computer and a bot on the person's own server hand each other w
     // does, though the person's own line started the round.
     const confirmed = computer.providerTurns().filter((turn) => turn.botId === writer.id).at(-1);
     expect(confirmed).toMatchObject({ permissionMode: "acceptEdits", restricted: true });
-    expect(JSON.stringify(confirmed.prompt)).toContain("Running commands on this computer is off for work from My Cloud");
+    expect(JSON.stringify(confirmed.prompt)).toContain("Running commands on this server is off for work from My server");
     const roomWork = (await home.api("GET", "/api/bots")).bots.find((bot: any) => bot.id === atlas.id).tasks.find((task: any) => task.title === "@Launch · work");
     expect(roomWork, "the room's turns run in one thread of their own on the server").toBeTruthy();
     const read = (await home.messages(roomWork.threadId)).map((message) => message.text ?? "").join("\n");

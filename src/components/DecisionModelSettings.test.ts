@@ -7,7 +7,7 @@ import { DecisionModelSettings, deciderFailureText, helpersStatusLine } from "./
 import { Switch } from "./SettingsPrimitives";
 
 const fixture = vi.hoisted(() => ({
-  values: [] as unknown[], index: 0, effects: [] as Array<() => unknown>,
+  values: [] as unknown[], index: 0, effects: [] as Array<() => unknown>, own: 0,
   config: null as ConfigStatus | null,
   api: vi.fn(), dispatch: vi.fn(),
 }));
@@ -36,7 +36,7 @@ function nodes(value: ReactNode): Node[] {
 }
 function render() {
   let tree: ReactNode = null;
-  function Capture() { fixture.index = 0; fixture.effects = []; tree = DecisionModelSettings(); return tree; }
+  function Capture() { fixture.index = 0; fixture.effects = []; tree = DecisionModelSettings(); fixture.own = fixture.effects.length; return tree; }
   const html = renderToStaticMarkup(createElement(Capture));
   const all = nodes(tree);
   const byTestId = (id: string) => all.filter((node) => node.props["data-testid"] === id);
@@ -109,7 +109,7 @@ describe("DecisionModelSettings", () => {
     expect(optionsOf(view.provider!)).toEqual(["jev", "openrouter", "custom"]);
     expect(view.html).toContain("TypeSafe Jev");
     expect(view.model).toBeUndefined();
-    expect(fixture.effects).toHaveLength(1);
+    expect(fixture.own, "its own effects, not its dropdowns'").toBe(1);
     runEffects();
     expect(fixture.api).not.toHaveBeenCalled();
   });

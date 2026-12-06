@@ -1,6 +1,6 @@
 import type { SettingsPageId } from "../settings-index";
 import { AccountPage, PlanPage } from "./AccountPages";
-import { AppPage, AppearancePage, GeneralPage } from "./AppPages";
+import { AppPage, AppearancePage, GeneralPage, PrivacyPage } from "./AppPages";
 import { DataPage, ImportExportPage, InstallationsPage, PeoplePage, SpendingPage, VaultPage } from "./DataPages";
 import { DevicesPage } from "./DevicesPage";
 import { FeaturesPage } from "./FeaturesPage";
@@ -25,6 +25,7 @@ const PAGES: Record<SettingsPageId, () => React.ReactNode> = {
   app: AppPage,
   general: GeneralPage,
   appearance: AppearancePage,
+  privacy: PrivacyPage,
   features: FeaturesPage,
 };
 
