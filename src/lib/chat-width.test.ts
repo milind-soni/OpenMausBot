@@ -31,8 +31,17 @@ describe("chat width", () => {
     const body = css.match(/:root\s*\{\s*(--chat-bubble-max[^}]*)\}/)?.[1] ?? "";
     expect(body).toMatch(/--chat-bubble-max:\s*35rem/);
     expect(body).toMatch(/--chat-bubble-pct:\s*80%/);
+    expect(body).toMatch(/--chat-bubble-inset:\s*82px/);
     expect(body).toMatch(/--chat-card-pct:\s*88%/);
     expect(body).toMatch(/--chat-column-max:\s*60rem/);
+  });
+
+  it("widens phone bubbles and formatted replies below 768px while keeping user bubbles indented", () => {
+    const normalized = css.replace(/\r\n/g, "\n");
+    const phone = normalized.match(/@media \(max-width: 767\.98px\) \{\n  :root \{\n    --chat-bubble-inset:[^]*?\n\}/)?.[0] ?? "";
+    expect(phone).toMatch(/:root \{\s*--chat-bubble-inset:\s*12px;/);
+    expect(phone).toMatch(/:root:not\(\[data-chat-width\]\) \{\s*--chat-bubble-pct:\s*96%;\s*--chat-card-pct:\s*100%;/);
+    expect(phone).toMatch(/:root:not\(\[data-chat-width\]\) \[data-look="user-bubble"\] \{\s*--chat-bubble-pct:\s*88%;\s*--chat-bubble-inset:\s*44px;/);
   });
 
   it("gives every non-default width a stylesheet block that sets the bubble variables", () => {

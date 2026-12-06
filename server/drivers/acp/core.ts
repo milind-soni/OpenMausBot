@@ -12,7 +12,7 @@ import { answerClientFileRequest } from "./client-file-request.ts"; import { loa
 import { createHash } from "node:crypto";
 
 import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, stripCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../../config.ts";
-import { openStartupModelCatalog } from "../../startup-model-catalog.ts";
+import { openStartupModelCatalog, startupRefreshNow } from "../../startup-model-catalog.ts";
 import { acpModelCatalog } from "./model-catalog.ts";
 import { acpDiscoveryProblem } from "./custom-model-catalog.ts";
 import { decodeInjectId } from "../local-inject.ts";
@@ -124,6 +124,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   ): ModelCatalog | Promise<ModelCatalog>;
   /** Some managed agents are not probed at app startup; their Refresh is the only lookup. */
   resolveModelsOnCreate?: boolean;
+  modelConfigMtimeMs?(environment: Record<string, string | undefined>): number | undefined;
   /** Native-protocol log label, e.g. "grok.acp". */
   nativeSource: string;
   /** Whether models behind this CLI can consume a referenced image. */
@@ -359,10 +360,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           use: (saved) => { catalog.models = saved; startupSaved = true; },
           current: () => catalog.models,
           refresh: refreshModels,
+          modelConfigMtimeMs: () => support.modelConfigMtimeMs?.(childEnv()),
         }))?.pending ?? null;
-      } else if (support.resolveModelsOnCreate !== false) {
-        await refreshModels();
-      }
+      } else if (support.resolveModelsOnCreate !== false) await refreshModels();
       const startup = startupRefresh({ enabled: support.modelListStandsIn === true, room: roomForReadBeside, pending: startupModelRefresh, saved: () => startupSaved, catalog: () => catalog.models, normalize: support.normalizeSessionSelection });
       const deviceSignIn = support.deviceSignIn ? new DeviceAuthController(support.deviceSignIn, { cli: config.cli, environment: () => childEnv(), onAuthenticated: refreshModels }) : null;
       const browserSignIn = support.browserSignIn ? new AcpBrowserAuth(support.browserSignIn, { cli: config.cli, engine: DRIVER_KIND, environment: () => childEnv(), onAuthenticated: refreshModels }) : null;
@@ -844,7 +844,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         requireAvailable();
         // A saved list that offers this turn's model stands in while the startup read runs (startup-refresh.ts).
         const standIn = startup.standsIn(turn), startedAt = Date.now();
-        if (startupModelRefresh && !standIn) { await startupModelRefresh; requireAvailable(); }
+        if (startupModelRefresh && !standIn) { await startupRefreshNow(startupModelRefresh); requireAvailable(); }
         const modelsWaitedMs = Date.now() - startedAt;
         await backgroundEnds.get(turn.threadId); requireAvailable();
         const parsedScope = parseToolScope(turn.toolScope);

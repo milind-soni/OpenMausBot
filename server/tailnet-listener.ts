@@ -64,14 +64,17 @@ export function readTailnetShare(
 }
 
 /** `OMB_TAILNET_NAME`, set by `openmausbot serve --tailscale`, follows Tailscale's interface. With `OMB_TAILNET_SERVED`
- * (the HTTPS origin `tailscale serve` gives it) nothing is bound; `OMB_TAILNET_ADDRESSES` (a comma list) pins the addresses.
+ * (the HTTPS origin `tailscale serve` gives it) nothing is bound on 443, and on another port (8443, 10000) the interface is
+ * listened on too; `OMB_TAILNET_ADDRESSES` (a comma list) pins the addresses.
  * Set `OMB_TAILNET_CUSTOM_DOMAIN=1` to allow Headscale / custom MagicDNS suffixes. */
 export function tailnetShareFromEnv(env: NodeJS.ProcessEnv): TailnetShareConfig | null {
   if (!env.OMB_TAILNET_NAME) return null;
   const addresses = env.OMB_TAILNET_ADDRESSES?.split(",").map((part) => part.trim()).filter(Boolean);
   const allowCustomDomain = env.OMB_TAILNET_CUSTOM_DOMAIN === "1" || env.OMB_TAILNET_CUSTOM_DOMAIN === "true";
+  // readTailnetShare keeps `addresses: "interface"` beside a served origin only when that origin has a port of its own.
+  const listen = addresses?.length ? { addresses } : env.OMB_TAILNET_SERVED ? { addresses: "interface" } : {};
   return readTailnetShare(
-    { name: env.OMB_TAILNET_NAME, ...(env.OMB_TAILNET_SERVED ? { served: env.OMB_TAILNET_SERVED } : {}), ...(addresses?.length ? { addresses } : {}) },
+    { name: env.OMB_TAILNET_NAME, ...(env.OMB_TAILNET_SERVED ? { served: env.OMB_TAILNET_SERVED } : {}), ...listen },
     env.OMB_TEST_TAILNET_STAND_IN ?? process.env.OMB_TEST_TAILNET_STAND_IN,
     { allowCustomDomain },
   );
@@ -115,6 +118,8 @@ export function createTailnetShare(options: TailnetShareOptions) {
   const connections = new WeakMap<Server, Set<Socket>>();
   let allowed: ReadonlySet<string> = new Set();
   let error: string | null = null;
+  /** The last error written to the log: the follow loop re-binds every 15 s, so the same failure is logged once. */
+  let loggedError: string | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let applying = Promise.resolve();
   let tellParent: ((answer: object) => void) | null = null;
@@ -197,7 +202,8 @@ export function createTailnetShare(options: TailnetShareOptions) {
     error = config && "addresses" in config && listening().length === 0
       ? failures.length ? `could not listen on the tailnet (${failures.join("; ")})` : "Tailscale's interface has no address on this computer"
       : failures.length ? `could not listen on ${failures.join("; ")}` : null;
-    if (error) log(`tailnet: ${error}`);
+    if (error && error !== loggedError) log(`tailnet: ${error}`);
+    loggedError = error;
   }
 
   function follow(config: TailnetShareConfig | null) {
@@ -253,6 +259,7 @@ export function createTailnetShare(options: TailnetShareOptions) {
       listeners = new Map();
       covered = [];
       allowed = new Set();
+      loggedError = null;
       await Promise.all(open.map(close));
     },
   };

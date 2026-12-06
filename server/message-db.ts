@@ -486,11 +486,7 @@ export function openRescueMessages(): Array<{ threadId: string; message: Message
 }
 
 export function openSubagentMessages(): Array<{ threadId: string; message: Message }> {
-  const rows = prepared(
-      "SELECT thread_id, json FROM messages WHERE kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'",
-    )
-    .all() as Array<{ thread_id: string; json: string }>;
-  return rows.map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
+  return (prepared("SELECT thread_id, json FROM messages WHERE kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'").all() as Array<{ thread_id: string; json: string }>).map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
 }
 
 const MULTI_EXECUTE_INPUT = "CASE WHEN json_extract(json, '$.tool.name') LIKE '%MULTI\\_EXECUTE%' ESCAPE '\\' THEN json_extract(json, '$.tool.input') END AS input";
@@ -684,12 +680,15 @@ export function appDocRefs(): string[] {
   return rows.flatMap((row) => (typeof row.doc === "string" && row.doc ? [row.doc] : []));
 }
 
-/** Pages shown with show_html `live`, newest first: the rows a server picks up again after a restart. */
+/** Pages shown with show_html `live`, newest first: the rows a server picks up again after a restart. Without INDEXED BY,
+ * ORDER BY rowid makes SQLite (3.53, 3.54) read the whole table backwards instead of the app rows' index. */
+export const LIVE_APP_ROWS_SQL = "SELECT thread_id AS threadId, id AS messageId FROM messages INDEXED BY messages_app WHERE kind = 'app' AND json_extract(json, '$.app.live') = 1 ORDER BY rowid DESC LIMIT ?";
 export function liveAppRows(limit = 100): Array<{ threadId: string; messageId: string }> {
-  return prepared("SELECT thread_id AS threadId, id AS messageId FROM messages WHERE kind = 'app' AND json_extract(json, '$.app.live') = 1 ORDER BY rowid DESC LIMIT ?").all(limit) as Array<{ threadId: string; messageId: string }>;
+  return prepared(LIVE_APP_ROWS_SQL).all(limit) as Array<{ threadId: string; messageId: string }>;
 }
 
 export const attachmentNameIndex = createAttachmentNameIndex({ prepare: (sql) => prepared(sql) }); // threadsReferencing's stored upload names; exported so tests can count builds
+/** Builds threadsReferencing's index of stored upload names, letting the server answer meanwhile; null once it is built. */ export const attachmentNamesReady = (): Promise<void> | null => attachmentNameIndex.ready();
 export function threadsReferencing(fragment: string): string[] {
   if (!fragment) return []; if (STORED_UPLOAD_NAME.test(fragment)) return attachmentNameIndex.threadsFor(fragment);
   return (prepared("SELECT DISTINCT thread_id FROM messages WHERE instr(json, ?) > 0").all(fragment) as Array<{ thread_id: string }>).map((row) => row.thread_id);

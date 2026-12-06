@@ -8,6 +8,7 @@ import "./server-line-packs.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { createOutsideLineage, type OutsideLineageDeps } from "./host/outside-lineage.ts";
+import { closeMessageDb } from "./message-db.ts";
 import { commitRegistryChange } from "./registry-save.ts";
 import type { RoutineRun } from "./routines.ts";
 import { Store, type BotRecord } from "./store.ts";
@@ -253,6 +254,8 @@ describe("settling what came in from outside at start", () => {
     const markedOneByOne = lineageOver(one.store);
     for (const run of one.runs) if (run.threadId && run.triggerSource === "webhook") markedOneByOne.mark(run.threadId);
     const oneByOne = readFileSync(join(DATA_DIR, "bots.json"), "utf8");
+    // Windows will not remove a folder holding an open SQLite database: the first store left messages.db open.
+    closeMessageDb();
     rmSync(DATA_DIR, { recursive: true, force: true });
 
     const { store, bot, threads, runs } = storeWithRuns(40);
