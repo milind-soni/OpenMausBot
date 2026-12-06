@@ -114,6 +114,8 @@ export interface BrowserHostDeps {
   /** A personal Cloud only: a bot's browser opens in the Cloud's browser sandbox (server/cloud-browser), the home's
    * otherwise. `used`: the cloud computers' idle path, which times the sandbox too. */
   cloudBrowser?: { used(owner: string, windowMs: number): void; folder?(botId: string): string | null };
+  /** True while the person drives the bot's own local desktop; a visible macOS lane must not open under their hands. */
+  desktopHeld?(botId: string): boolean;
 }
 
 /** The lent computer's connection for a browser's pages, under the rule for everything it lends: only while the last
@@ -205,6 +207,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     language: deps.language,
     cloudDisplay: () => cloudDisplayWanted(cfg, host),
     macWindows: () => cfg.browserEngine?.macWindows,
+    desktopHeld: deps.desktopHeld,
     held: (session) => !turnResources.free(`browser:${session}`),
     log: (line) => console.warn(line),
   });

@@ -66,6 +66,8 @@ export interface ChromeEngineOptions {
   cloudDisplay?(): boolean;
   /** Opt-in macOS visible browser windows on a selected display. */
   macWindows?(): MacWindowsConfig | null | undefined;
+  /** True while the person drives the bot's own local desktop: a visible lane must not open under their hands. */
+  desktopHeld?(botId: string): boolean;
   /** Finds a usable bubblewrap; tests pass their own. */
   probeBwrap?: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string | null;
   log?: (line: string) => void;
@@ -134,6 +136,8 @@ export class ChromeEngine {
       macWindow: async (key) => {
         const mw = this.#options.macWindows?.();
         if (!(mw?.enabled === true && options.host === "desktop" && platform === "darwin")) return null;
+        const botId = key.startsWith("bot:") ? key.slice(4) : null;
+        if (botId !== null && this.#options.desktopHeld?.(botId) === true) return null;
         return this.macWindows.acquire(key, mw.slots);
       },
       displayFailed: (reason) => {

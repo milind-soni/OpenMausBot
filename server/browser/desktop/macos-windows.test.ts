@@ -103,6 +103,32 @@ describe("MacWindowPool", () => {
     expect(c?.slotIndex).toBe(0);
   });
 
+  it("cancels a pending acquisition when takeover stops the lanes", async () => {
+    let finishDisplays: () => void = () => {};
+    const pool = new MacWindowPool({
+      maxSlots: 2,
+      displays: () => new Promise((resolve) => { finishDisplays = () => resolve(DISPLAYS); }),
+    });
+    const pending = pool.acquire("bot:a");
+    await pool.stopAll(async () => {});
+    finishDisplays();
+    expect(await pending).toBeNull();
+    expect(pool.activeKeys()).toEqual([]);
+  });
+
+  it("defers a wider layout until open lanes close, so lanes never overlap", async () => {
+    const pool = new MacWindowPool({ maxSlots: 2, displays: async () => DISPLAYS });
+    const full = await pool.acquire("bot:a", 1);
+    expect(full?.bounds).toEqual(DISPLAYS[0]!.visibleFrame);
+    expect(await pool.acquire("bot:b", 2)).toBeNull();
+    await pool.release("bot:a", () => true);
+    const left = await pool.acquire("bot:a", 2);
+    const right = await pool.acquire("bot:b", 2);
+    expect(left?.bounds).toEqual(slotBoundsForDisplay(DISPLAYS[0]!, 2)[0]);
+    expect(right?.bounds).toEqual(slotBoundsForDisplay(DISPLAYS[0]!, 2)[1]);
+    expect(left!.bounds.left + left!.bounds.width).toBeLessThan(right!.bounds.left);
+  });
+
   it("stops both active visible lanes on full desktop takeover", async () => {
     const pool = new MacWindowPool({ maxSlots: 2, displays: async () => DISPLAYS });
     await pool.acquire("bot:a");

@@ -80,6 +80,8 @@ export interface ConfigRouteDeps {
   closeBrowser(session: string, spec: { command: string; env: Record<string, string> }): Promise<boolean>;
   /** After browserEngine.engine changed: closes the viewers and the browsers the other engine ran. */
   browserEngineSwitched(): void;
+  /** After browserEngine.macWindows was disabled: closes only the visible macOS browser lanes. */
+  stopVisibleBrowserLanes?(): Promise<void> | void;
   decider: Pick<Decider, "testKey">;
   sharedComputers: Pick<SharedComputers, "close">;
   sharedComputerControl: Pick<SharedComputerControl, "close">;
@@ -149,7 +151,7 @@ function vpsEnvironmentFilter(): string | null {
 export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
   const {
     store, cfg, registry, sessions, browserCleanup, browserLive, browserRuntime, usedBrowserSessions, decider,
-    closeBrowser, browserEngineSwitched, sharedComputers, sharedComputerControl, hostedModels, cloudHome: CLOUD_HOME, composioProjectShared, lendingEnabled, providerConfigs,
+    closeBrowser, browserEngineSwitched, stopVisibleBrowserLanes, sharedComputers, sharedComputerControl, hostedModels, cloudHome: CLOUD_HOME, composioProjectShared, lendingEnabled, providerConfigs,
     vpsIdleMs, vpsIdles, localVmIdleMs, localVmIdles, localVmActiveThreads, localVmLifecycleBusy, localVmImageBusy, localVmModeChangeBusy, localVmModeChanging,
     providerConfigBusy, computerProviderConfigTransitions, managedBoatOwners, providerOperationConflict,
     perBotLocalVmCountForModeChange, checkedModelSelection, policyModelRefusal, browserSessionSpec, configStatus,
@@ -261,7 +263,10 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const disablingBuiltInBrowser = patch.features?.browser === false && builtInBrowserEnabled(cfg);
       const switchingBrowserEngine = patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg);
-      const disablingMacWindows = patch.browserEngine?.macWindows !== undefined && patch.browserEngine.macWindows?.enabled !== true && cfg.browserEngine?.macWindows?.enabled === true;
+      const nextMacWindowsEnabled = patch.browserEngine?.macWindows === undefined
+        ? cfg.browserEngine?.macWindows?.enabled === true
+        : patch.browserEngine.macWindows === null ? false : patch.browserEngine.macWindows.enabled ?? cfg.browserEngine?.macWindows?.enabled === true;
+      const disablingMacWindows = cfg.browserEngine?.macWindows?.enabled === true && !nextMacWindowsEnabled;
       const removedBrowserProfileIds = patch.browserProfiles === undefined
         ? []
         : (cfg.browserProfiles ?? [])
@@ -736,7 +741,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         sharedComputerControl.close();
       }
       if (disablingBuiltInBrowser) browserLive.closeAll();
-      if (switchingBrowserEngine || disablingMacWindows) browserEngineSwitched();
+      if (switchingBrowserEngine) browserEngineSwitched();
+      if (disablingMacWindows) void stopVisibleBrowserLanes?.();
       for (const request of browserCleanupRequests) {
         if (request.kind === "profile") browserLive.closeForSession(browserSessionId("", request.partitionId));
       }

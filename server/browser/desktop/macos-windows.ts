@@ -179,6 +179,8 @@ export class MacWindowPool {
   readonly #maxSlots: number;
   readonly #slots: SlotEntry[];
   readonly #options: MacWindowPoolOptions;
+  /** Columns the open lanes were laid out with: a new layout is deferred until they close. */
+  #columns = 0;
 
   constructor(options: MacWindowPoolOptions = {}) {
     this.#maxSlots = Math.max(1, Math.min(2, options.maxSlots ?? 2));
@@ -225,17 +227,26 @@ export class MacWindowPool {
     }
     if (freeIndex < 0) return null;
 
+    // An open lane keeps the columns it was laid out with; a wider layout waits until it closes.
+    const open = this.#slots.some((entry) => entry.state === "occupied");
+    if (open && this.#columns < limit) return null;
+    const columns = open ? this.#columns : limit;
+
     // Occupied before the await: two callers must never be handed the same slot.
     this.#slots[freeIndex] = { state: "cleaning", key };
     try {
       const displays = await (this.#options.displays ?? (() => listMacDisplays()))();
+      const pending = this.#slots[freeIndex];
+      if (pending?.state !== "cleaning" || pending.key !== key) return null;
       const display = selectMacDisplay(displays, this.#options.displayId?.());
-      const layout = slotBoundsForDisplay(display, limit);
+      const layout = slotBoundsForDisplay(display, columns);
       const bounds = layout[freeIndex] ?? layout[0]!;
+      this.#columns = columns;
       this.#slots[freeIndex] = { state: "occupied", key, display, bounds };
       return this.#handle(freeIndex, key, display, bounds);
     } catch (error) {
       this.#slots[freeIndex] = { state: "free" };
+      if (!this.#slots.some((entry) => entry.state === "occupied")) this.#columns = 0;
       throw error;
     }
   }
@@ -269,12 +280,19 @@ export class MacWindowPool {
     if (current?.state === "cleaning" && current.key === key) {
       this.#slots[index] = clean ? { state: "free" } : { state: "dirty", key };
     }
+    if (!this.#slots.some((entry) => entry.state === "occupied")) this.#columns = 0;
     return clean;
   }
 
   async stopAll(closeLane: (key: string) => Promise<void>): Promise<void> {
-    const keys = this.activeKeys();
-    await Promise.allSettled(keys.map((key) => closeLane(key)));
+    const occupied: string[] = [];
+    for (let i = 0; i < this.#slots.length; i++) {
+      const entry = this.#slots[i]!;
+      if (entry.state === "occupied") occupied.push(entry.key);
+      else if (entry.state === "cleaning") this.#slots[i] = { state: "free" };
+    }
+    await Promise.allSettled(occupied.map((key) => closeLane(key)));
+    if (!this.#slots.some((entry) => entry.state === "occupied")) this.#columns = 0;
   }
 
   snapshot(): Array<{ slotIndex: number; state: SlotEntry["state"]; key?: string }> {

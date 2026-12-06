@@ -2353,7 +2353,7 @@ const {
   browserRuntime, browserLive, usedBrowserSessions, browserSweep, temporaryBrowserSessions,
   currentBrowserSession, forgetTemporaryBrowser, myChromeAvailable, browserProfilesForStatus, usesMyChrome, lentChromeSummary, browserSessionSpec, browserIntegration,
   browserReady, currentBrowserSpec, loginInput, browserSystemPrompt, closeBrowser, browserEngineSwitched, eraseDeletedBrowser, engineSummary, browserSessionsOf, signedInSitesTarget, uploadPaths, eraseAudienceBrowsers, browserOwners, closeCapBrowsers, browserPageUrl, stopVisibleBrowserLanes, cloudBrowserBusy, cloudBrowserReport, signInBackupRoutes,
-} = createBrowserHost({ cloudBrowser: CLOUD_PERSONAL ? { used: (owner, windowMs) => cloudComputerPower.used(owner, windowMs), folder: (botId) => { const bot = store.bot(botId); return bot ? bot.cwd || workspaceDir(bot.id) : null; } } : undefined, cfg, language: appLanguage, store: () => store, turnResources, activeInternalGenerationByThread, mintInternalCapability, DESKTOP_MANAGED, CLOUD_HOME, HOSTED_WORKSPACE, PORT, engineMemory, audienceOf: teamHost.browserAudience, ...(CLOUD_TEAM ? { browserBox: (fd: number, ro: readonly string[]) => botBox.browserBox(fd, ro) } : {}), lendRefusal: (turn) => cloudLendingRefusal({ botId: store.botByThread(turn.threadId)?.id ?? "", threadId: turn.threadId, generation: turn.generation }), device: (_session, turn) => { const s = turnTypingSession(turn); return deviceLinks.route(CLOUD_HOME_LENDER, s ? { session: s } : undefined) ?? sharedComputers.internetAway(CLOUD_HOME_LENDER) ?? { unshared: true as const }; }, lentChrome: CLOUD_PERSONAL ? { route: (turn) => { const s = turnTypingSession(turn); return deviceLinks.chromeRoute(CLOUD_HOME_LENDER, s ? { session: s } : undefined); }, lender: (turn) => sharedComputers.chromeLender(CLOUD_HOME_LENDER, turnTypingSession(turn)) } : undefined });
+} = createBrowserHost({ cloudBrowser: CLOUD_PERSONAL ? { used: (owner, windowMs) => cloudComputerPower.used(owner, windowMs), folder: (botId) => { const bot = store.bot(botId); return bot ? bot.cwd || workspaceDir(bot.id) : null; } } : undefined, cfg, language: appLanguage, store: () => store, turnResources, activeInternalGenerationByThread, mintInternalCapability, DESKTOP_MANAGED, CLOUD_HOME, HOSTED_WORKSPACE, PORT, engineMemory, audienceOf: teamHost.browserAudience, ...(CLOUD_TEAM ? { browserBox: (fd: number, ro: readonly string[]) => botBox.browserBox(fd, ro) } : {}), lendRefusal: (turn) => cloudLendingRefusal({ botId: store.botByThread(turn.threadId)?.id ?? "", threadId: turn.threadId, generation: turn.generation }), device: (_session, turn) => { const s = turnTypingSession(turn); return deviceLinks.route(CLOUD_HOME_LENDER, s ? { session: s } : undefined) ?? sharedComputers.internetAway(CLOUD_HOME_LENDER) ?? { unshared: true as const }; }, lentChrome: CLOUD_PERSONAL ? { route: (turn) => { const s = turnTypingSession(turn); return deviceLinks.chromeRoute(CLOUD_HOME_LENDER, s ? { session: s } : undefined); }, lender: (turn) => sharedComputers.chromeLender(CLOUD_HOME_LENDER, turnTypingSession(turn)) } : undefined, desktopHeld: (botId) => computerControl.snapshot(botId).held });
 
 const dataSheets = new DataSheetRegistry({
   broadcast: (frame) => broadcast({ ...frame }),
@@ -2430,7 +2430,7 @@ function setupConnectedApps(bot: Pick<BotRecord, "composio" | "connectorTools">,
 
 const computerControlRevision = new Map<string, number>();
 const computerControl = new ComputerControl((key) => { for (const botId of sharedVm.membersOf(key)) announceControl(botId);
-}, Date.now, (ref) => signInCardWaits(signInMessage(ref.botId, ref.threadId, ref.messageId)?.signIn), () => void stopVisibleBrowserLanes().catch(() => undefined));
+}, Date.now, (ref) => signInCardWaits(signInMessage(ref.botId, ref.threadId, ref.messageId)?.signIn), (key) => { if (!sharedVm.sharedKey(key)) void stopVisibleBrowserLanes().catch(() => undefined); });
 function announceControl(botId: string): void {
   const snapshot = sharedVm.botSnapshot(botId);
   computerControlRevision.set(botId, (computerControlRevision.get(botId) ?? 0) + 1);
@@ -12166,7 +12166,7 @@ const mcpConfig = createMcpConfig({
 const persistAnnouncedMcpServers = (next: Record<string, unknown>) => { persistMcpServers(next); broadcast({ kind: "mcp.changed" }); };
 const postiz = createPostiz({ cfg: () => cfg, mcpOAuth, persistMcpServers: persistAnnouncedMcpServers, mcpConfigBusy: mcpConfig.busy, mcpPolicyRefusal, appCatalog: chatAppsMcp, team: teamConnections, loopback: !CLOUD_HOME && !HOSTED_WORKSPACE }); const configRoutes = createConfigRoutes({
   store, cfg, registry, sessions, browserCleanup, browserLive, browserRuntime, usedBrowserSessions, decider,
-  sharedComputers, sharedComputerControl, closeBrowser, browserEngineSwitched,
+  sharedComputers, sharedComputerControl, closeBrowser, browserEngineSwitched, stopVisibleBrowserLanes,
   hostedModels: Boolean(hostedModels), opened: () => void dailyCheckin?.opened(),
   cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, composioProjectShared,
   lendingEnabled: () => lendingEnabled() || ownerLends(), providerConfigs, localVmIdleMs, localVmIdles, vpsIdleMs, vpsIdles, vpsServerSwitched, localVmActiveThreads, localVmLifecycleBusy,

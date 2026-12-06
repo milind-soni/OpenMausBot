@@ -167,13 +167,19 @@ export class LocalBackend implements Backend {
     const mode = display || macWindow ? "window" : request.mode;
     const headless = mode === "headless";
     const locale = options.locale?.() ?? null;
-    const egressPort = await options.egressPort(request.key);
-    const screen = headless ? await options.screen() : null;
-    const limit = screen ? pageLimit(screen, platform) : null;
-    const viewport = macWindow ? { width: macWindow.bounds.width, height: macWindow.bounds.height } : fitPage(request.viewport, limit);
-    const frontmostPid = macWindow && platform === "darwin"
-      ? await (options.preserveFocus?.capture() ?? captureMacFrontmostPid({ platform }))
-      : null;
+    const { egressPort, screen, limit, viewport, frontmostPid } = await (async () => {
+      const egressPort = await options.egressPort(request.key);
+      const screen = headless ? await options.screen() : null;
+      const limit = screen ? pageLimit(screen, platform) : null;
+      const viewport = macWindow ? { width: macWindow.bounds.width, height: macWindow.bounds.height } : fitPage(request.viewport, limit);
+      const frontmostPid = macWindow && platform === "darwin"
+        ? await (options.preserveFocus?.capture() ?? captureMacFrontmostPid({ platform }))
+        : null;
+      return { egressPort, screen, limit, viewport, frontmostPid };
+    })().catch(async (error: unknown) => {
+      if (macWindow) await macWindow.release(() => true);
+      throw error;
+    });
     let processExited = false;
     const chrome: ChromeProcess = await (options.launch ?? launchChrome)({
       executablePath: binary.path,

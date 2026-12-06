@@ -861,6 +861,18 @@ describe("a config.json saved with a byte order mark", () => {
       rmSync(path, { force: true });
     }
   });
+
+  it("keeps macWindows.enabled when a patch changes only its slots", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(path, JSON.stringify({ browserEngine: { engine: "chrome", macWindows: { enabled: true, displayId: "1", slots: 2 } } }));
+    try {
+      saveConfig({ browserEngine: { macWindows: { slots: 1 } } });
+      expect(JSON.parse(readFileSync(path, "utf8")).browserEngine).toEqual({ engine: "chrome", macWindows: { enabled: true, displayId: "1", slots: 1 } });
+    } finally {
+      rmSync(path, { force: true });
+    }
+  });
 });
 
 describe("loadConfig between changes", () => {
