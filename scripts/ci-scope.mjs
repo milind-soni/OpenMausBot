@@ -202,6 +202,7 @@ export const VITEST_SUBSETS = {
       "server/routine-cron-text.test.ts",
       "server/routine-cron-text-zh.test.ts",
       "server/routine-requests.test.ts",
+      "server/routine-request-script.test.ts",
       "server/cloud-send-arrived.test.ts",
       "server/cloud-team-bot-access.e2e.test.ts",
       "server/room-thread-summaries.e2e.test.ts",

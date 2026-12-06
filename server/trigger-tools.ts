@@ -62,7 +62,17 @@ function agentSchedule(schedule: Routine["schedule"]) {
   return { type: "weekly" as const, time: schedule.time, weekdays: schedule.weekdays.map((day) => WEEKDAY_NAMES[day]) };
 }
 
-export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: string) {
+/** A routine's script as its bot reads it: what it uses and did last; with `full`, its code and args to change it. */
+function agentScript(routine: Routine, full: boolean, botId?: string) {
+  if (!routine.script) return {};
+  const run = routine.scriptRun;
+  return { script: {
+    uses: routine.script.uses, ...(full ? { code: routine.script.code, ...(routine.script.args === undefined ? {} : { args: routine.script.args }) } : {}),
+    lastRun: run ? { at: timestamp(run.at), outcome: run.outcome, runs: run.runs, failures: run.failures, ...(run.output ? { output: redactSecretsInText(run.output, botId).slice(0, full ? 4_000 : 500) } : {}) } : null,
+  } };
+}
+
+export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: string, full = false) {
   return {
     id: routine.id,
     kind: "schedule" as const,
@@ -81,6 +91,7 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: s
     ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     schedule: agentSchedule(routine.schedule),
     nextRunAt: timestamp(routine.nextRunAt),
+    ...agentScript(routine, full, botId),
     latestRun: latestRun ? agentRun(latestRun, botId) : null,
   };
 }
@@ -167,7 +178,7 @@ export function listTriggers(input: {
     const app = apps.find((candidate) => candidate.id === input.triggerId);
     if (!routine && !webhook && !app) return { ...header, error: NO_SUCH_TRIGGER, missing: true };
     const fires = input.runs.filter((run) => run.botId === input.botId && run.routineId === input.triggerId).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
-    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
+    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId, true) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
     const prompt = (routine ?? webhook ?? app)!.prompt;
     return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true, input.botId), recentFires: fires } };
   }

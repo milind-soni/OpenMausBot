@@ -13199,7 +13199,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           tool: proposedCard?.tool,
             // Audit what the human was shown, not the shorter tool response the model got.
           summary: proposedCard?.subtitle ?? proposed.summary,
-          decision: "auto-approved",
+          decision: proposed.state === "applied" ? "auto-approved" : "card-shown",
           source: proposed.appliedBy ?? "routine",
         });
         return json(res, 201, proposed);

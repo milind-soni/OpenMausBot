@@ -112,9 +112,9 @@ const BUDGET_BASELINE: Record<string, number> = {
   "voice+non-chief": 56482,
   "shared+non-chief": 57746,
   "shared+voice+non-chief": 58747,
-  "skills+non-chief": 57904,
+  "skills+non-chief": 59233,
   "skills+voice+non-chief": 60234,
-  "skills+shared+non-chief": 60169,
+  "skills+shared+non-chief": 61498,
   "skills+shared+voice+non-chief": 62499,
   "skills+shared+voice+cloud-home": 70346,
   "skills+shared+voice+non-chief+cloud-home": 62255,
@@ -132,9 +132,9 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+hosting": 65953,
   "default+tools-off": 59400,
   "skills+shared+voice+x+team+board": 77585,
-  "default+room+board": 59254,
+  "default+room+board": 60876,
   "skills+teammates-off": 67156,
-  "skills+shared+voice+x+team+images+hosting+video": 79609,
+  "skills+shared+voice+x+team+images+hosting+video": 81654,
   "default+video": 65713,
 };
 
