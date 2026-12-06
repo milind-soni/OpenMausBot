@@ -418,7 +418,7 @@
     },
     {
       "name": "run_workflow",
-      "description": "Run a saved Skill Burger exactly, without redoing it by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps that need your judgement; do them, then call again with resume and response.",
+      "description": "Run a saved Skill Burger exactly, not by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps needing your judgement; do them, then call again with resume and response. Also runs a skill whose references/script.md holds a program; see script-burgers.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1030,7 +1030,6 @@
                     },
                     "mcpServers": {
                       "type": "array",
-                      "maxItems": 20,
                       "items": {
                         "type": "string"
                       },
@@ -1242,7 +1241,7 @@
     },
     {
       "name": "send_voice_note",
-      "description": "Send the user a voice note: a short spoken message synthesized with your configured voice, stored as audio, and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said — no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
+      "description": "Send the user a voice note: a short message spoken in your voice and attached to your reply when the turn ends. Write the note as speakable words, exactly as it should be said — no lists, links or markdown meant for screens. The words are kept as the note's transcript, which the person can open to read instead of listening; they are not repeated in your reply, so do not write them out again. Use it for warmth, tone or emphasis a written line cannot carry; use ordinary text otherwise.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1465,7 +1464,7 @@
     },
     {
       "name": "edit_image",
-      "description": "Change an existing image from a text instruction, optionally guided by a markup PNG: marks (circles, arrows, scribbles) drawn on a transparent background at the image's exact size, which point at where to change. Both files are paths in your working folder. The result is attached to your reply when the turn ends. Needs a GPT-Image-2.6 model on OpenAI.",
+      "description": "Change an image from an instruction, optionally guided by a markup PNG. The person sees the result in the chat once made. Needs GPT-Image-2.6 on OpenAI.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1476,11 +1475,15 @@
           },
           "image": {
             "type": "string",
-            "description": "Path of the PNG, JPEG or WebP to change."
+            "description": "Path of the PNG, JPEG or WebP to change: in your working folder, or attached in this chat."
           },
           "markup": {
             "type": "string",
-            "description": "Path of a transparent PNG with the marks, the same size as the image."
+            "description": "Path of a transparent PNG at the image's exact size, with marks (circles, arrows, scribbles) where to change."
+          },
+          "save_as": {
+            "type": "string",
+            "description": "A new path in your working folder (.png, .jpg, .webp): saved there with its real type as a working file, shown small in the chat."
           }
         },
         "required": [
@@ -1491,7 +1494,7 @@
     },
     {
       "name": "generate_image",
-      "description": "Create one image from a text description with the person's image provider; it is attached to your reply when the turn ends, so do not describe or link it again. Write the prompt in English, concrete and visual. Name a provider only when the person asked for that one.",
+      "description": "Create one image from a description and optional reference images. The person sees it in the chat once made; do not attach, describe or link it again. Prompt in English, concrete and visual.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1539,10 +1542,114 @@
               "custom"
             ],
             "description": "Only when the person named one; it must be their base or backup."
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths of up to 4 PNG, JPEG or WebP images to work from (a logo, a product, a character): in your working folder, or attached in this chat."
+          },
+          "save_as": {
+            "type": "string",
+            "description": "A new path in your working folder (.png, .jpg, .webp): saved there with its real type as a working file, shown small in the chat."
           }
         },
         "required": [
           "prompt"
+        ]
+      }
+    },
+    {
+      "name": "generate_video",
+      "description": "Make one short video clip from a text description, on the person's own video key: each clip costs real money and takes one to several minutes. The clip is saved in your working folder and the person sees it in the chat when it is made; with save_as it is a working file, shown only as a small mark. Pass quote true first to learn the price without making anything. Never call it again for a clip that failed or timed out without asking the person, since it may already be paid for.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "description": "What happens in the clip, in English: subject, action, camera, setting, light, and any speech or sound."
+          },
+          "seconds": {
+            "type": "integer",
+            "maximum": 30,
+            "description": "Length; the model's nearest supported length at or above it is used."
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "9:16",
+              "16:9",
+              "1:1"
+            ],
+            "description": "Shape; 16:9 when omitted."
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "480p",
+              "720p",
+              "1080p"
+            ],
+            "description": "720p when omitted; the model's nearest when it lacks it."
+          },
+          "audio": {
+            "type": "boolean",
+            "description": "Whether the clip has sound; the model's default when omitted."
+          },
+          "first_frame": {
+            "type": "string",
+            "description": "Path of a PNG, JPEG or WebP in your working folder the clip starts from."
+          },
+          "last_frame": {
+            "type": "string",
+            "description": "Path of an image the clip ends on."
+          },
+          "references": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "string"
+            },
+            "description": "Image paths that fix the look or a character across clips."
+          },
+          "save_as": {
+            "type": "string",
+            "description": "Where to save, a new .mp4 path in your working folder; videos/clip-<date>-<time>.mp4 when omitted."
+          },
+          "model": {
+            "type": "string",
+            "description": "Only when the person named a model."
+          },
+          "quote": {
+            "type": "boolean",
+            "description": "true answers the price and the settings it would use; nothing is made or spent."
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      }
+    },
+    {
+      "name": "generate_speech",
+      "description": "Speak text in your voice into a working audio file, not attached. Answers its path and length in seconds.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The words, as they should be said."
+          },
+          "save_as": {
+            "type": "string",
+            "description": "New .mp3 or .wav path in your working folder; the file keeps the audio's real type. audio/speech-<date>-<time> when omitted."
+          }
+        },
+        "required": [
+          "text"
         ]
       }
     },
@@ -2340,11 +2447,18 @@
     },
     {
       "name": "propose_team_memory",
-      "description": "Save a shared fact or decision for your team. It applies immediately, with an Undo for the person; on a pending result end this turn and do not claim it is remembered.",
+      "description": "Save a team fact or decision, or forget a wrong one. It applies at once with an Undo for the person; if pending, end this turn and do not claim it is done.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "save",
+              "forget"
+            ]
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -2418,6 +2532,7 @@
               "create",
               "update",
               "patch",
+              "rename",
               "import",
               "enable",
               "disable",
@@ -2428,6 +2543,10 @@
           "skill_name": {
             "type": "string",
             "description": "Every action but create and import: the exact name from skills_list."
+          },
+          "new_name": {
+            "type": "string",
+            "description": "rename: the new name (a-z, 0-9, hyphens)."
           },
           "skill_md": {
             "type": "string",
@@ -2473,7 +2592,7 @@
           },
           "base_revision": {
             "type": "string",
-            "description": "To update a skill shared with your team: its revision from skills_list."
+            "description": "To update or rename a shared skill: its revision from skills_list."
           },
           "source": {
             "type": "string",

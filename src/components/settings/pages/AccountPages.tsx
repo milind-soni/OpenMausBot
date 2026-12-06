@@ -1,6 +1,7 @@
 import { ArrowUpRight } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { CLOUD_PLAN_URL } from "@/lib/app-links";
+import { allPlacesEnabled } from "@/lib/feature-flags";
 import { productName } from "@/lib/brand";
 import { api } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -51,8 +52,8 @@ export function AccountPage() {
         <SettingsRows icons>
           {/* The same card as on This computer: who is signed in (live, it is the person's own), then the way to sign out
               or switch accounts, which happens on This computer, in Sign out's place. Refresh is This computer's only. */}
-          <SettingRow title={email ?? t("settings.account.signedIn")} leading={<YouAvatar size={32} />}
-            subtitle={summary.signedIn === false ? t("settings.account.notSignedIn") : t("settings.account.signedIn")}>{null}</SettingRow>
+          <SettingRow title={email ?? t("settings.account.mausbot", { app: productName() })} leading={<YouAvatar size={32} />}
+            subtitle={summary.signedIn === false ? t("settings.account.notSignedIn") : summary.signedIn ? t("settings.account.signedIn") : t("settings.account.onPlace", { place: computer.name })}>{null}</SettingRow>
           {sheet && sheetOffered && <SettingsLinkRow title={t("accounts.manage")} leading={<span aria-hidden="true" />} onClick={() => void sheet.open().catch(() => {})} data={{ "data-account-manage": "" }} />}
           {computer.open && <SettingsLinkRow title={t("settings.account.fromHere", { place: computer.name })} leading={<span aria-hidden="true" />} external onClick={computer.open} data={{ "data-account-elsewhere": "" }} />}
         </SettingsRows>
@@ -91,7 +92,7 @@ export function AccountPage() {
 
 export function PlanPage() {
   const { ctx, place } = useSettingsShell();
-  const linkRequest = useStoreSelector((state) => state.appSettingsCloudLink), teamHome = useStoreSelector((state) => state.config?.team), dispatch = useStoreDispatch();
+  const linkRequest = useStoreSelector((state) => state.appSettingsCloudLink), teamHome = useStoreSelector((state) => state.config?.team), allPlaces = useStoreSelector((state) => allPlacesEnabled(state.config)), dispatch = useStoreDispatch();
   const { usage, upgrade, dialog } = useCloudUsageSettings();
   if (!ctx.desktop) {
     return (
@@ -111,7 +112,7 @@ export function PlanPage() {
       extra={!ctx.advanced && !ctx.client && !(ctx.team && !ctx.admin) && (place.kind === "computer" || place.kind === "server") ? <SpentRow place={place.name} /> : undefined}
       onAddCloud={() => dispatch({ type: "openCloudAdd", source: "app_settings" })}
       onSignIn={() => dispatch({ type: "openCloudAdd", source: "app_settings", signIn: true })} />
-    <PlacesTogetherSwitch />
+    <PlacesTogetherSwitch allPlaces={allPlaces} />
     {dialog}
   </>;
 }

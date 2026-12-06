@@ -77,7 +77,7 @@ it("runs a marked key's thread at the bot's level as the owner's work, keeps the
   expect(task.outside).toBeUndefined();
 
   // Full access answers an ordinary request; the never-list still denies.
-  const socketPath = launch.mcpConfig.mcpServers.ogb.args.at(-1) as string;
+  const socketPath = launch.askSocket as string;
   expect(await ask(socketPath, "printf 'as owner'")).toMatchObject({ behavior: "allow" });
   expect(await ask(socketPath, "sudo rm -rf /etc")).toMatchObject({ behavior: "deny", message: expect.stringContaining("Blocked by the safety floor") });
 

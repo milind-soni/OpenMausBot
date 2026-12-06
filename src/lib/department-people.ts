@@ -63,6 +63,12 @@ export function withChange(people: readonly DepartmentPerson[], key: string, cha
   });
 }
 
+/** Whether this address is on a department's people list, a Lead or not. */
+export function onDepartmentList(people: readonly DepartmentPerson[] | undefined, email: string | null | undefined): boolean {
+  const address = addressOf(email ?? undefined);
+  return Boolean(address && people?.some((person) => addressOf(person.email) === address));
+}
+
 /** Whether this address is a Lead on a department's people list: a Lead manages those people and the brief. */
 export function leadsDepartment(people: readonly DepartmentPerson[] | undefined, email: string | null | undefined): boolean {
   const address = addressOf(email ?? undefined);

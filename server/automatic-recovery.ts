@@ -1,5 +1,5 @@
 import type { ProviderAdapter } from "./contracts.ts";
-import { supportsWorkspaceFiles } from "./workspace.ts";
+import { recoveryCapabilityProblem } from "../shared/recovery-compatibility.ts";
 import { offeredEffortLevels, type ModelSelection } from "../shared/wire.ts";
 
 type Engine = { driverKind: string; capabilities: ProviderAdapter["capabilities"] };
@@ -32,12 +32,7 @@ export function withOfferedReasoning(backup: Backup, engine: (Parameters<typeof 
  * phone is not one of those tools: only Codex and Pi drive one, Claude offers it on every desktop, and no Cloud has a
  * USB port, so counting it left a limited Claude bot with no backup but those two. */
 export function recoveryCapabilityError(from: Engine, to: Engine): string | undefined {
-  if (supportsWorkspaceFiles(from.driverKind) !== supportsWorkspaceFiles(to.driverKind)) {
-    return "The backup cannot use the same workspace.";
-  }
-  const tools = ["agentsMcp", "computerMcp", "composioMcp", "dataMcp", "emailMcp", "deviceMcp",
-    "browserMcp", "localComputerMcp", "customMcp", "images"] as const;
-  if (tools.some(key => from.capabilities[key] === true && to.capabilities[key] !== true)) {
-    return "The backup does not support all of this AI's tools and attachments.";
-  }
+  const problem = recoveryCapabilityProblem(from, to);
+  if (problem === "workspace") return "The backup cannot use the same workspace.";
+  if (problem === "tools") return "The backup does not support all of this AI's tools and attachments.";
 }

@@ -25,7 +25,8 @@ export type TestableProvider = "anthropic" | "openai" | "openrouter" | "openaiCo
 export type DesktopSlot = Parameters<NonNullable<NonNullable<Window["ogb"]>["setCredential"]>>[0];
 export type DesktopSlotOptions = NonNullable<Parameters<NonNullable<NonNullable<Window["ogb"]>["setCredential"]>>[2]>;
 
-export interface SavedState { configured: boolean; last4?: string; included?: boolean }
+/** `idle`: the key is saved but nothing uses it yet, so the row says Saved, never Connected. */
+export interface SavedState { configured: boolean; last4?: string; included?: boolean; idle?: boolean }
 
 export interface KeyTarget {
   patch: (value: string, firstKey: boolean) => Record<string, unknown>;
@@ -152,8 +153,8 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
       saved: (config) => ({ ...flag(config.savedKeys?.ttsKey ?? { configured: config.tts?.provider === "elevenlabs" && config.tts.configured && !config.tts.included }),
         ...(config.tts?.included ? { included: true } : {}) }),
       placeholder: "sk_…", href: "https://elevenlabs.io/app/settings/api-keys", analytics: "elevenlabs", shape: /^sk_/ } },
-  { id: "geminiTts", section: "voice", labelKey: "keys.label.geminiTts", purposeKey: "keys.purpose.geminiTts", name: "Gemini", env: ["OMB_GEMINI_API_KEY"],
-    words: ["google", "gemini", "speech", "voice", "tts"], mark: { icon: AudioLines }, kind: "key",
+  { id: "geminiTts", section: "voice", labelKey: "keys.label.gemini", purposeKey: "keys.purpose.gemini", name: "Gemini", env: ["OMB_GEMINI_API_KEY"],
+    words: ["google", "gemini", "google ai studio", "speech", "voice", "tts", "image", "images", "pictures", "video", "clips"], mark: { icon: AudioLines }, kind: "key",
     target: { patch: (value) => ({ tts: { geminiKey: value } }), slot: "geminiTtsKey",
       saved: (config) => flag(config.savedKeys?.geminiTtsKey), placeholderKey: "voice.gemini.keyPlaceholder", placeholder: "...",
       href: "https://aistudio.google.com/api-keys", analytics: "gemini_tts" } },
@@ -182,12 +183,12 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
   { id: "onePassword", section: "computers", labelKey: "settings.logins.onePassword.title", purposeKey: "keys.purpose.onePassword", name: "1Password", env: [],
     words: ["1password", "one password", "logins", "passwords", "vault", "service account"], mark: { icon: LockKeyhole }, kind: "elsewhere",
     opens: "logins", whereKey: "keys.where.vault" },
-  { id: "composio", section: "apps", labelKey: "keys.composio.label", purposeKey: "keys.purpose.composio", name: "Composio", env: ["COMPOSIO_API_KEY"],
-    words: ["composio", "connected apps", "apps", "gmail", "slack", "github", "notion", "self-host"], mark: { icon: Blocks }, kind: "key",
+  { id: "composio", section: "apps", labelKey: "keys.composio.keyLabel", purposeKey: "keys.purpose.composioKey", name: "Composio", env: ["COMPOSIO_API_KEY"],
+    words: ["composio", "connected apps", "apps", "gmail", "slack", "github", "notion", "self-host", "personal key", "for you", "uak"], mark: { icon: Blocks }, kind: "key",
     target: { patch: (value) => ({ composio: { apiKey: value } }), slot: "composioApiKey", verifiedOnSave: true,
-      saved: (config) => ({ ...flag((config.composio?.mode ?? "self-hosted") === "self-hosted" ? config.composio : undefined),
+      saved: (config) => config.composio?.personal ? { configured: true, ...(config.composio.last4 ? { last4: config.composio.last4 } : {}), ...(config.composio.personal.held || config.composio.personal.choose ? { idle: true } : {}) } : ({ ...flag((config.composio?.mode ?? "self-hosted") === "self-hosted" ? config.composio : undefined),
         ...(config.composio?.mode === "managed" ? { included: true } : {}) }),
-      placeholder: "ak_…", href: "https://dashboard.composio.dev/~/project/settings/api-keys", analytics: "composio", shape: /^ak_/ } },
+      placeholder: "ak_… / uak_…", href: "https://dashboard.composio.dev/~/project/settings/api-keys", analytics: "composio", shape: /^u?ak_/, noteKey: "keys.composio.note" } },
   { id: "treg", section: "apps", labelKey: "keys.treg.label", purposeKey: "keys.purpose.treg", name: "treg", env: ["OMB_TREG_KEY"],
     words: ["treg", "research", "x", "twitter", "companies", "people", "funding", "news"], mark: { icon: Search }, kind: "key",
     target: { ...providerKey("treg", { slot: "tregApiKey", placeholder: "…", placeholderKey: "keys.treg.placeholder", href: "https://treg.to", test: "treg", analytics: "treg" }),
@@ -246,7 +247,7 @@ export function shownKeyEntry(id: KeyId, config: ConfigStatus | null | undefined
     return { ...entry, name: "Fish Audio", labelKey: "keys.label.fishAudio", purposeKey: "keys.purpose.liveKeyFish", target: keyEntry("fishAudio").target };
   }
   if (provider === "gemini") {
-    return { ...entry, name: "Gemini", labelKey: "keys.label.geminiTts", purposeKey: "keys.purpose.liveKeyGemini", target: keyEntry("geminiTts").target };
+    return { ...entry, name: "Gemini", labelKey: "keys.label.gemini", purposeKey: "keys.purpose.liveKeyGemini", target: keyEntry("geminiTts").target };
   }
   if (provider === "elevenlabs") {
     // Cloud's included voices cannot place Live calls, so this row asks for the person's own key even then.
@@ -277,6 +278,9 @@ export function savedState(entry: KeyEntry, config: ConfigStatus | null | undefi
 /** With Azure, a custom endpoint, Fish Audio, Gemini or ElevenLabs chosen, Live calls do not use the OpenAI key the Live calls row points at, so that row is
  * hidden. */
 export function keyHidden(id: KeyId, config: ConfigStatus | null | undefined): boolean {
+  // Pictures use the provider's connection, so a key for pictures alone is not asked for: its row shows only while one is saved.
+  if (id === "imageOpenai") return (config?.savedKeys?.openaiImageApiKey?.configured ?? config?.imageGen?.openaiConfigured) !== true;
+  if (id === "imageGemini") return (config?.savedKeys?.geminiImageApiKey?.configured ?? config?.imageGen?.geminiConfigured) !== true;
   const provider = config?.live?.provider;
   return id === "liveCalls" && (provider === "azure" || provider === "custom" || provider === "fish" || provider === "gemini" || provider === "elevenlabs");
 }

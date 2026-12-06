@@ -114,10 +114,21 @@ describe("committed live scenarios", () => {
       "live-delegation-lane",
       "live-open-ended-judge",
       "live-reply-dead-link",
+      "live-reply-minor-ambiguity",
       "live-reply-plan-week",
       "live-reply-remember",
       "live-reply-research",
       "live-reply-routine",
+      "live-skill-pick-fit-chase",
+      "live-skill-pick-fit-nudge",
+      "live-skill-pick-fit-overdue",
+      "live-skill-pick-fit-own-words",
+      "live-skill-pick-fit-second",
+      "live-skill-pick-miss-meeting",
+      "live-skill-pick-miss-new-invoice",
+      "live-skill-pick-miss-question",
+      "live-skill-pick-miss-summary",
+      "live-skill-pick-miss-thank-you",
     ]);
   });
 });

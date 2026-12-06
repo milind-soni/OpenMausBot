@@ -64,13 +64,13 @@ export class BotLogins {
   readonly bitwardenSecrets: BitwardenSecrets | null;
   readonly providers: readonly VaultProvider[];
   private readonly bots: () => ReadonlyArray<{ id: string; browserProfile?: string | null }>;
-  private readonly hold: (value: string) => void;
+  /** Masks a linked value in the text of the bots the item is kept to. */
+  private readonly hold: (value: string, bots: LoginBots) => void;
   /** Secrets a reference named, which the list may not show by name: `linkedById` finds them again by the id they got. */
   private readonly referenced = new Map<string, LinkedSecretUse>();
 
-  /** `hold` masks a value read from a linked manager wherever text crosses to a bot or a transcript. */
   constructor(store: VaultStore, onePassword: OnePasswordLogins, bots: () => ReadonlyArray<{ id: string; browserProfile?: string | null }> = () => [],
-    hold: (value: string) => void = () => {}, bitwarden: BitwardenLogins | null = null, bitwardenSecrets: BitwardenSecrets | null = null) {
+    hold: (value: string, bots: LoginBots) => void = () => {}, bitwarden: BitwardenLogins | null = null, bitwardenSecrets: BitwardenSecrets | null = null) {
     this.store = store;
     this.onePassword = onePassword;
     this.bitwarden = bitwarden;
@@ -109,9 +109,10 @@ export class BotLogins {
     return [
       ...this.store.usableFor(pageHost, bots).map((login): FillCandidate => ({
         id: login.id, site: login.site, hosts: login.hosts, exactHost: login.exactHost, username: login.username, source: login.source,
+        bots: login.bots, botId,
         secrets: async () => ({ password: login.password, totp: login.totp ?? null }),
       })),
-      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots)),
+      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots).map((candidate) => ({ ...candidate, botId }))),
     ];
   }
 
@@ -142,7 +143,7 @@ export class BotLogins {
     const use = findLinkedSecret(this.providers, name, botId);
     if (!use) return null;
     const value = await readLinkedSecret(use);
-    this.hold(value);
+    this.hold(value, use.secret.bots);
     const id = linkedItemId(use.secret.id, use.field);
     this.referenced.set(id, use);
     return { id, name: use.field ? `${use.secret.name} ${use.field}` : use.secret.name, value };
@@ -151,14 +152,14 @@ export class BotLogins {
   /** The linked secret `linkedSecret` gave this id: who may use it, and its value read from the manager when asked. */
   linkedById(id: string): { bots: LoginBots; read(): Promise<string> } | null {
     const referenced = this.referenced.get(id);
-    if (referenced) return { bots: referenced.secret.bots, read: async () => { const value = await readLinkedSecret(referenced); this.hold(value); return value; } };
+    if (referenced) return { bots: referenced.secret.bots, read: async () => { const value = await readLinkedSecret(referenced); this.hold(value, referenced.secret.bots); return value; } };
     for (const provider of this.providers) {
       for (const secret of linkedSecrets(provider)) {
         const name = linkedSecretNames(secret).find(({ field }) => linkedItemId(secret.id, field) === id);
         if (!name) continue;
         return { bots: secret.bots, read: async () => {
           const value = await readLinkedSecret({ provider, secret, ...(name.field ? { field: name.field } : {}) });
-          this.hold(value);
+          this.hold(value, secret.bots);
           return value;
         } };
       }
@@ -186,6 +187,7 @@ export class BotLogins {
           this.store.setOnePasswordToken(token);
           return status;
         },
+        reach: (token) => this.onePassword.reach(token),
         refresh: () => this.onePassword.refresh(),
         disconnect: () => {
           this.store.setOnePasswordToken(null);
