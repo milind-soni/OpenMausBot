@@ -4,7 +4,7 @@ import { admit } from "./admission.ts";
 import { DATA_DIR } from "./config.ts";
 import { Store } from "./store.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
-import { busyThreads, taskIn } from "./thread-lookup.ts";
+import { busyThreads, createThreadOwnerIndex, taskIn, type ThreadOwnerKind, type ThreadTaskOwner } from "./thread-lookup.ts";
 
 const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
 type Task = { threadId: string; busy?: boolean; archivedAt?: number };
@@ -59,6 +59,70 @@ describe("busyThreads", () => {
     for (const counts of filters) expect(busyThreads(tasks, claimed, counts)).toBe(countBefore(tasks, claimed, counts));
     expect(busyThreads(tasks, claimed, () => true)).toBe(6);
     expect(busyThreads([], claimed, () => true)).toBe(0);
+  });
+});
+
+describe("createThreadOwnerIndex", () => {
+  it("visits the owning bot or room, handles multi-owner duplicates, and stays accurate across list & task edits", () => {
+    const index = createThreadOwnerIndex<Task>();
+    const bots: Array<ThreadTaskOwner<Task> & { tasks: Task[] }> = [
+      { id: "b1", tasks: [{ threadId: "t1" }, { threadId: "shared" }] },
+      { id: "b2", tasks: [{ threadId: "t2" }] },
+    ];
+    const groups: Array<ThreadTaskOwner<Task> & { tasks: Task[] }> = [
+      { id: "g1", tasks: [{ threadId: "gt1" }, { threadId: "shared" }] },
+    ];
+    const collect = (threadId: string) => {
+      const seen: Array<[ThreadOwnerKind, string, Task]> = [];
+      index.visit(bots, groups, threadId, (kind, id, task) => seen.push([kind, id, task]));
+      return seen;
+    };
+
+    expect(collect("t1")).toEqual([["bot", "b1", bots[0]!.tasks[0]]]);
+    // Repeat hit uses the O(1) cache.
+    expect(collect("t1")).toEqual([["bot", "b1", bots[0]!.tasks[0]]]);
+    expect(collect("gt1")).toEqual([["group", "g1", groups[0]!.tasks[0]]]);
+    expect(collect("shared")).toEqual([
+      ["bot", "b1", bots[0]!.tasks[1]],
+      ["group", "g1", groups[0]!.tasks[1]],
+    ]);
+    expect(collect("shared")).toEqual([
+      ["bot", "b1", bots[0]!.tasks[1]],
+      ["group", "g1", groups[0]!.tasks[1]],
+    ]);
+    expect(collect("missing")).toEqual([]);
+
+    // In-place removal invalidates the remembered owner.
+    bots[0]!.tasks.shift();
+    expect(collect("t1")).toEqual([]);
+    // Moving a thread to another owner is picked up immediately.
+    bots[1]!.tasks.push({ threadId: "t1" });
+    expect(collect("t1")).toEqual([["bot", "b2", bots[1]!.tasks[1]]]);
+    // Resizing the owner list resets remembered positions cleanly.
+    bots.unshift({ id: "b0", tasks: [{ threadId: "t0" }] });
+    expect(collect("t1")).toEqual([["bot", "b2", bots[2]!.tasks[1]]]);
+    expect(collect("t0")).toEqual([["bot", "b0", bots[0]!.tasks[0]]]);
+  });
+
+  it("stays O(1) across many bots with thousands of threads instead of scanning non-owning bots", () => {
+    const index = createThreadOwnerIndex<Task>();
+    const bots: Array<ThreadTaskOwner<Task> & { tasks: Task[] }> = Array.from({ length: 50 }, (_, b) => ({
+      id: `bot-${b}`,
+      tasks: Array.from({ length: 200 }, (_, t) => ({ threadId: `b${b}-t${t}` })),
+    }));
+    const groups: ThreadTaskOwner<Task>[] = [];
+    // Prime the lookup for a thread on the very last bot.
+    let hits = 0;
+    index.visit(bots, groups, "b49-t199", () => { hits++; });
+    expect(hits).toBe(1);
+
+    // 10,000 repeat activity notifications (as during message streaming) must stay well under 50 ms.
+    const started = performance.now();
+    for (let i = 0; i < 10_000; i++) {
+      index.visit(bots, groups, "b49-t199", () => { hits++; });
+    }
+    expect(performance.now() - started).toBeLessThan(50);
+    expect(hits).toBe(10_001);
   });
 });
 
