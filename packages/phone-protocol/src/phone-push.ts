@@ -169,6 +169,25 @@ export interface ActivityStatuses {
 }
 export type ActivityEvent = "start" | "update" | "end";
 
+/** The most choices a pushed activity carries, and the longest: the island draws short pills, and an APNs payload is 4 KB. */
+export const ACTIVITY_ANSWERS_MAX = 3;
+export const ACTIVITY_ANSWER_MAX = 60;
+
+/** The card a pushed activity's choices answer. */
+export interface ActivityRequest {
+  threadId: string;
+  requestId: string;
+  /** A tool permission: a choice allows or denies it. Otherwise the choice's own words are the answer. */
+  permission: boolean;
+}
+
+/** One of the waiting card's own options, as a button on the pushed activity. */
+export interface ActivityAnswer {
+  label: string;
+  /** It turns the ask down: the phone draws it quiet. */
+  refusal: boolean;
+}
+
 /** How the phone draws a bot: its colour, body gradient and mascot body, as its own widgets do. */
 export interface ActivityVisual {
   color: string;
@@ -196,6 +215,9 @@ export interface PhoneActivityRegistration {
   /** The status words for content state version 1. A phone that registers them draws version 1, and a pushed
    * activity is sent in it; without them the earlier shape (`headline`) is sent. */
   statuses?: ActivityStatuses;
+  /** The phone answers a card from the buttons of a pushed activity: with `statuses`, a pushed ask carries its
+   * `request` and `answers`. */
+  answers?: boolean;
 }
 
 /** What the server sends the relay for one activity change. */
@@ -218,5 +240,9 @@ export interface PushRelayActivityRequest {
     ask?: ActivityAsk;
     status?: string;
     waiting?: number;
+    /** Version 1 `needsYou` only, for a phone that registered `answers`: the waiting card and its choices, both or
+     * neither. The choices are the card's own option labels, never the question or any other message text. */
+    request?: ActivityRequest;
+    answers?: ActivityAnswer[];
   } & ActivityVisual;
 }
