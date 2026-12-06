@@ -1792,7 +1792,7 @@ wait for the next read, `truncated: true`):
   "room": { "waits": 3, "waitMs": 360000, "stopped": 1, "killed": 1, "stallMinutes": 2,
     "boot": { "waits": 5, "stopped": 1, "killed": 1, "stallMinutes": 4 } },
   "speed": { "windowS": 300, "steal": 1.2, "psi": { "cpu": 3.4, "memory": 0, "io": 0.8 }, "bootMs": 5400, "wakeMs": null,
-    "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "worstMs": 1800 } },
+    "turnStarts": [12, 3, 1, 0, 0, 0], "loop": { "n": 2, "boot": 1, "worstMs": 1800 } },
   "clock": { "v": 1, "errorMs": 21660000, "measuredAt": 1790021660000 },
   "dataFormat": { "marker": 2, "reads": 2, "writes": 2 },
   "signIns": { "attempts": 3, "open": 0,
@@ -1856,7 +1856,9 @@ seconds, and longer. A message sent while its thread runs a turn, a bot's, a
 routine's and a steer are not counted. `loop` is the event loop's stalls
 (`server/perf/loop-stalls.ts`, read from the recorder's own minutes, nothing
 measured for it): `n`, delays of a second or more since this process started
-(finished minutes; it never falls), and `worstMs`, the longest delay in the
+(finished minutes; it never falls); `boot`, how many of those `n` came while
+the server was starting, until 30 s after it listened (older homes don't
+send it); and `worstMs`, the longest delay in the
 last 15 minutes and the minute under way, so one read the Admin missed still
 shows; a sleep or pause is not a stall; `null` where no recorder runs. Older
 homes don't send `speed`: the Admin reads that as unknown, never as zero.
