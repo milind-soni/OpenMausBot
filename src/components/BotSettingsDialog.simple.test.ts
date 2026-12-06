@@ -605,14 +605,16 @@ describe("the avatar editor", () => {
     expect(patch).toHaveBeenLastCalledWith({ mascotFaceColor: "white" });
   });
 
-  it("offers the finishes only on an engine-drawn body, and Flat clears one", () => {
+  it("offers the finishes only on an engine-drawn body, the default cursor included, and Flat clears one", () => {
     const fur = (bot: Bot) => {
       const props = ofType(editor(bot), MascotMaterialPicker)!.props as Parameters<typeof MascotMaterialPicker>[0];
       return capture(() => MascotMaterialPicker(props));
     };
-    expect(fur(makeBot()).html).toBe("");
+    expect(fur(makeBot({ mascotBody: "pumpkin" })).html).toBe("");
     fresh();
-    expect(fur(makeBot({ mascotBody: "cursor" })).html).toBe("");
+    expect(fur(makeBot()).html).toContain(">Finish<");
+    fresh();
+    expect(fur(makeBot({ mascotBody: "cursor" })).html).toContain(">Finish<");
     fresh();
     const bare = fur(makeBot({ mascotBody: "blob" }));
     expect(bare.html).toContain(">Finish<");

@@ -104,6 +104,7 @@ export async function stageSkillBatch(options: {
       rejectStagedSkillWrite(options.botId, entry.id);
       applied = { error: error instanceof Error ? error.message : String(error) };
     }
+    if (applied.error) rejectStagedSkillWrite(options.botId, entry.id);
     if (!applied.error && applied.settlementPending === true) {
       settlementPending = true;
       settlementMessage ??= typeof applied.message === "string" ? applied.message : undefined;
@@ -135,7 +136,7 @@ export function skillBatchSummary(batch: SkillBatchCardData): { complete: boolea
   const items = batch.items.map((item) => `- ${item.name}: ${item.status}${item.error ? ` — ${item.error}` : ""}`).join("\n");
   return {
     complete,
-    text: `Skill batch ${batch.batchId}: ${parts.join(", ")}.\n${items}${complete ? "\nContinue the original request; verify the applied skills and report partial completion or failures plainly." : ""}`,
+    text: `Skill batch ${batch.batchId}: ${parts.join(", ")}.\n${items}${batch.settlementMessage ? `\n${batch.settlementMessage}` : ""}${complete ? "\nContinue the original request; verify the applied skills and report partial completion or failures plainly." : ""}`,
     outcome: count("applied") + count("failed") > 0 ? "allowed-once" : "rejected",
   };
 }
@@ -179,10 +180,16 @@ export function resolveSkillBatch(
   let changes = 0;
   let settlementMessage: string | undefined;
   let settlementPending = false;
+  let commitMessage: string | undefined;
   const batch = { ...current, items, decisionVersion: current.decisionVersion };
   const commit = () => {
     if (changes) batch.decisionVersion = current.decisionVersion + 1;
-    io.commit?.(batch);
+    // A card that cannot be saved must not stop the remaining decisions or lose the outcomes already reached.
+    try {
+      io.commit?.(batch);
+    } catch (error) {
+      commitMessage ??= error instanceof Error ? error.message : String(error);
+    }
   };
   for (const item of items) {
     const decision = decisions.get(item.stagedId);
@@ -233,5 +240,5 @@ export function resolveSkillBatch(
   }
   const summary = skillBatchSummary(batch);
   return { batch, outcome: summary.outcome, complete: summary.complete,
-    ...(settlementPending ? { settlementPending: true as const, ...(settlementMessage ? { message: settlementMessage } : {}) } : {}) };
+    ...(settlementPending || commitMessage ? { settlementPending: true as const, ...(settlementMessage ?? commitMessage ? { message: settlementMessage ?? commitMessage } : {}) } : {}) };
 }

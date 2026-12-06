@@ -127,9 +127,12 @@ export function createSkillBatchHost(deps: {
       commit: (batch) => persistBatch(args.threadId, message.id, batch),
     });
     if ("error" in resolved) return { claimed: true, status: resolved.status, error: resolved.error };
-    const summary = skillBatchSummary(resolved.batch);
+    const settled = resolved.settlementPending
+      ? { ...resolved.batch, settlementMessage: resolved.message ?? "Skill changes applied. Recording their outcomes could not finish; do not approve this batch again." }
+      : resolved.batch;
+    const summary = skillBatchSummary(settled);
     try {
-      persistBatch(args.threadId, message.id, resolved.batch);
+      persistBatch(args.threadId, message.id, settled);
     } catch {
       return { claimed: true, outcome: summary.outcome, settlementPending: true,
         message: resolved.message ?? "Skill changes applied. Recording their outcomes could not finish; do not approve this batch again." };
@@ -148,5 +151,16 @@ export function createSkillBatchHost(deps: {
       ...(resolved.settlementPending ? { settlementPending: true as const, ...(resolved.message ? { message: resolved.message } : {}) } : {}) };
   }
 
-  return { stage, resolve, resumeRequest };
+  /** Resume a settled batch before its answer is sent, so a continuation that could not go out is reported as pending. */
+  function resumeSettledBatch(threadId: string, requestId: string): { pending?: true; message?: string } {
+    const batch = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId)?.card?.skillBatch;
+    if (!batch || batch.items.some((item) => item.status === "pending")) return {};
+    try {
+      return resumeRequest(threadId, requestId) ? {} : { pending: true, message: "The skill batch settled, but its continuation could not be sent yet." };
+    } catch (error) {
+      return { pending: true, message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  return { stage, resolve, resumeRequest, resumeSettledBatch };
 }

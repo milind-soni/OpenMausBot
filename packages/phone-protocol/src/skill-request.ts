@@ -88,6 +88,8 @@ export interface SkillBatchCardData {
   decisionVersion: number;
   createdAt: number;
   resumed?: boolean;
+  /** Why recording the outcomes could not finish; carried into the resumed model's text. */
+  settlementMessage?: string;
 }
 
 /** The hash a current client may echo after it displayed the complete

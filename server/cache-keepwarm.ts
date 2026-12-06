@@ -50,6 +50,8 @@ interface Window {
   nextPingAt: number | null;
   inflight: AbortController | null;
   paused: boolean;
+  /** A ping that read and wrote nothing is treated as a failed request: one retry is allowed. */
+  zeroPings: number;
 }
 
 export function fmtTokens(n: number): string {
@@ -133,8 +135,14 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
       ping: { at: now, read: result.cacheRead, write: result.cacheWrite, costUsd: result.costUsd },
     });
     if (!warm) {
+      if (result.cacheRead === 0 && result.cacheWrite === 0 && w.zeroPings === 0) {
+        // A ping that read and wrote nothing never happened for real: retry once before declaring the cache cold.
+        w.zeroPings += 1;
+        return retryLater(w, now);
+      }
       return end(w, `the ping read ${fmtTokens(result.cacheRead)} and wrote ${fmtTokens(result.cacheWrite)} tokens: the cache was already gone`);
     }
+    w.zeroPings = 0;
     w.lastRequestAt = now;
     arm(w);
   };
@@ -188,11 +196,12 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
         existing = undefined;
       }
       const now = deps.now();
-      const w: Window = existing ?? { target, deadline: 0, lastRequestAt: now, pending: null, nextPingAt: null, inflight: null, paused: false };
+      const w: Window = existing ?? { target, deadline: 0, lastRequestAt: now, pending: null, nextPingAt: null, inflight: null, paused: false, zeroPings: 0 };
       w.target = target;
       w.deadline = now + windowMs;
       w.lastRequestAt = now;
       w.paused = false;
+      w.zeroPings = 0;
       windows.set(target.threadId, w);
       deps.hold(target, w.deadline);
       arm(w);
