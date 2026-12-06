@@ -266,6 +266,40 @@ describe("createHandedClose", () => {
     expect(record.archivedAt).toBeUndefined();
   });
 
+  it("archives a closed standing work thread once nothing there waits on the person any more", () => {
+    for (const [task, waitArmed] of [[{ unread: true }, false], [{ activity: "waiting-on-you" as const }, false], [{}, true]] as const) {
+      const { record, live, start, update } = world({ openedBy: opened({ kind: "work" }), ...task }, { working: false, waitArmed });
+      const close = start();
+      const at = Date.now();
+      close.ended(work({}), chief, false);
+      expect(record.closedBy?.at).toBe(at);
+      expect(record.archivedAt).toBeUndefined();
+      vi.advanceTimersByTime(5_000);
+      live.waitArmed = false;
+      if (waitArmed) close.look("lead"); else update({ unread: undefined, activity: undefined });
+      expect(record).toMatchObject(closedAt(at));
+      expect(record.openedBy?.closesAt).toBeUndefined();
+      expect(archivedOnResult(record)).toBe(true);
+    }
+  });
+
+  it("leaves a held standing work thread the person then pinned in the sidebar", () => {
+    const { record, start, update } = world({ openedBy: opened({ kind: "work" }), unread: true });
+    start().ended(work({}), chief, false);
+    update({ pinned: true });
+    update({ unread: undefined });
+    expect(record.archivedAt).toBeUndefined();
+    expect(record.openedBy?.closesAt).toBeUndefined();
+  });
+
+  it("keeps the person's own archive when the standing work thread's work is done", () => {
+    const { record, start } = world({ openedBy: opened({ kind: "work" }), archivedAt: 10 });
+    start().ended(work({}), chief, false);
+    expect(record.closedBy?.at).toBe(1_000_000);
+    expect(record.archivedAt).toBe(10);
+    expect(archivedOnResult(record)).toBe(false);
+  });
+
   it("leaves a done result its requester could not take open", () => {
     const withheld = world({ openedBy: oneShot() });
     withheld.start().ended(work({}), chief, true);

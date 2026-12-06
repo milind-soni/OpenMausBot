@@ -1,5 +1,5 @@
 // Work one bot hands a teammate is finished once its result is reported back. When it was done, the standing work thread
-// closes into the archive once nothing there waits on the person, and comes back out when its conversation hands more
+// closes, goes to the archive once nothing there waits on the person, and comes back out when its conversation hands more
 // work there. A thread coordinate_bots opened with thread "new" for that one hand-off
 // (`openedBy.oneShot`) is due to close whether the work was done, failed or was stopped, and closes into the archive once no bot works there and nothing
 // there waits on the person. The person's Stop makes it due only an hour later, so a stop by mistake can be taken back by
@@ -31,10 +31,14 @@ export function closesOnResult(task: FinishedTask | undefined, openerBotId: stri
  * standing work thread, unless the person pinned it or filed it in a folder, or it is a room's lane. */
 export function archivesOnResult(task: Pick<TaskRecord, "openedBy" | "unread" | "activity" | "pinned" | "projectId">, waitArmed: boolean): boolean {
   const openedBy = task.openedBy;
-  const handOff = openedBy?.kind === "work"
-    ? !openedBy.roomLane && task.pinned !== true && task.projectId === undefined
-    : openedBy?.oneShot === true && openedBy.kind === undefined;
+  const handOff = openedBy?.kind === "work" ? workArchives(task) : openedBy?.oneShot === true && openedBy.kind === undefined;
   return handOff && task.unread !== true && task.activity !== "waiting-on-you" && !waitArmed;
+}
+
+/** Whether the standing work thread may go to the archive at all: the person did not pin it or file it in a folder, and it
+ * is not a room's lane. */
+function workArchives(task: Pick<TaskRecord, "openedBy" | "pinned" | "projectId">): boolean {
+  return !task.openedBy?.roomLane && task.pinned !== true && task.projectId === undefined;
 }
 
 /** Whether a hand-off thread is in the archive because its work ended (the close and the archive are stamped at the same
@@ -53,7 +57,7 @@ export function finishHandedThread(store: FinishStore, ownerBotId: string, threa
   const task = store.taskByThread(ownerBotId, threadId);
   if (!task || task.openedBy?.kind !== "work" || !closesOnResult(task, openerBotId, ownerBotId)) return;
   store.setTaskClosedBy(ownerBotId, threadId, { botId: openerBotId, name: store.bot(openerBotId)?.name ?? task.openedBy.name, at: now });
-  if (archivesOnResult(task, waitArmed)) store.patchTask(ownerBotId, threadId, { archivedAt: now });
+  if (task.archivedAt === undefined && archivesOnResult(task, waitArmed)) store.patchTask(ownerBotId, threadId, { archivedAt: now });
 }
 
 /** A hand-off thread a new message reaches leaves the archive its ended work put it in, and loses that close, so the person
@@ -177,6 +181,23 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
     const { closesAt: _closesAt, ...openedBy } = task.openedBy!;
     store.setTaskOpenedBy(botId, task.threadId, openedBy);
   };
+  /** Closes the standing work thread; if something there still waits on the person, it stays due, to go to the archive
+   * once that is gone. */
+  const finishWork = (owner: string, threadId: string, opener: string, at: number) => {
+    finishHandedThread(store, owner, threadId, opener, at, deps.waitArmed(owner, threadId));
+    const task = store.taskByThread(owner, threadId);
+    if (!task?.openedBy || !task.closedBy || task.archivedAt !== undefined || !workArchives(task)) return;
+    store.setTaskOpenedBy(owner, threadId, { ...task.openedBy, closesAt: at });
+    index(owner, threadId, true);
+  };
+  /** A closed standing work thread due for the archive goes there once nothing waits on the person, stamped with its close
+   * so it still counts as archived by its work's end. One the person kept in the sidebar or archived loses the mark. */
+  const archiveClosedWork = (owner: string, task: TaskRecord, closedAt: number) => {
+    if (task.archivedAt === undefined && workArchives(task) && !archivesOnResult(task, deps.waitArmed(owner, task.threadId))) return;
+    const archive = task.archivedAt === undefined && workArchives(task);
+    unmark(owner, task);
+    if (archive) store.patchTask(owner, task.threadId, { archivedAt: closedAt });
+  };
   const busy = (task: TaskRecord) => deps.working(task.threadId) || task.busy === true || task.activity === "working";
   /** Closes each due thread nothing holds; one that no longer closes (the person pinned it, say) loses the mark. */
   const look = (botId?: string, threadId?: string) => {
@@ -190,11 +211,12 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
           const task = dueTask(owner, id);
           if (!task || task.openedBy!.closesAt! > at) continue;
           const opener = task.openedBy!.botId;
+          if (task.openedBy!.kind === "work" && task.closedBy?.botId === opener) { archiveClosedWork(owner, task, task.closedBy.at); continue; }
           if (!closesOnResult(task, opener, owner)) { unmark(owner, task); continue; }
           if (busy(task)) continue;
           if (task.openedBy!.kind === "work") {
             unmark(owner, task);
-            finishHandedThread(store, owner, task.threadId, opener, at, deps.waitArmed(owner, task.threadId));
+            finishWork(owner, task.threadId, opener, at);
             continue;
           }
           if (!archivesOnResult(task, deps.waitArmed(owner, task.threadId))) continue;
@@ -244,7 +266,7 @@ export function createHandedClose(deps: HandedCloseDeps): HandedClose {
       const stopped = stoppedByPerson(child, parent, deps.node);
       // The standing work thread closes only on done work, as before: the opener's next work goes on in it.
       if (task.openedBy.kind === "work") {
-        if (child.status === "completed" && !deps.working(child.threadId)) finishHandedThread(store, child.botId, child.threadId, parent.botId, now(), deps.waitArmed(child.botId, child.threadId));
+        if (child.status === "completed" && !deps.working(child.threadId)) { finishWork(child.botId, child.threadId, parent.botId, now()); arm(); }
         return;
       }
       store.setTaskOpenedBy(child.botId, child.threadId, { ...task.openedBy, closesAt: now() + (stopped ? STOP_GRACE_MS : 0) });
