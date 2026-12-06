@@ -45,6 +45,8 @@ describe("a script skill's program", () => {
     mkdirSync(join(skill, "references"));
     writeFileSync(join(skill, SCRIPT_REFERENCE), "Triage support mail.\n\n```js\nreturn 1\n```\n");
     expect(readScriptSkill(join(skill, "SKILL.md"))).toEqual({ source: "return 1", sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    // A path through a file is as missing as no file at all.
+    expect(readScriptSkill(join(skill, "SKILL.md", "x"))).toBeNull();
   });
 });
 
@@ -79,11 +81,14 @@ describe("paused script runs", () => {
 });
 
 describe("run_workflow with a script skill", () => {
-  async function routes(options: { script?: ReturnType<typeof readScriptSkill>; revoked?: boolean } = {}) {
+  async function routes(options: { script?: ReturnType<typeof readScriptSkill>; revoked?: boolean; throws?: boolean } = {}) {
     const root = tempRoot();
     const { exec, calls } = fakeExecutors();
     const events: StepEvent[] = [];
-    const runs = createSkillBurgerRuns({ root, dataDir: root, executors: () => exec, scripts: (_bot, name) => (name === "triage" && !options.revoked ? options.script ?? { source: PROGRAM, sha256: "x" } : null) });
+    const runs = createSkillBurgerRuns({ root, dataDir: root, executors: () => exec, scripts: (_bot, name) => {
+      if (options.throws) throw new Error("EIO: i/o error");
+      return name === "triage" && !options.revoked ? options.script ?? { source: PROGRAM, sha256: "x" } : null;
+    } });
     const turn: BurgerTurn = { botId: "b1", threadId: "t1", cwd: root, mayEditBurgers: true, publish: (event) => events.push(event), internal: async () => ({ ok: false, body: {} }) };
     const server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -136,6 +141,16 @@ describe("run_workflow with a script skill", () => {
     options.script = { error: "references/script.md has no ```js block" };
     expect(await post(RESUME_PATH, { run, response: "bug" })).toMatchObject({ status: 422, body: { error: expect.stringContaining("still waits") } });
     delete options.script;
+    expect((await post(RESUME_PATH, { run, response: "bug" })).body).toMatchObject({ status: "needs_input", requiresInput: { type: "ai_step", step: "summary" } });
+  });
+
+  it("keeps a paused run waiting when looking its skill up fails outright", async () => {
+    const options: { throws?: boolean } = {};
+    const { post } = await routes(options);
+    const run = (await post(RUN_PATH, { name: "triage" })).body.run;
+    options.throws = true;
+    expect(await post(RESUME_PATH, { run, response: "bug" })).toMatchObject({ status: 422, body: { error: expect.stringContaining("still waits") } });
+    delete options.throws;
     expect((await post(RESUME_PATH, { run, response: "bug" })).body).toMatchObject({ status: "needs_input", requiresInput: { type: "ai_step", step: "summary" } });
   });
 

@@ -144,8 +144,12 @@ export function SkillsSection() {
         assignedSkills?: string[]; skills?: { name: string; origin?: string }[]; library?: { name: string }[]; error?: string;
       };
       if (!listing.ok) throw new Error(listed.error ?? t("skills.library.loadError"));
-      // A retired library skill can linger in the bot's assignments; the library would refuse the whole list for it.
-      const live = new Set([...(listed.library ?? []), ...(listed.skills ?? []).filter((one) => one.origin === "library")].map((one) => one.name));
+      // A retired library skill can linger in the bot's assignments; the library would refuse the whole list for it. The
+      // bot's listing hides a library skill that one of its private skills shadows, so the library's own list decides.
+      const library = await serverFetch("/api/skills-library");
+      const inventory = (await library.json()) as { skills?: { name: string }[]; error?: string };
+      if (!library.ok) throw new Error(inventory.error ?? t("skills.library.loadError"));
+      const live = new Set([...(inventory.skills ?? []), ...(listed.library ?? []), ...(listed.skills ?? []).filter((one) => one.origin === "library")].map((one) => one.name));
       const skills = [...new Set([...(listed.assignedSkills ?? []).filter((name) => live.has(name)), skill.name])];
       await send(`/api/bots/${encodeURIComponent(botId)}/skills-library`, "PUT", t("skills.error.assignments"), { skills });
     });

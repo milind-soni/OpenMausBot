@@ -148,6 +148,17 @@ describe("Skills library review and assignment controls", () => {
     expect(JSON.parse(put[1]!.body as string)).toEqual({ skills: ["alpha", "beta"] });
   });
 
+  it("keeps an assignment whose library skill a private skill of the bot hides", async () => {
+    fixture.values[0] = [skill("alpha"), skill("beta")];
+    vi.mocked(fetch).mockImplementation(async (url) => response(String(url) === "/api/skills-library"
+      ? { skills: [{ name: "alpha" }, { name: "beta" }] }
+      : { skills: [{ name: "alpha", origin: "private" }], library: [{ name: "beta" }], assignedSkills: ["alpha"] }) as Response);
+    named(render(), "Assign to bot: beta").props.onChange!({ target: { value: "bot" } } as never);
+    await flush();
+    const put = vi.mocked(fetch).mock.calls.find(([, options]) => options?.method === "PUT")!;
+    expect(JSON.parse(put[1]!.body as string)).toEqual({ skills: ["alpha", "beta"] });
+  });
+
   it("requires the same source review before enabling a per-bot library skill", async () => {
     // Hook call order: useManagedSkills owns 0-8, the assignment guard ref (9) and its note (10); the section owns 11-14.
     fixture.values = [[{ ...skill(), origin: "library" }], ["order-audit"], [], "", [], false, "", "", null, { current: false }, "", null, "", false, ""];

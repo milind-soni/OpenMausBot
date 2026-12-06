@@ -144,7 +144,13 @@ export function createSkillBurgerRuns(deps: {
         // The bot must still have the skill, by the same lookup a new run uses: one taken from it meanwhile (unassigned,
         // switched off, or no longer given to its department) ends the run. A skill that is only broken for now keeps it
         // waiting, so the run goes on once its script is fixed.
-        const still = deps.scripts ? deps.scripts(turn.botId, run.name) : { source: run.source, sha256: "" };
+        let still: ReturnType<ScriptLookup>;
+        try {
+          still = deps.scripts ? deps.scripts(turn.botId, run.name) : { source: run.source, sha256: "" };
+        } catch (error) {
+          console.warn("skill burger: could not look up a paused run's script", error);
+          still = { error: "The skill couldn't be read just now." };
+        }
         if (!still) return json(res, 404, { error: `No Skill Burger named "${run.name}" here any more, so this run has ended.` });
         if ("error" in still) {
           scriptRuns.save(run);
