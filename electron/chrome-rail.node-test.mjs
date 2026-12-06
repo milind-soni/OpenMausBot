@@ -161,7 +161,7 @@ test("the rail's foot: only the rail's own page asks the page beside to open one
   for (const event of [{ sender: w.page, senderFrame: w.page.mainFrame }, { sender: view.webContents, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }, {}]) {
     assert.throws(() => w.handlers.get("rail:act")(event, "plan"), /only available to the window's rail/);
   }
-  assert.throws(() => fromRail("rail:act", "javascript:alert(1)"), /opens only plan, announcements, shortcuts, about/);
+  assert.throws(() => fromRail("rail:act", "javascript:alert(1)"), /opens only team-map, plan, announcements, shortcuts, about/);
   fromRail("rail:act", "plan");
   fromRail("rail:act", "announcements");
   assert.deepEqual(w.page.acts, ["plan", "announcements"]);
