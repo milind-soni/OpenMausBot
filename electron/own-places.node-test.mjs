@@ -1,0 +1,419 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { peerKey } from "../server/bot-link/protocol.ts";
+import { isPlaceKey } from "../shared/place-ids.ts";
+import { ownPlaceKey, parseSeen, PLACES_EVERY_MS, placesSeenFile, RECONNECTING_MS } from "./own-places.mjs";
+import { createPlacesTogether, installPlacesTogether, PREVIEW_MAX } from "./places-together.mjs";
+
+const CLOUD = "https://mine.cloud.test";
+const SELF = "00000000-0000-4000-8000-000000000000";
+const ID_A = "a3f1c2d4-0000-4000-8000-000000000001", ID_B = "a3f1c2d4-0000-4000-8000-000000000002", ID_C = "a3f1c2d4-0000-4000-8000-000000000003";
+const KEY_A = "s2813ad03", KEY_B = "s2265ed27";
+const A = "https://box.example.test", B = "https://other.example.test", TUNNEL = "http://127.0.0.1:47001";
+const bot = (id, name, over = {}) => ({ id, threadId: `t-${id}`, name, title: "", color: "blue", mascotBody: "classic", ...over });
+const said = (text) => [{ kind: "text", role: "bot", text }];
+const settle = () => new Promise((done) => setImmediate(done));
+const own = (environmentId, more = {}) => ({ environmentId, session: { status: 200, body: { kind: "session", own: true, environmentId } }, bots: [bot("ada", "Ada", { section: "Ops", messages: said("x".repeat(400)) })], ...more });
+const saved = (id, origin, more = {}) => ({ id, kind: "remote", name: `Server ${id}`, origin, ...more });
+
+function setup(over = {}) {
+  const f = {
+    switch: "switch" in over ? over.switch : { v: 1, on: true }, seen: over.seen ?? null, seenWrites: 0, seenReads: 0, flag: over.flag ?? true,
+    environments: over.environments ?? [saved("a", A)], servers: over.servers ?? { [A]: own(ID_A) }, tunnels: over.tunnels ?? null, home: null,
+    asked: [], local: [], cloudAsked: 0, changes: 0, clock: 1_000_000, focused: true, tick: null, computer: "computer" in over ? over.computer : "computer:/data",
+  };
+  const response = (status, body) => ({ ok: status < 400, status, text: async () => (body === undefined ? "" : JSON.stringify(body)), json: async () => body, headers: { get: () => null }, body: { cancel: async () => {} } });
+  f.together = createPlacesTogether({
+    pref: { read: () => f.switch, write: (value) => { f.switch = value; } },
+    cloud: () => ({ origin: CLOUD, account: "acct-a", asleep: false }), computer: () => f.computer, powerChecked: async () => true,
+    local: async (route) => {
+      f.local.push(route);
+      if (route === "/api/config") return response(200, { features: { allPlaces: f.flag } });
+      if (route === "/.well-known/openmausbot/environment") return response(200, { environmentId: SELF });
+      return response(200, { bots: [bot("here", "Here")] });
+    },
+    cloudFetch: async () => { f.cloudAsked += 1; return response(200, { bots: [bot("nova", "Nova")], sections: ["Lab"], together: { newBot: true } }); },
+    shown: () => "computer", focused: () => f.focused, openPlace: () => new Promise(() => {}), send: () => {}, changed: () => { f.changes += 1; },
+    now: () => f.clock, setTimer: (run) => { f.tick = run; return {}; }, clearTimer: () => {}, later: () => ({}), cancelLater: () => {}, startQuietMs: 0,
+    ...(over.own === false ? {} : { own: {
+      environments: () => f.environments, tunnels: () => f.tunnels, mine: () => CLOUD, home: () => f.home,
+      seen: { read: () => { f.seenReads += 1; return f.seen; }, write: (value) => { f.seenWrites += 1; f.seen = JSON.parse(JSON.stringify(value)); } },
+      fetch: async (url, init) => {
+        const at = new URL(url), server = f.servers[at.origin];
+        f.asked.push([at.origin, at.pathname, init]);
+        if (!server || server.down) throw new Error("unreachable");
+        if (at.pathname === "/.well-known/openmausbot/environment") return response(200, { environmentId: server.environmentId, capabilities: server.desktop ? { selfUpdate: "desktop-managed" } : { selfUpdate: "operator" } });
+        if (at.pathname === "/api/auth/session") return response(server.session.status, server.session.body);
+        if (at.pathname === "/api/bots") return response(server.botsStatus ?? 200, server.botsBody ?? { bots: server.bots, sections: ["Ops"], together: { newBot: true } });
+        return response(404, {});
+      },
+    } }),
+  });
+  /** One look by this computer's page, with every read it starts finished; what the page is given after. */
+  f.look = async () => {
+    f.together.state("computer");
+    for (let turn = 0; turn < 6; turn += 1) { await f.together.ownPlaces()?.settled(); await settle(); }
+    return f.together.state("computer");
+  };
+  /** A minute on: every place is due again. */
+  f.later = (ms = PLACES_EVERY_MS) => { f.clock += ms; };
+  f.servers_ = (state) => (state.places ?? []).filter((place) => place.key.startsWith("s"));
+  f.askedOf = (origin) => f.asked.filter(([at]) => at === origin).length;
+  return f;
+}
+
+test("a server's key is the 8 hex the bot link knows it by, and one the place ids accept", () => {
+  for (const id of [ID_A, ID_B, SELF, "anything at all"]) assert.equal(ownPlaceKey(id), `s${peerKey(id)}`);
+  assert.equal(ownPlaceKey(ID_A), KEY_A);
+  assert.equal(ownPlaceKey(ID_B), KEY_B);
+  assert.equal(isPlaceKey(ownPlaceKey(ID_A)), true);
+});
+
+test("a server that says this sign-in is its one owner's is listed with its bots; one that does not, or was never signed in to, is not", async () => {
+  const f = setup({ environments: [saved("a", A), saved("b", B), saved("c", "https://locked.example.test")],
+    servers: { [A]: own(ID_A), [B]: { ...own(ID_B), session: { status: 200, body: { kind: "session", environmentId: ID_B } } }, "https://locked.example.test": { ...own(ID_C), session: { status: 401, body: { error: "sign in" } } } } });
+  const state = await f.look();
+  assert.deepEqual(state.places.map((place) => place.key), ["computer", "cloud", KEY_A]);
+  assert.deepEqual(state.places[0], { key: "computer", kind: "this-computer", name: null, environmentId: null, state: "ready", lastSeenAt: null, bots: [], sections: [], newBot: true, here: true, home: true });
+  assert.deepEqual(state.places[1].bots, state.other.bots, "My Cloud's entry is the list `other` has, read once");
+  assert.equal(state.places[1].state, "ready");
+  const place = state.places[2];
+  assert.deepEqual({ ...place, bots: null }, { key: KEY_A, kind: "own-server", name: "Server a", environmentId: ID_A, state: "ready", lastSeenAt: f.clock, bots: null, sections: ["Ops"], newBot: true });
+  assert.deepEqual(place.bots, [{ home: KEY_A, id: "ada", threadId: "t-ada", name: "Ada", section: "Ops", color: "blue", mascotBody: "classic", preview: "x".repeat(PREVIEW_MAX) }]);
+  assert.equal(JSON.stringify(state).includes("example.test"), false, "no address reaches a page");
+  assert.equal(f.asked.some(([origin, path]) => origin !== A && path === "/api/bots"), false, "bots are read only where ownership was proved");
+  assert.deepEqual(f.seen.pins, { a: ID_A }, "only the proved server's identity is kept");
+  for (const [, , init] of f.asked) assert.deepEqual([init.credentials, init.redirect], ["include", "error"], "this window's own sign-in, never followed elsewhere");
+  assert.equal(f.together.state("cloud").places, undefined, "My Cloud's page is told nothing of another server");
+  assert.deepEqual(f.together.ownPlaces().place(KEY_A), { id: "a", origin: A, name: "Server a", environmentId: ID_A, state: "ready" });
+  assert.equal(f.together.ownPlaces().row(KEY_A, "ada").id, "ada");
+  assert.equal(f.together.ownPlaces().row(KEY_A, "nova"), null, "a page may only name a bot main listed for that place");
+  assert.equal(f.together.ownPlaces().row(KEY_B, "ada"), null);
+});
+
+test("a team's Cloud, another Cloud of the account's, the home Cloud and My Cloud itself are never asked", async () => {
+  const f = setup({ environments: [saved("t", "https://team.cloud.test", { team: { id: "t1", name: "Team" } }), saved("o", "https://second.cloud.test", { cloud: { id: "c2" } }),
+    saved("h", "https://home.cloud.test", { home: true }), saved("m", CLOUD), { id: "p", kind: "local", name: "Work", dataDir: "/data/work" }],
+    servers: { "https://team.cloud.test": own(ID_A), "https://second.cloud.test": own(ID_B), "https://home.cloud.test": own(ID_C), [CLOUD]: own(ID_C) } });
+  const state = await f.look();
+  assert.deepEqual(state.places.map((place) => place.key), ["computer", "cloud"]);
+  assert.deepEqual(f.asked, []);
+  assert.equal(f.seenWrites, 0);
+});
+
+test("this computer's own server saved by hand is not another place", async () => {
+  const f = setup({ servers: { [A]: own(SELF) } });
+  assert.deepEqual(f.servers_(await f.look()), []);
+  assert.equal(f.asked.some(([, path]) => path === "/api/bots"), false);
+  assert.deepEqual(f.seen?.pins ?? {}, {});
+});
+
+test("a server others now sign in to is dropped at once with what was kept for it, and comes back only when it is one person's again", async () => {
+  const f = setup();
+  assert.equal(f.servers_(await f.look()).length, 1);
+  assert.equal(f.seen.seen["acct-a"][KEY_A].bots.length, 1);
+  f.servers[A].session = { status: 200, body: { kind: "session", environmentId: ID_A } };
+  f.later();
+  const before = f.changes;
+  assert.deepEqual(f.servers_(await f.look()), []);
+  assert.ok(f.changes > before, "the page is told");
+  assert.equal(f.seen.seen["acct-a"], undefined, "its kept rows go from the file");
+  assert.equal(f.together.ownPlaces().place(KEY_A), null);
+  assert.equal(f.together.ownPlaces().row(KEY_A, "ada"), null);
+  const again = setup({ seen: f.seen, servers: f.servers });
+  assert.deepEqual(f.servers_(again.together.state("computer")), [], "nothing of it is listed from the file after a restart");
+  f.servers[A].session = own(ID_A).session;
+  f.later();
+  assert.equal(f.servers_(await f.look())[0].state, "ready");
+});
+
+test("another server answering at a saved address is dropped and never takes the first one's place", async () => {
+  const f = setup();
+  await f.look();
+  f.servers[A] = own(ID_B);
+  f.later();
+  assert.deepEqual(f.servers_(await f.look()), []);
+  assert.deepEqual(f.seen.pins, { a: ID_A }, "the identity kept is the first one, whatever answers later");
+  assert.equal(f.seen.seen["acct-a"], undefined);
+  assert.equal(f.asked.filter(([, path]) => path === "/api/bots").length, 1, "the other server's bots are never read");
+  f.later();
+  assert.deepEqual(f.servers_(await f.look()), [], "still dropped a minute on");
+  // Signed out too, the changed identity is seen: the descriptor is public.
+  f.servers[A].session = { status: 401, body: {} };
+  f.later();
+  assert.deepEqual(f.servers_(await f.look()), []);
+  f.servers[A] = own(ID_A);
+  f.later();
+  assert.equal(f.servers_(await f.look())[0].key, KEY_A, "the first server, back at its address, is listed again");
+});
+
+test("a server that says one identity and signs in as another is never listed", async () => {
+  const f = setup({ servers: { [A]: { ...own(ID_A), session: { status: 200, body: { kind: "session", own: true, environmentId: ID_B } } } } });
+  assert.deepEqual(f.servers_(await f.look()), []);
+  assert.deepEqual(f.seen?.pins ?? {}, {});
+});
+
+test("a place that can't be reached keeps the rows it gave last: reconnecting for two minutes, then offline, and through a restart without previews", async () => {
+  const f = setup();
+  const seenAt = f.clock;
+  await f.look();
+  f.servers[A].down = true;
+  f.later();
+  let [place] = f.servers_(await f.look());
+  assert.equal(place.state, "reconnecting");
+  assert.equal(place.bots[0].preview.length, PREVIEW_MAX, "the rows it gave last stay as they were");
+  assert.equal(place.lastSeenAt, seenAt);
+  const told = f.changes;
+  f.later(RECONNECTING_MS);
+  [place] = f.servers_(await f.look());
+  assert.deepEqual([place.state, place.bots.length, place.lastSeenAt], ["offline", 1, seenAt]);
+  assert.ok(f.changes > told, "the page is told it went offline");
+  assert.equal(JSON.stringify(f.seen).includes("xxx"), false, "no preview is kept in the file");
+  assert.deepEqual(f.seen.seen["acct-a"][KEY_A], { name: "Server a", kind: "own-server", lastSeenAt: seenAt, bots: [{ id: "ada", threadId: "t-ada", name: "Ada", look: { color: "blue", mascotBody: "classic" }, section: "Ops" }] });
+
+  const restarted = setup({ seen: f.seen, servers: f.servers });
+  restarted.focused = false;
+  [place] = restarted.servers_(await restarted.look());
+  assert.deepEqual(place, { key: KEY_A, kind: "own-server", name: "Server a", environmentId: ID_A, state: "reconnecting", lastSeenAt: seenAt, sections: [], newBot: false,
+    bots: [{ home: KEY_A, id: "ada", threadId: "t-ada", name: "Ada", section: "Ops", color: "blue", mascotBody: "classic" }] });
+  assert.deepEqual(restarted.asked, [], "and it is not asked while the window is not in use");
+
+  f.servers[A].down = false;
+  f.later();
+  [place] = f.servers_(await f.look());
+  assert.deepEqual([place.state, place.lastSeenAt], ["ready", f.clock]);
+});
+
+test("a never-proved server that can't be reached, or another account's kept rows, list nothing", async () => {
+  const unreachable = setup({ servers: { [A]: { ...own(ID_A), down: true } } });
+  assert.deepEqual(unreachable.servers_(await unreachable.look()), []);
+  assert.equal(unreachable.seenWrites, 0);
+  const other = setup({ servers: { [A]: { ...own(ID_A), down: true } }, seen: { v: 1, pins: { a: ID_A }, seen: { "acct-b": { [KEY_A]: { name: "Server a", kind: "own-server", lastSeenAt: 5, bots: [{ id: "ada", threadId: "t-ada", name: "Ada", look: {} }] } } } } });
+  assert.deepEqual(other.servers_(await other.look()), [], "rows are kept by account");
+  assert.equal(other.seen.seen["acct-b"][KEY_A].bots.length, 1, "and the other account's stay");
+});
+
+test("a sign-in that ended there reads as signed out and keeps the rows; a server that does not list bots this app reads is outdated", async () => {
+  const f = setup();
+  await f.look();
+  f.servers[A].session = { status: 401, body: { error: "Sign in" } };
+  f.later();
+  let [place] = f.servers_(await f.look());
+  assert.deepEqual([place.state, place.bots.length], ["signed-out", 1]);
+  assert.equal(f.asked.filter(([, path]) => path === "/api/bots").length, 1, "nothing is read without the sign-in");
+  f.servers[A].session = { status: 403, body: {} };
+  f.later();
+  assert.equal(f.servers_(await f.look())[0].state, "signed-out");
+  f.servers[A].session = own(ID_A).session;
+  f.servers[A].botsStatus = 404;
+  f.later();
+  [place] = f.servers_(await f.look());
+  assert.deepEqual([place.state, place.bots.length], ["outdated", 1]);
+  f.servers[A].botsStatus = 200;
+  f.servers[A].botsBody = { ok: true };
+  f.later();
+  assert.equal(f.servers_(await f.look())[0].state, "outdated");
+});
+
+test("with the flag off nothing new is read, kept or sent, and the state is today's", async () => {
+  const off = setup({ flag: false }), plain = setup({ own: false });
+  const twice = async (f) => { const first = await f.look(); f.later(); f.tick(); return [first, await f.look()]; };
+  const [state, later] = await twice(off);
+  assert.deepEqual([state, later], await twice(plain));
+  assert.equal("places" in state, false);
+  assert.deepEqual([off.asked, off.seenReads, off.seenWrites], [[], 0, 0]);
+  assert.equal(off.cloudAsked, plain.cloudAsked, "My Cloud is read as it was");
+  assert.equal(off.together.ownPlaces().place(KEY_A), null);
+  const kept = JSON.stringify(off.switch);
+  assert.throws(() => off.together.setPlace("computer", "cloud", false));
+  assert.equal(JSON.stringify(off.switch), kept, "and no place is turned off in the switch's file");
+  assert.throws(() => plain.together.setPlace("computer", "cloud", false));
+  assert.deepEqual(off.local.filter((route) => route !== "/api/config"), plain.local, "this computer's server is asked for the flag and nothing else new");
+});
+
+test("with the switch off, or never chosen, nothing is asked at all: not the flag, not a server, not the file", async () => {
+  for (const kept of [{ v: 1, on: false }, null, { v: 1, choices: { "acct-a": false } }]) {
+    const f = setup({ switch: kept, seen: { v: 1, pins: { a: ID_A }, seen: { "acct-a": { [KEY_A]: { name: "Server a", kind: "own-server", lastSeenAt: 5, bots: [] } } } } });
+    const state = await f.look();
+    f.tick?.();
+    await settle();
+    assert.equal(state.places, undefined);
+    assert.deepEqual([f.asked, f.local, f.seenReads, f.seenWrites, f.cloudAsked], [[], [], 0, 0, 0]);
+  }
+});
+
+test("turning the switch off forgets every server's rows, here and in the file, and keeps which server each saved place is", async () => {
+  const f = setup();
+  await f.look();
+  const asked = f.asked.length;
+  assert.equal(f.together.set("computer", false).places, undefined);
+  assert.deepEqual(f.seen, { v: 1, pins: { a: ID_A }, seen: {} });
+  f.later();
+  await f.look();
+  assert.equal(f.asked.length, asked);
+});
+
+test("the flag turned off while listing drops the list", async () => {
+  const f = setup();
+  assert.equal((await f.look()).places.length, 3);
+  f.flag = false;
+  f.later();
+  const state = await f.look();
+  assert.equal(state.places, undefined);
+  assert.equal(f.together.ownPlaces().row(KEY_A, "ada"), null);
+});
+
+test("a place turned off in `places` is named, never asked and lists no bots; the switch file keeps what it does not know", async () => {
+  const pinned = { v: 1, pins: { a: ID_A }, seen: { "acct-a": { [KEY_A]: { name: "Server a", kind: "home-computer", lastSeenAt: 7, bots: [{ id: "ada", threadId: "t-ada", name: "Ada", look: {} }] } } } };
+  const f = setup({ switch: { v: 1, on: true, places: { [KEY_A]: false }, later: { kept: true } }, seen: pinned });
+  let [place] = f.servers_(await f.look());
+  assert.deepEqual(place, { key: KEY_A, kind: "home-computer", name: "Server a", environmentId: ID_A, state: "offline", lastSeenAt: 7, bots: [], sections: [], newBot: false, off: true });
+  assert.deepEqual(f.asked, [], "a place turned off is not asked");
+  assert.equal(f.together.ownPlaces().place(KEY_A), null);
+  assert.equal(f.together.ownPlaces().row(KEY_A, "ada"), null);
+  assert.equal(f.seen.seen["acct-a"], undefined, "its kept rows go");
+
+  f.together.setPlace("computer", KEY_A, true);
+  assert.deepEqual(f.switch, { v: 1, on: true, places: {}, later: { kept: true } });
+  [place] = f.servers_(await f.look());
+  assert.deepEqual([place.state, place.off, place.bots.length], ["ready", undefined, 1]);
+
+  f.together.setPlace("computer", KEY_A, false);
+  assert.deepEqual(f.switch.places, { [KEY_A]: false });
+  const asked = f.asked.length;
+  f.later();
+  [place] = f.servers_(await f.look());
+  assert.deepEqual([place.off, place.bots], [true, []]);
+  assert.equal(f.asked.length, asked);
+
+  f.together.setPlace("computer", "cloud", false);
+  const cloudOff = await f.look();
+  assert.deepEqual([cloudOff.places[1].off, cloudOff.places[1].bots, cloudOff.other.bots.length], [true, [], 1], "My Cloud turned off lists no bots in `places`; `other` stays as it was");
+  assert.deepEqual(f.switch.later, { kept: true });
+  assert.throws(() => f.together.setPlace("cloud", KEY_A, true), /this computer's page/);
+  assert.throws(() => f.together.setPlace("computer", KEY_B, false), /this computer's page/, "only a place main knows");
+  assert.throws(() => f.together.setPlace("computer", "https://box.example.test", false));
+});
+
+test("only this computer's page turns a place off over the bridge", async () => {
+  const f = setup(), handlers = new Map();
+  await f.look();
+  installPlacesTogether({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, asking: (event) => event.page, together: f.together });
+  assert.throws(() => handlers.get("places-together:place")({ page: "cloud" }, KEY_A, false));
+  assert.throws(() => handlers.get("places-together:place")({ page: null }, KEY_A, false));
+  assert.equal(handlers.get("places-together:place")({ page: "local" }, KEY_A, false).places[2].off, true);
+});
+
+test("each place is asked at most once a minute, and never while the window is not the one in use", async () => {
+  const f = setup();
+  await f.look();
+  const once = f.asked.length;
+  assert.equal(once, 3, "its sign-in, its identity and its bots");
+  await f.look();
+  f.later(PLACES_EVERY_MS - 1);
+  f.tick();
+  await f.look();
+  assert.equal(f.asked.length, once);
+  f.later(1);
+  f.focused = false;
+  f.tick();
+  await f.look();
+  assert.equal(f.asked.length, once, "not while the window is elsewhere");
+  f.focused = true;
+  f.tick();
+  await f.look();
+  assert.equal(f.asked.length, once * 2);
+  assert.equal(f.seenWrites, 1, "a place that gave the same bots a minute later is not written again");
+});
+
+test("a server set up over ssh is asked only while its tunnel is up", async () => {
+  const f = setup({ environments: [saved("s", TUNNEL, { ssh: { target: "box", remotePort: 3000, localPort: 47001, folder: "~/mausbot" } })], servers: { [TUNNEL]: own(ID_A) }, tunnels: { s: { state: "connecting" } } });
+  assert.deepEqual(f.servers_(await f.look()), []);
+  assert.deepEqual(f.asked, [], "never while the tunnel is not up: something else may hold that port");
+  f.tunnels = {};
+  f.later();
+  await f.look();
+  assert.deepEqual(f.asked, []);
+  f.tunnels = { s: { state: "up" } };
+  f.later();
+  assert.deepEqual(f.servers_(await f.look()).map((place) => [place.key, place.state]), [[KEY_A, "ready"]]);
+  const asked = f.asked.length;
+  f.tunnels = { s: { state: "connecting" } };
+  f.later();
+  assert.equal(f.servers_(await f.look())[0].state, "reconnecting");
+  f.later(RECONNECTING_MS * 2);
+  assert.equal(f.servers_(await f.look())[0].state, "reconnecting", "a tunnel still connecting is still reconnecting");
+  f.tunnels = { s: { state: "down", problem: "unreachable" } };
+  f.later();
+  assert.equal(f.servers_(await f.look())[0].state, "reconnecting");
+  f.later(RECONNECTING_MS);
+  assert.equal(f.servers_(await f.look())[0].state, "offline");
+  assert.equal(f.asked.length, asked);
+  // The tunnel answers as the server's own loopback once the window's sign-in is gone: not this window's sign-in.
+  f.tunnels = { s: { state: "up" } };
+  f.servers[TUNNEL].session = { status: 200, body: { kind: "loopback", scopes: ["admin"], environmentId: ID_A } };
+  f.later();
+  const [place] = f.servers_(await f.look());
+  assert.equal(place.state, "signed-out");
+  assert.equal(f.asked.filter(([, path]) => path === "/api/bots").length, 1);
+});
+
+test("a computer at home is its own kind, the home server is marked, and two addresses of one server are one place", async () => {
+  const f = setup({ environments: [saved("a", A), saved("b", B), saved("again", "https://box-again.example.test")],
+    servers: { [A]: own(ID_A), [B]: { ...own(ID_B), desktop: true }, "https://box-again.example.test": own(ID_A) } });
+  f.home = { id: "a", origin: A, environmentId: ID_A, name: "Server a" };
+  const state = await f.look();
+  assert.deepEqual(f.servers_(state).map((place) => [place.key, place.kind, place.home === true]), [[KEY_A, "own-server", true], [KEY_B, "home-computer", false]]);
+  assert.equal(state.places[0].home, undefined, "one home at most");
+  assert.deepEqual(f.seen.pins, { a: ID_A, b: ID_B });
+  f.environments = [saved("again", "https://box-again.example.test"), saved("a", A), saved("b", B)];
+  f.later();
+  assert.deepEqual(f.servers_(await f.look()).map((place) => place.key), [KEY_A, KEY_B], "still one place for that server, whichever address is saved first");
+});
+
+test("with a server of their own as home, this computer's page lists it though this computer joins nothing", async () => {
+  const f = setup({ computer: null });
+  f.home = { id: "a" };
+  const state = await f.look();
+  assert.deepEqual([state.other, state.available], [null, false]);
+  assert.deepEqual(state.places.map((place) => [place.key, place.home === true]), [["computer", false], [KEY_A, true]]);
+  assert.equal(f.cloudAsked, 0);
+});
+
+test("a saved place that was forgotten takes its identity and rows with it", async () => {
+  const f = setup({ environments: [saved("a", A), saved("b", B)], servers: { [A]: own(ID_A), [B]: own(ID_B) } });
+  await f.look();
+  f.environments = [saved("b", B)];
+  f.later();
+  assert.deepEqual(f.servers_(await f.look()).map((place) => place.key), [KEY_B]);
+  assert.deepEqual(f.seen.pins, { b: ID_B });
+  assert.deepEqual(Object.keys(f.seen.seen["acct-a"]), [KEY_B]);
+});
+
+test("main hands it the saved places, each tunnel's state and where the rows are kept, on the line it already had", () => {
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  assert.match(main, /createPlacesTogether\(\{ turnedOn: togetherCommands, own: \{ environments: \(\) => environmentsState\.environments, fetch: \(\.\.\.args\) => session\.defaultSession\.fetch\(\.\.\.args\), tunnels: \(\) => \{ try \{ return sshServers\.view\(\); \} catch \{ return null; \} \}, mine: \(\) => myCloud\(\), home: \(\) => ownHome\?\.home\(\) \?\? null, seenFile: path\.join\(app\.getPath\("userData"\), "places-seen\.json"\)/);
+  assert.equal(main.includes("own-places.mjs"), false, "wired from places-together alone");
+  assert.match(readFileSync(new URL("./server-install-main.mjs", import.meta.url), "utf8"), /view: \(\) => tunnels\.view\(\),/);
+});
+
+test("the file is read back strictly, and written for this person only", () => {
+  assert.deepEqual(parseSeen({ v: 2, pins: { a: ID_A } }), { v: 1, pins: {}, seen: {} });
+  assert.deepEqual(parseSeen({ v: 1, pins: { a: ID_A, b: "not-an-id", c: 5 }, seen: { who: { [KEY_A]: { name: "Box", kind: "own-server", lastSeenAt: "soon",
+    bots: [{ id: "ada", threadId: "t", name: " Ada ", look: { color: "blue", mascotBody: "<script>" }, preview: "secret", section: "Ops" }, { id: "no name", threadId: "t", name: "x" }, null] },
+    "cloud": { name: "x", kind: "own-server", bots: [] }, [KEY_B]: { name: "x", kind: "team", bots: [] } }, bad: [] } }),
+  { v: 1, pins: { a: ID_A }, seen: { who: { [KEY_A]: { name: "Box", kind: "own-server", lastSeenAt: null, bots: [{ id: "ada", threadId: "t", name: "Ada", look: { color: "blue" }, section: "Ops" }] } } } });
+  const dir = mkdtempSync(join(tmpdir(), "own-places-"));
+  try {
+    const store = placesSeenFile(join(dir, "places-seen.json"));
+    assert.equal(store.read(), null);
+    store.write({ v: 1, pins: { a: ID_A }, seen: {} });
+    assert.deepEqual(store.read(), { v: 1, pins: { a: ID_A }, seen: {} });
+    if (process.platform !== "win32") assert.equal(statSync(join(dir, "places-seen.json")).mode & 0o777, 0o600);
+    assert.equal(readFileSync(join(dir, "places-seen.json"), "utf8").includes("https://"), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

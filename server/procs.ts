@@ -733,11 +733,3 @@ export async function waitForExit(child: ChildProcess, ms: number): Promise<bool
   if (!exited()) await new Promise((resolve) => setImmediate(resolve));
   return exited();
 }
-
-/** Unix socket on POSIX, named pipe on Windows (Node cannot listen on a filesystem socket path there: EACCES). */
-export function brokerSocketPath(dataDir: string, tag: string): string {
-  return process.platform === "win32"
-    // Named pipes share a global namespace that DATA_DIR cannot isolate.
-    ? `\\\\.\\pipe\\openmausbot-perm-${process.pid}-${tag}`
-    : join(dataDir, `perm-${tag}.sock`);
-}
