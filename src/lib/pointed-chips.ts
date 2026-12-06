@@ -1,6 +1,8 @@
 // The parts of a bot's page the person pointed at, waiting in the composer for their next message.
 import { useSyncExternalStore } from "react";
 import { POINT_LIMITS, type PointedElement } from "../../shared/app-frame/point";
+import { anchorIn, FILE_COMMENT_LIMITS, isStoredFileComment, type FileComment } from "../../shared/file-comment";
+import { storeDraftPart, storedDraftPart } from "./drafts";
 import { randomUuid } from "./random-uuid";
 
 export interface PointedChip extends PointedElement {
@@ -66,18 +68,130 @@ export function removePointedChip(threadId: string, id: string): void {
   set({ ...chips, [threadId]: list.filter((chip) => chip.id !== id) });
 }
 
-/** The chips a send carries, taken out of the composer; `restore` puts them back when the send fails. */
-export function takePointedChips(threadId: string): { pointed: PointedElement[]; restore(): void } | null {
-  const list = chips[threadId];
-  if (!list?.length) return null;
-  const { [threadId]: _taken, ...rest } = chips;
-  set(rest);
+/** The chips a send carries, taken out of the composer; `restore` puts them back when the send fails. Comments on files
+ * ride along unless `files` is false; a sent comment stays in its file's list until it is resolved. */
+export function takePointedChips(threadId: string, { files = true } = {}): { pointed: PointedElement[]; comments: FileComment[]; restore(): void } | null {
+  const list = chips[threadId] ?? EMPTY;
+  const queued = files ? commentsOf(threadId).filter((comment) => comment.status === "queued") : [];
+  if (!list.length && !queued.length) return null;
+  const room = Math.max(0, POINT_LIMITS.perMessage - list.length);
+  const sent = queued.slice(0, room);
+  const sentIds = new Set(sent.map((comment) => comment.id));
+  if (list.length) {
+    const { [threadId]: _taken, ...rest } = chips;
+    set(rest);
+  }
+  if (sent.length) setComments(threadId, (each) => (sentIds.has(each.id) ? { ...each, status: "sent" } : each));
   return {
     pointed: list.map(({ id: _id, title: _title, note, ...element }) => (note?.trim() ? { ...element, note: note.trim() } : element)),
-    restore: () => set({ ...chips, [threadId]: [...list, ...(chips[threadId] ?? EMPTY)].slice(0, POINT_LIMITS.perMessage) }),
+    comments: sent.map(({ id: _id, status: _status, moved: _moved, gone: _gone, ...comment }) => ({ ...comment, note: comment.note.trim() })),
+    restore: () => {
+      if (list.length) set({ ...chips, [threadId]: [...list, ...(chips[threadId] ?? EMPTY)].slice(0, POINT_LIMITS.perMessage) });
+      if (sent.length) setComments(threadId, (each) => (sentIds.has(each.id) && each.status === "sent" ? { ...each, status: "queued" } : each));
+    },
   };
 }
 
 export function forgetPointedChips(): void {
+  for (const threadId of Object.keys(comments)) storeDraftPart(COMMENTS_KEY, threadId, undefined);
+  comments = {};
   set({});
 }
+
+/** queued: in the composer for the next message, where a saved comment goes; open: in its file's list only, taken out
+ * of the composer by hand; sent: went with a message; resolved: by hand, or because an edit took its quote away. */
+export type FileCommentStatus = "open" | "queued" | "sent" | "resolved";
+
+export interface FileCommentEntry extends FileComment {
+  id: string;
+  status: FileCommentStatus;
+  /** An edit left more than one copy of the quote that fits; the comment went to the nearest, which may be wrong. */
+  moved?: boolean;
+  /** Its quote is no longer in the file; a comment waiting to be sent keeps waiting, and goes as it was left. */
+  gone?: boolean;
+}
+
+let comments: Readonly<Record<string, readonly FileCommentEntry[]>> = {};
+const NO_COMMENTS: readonly FileCommentEntry[] = [];
+const COMMENTS_KEY = "omb-file-comments";
+const STATUSES: readonly string[] = ["open", "queued", "sent", "resolved"] satisfies FileCommentStatus[];
+
+function isStoredComment(value: unknown): value is FileCommentEntry {
+  if (!isStoredFileComment(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return typeof entry.id === "string" && typeof entry.note === "string" && STATUSES.includes(entry.status as string);
+}
+
+function commentsOf(threadId: string): readonly FileCommentEntry[] {
+  const list = comments[threadId];
+  if (list) return list;
+  const stored = storedDraftPart(COMMENTS_KEY, threadId);
+  const restored = Array.isArray(stored) ? stored.filter(isStoredComment) : NO_COMMENTS;
+  comments = { ...comments, [threadId]: restored };
+  return restored;
+}
+
+function keepComments(threadId: string, list: readonly FileCommentEntry[]) {
+  comments = { ...comments, [threadId]: list };
+  const unresolved = list.filter((comment) => comment.status !== "resolved");
+  storeDraftPart(COMMENTS_KEY, threadId, unresolved.length ? unresolved : undefined);
+  set({ ...chips });
+}
+
+function setComments(threadId: string, change: (comment: FileCommentEntry) => FileCommentEntry | null) {
+  const list = commentsOf(threadId);
+  const next = list.flatMap((comment) => {
+    const changed = change(comment);
+    return changed ? [changed] : [];
+  });
+  if (next.length === list.length && next.every((comment, index) => comment === list[index])) return;
+  keepComments(threadId, next);
+}
+
+export function fileCommentsFor(threadId: string): readonly FileCommentEntry[] {
+  return commentsOf(threadId);
+}
+
+export function useFileComments(threadId: string): readonly FileCommentEntry[] {
+  return useSyncExternalStore(subscribe, () => fileCommentsFor(threadId), () => NO_COMMENTS);
+}
+
+/** Puts a new comment in the composer, to go with the next message. Past the per-message limit of unresolved comments
+ * in one conversation a new one is refused (false). */
+export function addFileComment(threadId: string, comment: FileComment): boolean {
+  const list = commentsOf(threadId);
+  if (list.filter((each) => each.status !== "resolved").length >= POINT_LIMITS.perMessage) return false;
+  const note = Array.from(comment.note).slice(0, FILE_COMMENT_LIMITS.note).join("");
+  keepComments(threadId, [...list, { ...comment, note, id: randomUuid(), status: "queued" }]);
+  return true;
+}
+
+export function setFileCommentStatus(threadId: string, id: string, status: FileCommentStatus): void {
+  setComments(threadId, (comment) => (comment.id === id && comment.status !== status ? { ...comment, status } : comment));
+}
+
+export function removeFileComment(threadId: string, id: string): void {
+  setComments(threadId, (comment) => (comment.id === id ? null : comment));
+}
+
+/** Puts a file's open comments in the composer, to go with the next message. */
+export function queueFileComments(threadId: string, path: string): void {
+  setComments(threadId, (comment) => (comment.path === path && comment.status === "open" ? { ...comment, status: "queued" } : comment));
+}
+
+/** After a text file changed: each comment moves with its quote, found again by its surroundings. One whose quote is
+ * gone is resolved, unless it waits in the message box: that one stays there, marked gone. */
+export function reattachFileComments(threadId: string, path: string, source: string): void {
+  setComments(threadId, (comment) => {
+    if (comment.path !== path || comment.status === "resolved" || comment.anchor.kind !== "lines") return comment;
+    const old = comment.anchor;
+    const found = anchorIn(source, comment.quote, comment.before, comment.after, old.start);
+    if (!found) return comment.status !== "queued" ? { ...comment, status: "resolved" } : comment.gone ? comment : { ...comment, gone: true };
+    const { ambiguous, ...placed } = found;
+    const { anchor } = placed;
+    const { gone: _gone, ...here } = comment;
+    if (!comment.gone && anchor.kind === "lines" && anchor.start === old.start && anchor.end === old.end && anchor.startLine === old.startLine && anchor.endLine === old.endLine) return comment;
+    return { ...here, ...placed, moved: ambiguous };
+  });
+}
+

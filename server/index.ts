@@ -7708,7 +7708,7 @@ async function beginTurn(
           text: userTurnText,
           transcript: replay.transcript,
           rewound, fresh: fresh || contextReset, continuation: opts?.coordination?.resumed,
-          continuingAfterFold: contextReset && (opts?.cardContinuation === true || !text.trim()),
+          continuingAfterFold: contextReset && (opts?.cardContinuation === true || !(text.trim() || opts?.app?.pointed?.length)),
           externallyUpdated: Boolean(externalContextMarker) || handedStale,
           replaysNatively: replaysNatively(instance.driverKind),
         });
