@@ -135,6 +135,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   // Read-only: no settings, no transcript.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/overview$/ },
+  // Capacity counters only; the memory overview and files stay closed because they carry memory contents.
+  { method: "GET", path: /^\/api\/bots\/[\w-]+\/memory\/capacity$/ },
   // Read-only: no settings reachable through it.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/activity$/ },
   // Names and on/off only. The MCP settings list, which carries commands and

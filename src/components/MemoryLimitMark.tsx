@@ -2,28 +2,34 @@ import { useEffect, useState } from "react";
 import { CircleAlert } from "lucide-react";
 
 import { isPlaceId } from "@/lib/place-chat";
-import { fetchMemoryOverview, memoryLimitLabel } from "@/lib/memory";
+import { fetchMemoryCapacity, memoryLimitLabel, subscribeMemoryCapacity, type MemoryCapacityLoad } from "@/lib/memory";
+import { useActiveLocale } from "@/lib/use-active-locale";
 
 export function useMemoryLimitLabel(botId: string, busy: boolean, settingsOpen: boolean): string | null {
   const [forBot, setForBot] = useState(botId);
-  const [label, setLabel] = useState<string | null>(null);
+  useActiveLocale();
+  const [index, setIndex] = useState<MemoryCapacityLoad | null>(null);
   if (forBot !== botId) {
     setForBot(botId);
-    setLabel(null);
+    setIndex(null);
   }
   useEffect(() => {
     if (!botId || isPlaceId(botId)) return;
     let live = true;
-    fetchMemoryOverview(botId).then((overview) => {
-      if (live) setLabel(memoryLimitLabel(overview.index));
+    const unsubscribe = subscribeMemoryCapacity((changedBotId, capacity) => {
+      if (live && changedBotId === botId) setIndex(capacity);
+    });
+    fetchMemoryCapacity(botId).then((capacity) => {
+      if (live) setIndex(capacity.index);
     }).catch(() => {
-      if (live) setLabel(null);
+      if (live) setIndex(null);
     });
     return () => {
       live = false;
+      unsubscribe();
     };
   }, [botId, busy, settingsOpen]);
-  return label;
+  return index ? memoryLimitLabel(index) : null;
 }
 
 export function MemoryLimitMark({ label, onOpen }: { label: string; onOpen?: () => void }) {

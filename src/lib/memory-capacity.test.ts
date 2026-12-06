@@ -1,0 +1,49 @@
+import { expect, it, vi } from "vitest";
+
+vi.mock("@/state/store", () => ({
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(message: string, status: number) {
+      super(message);
+      this.status = status;
+    }
+  },
+  api: vi.fn(),
+}));
+vi.mock("./relay-server", () => ({ serverFetch: vi.fn() }));
+
+import { saveMemoryDoc, subscribeMemoryCapacity, type MemoryCapacity } from "./memory";
+import { serverFetch } from "./relay-server";
+
+const capacity: MemoryCapacity = {
+  lines: 260,
+  bytes: 28_000,
+  maxLines: 200,
+  maxBytes: 24_000,
+  loadedLines: 200,
+  loadedBytes: 24_000,
+  truncated: true,
+  hash: "h",
+};
+const overview = { botId: "b1", workspacePath: "/w", index: capacity, topics: [], logs: [] };
+
+function reply(status: number, body: unknown): Response {
+  return { status, ok: status >= 200 && status < 300, statusText: "", json: () => Promise.resolve(body) } as Response;
+}
+
+it("publishes the capacity returned by a successful memory save, and nothing on conflict or error", async () => {
+  const seen: number[] = [];
+  const unsubscribe = subscribeMemoryCapacity((_botId, index) => seen.push(index.lines));
+  vi.mocked(serverFetch).mockResolvedValueOnce(reply(200, { path: "MEMORY.md", text: "x", hash: "h2", exists: true, overview }));
+  const saved = await saveMemoryDoc("b1", "MEMORY.md", "x", "h");
+  expect(saved.ok).toBe(true);
+  expect(seen).toEqual([260]);
+
+  vi.mocked(serverFetch).mockResolvedValueOnce(reply(409, { current: "other", currentHash: "other-hash" }));
+  const conflict = await saveMemoryDoc("b1", "MEMORY.md", "x", "h");
+  expect(conflict.ok).toBe(false);
+  vi.mocked(serverFetch).mockResolvedValueOnce(reply(500, { error: "broken" }));
+  await expect(saveMemoryDoc("b1", "MEMORY.md", "x", "h")).rejects.toMatchObject({ status: 500 });
+  expect(seen).toEqual([260]);
+  unsubscribe();
+});

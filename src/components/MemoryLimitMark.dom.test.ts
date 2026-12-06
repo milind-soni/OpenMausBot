@@ -5,10 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/memory", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/memory")>();
-  return { ...actual, fetchMemoryOverview: vi.fn() };
+  return { ...actual, fetchMemoryCapacity: vi.fn() };
 });
 
-import { fetchMemoryOverview, type MemoryCapacity, type MemoryOverview } from "@/lib/memory";
+import { fetchMemoryCapacity, publishMemoryCapacity, type MemoryCapacity, type MemoryOverview } from "@/lib/memory";
+import { loadLocale, setLocale } from "@/lib/i18n";
 import { MemoryLimitMark, useMemoryLimitLabel } from "./MemoryLimitMark";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,22 +47,23 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  vi.mocked(fetchMemoryOverview).mockReset();
+  vi.mocked(fetchMemoryCapacity).mockReset();
 });
 
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  setLocale("en");
 });
 
 it("shows the red mark only once memory is past the limit", async () => {
-  vi.mocked(fetchMemoryOverview).mockResolvedValue(overview(true));
+  vi.mocked(fetchMemoryCapacity).mockResolvedValue({ index: overview(true).index });
   await act(async () => { root.render(createElement(Probe, { botId: "coolify" })); });
   await settle();
   expect(host.querySelector("[data-memory-limit]")).not.toBeNull();
   expect(host.querySelector("[data-memory-limit]")?.getAttribute("aria-label")).toContain("not being loaded");
 
-  vi.mocked(fetchMemoryOverview).mockResolvedValue(overview(false));
+  vi.mocked(fetchMemoryCapacity).mockResolvedValue({ index: overview(false).index });
   await act(async () => { root.render(createElement(Probe, { botId: "other" })); });
   await settle();
   expect(host.querySelector("[data-memory-limit]")).toBeNull();
@@ -71,6 +73,27 @@ it("shows the red mark only once memory is past the limit", async () => {
 it("does not ask a placed bot", async () => {
   await act(async () => { root.render(createElement(Probe, { botId: "cloud:abc" })); });
   await settle();
-  expect(fetchMemoryOverview).not.toHaveBeenCalled();
+  expect(fetchMemoryCapacity).not.toHaveBeenCalled();
   expect(host.querySelector("[data-memory-limit]")).toBeNull();
+});
+
+it("derives the warning in the active language instead of keeping the fetched one", async () => {
+  vi.mocked(fetchMemoryCapacity).mockResolvedValue({ index: overview(true).index });
+  await act(async () => { root.render(createElement(Probe, { botId: "coolify" })); });
+  await settle();
+  expect(host.querySelector("[data-memory-limit]")?.getAttribute("aria-label")).toContain("not being loaded");
+  await act(async () => { await loadLocale("it"); });
+  expect(host.querySelector("[data-memory-limit]")?.getAttribute("aria-label")).toContain("Il resto non viene caricato");
+});
+
+it("refreshes when a memory mutation publishes the capacity the server returned", async () => {
+  vi.mocked(fetchMemoryCapacity).mockResolvedValue({ index: overview(true).index });
+  await act(async () => { root.render(createElement(Probe, { botId: "coolify" })); });
+  await settle();
+  expect(host.querySelector("[data-memory-limit]")).not.toBeNull();
+  act(() => publishMemoryCapacity("coolify", overview(false).index));
+  expect(host.querySelector("[data-memory-limit]")).toBeNull();
+  expect(vi.mocked(fetchMemoryCapacity)).toHaveBeenCalledTimes(1);
+  act(() => publishMemoryCapacity("coolify", overview(true).index));
+  expect(host.querySelector("[data-memory-limit]")).not.toBeNull();
 });
