@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, posix, win32 } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { BROWSER_VIEWPORT } from "./browser-page-size.ts";
 import { BROWSER_CALL_DEFAULTS, BROWSER_HOVER_TOOL, BROWSER_RESTART_TOOL, BROWSER_UPLOAD_TOOL, BrowserRuntime, TransportError, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec, type BrowserTiming } from "./browser-runtime.ts";
@@ -597,6 +597,52 @@ describe("server-owned browser MCP runtime", () => {
     await expect(silent.agentRpc("t", spec(), "tools/call", { name: BROWSER_HOVER_TOOL, arguments: { selector: "#menu" } }))
       .resolves.toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/did not answer this agent_browser_hover call/) }] });
     expect(silent.interrupted("t")).toBe(true);
+  });
+
+  it("sends every call of a session whose engine is remote there, never to the home's engine, and recovers a lost call there", async () => {
+    const daemon = daemonSpec();
+    onTestFinished(daemon.cleanup);
+    const tools: Array<[string, Record<string, unknown>]> = [];
+    const commands: Array<Record<string, unknown>> = [];
+    let page = "Ready";
+    let silent = false;
+    const remote = {
+      tool: async (name: string, args: Record<string, unknown>) => {
+        tools.push([name, args]);
+        if (silent && name === "agent_browser_click") throw new TransportError("The browser did not answer in time.");
+        if (name === "agent_browser_eval") return { content: [{ type: "text", text: JSON.stringify(JSON.stringify({ url: "http://far.test/", title: "Far", text: page })) }] };
+        if (name === "agent_browser_click") { page = "Clicked far"; return { content: [{ type: "text", text: "Done" }] }; }
+        if (name === "agent_browser_get_url") return { content: [{ type: "text", text: "http://far.test/after" }] };
+        if (name === "agent_browser_snapshot") return { content: [{ type: "text", text: '- button "Go" [ref=e1]' }] };
+        return { content: [{ type: "text", text: `ran ${name}` }] };
+      },
+      command: async () => { throw new Error("no page read in this test"); },
+      callCommand: async (body: Record<string, unknown>) => { commands.push(body); return { success: true, data: { uploaded: 1 }, launched: false }; },
+      screenshot: async () => Buffer.from(""),
+      loginEngine: async () => null,
+    };
+    const relayCommand = vi.fn();
+    const value = runtime({ remote: (session) => (session === "far" ? remote : null), relayCommand });
+    const clicked = await value.agentRpc("far", daemon.spec, "tools/call", { name: "agent_browser_click", arguments: { selector: "@e1" } }) as { content: Array<{ text: string }> };
+    // The page read before and after it, as the home's engine reads it: through the remote engine too.
+    expect(tools.map(([name]) => name)).toEqual(["agent_browser_eval", "agent_browser_click", "agent_browser_eval"]);
+    expect(tools[1]).toEqual(["agent_browser_click", { selector: "@e1" }]);
+    expect(clicked.content.map((part) => part.text).join("\n")).toContain("Clicked far");
+    await value.agentRpc("far", daemon.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "http://far.test/" } });
+    expect(tools.slice(3).map(([name]) => name)).toEqual(["agent_browser_open", "agent_browser_snapshot"]);
+    await value.agentRpc("far", daemon.spec, "tools/call", { name: BROWSER_UPLOAD_TOOL, arguments: { selector: "#cv", files: ["/home/user/.omb-browser/.uploads/k/cv.pdf"] } });
+    expect(commands).toEqual([{ action: "upload", selector: "#cv", files: ["/home/user/.omb-browser/.uploads/k/cv.pdf"] }]);
+    expect(relayCommand).not.toHaveBeenCalled();
+    // Lost there: latched as any lost call, and the check that it ended is asked there too.
+    silent = true;
+    await expect(value.agentRpc("far", daemon.spec, "tools/call", { name: "agent_browser_click", arguments: { selector: "@e1" } }))
+      .resolves.toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this agent_browser_click call") }] });
+    expect(value.interrupted("far")).toBe(true);
+    const recovered = await value.agentRpc("far", daemon.spec, "tools/call", { name: "agent_browser_click", arguments: { selector: "@e1" } }) as { content: Array<{ text: string }> };
+    expect(recovered.content[0]!.text).toContain("The current page is http://far.test/after");
+    expect(tools.at(-1)).toEqual(["agent_browser_get_url", {}]);
+    // The home's own engine got no call at all.
+    expect(daemon.calls()).toEqual([]);
   });
 
   it("refuses upload and hover while a person controls the browser", async () => {
