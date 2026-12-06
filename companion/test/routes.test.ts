@@ -395,6 +395,8 @@ describe("what it may not", () => {
       ["POST", "/api/instances/../auth/start"],
       ["GET", "/api/instances/codex/auth/start"],
       ["POST", "/api/instances/codex/auth/status"],
+      // Opens a terminal on the computer itself, for a person sitting at it: never from a phone.
+      ["POST", "/api/instances/claude/auth/terminal"],
       ["POST", "/api/instances/codex/install"],
       ["PUT", "/api/config/extra"],
       ["PATCH", "/api/config"],

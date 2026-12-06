@@ -751,12 +751,6 @@ export function ModelPicker({
               ) : blocked ? (
                 <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
                   <EngineSetup instance={railInstance} intent={pane === "custom" ? "inject" : "cloud"} quiet={!advanced} onHost={remote} />
-                  {!remote && railInstance.claudeAccount && needsSignIn(railInstance) && pane !== "custom" && (
-                    <p className="mt-2 px-1.5 text-[12px] leading-4 text-ink-tertiary">
-                      {railInstance.claudeAccount.signInShell === "powershell" && `${t("engines.account.powershell")} `}
-                      {t("engines.account.signInHint")}
-                    </p>
-                  )}
                   <p className="mt-2 text-center text-[12px] leading-4 text-ink-tertiary">
                     {railInstance.snapshot.chatgptPlan ? t("engineSetup.chatgpt.modelsAfterSignIn") : pane === "main" && official.length > 0
                       ? official.length === 1

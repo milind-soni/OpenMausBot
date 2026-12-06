@@ -70,7 +70,7 @@ describe("a Claude turn in the bot box", () => {
   });
 
   // The box's gates listen on unix sockets, which Windows refuses at a file path; the box runs only on a Linux Cloud home.
-  it.skipIf(process.platform === "win32")("puts the turn's permission socket in the box, so the bot's question reaches the person", async () => {
+  it.skipIf(process.platform === "win32")("carries the bot's question out of the box over the engine's own pipe, with no socket mounted", async () => {
     ensureDirs();
     chmodSync(FAKE_CLI, 0o755);
     const scratch = mkdtempSync(join(tmpdir(), "omb-claude-box-"));
@@ -103,9 +103,9 @@ describe("a Claude turn in the bot box", () => {
 
     const boxed = wrap.mock.results.map((result) => result.value as WrappedSpawn | null).find((spawned) => spawned?.plan.botId === "bot-a");
     expect(boxed, "the engine ran in the box").toBeTruthy();
-    const socket = JSON.parse(readFileSync(dump, "utf8")).mcpConfig.mcpServers.ogb.args[1] as string;
+    // The question tool is served in the server's process; the box needs no socket or helper for it.
+    expect(JSON.parse(readFileSync(dump, "utf8")).mcpConfig?.mcpServers?.ogb, "no question server is launched in the box").toBeUndefined();
     expect(visibleInBox(boxed!.plan, join(DATA_DIR, "messages.db")), "the data folder is empty in the box, as on a Cloud").toBe("none");
-    expect(visibleInBox(boxed!.plan, socket), "the question tool's socket is in the box").toBe("rw");
   }, 60_000);
 
   it.skipIf(process.platform === "win32")("puts only the conversation's hook token in the box, read-only, so its hooks fire from inside", async () => {
