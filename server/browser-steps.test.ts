@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { addHeldSecretScrubber } from "../shared/redact.ts";
 import { BrowserEvidence } from "./browser-evidence.ts";
-import { RelayPorts, captureFrame } from "./browser-relay.ts";
+import { RelayPorts, captureFrame, relay } from "./browser-relay.ts";
+import type { RemoteEngine } from "./browser-remote.ts";
 import { BrowserSteps, GEOMETRY_SCRIPT, RefIndex, SHELL_REFUSED, TYPED_PAGE_SCRIPT, markerFor, stepLabel, type Geometry, type StepCall, type StepContext } from "./browser-steps.ts";
 import { createBrowserInputLog, type BrowserInputLog } from "./browser/input-log.ts";
 import { FakeRelay } from "./testing/fake-relay.ts";
@@ -149,13 +150,30 @@ describe("the refs a bot holds", () => {
 });
 
 /** `clock`: time moves only when the steps wait, or when a test moves it. */
-async function setup(options: { record?: boolean; stopped?: () => boolean; clock?: boolean; shell?: boolean; inputLog?: BrowserInputLog } = {}) {
+/** `remote`: the session's engine runs elsewhere (browser-remote.ts), here a stand-in forwarding to the fake daemon, and the
+ * home's own daemon is never found: every read must go through the remote engine. */
+async function setup(options: { record?: boolean; stopped?: () => boolean; clock?: boolean; shell?: boolean; inputLog?: BrowserInputLog; remote?: boolean } = {}) {
   const daemon = await new FakeRelay("bot-steps").start();
   const root = join(mkdtempSync(join(tmpdir(), "omb-steps-")), "evidence");
   const evidence = new BrowserEvidence({ root, statfs: async () => ({ bavail: 1e9, bsize: 4096 }) });
   cleanup.push(() => daemon.close(), () => rmSync(join(root, ".."), { recursive: true, force: true }));
   const tick = { time: Date.now() };
-  const steps = new BrowserSteps({ ports: new RelayPorts(), evidence, ...(options.clock ? { now: () => tick.time } : {}), sleep: async (ms) => { tick.time += ms; }, shellForWantOfChrome: () => options.shell ?? false, ...(options.inputLog ? { inputLog: options.inputLog } : {}) });
+  const remoteCalls: string[] = [];
+  const remote: RemoteEngine = {
+    tool: async () => { throw new Error("no tool call in the steps"); },
+    command: async (body, timeoutMs) => { remoteCalls.push(`${String(body.action)}${body.clear === true ? ":clear" : ""}`); return relay(daemon.port, body, { timeoutMs }); },
+    callCommand: async () => { throw new Error("no bot call in the steps"); },
+    screenshot: async () => {
+      remoteCalls.push("picture");
+      const file = join(daemon.dir, `remote-${remoteCalls.length}.jpg`);
+      if (!(await relay(daemon.port, { action: "screenshot", path: file, format: "jpeg", quality: 70 }, { timeoutMs: 5_000 })).success) throw new Error("no picture");
+      return readFileSync(file);
+    },
+    loginEngine: async () => null,
+  };
+  const ports = options.remote ? new RelayPorts({ readFile: () => null }) : new RelayPorts();
+  const steps = new BrowserSteps({ ports, evidence, ...(options.clock ? { now: () => tick.time } : {}), sleep: async (ms) => { tick.time += ms; }, shellForWantOfChrome: () => options.shell ?? false, ...(options.inputLog ? { inputLog: options.inputLog } : {}) });
+  if (options.remote) steps.useRemote((session) => (session === daemon.session ? remote : null));
   const resize = vi.fn(async () => {});
   const ctx: StepContext = { botId: "bot-1", botName: "Ava", threadId: "thread-1", generation: "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b", turnId: () => "turn-9", record: options.record ?? false };
   const call = (tool: string, args: Record<string, unknown> = {}): StepCall => ({
@@ -167,7 +185,7 @@ async function setup(options: { record?: boolean; stopped?: () => boolean; clock
     during?.();
     return steps.after(call(tool, args), result, state, 12);
   };
-  return { daemon, evidence, steps, run, resize, ctx, call, tick };
+  return { daemon, evidence, steps, run, resize, ctx, call, tick, remoteCalls };
 }
 
 const failure = { requestId: "r1", url: "https://app.example.com/api/signup", method: "POST", status: 500, resourceType: "Fetch", postData: "password=fake-hunter2", timestamp: Date.now() };
@@ -267,6 +285,21 @@ describe("around every bot's browser call", () => {
     later.daemon.requests.push(refused); // refused between the bot's calls
     const next = await later.run("click", { selector: "@e1" });
     expect(next.parts.map((part) => part.text)).toContain(SHELL_REFUSED);
+  });
+
+  it("reads a session whose engine is remote there, and records its step with the picture it brought back", async () => {
+    const { daemon, evidence, run, remoteCalls } = await setup({ record: true, remote: true });
+    daemon.boxes["@e2"] = { x: 434.06, y: 79.88, width: 96.02, height: 21 };
+    const out = await run("click", { selector: "@e2" }, () => { daemon.requests.push(failure); });
+    expect(out.parts.at(-1)).toEqual({ type: "text", text: "Recorded as step 1." });
+    const [record] = evidence.list("thread-1").steps;
+    expect(record).toMatchObject({ ok: true, marker: { x: 434, y: 80, w: 96, h: 21 }, health: { after: { requests: [{ method: "POST", path: "/api/signup", status: 500 }] } }, imageSkipped: null });
+    expect(readFileSync(evidence.imageFile("thread-1", record.generation, record.image!)!)).toEqual(daemon.picture);
+    // Every read the home's own daemon would have answered went to the remote engine, and the picture came back as bytes.
+    expect(remoteCalls).toContain("picture");
+    expect(remoteCalls.filter((action) => action !== "picture")).toEqual(daemon.actions().filter((action) => action !== "screenshot"));
+    expect(remoteCalls).toEqual(expect.arrayContaining(["stream_status", "console", "console:clear", "isenabled", "evaluate", "boundingbox", "requests"]));
+    expect(daemon.actions()).not.toContain("session_info");
   });
 
   it("never reads a browser whose Chrome is not connected, so it never starts one", async () => {

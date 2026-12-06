@@ -35,8 +35,13 @@ const fetchFrom = (routes) => async (url) => {
 test("a check sorts a server into connected, a passing problem, or one that needs the person", async () => {
   const ok = await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => descriptor(), "/api/auth/session": () => new Response("{}") }));
   assert.deepEqual(ok, { kind: "ok", version: "0.1.140", install: "docker" });
-  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({})), { kind: "transient" });
-  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => new Response("", { status: 502 }) })), { kind: "transient" });
+  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({})), { kind: "transient", cause: "refused" });
+  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => new Response("", { status: 502 }) })), { kind: "transient", cause: "proxy" });
+  assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => new Response("<html>", { status: 200 }) })), { kind: "transient", cause: "notMausBot" });
+  const failing = (error) => async () => { throw error; };
+  assert.deepEqual(await checkServer("http://studio.tail4c2e.ts.net:8799", failing(new Error("net::ERR_NAME_NOT_RESOLVED"))), { kind: "transient", cause: "dns" });
+  assert.deepEqual(await checkServer("http://192.168.1.20:8799", failing(Object.assign(new Error("timed out"), { name: "TimeoutError" }))), { kind: "transient", cause: "timeout" });
+  assert.deepEqual(await checkServer("http://192.168.1.20:8799", failing(new Error("net::ERR_ADDRESS_UNREACHABLE"))), { kind: "transient", cause: "noRoute" });
   assert.deepEqual(await checkServer("https://maus.example.com", fetchFrom({ "/.well-known/openmausbot/environment": () => descriptor(), "/api/auth/session": () => new Response("", { status: 401 }) })),
     { kind: "blocked", reason: "signedOut" });
   let asked = 0;
@@ -94,6 +99,19 @@ test("a passing problem retries on a growing, capped schedule and says Can't rea
   const row = h.status.list()[0];
   assert.equal(row.state, "cantReach");
   assert.equal(row.since, 0);
+  assert.equal(row.cause, "unreachable", "a failure that names no cause still says it couldn't be reached");
+});
+
+test("a server that can't be reached keeps why, and drops it once it answers", async () => {
+  const h = harness([{ kind: "transient", cause: "refused" }, { kind: "ok", version: "0.1.140", install: "npx" }]);
+  h.status.sync();
+  await settle();
+  assert.equal(h.status.list()[0].cause, "refused");
+  assert.equal(h.status.list()[0].reach, undefined, "a passing problem isn't named yet");
+  await h.c.advance(h.c.pending()[0]);
+  await settle();
+  assert.equal(h.status.list()[0].state, "connected");
+  assert.equal("cause" in h.status.list()[0], false);
 });
 
 test("a blocked problem never retries by itself; Try now or Pair again checks once", async () => {
@@ -116,7 +134,7 @@ test("a reachable server is checked again each minute, and a network change or f
   const h = harness([{ kind: "ok", version: "0.1.140", install: "npx" }]);
   h.status.sync();
   await settle();
-  assert.deepEqual(h.status.list(), [{ id: "vps", state: "connected", since: 0, version: "0.1.140", behind: true, install: "npx" }]);
+  assert.deepEqual(h.status.list(), [{ id: "vps", state: "connected", since: 0, version: "0.1.140", behind: true, install: "npx", reach: "needs-update" }]);
   assert.deepEqual(h.c.pending(), [RECONNECT.healthyMs]);
   const failing = harness([{ kind: "transient" }]);
   failing.status.sync();
@@ -127,6 +145,26 @@ test("a reachable server is checked again each minute, and a network change or f
   await settle();
   assert.equal(failing.checks.length, 3, "retried without waiting for the next slot");
   assert.equal(failing.c.pending().length, 1, "one timer per server, never two");
+});
+
+test("a finished update or an opened tunnel looks again at once, not a minute later, and only once checks have started", async () => {
+  const entries = [{ id: "vps", origin: "https://maus.example.com" }];
+  const h = harness([{ kind: "ok", version: "0.1.140", install: "npx" }, { kind: "ok", version: "0.1.147", install: "npx" }], entries);
+  h.status.recheck("vps");
+  await settle();
+  assert.equal(h.checks.length, 0, "a person who never opened Servers sends nothing");
+  h.status.sync();
+  await settle();
+  assert.equal(h.status.list()[0].behind, true);
+  h.status.recheck("vps");
+  await settle();
+  assert.equal(h.checks.length, 2);
+  assert.deepEqual(h.status.list()[0], { id: "vps", state: "connected", since: 0, version: "0.1.147", behind: false, install: "npx" });
+  assert.deepEqual(h.c.pending(), [RECONNECT.healthyMs], "one timer still");
+  entries.push({ id: "new", origin: "https://new.example.com" });
+  h.status.recheck("new");
+  await settle();
+  assert.equal(h.checks.length, 3, "a server just set up is looked at once, not twice");
 });
 
 test("servers removed from the list stop being checked; new ones start", async () => {

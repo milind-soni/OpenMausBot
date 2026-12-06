@@ -239,6 +239,7 @@ export async function launchCloudSendFixture({ onePasswordToken, cloudOnePasswor
     writeFileSync(cli, `#!/usr/bin/env node
 if (process.argv[2] === "auth") { console.log(JSON.stringify(${signedIn ? '{ loggedIn: true, email: "person@example.test" }' : '{ loggedIn: false, authMethod: "none" }'})); process.exit(0); }
 process.env.FAKE_CLAUDE_VERSION = "2.1.284";
+${signedIn ? "" : 'process.env.FAKE_CLAUDE_AUTH = "out"; // what initialize reports agrees with auth status'}
 process.env.FAKE_CLAUDE_FIXTURE_DIR = ${JSON.stringify(home)};
 ${tools ? `process.env.FAKE_CLAUDE_TOOL_CALLS = ${JSON.stringify(tools)};` : ""}
 ${engine}
@@ -398,10 +399,12 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
         return answer.token as string;
       },
       async relaunch(more = {}) {
+        // Either way it gets as long as the server gives itself to close and flush (graceful-shutdown.ts): cut short on
+        // a busy runner, a restart becomes a crash, and the next start drops every member's session.
         if (teamServer.connected) {
           teamServer.send("stop");
           await waitForExit(teamServer, { graceMs: 10_000 });
-        } else await waitForExit(teamServer, { signal: "SIGTERM" });
+        } else await waitForExit(teamServer, { signal: "SIGTERM", graceMs: 10_000 });
         teamServer = await startTeam(more);
       },
     };

@@ -5,7 +5,8 @@ import { FEEDBACK_URL, HELP_CENTER_URL, desktopAppVersion, openExternalLink } fr
 import { t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { AboutDialog } from "../../AboutDialog";
-import { DailyCheckinRow, UsageDataRow } from "../../PrivacyRows";
+import { askUpdateAllWhenShown } from "../../devices/UpdateAll";
+import { DailyCheckinRow, OffTheGridRow, UsageDataRow } from "../../PrivacyRows";
 import { ChatTextSizeRow, ChatWidthRow, FontRow, SidebarToolsLayoutRow, UsageIndicatorRow } from "../../AppearanceSelectRows";
 import {
   ColorUserBubblesRow, FollowUpRow, LanguageRow, PinnedCirclesRow, ReplayTourRow, SendKeyRow, ShowThreadsRow,
@@ -53,6 +54,8 @@ export function AppPage() {
             : ctx.home || ctx.client ? <SettingRow title={appVersionLine} subtitle={t("settings.updates.fromPackage")}>{null}</SettingRow>
               : <InertRow title={appVersionLine} reason={t("settings.inert.checkFromHere", { place: computer.name })}
                 control={<button type="button" className="ui-button" tabIndex={-1}>{t("settings.updates.check")}</button>} />}
+          {window.ogb?.updateAll && desk && <SettingsLinkRow title={t("devicesPage.updateAll.button")}
+            onClick={() => { askUpdateAllWhenShown(); dispatch({ type: "toggleAppSettings", open: true, section: "devices" }); }} />}
         </SettingsRows>
       </SettingsGroup>
     )}
@@ -93,6 +96,7 @@ export function AppPage() {
 function PlacesFromHere() {
   const { place, ctx } = useSettingsShell();
   const others = useOtherPlaces("app");
+  const computer = useSwitchToComputer();
   const workspaces = window.ogb?.workspaces;
   const lend = window.ogb?.lendComputer;
   const choose = lend?.choose;
@@ -105,6 +109,9 @@ function PlacesFromHere() {
         </SettingRow>
         {/* On a server's own page: the same switch its row has on This computer's page. */}
         {lend && <LendComputerSwitch id={null} className="mx-4 mb-3 ms-[60px]" onChoose={choose && (() => void choose(null).catch(() => {}))} />}
+        {/* Make … my home is This computer's to start: it moves that computer's bots here. */}
+        {place.kind === "server" && !ctx.home && computer.open && <SettingsLinkRow title={t("rail.makeHome", { name: place.name })} leading={<span aria-hidden="true" />}
+          value={t("settings.account.onPlace", { place: computer.name })} external onClick={computer.open} data={{ "data-make-home-elsewhere": "" }} />}
         {others.map((other) => (
           <SettingRow key={other.key} title={other.name} leading={<PlaceBadge place={{ kind: other.kind === "computer" ? "computer" : "cloud", name: other.name, color: other.color }} size={24} />}
             subtitle={other.kind === "computer" ? t("servers.localHint") : undefined}>
@@ -146,7 +153,7 @@ export function GeneralPage() {
 
 export function PrivacyPage() {
   return <SettingsGroup label={t("settings.general.privacy")} block="privacy">
-    <SettingsRows><UsageDataRow /><DailyCheckinRow /></SettingsRows>
+    <SettingsRows><OffTheGridRow /><UsageDataRow /><DailyCheckinRow /></SettingsRows>
   </SettingsGroup>;
 }
 

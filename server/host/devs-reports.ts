@@ -116,6 +116,8 @@ export interface DevsReportsDeps {
   performance?(filter: { threadIds: readonly string[]; botIds: readonly string[] }): string[];
   /** "Share usage data and fetch website icons" is on: off, nothing is sent or asked, and a @devs message is told why. */
   allowed?(): boolean;
+  /** Off the grid holds it off, so the line names that switch. */
+  offTheGrid?(): boolean;
   send(payload: DevsReportPayload): Promise<SendOutcome>;
   /** Asks the MausBot team about reports this app sent (devs-report-send.ts `askReportStatus`); null: no answer this time. */
   askStatus(question: ReportStatusQuestion): Promise<ReportStatusAnswer | null>;
@@ -251,7 +253,7 @@ export function createDevsReports(deps: DevsReportsDeps) {
   const allowed = () => deps.allowed?.() !== false;
   /** Said as a plain line in the chat, so its link to Settings works. */
   const sayOff = (threadId: string, person: string | undefined) => {
-    try { store.appendMessage(threadId, { role: "bot", kind: "text", text: offLine(languageFor(person)) }); }
+    try { store.appendMessage(threadId, { role: "bot", kind: "text", text: offLine(languageFor(person), deps.offTheGrid?.() === true) }); }
     catch { /* the conversation is gone */ }
   };
   /** With the switch turned off, what waits to go is dropped unsent, each with the line saying why. */

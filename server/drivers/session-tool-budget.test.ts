@@ -16,7 +16,7 @@ import { cliDrops } from "../testing/cli-tool-drop.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
 import { workspaceAppsLikeCatalog } from "../testing/workspace-apps-like-catalog.ts";
 import {
-  ANTIGRAVITY_CLI_TOOL_BUDGET, definitionListBytes, toolListFloorBytes, toolsForShareProfile, type ListedTool,
+  ANTIGRAVITY_CLI_TOOL_BUDGET, definitionListBytes, PROTECTED_TOOLS, TOOL_KEEP_HEADROOM, toolListFloorBytes, toolsForShareProfile, type ListedTool,
 } from "../tool-list-budget.ts";
 import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, toolsForSessionShare } from "../tool-list-share.ts";
 import { TOOL_SCHEMA_PROFILE_ENV, toolSchemaProfile } from "../tool-schema-profile.ts";
@@ -61,6 +61,15 @@ function shown(planned: AcpMcpServer[]): Record<string, ListedTool[]> {
   }));
 }
 const flat = (lists: Record<string, ListedTool[]>) => Object.entries(lists).flatMap(([server, tools]) => tools.map((tool) => ({ ...tool, name: `${server}/${tool.name}` })));
+
+/** Every protected tool a server lists before any share, it still lists. */
+function expectProtectedKept(lists: Record<string, ListedTool[]>): void {
+  for (const [server, tools] of Object.entries(lists)) {
+    const before = server in OWN ? OWN[server]! : LISTS[server]!;
+    const kept = tools.map((tool) => tool.name);
+    for (const name of before.map((tool) => tool.name).filter((name) => PROTECTED_TOOLS.includes(name))) expect(kept, server).toContain(name);
+  }
+}
 
 function plan(servers: AcpMcpServer[], recordsDir: string, env: NodeJS.ProcessEnv = {}) {
   const logged: string[] = [];
@@ -107,16 +116,53 @@ describe("the session's tool budget over every server", () => {
     }
   });
 
-  it("a session that cannot fit even at its shortest keeps every tool, says by how much, and leaves the CLI the largest to drop", () => {
-    const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+  it("a session that cannot fit even at its shortest: the relays leave out their largest tools, own servers keep theirs, and the CLI leaves out none", () => {
     const big = [...session, workspace];
+    for (const size of [30, 60, 90, 120]) {
+      LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, size), gemini) as ListedTool[];
+      try {
+        const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+        shown(plan(big, recordsDir).planned);
+        const { planned, logged } = plan(big, recordsDir);
+        const lists = shown(planned);
+        // Left to the CLI, the cut takes the Chief's hand-off first: the protected tools are the largest still whole.
+        const unfitted = { ...shown(withSessionToolShares(big, ANTIGRAVITY_CLI_TOOL_BUDGET, () => {}).filter((server) => server.name in OWN)), composio: [...LISTS.composio!], workspace: [...LISTS.workspace] };
+        if (size >= 60) expect(cliDrops(flat(unfitted), CLI_DROP_FLOOR), `${size}`).toContain("agents/coordinate_bots");
+        expect(cliDrops(flat(lists), CLI_DROP_FLOOR), `${size}`).toEqual([]);
+        expect(Object.values(lists).reduce((sum, tools) => sum + definitionListBytes(tools), 0), `${size}`).toBeLessThanOrEqual(ANTIGRAVITY_CLI_TOOL_BUDGET + TOOL_KEEP_HEADROOM);
+        for (const server of Object.keys(OWN)) expect(lists[server]!.map((tool) => tool.name), `${size} ${server}`).toEqual(OWN[server]!.map((tool) => tool.name));
+        expectProtectedKept(lists);
+        expect(lists.composio!.length + lists.workspace!.length, `${size}`).toBeLessThan(LISTS.composio!.length + LISTS.workspace.length);
+        expect(logged, `${size}`).toEqual([expect.stringMatching(/^\[mcp\] this session's MCP tools \(agents, browser, data, composio, workspace\) come to \d+ bytes at their shortest, \d+ over the 55000-byte tool budget; each server leaves out its largest tools, never a protected one, the relayed servers first, so the engine leaves out none$/)]);
+      } finally {
+        LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, 30), gemini) as ListedTool[];
+      }
+    }
+  });
+
+  it("first session over the budget, nothing recorded yet: the unknown relays take what is left, and the CLI leaves out none", () => {
     LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, 120), gemini) as ListedTool[];
     try {
-      shown(plan(big, recordsDir).planned);
-      const { planned, logged } = plan(big, recordsDir);
-      const lists = shown(planned);
-      expect(flat(lists)).toHaveLength(Object.values(OWN).flat().length + LISTS.composio!.length + LISTS.workspace.length);
-      expect(logged).toEqual([expect.stringMatching(/^\[mcp\] this session's MCP tools \(agents, browser, data, composio, workspace\) come to \d+ bytes at their shortest, \d+ over the 55000-byte tool budget; the engine leaves out its largest tools first$/)]);
+      const lists = shown(plan([...session, workspace], mkdtempSync(join(tmpdir(), "stb-"))).planned);
+      expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
+      for (const server of Object.keys(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(OWN[server]!.map((tool) => tool.name));
+      expectProtectedKept(lists);
+    } finally {
+      LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, 30), gemini) as ListedTool[];
+    }
+  });
+
+  it("with a server it does not relay, still keeps every protected tool of the ones it sizes", () => {
+    const notes: Stdio = { name: "notes", command: "npx", args: ["notes-mcp"], env: [] };
+    LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, 120), gemini) as ListedTool[];
+    try {
+      const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+      const servers = [...session, workspace, notes];
+      shown(plan(servers, recordsDir).planned.filter((server) => server.name !== "notes"));
+      const sized = plan(servers, recordsDir).planned.filter((server) => server.name !== "notes");
+      const lists = shown(sized);
+      expect(Object.values(lists).reduce((sum, tools) => sum + definitionListBytes(tools), 0)).toBeLessThanOrEqual(ANTIGRAVITY_CLI_TOOL_BUDGET + TOOL_KEEP_HEADROOM - UNKNOWN_LIST_RESERVE);
+      expectProtectedKept(lists);
     } finally {
       LISTS.workspace = fitToolList(whopLikeCatalog().slice(0, 30), gemini) as ListedTool[];
     }
@@ -209,6 +255,29 @@ describe("the session's tool budget over every server", () => {
     const share = (name: string) => Number(envOf(sent.find((server) => server.name === name)!)[TOOL_LIST_SHARE_ENV]);
     for (const [name, tools] of Object.entries(OWN)) expect(share(name)).toBeGreaterThanOrEqual(toolListFloorBytes(tools));
     expect(share("composio")).toBeGreaterThan(UNKNOWN_LIST_RESERVE);
-    expect(["agents", "browser", "data", "composio"].reduce((sum, name) => sum + share(name), 0)).toBeLessThanOrEqual(ANTIGRAVITY_CLI_TOOL_BUDGET);
+    expect(["agents", "browser", "data", "composio"].reduce((sum, name) => sum + share(name), 0)).toBeLessThanOrEqual(ANTIGRAVITY_CLI_TOOL_BUDGET + TOOL_KEEP_HEADROOM);
+  });
+
+  it("with a tool selection and over the budget, own servers behind the gate keep their place, the connected apps give way, and the CLI leaves out none", () => {
+    const turn = {
+      threadId: "t1", text: "x", toolScope: { allow: ["mcp:agents:*", "mcp:browser:*", "mcp:data:*", "mcp:composio:*", "native:*"] },
+      integrations: {
+        agents: { command: process.execPath, args: [SPAWNED_PROXIES.agents], env: { ...envOf(agents) } },
+        browser: { command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: { OMB_HARNESS_URL: HARNESS, OMB_MCP_TOKEN_BROWSER: "b" } },
+        data: { command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "data"], env: { OMB_HARNESS_URL: HARNESS, OMB_MCP_TOKEN_DATA: "d" } },
+        composio: { command: process.execPath, args: [SPAWNED_PROXIES.connectors], env: { OMB_BOT_ID: "b1" } },
+      },
+    } as SendTurnInput;
+    const built = acpMcpServers(turn, { engine: "antigravityAgent" });
+    const apps = [...LISTS.composio!, ...fitToolList(whopLikeCatalog().slice(0, 120), gemini) as ListedTool[]];
+    const recordsDir = mkdtempSync(join(tmpdir(), "stb-"));
+    const listOf = (name: string) => (name in OWN ? OWN[name]! : apps);
+    for (const server of plan(built, recordsDir).planned) toolsForSessionShare(listOf(server.name), envOf(server));
+    const { planned } = plan(built, recordsDir);
+    const lists = Object.fromEntries(planned.map((server) => [server.name, toolsForSessionShare(listOf(server.name), envOf(server)) as ListedTool[]]));
+    expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
+    for (const server of Object.keys(OWN)) expect(lists[server]!.map((tool) => tool.name), server).toEqual(OWN[server]!.map((tool) => tool.name));
+    expect(lists.composio!.length).toBeLessThan(apps.length);
+    expect(lists.agents!.map((tool) => tool.name)).toContain("coordinate_bots");
   });
 });
