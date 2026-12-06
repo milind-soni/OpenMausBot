@@ -174,6 +174,7 @@ export function createSettingsRegistry(deps: RegistryDeps): SettingEntry[] {
       ["composer", "message box", "buttons", "mic", "send button", "order"], `a list of ${COMPOSER_BUTTONS.map((name) => `"${name}"`).join(", ")}, each once`,
       { says: (order: string[]) => (order.length ? `Put the message box's ${order.join(", ")} button${order.length === 1 ? "" : "s"} first, in that order` : "Put the message box's buttons back in their usual order") }),
     windowPref("general.sendKey", "Send key", "Which key sends a message in the composer.", "send-key", ["enter", "typing", "keyboard", "shortcut"], enumOf(WINDOW_PREFS["general.sendKey"].options)),
+    windowPref("general.focusComposerKey", "Focus chat input", "Which shortcut moves focus to the chat composer.", "focus-composer-key", ["typing", "keyboard", "shortcut", "composer"], enumOf(WINDOW_PREFS["general.focusComposerKey"].options)),
     windowPref("general.notificationSounds", "Notification sounds", "Play a sound when a bot needs you or finishes.", "notifications", ["sound", "sounds", "mute", "alerts", "notifications"], "true or false"),
     writable({
       id: "general.language", label: "Language", help: "The app's language, as a tag such as en, de or pt-br; empty follows the computer.", where: "language",

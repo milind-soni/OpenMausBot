@@ -19,6 +19,7 @@ import { setAdvancedMode, useAdvancedMode } from "@/lib/interface-mode";
 import { SIMPLE_ONLY } from "@/lib/simple-only";
 import { setPinnedCircles, setUniversalPins, usePinnedCircles, useUniversalPins } from "@/lib/sidebar-preferences";
 import { parseSendKey, SEND_KEYS, sendKeyLabel, setSendKey, useSendKey } from "@/lib/send-key";
+import { FOCUS_COMPOSER_KEYS, focusComposerKeyParts, parseFocusComposerKey, setFocusComposerKey, useFocusComposerKey } from "@/lib/focus-composer-key";
 import { alternateSendLabel, parseFollowUpDefault, setFollowUpDefault, useFollowUpDefault } from "@/lib/follow-up";
 import { effectiveLanguage, setLanguageChoice, useLanguageChoice } from "@/lib/language-preference";
 import { Select } from "./Select";
@@ -249,6 +250,21 @@ export function SendKeyRow({ simple = false }: { simple?: boolean }) {
       >
         {SEND_KEYS.map((mode) => (
           <option key={mode} value={mode}>{sendKeyLabel(mode)}</option>
+        ))}
+      </Select>
+    </SettingRow>
+  );
+}
+
+export function FocusComposerKeyRow() {
+  const key = useFocusComposerKey();
+  const title = t("settings.focusComposerKey.title");
+  return (
+    <SettingRow title={title}>
+      <Select size="sm" variant="ghost" value={key} aria-label={title}
+        onChange={(event) => setFocusComposerKey(parseFocusComposerKey(event.target.value))}>
+        {FOCUS_COMPOSER_KEYS.map((choice) => (
+          <option key={choice} value={choice}>{focusComposerKeyParts(choice).join("+")}</option>
         ))}
       </Select>
     </SettingRow>

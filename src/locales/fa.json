@@ -867,6 +867,7 @@
   "rail.hide": "پنهان کردن کامپیوترهای شما",
   "rail.show": "نمایش کامپیوترهای شما",
   "rail.showSub": "یک آیکون برای هر جایی که ربات‌های شما زندگی می‌کنند، در سمت چپ برنامه.",
+  "settings.focusComposerKey.title": "تمرکز روی ورودی چت",
   "settings.windowFrame.title": "قاب پنجره",
   "settings.windowFrame.subtitle": "یک نوار نازک در بالای صفحه که می‌گوید کجایید، با چت در یک کارت گرد. خاموش، پنجره مثل قبل به نظر می‌رسد.",
   "settings.windowFrame.restart": "وقتی {app} دوباره راه‌اندازی شود اعمال می‌شود.",

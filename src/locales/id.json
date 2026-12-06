@@ -864,6 +864,7 @@
   "rail.hide": "Sembunyikan komputer Anda",
   "rail.show": "Tampilkan komputer Anda",
   "rail.showSub": "Ikon untuk setiap tempat bot Anda berada, di sisi kiri aplikasi.",
+  "settings.focusComposerKey.title": "Fokus ke kolom obrolan",
   "settings.windowFrame.title": "Bingkai jendela",
   "settings.windowFrame.subtitle": "Bilah tipis di bagian atas yang menunjukkan lokasi Anda, dengan percakapan dalam kartu bersudut bulat. Jika nonaktif, jendela tampil seperti sebelumnya.",
   "settings.windowFrame.restart": "Berlaku setelah {app} dimulai ulang.",

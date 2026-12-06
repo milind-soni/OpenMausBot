@@ -9,6 +9,7 @@ import { readComposerOrder, readUsageIndicator, setComposerOrder, setUsageIndica
 import { companionBridge, pageIsThisComputer } from "./companion-bridge";
 import type { CompanionRoute } from "./companion-types";
 import { applyFont, readFont } from "./fonts";
+import { readFocusComposerKey, setFocusComposerKey } from "./focus-composer-key";
 import { readFollowUpDefault, setFollowUpDefault } from "./follow-up";
 import { readAdvancedMode, setAdvancedMode } from "./interface-mode";
 import { finishedNotificationsEnabled, notificationFeedEnabled, notificationSoundsEnabled, setFinishedNotifications, setNotificationFeed, setNotificationSounds } from "./notification-preferences";
@@ -44,6 +45,7 @@ const PREFS: { [I in WindowPrefId]: Pref<I> } = {
   "appearance.font": { read: () => readFont(), write: (font) => applyFont(font) },
   "appearance.chatWidth": { read: () => readChatWidth(), write: (width) => applyChatWidth(width) },
   "general.sendKey": { read: () => readSendKey(), write: (key) => setSendKey(key) },
+  "general.focusComposerKey": { read: () => readFocusComposerKey(), write: (key) => setFocusComposerKey(key) },
   "general.notificationSounds": { read: () => notificationSoundsEnabled(), write: (on) => setNotificationSounds(on) },
   "appearance.userBubbles": { read: () => readColorUserBubbles(), write: (on) => setColorUserBubbles(on) },
   "appearance.showThreads": { read: () => (readAdvancedMode() ? showThreads() : threadsChosenOn()), write: (on) => setShowThreads(on) },

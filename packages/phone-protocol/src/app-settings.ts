@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   CHAT_WIDTH_IDS,
   COMPOSER_BUTTONS,
+  FOCUS_COMPOSER_KEYS,
   FONT_IDS,
   PLACE_SWATCHES,
   SEND_KEYS,
@@ -15,6 +16,7 @@ import {
 export {
   CHAT_WIDTH_IDS,
   COMPOSER_BUTTONS,
+  FOCUS_COMPOSER_KEYS,
   FONT_IDS,
   isSettingsCardId,
   PLACE_SWATCHES,
@@ -40,6 +42,7 @@ export const WINDOW_PREFS = {
   "appearance.font": z.enum(FONT_IDS),
   "appearance.chatWidth": z.enum(CHAT_WIDTH_IDS),
   "general.sendKey": z.enum(SEND_KEYS),
+  "general.focusComposerKey": z.enum(FOCUS_COMPOSER_KEYS),
   "general.notificationSounds": z.boolean(),
   "appearance.userBubbles": z.boolean(),
   "appearance.showThreads": z.boolean(),

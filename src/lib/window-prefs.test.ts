@@ -24,6 +24,14 @@ describe("window preferences", () => {
     expect(await windowPrefValues()).toMatchObject({ "general.sendKey": "mod-enter", "general.notificationSounds": false, "appearance.pinnedCircles": true });
   });
 
+  it("validates and reports the focus chat input preference", async () => {
+    expect((await windowPrefValues())["general.focusComposerKey"]).toBe("i");
+    applyWindowPref({ kind: "window-pref", id: "general.focusComposerKey", value: "shift-i" });
+    applyWindowPref({ kind: "window-pref", id: "general.focusComposerKey", value: "space" });
+    expect(values.get("omb-focus-composer-key")).toBe("shift-i");
+    expect((await windowPrefValues())["general.focusComposerKey"]).toBe("shift-i");
+  });
+
   it("reports threads as Simple shows them: off until the person turns them on, though Advanced's unset default is on", async () => {
     values.set("omb-advanced-mode", "1");
     expect((await windowPrefValues())["appearance.showThreads"]).toBe(true);

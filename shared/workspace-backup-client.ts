@@ -9,6 +9,7 @@ export const WORKSPACE_BACKUP_CLIENT_KEYS = [
   "omb-show-threads",
   "omb-show-run-card",
   "omb-send-key",
+  "omb-focus-composer-key",
   "omb-color-user-bubbles",
   "omb-chat-width",
   "openmausbot.sidebarDensity",
