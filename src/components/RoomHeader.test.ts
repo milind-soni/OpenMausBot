@@ -134,9 +134,18 @@ describe("the room header in Simple mode", () => {
     fixture.advanced = true;
     const head = header(view(room()));
     expect(head).toContain("data-room-face-strip=");
+    expect(head).toContain("gap-1.5");
     expect(head.match(/data-held|title="(?:Desk Manager|Vendor Bench|Job Board Sourcer|Paperwork|Phone Screener|Matcher|Interview Coordinator|Submission Writer|Timesheets)"/g)).toHaveLength(3);
     expect(head).toContain(">+6</span>");
+    expect(head).toMatch(/title="[^"]*Paperwork/);
     expect(head).toContain("max-w-full");
+  });
+
+  it("lists overflow members on the +N chip for a remote client that cannot open Manage members", () => {
+    fixture.advanced = true;
+    const head = header(view(room(), { remoteClient: { active: true } }));
+    expect(head).toContain(">+6</span>");
+    expect(head).toMatch(/title="[^"]*(?:Paperwork|Phone Screener|Matcher)/);
   });
 
   it("keeps today's header on a remote client, which cannot open the Room panel", () => {

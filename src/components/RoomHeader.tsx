@@ -66,6 +66,25 @@ export function DefaultResponderSelect({ group, members }: { group: Group; membe
   );
 }
 
+function memberFaceTitle(
+  group: Group,
+  members: Bot[],
+  bot: Bot,
+  placeOf: (entry: RoomQueueEntry) => string | undefined,
+  contextWarnings: ReturnType<typeof roomContextWarnings>,
+  speakersElsewhere: Set<string>,
+): string {
+  const busy = group.busyBotId === bot.id;
+  const queueTitle = busy ? undefined : roomMemberQueueTitle(group, members, bot, placeOf);
+  const contextWarning = contextWarnings.find((warning) => warning.bot.id === bot.id);
+  const busyElsewhere = !busy && speakersElsewhere.has(bot.id);
+  const held = !group.dm && Boolean(group.holds?.[bot.id]);
+  if (held) return t("room.holds.avatarHeld", { name: bot.name });
+  if (queueTitle) return queueTitle;
+  if (busyElsewhere) return t("room.memberWorkingElsewhere", { name: bot.name });
+  return `${bot.name}${busy ? ` — ${t("room.member.working")}` : ""}${contextWarning ? ` — ${t("contextWarning.short", { tokens: formatTokens(contextWarning.tokens) })}` : ""}`;
+}
+
 function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEntry) => string | undefined) {
   const contextWarnings = roomContextWarnings(group, members);
   const speakersElsewhere = new Set(roomSpeakerIds(group).filter((id) => id !== group.busyBotId));
@@ -82,13 +101,7 @@ function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEn
       <span
         key={b.id}
         data-held={held || undefined}
-        title={
-          held
-            ? t("room.holds.avatarHeld", { name: b.name })
-            : queueTitle ?? (busyElsewhere
-              ? t("room.memberWorkingElsewhere", { name: b.name })
-              : `${b.name}${busy ? ` — ${t("room.member.working")}` : ""}${contextWarning ? ` — ${t("contextWarning.short", { tokens: formatTokens(contextWarning.tokens) })}` : ""}`)
-        }
+        title={memberFaceTitle(group, members, b, placeOf, contextWarnings, speakersElsewhere)}
         className={cn(
           "relative inline-flex rounded-full",
           busy && "ring-2 ring-accent/50 ring-offset-1 ring-offset-app",
@@ -129,12 +142,15 @@ function memberMauses(group: Group, members: Bot[], placeOf: (entry: RoomQueueEn
 
 const HEADER_FACES = 3;
 
-function FaceStrip({ faces, more, overlap = false }: { faces: ReactNode[]; more: number; overlap?: boolean }) {
+function FaceStrip({ faces, more, moreTitle, overlap = false }: { faces: ReactNode[]; more: number; moreTitle?: string; overlap?: boolean }) {
   return (
-    <span data-room-face-strip="" className={cn("flex max-w-full min-w-0 items-center", overlap ? "-space-x-1.5" : "gap-0")}>
+    <span data-room-face-strip="" className={cn("flex max-w-full min-w-0 items-center", overlap ? "-space-x-1.5" : "gap-1.5")}>
       {faces}
       {more > 0 && (
-        <span className="relative flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full border border-app bg-raised px-1 text-[11px] font-medium tabular-nums text-ink-secondary">
+        <span
+          title={moreTitle}
+          className="relative flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full border border-app bg-raised px-1 text-[11px] font-medium tabular-nums text-ink-secondary"
+        >
           +{more}
         </span>
       )}
@@ -170,9 +186,16 @@ export function RoomHeader({
   const { dragProps: headerDragProps, noDragStyle: headerNoDragStyle } = useCaptionChrome();
   const { groups, bots } = useStoreSelector((state) => ({ groups: state.groups, bots: state.bots }), sameFields);
   const dispatch = useStoreDispatch();
-  const faces = memberMauses(group, members, busyPlaceOf(groups, bots));
+  const placeOf = busyPlaceOf(groups, bots);
+  const faces = memberMauses(group, members, placeOf);
   const shownFaces = faces.slice(0, HEADER_FACES);
   const moreFaces = Math.max(0, members.length - HEADER_FACES);
+  const overflow = members.slice(HEADER_FACES);
+  const overflowWarnings = moreFaces > 0 ? roomContextWarnings(group, members) : [];
+  const overflowElsewhere = moreFaces > 0 ? new Set(roomSpeakerIds(group).filter((id) => id !== group.busyBotId)) : new Set<string>();
+  const moreTitle = moreFaces > 0
+    ? overflow.map((bot) => memberFaceTitle(group, members, bot, placeOf, overflowWarnings, overflowElsewhere)).join("\n")
+    : undefined;
   const pinned = (
     <PinnedMessagesMenu
       pins={pinnedPreview(group.messages, group.pinnedMessageId, t("room.aBot"), false)}
@@ -217,7 +240,7 @@ export function RoomHeader({
               style={headerNoDragStyle}
               className="flex max-w-full min-w-0 items-center rounded-full py-0.5 pl-1 pr-1.5 hover:bg-raised/60"
             >
-              <FaceStrip faces={shownFaces} more={moreFaces} overlap />
+              <FaceStrip faces={shownFaces} more={moreFaces} moreTitle={moreTitle} overlap />
             </button>
           </div>
         </div>
@@ -273,7 +296,7 @@ export function RoomHeader({
           {!remoteClient && !group.dm && <RoomWorkingFolderChip group={group} onToggle={onToggleFolder} />}
           {!remoteClient && !group.dm && <DefaultResponderSelect group={group} members={members} />}
           {group.dm || remoteClient ? (
-            <FaceStrip faces={shownFaces} more={moreFaces} />
+            <FaceStrip faces={shownFaces} more={moreFaces} moreTitle={moreTitle} />
           ) : (
             <button
               ref={membersTriggerRef}
@@ -284,7 +307,7 @@ export function RoomHeader({
               aria-label={membersLabel}
               className="flex max-w-full min-w-0 shrink items-center gap-1.5 rounded-full py-0.5 pl-1 pr-1.5 hover:bg-raised/60"
             >
-              <FaceStrip faces={shownFaces} more={moreFaces} />
+              <FaceStrip faces={shownFaces} more={moreFaces} moreTitle={moreTitle} />
               <span className="flex size-[18px] shrink-0 items-center justify-center rounded-full border border-dashed border-hairline/70 text-ink-secondary">
                 <Plus size={11} />
               </span>
