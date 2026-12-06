@@ -418,6 +418,16 @@ export async function antigravityCliUpdate(options: {
   return active.version && isNewer(channelAnswer.version, active.version) ? active.version : null;
 }
 
+/** The Antigravity CLI this app installed here and the newest on Google's channel (null until the channel answers), for
+ * Update all's row; null when this app installed none here. Starts no program. */
+export async function antigravityCliVersions(options: Parameters<typeof antigravityCliUpdate>[0] = {}): Promise<{ current: string; latest: string | null } | null> {
+  const active = await activeAntigravityCli(runtimeRoot(options.baseDir));
+  const current = active?.version ?? (await antigravityClassicVersion(options.baseDir));
+  if (!current) return null;
+  await antigravityCliUpdate(options).catch(() => null);
+  return { current, latest: channelAnswer?.version ?? null };
+}
+
 /** Whether a process this server started runs a program from `directory`. */
 function runningFrom(directory: string): boolean {
   const root = resolve(directory);
