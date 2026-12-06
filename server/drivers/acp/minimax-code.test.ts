@@ -8,6 +8,7 @@ import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
+import { assertToolScopeSupported } from "../../../shared/tool-scope-support.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
 import {
   classifyMinimaxCodeError, MinimaxCodeAgentDriver, minimaxCodeDataDir, minimaxCodeSignedIn, resolveMinimaxCodeModels,
@@ -143,4 +144,11 @@ describe("MiniMax Code ACP driver", () => {
     expect(modeValues()).toEqual(["bypassPermissions"]);
     expect(prompts().at(-1)).toMatchObject({ model: "m:minimax:MiniMax-M4:v:thinking" });
   });
+});
+
+it("refuses tool selection, since mcode loads MCP servers from its own mcp.json and .mcp.json", () => {
+  expect(assertToolScopeSupported("minimaxCodeAgent", undefined)).toBeUndefined();
+  expect(() => assertToolScopeSupported("minimaxCodeAgent", { allow: ["native:*"] })).toThrow(/tool selection is not supported/);
+  expect(() => assertToolScopeSupported("minimaxCodeAgent", { allow: ["native:*", "mcp:agents:*"] })).toThrow(/tool selection is not supported/);
+  expect(() => assertToolScopeSupported("minimaxCodeAgent", { deny: ["mcp:mail:*"] })).toThrow(/tool selection is not supported/);
 });
