@@ -130,19 +130,19 @@ describe("the loop stall recorder", () => {
       stalls.roll();
     };
     minute([5_000]); minute([]); minute([1_500, 2_500, 700]);
-    expect(stalls.counts()).toEqual({ n: 3, worstMs: 5_000 });
+    expect(stalls.counts()).toEqual({ n: 3, boot: 3, worstMs: 5_000 });
     for (let quiet = 0; quiet < REPORTED_WORST_MINUTES; quiet++) minute([]);
     // The worst ages out of its 15 minutes; the count since start stays (the Admin takes each read's increase).
-    expect(stalls.counts()).toEqual({ n: 3, worstMs: 0 });
+    expect(stalls.counts()).toEqual({ n: 3, boot: 3, worstMs: 0 });
     // A computer that slept (the loop waited through the gap) is no stall.
     count = 3; samples = [[0, 0.1], [99, 0.1], [100, 3_600_000]];
     mono += 60_000 + 3_600_000; waited += 60_000 + 3_600_000 - 50;
     stalls.roll();
-    expect(stalls.counts()).toEqual({ n: 3, worstMs: 0 });
+    expect(stalls.counts()).toEqual({ n: 3, boot: 3, worstMs: 0 });
     // The started recorder answers the health report's read; none before start or after stop.
     expect(loopStallCounts()).toBeNull();
     stalls.start();
-    expect(loopStallCounts()).toEqual({ n: 3, worstMs: 0 });
+    expect(loopStallCounts()).toEqual({ n: 3, boot: 3, worstMs: 0 });
     stalls.stop();
     expect(loopStallCounts()).toBeNull();
   });
@@ -160,12 +160,36 @@ describe("the loop stall recorder", () => {
     const stalls = createLoopStalls({ histogram, monotonic: () => mono, idle: () => waited });
     mono += 60_000; waited += 5_000;
     stalls.roll();
-    expect(stalls.counts()).toEqual({ n: 5, worstMs: 1_500 });
+    expect(stalls.counts()).toEqual({ n: 5, boot: 5, worstMs: 1_500 });
     // The process sleeps an hour: one roll, but the stall is an hour old and out of the last 15 minutes.
     real.record(ms(0.2));
     mono += 3_600_000; waited += 3_600_000;
     stalls.roll();
-    expect(stalls.counts()).toEqual({ n: 5, worstMs: 0 });
+    expect(stalls.counts()).toEqual({ n: 5, boot: 5, worstMs: 0 });
+  });
+
+  it("counts the start's stalls apart, inside n, up to the moment the start is over", () => {
+    const ms = (value: number) => Math.round((value + STALL_RESOLUTION_MS) * 1e6);
+    const real = createHistogram();
+    const histogram = Object.assign(real, { enable: () => true, disable: () => true }) as unknown as IntervalHistogram;
+    let mono = 0, waited = 0;
+    const stalls = createLoopStalls({ histogram, monotonic: () => mono, idle: () => waited });
+    const work = (stallsMs: number[]) => { for (let i = 0; i < 300; i++) real.record(ms(0.2)); for (const stall of stallsMs) real.record(ms(stall)); };
+    work([1_200, 3_000]);
+    mono += 60_000; waited += 5_000;
+    stalls.roll();
+    expect(stalls.counts()).toMatchObject({ n: 2, boot: 2 });
+    work([1_500]);
+    stalls.bootOver();
+    work([2_000, 1_100, 400]);
+    mono += 60_000; waited += 5_000;
+    stalls.roll();
+    expect(stalls.counts()).toMatchObject({ n: 5, boot: 3 });
+    stalls.bootOver();
+    work([1_300]);
+    mono += 60_000; waited += 5_000;
+    stalls.roll();
+    expect(stalls.counts()).toMatchObject({ n: 6, boot: 3 });
   });
 
   it("starts a message's wait when its request arrived, only for that request and only if recent", async () => {
