@@ -25,8 +25,8 @@ describe("automatic recovery capabilities", () => {
   });
 
   it("names the chat-only primary when the backup keeps a project folder", () => {
-    const chatOnly = { driverKind: "openai-compat", capabilities: {} };
-    const withFiles = { driverKind: "claudeAgent", capabilities: {} };
+    const chatOnly = { driverKind: "openai-compat", capabilities: { sessionModelSwitch: "unsupported" as const } };
+    const withFiles = { driverKind: "claudeAgent", capabilities: { sessionModelSwitch: "unsupported" as const } };
     expect(recoveryCapabilityError(chatOnly, withFiles)).toMatch(/This AI can't keep a project folder/);
     expect(recoveryCapabilityError(withFiles, chatOnly)).toMatch(/This backup can't continue work in the same project folder/);
   });
