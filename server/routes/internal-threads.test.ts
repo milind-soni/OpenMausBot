@@ -24,7 +24,7 @@ const tasks: Record<string, TaskRecord[]> = {
 async function listThreads(from: BotRecord) {
   const route = createInternalThreadRoutes({
     store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => tasks[id] ?? [] } as never,
-    coordinator: { awaitingAnswer: () => false, activeDirect: () => false,
+    coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
       threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(["t-ops-new"]), queued: new Map([["t-ops-new", new Map([[ops.id, handoff]])]]) }) },
     from, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
     threadBusy: (_bot, threadId) => threadId === "t-ops-busy", queuedThreadPosition: () => null,
@@ -62,7 +62,7 @@ describe("list_threads past the first 100", () => {
     const many = Array.from({ length: 130 }, (_, index) => ({ ...task(`t-${index}`, `Event ${index}`), createdAt: index }));
     const route = createInternalThreadRoutes({
       store: { bot: () => undefined, bots: [lead], tasks: (id: string) => id === lead.id ? many : [] } as never,
-      coordinator: { awaitingAnswer: () => false, activeDirect: () => false,
+      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {},
         threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) },
       from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
       threadBusy: (_botId, threadId) => busy(threadId), queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
@@ -96,26 +96,32 @@ describe("list_threads past the first 100", () => {
   });
 });
 
+/** A real coordinator on an in-memory runtime store, and that store to seed assignments into. */
+function memoryCoordinator(): { coordinator: RuntimeCoordinator; runtime: runtimeStores.RuntimeStore } {
+  const stores: runtimeStores.RuntimeStore[] = [];
+  const open = runtimeStores.openRuntimeStore;
+  const factory = vi.spyOn(runtimeStores, "openRuntimeStore").mockImplementation((path) => {
+    const store = open(path);
+    stores.push(store);
+    return store;
+  });
+  const host: CoordinatorHost = {
+    validate: () => undefined, busy: () => false, run: async () => ({ ok: true, text: "" }),
+    report: () => {}, changed: () => {}, names: () => ({ requester: "Lead", assignee: "Lead" }),
+    park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false,
+  };
+  const coordinator = new RuntimeCoordinator({ dataDir: ":memory:", host });
+  factory.mockRestore();
+  coordinator.active();
+  const runtime = stores[0];
+  if (!runtime) throw new Error("runtime store was not opened");
+  return { coordinator, runtime };
+}
+
 describe("list_threads with the real runtime store", () => {
   it("reads the live assignments once for a full page without changing their states or queue details", async () => {
-    const stores: runtimeStores.RuntimeStore[] = [];
-    const open = runtimeStores.openRuntimeStore;
-    const factory = vi.spyOn(runtimeStores, "openRuntimeStore").mockImplementation((path) => {
-      const store = open(path);
-      stores.push(store);
-      return store;
-    });
-    const host: CoordinatorHost = {
-      validate: () => undefined, busy: () => false, run: async () => ({ ok: true, text: "" }),
-      report: () => {}, changed: () => {}, names: () => ({ requester: "Lead", assignee: "Lead" }),
-      park: () => {}, levelOf: () => ({ level: "ask" }), chiefOf: () => false,
-    };
-    const coordinator = new RuntimeCoordinator({ dataDir: ":memory:", host });
-    factory.mockRestore();
+    const { coordinator, runtime } = memoryCoordinator();
     try {
-      coordinator.active();
-      const runtime = stores[0];
-      if (!runtime) throw new Error("runtime store was not opened");
       const insert = (id: string, threadId: string, patch: Partial<Assignment> = {}) => {
         const row: Assignment = {
           id, rootId: id, depth: 0, origin: { kind: "person", source: "chat" }, requester: { kind: "person" },
@@ -363,5 +369,83 @@ describe("chat_folders on the sender's own folders and threads", () => {
     expect((await call("POST", "/api/internal/folders/move", { moveThreadId: 3, folder: "Clients" })).status).toBe(400);
     expect((await setup({ owns: false }).call("POST", "/api/internal/folders/move", { folder: "Clients" })).status).toBe(403);
     expect(patched).toEqual([]);
+  });
+});
+
+describe("close_thread on a thread where a question waits", () => {
+  it("ends a teammate's question parked there and closes it; a turn parked on teammates still refuses", async () => {
+    const { coordinator, runtime } = memoryCoordinator();
+    try {
+      const insert = (id: string, botId: string, threadId: string, patch: Partial<Assignment> = {}) => runtime.insert({
+        id, rootId: "root", depth: 0, origin: { kind: "person", source: "chat" }, requester: { kind: "person" },
+        assignee: { botId, destination: { kind: "standing_thread", threadId } },
+        mode: "work", reply: "resume", brief: "", status: "needs_input", level: "ask", levelSource: "own",
+        executions: 1, restarts: 0, createdAt: 10, lastActivityAt: 10, result: "", rework: false, version: 1, ...patch,
+      }, { kind: "enqueued", at: 10 });
+      insert("root", lead.id, "t-lead-job");
+      insert("asked", ops.id, "t-ops-asked", { parentId: "root", depth: 1, requester: { kind: "bot_turn", botId: lead.id, threadId: "t-lead-job" }, question: "which repository?" });
+      const owned: Record<string, TaskRecord[]> = { [lead.id]: [task("t-lead-job", "Release")], [ops.id]: [task("t-ops-asked", "Tag the release", { botId: lead.id, name: lead.name, at: 5 })] };
+      const closed: string[] = [];
+      const route = createInternalThreadRoutes({
+        store: { bot: (id: string) => [lead, ops].find((bot) => bot.id === id), bots: [lead, ops], tasks: (id: string) => owned[id] ?? [],
+          taskByThread: (botId: string, threadId: string) => owned[botId]?.find((one) => one.threadId === threadId) ?? null,
+          appendMessage: () => {}, patchTask: () => {}, setTaskClosedBy: (_botId: string, threadId: string) => { closed.push(threadId); } } as never,
+        coordinator, from: lead, fromThreadId: "t-own", ownsThread: () => true, shown: () => true, mainThreadTasks: () => [],
+        threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
+      });
+      const close = async (threadId: string) => {
+        let reply: { status: number; body: Record<string, unknown> } | undefined;
+        await route({ res: {}, url: new URL(`http://x/api/internal/threads/${threadId}/close`), path: `/api/internal/threads/${threadId}/close`, method: "POST",
+          json: (_res: unknown, status: number, body: never) => { reply = { status, body }; } } as never);
+        return reply!;
+      };
+
+      expect(coordinator.awaitingAnswer("t-ops-asked")).toBe(true);
+      expect(await close("t-ops-asked")).toMatchObject({ status: 200, body: { closed: true, threadId: "t-ops-asked" } });
+      expect(closed).toEqual(["t-ops-asked"]);
+      expect(runtime.get("asked")).toMatchObject({ status: "cancelled", outcome: "stopped" });
+      expect(coordinator.awaitingAnswer("t-ops-asked")).toBe(false);
+      insert("resting", lead.id, "t-lead-other", { rootId: "resting", id: "resting" });
+      owned[lead.id]!.push(task("t-lead-other", "Waits on teammates"));
+      expect(await close("t-lead-other")).toMatchObject({ status: 409 });
+      expect(runtime.get("resting")).toMatchObject({ status: "needs_input" });
+
+      insert("asked-2", ops.id, "t-ops-both", { id: "asked-2", rootId: "root-2", parentId: undefined, question: "which branch?" });
+      insert("queued", ops.id, "t-ops-both", { id: "queued", rootId: "queued", status: "queued" });
+      owned[ops.id]!.push(task("t-ops-both", "Question and more work", { botId: lead.id, name: lead.name, at: 6 }));
+      expect(await close("t-ops-both")).toMatchObject({ status: 409 });
+      expect(runtime.get("asked-2")).toMatchObject({ status: "needs_input" });
+      expect(closed).toEqual(["t-ops-asked"]);
+    } finally {
+      coordinator.close();
+    }
+  });
+});
+
+describe("list_threads on a bot with many threads (server/routes/internal-threads.ts)", () => {
+  const many = Array.from({ length: 300 }, (_, at) => task(`t-${at}`, `Thread ${at}`));
+  async function list(deps: { shown(id: string): boolean; shownIn?(): (id: string) => boolean }) {
+    const route = createInternalThreadRoutes({
+      store: { bot: () => lead, bots: [lead], tasks: () => many } as never,
+      coordinator: { awaitingAnswer: () => false, activeDirect: () => false, releaseParkedIn: () => {}, threadActivity: () => ({ awaitingAnswer: new Set(), activeDirect: new Set(), queued: new Map() }) } as never,
+      from: lead, fromThreadId: "t-own", ownsThread: () => true, mainThreadTasks: () => [], ...deps,
+      threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "", readBody: async () => ({}),
+    });
+    let body: { threads: Array<{ threadId: string }> } | undefined;
+    await route({ res: {}, url: new URL("http://x/api/internal/threads"), path: "/api/internal/threads", method: "GET", json: (_res: unknown, _status: number, value: never) => { body = value; } } as never);
+    return body!.threads.map((thread) => thread.threadId);
+  }
+
+  it("works out what does not depend on the thread once for the whole list, and gives the same threads", async () => {
+    let passes = 0, asked = 0;
+    const hidden = (id: string) => id === "t-7" || id === "t-250";
+    const listed = await list({
+      shown: () => { throw new Error("asked one thread at a time"); },
+      shownIn: () => { passes += 1; return (id) => { asked += 1; return !hidden(id); }; },
+    });
+    expect(passes).toBe(1);
+    expect(asked).toBe(300);
+    expect(listed).not.toContain("t-7");
+    expect(listed).toEqual(await list({ shown: (id) => !hidden(id) }));
   });
 });

@@ -96,6 +96,8 @@ export interface RuntimeStore {
   /** `openSince`: only rows not finished before that time. */
   all(filter?: { rootId?: string; nonTerminal?: boolean; ownerThreadId?: string; assignee?: { botId: string; threadId: string };
     assigneeThreadId?: string; roots?: boolean; openSince?: number }): Assignment[];
+  unreportedTerminalIds(): string[];
+  hasOtherRootInThreadSince(threadId: string, since: number, rootId: string): boolean;
   insert(a: Assignment, event: { kind: EventKind; detail?: string; at?: number }): void;
   update(a: Assignment, event?: { kind: EventKind; detail?: string; at?: number }): void;
   /** Nested calls join the outer transaction (a savepoint inside it). */
@@ -245,6 +247,10 @@ export function openRuntimeStore(path: string): RuntimeStore {
   const statements = {
     get: db.prepare("SELECT id, json FROM assignments WHERE id = ?"),
     children: db.prepare("SELECT id, json FROM assignments WHERE parent_id = ? ORDER BY created_at, rowid"),
+    unreportedTerminalIds: db.prepare(`SELECT id FROM assignments WHERE status IN (${terminalList})
+      AND json_type(json, '$.reportedAt') IS NULL ORDER BY created_at, rowid`),
+    hasOtherRootInThreadSince: db.prepare(`SELECT 1 FROM assignments
+      WHERE assignee_thread_id = ? AND created_at >= ? AND root_id <> ? LIMIT 1`),
     insert: db.prepare(`INSERT INTO assignments (id, root_id, parent_id, status, requester_thread_id, requester_run_id,
       assignee_bot_id, assignee_thread_id, created_at, finished_at, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     update: db.prepare(`UPDATE assignments SET root_id = ?, parent_id = ?, status = ?, requester_thread_id = ?,
@@ -330,6 +336,12 @@ export function openRuntimeStore(path: string): RuntimeStore {
       if (filter.openSince !== undefined) { where.push("(finished_at IS NULL OR finished_at >= ?)"); params.push(filter.openSince); }
       const sql = `SELECT id, json FROM assignments${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at, rowid`;
       return timeBlocking("runtimeReads", () => (db.prepare(sql).all(...params) as Row[]).map(readAssignment));
+    },
+    unreportedTerminalIds() {
+      return timeBlocking("runtimeReads", () => statements.unreportedTerminalIds.all().map(row => String(row.id)));
+    },
+    hasOtherRootInThreadSince(threadId, since, rootId) {
+      return timeBlocking("runtimeReads", () => statements.hasOtherRootInThreadSince.get(threadId, since, rootId) !== undefined);
     },
     insert(a, event) {
       transaction(() => {

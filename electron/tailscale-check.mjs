@@ -7,7 +7,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { isTailnetName, readTailscaleStatusJson, tailnetInterfaceAddresses } from "./tailnet.mjs";
+import { isNodeName, isTailnetName, parseTailscaleProfiles, readTailscaleNetworkJson, readTailscaleStatusJson, tailnetInterfaceAddresses, tailscaleEnvironment } from "./tailnet.mjs";
+
+export { tailscaleEnvironment };
 
 /** Tailscale's command-line tool where its installers put it, then PATH. */
 export const TAILSCALE_CLI_PATHS = Object.freeze([
@@ -30,25 +32,20 @@ export function tailscaleInstall({ exists = fs.existsSync, env = process.env, ho
   return macApps(home).some((app) => exists(app)) ? "app-only" : "none";
 }
 
-/** The macOS app's command-line tool chooses CLI mode from its environment; keep it explicit.
- * https://tailscale.com/docs/reference/tailscale-cli?tab=macos */
-export const tailscaleEnvironment = (env = process.env) => ({
-  ...env,
-  PATH: [env.PATH ?? "", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].filter(Boolean).join(path.delimiter),
-  TAILSCALE_BE_CLI: "1",
-});
-
-const runStatus = (cli) =>
+const runCli = (cli, args) =>
   new Promise((resolve) => {
-    execFile(cli, ["status", "--json"], { timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, env: tailscaleEnvironment(), windowsHide: true },
+    execFile(cli, args, { timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, env: tailscaleEnvironment(), windowsHide: true },
       (error, stdout, stderr) => resolve({ missing: error?.code === "ENOENT", stdout: String(stdout ?? ""), stderr: String(stderr ?? "") }));
   });
 
+const runStatus = (cli) => runCli(cli, ["status", "--json"]);
+const runSwitchList = (cli) => runCli(cli, ["switch", "--list"]);
+
 /** What one `tailscale status --json` says, in the row's words: ready (with this computer's MagicDNS name, its tailnet
  * addresses and whether the tailnet hands out HTTPS certificates), connected but without a MagicDNS name, connected
- * under a name outside .ts.net (a Headscale tailnet's own suffix, which phones and the tailnet share cannot use yet),
+ * under a name outside .ts.net (a Headscale tailnet's own suffix unless `allowCustomDomain` is opted in),
  * signed out, not running, waiting for the tailnet's admin to approve this computer, or not allowed to ask. */
-export function readTailscaleStatus(stdout, stderr = "") {
+export function readTailscaleStatus(stdout, stderr = "", { allowCustomDomain = false } = {}) {
   const read = readTailscaleStatusJson(stdout);
   if (!read) {
     const text = stderr.toLowerCase();
@@ -58,7 +55,7 @@ export function readTailscaleStatus(stdout, stderr = "") {
   if (read.state === "not-running" || read.state === "needs-approval") return { state: read.state };
   if (read.state !== "ready") return { state: "signed-out" };
   if (!read.name) return { state: "magicdns" };
-  if (!isTailnetName(read.name)) return { state: "custom-name" };
+  if (!isTailnetName(read.name) && !(allowCustomDomain && isNodeName(read.name))) return { state: "custom-name" };
   return { state: "ready", name: read.name, addresses: read.addresses, https: read.https };
 }
 
@@ -77,7 +74,7 @@ export async function magicDnsName(address, { resolver = new Resolver({ timeout:
 }
 
 /** `cli` is the command-line tool that answered, for `tailscale serve`; null when the name came from MagicDNS. */
-export async function checkTailscale({ run = runStatus, install = () => tailscaleInstall(), candidates = TAILSCALE_CLI_PATHS, interfaces = () => os.networkInterfaces(), reverse = magicDnsName } = {}) {
+export async function checkTailscale({ run = runStatus, install = () => tailscaleInstall(), candidates = TAILSCALE_CLI_PATHS, interfaces = () => os.networkInterfaces(), reverse = magicDnsName, allowCustomDomain = false } = {}) {
   const found = install();
   if (found === "none") return { state: "not-installed" };
   if (found === "app-only") {
@@ -89,9 +86,33 @@ export async function checkTailscale({ run = runStatus, install = () => tailscal
   for (const cli of candidates) {
     const result = await run(cli);
     if (result.missing) continue;
-    last = readTailscaleStatus(result.stdout, result.stderr);
+    last = readTailscaleStatus(result.stdout, result.stderr, { allowCustomDomain });
     if (last.state === "ready") return { ...last, cli };
     break;
   }
   return last;
+}
+
+/** Reads the active tailnet identity and known peers from `tailscale status --json` without launching the GUI app. */
+export async function listTailscalePeers({ run = runStatus, install = () => tailscaleInstall(), candidates = TAILSCALE_CLI_PATHS } = {}) {
+  if (install() !== "cli") return { tailnet: null, peers: [], cli: null };
+  for (const cli of candidates) {
+    const result = await run(cli);
+    if (result.missing) continue;
+    const network = readTailscaleNetworkJson(result.stdout);
+    if (network) return { tailnet: network.tailnet, peers: network.peers, cli };
+    break;
+  }
+  return { tailnet: null, peers: [], cli: null };
+}
+
+/** Lists Tailscale profiles (`tailscale switch --list`) on this computer so multi-tailnet users can spot account switches. */
+export async function listTailscaleProfiles({ run = runSwitchList, install = () => tailscaleInstall(), candidates = TAILSCALE_CLI_PATHS } = {}) {
+  if (install() !== "cli") return [];
+  for (const cli of candidates) {
+    const result = await run(cli);
+    if (result.missing) continue;
+    return parseTailscaleProfiles(result.stdout);
+  }
+  return [];
 }

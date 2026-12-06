@@ -19,7 +19,8 @@ import { validRelative } from "./workspace-backup-paths.ts";
 
 /** A part of a file, well under My Cloud's request limits. */
 export const FILE_PART_BYTES = 8 * 1024 * 1024;
-const MAX_FILES = 200_000;
+/** The most files one listing holds. */
+export const MAX_BOT_FILES = 200_000;
 const PARTIAL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SHA = /^[a-f0-9]{64}$/u;
 /** A bot's own folder or one of its conversations' folders, and a path below it. */
@@ -41,6 +42,9 @@ export function movedFilePath(path: string): boolean {
   return PLACE.test(path) && validRelative(path) && !CARRIED_OTHERWISE.test(path) && !omittedFromWorkspaceBackup(path) && !path.split("/").includes("node_modules");
 }
 
+/** Whether a listing of bot files looks inside the folder at this data-folder path. */
+export const walksInto = (path: string): boolean => !CARRIED_OTHERWISE.test(`${path}/`) && !omittedFromWorkspaceBackup(path);
+
 const hashes = new Map<string, string>();
 async function fileSha256(full: string, info: Stats): Promise<string> {
   const key = `${full}\0${info.dev}\0${info.ino}\0${info.size}\0${info.mtimeMs}\0${info.ctimeMs}`;
@@ -53,7 +57,7 @@ async function fileSha256(full: string, info: Stats): Promise<string> {
   const digest = hash.digest("hex");
   if (settled) {
     // As many as one listing holds, oldest out first: a listing never pushes out what it hashed itself.
-    if (hashes.size >= MAX_FILES) hashes.delete(hashes.keys().next().value!);
+    if (hashes.size >= MAX_BOT_FILES) hashes.delete(hashes.keys().next().value!);
     hashes.set(key, digest);
   }
   return digest;
@@ -66,11 +70,11 @@ export async function listBotFiles(dataDir: string, botIds: readonly string[]): 
     let names: string[];
     try { names = (await readdir(join(dataDir, relative))).sort(); } catch { return; }
     for (const name of names) {
-      if (out.length >= MAX_FILES) return;
+      if (out.length >= MAX_BOT_FILES) return;
       const path = `${relative}/${name}`;
       const info = await lstat(join(dataDir, path)).catch(() => null);
       if (!info || name === "node_modules") continue;
-      if (info.isDirectory()) { if (!CARRIED_OTHERWISE.test(`${path}/`) && !omittedFromWorkspaceBackup(path)) await walk(path); continue; }
+      if (info.isDirectory()) { if (walksInto(path)) await walk(path); continue; }
       if (info.isFile() && movedFilePath(path)) out.push({ path, size: info.size, sha256: await fileSha256(join(dataDir, path), info) });
     }
   };

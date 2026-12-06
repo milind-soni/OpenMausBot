@@ -25,7 +25,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync, statSync } from "node:fs";
-import { access, lstat, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
@@ -43,6 +43,7 @@ import { refuseAntigravityTooOld, type AntigravityRuntime } from "./antigravity-
 import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
+import { ANTIGRAVITY_APP_DATA_DIR, antigravityProfileBox, ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
 import {
   VERIFICATION_TEMP_KEY,
   antigravityTempDir,
@@ -209,12 +210,12 @@ export async function removeAntigravityProfile(instanceId: string, baseDir = DAT
 
 /** The pinned runtime's sign-in. */
 export function antigravityTokenPath(instanceId: string, baseDir = DATA_DIR): string {
-  return join(antigravityProfileDirectory(instanceId, baseDir), "antigravity-acp", "acp_token.json");
+  return join(antigravityProfileDirectory(instanceId, baseDir), ANTIGRAVITY_APP_DATA_DIR, "acp_token.json");
 }
 
 /** The native CLI's sign-in. */
 export function antigravityCliTokenPath(instanceId: string, baseDir = DATA_DIR): string {
-  return join(antigravityProfileDirectory(instanceId, baseDir), "antigravity-acp", ANTIGRAVITY_CLI_TOKEN_FILE);
+  return join(antigravityProfileDirectory(instanceId, baseDir), ANTIGRAVITY_APP_DATA_DIR, ANTIGRAVITY_CLI_TOKEN_FILE);
 }
 
 /** Both runtimes' sign-in files. An account that switched to the CLI keeps the Classic runtime's file. */
@@ -261,11 +262,9 @@ export async function prepareAntigravityProfile(input: {
   platform?: NodeJS.Platform;
 }): Promise<AntigravityProfile> {
   const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir));
-  const acpDirectory = join(directory, "antigravity-acp");
-  await mkdir(acpDirectory, { recursive: true, mode: 0o700 });
-  const skillsDirectory = join(directory, "omb-skills");
-  await mkdir(skillsDirectory, { recursive: true, mode: 0o700 });
-  if (!(await lstat(skillsDirectory)).isDirectory()) throw new Error("Antigravity staging path must be a real directory.");
+  const acpDirectory = join(directory, ANTIGRAVITY_APP_DATA_DIR);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  ensureAntigravitySkillsDirectory(directory);
   if (process.platform !== "win32") {
     const { chmod } = await import("node:fs/promises");
     await chmod(directory, 0o700);
@@ -381,7 +380,7 @@ export class AntigravityAcpClient {
     this.child = spawnCli(
       runtime.executablePath,
       antigravityLaunchArgs(runtime, profile.directory),
-      { cwd, env: profile.environment, stdio: ["pipe", "pipe", "pipe"], box: { ro: [join(profile.directory, "omb-skills")], ...(relay ? { relay: relay.socketPath } : {}) } },
+      { cwd, env: profile.environment, stdio: ["pipe", "pipe", "pipe"], box: { ...antigravityProfileBox(profile.directory), ...(relay ? { relay: relay.socketPath } : {}) } },
       "bot",
     );
     this.child.stdout!.setEncoding("utf8");
@@ -787,7 +786,7 @@ export function antigravityCliToolBudget(initialized: unknown): number | undefin
 /** The agy CLI has no harness sibling and serves ACP through its `acp` subcommand. It joins `--app-data-dir` beneath
  * `--gemini-dir`, including when the value is absolute. */
 export function antigravityLaunchArgs(runtime: Pick<AntigravityRuntime, "harnessPath">, profileDirectory: string, platform: NodeJS.Platform = process.platform): string[] {
-  if (runtime.harnessPath === null) return ["acp", "--gemini-dir", profileDirectory, "--app-data-dir", "antigravity-acp"];
+  if (runtime.harnessPath === null) return ["acp", "--gemini-dir", profileDirectory, "--app-data-dir", ANTIGRAVITY_APP_DATA_DIR];
   return platform === "linux" ? ["--uid="] : [];
 }
 

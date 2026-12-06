@@ -9,20 +9,25 @@
 // and its files. Anything else asked of such a bot is refused plainly
 // with the words to open My Cloud's own page, which the bot's row offers.
 //
+// One more thing is read for the conversation's model button: the models the place can run, by name (place-models.ts).
+// The conversation's model is then set by its own settings route; the bot's other settings are never forwarded.
+//
 // Who may ask: only the app's own window, by the desktop capability Chromium adds to its requests below JavaScript, from
 // this server's own page (the same proof request-auth.ts asks of a change). A shell, a phone, a remote session, a bot's
 // browser or another site never reaches My Cloud through here, reads included.
 import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
-import { intoPlace, isPlaceId, outOfPlace, ownId, PLACE_FILE_PREFIX, PLACE_KEY } from "../../shared/place-ids.ts";
+import { CLOUD_PLACE, intoPlace, isPlaceKey, outOfPlace, ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
 import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
+import { placeModels } from "./place-models.ts";
 
-/** The live stream of the one bot open in place: `?bot=<cloud:id>`, and `since` (or Last-Event-ID) to resume. */
-export const PLACE_EVENTS_PATH = `/api/places/${PLACE_KEY}/events`;
+/** The places this server takes a session for. Security: an own server's key is refused until this server can tell
+ * that server is the person's own; whatever names one is answered here and never forwarded. */
+const ACCEPTED: ReadonlySet<PlaceKey> = new Set([CLOUD_PLACE]);
 const OWNER_HEADER = "x-openmausbot-desktop-owner";
 const CLOUD_POWER_HEADER = "x-omb-cloud-power";
 const BACKGROUND_HEADER = "x-omb-background";
@@ -88,24 +93,29 @@ const decoded = (segment: string): string => { try { return decodeURIComponent(s
  * with a dot, so never `.`, `..`, empty, or anything holding a slash, a backslash or a percent sign. */
 const SEGMENT = /^[\w-][\w.-]*$/;
 
-/** The request names My Cloud's bot, conversation or file in its path: the path in My Cloud's own ids, else null. A path
- * that names one but holds any other segment (`.`, `..`, an encoded slash) is answered here, never forwarded: "" stands
- * for "placed, and refused". */
-export function placedPath(path: string): string | null {
+/** The request names a place's bot, conversation or file in its path: that place, and the path in its own ids, else
+ * null. A path that names one but holds any other segment (`.`, `..`, an encoded slash, another place's id) is answered
+ * here, never forwarded: "" stands for "placed, and refused". */
+export function placedRequest(path: string): { place: PlaceKey; path: string } | "" | null {
   const parts = path.split("/");
   if (parts[1] !== "api") return null;
   if (parts[2] === "attachments" && parts.length >= 4) {
-    const name = decoded(parts[3]!);
-    if (!name.startsWith(PLACE_FILE_PREFIX)) return null;
-    const own = name.slice(PLACE_FILE_PREFIX.length);
-    return parts.length === 4 && SEGMENT.test(own) ? `/api/attachments/${own}` : "";
+    const name = decoded(parts[3]!), place = placeKeyOfFile(name);
+    if (!place) return null;
+    const own = name.slice(placeFilePrefix(place).length);
+    return parts.length === 4 && SEGMENT.test(own) ? { place, path: `/api/attachments/${own}` } : "";
   }
   if ((parts[2] !== "bots" && parts[2] !== "threads") || parts.length < 4) return null;
-  const id = decoded(parts[3]!);
-  if (!isPlaceId(id)) return null;
+  const id = decoded(parts[3]!), place = placeKeyOf(id);
+  if (!place) return null;
   const own = ownId(id);
-  const rest = parts.slice(4).map((part) => { const value = decoded(part); return isPlaceId(value) ? ownId(value) : value; });
-  return OWN_ID.test(own) && rest.every((part) => SEGMENT.test(part)) ? ["", "api", parts[2], own, ...rest].join("/") : "";
+  const rest = parts.slice(4).map((part) => { const value = decoded(part); return placeKeyOf(value) === place ? ownId(value) : value; });
+  return OWN_ID.test(own) && rest.every((part) => SEGMENT.test(part)) ? { place, path: ["", "api", parts[2], own, ...rest].join("/") } : "";
+}
+/** The path in the place's own ids, as `placedRequest` names it. */
+export function placedPath(path: string): string | null {
+  const placed = placedRequest(path);
+  return placed && placed.path;
 }
 
 const allowed = (method: string, path: string): boolean => ROUTES.some(([verb, pattern]) => verb === method && pattern.test(path));
@@ -116,9 +126,10 @@ function sameToken(given: unknown, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** A message main sends this server over its private port: My Cloud's address and the owner session for it, or none. */
+/** A message main sends this server over its private port: a place's address and the owner session for it, or none.
+ * The place it is for is the message's `place`. */
 export function parsePlaceSession(message: unknown): PlaceSession | null | undefined {
-  if (!record(message) || message.type !== "openmausbot:place-session" || message.place !== PLACE_KEY) return undefined;
+  if (!record(message) || message.type !== "openmausbot:place-session" || !isPlaceKey(message.place)) return undefined;
   if (message.token === null) return null;
   if (typeof message.origin !== "string" || typeof message.token !== "string" || !SESSION_TOKEN.test(message.token)) return undefined;
   let origin: URL;
@@ -193,14 +204,14 @@ async function written(res: ServerResponse, chunk: string | Uint8Array): Promise
  * the last. Nothing is written once `signal` aborts (the session changed or went), even an event already read. */
 export async function relayFrames(events: AsyncIterable<{ id: string | null; data: string }>, { bot, threads, signal, remember = () => {}, write }: {
   bot: string; threads: Set<string>; signal: AbortSignal; remember?: (name: string, path: string) => void; write: (chunk: string) => Promise<boolean>;
-}): Promise<void> {
+}, place: PlaceKey = CLOUD_PLACE): Promise<void> {
   for await (const event of events) {
     if (signal.aborted) return;
     let frame: unknown;
     try { frame = JSON.parse(event.data); } catch { continue; }
     const kept = frameForBot(frame, bot, threads);
     if (kept === null) continue;
-    if (!(await write(`${event.id ? `id: ${event.id}\n` : ""}data: ${JSON.stringify(intoPlace(kept, remember))}\n\n`))) return;
+    if (!(await write(`${event.id ? `id: ${event.id}\n` : ""}data: ${JSON.stringify(intoPlace(kept, remember, place))}\n\n`))) return;
   }
 }
 
@@ -237,21 +248,23 @@ export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerat
 }
 
 /**
- * `fetch`: requests to My Cloud. The session arrives with `setSession` (main, over the private port) and goes with
- * `setSession(null)`; the app's capability with `setOwnerToken`.
+ * `fetch`: requests to the places. A place's session arrives with `setSession` (main, over the private port) and goes
+ * with `setSession(null)`; the app's capability with `setOwnerToken`.
  */
 export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch, requestMs = REQUEST_MS, idleMs = IDLE_MS }: { fetch?: Fetch; requestMs?: number; idleMs?: number } = {}) {
-  let session: PlaceSession | null = null;
-  /** Every live stream open on the session: a new session, or none, ends them all at once. */
-  const streams = new Set<AbortController>();
+  const sessions = new Map<PlaceKey, PlaceSession>();
+  /** Every live stream open on a place's session: a new session, or none, ends them all at once. */
+  const streams = new Map<PlaceKey, Set<AbortController>>();
   let ownerToken: string | null = null;
-  const files = new Map<string, string>();
-  const remember = (name: string, path: string) => {
-    files.delete(name);
-    files.set(name, path);
-    if (files.size > FILES_KEPT) files.delete(files.keys().next().value!);
+  const files = new Map<PlaceKey, Map<string, string>>();
+  const filesOf = (place: PlaceKey) => { let kept = files.get(place); if (!kept) { kept = new Map(); files.set(place, kept); } return kept; };
+  const remember = (place: PlaceKey) => (name: string, path: string) => {
+    const kept = filesOf(place);
+    kept.delete(name);
+    kept.set(name, path);
+    if (kept.size > FILES_KEPT) kept.delete(kept.keys().next().value!);
   };
-  const recall = (name: string) => files.get(name);
+  const recall = (place: PlaceKey) => (name: string) => files.get(place)?.get(name);
 
   /** The app's own window, from this server's own page: the only caller anything here answers. */
   const ownWindow = ({ req, auth }: Pick<RouteContext, "req" | "auth">): boolean =>
@@ -262,7 +275,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
 
   /** My Cloud's answer in this page's terms. Its sleeping, sign-in and limit answers are said as My Cloud's, so this
    * page never takes them for its own server going to sleep, its own sign-in ending or its own bot limit. */
-  async function answer(ctx: RouteContext, upstream: Response, bytes = false, idle: () => void = () => {}): Promise<void> {
+  async function answer(ctx: RouteContext, place: PlaceKey, upstream: Response, bytes = false, idle: () => void = () => {}): Promise<void> {
     const { res, json } = ctx;
     if (upstream.status === 503 && upstream.headers.get(CLOUD_POWER_HEADER) === "asleep") {
       await upstream.body?.cancel().catch(() => {});
@@ -273,12 +286,12 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       return refuse(res, json, 502, "serverError.place.signIn", "place_signin");
     }
     const type = upstream.headers.get("content-type") ?? "";
-    if (bytes) return answerBytes(ctx, upstream, idle);
+    if (bytes) return answerBytes(ctx, place, upstream, idle);
     if (/^application\/json\b/i.test(type) || !upstream.ok) {
       let body: unknown = null;
       try { body = await upstream.json(); } catch { body = null; }
       if (!upstream.ok && !record(body)) return refuse(res, json, upstream.status === 404 ? 404 : 502, "serverError.place.unsupported", "place_unsupported");
-      const placed = intoPlace(body, remember);
+      const placed = intoPlace(body, remember(place), place);
       if (!upstream.ok && record(placed)) {
         // A refusal of My Cloud's is passed on in its words, never as one of this server's own kinds.
         const { code: _code, ...said } = placed;
@@ -286,19 +299,19 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       }
       return json(res, upstream.status, placed);
     }
-    return answerBytes(ctx, upstream, idle);
+    return answerBytes(ctx, place, upstream, idle);
   }
 
   /** A file route's answer, decided by the route and never by what My Cloud says the bytes are: passed on exactly as
    * they came (a JSON file a bot made stays byte for byte its own), with the headers that keep this origin from running
    * them. Only a link a player asked for moves onto the conversation's place route. A refusal (a range past the end,
    * a file no longer there) reaches the page with its own status. */
-  async function answerBytes(ctx: RouteContext, upstream: Response, idle: () => void): Promise<void> {
+  async function answerBytes(ctx: RouteContext, place: PlaceKey, upstream: Response, idle: () => void): Promise<void> {
     const { res } = ctx;
     const headers = servedFileHeaders(upstream);
     if (upstream.headers.get("x-openmausbot-media") === "1" && upstream.ok) {
       const said = await upstream.json().catch(() => null) as { url?: unknown; mime?: unknown } | null;
-      const placed = record(said) ? intoPlace({ url: said.url, mime: said.mime }) : {};
+      const placed = record(said) ? intoPlace({ url: said.url, mime: said.mime }, undefined, place) : {};
       const body = Buffer.from(JSON.stringify(placed));
       res.writeHead(upstream.status, { ...headers, "content-type": "application/json", "content-length": String(body.byteLength) });
       res.end(body);
@@ -313,7 +326,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     res.end();
   }
 
-  async function forward(ctx: RouteContext, own: PlaceSession, path: string): Promise<void> {
+  async function forward(ctx: RouteContext, place: PlaceKey, own: PlaceSession, path: string): Promise<void> {
     const { req, res, url, method, json, readBody } = ctx;
     let body: string | undefined;
     if (method !== "GET" && method !== "HEAD") {
@@ -321,10 +334,10 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       if (type && !/^application\/json\b/i.test(type)) { req.resume(); return refuse(res, json, 415, "serverError.place.unsupported", "place_unsupported"); }
       let parsed: unknown;
       try { parsed = await readBody(req, BODY_MAX); } catch (error) { return json(res, (error as { status?: number }).status ?? 400, { error: (error as Error).message }); }
-      body = JSON.stringify(outOfPlace(parsed, recall));
+      body = JSON.stringify(outOfPlace(parsed, recall(place), place));
     }
     const search = new URLSearchParams();
-    for (const [name, value] of url.searchParams) search.append(name, isPlaceId(value) ? ownId(value) : value);
+    for (const [name, value] of url.searchParams) search.append(name, placeKeyOf(value) === place ? ownId(value) : value);
     const query = search.size ? `?${search}` : "";
     const stop = new AbortController();
     const gone = () => { if (!res.writableEnded) stop.abort(); };
@@ -352,21 +365,43 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       return refuse(res, json, 502, "serverError.place.offline", "place_offline");
     }
     if (bytes) idle();
-    try { await answer(ctx, upstream, bytes, idle); } catch {
+    try { await answer(ctx, place, upstream, bytes, idle); } catch {
       if (!res.headersSent) refuse(res, json, 502, "serverError.place.offline", "place_offline"); else res.destroy();
+    } finally { clearTimeout(timer); res.off("close", gone); }
+  }
+
+  /** The models a conversation of the place can be given, for this page's model button: the place's own list of its
+   * engines, read as the person and cut here to names (place-models.ts). Never a fresh scan there, and never its query. */
+  async function models(ctx: RouteContext, place: PlaceKey, own: PlaceSession): Promise<void> {
+    const { req, res, json } = ctx;
+    const stop = new AbortController();
+    const gone = () => { if (!res.writableEnded) stop.abort(); };
+    res.once("close", gone);
+    const timer = setTimeout(() => stop.abort(), requestMs);
+    try {
+      const upstream = await fetchImpl(`${own.origin}/api/instances`, {
+        redirect: "error", cache: "no-store", signal: stop.signal,
+        headers: { accept: "application/json", authorization: `Bearer ${own.token}`, ...(req.headers[BACKGROUND_HEADER] ? { [BACKGROUND_HEADER]: "1" } : {}) },
+      });
+      if (!upstream.ok) return await answer(ctx, place, upstream);
+      const listed = placeModels(await upstream.json().catch(() => null));
+      return listed ? json(res, 200, listed) : refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported");
+    } catch {
+      if (!res.headersSent && !res.destroyed) refuse(res, json, 502, "serverError.place.offline", "place_offline");
     } finally { clearTimeout(timer); res.off("close", gone); }
   }
 
   /** The bot's live stream: My Cloud's own stream, opened as the person, cut to this bot's frames and passed on frame by
    * frame as each arrives. It lives exactly as long as the page's connection: closing either closes the other. */
-  async function stream(ctx: RouteContext, own: PlaceSession): Promise<void> {
+  async function stream(ctx: RouteContext, place: PlaceKey, own: PlaceSession): Promise<void> {
     const { req, res, url, json } = ctx;
     const named = url.searchParams.get("bot");
-    const bot = isPlaceId(named) ? ownId(named) : "";
+    const bot = named && placeKeyOf(named) === place ? ownId(named) : "";
     if (!OWN_ID.test(bot)) return json(res, 400, { error: "name the bot" });
     const stop = new AbortController();
-    streams.add(stop);
-    stop.signal.addEventListener("abort", () => { streams.delete(stop); if (!res.writableEnded) res.end(); }, { once: true });
+    const open = streams.get(place) ?? new Set<AbortController>();
+    streams.set(place, open.add(stop));
+    stop.signal.addEventListener("abort", () => { open.delete(stop); if (!res.writableEnded) res.end(); }, { once: true });
     res.on("close", () => stop.abort());
     // Neither the read nor the stream is the person using My Cloud: a page left open never keeps it awake, and one that
     // fell asleep answers so rather than being counted as a visit (the person's own sends and clicks wake it).
@@ -379,7 +414,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     } catch {
       return stop.signal.aborted ? undefined : refuse(res, json, 502, "serverError.place.offline", "place_offline");
     }
-    if (!seed.ok) return answer(ctx, seed);
+    if (!seed.ok) return answer(ctx, place, seed);
     const seeded = await seed.json().catch(() => null) as { bot?: Record<string, unknown> } | null;
     if (!record(seeded?.bot)) return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported");
     learnThreads(seeded.bot, threads);
@@ -392,7 +427,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       return stop.signal.aborted ? undefined : refuse(res, json, 502, "serverError.place.offline", "place_offline");
     }
     if (!upstream.ok || !upstream.body || !/^text\/event-stream\b/i.test(upstream.headers.get("content-type") ?? "")) {
-      if (!upstream.ok) return answer(ctx, upstream);
+      if (!upstream.ok) return answer(ctx, place, upstream);
       await upstream.body?.cancel().catch(() => {});
       return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported");
     }
@@ -402,7 +437,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     // Not awaited: the request is answered, and the stream runs on until either side closes it.
     void (async () => {
       try {
-        await relayFrames(sseEvents(upstream.body!), { bot, threads, signal: stop.signal, remember, write: (chunk) => written(res, chunk) });
+        await relayFrames(sseEvents(upstream.body!), { bot, threads, signal: stop.signal, remember: remember(place), write: (chunk) => written(res, chunk) }, place);
       } catch {
         // The end of either side ends the stream; the page reconnects.
       } finally {
@@ -414,26 +449,35 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
 
   const route: RouteHandler = async (ctx) => {
     const { path, method, res, json } = ctx;
-    const events = path === PLACE_EVENTS_PATH;
-    const placed = events ? null : placedPath(path);
-    if (!events && placed === null) return PASS;
+    const events = placeOfEventsPath(path);
+    const listing = events ? null : placeOfModelsPath(path);
+    const placed = events || listing ? null : placedRequest(path);
+    if (!events && !listing && placed === null) return PASS;
     if (placed === "") { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     if (!ownWindow(ctx)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
+    const place = events ?? listing ?? placed!.place;
+    if (!ACCEPTED.has(place)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
+    const session = sessions.get(place);
     if (!session) { ctx.req.resume(); return refuse(res, json, 503, "serverError.place.offline", "place_closed"); }
-    if (events) return method === "GET" ? stream(ctx, session) : json(res, 405, { error: "Use GET." });
-    if (!allowed(method, placed!)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
-    return forward(ctx, session, placed!);
+    if (events) return method === "GET" ? stream(ctx, place, session) : json(res, 405, { error: "Use GET." });
+    if (listing) { if (method !== "GET") ctx.req.resume(); return method === "GET" ? models(ctx, place, session) : json(res, 405, { error: "Use GET." }); }
+    if (!allowed(method, placed!.path)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
+    return forward(ctx, place, session, placed!.path);
   };
 
   return {
     route,
-    setSession(next: PlaceSession | null) {
-      if (session && (next?.token !== session.token || next?.origin !== session.origin)) for (const stop of streams) stop.abort();
-      session = next;
-      if (!next) files.clear();
+    /** False, and nothing kept, for a place this server takes no session for. */
+    setSession(next: PlaceSession | null, place: unknown = CLOUD_PLACE): boolean {
+      if (!isPlaceKey(place) || !ACCEPTED.has(place)) return false;
+      const session = sessions.get(place);
+      if (session && (next?.token !== session.token || next?.origin !== session.origin)) for (const stop of streams.get(place) ?? []) stop.abort();
+      if (next) sessions.set(place, next);
+      else { sessions.delete(place); files.delete(place); }
+      return true;
     },
     setOwnerToken(token: string | null) { ownerToken = typeof token === "string" && token ? token : null; },
-    hasSession: () => session !== null,
+    hasSession: (place: PlaceKey = CLOUD_PLACE) => sessions.has(place),
   };
 }
 
@@ -447,7 +491,7 @@ export function listenPlacePort(port: Port | undefined, proxy: PlaceProxy = plac
   port?.on("message", (event) => {
     const message = event.data;
     const session = parsePlaceSession(message);
-    if (session !== undefined) { proxy.setSession(session); return; }
+    if (session !== undefined) { proxy.setSession(session, (message as { place: unknown }).place); return; }
     if (record(message) && message.type === "openmausbot:desktop-mutation-token" && typeof message.token === "string") proxy.setOwnerToken(message.token);
   });
 }

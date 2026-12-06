@@ -25,10 +25,10 @@ export const API_KEY_FLEET: InstanceConfigMap = {
 // Google retired Gemini CLI for the free/Pro/Ultra tiers on 2026-06-18; enterprise licences restore it with
 // `{"instances": {"gemini": {"driver": "geminiAgent"}}}`.
 export const DEFAULT_FLEET: InstanceConfigMap = {
+  grokBuild: { driver: "grokBuild" },
   grok: { driver: "grokAgent" },
   kimi: { driver: "kimiAgent" },
   droid: { driver: "droidAgent" },
-  cursor: { driver: "cursorAgent" },
   githubCopilot: { driver: "copilotAgent" },
   commandCode: { driver: "commandCodeAgent" },
   kiro: { driver: "kiroAgent" },
@@ -68,8 +68,9 @@ const CUSTOM_ONLY = {
 
 /** Added to a saved fleet that holds a product engine (claude, grok or codex), when it lacks them. */
 export const PRODUCT_FLEET_ADDITIONS = {
+  grokBuild: { driver: "grokBuild" },
+  grok: { driver: "grokAgent" },
   chatgpt: { driver: "codex", displayName: "ChatGPT plan", config: { authMode: "chatgpt-plan" } },
-  cursor: { driver: "cursorAgent" },
   githubCopilot: { driver: "copilotAgent" },
   commandCode: { driver: "commandCodeAgent" },
   kiro: { driver: "kiroAgent" },

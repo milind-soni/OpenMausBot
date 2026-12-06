@@ -3,14 +3,17 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), admin: true as boolean | null, config: null as { cloudHome?: boolean; team?: { id: string; name: string } } | null }));
+const fixture = vi.hoisted(() => ({ api: vi.fn(), dispatch: vi.fn(), opened: [] as string[], advanced: false, admin: true as boolean | null, config: null as { cloudHome?: boolean; team?: { id: string; name: string } } | null }));
 vi.mock("@/state/store", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/state/store")>(),
   api: fixture.api,
   useStore: () => ({ state: { bots: [{ id: "pepper", name: "Pepper" }, { id: "quill", name: "Quill" }], config: fixture.config }, dispatch: fixture.dispatch }),
 }));
+vi.mock("@/lib/interface-mode", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => fixture.advanced }));
+vi.mock("@/lib/app-links", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
 const { VaultSettings } = await import("./VaultSettings");
+const { ApiError } = await import("@/state/api");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -26,6 +29,8 @@ beforeEach(() => {
   fixture.api.mockReset();
   fixture.dispatch.mockReset();
   fixture.admin = true;
+  fixture.advanced = false;
+  fixture.opened.length = 0;
   fixture.config = null;
   host = document.createElement("div");
   document.body.append(host);
@@ -159,6 +164,7 @@ describe("Settings → Vault: logins", () => {
     const on = { connected: true, vaults: [{ id: "v1", title: "Shared with OMB", items: 1, bots: "all" }], items: 1 };
     fixture.api
       .mockResolvedValueOnce({ logins: [], onePassword: OFF })
+      .mockResolvedValueOnce({ vaults: ["Shared with OMB"] })
       .mockResolvedValueOnce({ onePassword: on })
       .mockResolvedValueOnce({ logins: [VAULT_LOGIN], onePassword: on })
       .mockResolvedValueOnce({ onePassword: OFF })
@@ -166,13 +172,34 @@ describe("Settings → Vault: logins", () => {
     await render();
     expect(host.querySelector('input[name="onePasswordToken"]'), "no token field on the page itself").toBeNull();
     await click("Connect 1Password");
-    expect(document.body.querySelector("[data-settings-dialog]")!.textContent).toContain("create a service account that can read one vault only");
+    const dialog = () => document.body.querySelector("[data-settings-dialog]")!;
+    expect([...dialog().querySelectorAll("[data-connect-promises] li")].map((line) => line.textContent)).toEqual([
+      "Bots only read. Nothing in 1Password is changed.",
+      "Bots reach only the vaults this key can read.",
+      "The key is kept encrypted on localhost:3000. Remove it any time, here or in 1Password.",
+    ]);
+    expect([...dialog().querySelectorAll("[data-connect-step]")].map((step) => step.querySelector("span + div span")!.textContent)).toEqual(["Make a key in 1Password", "Paste the key"]);
+    expect(dialog().querySelector('[data-connect-step="1"]')!.textContent).toContain("give it one vault, and leave it read-only");
+    await act(async () => inDialog("Open 1Password").click());
+    expect(fixture.opened).toEqual(["https://start.1password.com/developer-tools/infrastructure-secrets/serviceaccount/"]);
+    const how = dialog().querySelector<HTMLButtonElement>("[data-connect-how] button")!;
+    const long = () => document.getElementById(how.getAttribute("aria-controls")!)!;
+    expect([how.getAttribute("aria-expanded"), long().hidden]).toEqual(["false", true]);
+    await act(async () => how.click());
+    expect([how.getAttribute("aria-expanded"), long().hidden]).toEqual(["true", false]);
+    expect(long().textContent).toContain("A vault is for every bot unless you choose bots for it.");
     const field = document.body.querySelector<HTMLInputElement>('input[name="onePasswordToken"]')!;
     expect(field.type).toBe("password");
+    expect(dialog().textContent).toContain("1Password calls it a service account token.");
+    expect(inDialog("Check key").disabled, "nothing to check yet").toBe(true);
     await type("onePasswordToken", "ops_fake-typed-token");
+    await act(async () => inDialog("Check key").click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins/1password/check", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
+    expect(dialog().querySelector("[data-onepassword-reach]")!.textContent).toBe("This key can read: Shared with OMB");
     await act(async () => inDialog("Connect 1Password").click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins/1password", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
+    expect(fixture.api).toHaveBeenNthCalledWith(3, "/api/logins/1password", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
     expect(host.querySelector("[data-onepassword]")!.textContent).toContain("Connected to Shared with OMB · 1 logins, keys and secrets");
     expect(host.innerHTML).not.toContain("ops_fake-typed-token");
     const row = host.querySelector('[data-login-row="example.com"]')!;
@@ -180,12 +207,13 @@ describe("Settings → Vault: logins", () => {
     expect(row.querySelectorAll("button")).toHaveLength(0);
     await click("Disconnect");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(fixture.api).toHaveBeenNthCalledWith(4, "/api/logins/1password", { method: "DELETE" });
+    expect(fixture.api).toHaveBeenNthCalledWith(5, "/api/logins/1password", { method: "DELETE" });
     await click("Connect 1Password");
     expect(document.body.querySelector<HTMLInputElement>('input[name="onePasswordToken"]')!.value).toBe("");
   });
 
-  it("keeps a 1Password vault to the bots chosen for it, on the same screen", async () => {
+  it("keeps a 1Password vault to the bots chosen for it, on the same screen in Advanced mode", async () => {
+    fixture.advanced = true;
     const vault = { id: "v1", title: "Shared with OMB", items: 2, bots: "all" };
     const on = { connected: true, vaults: [vault], items: 2 };
     const narrowed = { ...on, vaults: [{ ...vault, bots: ["quill"] }] };
@@ -239,14 +267,82 @@ describe("Settings → Vault: logins", () => {
     expect(host.querySelector("[data-onepassword-item]")).toBeNull();
   });
 
-  it("says why 1Password refused a token", async () => {
-    fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF }).mockRejectedValueOnce(new Error("1Password did not accept the token."));
+  it("names a connected vault in Simple mode and keeps choosing its bots to Advanced", async () => {
+    const on = { connected: true, vaults: [{ id: "v1", title: "Shared with OMB", items: 2, bots: "all" }], items: 2 };
+    fixture.api.mockResolvedValueOnce({ logins: [VAULT_LOGIN], onePassword: on });
+    await render();
+    expect(host.querySelector("[data-onepassword]")!.textContent).toContain("Connected to Shared with OMB");
+    expect(host.querySelector('[data-vault="Shared with OMB"]')).toBeNull();
+  });
+
+  it("checks a pasted key before keeping it, and says what is wrong in the person's words", async () => {
+    const refused = (code: string, error = "the server's own words") => new ApiError(error, 400, { error, code });
+    fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF })
+      .mockRejectedValueOnce(refused("refused"))
+      .mockRejectedValueOnce(refused("no-vaults"))
+      .mockRejectedValueOnce(refused("cant-connect"))
+      .mockRejectedValueOnce(new Error("1Password did not accept the token."))
+      .mockResolvedValueOnce({ vaults: ["Private", "Shared with OMB"] });
     await render();
     await click("Connect 1Password");
-    await type("onePasswordToken", "ops_fake-wrong");
-    await act(async () => inDialog("Connect 1Password").click());
+    const alert = () => document.body.querySelector("[data-settings-dialog] [role=alert]")?.textContent;
+    const check = async (key: string) => {
+      await type("onePasswordToken", key);
+      await act(async () => inDialog("Check key").click());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    };
+    // The wrong kind of key and half a key are caught here, before the server or 1Password is asked.
+    await check("eyJhbGciOiJFUzI1NiJ9.fake-connect-token");
+    expect(alert()).toMatch(/^That isn't a service account token: those start with ops_\./u);
+    await check("ops_fake half");
+    expect(alert()).toMatch(/^That isn't the whole key\./u);
+    expect(fixture.api).toHaveBeenCalledTimes(1);
+    await check("ops_fake-expired");
+    expect(alert()).toBe("1Password didn't accept this key. It may have expired or been removed. Make a new key in 1Password and paste it here.");
+    await check("ops_fake-no-vaults");
+    expect(alert()).toMatch(/^This key works, but it can't read any vault\./u);
+    await check("ops_fake-offline");
+    expect(alert()).toBe("Couldn't reach 1Password. Check the internet connection and try again.");
+    // A server too old to say which keeps its own words.
+    await check("ops_fake-old-server");
+    expect(alert()).toBe("1Password did not accept the token.");
+    expect(inDialog("Connect 1Password"), "nothing is kept until a key passes").toBeUndefined();
+    await check("ops_fake-wide");
+    expect(alert()).toBeUndefined();
+    expect(document.body.querySelector("[data-onepassword-reach]")!.textContent)
+      .toBe("This key can read: Private, Shared with OMBBots will be able to use all of them. For one vault only, make a new key in 1Password.");
+    expect(inDialog("Connect 1Password").disabled).toBe(false);
+    // A changed key is checked again before it can be kept.
+    await type("onePasswordToken", "ops_fake-other");
+    expect(document.body.querySelector("[data-onepassword-reach]")).toBeNull();
+    expect(inDialog("Connect 1Password")).toBeUndefined();
+    expect(fixture.api.mock.calls.every(([path]) => path !== "/api/logins/1password")).toBe(true);
+  });
+
+  it("connects straight away on a server from before the key check, which checks the key itself", async () => {
+    const on = { connected: true, vaults: [{ id: "v1", title: "Shared with OMB", items: 1, bots: "all" }], items: 1 };
+    fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF })
+      .mockRejectedValueOnce(new ApiError("method not allowed", 405, { error: "method not allowed" }))
+      .mockResolvedValueOnce({ onePassword: on })
+      .mockResolvedValueOnce({ logins: [VAULT_LOGIN], onePassword: on });
+    await render();
+    await click("Connect 1Password");
+    await type("onePasswordToken", "ops_fake-typed-token");
+    await act(async () => inDialog("Check key").click());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(document.body.querySelector("[data-settings-dialog] [role=alert]")?.textContent).toBe("1Password did not accept the token.");
+    expect(fixture.api).toHaveBeenNthCalledWith(3, "/api/logins/1password", { method: "POST", body: JSON.stringify({ token: "ops_fake-typed-token" }) });
+    expect(document.body.querySelector("[data-settings-dialog]")).toBeNull();
+    expect(host.querySelector("[data-onepassword]")!.textContent).toContain("Connected to Shared with OMB");
+  });
+
+  it("says this computer in a sentence's own words, and any other place by its name", async () => {
+    (window as { ogb?: unknown }).ogb = { companion: {} };
+    try {
+      fixture.api.mockResolvedValueOnce({ logins: [], onePassword: OFF });
+      await render();
+      await click("Connect 1Password");
+      expect(document.body.querySelector("[data-connect-promises] li:last-child")!.textContent).toBe("The key is kept encrypted on this computer. Remove it any time, here or in 1Password.");
+    } finally { delete (window as { ogb?: unknown }).ogb; }
   });
 
   it("on a Team Cloud, has an admin connect 1Password for the whole team, with the setup to use in one line", async () => {
@@ -266,6 +362,33 @@ describe("Settings → Vault: logins", () => {
     expect(host.textContent, "off a team").not.toContain(hint);
   });
 
+  it("connects Bitwarden Secrets Manager in the same two steps, with the token sent once and forgotten", async () => {
+    const on = { connected: true, server: "vault.bitwarden.eu", items: 3 };
+    fixture.api
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwardenSecrets: OFF })
+      .mockResolvedValueOnce({ bitwardenSecrets: on })
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwardenSecrets: on });
+    await render();
+    await click("Connect Secrets Manager");
+    const dialog = () => document.body.querySelector("[data-settings-dialog]")!;
+    expect([...dialog().querySelectorAll("[data-connect-promises] li")].map((line) => line.textContent)).toEqual([
+      "Bots only read. Nothing in Bitwarden is changed.",
+      "Bots reach only the projects this machine account can read.",
+      "The access token is kept encrypted on localhost:3000. Remove it any time, here or in Bitwarden.",
+    ]);
+    expect([...dialog().querySelectorAll("[data-connect-step]")].map((step) => step.querySelector("span + div span")!.textContent))
+      .toEqual(["Make an access token in Bitwarden", "Paste the access token"]);
+    await act(async () => inDialog("Open Bitwarden").click());
+    expect(fixture.opened).toEqual(["https://vault.bitwarden.com"]);
+    expect(dialog().querySelector("[data-bitwarden-secrets-guide]")!.closest("[hidden]"), "the long explanation waits behind How this works").not.toBeNull();
+    await type("bitwardenSecretsToken", "0.fake-id.fake-secret:fake-key");
+    await act(async () => inDialog("Connect Secrets Manager").click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(fixture.api).toHaveBeenNthCalledWith(2, "/api/logins/bitwarden-secrets", { method: "POST", body: JSON.stringify({ serverUrl: "https://vault.bitwarden.com", accessToken: "0.fake-id.fake-secret:fake-key" }) });
+    expect(host.querySelector("[data-bitwarden-secrets-line]")!.textContent).toBe("Connected to vault.bitwarden.eu · 3 logins and secrets");
+    expect(host.innerHTML).not.toContain("fake-secret");
+  });
+
   it("connects Bitwarden with its server, API key and master password, sent once and forgotten, with the setup to use in one line", async () => {
     const on = { connected: true, server: "vw.example.test", account: "bots@acme.test", items: 2 };
     const linked = { id: "bitwarden:i1", name: "Stripe", fields: [], source: "linked", provider: "bitwarden", bots: "all", readOnly: true };
@@ -282,6 +405,13 @@ describe("Settings → Vault: logins", () => {
     await click("Connect Bitwarden");
     const dialog = () => document.body.querySelector("[data-settings-dialog]")!;
     expect(dialog().querySelector("[data-bitwarden-guide]")!.textContent).toMatch(/^Use a dedicated Bitwarden account that can only see one collection\./u);
+    expect([...dialog().querySelectorAll("[data-connect-promises] li")].map((line) => line.textContent)).toEqual([
+      "Bots only read. Nothing in Bitwarden is changed.",
+      "Bots reach everything this Bitwarden account can see, so use an account made for them.",
+      "The API key and master password are kept encrypted on localhost:3000. Disconnect any time.",
+    ]);
+    expect(dialog().querySelector('[data-connect-step="1"]')!.textContent).toContain("Get the account's API key");
+    expect(dialog().querySelector("[data-connect-how] button")!.getAttribute("aria-expanded")).toBe("false");
     expect(dialog().querySelector('input[name="bitwardenServerUrl"]'), "no address field for bitwarden.com").toBeNull();
     await act(async () => {
       const select = dialog().querySelector<HTMLSelectElement>('select[name="bitwardenServer"]')!;
