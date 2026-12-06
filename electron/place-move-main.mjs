@@ -291,7 +291,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   // What the confirm says, read before it shows: from this computer's server and the destination's, never from the page.
   ipcMain.handle("place-move:facts", localPage("place-move:facts", async (botId, key) => {
     if (!(await switchedOn()) || !ID.test(String(botId))) return null;
-    if (key === COMPUTER) { await readSelf(); const line = await botHere(String(botId)); return line ? factsBack(line).catch(() => null) : null; }
+    // My Cloud's session is signed out again once this is read: the person may never press Move.
+    if (key === COMPUTER) { await readSelf(); const line = await botHere(String(botId)); return line ? factsBack(line).catch(() => null).finally(settle) : null; }
     const place = destination(key), bot = await botHere(String(botId));
     if (!place || !bot) return null;
     const [instances, changes, there] = await Promise.all([

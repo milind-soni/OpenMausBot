@@ -10,6 +10,8 @@ export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "
 export interface PlaceMoveView {
   bot: { id: string; name: string };
   to: { key: string; name: string };
+  /** Only on a move that brings the bot to this computer: the place it comes from. */
+  from?: { key: string; name: string };
   /** `waiting`: the server can't be reached, and the move goes on when it can. `finishing`: at its switch, past cancelling.
    * `failed`: it tries again by itself. `refused`: it won't go until something changes. */
   state: "moving" | "waiting" | "finishing" | "cancelling" | "failed" | "refused" | "done";
@@ -21,9 +23,13 @@ export interface PlaceMoveView {
   error?: string;
   code?: string;
   detail?: string;
+  /** Once it arrived on this computer: what was on where it came from and stays off here, by name. */
+  offHere?: { webhooks: string[]; tools: string[] };
 }
 
-export interface PlaceMoveState { on: boolean; places: PlaceMoveTarget[]; moves: PlaceMoveView[] }
+/** `sources`: the places a bot can come back to this computer from (its servers, and My Cloud when there is one).
+ * `here`: this computer, as other places name it. */
+export interface PlaceMoveState { on: boolean; places: PlaceMoveTarget[]; moves: PlaceMoveView[]; sources?: PlaceMoveTarget[]; here?: { name: string } }
 
 /** What the confirm says besides that the bot moves: an AI the bot runs on that isn't signed in there, and a working
  * folder that is a path on this computer. */
@@ -32,6 +38,9 @@ export interface PlaceMoveFacts {
   to: { key: string; name: string };
   ai: { name: string; kind: string } | null;
   folder: string | null;
+  /** Coming back to this computer: where from, and how many of its webhooks are on there. */
+  from?: { key: string; name: string };
+  webhooks?: number;
 }
 
 export interface PlaceMoveBridge {
@@ -90,6 +99,17 @@ export function movedToPlace(bot: { movedTo?: { state: string; team: { id: strin
   return key ? { key, name: bot.movedTo!.team.name } : null;
 }
 
+/** This computer's key as a place of a move, and My Cloud's. */
+export const HERE = "computer";
+const MY_CLOUD = "cloud";
+
+/** The key of the place a bot of this page lives on now, once it moved to a server of the person's own or to My Cloud;
+ * null for any other bot. */
+export function livesOnKey(bot: { movedTo?: { state: string; team: { id: string; name: string } } | null }): string | null {
+  if (bot.movedTo?.state !== "moved") return null;
+  return bot.movedTo.team.id === "my-cloud" ? MY_CLOUD : movedToPlace(bot)?.key ?? null;
+}
+
 /** Whether this bot is one a move carries alone: never the helper every place has, the Chief of Staff, or a bot that
  * moved already. */
 export const movesAlone = (bot: { defaultBot?: unknown; chiefOfStaff?: unknown; movedTo?: unknown; hidden?: unknown }): boolean =>
@@ -107,7 +127,9 @@ export function targetLine(target: PlaceMoveTarget): string | null {
 export function placeMoveLine(view: PlaceMoveView): { kind: "sending" | "failed" | "done"; text: string } {
   const names = { bot: view.bot.name, place: view.to.name };
   if (view.state === "done") return { kind: "done", text: t("placeMove.line.done", names) };
-  if (view.state === "failed" || view.state === "refused" || view.state === "waiting") return { kind: "failed", text: view.error ?? t("placeMove.line.failed", names) };
+  if (view.state === "failed" || view.state === "refused" || view.state === "waiting") {
+    return { kind: "failed", text: view.error ?? (view.from ? t("placeMove.line.failedBack", { ...names, from: view.from.name }) : t("placeMove.line.failed", names)) };
+  }
   if (view.state === "cancelling") return { kind: "sending", text: t("placeMove.line.cancelling", names) };
   if (view.state === "finishing") return view.error ? { kind: "failed", text: view.error } : { kind: "sending", text: t("placeMove.line.finishing", names) };
   if (view.step === "freeze") return { kind: "sending", text: t("placeMove.line.waitingBot", names) };
