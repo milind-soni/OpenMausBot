@@ -43,8 +43,14 @@ many times in a loop.
 | `await step.file(id, { path, content })` | Writes a file in this conversation's folder. |
 | `await ask.ai(id, { label?, prompt, input? })` | Pauses for you to write or judge something. Your response comes back as its value. |
 | `await ask.decide(id, { label?, prompt, cases, input? })` | Pauses for you to pick one of `cases`. The chosen case comes back. |
+| `await vm.job(id, { command, label? })` | A long command (a build, a download, a data job) on the cloud computer, in the background, up to about two hours. `{ exitCode, stdout, stderr }` comes back, with the end of each output. |
 
-A failed step throws an error the program can catch. Return a value at the end: that is the run's result.
+A failed step throws an error the program can catch; for `vm.job`, a non-zero exit code is a failure too. Return a
+value at the end: that is the run's result.
+
+While a job runs, `run_workflow` hands you a check-back instead of a question. Nothing wakes you when the job ends: check
+again with `resume` and no response, or tell the person it's still running and give them the resume token. Never run
+its command again yourself. A job writes long output to files; read them afterwards with `step.shell` and `where: "vm"`.
 
 ```js
 const mail = await step.app("fetch", { app: "gmail", tool: "GMAIL_FETCH_EMAILS", args: { query: args.query ?? "is:unread label:support" } })
@@ -68,4 +74,5 @@ return { filed }
 - Don't branch on `Date.now()`, `new Date()` or `Math.random()`. A run may be replayed after an update; one that takes
   another path then is stopped rather than doing a step twice. Pass dates in through `args` instead.
 - Keep step outputs small. A paused run keeps everything the program holds, and one over 4 MB can't pause.
-- A run may work for 15 minutes in all; time spent waiting on you doesn't count. Cancelling your turn stops it.
+- A run may work for 15 minutes in all; time spent waiting on you or on a job doesn't count. Cancelling your turn stops
+  the program, but a job it started keeps running to its end.

@@ -10,7 +10,8 @@
 //  &map=0|1 (the picture above the list off or on, whatever SHOW_DEVICE_MAP says)
 //  &updates=1 (Update all: the Mac mini and the Hetzner box can update, this app has one downloaded)
 //  &team=1 (a Team Cloud's admin: the Office network section) &office=add|install (its Add form; a connector's set-up steps)
-//  &updateAll=open|running|done (its dialog with the skipped list open; rows mid-run; rows near the end)
+//  &updateAll=open|running|done|older (its dialog with the skipped list open; rows mid-run; rows near the end; a server too
+//  old to hold its chats, with Update anyway)
 //  &share=open|none (Share this computer opened; with none, no address another device can use) &vpsReach=not-running|asleep|…
 //  (why the Hetzner box can't be reached) &shareLink=1 (a link made, then the access list shows it)
 //  &setup=pick|nohosts|running|failed|done (Add a device → Your own server, set up over SSH; Set up walks the steps)
@@ -109,20 +110,27 @@ const updates = params.get("updates") === "1" || params.has("updateAll");
 const updateAllShot = params.get("updateAll");
 const failedRun = { why: "run", status: { mode: "button", current: "0.1.171", available: true, activeTurns: 0, run: { outcome: "rolled-back", from: "0.1.171", at: now - 3 * MIN } } };
 const updateView = updateAllShot === "running" ? { running: true, rows: {
-  vps: { phase: "restarting", since: now - MIN, latest: "0.1.175" },
-  lan: { phase: "updating", since: now - MIN, latest: "0.1.175" },
-  app: { phase: "waiting", since: now - 3 * MIN },
+  "engines:vps": { phase: "engines-waiting", since: now - MIN, turns: 1 },
+  "engines:here": { phase: "updating", since: now - MIN },
+  app: { phase: "turns", since: now - MIN, turns: 1 },
 } } : updateAllShot === "done" ? { running: true, rows: {
+  "engines:vps": { phase: "failed", since: now - 4 * MIN, failure: { why: "engine", engine: "Codex", reason: "npm could not reach the registry" } },
   vps: { phase: "done", since: now - MIN, latest: "0.1.175", version: "0.1.175" },
   lan: { phase: "failed", since: now - MIN, latest: "0.1.175", failure: failedRun },
+  "engines:here": { phase: "done", since: now - MIN },
   app: { phase: "restarting", since: now - 10_000 },
+} } : updateAllShot === "older" ? { running: false, rows: {
+  vps: { phase: "failed", since: now - MIN, latest: "0.1.175", failure: { why: "no-hold" } },
 } } : { running: false, rows: {} };
 const updateSurvey = {
   servers: [
     { id: "mini", plan: { updates: false, why: "by-hand", current: "0.1.171", latest: "0.1.175", command: "npm install -g openmausbot@0.1.175" } },
-    { id: "vps", plan: { updates: true, current: "0.1.170", latest: "0.1.175", activeTurns: 1 } },
-    { id: "lan", plan: { updates: true, current: "0.1.171", latest: "0.1.175", activeTurns: 0 } },
+    { id: "vps", plan: { updates: true, current: "0.1.170", latest: "0.1.175", activeTurns: 1 },
+      engines: [{ driverKind: "claudeAgent", name: "Claude Code", current: "2.1.301", latest: "2.1.319" }, { driverKind: "codex", name: "Codex", current: "0.160.0", latest: "0.167.0" }] },
+    { id: "lan", plan: { updates: true, current: "0.1.171", latest: "0.1.175", activeTurns: 0 },
+      engines: [{ driverKind: "codex", name: "Codex", current: "0.161.2", latest: "0.167.0" }] },
   ],
+  here: [{ driverKind: "geminiAgent", name: "Gemini CLI", current: "0.66.1", latest: "0.67.0" }],
   app: { version: "0.1.182", handoff: false }, view: updateView,
 };
 const setupShot = params.get("setup");
@@ -175,7 +183,7 @@ const ogb = {
   app: { version: "0.1.180" },
   ...(updates && place === "computer" ? {
     updater: { check: async () => {}, install: async () => {}, onState: (cb: (state: unknown) => void) => { cb({ status: "downloaded", version: "0.1.182", installMode: "restart" }); return () => {}; } },
-    updateAll: { survey: async () => updateSurvey, start: async () => updateView, retry: async () => updateView, onState: () => () => {} },
+    updateAll: { survey: async () => updateSurvey, start: async () => updateView, retry: async () => updateView, onState: (cb: (view: unknown) => void) => { cb(updateView); return () => {}; } },
   } : {}),
   ...(place === "computer" ? {
     companion: companionBridge,
@@ -303,7 +311,7 @@ const click = (selector: string) => document.querySelector<HTMLElement>(selector
 const after = (ms: number, run: () => void) => window.setTimeout(run, ms);
 if (params.get("check") === "1") after(900, () => click("[data-network-action]"));
 if (updateAllShot === "open") after(900, () => { click("[data-update-all]"); after(200, () => click("[data-update-all-skipped]")); });
-if (updateAllShot === "running" || updateAllShot === "done") after(900, () => {
+if (updateAllShot === "running" || updateAllShot === "done" || updateAllShot === "older") after(900, () => {
   document.querySelector("[data-settings-block=group-computers]")?.scrollIntoView({ block: "start" });
   document.body.dataset.shotReady = "";
 });
