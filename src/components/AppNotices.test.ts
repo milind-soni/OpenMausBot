@@ -592,7 +592,7 @@ describe("What's new after the update", () => {
     expect(slidesOf(await relaunch()), "a plan of one's own and no Team plan sold").toEqual(["server"]);
     fresh(); account = signedOut; offer = null;
     const offline = await relaunch();
-    expect(slidesOf(offline)).toEqual(["server", "team"]); expect(offline).toContain("$40 a month for 2 people, $20 for each extra person.");
+    expect(slidesOf(offline)).toEqual(["server", "team"]); expect(offline).toContain("$40 a month for 2 people, $12 for each extra person.");
     fresh(); account = { status: "unavailable" }; offer = teamOffer;
     expect(slidesOf(await relaunch())).toEqual(["server", "team"]);
     fresh(); account = signedOut;
@@ -1697,7 +1697,7 @@ describe("Update MausBot on your phone", () => {
 describe("the Teams What's new", () => {
   const TITLE = "MausBot is better with your team";
   const POINTS = ["One shared bot for everyone: set it up once, everyone uses it.", "Team files and templates everyone&#x27;s bots can use.",
-    "Private chats stay private, even from admins.", "$40 a month for 2 people, $20 for each extra person."];
+    "Private chats stay private, even from admins.", "$40 a month for 2 people, $12 for each extra person."];
   const TEAM = { id: "team-acme", name: "Acme", cloudPage: "https://admin.openmausbot.com/cloud" };
   const steps = () => vi.mocked(track).mock.calls.filter(([event, props]) => event === "whats_new" && (props as { slide: string }).slide === "teams")
     .map(([, props]) => (props as { action: string }).action);

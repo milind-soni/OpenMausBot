@@ -1,0 +1,83 @@
+// Does a real model reach for a tool unasked when the request fits it, and leave it alone when it does not? Ordinary
+// requests that never name the tool or the form, one thread each on one bot, with a Finance teammate to hand work to.
+//
+//   OMB_EVAL_LIVE=1 OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-sonnet-5-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER"]}' \
+//     node --experimental-strip-types evals/tool-cues/run-tool-cues.ts [--only signups-trend,one-number] [--thrice signups-trend] [--out report.json]
+//
+// Each case is one real model turn on your account: never in CI, closed unless OMB_EVAL_LIVE=1. --thrice runs the named
+// cases three times each; OMB_EVAL_EFFORT sets the bot's effort. Everything else is a temporary data folder.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadLiveInstance } from "../live/run-live.ts";
+import { spawnLiveServer } from "../live/live-server.ts";
+import { scoreCue, type CueCase, type CueScore } from "./score.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+interface Row { id: string; cue: string; use: boolean; score: CueScore; calls: string[]; costUsd: number; reply: string }
+
+async function main(): Promise<void> {
+  if (process.env.OMB_EVAL_LIVE !== "1") {
+    console.log("tool cues eval: skipped (set OMB_EVAL_LIVE=1; each case is one real model turn)");
+    return;
+  }
+  const argument = (name: string) => { const at = process.argv.indexOf(name); return at === -1 ? undefined : process.argv[at + 1]; };
+  const only = argument("--only")?.split(",");
+  const thrice = argument("--thrice")?.split(",") ?? [];
+  const cases = (JSON.parse(readFileSync(join(HERE, "cases.json"), "utf8")) as CueCase[])
+    .filter((item) => !only || only.includes(item.id))
+    .flatMap((item) => thrice.includes(item.id) ? [item, { ...item, id: `${item.id}#2` }, { ...item, id: `${item.id}#3` }] : [item]);
+  const instance = loadLiveInstance(process.env);
+  const session = await spawnLiveServer(process.env, instance, []);
+  const call = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(session.url + path, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
+    const parsed = await response.json().catch(() => null) as any;
+    if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${JSON.stringify(parsed)}`);
+    return parsed;
+  };
+  const day = new Date().toISOString().slice(0, 10);
+  const spent = async () => {
+    const usage = await call("GET", `/api/usage?from=${day}&to=${day}`);
+    return Number((usage.total ?? usage.totals ?? {}).costUsd ?? 0);
+  };
+  const modelSelection = { instanceId: instance.instanceId, model: instance.model, ...(process.env.OMB_EVAL_EFFORT ? { effort: process.env.OMB_EVAL_EFFORT } : {}) };
+  const rows: Row[] = [];
+  try {
+    const { bot } = await call("POST", "/api/bots", { name: "Helper", modelSelection });
+    await call("POST", "/api/bots", { name: "Finance", modelSelection });
+    for (const item of cases) {
+      const before = await spent();
+      const { task } = await call("POST", `/api/bots/${bot.id}/tasks`, { title: item.id, select: false });
+      await call("POST", `/api/bots/${bot.id}/messages`, { text: item.text, threadId: task.threadId });
+      const deadline = Date.now() + 240_000;
+      let messages: any[] = [], done = false;
+      while (Date.now() < deadline && !done) {
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        messages = (await call("GET", `/api/threads/${task.threadId}/messages`)).messages ?? [];
+        const state = (await call("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id);
+        done = !state?.busy && messages.some((message) => message.role === "bot" && (message.kind === "text" || message.kind === "widget") && (message.text ?? "").trim());
+      }
+      const calls = messages.filter((message) => message.kind === "activity" && message.tool?.name).map((message) => String(message.tool.name));
+      const reply = messages.filter((message) => message.role === "bot" && message.kind === "text").map((message) => String(message.text ?? "")).join("\n");
+      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, calls, reply), calls, costUsd: Number((await spent() - before).toFixed(4)), reply: reply.slice(-600) });
+    }
+  } finally {
+    await session.close();
+  }
+  console.log("| case | tool | should use | used | table in words | pass | $ |");
+  console.log("|---|---|---|---|---|---|---|");
+  for (const row of rows) {
+    console.log(`| ${row.id} | ${row.cue || "none"} | ${row.use ? "yes" : "no"} | ${row.score.used ? "yes" : "no"} | ${row.score.table ? "yes" : "no"} | ${row.score.pass ? "pass" : "MISS"} | ${row.costUsd} |`);
+  }
+  const firsts = rows.filter((row) => !row.id.includes("#"));
+  const count = (pick: (row: Row) => boolean) => `${firsts.filter((row) => pick(row) && row.score.pass).length}/${firsts.filter(pick).length}`;
+  console.log(`requests ${count((row) => row.use)}, near-misses ${count((row) => !row.use)}, $${rows.reduce((sum, row) => sum + row.costUsd, 0).toFixed(4)}`);
+  const out = argument("--out");
+  if (out) {
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, JSON.stringify({ rows }, null, 1));
+  }
+}
+
+await main();

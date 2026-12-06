@@ -56,3 +56,18 @@ export function toolSurfaceKind(toolName: string): "browser" | "computer" | null
   if (bare.startsWith("agent_browser_") || bare.startsWith("browser_")) return "browser";
   return SCREEN_TOUCHING_TOOLS.has(bare) ? "computer" : null;
 }
+
+/** Built-in browser calls that only bring a page up or move around it to read
+ * it: they move the live preview but don't end the reply with its picture. */
+const PAGE_LOOKUP_TOOLS: ReadonlySet<string> = new Set([
+  "agent_browser_open", "agent_browser_navigate", "agent_browser_scroll", "agent_browser_tabs",
+  "browser_navigate", "browser_back", "browser_forward", "browser_scroll",
+]);
+
+/** Whether a finished tool call earns the reply a closing picture of its screen. */
+export function screenPictureTool(toolName: string): boolean {
+  if (!screenTouchingTool(toolName)) return false;
+  if (toolSurfaceKind(toolName) !== "browser") return true;
+  const bare = toolName.toLowerCase().replace(TOOL_NAMESPACE, "");
+  return !PAGE_LOOKUP_TOOLS.has(bare) && !PAGE_LOOKUP_TOOLS.has(bare.replace(/^browser_/, ""));
+}
