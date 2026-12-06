@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { browserEngineConfigSchema, browserPaneWanted, cloudDisplayWanted } from "./config.ts";
+import { browserEngineConfigSchema, browserPaneWanted, cloudDisplayWanted, macWindowsWanted } from "./config.ts";
 
 describe("browser engine proxy configuration", () => {
   it("accepts an unauthenticated SOCKS5 endpoint", () => {
@@ -48,5 +48,27 @@ describe("cloud display setting", () => {
 
   it("accepts only a boolean", () => {
     expect(browserEngineConfigSchema.safeParse({ cloudDisplay: "yes" }).success).toBe(false);
+  });
+});
+
+describe("macOS concurrent browser windows setting", () => {
+  const on = { browserEngine: { engine: "chrome" as const, macWindows: { enabled: true, displayId: "1", slots: 2 } } };
+
+  it("is off unless enabled on macOS desktop with the Chrome engine", () => {
+    expect(browserEngineConfigSchema.parse({}).macWindows).toBeUndefined();
+    expect(macWindowsWanted({}, "desktop", "darwin")).toBe(false);
+    expect(macWindowsWanted({ browserEngine: { engine: "chrome" } }, "desktop", "darwin")).toBe(false);
+    expect(macWindowsWanted({ browserEngine: { macWindows: { enabled: true } } }, "desktop", "darwin")).toBe(false);
+    expect(macWindowsWanted(on, "desktop", "darwin")).toBe(true);
+    expect(macWindowsWanted(on, "desktop", "linux")).toBe(false);
+    expect(macWindowsWanted(on, "server", "darwin")).toBe(false);
+    expect(macWindowsWanted(on, "container", "darwin")).toBe(false);
+  });
+
+  it("validates slots bounds and displayId", () => {
+    expect(browserEngineConfigSchema.safeParse({ macWindows: { enabled: true, slots: 2 } }).success).toBe(true);
+    expect(browserEngineConfigSchema.safeParse({ macWindows: { enabled: true, slots: 3 } }).success).toBe(false);
+    expect(browserEngineConfigSchema.safeParse({ macWindows: { enabled: true, slots: 0 } }).success).toBe(false);
+    expect(browserEngineConfigSchema.safeParse({ macWindows: { enabled: true, displayId: "" } }).success).toBe(false);
   });
 });

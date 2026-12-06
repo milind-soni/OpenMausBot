@@ -455,4 +455,39 @@ describe("where a bot's browser shows: a desktop pane, a private display, or pic
     // A server has no app to host a pane, so the pane setting on it changes nothing.
     expect(surfaceOf({ host: "container", cloudDisplay: true, pane: { available: false, wanted: true } })).toBe("display");
   });
+
+  it("allocates two concurrent macOS visible slots, closes only the cancelled bot, and stops both on takeover", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "omb-chrome-mac-"));
+    folders.push(dataDir);
+    let macEnabled = true;
+    const engine = new ChromeEngine({
+      dataDir,
+      host: "desktop",
+      platform: "darwin",
+      egressPort: async () => 0,
+      idleMs: () => 180_000,
+      egressNotice: () => null,
+      macWindows: () => ({ enabled: macEnabled, displayId: "primary", slots: 2 }),
+    });
+    engines.push(engine);
+
+    const slotA = await engine.macWindows.acquire("bot:a", 2);
+    const slotB = await engine.macWindows.acquire("bot:b", 2);
+    expect(slotA?.slotIndex).toBe(0);
+    expect(slotB?.slotIndex).toBe(1);
+    expect(engine.macWindows.activeKeys()).toEqual(["bot:a", "bot:b"]);
+
+    // Cancelling bot:a only releases bot:a's slot.
+    await engine.macWindows.release("bot:a", () => true);
+    expect(engine.macWindows.activeKeys()).toEqual(["bot:b"]);
+
+    // Re-acquiring bot:a takes slot 0 again, then full desktop takeover stops both visible lanes.
+    const slotA2 = await engine.macWindows.acquire("bot:a", 2);
+    expect(slotA2?.slotIndex).toBe(0);
+    await engine.stopVisibleLanes();
+    expect(engine.macWindows.activeKeys()).toEqual([]);
+
+    macEnabled = false;
+    expect(macEnabled).toBe(false);
+  });
 });

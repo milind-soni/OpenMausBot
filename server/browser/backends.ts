@@ -9,6 +9,8 @@ import { ChromeLaunchError, launchChrome, type ChromeProcess, type LaunchOptions
 import { clearSingleton, staleSingletonLock, type ProcessRegistry } from "./chrome/processes.ts";
 import { languageList } from "./chrome/wrapper.ts";
 import type { DesktopDisplay } from "./desktop/displays.ts";
+import { captureMacFrontmostPid, restoreMacFocus, type MacWindowSlot } from "./desktop/macos-windows.ts";
+import { placeWindow } from "./desktop/window.ts";
 import { downgradeRefusal, ensureProfile, forgetOpenTabs, markCleanExit, profileDir, profileHash, recordOpenedBy, versionOf, workspaceId } from "./chrome/profile.ts";
 
 export type BackendKind = "local" | "my-chrome" | "cdp-url" | "pane";
@@ -97,6 +99,13 @@ export interface LocalBackendOptions {
   launch?: (options: LaunchOptions) => Promise<ChromeProcess>;
   /** A private display for this profile's window, or null to run it headless. */
   display?: (key: string) => Promise<DesktopDisplay | null>;
+  /** Opt-in macOS visible window slot for this profile, or null to run it headless. */
+  macWindow?: (key: string) => Promise<MacWindowSlot | null>;
+  /** Preserves the user's foreground app focus when launching a visible macOS window. */
+  preserveFocus?: {
+    capture(): Promise<number | null>;
+    restore(pid: number | null): Promise<void>;
+  };
   /** Chrome could not start on its display, so it was started headless instead; `reason` is what Chrome said. */
   displayFailed?: (reason: string) => void;
 }
@@ -154,13 +163,18 @@ export class LocalBackend implements Backend {
     markCleanExit(dir);
     if (request.fresh) forgetOpenTabs(dir);
     const display = onDisplay ? (await options.display?.(request.key)) ?? null : null;
-    const mode = display ? "window" : request.mode;
+    const macWindow = !display && onDisplay ? (await options.macWindow?.(request.key)) ?? null : null;
+    const mode = display || macWindow ? "window" : request.mode;
     const headless = mode === "headless";
     const locale = options.locale?.() ?? null;
     const egressPort = await options.egressPort(request.key);
     const screen = headless ? await options.screen() : null;
     const limit = screen ? pageLimit(screen, platform) : null;
-    const viewport = fitPage(request.viewport, limit);
+    const viewport = macWindow ? { width: macWindow.bounds.width, height: macWindow.bounds.height } : fitPage(request.viewport, limit);
+    const frontmostPid = macWindow && platform === "darwin"
+      ? await (options.preserveFocus?.capture() ?? captureMacFrontmostPid({ platform }))
+      : null;
+    let processExited = false;
     const chrome: ChromeProcess = await (options.launch ?? launchChrome)({
       executablePath: binary.path,
       userDataDir: dir,
@@ -180,19 +194,22 @@ export class LocalBackend implements Backend {
       registry: options.registry ?? null,
       ...(options.handshakeTimeoutMs === undefined ? {} : { handshakeTimeoutMs: options.handshakeTimeoutMs }),
       ...(display ? { env: { ...process.env, ...display.env }, fillScreen: display.size, wrap: display.wrap } : {}),
+      ...(macWindow ? { windowPosition: { x: macWindow.bounds.left, y: macWindow.bounds.top } } : {}),
     }).catch(async (error: unknown) => {
+      if (macWindow) await macWindow.release(() => true);
       if (!display) throw error;
       await display.release();
       throw new DisplayLaunchError(error);
     });
+    void chrome.exited.then(() => { processExited = true; });
     const version = versionOf(chrome.version.product);
     try {
       recordOpenedBy(dir, version);
       const browserOptions: BrowserOptions = {
         identity: headless ? binary.identity : null,
         acceptLanguage: locale ? languageList(locale) : undefined,
-        // A window on a private display is still one nobody sits at: file pickers and passkeys go to the panel.
-        headless: headless || display !== null,
+        // A window on a private display or bot-owned macOS lane is still bot-owned: file pickers and passkeys go to the panel.
+        headless: headless || display !== null || macWindow !== null,
         downloadDir: request.downloadDir,
         platform,
         maxPages: 8,
@@ -201,23 +218,35 @@ export class LocalBackend implements Backend {
         handleAuth: true,
       };
       const browser = await CdpBrowser.connect(chrome.transport, browserOptions);
+      if (macWindow) {
+        await placeWindow(browser, macWindow.bounds);
+        await (options.preserveFocus?.restore(frontmostPid) ?? restoreMacFocus(frontmostPid, { platform }));
+      }
       if (created && platform === "win32") await takeFirstNavigation(browser).catch(() => undefined);
+      const releaseSlot = async () => {
+        await display?.release();
+        await macWindow?.release(() => processExited && !browser.connected);
+      };
       return {
         browser,
         pageLimit: limit,
         pid: chrome.pid,
         version,
-        exited: chrome.exited.then(() => display?.release()),
+        exited: chrome.exited.then(async () => {
+          processExited = true;
+          await releaseSlot();
+        }),
         async close() {
           await browser.close();
           await chrome.close(5_000);
-          await display?.release();
+          await releaseSlot();
         },
         display,
       };
     } catch (error) {
       await chrome.kill();
       await display?.release();
+      await macWindow?.release(() => processExited);
       throw error;
     }
   }

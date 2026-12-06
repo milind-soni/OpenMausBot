@@ -55,13 +55,26 @@ export const browserEngineConfigSchema = z.object({
   /** On a Linux server with Xvnc, the new engine's Chrome runs with its window on a private display that the browser panel
    * shows and a person drives as a remote desktop. Off by default. */
   cloudDisplay: z.boolean().optional(),
+  /** Opt-in macOS mode: shows up to two concurrent, bot-owned Chrome windows side by side on a selected display. Off by default. */
+  macWindows: z.object({
+    enabled: z.boolean().optional(),
+    displayId: z.string().trim().min(1).max(64).optional(),
+    slots: z.number().int().min(1).max(2).optional(),
+  }).strict().optional(),
   /** The user agent the desktop pane presents: Electron's own ("native", the default) or without its Electron token ("cleaned"). */
   paneIdentity: z.enum(["native", "cleaned"]).optional(),
 });
 
 export const browserEnginePatchSchema = browserEngineConfigSchema.extend({
   idleTimeoutMinutes: browserEngineConfigSchema.shape.idleTimeoutMinutes.nullable(),
+  macWindows: browserEngineConfigSchema.shape.macWindows.nullable(),
 });
+
+export interface MacWindowsConfig {
+  enabled?: boolean;
+  displayId?: string;
+  slots?: number;
+}
 
 export interface BrowserEngineConfig {
   attachCdpUrl?: string;
@@ -70,6 +83,7 @@ export interface BrowserEngineConfig {
   engine?: BrowserEngineKind;
   surface?: "stream" | "pane";
   cloudDisplay?: boolean;
+  macWindows?: MacWindowsConfig;
   paneIdentity?: "native" | "cleaned";
 }
 
@@ -85,4 +99,9 @@ export function browserPaneWanted(cfg: { browserEngine?: BrowserEngineConfig }):
 /** The bots' browsers should run on a display a person sees: asked for in config, on the new engine, on a server. */
 export function cloudDisplayWanted(cfg: { browserEngine?: BrowserEngineConfig }, host: "desktop" | "server" | "container", platform: NodeJS.Platform = process.platform): boolean {
   return cfg.browserEngine?.cloudDisplay === true && browserEngineKind(cfg) === "chrome" && host !== "desktop" && platform === "linux";
+}
+
+/** Opt-in macOS side-by-side bot-owned browser windows: enabled in config, on the Chrome engine, on macOS desktop. */
+export function macWindowsWanted(cfg: { browserEngine?: BrowserEngineConfig }, host: "desktop" | "server" | "container", platform: NodeJS.Platform = process.platform): boolean {
+  return cfg.browserEngine?.macWindows?.enabled === true && browserEngineKind(cfg) === "chrome" && host === "desktop" && platform === "darwin";
 }

@@ -4,8 +4,11 @@ import { connect } from "node:net";
 
 import type { CdpBrowser } from "../cdp/browser.ts";
 
-/** Each window of `browser` fills the display from its top left corner. */
-export async function fillDisplay(browser: Pick<CdpBrowser, "connection" | "pages">, size: { width: number; height: number }): Promise<void> {
+/** Places each window of `browser` at `bounds` on its display. */
+export async function placeWindow(
+  browser: Pick<CdpBrowser, "connection" | "pages">,
+  bounds: { left: number; top: number; width: number; height: number },
+): Promise<void> {
   const root = browser.connection.root;
   const windows = new Set<number>();
   for (const page of browser.pages()) {
@@ -15,8 +18,13 @@ export async function fillDisplay(browser: Pick<CdpBrowser, "connection" | "page
   for (const windowId of windows) {
     // Chrome sets a size only on a window in its normal state.
     await root.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } }).catch(() => undefined);
-    await root.send("Browser.setWindowBounds", { windowId, bounds: { left: 0, top: 0, width: size.width, height: size.height } }).catch(() => undefined);
+    await root.send("Browser.setWindowBounds", { windowId, bounds }).catch(() => undefined);
   }
+}
+
+/** Each window of `browser` fills the display from its top left corner. */
+export async function fillDisplay(browser: Pick<CdpBrowser, "connection" | "pages">, size: { width: number; height: number }): Promise<void> {
+  await placeWindow(browser, { left: 0, top: 0, width: size.width, height: size.height });
 }
 
 /** Asks the display server for a new size over its own RFB socket, as a viewer would: used to give the bot back the

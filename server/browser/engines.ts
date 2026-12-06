@@ -15,8 +15,10 @@ import { ChromeLauncher } from "./chrome/launcher.ts";
 import { ProcessRegistry, sweep } from "./chrome/processes.ts";
 import { browserRoot } from "./chrome/profile.ts";
 import { browserLanguage, browserTimeZone, languageList } from "./chrome/wrapper.ts";
+import type { MacWindowsConfig } from "./config.ts";
 import { displayScreen, parseDisplay } from "./display.ts";
 import { DESKTOP_SIZE, DisplaySupervisor, findXvnc } from "./desktop/displays.ts";
+import { MacWindowPool } from "./desktop/macos-windows.ts";
 import { findBwrap } from "./desktop/policy.ts";
 import { DesktopViews, type DesktopRequest } from "./desktop/views.ts";
 import { botReason, browserInputLog, pageAction, type BotReason, type BrowserInputLog } from "./input-log.ts";
@@ -62,6 +64,8 @@ export interface ChromeEngineOptions {
   pane?: { backend: PaneBackend; wanted(): boolean };
   /** browserEngine.cloudDisplay is on here: a browser that starts gets a window on a private display. */
   cloudDisplay?(): boolean;
+  /** Opt-in macOS visible browser windows on a selected display. */
+  macWindows?(): MacWindowsConfig | null | undefined;
   /** Finds a usable bubblewrap; tests pass their own. */
   probeBwrap?: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string | null;
   log?: (line: string) => void;
@@ -80,6 +84,7 @@ export class ChromeEngine {
   readonly stream: StreamV2;
   readonly desktop: DesktopViews;
   readonly displays: DisplaySupervisor;
+  readonly macWindows: MacWindowPool;
   readonly #targets = new Map<string, string>();
   readonly #registry: ProcessRegistry;
   readonly #options: ChromeEngineOptions;
@@ -104,6 +109,11 @@ export class ChromeEngine {
       bwrap: options.host === "desktop" ? null : () => (options.probeBwrap ?? findBwrap)(env, platform),
       ...(options.log ? { log: options.log } : {}),
     });
+    this.macWindows = new MacWindowPool({
+      maxSlots: 2,
+      displayId: () => options.macWindows?.()?.displayId,
+      ...(options.log ? { log: options.log } : {}),
+    });
     const desktopSize = parseDisplay(env.OMB_BROWSER_SCREEN?.trim() ?? "") ?? DESKTOP_SIZE;
     const backend = new LocalBackend({
       dataDir: options.dataDir,
@@ -121,6 +131,11 @@ export class ChromeEngine {
       registry: this.#registry,
       sandbox,
       display: async (key) => (this.desktopView() ? this.displays.acquire(key, { width: desktopSize.width, height: desktopSize.height }) : null),
+      macWindow: async (key) => {
+        const mw = this.#options.macWindows?.();
+        if (!(mw?.enabled === true && options.host === "desktop" && platform === "darwin")) return null;
+        return this.macWindows.acquire(key, mw.slots);
+      },
       displayFailed: (reason) => {
         if (this.#displayRefused !== null) return;
         this.#displayRefused = reason;
@@ -148,6 +163,14 @@ export class ChromeEngine {
   /** A browser that starts now shows its window on a private display, which the panel shows as a remote desktop. */
   desktopView(): boolean {
     return this.#options.cloudDisplay?.() === true && this.#displayRefused === null && this.displays.available;
+  }
+
+  /** Closes all active visible macOS browser lanes (used on full desktop takeover). */
+  async stopVisibleLanes(): Promise<void> {
+    await this.macWindows.stopAll(async (key) => {
+      await this.service.closeKey(key);
+      await this.macWindows.release(key, () => !this.service.profiles().some((p) => p.key === key && (p.run || p.starting)));
+    });
   }
 
   /** The spec a session gets on the new engine, remembered so its live view finds the profile. */

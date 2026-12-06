@@ -468,6 +468,14 @@ export class BrowserService {
     if (profile) await this.#stop(profile, null);
   }
 
+  /** Closes the running browser for a profile key (e.g. a visible macOS window lane). */
+  async closeKey(key: string): Promise<void> {
+    const profile = this.#profiles.get(key);
+    if (!profile) return;
+    this.#holds.drop(profile.session);
+    await this.#stop(profile, null);
+  }
+
   /** Stops the browser and deletes everything it kept: sign-ins, history, downloads. */
   async erase(key: string): Promise<void> {
     const profile = this.#profiles.get(key);

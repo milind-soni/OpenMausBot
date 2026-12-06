@@ -261,6 +261,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const disablingBuiltInBrowser = patch.features?.browser === false && builtInBrowserEnabled(cfg);
       const switchingBrowserEngine = patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg);
+      const disablingMacWindows = patch.browserEngine?.macWindows !== undefined && patch.browserEngine.macWindows?.enabled !== true && cfg.browserEngine?.macWindows?.enabled === true;
       const removedBrowserProfileIds = patch.browserProfiles === undefined
         ? []
         : (cfg.browserProfiles ?? [])
@@ -735,7 +736,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         sharedComputerControl.close();
       }
       if (disablingBuiltInBrowser) browserLive.closeAll();
-      if (switchingBrowserEngine) browserEngineSwitched();
+      if (switchingBrowserEngine || disablingMacWindows) browserEngineSwitched();
       for (const request of browserCleanupRequests) {
         if (request.kind === "profile") browserLive.closeForSession(browserSessionId("", request.partitionId));
       }
