@@ -14,16 +14,27 @@ const B = "b".repeat(32);
 const C = "c".repeat(32);
 const D = "d".repeat(32);
 
-function profile(extensions: Record<string, Record<string, Record<string, unknown>>>, files: Record<string, Buffer> = {}): string {
+/** Chrome's own record of the profile's extensions, as Default/Preferences (or Secure Preferences) keeps it. */
+function register(dir: string, settings: Record<string, Record<string, unknown>>, file = "Preferences"): void {
+  mkdirSync(join(dir, "Default"), { recursive: true });
+  writeFileSync(join(dir, "Default", file), JSON.stringify({ extensions: { settings } }));
+}
+
+/** A profile with these extension folders. Chrome runs the last version of each from Default/Extensions, unless
+ * `settings` says what Chrome has registered instead. */
+function profile(extensions: Record<string, Record<string, Record<string, unknown>>>, files: Record<string, Buffer> = {}, settings?: Record<string, Record<string, unknown>>): string {
   const dir = mkdtempSync(join(tmpdir(), "omb-extensions-"));
   folders.push(dir);
+  const enabled: Record<string, Record<string, unknown>> = {};
   for (const [id, versions] of Object.entries(extensions)) {
     for (const [version, manifest] of Object.entries(versions)) {
       const root = join(dir, "Default", "Extensions", id, version);
       mkdirSync(root, { recursive: true });
       writeFileSync(join(root, "manifest.json"), JSON.stringify(manifest));
+      enabled[id] = { location: 1, path: `${id}/${version}`, disable_reasons: [] };
     }
   }
+  register(dir, settings ?? enabled);
   for (const [path, bytes] of Object.entries(files)) {
     mkdirSync(join(dir, path, ".."), { recursive: true });
     writeFileSync(join(dir, path), bytes);
@@ -89,6 +100,58 @@ describe("installed extensions", () => {
     expect(pinnedExtensions(dir)).toEqual([A]);
     writeFileSync(join(dir, "omb-pinned-extensions.json"), "not json");
     expect(pinnedExtensions(dir)).toEqual([]);
+  });
+
+  it("lists only what Chrome has installed and enabled, from the folder Chrome runs it from", () => {
+    const E = "e".repeat(32);
+    const F = "f".repeat(32);
+    const G = "g".repeat(32);
+    const H = "h".repeat(32);
+    const unpacked = mkdtempSync(join(tmpdir(), "omb-unpacked-"));
+    folders.push(unpacked);
+    writeFileSync(join(unpacked, "manifest.json"), JSON.stringify({ name: "Unpacked", action: { default_popup: "p.html" } }));
+    const page = { options_page: "o.html" };
+    const dir = profile({
+      [A]: { "1.0": { name: "Old", ...page }, "2.0": { name: "Loaded", ...page } },
+      [B]: { "1.0": { name: "Turned off", ...page } },
+      [C]: { "1.0": { name: "Old Chrome, off", ...page } },
+      [D]: { "1.0": { name: "Left-over folder", ...page } },
+      [E]: { "1.0": { name: "Blocked", ...page } },
+      [F]: { "1.0": { name: "Chrome's own", ...page } },
+      [G]: { "1.0": { name: "Escapes", ...page } },
+    }, {}, {
+      [A]: { location: 1, path: `${A}/1.0`, disable_reasons: [] },
+      [B]: { location: 1, path: `${B}/1.0`, disable_reasons: [1] },
+      [C]: { location: 1, path: `${C}/1.0`, state: 0, disable_reasons: 0 },
+      [E]: { location: 1, path: `${E}/1.0`, blacklist_state: 1 },
+      [F]: { location: 5, path: `${F}/1.0`, disable_reasons: [] },
+      [G]: { location: 1, path: `${A}/2.0`, disable_reasons: [] },
+      [H]: { location: 8, path: unpacked, disable_reasons: [] },
+    });
+    expect(installedExtensions(dir)).toEqual([
+      { id: A, name: "Old", url: `chrome-extension://${A}/o.html` },
+      { id: H, name: "Unpacked", url: `chrome-extension://${H}/p.html`, popup: `chrome-extension://${H}/p.html` },
+    ]);
+  });
+
+  it("reads Chrome's record from Secure Preferences too, and lists nothing without a record", () => {
+    const dir = profile({ [A]: { "1.0": { name: "Vault", options_page: "o.html" } } }, {}, {});
+    expect(installedExtensions(dir)).toEqual([]);
+    register(dir, { [A]: { location: 1, path: `${A}/1.0`, disable_reasons: [] } }, "Secure Preferences");
+    expect(installedExtensions(dir).map(({ name }) => name)).toEqual(["Vault"]);
+    register(dir, { [A]: { location: 1, path: `${A}/1.0`, disable_reasons: [1] } }, "Secure Preferences");
+    expect(installedExtensions(dir)).toEqual([]);
+  });
+
+  it("keeps a pin of an extension Chrome no longer runs, but does not show it until Chrome runs it again", () => {
+    const dir = profile({ [A]: { "1.0": { name: "Vault", options_page: "o.html" } } });
+    pinExtension(dir, A, true);
+    expect(installedExtensions(dir)).toEqual([expect.objectContaining({ id: A, pinned: true })]);
+    register(dir, { [A]: { location: 1, path: `${A}/1.0`, disable_reasons: [1] } });
+    expect(installedExtensions(dir)).toEqual([]);
+    expect(pinnedExtensions(dir)).toEqual([A]);
+    register(dir, { [A]: { location: 1, path: `${A}/1.0`, disable_reasons: [] } });
+    expect(installedExtensions(dir)).toEqual([expect.objectContaining({ id: A, pinned: true })]);
   });
 
   it("is empty for a profile with no extensions", () => {

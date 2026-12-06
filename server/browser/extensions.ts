@@ -2,8 +2,8 @@
 // it. Only the person opens these pages, from the panel's toolbar; a bot's navigation stays limited to http(s),
 // about:blank and data: (cdp/page.ts).
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { extname, isAbsolute, join, resolve, sep } from "node:path";
 
 import type { CdpPage } from "./cdp/page.ts";
 
@@ -99,10 +99,45 @@ function iconOf(dir: string, manifest: Record<string, unknown>): string | null {
   return null;
 }
 
-function newestVersion(dir: string): string | null {
-  const versions = readdirSync(dir).filter((name) => !name.startsWith("."));
-  versions.sort((a, b) => statSync(join(dir, b)).mtimeMs - statSync(join(dir, a)).mtimeMs);
-  return versions[0] ? join(dir, versions[0]) : null;
+/** Chrome's own extensions (location 5 component, 10 external component), never the person's. */
+const COMPONENT = new Set([5, 10]);
+/** Unpacked (4) and --load-extension (8) extensions are kept at an absolute path; the rest under Default/Extensions. */
+const UNPACKED = new Set([4, 8]);
+
+/** Chrome turned it off: a disable reason (a list in current Chrome, a bit mask in older ones), the old `state` 0, or
+ * the blocklist. */
+function disabled(entry: Record<string, unknown>): boolean {
+  const reasons = entry.disable_reasons;
+  return (Array.isArray(reasons) ? reasons.length > 0 : typeof reasons === "number" && reasons !== 0)
+    || (typeof entry.state === "number" && entry.state !== 1)
+    || (typeof entry.blacklist_state === "number" && entry.blacklist_state !== 0) || entry.blacklist === true;
+}
+
+/** Each extension Chrome has installed and enabled in this profile, with the folder it runs from. Chrome keeps the list
+ * in Default/Preferences, or in Default/Secure Preferences where it protects it; a folder with no entry is not loaded. */
+function enabledExtensions(userDataDir: string): Map<string, string> {
+  const root = join(userDataDir, "Default", "Extensions");
+  const entries = new Map<string, Record<string, unknown>>();
+  for (const file of ["Preferences", "Secure Preferences"]) {
+    const settings = field(field(readJson(join(userDataDir, "Default", file)), "extensions"), "settings");
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) continue;
+    for (const [id, entry] of Object.entries(settings)) {
+      if (ID.test(id) && entry && typeof entry === "object" && !Array.isArray(entry)) entries.set(id, { ...entries.get(id), ...entry as Record<string, unknown> });
+    }
+  }
+  const found = new Map<string, string>();
+  for (const [id, entry] of entries) {
+    const location = typeof entry.location === "number" ? entry.location : 0;
+    const path = text(entry.path);
+    if (!path || COMPONENT.has(location) || disabled(entry)) continue;
+    if (isAbsolute(path)) {
+      if (UNPACKED.has(location)) found.set(id, resolve(path));
+    } else {
+      const dir = resolve(root, path);
+      if (dir.startsWith(join(root, id) + sep)) found.set(id, dir);
+    }
+  }
+  return found;
 }
 
 /** The ids the person pinned to this profile's toolbar, in the order they pinned them. */
@@ -122,19 +157,16 @@ export function pinExtension(userDataDir: string, id: string, pinned: boolean): 
   renameSync(temporary, file);
 }
 
-/** Each installed extension with a page to open, by name, with its icon and pin. Unreadable or page-less extensions are
- * left out. */
+/** Each extension Chrome has installed and enabled here, with a page to open, by name, with its icon and pin. Its folder
+ * gives only the name, pages and icon. Disabled, unregistered, unreadable or page-less extensions are left out, and so is
+ * a pin of one. */
 export function installedExtensions(userDataDir: string): InstalledExtension[] {
-  const root = join(userDataDir, "Default", "Extensions");
-  let ids: string[];
-  try { ids = readdirSync(root).filter((id) => ID.test(id)); } catch { return []; }
   const pinned = new Set(pinnedExtensions(userDataDir));
   const found: InstalledExtension[] = [];
-  for (const id of ids) {
+  for (const [id, dir] of enabledExtensions(userDataDir)) {
     try {
-      const dir = newestVersion(join(root, id));
-      const manifest = dir ? readJson(join(dir, "manifest.json")) : null;
-      if (!dir || !manifest) continue;
+      const manifest = readJson(join(dir, "manifest.json"));
+      if (!manifest) continue;
       const url = addressOf(id, pageOf(manifest));
       if (!url) continue;
       const name = text(manifest.name);

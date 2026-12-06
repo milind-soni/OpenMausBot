@@ -9,7 +9,7 @@ import type { DesktopDisplay } from "../desktop/displays.ts";
 import type { HoldLimits } from "../hold.ts";
 import { FakeBackend, FakeChrome, type FakeDocument } from "../testing/fake-chrome.ts";
 import { personUrl } from "../dispatch.ts";
-import { profileDir } from "../chrome/profile.ts";
+import { mergePreferences, profileDir } from "../chrome/profile.ts";
 import { ACK_PACE_MS, SETTLE_MS, type ViewerOutput } from "./core.ts";
 import { fillPage, MIN_WINDOW_WIDTH, requestedSize, UNATTACHED_VIEWPORT, viewportFor } from "./viewport.ts";
 
@@ -344,7 +344,11 @@ describe("the Extensions menu", () => {
     mkdirSync(join(dir, "_locales", "en"), { recursive: true });
     writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "__MSG_extName__", default_locale: "en", options_ui: { page: "options.html" } }));
     writeFileSync(join(dir, "_locales", "en", "messages.json"), JSON.stringify({ extName: { message: "Vault" } }));
+    registered(dataDir, key);
   };
+  /** Chrome's own record that it installed and enabled the extension, which the menu lists from. */
+  const registered = (dataDir: string, key: string, disableReasons: number[] = []) =>
+    mergePreferences(profileDir(dataDir, key), { extensions: { settings: { [ID]: { location: 1, path: `${ID}/1.0_0`, disable_reasons: disableReasons } } } });
   const navigations = (chrome: { sent: Array<{ method: string; params?: unknown }> }) =>
     chrome.sent.filter((sent) => sent.method === "Page.navigate").map((sent) => (sent.params as { url?: string }).url);
 
@@ -374,6 +378,7 @@ describe("the Extensions menu", () => {
     const dir = join(profileDir(dataDir, target.key), "Default", "Extensions", ID, "1.0_0");
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "manifest.json"), JSON.stringify({ name: "Vault", options_page: "options.html", action: { default_popup: "popup.html" } }));
+    registered(dataDir, target.key);
     const popup = `chrome-extension://${ID}/popup.html`;
     const latest = (outputs: ViewerOutput[]) => outputs.filter((output) => output.type === "extensions").at(-1);
     const other = await watch({ owner: "phone-session" });
@@ -392,6 +397,24 @@ describe("the Extensions menu", () => {
     expect(navigations(chrome()).at(-1)).toBe(popup);
     await holder.viewer.input({ type: "pinExtension", id: ID, pinned: false });
     expect(latest(holder.outputs)).not.toMatchObject({ extensions: [{ pinned: true }] });
+  });
+
+  it("neither lists, pins nor opens a folder Chrome does not run", async () => {
+    const { watch, chrome, dataDir, target } = await setup();
+    install(dataDir, target.key);
+    registered(dataDir, target.key, [1]);
+    const holder = await watch();
+    await holder.viewer.input({ type: "takeControl" });
+    await holder.viewer.input({ type: "extensions" });
+    expect(holder.outputs.filter((output) => output.type === "extensions").at(-1)).toEqual({ type: "extensions", extensions: [] });
+    await holder.viewer.input({ type: "pinExtension", id: ID, pinned: true });
+    await holder.viewer.input({ type: "openExtension", id: ID, popup: true });
+    await holder.viewer.input({ type: "openExtension", id: ID });
+    expect(navigations(chrome()).some((url) => url?.startsWith("chrome-extension:"))).toBe(false);
+    registered(dataDir, target.key);
+    await holder.viewer.input({ type: "extensions" });
+    expect(holder.outputs.filter((output) => output.type === "extensions").at(-1)).toMatchObject({ extensions: [{ id: ID }] });
+    expect(holder.outputs.filter((output) => output.type === "extensions").at(-1)).not.toMatchObject({ extensions: [{ pinned: true }] });
   });
 
   it("keeps extension and chrome:// pages closed to the bot", async () => {
