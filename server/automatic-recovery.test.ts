@@ -21,7 +21,14 @@ describe("automatic recovery capabilities", () => {
     expect(recoveryCapabilityError(claude, { ...opencode, capabilities: { ...opencode.capabilities, browserMcp: false } })).toMatch(/tools or attachments/);
   });
   it("does not silently move work to a file-less engine", () => {
-    expect(recoveryCapabilityError(engine, { ...engine, driverKind: "openai-compat" })).toMatch(/project folder/);
+    expect(recoveryCapabilityError(engine, { ...engine, driverKind: "openai-compat" })).toMatch(/project folder \(chat-only model\)/);
+  });
+
+  it("names the chat-only primary when the backup keeps a project folder", () => {
+    const chatOnly = { driverKind: "openai-compat", capabilities: {} };
+    const withFiles = { driverKind: "claudeAgent", capabilities: {} };
+    expect(recoveryCapabilityError(chatOnly, withFiles)).toMatch(/This AI can't keep a project folder/);
+    expect(recoveryCapabilityError(withFiles, chatOnly)).toMatch(/This backup can't continue work in the same project folder/);
   });
 });
 

@@ -811,6 +811,22 @@ describe("PATCH /api/bots/:id fallback", () => {
     expect((await patch(bot.id, { fallback: [{ instanceId: "claude", model: "claude-haiku-5" }] })).status).toBe(200);
   });
 
+  it("names the chat-only primary when refusing a workspace-capable backup", async () => {
+    const openai = { instanceId: "openai", driverKind: "openai-compat", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "openai" ? openai : id === "claude" ? claude : null },
+      checkedModelSelection: (selection: { instanceId: string; model: string }) => ({ ok: true as const, selection }),
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { modelSelection: { instanceId: "openai", model: "gpt-5" } });
+
+    const refused = await patch(bot.id, { fallback: [{ instanceId: "claude", model: "claude-haiku-5" }] });
+    expect(refused).toEqual({
+      status: 400,
+      body: { error: "This AI can't keep a project folder (chat-only model), so a backup that works in files can't take over." },
+    });
+  });
+
   it("refuses a new backup that drops a tool the primary uses", async () => {
     const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { composioMcp: true } } } as unknown as ProviderInstance;
     const bare = { instanceId: "other-claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { composioMcp: false } } } as unknown as ProviderInstance;
