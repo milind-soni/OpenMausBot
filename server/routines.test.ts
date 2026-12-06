@@ -4596,16 +4596,17 @@ describe("schedule automations that keep one conversation", () => {
   });
 });
 
-describe("one routine by its id (server/routines.ts)", () => {
-  it("is the routine listRoutines() gives, with its health, and nothing for an id no routine has", async () => {
+describe("one routine as it is held (server/routines.ts)", () => {
+  it("has what the list's row says about the routine itself, with no health worked out, and nothing for an id no routine has", async () => {
     const h = harness(Date.parse("2026-09-13T08:00:00Z"));
     const input = () => ({ name: "Health check", prompt: "Check the fixture", botId: "maus-1", schedule: { type: "cron" as const, expression: "*/5 * * * *", timeZone: "UTC" } });
-    const first = h.manager.create(input()), second = h.manager.create({ ...input(), name: "Second" });
+    const first = h.manager.create(input()), second = h.manager.create({ ...input(), name: "Second", prompt: "Another" });
     h.setNow(first.nextRunAt!); await h.manager.tick();
-    for (const id of [first.id, second.id]) expect(h.manager.routineById(id)).toEqual(h.manager.listRoutines().find((routine) => routine.id === id));
-    expect(h.manager.routineById("missing")).toBeUndefined();
-    // A copy, as the list's rows are: changing it changes nothing held.
-    h.manager.routineById(first.id)!.name = "changed";
-    expect(h.manager.routineById(first.id)!.name).toBe(first.name);
+    for (const id of [first.id, second.id]) {
+      const listed = h.manager.listRoutines().find((routine) => routine.id === id)!, held = h.manager.routineHeld(id)!;
+      // Everything who-wrote-it rests on is the same in both.
+      for (const field of ["id", "prompt", "target", "botId", "groupId", "attachments", "schedule", "runOn"] as const) expect(held[field]).toEqual(listed[field]);
+    }
+    expect(h.manager.routineHeld("missing")).toBeUndefined();
   });
 });
