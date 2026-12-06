@@ -84,6 +84,8 @@ function place(label: string, bots: Bot[], kind?: PlaceKind, version?: number) {
     if (!bearer) return { kind: "loopback", scopes: ["admin", "client"] };
     return { kind: "session", via: "bearer", scopes: ["client"], session: { id: bearer === "owner" ? "owner-session" : issued.get(bearer) ?? "unknown", email: "sam@example.com" } as SessionRecord };
   };
+  let answersAs: string | undefined;
+  const asked: string[] = [];
   async function listen(): Promise<string> {
     const routes = createBotLinkRoutes({
       link, dialer, dialers, environmentId: `${label}-environment`, seenMs: 900, power: () => null, single: () => single, ...(version ? { level: version } : {}),
@@ -94,6 +96,7 @@ function place(label: string, bots: Bot[], kind?: PlaceKind, version?: number) {
     const json = (res: ServerResponse, status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     http = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/.well-known/openmausbot/environment") { asked.push(req.headers.authorization ?? req.headers.cookie ?? ""); return json(res, 200, { environmentId: answersAs ?? `${label}-environment` }); }
       const read = async (request: IncomingMessage, max: number) => {
         const body = await readBody(request, max);
         if (url.pathname === SYNC_PATH) for (const raw of (body as { frames?: unknown[] } | null)?.frames ?? []) { const frame = frameSchema.safeParse(raw); if (frame.success) taken.push(frame.data); }
@@ -123,6 +126,10 @@ function place(label: string, bots: Bot[], kind?: PlaceKind, version?: number) {
     sessions: () => [...issued.values()],
     /** Others sign in here from now on (a member, or a guest by a link made for them), or no longer. */
     shared(on: boolean) { single = !on; },
+    /** Another server answers at this address from now on. */
+    answerAs(id: string | undefined) { answersAs = id; },
+    /** Every sign-in a request for this place's identity carried. */
+    identityAsks: asked,
     record: () => JSON.parse(readFileSync(join(dir, "bot-link.json"), "utf8")) as Record<string, any>,
     async fetch(method: string, path: string, body?: unknown, bearer?: string, headers: Record<string, string> = {}) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -405,9 +412,12 @@ describe("one place holds several links", () => {
     // The identity the app proved is the one linked, or nothing is.
     expect((await computer.fetch("PUT", STATE_PATH, { ...body, origin: "https://server.example", environmentId: "another-environment" })).status).toBe(400);
     expect(computer.link.on()).toBe(false);
-    const on = await computer.fetch("PUT", STATE_PATH, { ...body, origin: "http://100.64.0.1:8787", via: "tunnel" });
+    // A tunnel's end is this computer's own, never an address elsewhere.
+    expect((await computer.fetch("PUT", STATE_PATH, { ...body, origin: "http://100.64.0.1:8787", via: "tunnel" })).status).toBe(400);
+    expect((await computer.fetch("PUT", STATE_PATH, { ...body, origin: "https://server.example", via: "tunnel" })).status).toBe(400);
+    const on = await computer.fetch("PUT", STATE_PATH, { ...body, origin: "http://100.64.0.1:8787" });
     expect(on.status).toBe(200);
-    expect(on.body.links).toMatchObject([{ key: keyOf("server"), kind: "server", via: "tunnel", origin: "http://100.64.0.1:8787" }]);
+    expect(on.body.links).toMatchObject([{ key: keyOf("server"), kind: "server", origin: "http://100.64.0.1:8787" }]);
   });
 });
 

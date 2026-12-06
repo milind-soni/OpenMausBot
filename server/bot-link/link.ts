@@ -732,7 +732,9 @@ export function createBotLink(deps: BotLinkDeps) {
     /** For the transport: where to ask one place, and as whom. */
     targetOf,
     /** Every place this one asks: its key, and whether the sleep of a Cloud applies to it. */
-    dials: () => peersAs("dialer").map((peer) => ({ peer, cloud: kindOf(peer) === "cloud" })),
+    dials: () => peersAs("dialer").map((peer) => ({ peer, cloud: kindOf(peer) === "cloud", tunnel: state?.peers[peer]?.link?.via === "tunnel" })),
+    /** The identity a linked place was linked as. */
+    identityOf: (peer: string): string | null => state?.peers[peer]?.place.id ?? null,
     /** The place whose link this session is, where it asks this place. */
     peerOfSession: (sessionId: string) => peersAs("acceptor").find((peer) => state?.peers[peer]?.sessionId === sessionId) ?? null,
     /** `role`, `origin`, `account`, `peer` and `peers` are the first link's, as a version that knows one link reads them;
