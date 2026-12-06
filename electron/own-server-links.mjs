@@ -101,6 +101,7 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     log(`bot link: the link to a server of your own ended (${why})`);
     saidDown.delete(link.key);
     await local("PUT", { on: false, peer: keyOf(link) });
+    known = known.filter((one) => one.key !== link.key);
     if (!tell || link.changed) return;
     const entry = entryAt(link), me = await computer().catch(() => null);
     if (!entry || !me || !tunnelUp(entry)) return;
@@ -141,6 +142,8 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
       log(`bot link: this computer's server did not take the link to a server of your own (${error?.message ?? error})`);
       return { error: "no-server", retry: SERVER_UNREACHED_MS };
     }
+    // Known at once, so a tunnel that drops before the next look holds it.
+    known = [...known.filter((one) => one.key !== place.key.slice(1)), { key: place.key.slice(1), role: "dialer", kind: "server", origin: entry.origin, environmentId: place.environmentId, ...(entry.ssh ? { via: "tunnel", held: false } : {}) }];
     return null;
   }
 
@@ -158,13 +161,12 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     if (on === null) return;
     if (!on || off) {
       for (const link of known) await end(link, on ? "the switch is off" : "the flag is off");
-      known = [];
       return;
     }
     if (Array.isArray(places)) for (const place of places) if (typeof place?.key === "string") listed.add(place.key);
     const byKey = new Map((places ?? []).map((place) => [place.key, place]));
     const linkedKeys = new Set();
-    for (const link of known) {
+    for (const link of [...known]) {
       const key = keyOf(link), place = byKey.get(key);
       linkedKeys.add(key);
       // The link saw another place answer at its address: nothing is said there, and the one list decides again.
