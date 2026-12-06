@@ -77,10 +77,19 @@ export function Card({ label, action, anchor, children }: { label?: ReactNode; a
   const advanced = useAdvancedMode();
   return (
     <section data-panel-card={anchor}>
-      {label ? <CardLabel action={action}>{label}</CardLabel> : <div className="h-3.5" />}
+      {label ? <CardLabel action={action}>{label}</CardLabel> : <div data-card-spacer="" className="h-3.5" />}
       <div data-panel-card-surface="" className={cn("divide-y divide-ink/[0.05]", panelCardSurfaceCls(advanced))}>
         {children}
       </div>
+    </section>
+  );
+}
+
+export function SettingsGroup({ label, anchor, children }: { label: string; anchor: string; children: ReactNode }) {
+  return (
+    <section data-panel-card={anchor} className={panelCardSurfaceCls(false)}>
+      <h4 className="px-3.5 pb-0.5 pt-2.5 text-[12px] font-medium text-ink-secondary">{label}</h4>
+      <div className="divide-y divide-ink/[0.05] [&>*]:min-h-10 [&>*]:py-2">{children}</div>
     </section>
   );
 }

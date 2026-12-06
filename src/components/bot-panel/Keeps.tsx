@@ -8,12 +8,11 @@ import { isBurgerSource } from "../../../shared/skill-burger/saved";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { skillSwitchOn, useManagedSkills } from "../bot-settings/SkillsSection";
 import { panelMemoryNotes } from "./memory-notes";
-import type { SimplePageId } from "./page-registry";
 import { NavRow } from "./rows";
 import { useMemoryDoc } from "./use-memory-doc";
 
-/** What the bot keeps: its memory, its skills and its working folder, each a row that opens its page. */
-export function BotKeeps({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageId) => void }) {
+/** What the bot keeps: its memory, its skills and its working folder, each a row that opens its own controls. */
+export function BotKeeps({ bot, onOpen }: { bot: Bot; onOpen: (page: "memory" | "skills" | "folder") => void }) {
   const { capabilities } = useDesktopCapabilities();
   const skills = useManagedSkills(bot), skillBurger = useFeature("skillBurger");
   const memory = useMemoryDoc(bot);
@@ -22,7 +21,7 @@ export function BotKeeps({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageI
   const memoryValue = bot.memoryEnabled === false ? t("botPanel.memory.off")
     : remembers === false || (remembers === null && memory.error) ? t("botPanel.memory.nothingYet") : undefined;
   return (
-    <section data-panel-card="keeps">
+    <>
       <NavRow data-panel-page="memory" icon={Brain} title={t("botPanel.memoryRow")} value={memoryValue} onClick={() => onOpen("memory")} />
       <NavRow
         data-panel-page="skills"
@@ -38,6 +37,6 @@ export function BotKeeps({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageI
         value={bot.cwd ? shortPath(bot.cwd, capabilities.host?.homeDir) : t("botPanel.folder.private")}
         onClick={() => onOpen("folder")}
       />
-    </section>
+    </>
   );
 }

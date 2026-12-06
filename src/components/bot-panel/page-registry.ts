@@ -18,8 +18,11 @@ export type PageId =
   | "overview" | "prompt" | "history";
 
 /** The pages Simple mode draws; a link to any other page lands where its section does. */
-export const SIMPLE_PAGES = ["settings", "apps", "routines", "threads", "visibility", "memory", "skills", "folder", "browser", "where"] as const satisfies readonly PageId[];
+export const SIMPLE_PAGES = ["settings", "apps", "routines", "threads", "memory", "skills", "folder"] as const satisfies readonly PageId[];
 export type SimplePageId = (typeof SIMPLE_PAGES)[number];
+
+export const SETTING_POPUPS = ["instructions", "model", "voice", "memory", "skills", "folder", "apps", "access", "check-work", "connect"] as const;
+export type SettingPopupId = (typeof SETTING_POPUPS)[number];
 
 export function isSimplePage(page: PageId): page is SimplePageId {
   return (SIMPLE_PAGES as readonly PageId[]).includes(page);
@@ -42,7 +45,7 @@ export const PAGES: Record<PageId, PageMeta> = {
   threads: { title: "botPanel.threads.title", home: "details" },
   apps: { title: "botPanel.appsRow", home: "details", intro: "botPanel.apps.intro" },
   memory: { title: "botPanel.memoryRow", home: "details" },
-  skills: { title: "botSettings.simple.skills", home: "details", intro: "botSettings.simple.skillsHint" },
+  skills: { title: "botSettings.simple.skills", home: "details" },
   browser: { title: "settings.sites.title", home: "details" },
   folder: { title: "computer.files.folder", home: "details", intro: "botPanel.folder.intro" },
   android: { title: "botPanel.page.android", home: "details" },
@@ -67,24 +70,23 @@ export interface PanelTarget {
   tab: PanelTab;
   page?: SimplePageId;
   anchor?: string;
-  /** Opens the Instructions editor in place on the Bot settings page. */
-  editInstructions?: boolean;
+  popup?: SettingPopupId;
 }
 
 const SECTION_TARGET: Record<BotSettingsSection, PanelTarget> = {
   overview: { tab: "details" },
   identity: { tab: "details" },
-  slack: { tab: "details" },
-  soul: { tab: "details", page: "settings", anchor: "instructions", editInstructions: true },
+  slack: { tab: "details", page: "settings", anchor: "manage", popup: "connect" },
+  soul: { tab: "details", page: "settings", anchor: "model", popup: "instructions" },
   skills: { tab: "details", page: "skills" },
   memory: { tab: "details", page: "memory" },
   library: { tab: "library" },
   routines: { tab: "details", page: "routines" },
   access: { tab: "details", page: "settings", anchor: "computer" },
-  model: { tab: "details", page: "settings", anchor: "model" },
-  permissions: { tab: "details", page: "settings", anchor: "approval" },
-  voice: { tab: "details" },
-  visibility: { tab: "details" },
+  model: { tab: "details", page: "settings", anchor: "model", popup: "model" },
+  permissions: { tab: "details", page: "settings", anchor: "approval", popup: "access" },
+  voice: { tab: "details", page: "settings", anchor: "model", popup: "voice" },
+  visibility: { tab: "details", page: "settings", anchor: "approval", popup: "access" },
   history: { tab: "details" },
   usage: { tab: "details" },
 };

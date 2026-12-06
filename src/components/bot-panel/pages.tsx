@@ -20,17 +20,14 @@ import { SavedWorkflowsCard } from "../skill-burger/SavedWorkflowsCard";
 import { isBurgerSource } from "../../../shared/skill-burger/saved";
 import { canUseOnAllBots, onAllBots, SkillReviewDialog, skillSwitchOn, useManagedSkills, useSkillImport, type ManagedSkill } from "../bot-settings/SkillsSection";
 import { useBotApps, type BotApp } from "../bot-settings/useBotApps";
-import { useChoosesVisibility, VisibilitySection } from "../bot-settings/VisibilitySection";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
-import { BrowserLogins } from "./browser-logins";
 import { ThreadsPage } from "./Conversations";
 import { RoutinesPage } from "./Routines";
-import { useOpenComputer, WherePage } from "./ComputerTab";
 import { SettingsPage } from "./SettingsPage";
 import { MemoryText } from "./MemoryText";
 import { LendingReviewNotice } from "../bot-settings/MemorySection";
 import { useTeamMemoryEntries } from "../conversation-share/conversation-share";
-import type { SimplePageId } from "./page-registry";
+import type { SettingPopupId, SimplePageId } from "./page-registry";
 import { BotSwitch, buttonCls, Card, ItemRow, LinkRow, NoteRow, RadioRow, RowIcon, rowCls, RowText, SwitchRow, TextRow, TrashButton } from "./rows";
 import { useMemoryDoc } from "./use-memory-doc";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -384,43 +381,27 @@ export function FolderPage({ bot }: PageContext) {
   );
 }
 
-export function BrowserPage({ bot, derived }: PageContext) {
-  const openComputer = useOpenComputer(bot);
-  return <BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => openComputer("browser")} />;
-}
-
-function VisibilityPage({ bot }: PageContext) {
-  return useChoosesVisibility() ? <VisibilitySection bot={bot} /> : null;
-}
-
-export function PageBody({ page, onOpen, editingInstructions, onEditInstructions, addingRoutine, onAddingRoutine, ...context }: PageContext & {
+export function PageBody({ page, popup = null, onPopup, addingRoutine, onAddingRoutine, ...context }: PageContext & {
   page: SimplePageId;
-  onOpen?: (page: SimplePageId) => void;
-  editingInstructions?: boolean;
-  onEditInstructions?: (open: boolean) => void;
+  popup?: SettingPopupId | null;
+  onPopup?: (popup: SettingPopupId | null) => void;
   addingRoutine?: boolean;
   onAddingRoutine?: (open: boolean) => void;
 }): ReactNode {
   switch (page) {
     case "settings":
-      return <SettingsPage {...context} onOpen={onOpen} editingInstructions={editingInstructions} onEditInstructions={onEditInstructions} />;
-    case "where":
-      return <WherePage {...context} />;
+      return <SettingsPage {...context} renderPage={(shown) => <PageBody page={shown} {...context} />} popup={popup} onPopup={onPopup} />;
     case "apps":
       return <AppsPage {...context} />;
     case "routines":
       return <RoutinesPage {...context} adding={addingRoutine} onAdding={onAddingRoutine} />;
     case "threads":
       return <ThreadsPage bot={context.bot} />;
-    case "visibility":
-      return <VisibilityPage {...context} />;
     case "memory":
       return <MemoryPage {...context} />;
     case "skills":
       return <SkillsPage {...context} />;
     case "folder":
       return <FolderPage {...context} />;
-    case "browser":
-      return <BrowserPage {...context} />;
   }
 }
