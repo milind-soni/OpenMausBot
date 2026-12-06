@@ -7,7 +7,7 @@ type SystemHooks = Pick<AcpDriverHooks, "sessionSystemPrompt">;
 
 /** The system prompt the session holds, or undefined when the prompt text carries it. */
 export function sessionSystem(support: SystemHooks, init: unknown, instanceId: string, turn: SendTurnInput): string | undefined {
-  if (!support.sessionSystemPrompt?.(init, instanceId)) return undefined;
+  if (turn.agentHarness || !support.sessionSystemPrompt?.(init, instanceId)) return undefined;
   return promptHalves(turn).stable ?? turn.system ?? "";
 }
 
@@ -30,11 +30,13 @@ export function turnPrompt(
   promptTurn: SendTurnInput,
   system: string | undefined,
   reAnchorAfterTurns: number,
+  newSession: boolean,
 ): TurnPrompt {
+  if (turn.agentHarness) return { input: turn, note: "", split: null };
   const halves = promptHalves(turn);
   if (halves.stable === null) return { input: system === undefined ? promptTurn : { ...promptTurn, system: "" }, note: "", split: null };
   const receiptKey = JSON.stringify([key.threadId, key.sessionId]);
-  const previous = readPromptSplitReceipt(scope, receiptKey);
+  const previous = newSession ? null : readPromptSplitReceipt(scope, receiptKey);
   const perTurnVolatile = Boolean(turn.mentionTurn);
   if (system !== undefined) {
     const { note, receipt } = splitSessionNote(halves.stable, halves.volatile, previous, perTurnVolatile, reAnchorAfterTurns);

@@ -4,6 +4,7 @@ import type { AcpSupport } from "./core.ts";
 export function acpCapabilities(support: AcpSupport): ProviderAdapter["capabilities"] {
   return {
     sessionModelSwitch: "unsupported",
+    agentHarness: true,
     agentsMcp: true,
     customMcp: true,
     computerMcp: true,

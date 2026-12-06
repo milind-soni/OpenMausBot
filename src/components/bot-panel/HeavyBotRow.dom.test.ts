@@ -58,6 +58,7 @@ it("says the bot loads a lot, tidies its memory, and goes once it is light again
 
 it("asks nothing when memory or its upkeep is off, since a tidy-up could not run", async () => {
   fixture.heavy = [true, true];
+  await render({ acpHarness: "agent" });
   await render({ memoryUpkeep: false });
   await render({ memoryEnabled: false });
   expect(fixture.api).not.toHaveBeenCalled();

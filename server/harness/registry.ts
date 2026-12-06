@@ -721,6 +721,7 @@ export class ProviderRegistry {
           ...(inst.modelsUnconfirmed ? { modelsUnconfirmed: true, ...(inst.modelsUnreadable ? { modelsUnreadable: inst.modelsUnreadable } : {}) } : {}),
           capabilities: {
             computerMcp: inst.adapter.capabilities.computerMcp === true,
+            agentHarness: inst.adapter.capabilities.agentHarness === true,
             agentsMcp: inst.adapter.capabilities.agentsMcp === true,
             composioMcp: inst.adapter.capabilities.composioMcp === true,
             phoneMcp: inst.adapter.capabilities.phoneMcp === true,

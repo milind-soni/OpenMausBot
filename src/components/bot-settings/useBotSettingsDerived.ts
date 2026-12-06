@@ -35,6 +35,7 @@ export type BotPatch = Partial<
     | "outbound"
     | "fallback"
     | "speakReplies"
+    | "acpHarness"
     | "replyStyle"
     | "memoryEnabled"
     | "xResearch"

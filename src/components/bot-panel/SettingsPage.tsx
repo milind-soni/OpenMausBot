@@ -105,7 +105,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
   return (
     <div data-panel-settings>
       <PackageProvenance bot={bot} />
-      <Card anchor="instructions">
+      {bot.acpHarness !== "agent" && <Card anchor="instructions">
         {soulOpen ? (
           <ColRow data-panel-row="soul">
             <SoulField
@@ -141,7 +141,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
             <ChevronRight size={15} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
           </button>
         )}
-      </Card>
+      </Card>}
 
       <HeavyBotRow bot={bot} />
 

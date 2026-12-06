@@ -522,6 +522,21 @@ describe("Hermes advertised ACP edit modes", () => {
       : [];
   const modeCalls = () => configCalls().filter((call) => call.method === "session/set_mode").map((call) => call.params.modeId);
 
+  it("keeps permission requests and cancellation available with the agent's own harness", async () => {
+    const { instance, recorder } = await create({ FAKE_ACP_MODE: "permission", FAKE_ACP_DUMP_PROMPT: "1" });
+    const threadId = "native-approval";
+    const input = { threadId, text: "Check the file", cwd: scratch, approvalMode: "ask", agentHarness: true } as const;
+    const first = await instance.adapter.sendTurn(input);
+    const request = await recorder.until(event => event.type === "request.opened" && event.turnId === first.turnId);
+    expect(await instance.adapter.respondToRequest(threadId, request.requestId!, { behavior: "deny" })).toBe("rejected");
+    await recorder.until(event => event.type === "turn.completed" && event.turnId === first.turnId);
+    const second = await instance.adapter.sendTurn(input);
+    await recorder.until(event => event.type === "request.opened" && event.turnId === second.turnId);
+    await instance.adapter.interruptTurn(threadId);
+    await recorder.until(event => event.type === "turn.completed" && event.turnId === second.turnId);
+    expect(JSON.parse(readFileSync(dumpFile() + ".prompt.json", "utf8"))).toEqual([{ type: "text", text: input.text }]);
+  });
+
   it("maps approval modes onto advertised Hermes session modes across pooled turns without respawning", async () => {
     const launches = join(scratch, "launches");
     const { instance, recorder } = await create({

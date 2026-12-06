@@ -1,5 +1,7 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { usesAgentHarness } from "./acp-harness-mode.ts";
+import type { WireBot } from "../shared/wire.ts";
 
 import type { MemoryModelRun, MemoryModelStatus } from "../shared/memory-model.ts";
 import { writeFileAtomic } from "./atomic.ts";
@@ -43,6 +45,7 @@ export interface UpkeepBot {
   id: string;
   name: string;
   memoryUpkeep?: boolean;
+  acpHarness?: WireBot["acpHarness"];
   memoryEnabled?: boolean;
   memoryLearnAboutMe?: boolean;
 }
@@ -52,8 +55,8 @@ function learnsAboutMe(bot: Pick<UpkeepBot, "memoryLearnAboutMe">): boolean {
   return bot.memoryLearnAboutMe !== false;
 }
 
-export function upkeepEnabled(bot: Pick<UpkeepBot, "memoryUpkeep" | "memoryEnabled"> | undefined): bot is UpkeepBot {
-  return Boolean(bot) && bot!.memoryUpkeep !== false && bot!.memoryEnabled !== false;
+export function upkeepEnabled(bot: Pick<UpkeepBot, "memoryUpkeep" | "memoryEnabled" | "acpHarness"> | undefined): bot is UpkeepBot {
+  return bot !== undefined && !usesAgentHarness(bot) && bot.memoryUpkeep !== false && bot.memoryEnabled !== false;
 }
 
 export interface UpkeepDeps {

@@ -151,6 +151,27 @@ describe("Select with a mouse or trackpad", () => {
     expect(document.activeElement).toBe(trigger());
   });
 
+  it("moves keyboard focus after the positioned menu becomes visible", async () => {
+    await mount(createElement(Controlled));
+    const visibilityAtFocus: string[] = [];
+    const recordMenuFocus = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement && event.target.matches("[role=listbox]")) {
+        visibilityAtFocus.push(getComputedStyle(event.target).visibility);
+      }
+    };
+    document.addEventListener("focusin", recordMenuFocus);
+    try {
+      act(() => trigger().focus());
+      await key("End");
+      expect(visibilityAtFocus).toHaveLength(1);
+      expect(visibilityAtFocus[0]).not.toBe("hidden");
+      await key("Enter");
+      expect(trigger().textContent).toBe("Cherry");
+    } finally {
+      document.removeEventListener("focusin", recordMenuFocus);
+    }
+  });
+
   it("keeps Escape from closing the dialog around it", async () => {
     const closeDialog = vi.fn();
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") closeDialog(); };

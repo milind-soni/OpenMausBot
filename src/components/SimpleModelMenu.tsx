@@ -34,6 +34,7 @@ export interface SimpleModelMenuProps extends SimpleMenuActions {
   query: string;
   bot: Pick<Bot, "name" | "color" | "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "mascotBody">;
   botModel: { label: string; title: string };
+  managementShortcut?: ReactNode;
   thinking?: SimpleThinking | null;
   idPrefix: string;
 }
@@ -316,7 +317,7 @@ export function SimpleModelMenu(props: SimpleModelMenuProps) {
         </div>
       </div>
 
-      {(props.thinking || props.onResetVariant || props.onManage) && (
+      {(props.thinking || props.onResetVariant || props.managementShortcut || props.onManage) && (
         <div data-simple-effort-band className="flex shrink-0 flex-col gap-0.5 p-1.5 pt-0">
           <div role="separator" className={MENU_SEPARATOR} />
           {props.thinking && (
@@ -331,6 +332,7 @@ export function SimpleModelMenu(props: SimpleModelMenuProps) {
               <span className="min-w-0 flex-1 truncate">{t("model.variant.session")}</span>
             </button>
           )}
+          {props.managementShortcut}
           {props.onManage && (
             <button type="button" data-menu-row data-simple-manage onClick={props.onManage} className={MENU_ROW}>
               <Gutter><Settings size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>

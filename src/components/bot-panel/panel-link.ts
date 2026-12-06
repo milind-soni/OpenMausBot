@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import type { Action, BotSettingsSection } from "@/state/store";
 import { isSimplePage, PAGES, sectionTarget, type PageId, type PanelTarget, type SimplePageId } from "./page-registry";
@@ -17,6 +17,7 @@ export interface PanelLink {
 }
 
 let latest: PanelLink | null = null;
+let pendingField: { botId: string; field: string } | undefined;
 const watchers = new Set<() => void>();
 
 /**
@@ -27,8 +28,9 @@ const watchers = new Set<() => void>();
 export function openBotSettings(
   dispatch: (action: Action) => void,
   section: BotSettingsSection,
-  options: { botId?: string; page?: PageId; anchor?: string } = {},
+  options: { botId?: string; page?: PageId; anchor?: string; field?: string } = {},
 ): void {
+  pendingField = options.botId && options.field ? { botId: options.botId, field: options.field } : undefined;
   latest = { section, ...(options.page ? { page: options.page } : {}), ...(options.anchor ? { anchor: options.anchor } : {}), nonce: (latest?.nonce ?? 0) + 1 };
   dispatch({ type: "toggleSettings", open: true, section, ...(options.botId !== undefined ? { botId: options.botId } : {}) });
   for (const watch of Array.from(watchers)) watch();
@@ -46,6 +48,21 @@ const snapshot = () => latest;
 /** The latest named open, for the panel to follow (and follow again when the same link comes twice). */
 export function usePanelLink(): PanelLink | null {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+export function useLinkedFieldFocus(botId: string, field: string, inputId: string) {
+  const link = usePanelLink();
+  useEffect(() => {
+    const target = pendingField;
+    if (target?.botId !== botId || target.field !== field) return;
+    const frame = requestAnimationFrame(() => {
+      const input = document.getElementById(inputId);
+      if (target !== pendingField || !input) return;
+      pendingField = undefined;
+      input.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [link, botId, field, inputId]);
 }
 
 /** Pages Advanced mode has that Simple mode folds into another page. */

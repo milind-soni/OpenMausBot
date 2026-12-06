@@ -315,6 +315,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   replyStyle?: import("../../shared/wire").WireBot["replyStyle"];
   voice?: string; liveVoice?: string; // liveVoice: the bot's own Live call voice; "" or absent: the app's
   voiceNotes?: boolean; xResearch?: boolean; teamFilesEdit?: boolean; toolsOff?: import("../../shared/tool-groups").ToolGroup[]; voiceNoteEveryReply?: boolean | null; // null or absent: follows the Voice setting
+  acpHarness?: WireBot["acpHarness"];
   memoryEnabled?: boolean;
   pinned?: boolean;
   hidden?: boolean;
@@ -444,6 +445,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   models: { default: string; options: Array<{ id: string; label: string; custom?: boolean; loaded?: boolean; provider?: string; variants?: ModelVariantOption[]; effortLevels?: readonly EffortLevel[]; orgBlocked?: true; needsCliUpdate?: string; local?: import("../../shared/local-model").LocalModelFacts }> };
   capabilities?: {
     computerMcp?: boolean;
+    agentHarness?: boolean;
     agentsMcp?: boolean;
     composioMcp?: boolean;
     /** the engine can mount the native Email tools (a connected app without Composio), the paired phone's app tools and the Data tools */

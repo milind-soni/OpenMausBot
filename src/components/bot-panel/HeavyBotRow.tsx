@@ -12,7 +12,7 @@ export function HeavyBotRow({ bot }: { bot: Bot }) {
   const [heavy, setHeavy] = useState(false);
   const [tidying, setTidying] = useState(false);
   const [checked, setChecked] = useState(0);
-  const upkeep = bot.memoryEnabled !== false && bot.memoryUpkeep !== false;
+  const upkeep = bot.acpHarness !== "agent" && bot.memoryEnabled !== false && bot.memoryUpkeep !== false;
   useEffect(() => {
     if (!upkeep) return;
     let live = true;

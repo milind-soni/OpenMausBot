@@ -388,6 +388,7 @@ describe("the upkeep loop", () => {
     prompts = [];
     busy = false;
     aboutMeAdded = [];
+    BOT.acpHarness = undefined;
     BOT.memoryUpkeep = undefined;
     BOT.memoryLearnAboutMe = undefined;
     clock = new Date(2026, 8, 25, 10, 0);
@@ -592,6 +593,17 @@ describe("the upkeep loop", () => {
     const before = prompts.length;
     expect((await roomUpkeep.capture({ botId: BOT.id, threadId: "room-thread", turns: [turn] })).note).toBe("this conversation no longer feeds the bot's memory");
     expect(prompts).toHaveLength(before);
+  });
+
+  it("skips capture, tidy and dreaming while the connected agent owns learning", async () => {
+    BOT.acpHarness = "agent";
+    const host = upkeep();
+    expect((await host.capture({ botId: BOT.id, threadId: "t", turns: [{ person: "x", bot: "y" }] })).added).toBe(0);
+    expect((await host.dream(BOT.id)).conversations).toBe(0);
+    await host.tidy(BOT.id);
+    expect(prompts).toEqual([]);
+    expect(organizePrompts).toEqual([]);
+    expect(aboutMeAdded).toEqual([]);
   });
 
   it("is on by default, does nothing when switched off, and says so on an engine without a text call", async () => {
