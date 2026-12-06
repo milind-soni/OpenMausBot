@@ -2022,6 +2022,8 @@
   "browser.annotate.undo": "واگرد",
   "browser.annotate.clear": "پاک کردن",
   "browser.annotate.attach": "پیوست نقاشی",
+  "browser.annotate.describe": "تغییر را توضیح دهید…",
+  "browser.annotate.attachSelection": "پیوست کردن",
   "browser.annotate.close": "توقف اشاره",
   "browser.annotate.noFrame": "صفحه هنوز تصویری برای کشیدن ندارد",
   "browser.annotate.tooMany": "هر تصویر حداکثر {count} علامت دارد",

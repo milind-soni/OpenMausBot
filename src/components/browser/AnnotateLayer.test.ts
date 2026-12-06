@@ -271,7 +271,7 @@ describe("AnnotateLayer", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("picks the element under a click from the page itself, with its words, box and page, in StrictMode as the app renders it", async () => {
+  it("attaches the selected element's page, box and note together in StrictMode", async () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 640, height: 400, x: 0, y: 0, right: 640, bottom: 400, toJSON: () => ({}) });
     const frame = Object.assign(document.createElement("canvas"), { width: 1280, height: 800 });
     const answer: PagePick = { pageUrl: "https://example.com/login", title: "Sign in", viewport: { width: 1280, height: 800 }, scroll: { x: 0, y: 600 },
@@ -286,8 +286,16 @@ describe("AnnotateLayer", () => {
       surface.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 60, clientY: 107, pointerId: 1 }));
     });
     expect(ask).toHaveBeenCalledWith(120, 214, true);
+    expect(onPick).not.toHaveBeenCalled();
+    const form = host.querySelector<HTMLFormElement>("[data-browser-annotation-attachment]")!;
+    const input = form.querySelector<HTMLInputElement>("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Make this button bigger.");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(onPick).toHaveBeenCalledWith({ kind: "browser", what: "element", pageUrl: "https://example.com/login", title: "Sign in", viewport: { width: 1280, height: 800 },
-      scroll: { x: 0, y: 600 }, rect: { x: 100, y: 200, width: 80, height: 30 }, element: { tag: "button", role: "button", text: "Sign in", selector: "#go", html: "<button id=\"go\">" } }, null);
+      scroll: { x: 0, y: 600 }, rect: { x: 100, y: 200, width: 80, height: 30 }, element: { tag: "button", role: "button", text: "Sign in", selector: "#go", html: "<button id=\"go\">" }, note: "Make this button bigger." }, null);
   });
 
   const letterboxed = () => {

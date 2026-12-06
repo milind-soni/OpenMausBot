@@ -460,7 +460,8 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
           />
         </Suspense>
       ) : null}
-      {annotatable && annotation.target ? <AnnotateLayer frame={() => surface.current?.canvas() ?? null} viewport={() => surface.current?.viewport() ?? null}
+      {annotatable && annotation.target ? <AnnotateLayer key={JSON.stringify([bot.browserProfile, tabs.find((tab) => tab.active)?.tabId, nav.url])}
+        frame={() => surface.current?.canvas() ?? null} viewport={() => surface.current?.viewport() ?? null}
         ask={stream ? askPage : null} page={{ url: nav.url, title: tabs.find((tab) => tab.active)?.title ?? "" }} onClose={annotation.close}
         onPick={(pick, picture) => givePick(annotation.target!, pick, picture)} /> : null}
       {asleep || heldElsewhere || gone || !connected || starting ? (

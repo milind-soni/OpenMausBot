@@ -7529,6 +7529,8 @@
   "browser.annotate.undo": "Отменить",
   "browser.annotate.clear": "Очистить",
   "browser.annotate.attach": "Прикрепить рисунок",
+  "browser.annotate.describe": "Опишите изменение…",
+  "browser.annotate.attachSelection": "Прикрепить",
   "browser.annotate.close": "Перестать указывать",
   "browser.annotate.noFrame": "На странице ещё нет изображения для рисования",
   "browser.annotate.tooMany": "На одном изображении не больше {count} отметок",

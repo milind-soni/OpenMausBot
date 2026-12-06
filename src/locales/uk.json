@@ -4473,6 +4473,8 @@
   "browser.annotate.undo": "Скасувати дію",
   "browser.annotate.clear": "Очистити",
   "browser.annotate.attach": "Прикріпити малюнок",
+  "browser.annotate.describe": "Опишіть зміну…",
+  "browser.annotate.attachSelection": "Прикріпити",
   "browser.annotate.close": "Припинити показ",
   "browser.annotate.noFrame": "На сторінці ще немає зображення для малювання",
   "browser.annotate.tooMany": "Одне зображення вміщує до {count} позначок",

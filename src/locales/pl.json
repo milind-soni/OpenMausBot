@@ -7475,6 +7475,8 @@
   "browser.annotate.undo": "Cofnij",
   "browser.annotate.clear": "Wyczyść",
   "browser.annotate.attach": "Dołącz rysunek",
+  "browser.annotate.describe": "Opisz zmianę…",
+  "browser.annotate.attachSelection": "Dołącz",
   "browser.annotate.close": "Zakończ wskazywanie",
   "browser.annotate.noFrame": "Strona nie ma jeszcze obrazu do rysowania",
   "browser.annotate.tooMany": "Jeden obraz mieści do {count} oznaczeń",

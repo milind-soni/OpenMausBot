@@ -21,6 +21,7 @@ describe("browser picks with a message", () => {
     if (!pointed?.ok) return;
     const [records, notes] = pointed.block.split("The person's notes on those parts, by number:");
     expect(records).toContain("pointed at your browser");
+    expect(records).toContain("After editing, reopen or inspect the result and verify the requested change before reporting it.");
     expect(records).toContain("1. element <button> role button; text: Sign in; selector: #go; html: <button id=\"go\">Sign in</button>; box x 100, y 200, 80×30 in a 1280×800 view scrolled to 0, 600; page: https://example.com/login “Sign in”; picture: example.com-element-1.png");
     expect(records).toContain("2. marked area: box x 0, y 0, 300×120 in a 1280×800 view; page: https://example.com/login");
     expect(records).toContain("3. drawing: the whole 1280×800 view; page: https://example.com/login “Sign in”; picture: example.com-drawing-3.png");

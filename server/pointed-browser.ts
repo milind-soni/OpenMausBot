@@ -30,7 +30,7 @@ export const browserPickSchema = z.object({
   note: z.string().max(POINT_LIMITS.note * 2).optional(),
 }).strict().refine((pick) => (pick.what === "element") === Boolean(pick.element) && (pick.what === "drawing" || Boolean(pick.rect)));
 
-const NOTE = "While writing this message the person pointed at your browser. Find each spot on that page with your browser tools; it may have changed since. Each picture named is attached; boxes are page CSS px in the view they saw.";
+const NOTE = "While writing this message the person pointed at your browser. Find each spot on that page with your browser tools; it may have changed since. Each picture named is attached; boxes are page CSS px in the view they saw. After editing, reopen or inspect the result and verify the requested change before reporting it.";
 
 const px = (value: number) => Math.round(value);
 

@@ -12320,6 +12320,8 @@
   "browser.annotate.undo": "เลิกทำ",
   "browser.annotate.clear": "ล้าง",
   "browser.annotate.attach": "แนบภาพวาด",
+  "browser.annotate.describe": "อธิบายการเปลี่ยนแปลง…",
+  "browser.annotate.attachSelection": "แนบ",
   "browser.annotate.close": "หยุดชี้ตำแหน่ง",
   "browser.annotate.noFrame": "หน้านี้ยังไม่มีภาพให้วาด",
   "browser.annotate.tooMany": "ภาพหนึ่งมีเครื่องหมายได้สูงสุด {count} รายการ",

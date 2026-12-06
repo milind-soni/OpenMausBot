@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { ArrowDownUp, Check, Crosshair, PenLine, Square, SquareDashed, Trash2, Undo2, X } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { addStrokePoint, startStroke, strokePath, type AnnotationPoint, type StrokeGeometry } from "@/lib/annotation-stroke";
+import { POINT_LIMITS } from "../../../shared/app-frame/point";
 import type { BrowserPick, BrowserPickRect, PagePick } from "../../../shared/browser-pick";
 import { letterbox } from "./StreamSurface";
 import type { GivePickOutcome } from "./annotation-target";
@@ -26,6 +27,7 @@ const TINY = 0.005;
 export type AnnotateTool = "element" | "area" | "pen" | "box";
 type Fraction = { x: number; y: number; width: number; height: number };
 type Hover = { rect: Fraction; tag: string };
+type SelectedElement = { pick: BrowserPick; outline: Hover | null; picture: Promise<Blob | null> | null };
 /** What the panel asks the page: null when this view cannot ask it (the older live view). */
 export type AskPage = (x: number, y: number, element: boolean) => Promise<PagePick | null>;
 
@@ -151,10 +153,15 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
   const [marks, setMarks] = useState<AnnotationMark[]>([]);
   const [drawing, setDrawing] = useState<AnnotationMark | null>(null);
   const [hover, setHover] = useState<Hover | null>(null);
+  const [selected, setSelected] = useState<SelectedElement | null>(null);
+  const [note, setNote] = useState("");
+  const [attaching, setAttaching] = useState(false);
   const [notice, setNotice] = useState("");
   const [edge, setEdge] = useState<"top" | "bottom">("top");
   const [, redraw] = useState(0);
   const press = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  /** Counts element asks, so the answer to an earlier click, or one made before a tool change, never becomes the selection. */
+  const selectionRequest = useRef(0);
   /** `left` counts the times the pointer left the layer, so an answer asked before it left is not shown. */
   const hovering = useRef<{ busy: boolean; next: AnnotationPoint | null; left: number }>({ busy: false, next: null, left: 0 });
   const alive = useRef(true);
@@ -234,16 +241,38 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
   };
 
   const pickElement = async (point: AnnotationPoint) => {
+    const request = ++selectionRequest.current;
+    setSelected(null);
+    setNote("");
     const css = cssAt(point);
     const answer = css && ask ? await ask(css.x, css.y, true) : null;
     const element = answer?.element;
-    if (!alive.current) return;
+    if (!alive.current || request !== selectionRequest.current) return;
     if (!answer || !element) return setNotice(t("browser.point.nothingThere"));
     const current = frame();
     const crop = fractionOf(element.rect, answer.viewport, CROP_PADDING);
+    const outline = fractionOf(element.rect, answer.viewport);
     const { rect, ...words } = element;
-    await give({ kind: "browser", what: "element", pageUrl: answer.pageUrl, title: answer.title, viewport: answer.viewport, scroll: answer.scroll, rect, element: words },
-      current && crop ? cropFrame(current, crop, PICTURE_MAX.element) : null);
+    setNotice("");
+    setSelected({
+      pick: { kind: "browser", what: "element", pageUrl: answer.pageUrl, title: answer.title, viewport: answer.viewport, scroll: answer.scroll, rect, element: words },
+      outline: outline ? { rect: outline, tag: element.tag } : null,
+      picture: current && crop ? cropFrame(current, crop, PICTURE_MAX.element) : null,
+    });
+  };
+
+  const attachElement = async () => {
+    if (!selected || attaching) return;
+    setAttaching(true);
+    const text = note.trim();
+    try {
+      if (await give({ ...selected.pick, ...(text ? { note: text } : {}) }, selected.picture)) {
+        setSelected(null);
+        setNote("");
+      }
+    } finally {
+      if (alive.current) setAttaching(false);
+    }
   };
 
   const markArea = async (from: AnnotationPoint, to: AnnotationPoint) => {
@@ -260,7 +289,7 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
 
   const ownsGesture = (event: ReactPointerEvent<HTMLDivElement>) => press.current?.pointerId === event.pointerId;
   const onDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || press.current) return;
+    if (event.button !== 0 || press.current || attaching) return;
     const point = pointAt(event);
     if (!point) return setNotice(t("browser.annotate.noFrame"));
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -317,8 +346,17 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
 
   const all = drawing ? [...marks, drawing] : marks;
   const busy = Boolean(drawing);
+  const marker = selected?.outline ?? hover;
+  const changeMode = (next: AnnotateTool) => {
+    if (next === mode || attaching) return;
+    selectionRequest.current++;
+    setMode(next);
+    setHover(null);
+    setSelected(null);
+    setNote("");
+  };
   const toolButton = (name: AnnotateTool, label: string, Icon: typeof PenLine) => (
-    <button type="button" className={tool} aria-pressed={mode === name} aria-label={label} title={label} onClick={() => { setMode(name); setHover(null); }}><Icon size={16} /></button>
+    <button type="button" className={tool} aria-pressed={mode === name} aria-label={label} title={label} onClick={() => changeMode(name)}><Icon size={16} /></button>
   );
   const strokeWidth = shown ? Math.max(2, WIDTH * Math.max(shown.width, shown.height)) : 2;
   return (
@@ -329,11 +367,11 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
         {shown ? (
           <svg className="pointer-events-none absolute" style={{ left: shown.left, top: shown.top, width: shown.width, height: shown.height }}
             viewBox={`0 0 ${shown.width} ${shown.height}`} aria-hidden="true">
-            {hover && mode === "element" ? (
-              <g data-pick-hover={hover.tag}>
-                <rect x={hover.rect.x * shown.width} y={hover.rect.y * shown.height} width={hover.rect.width * shown.width} height={hover.rect.height * shown.height}
+            {marker && mode === "element" ? (
+              <g data-pick-hover={marker.tag}>
+                <rect x={marker.rect.x * shown.width} y={marker.rect.y * shown.height} width={marker.rect.width * shown.width} height={marker.rect.height * shown.height}
                   fill="color-mix(in srgb, var(--color-accent) 12%, transparent)" stroke="var(--color-accent)" strokeWidth={2} rx={3} />
-                <text x={Math.max(4, hover.rect.x * shown.width)} y={Math.max(14, hover.rect.y * shown.height - 6)} fill="var(--color-accent)" fontSize={12} fontWeight={600}>{`<${hover.tag}>`}</text>
+                <text x={Math.max(4, marker.rect.x * shown.width)} y={Math.max(14, marker.rect.y * shown.height - 6)} fill="var(--color-accent)" fontSize={12} fontWeight={600}>{`<${marker.tag}>`}</text>
               </g>
             ) : null}
             {all.map((mark, index) => {
@@ -362,6 +400,19 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
         <button type="button" className={tool} aria-label={t("browser.point.moveToolbar")} title={t("browser.point.moveToolbar")} onClick={() => setEdge(edge === "top" ? "bottom" : "top")}><ArrowDownUp size={16} /></button>
         <button type="button" className={tool} aria-label={t("browser.annotate.close")} title={t("browser.annotate.close")} onClick={onClose}><X size={16} /></button>
       </div>
+      {selected ? (
+        <form data-browser-annotation-attachment
+          className={`absolute inset-x-2 mx-auto flex max-w-sm gap-2 rounded-xl border border-hairline/50 bg-card p-1.5 shadow-lg ${edge === "top" ? "bottom-2" : "top-2"}`}
+          onSubmit={(event) => { event.preventDefault(); void attachElement(); }}>
+          <input aria-label={t("browser.annotate.describe")} placeholder={t("browser.annotate.describe")}
+            value={note} onChange={(event) => setNote(event.currentTarget.value)} maxLength={POINT_LIMITS.note}
+            className="min-w-0 flex-1 rounded-md bg-inset px-2 py-1.5 text-[13px] focus:outline-accent" />
+          <button type="submit" disabled={attaching}
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] text-accent-ink disabled:opacity-40">
+            <Check size={14} aria-hidden="true" />{t("browser.annotate.attachSelection")}
+          </button>
+        </form>
+      ) : null}
       {notice ? <p role="alert" className={`absolute start-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2 rounded-lg bg-card px-3 py-1.5 text-[12px] text-danger shadow rtl:translate-x-1/2 ${edge === "top" ? "top-14" : "bottom-14"}`}>{notice}</p> : null}
     </div>
   );

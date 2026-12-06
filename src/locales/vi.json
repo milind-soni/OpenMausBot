@@ -6269,6 +6269,8 @@
   "browser.annotate.undo": "Hoàn tác",
   "browser.annotate.clear": "Xóa",
   "browser.annotate.attach": "Đính kèm hình vẽ",
+  "browser.annotate.describe": "Mô tả thay đổi…",
+  "browser.annotate.attachSelection": "Đính kèm",
   "browser.annotate.close": "Dừng chỉ",
   "browser.annotate.noFrame": "Trang chưa có hình để vẽ lên",
   "browser.annotate.tooMany": "Một hình chứa tối đa {count} dấu",

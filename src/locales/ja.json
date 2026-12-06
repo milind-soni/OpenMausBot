@@ -12654,6 +12654,8 @@
   "browser.annotate.undo": "元に戻す",
   "browser.annotate.clear": "消去",
   "browser.annotate.attach": "描画を添付",
+  "browser.annotate.describe": "変更内容を入力…",
+  "browser.annotate.attachSelection": "添付",
   "browser.annotate.close": "指し示すのをやめる",
   "browser.annotate.noFrame": "描き込むためのページの画像がまだありません",
   "browser.annotate.tooMany": "1 枚の画像に付けられる印は {count} 個までです",

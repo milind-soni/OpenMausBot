@@ -6277,6 +6277,8 @@
   "browser.annotate.undo": "Geri Al",
   "browser.annotate.clear": "Temizle",
   "browser.annotate.attach": "Çizimi ekle",
+  "browser.annotate.describe": "Değişikliği açıklayın…",
+  "browser.annotate.attachSelection": "Ekle",
   "browser.annotate.close": "Göstermeyi bitir",
   "browser.annotate.noFrame": "Sayfada henüz üzerine çizilecek bir görüntü yok",
   "browser.annotate.tooMany": "Bir görüntüde en fazla {count} işaret olur",

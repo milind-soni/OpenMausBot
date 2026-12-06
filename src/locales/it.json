@@ -12315,6 +12315,8 @@
   "browser.annotate.undo": "Annulla",
   "browser.annotate.clear": "Cancella",
   "browser.annotate.attach": "Allega disegno",
+  "browser.annotate.describe": "Descrivi la modifica…",
+  "browser.annotate.attachSelection": "Allega",
   "browser.annotate.close": "Smetti di indicare",
   "browser.annotate.noFrame": "La pagina non ha ancora un'immagine su cui disegnare",
   "browser.annotate.tooMany": "Un'immagine contiene fino a {count} segni",

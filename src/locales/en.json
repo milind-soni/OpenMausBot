@@ -12870,6 +12870,8 @@
   "browser.annotate.undo": "Undo",
   "browser.annotate.clear": "Clear",
   "browser.annotate.attach": "Attach drawing",
+  "browser.annotate.describe": "Describe the change…",
+  "browser.annotate.attachSelection": "Attach",
   "browser.annotate.close": "Stop pointing",
   "browser.annotate.noFrame": "The page has no picture to draw on yet",
   "browser.annotate.tooMany": "One picture holds up to {count} marks",

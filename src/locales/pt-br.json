@@ -12804,6 +12804,8 @@
   "browser.annotate.undo": "Desfazer",
   "browser.annotate.clear": "Limpar",
   "browser.annotate.attach": "Anexar desenho",
+  "browser.annotate.describe": "Descreva a alteração…",
+  "browser.annotate.attachSelection": "Anexar",
   "browser.annotate.close": "Parar de apontar",
   "browser.annotate.noFrame": "A página ainda não tem imagem para desenhar",
   "browser.annotate.tooMany": "Uma imagem comporta até {count} marcas",

@@ -12528,6 +12528,8 @@
   "browser.annotate.undo": "Urungkan",
   "browser.annotate.clear": "Hapus",
   "browser.annotate.attach": "Lampirkan gambar",
+  "browser.annotate.describe": "Jelaskan perubahannya…",
+  "browser.annotate.attachSelection": "Lampirkan",
   "browser.annotate.close": "Berhenti menunjuk",
   "browser.annotate.noFrame": "Halaman belum punya gambar untuk digambari",
   "browser.annotate.tooMany": "Satu gambar memuat hingga {count} tanda",

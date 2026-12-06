@@ -10641,6 +10641,8 @@
   "browser.annotate.undo": "復原",
   "browser.annotate.clear": "清除",
   "browser.annotate.attach": "附加繪圖",
+  "browser.annotate.describe": "描述修改內容…",
+  "browser.annotate.attachSelection": "附加",
   "browser.annotate.close": "停止指出",
   "browser.annotate.noFrame": "頁面還沒有可以繪圖的畫面",
   "browser.annotate.tooMany": "一張圖片最多 {count} 個標記",

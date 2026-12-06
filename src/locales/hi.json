@@ -4059,6 +4059,8 @@
   "browser.annotate.undo": "पूर्ववत करें",
   "browser.annotate.clear": "साफ़ करें",
   "browser.annotate.attach": "ड्रॉइंग जोड़ें",
+  "browser.annotate.describe": "बदलाव का वर्णन करें…",
+  "browser.annotate.attachSelection": "संलग्न करें",
   "browser.annotate.close": "दिखाना बंद करें",
   "browser.annotate.noFrame": "पेज पर अभी बनाने के लिए कोई तस्वीर नहीं है",
   "browser.annotate.tooMany": "एक तस्वीर में अधिकतम {count} निशान होते हैं",

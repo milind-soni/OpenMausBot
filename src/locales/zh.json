@@ -12288,6 +12288,8 @@
   "browser.annotate.undo": "撤销",
   "browser.annotate.clear": "清除",
   "browser.annotate.attach": "附加绘图",
+  "browser.annotate.describe": "描述修改内容…",
+  "browser.annotate.attachSelection": "附加",
   "browser.annotate.close": "停止指出",
   "browser.annotate.noFrame": "页面还没有可以绘图的画面",
   "browser.annotate.tooMany": "一张图片最多 {count} 个标记",
