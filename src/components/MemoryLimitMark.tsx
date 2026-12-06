@@ -16,11 +16,15 @@ export function useMemoryLimitLabel(botId: string, busy: boolean, settingsOpen: 
   useEffect(() => {
     if (!botId || isPlaceId(botId)) return;
     let live = true;
+    let capacityPublished = false;
     const unsubscribe = subscribeMemoryCapacity((changedBotId, capacity) => {
-      if (live && changedBotId === botId) setIndex(capacity);
+      if (live && changedBotId === botId) {
+        capacityPublished = true;
+        setIndex(capacity);
+      }
     });
     fetchMemoryCapacity(botId).then((capacity) => {
-      if (live) setIndex(capacity.index);
+      if (live && !capacityPublished) setIndex(capacity.index);
     }).catch(() => {
       if (live) setIndex(null);
     });
