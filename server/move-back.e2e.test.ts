@@ -229,6 +229,7 @@ const quiet = (side: Side) => expect.poll(async () => ((await side("GET", "/api/
   { timeout: 60_000, interval: 100 }).toBe(true);
 /** A bot of this computer moved to My Cloud by today's move of chosen bots, leaving its line here. */
 async function onMyCloud(name: string) {
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
   const bot = (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: `You are ${name}.`, mcpServers: [] })).status).toBe(200);
   await fx.call("cloud-send:move-bots", "local", [bot.id]);
