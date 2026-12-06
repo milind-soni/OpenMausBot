@@ -204,6 +204,12 @@ nsis:
   oneClick: true
   perMachine: false
   shortcutName: OpenMausBot
+  # Grants ALL APPLICATION PACKAGES / ALL RESTRICTED APPLICATION PACKAGES RX on
+  # $INSTDIR (see build/installer.nsh): without it, installs landing under a
+  # %LOCALAPPDATA% that carries an inherited AppContainer package SID but no
+  # ALL APPLICATION PACKAGES ACE make Electron abort at startup
+  # (install_dir_access.cc CHECK, 0x80000003, no window, no logs).
+  include: build/installer.nsh
   # Versioned, like the .dmg. The README's /latest/download/ button needs a
   # STABLE filename, so ship a second copy named OpenMausBot-setup.exe on the
   # release — the same trick as OpenMausBot.dmg beside OpenMausBot-${version}.dmg.
