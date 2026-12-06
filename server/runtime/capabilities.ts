@@ -61,6 +61,6 @@ export function engineCapabilities(driverKind: string | undefined): EngineCapabi
     nativeReviewer: hasNativeAutoReview(driverKind),
     full: supportsApprovalMode(driverKind, "full"),
     edits: supportsApprovalMode(driverKind, "edits"),
-    subagents: false,
+    subagents: driverKind === "claudeAgent",
   };
 }

@@ -485,6 +485,10 @@ export function openRescueMessages(): Array<{ threadId: string; message: Message
   return rows.map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
 }
 
+export function openSubagentMessages(): Array<{ threadId: string; message: Message }> {
+  return (prepared("SELECT thread_id, json FROM messages WHERE kind = 'subagent' AND json_extract(json, '$.subagent.status') = 'running'").all() as Array<{ thread_id: string; json: string }>).map((row) => ({ threadId: row.thread_id, message: JSON.parse(row.json) as Message }));
+}
+
 const MULTI_EXECUTE_INPUT = "CASE WHEN json_extract(json, '$.tool.name') LIKE '%MULTI\\_EXECUTE%' ESCAPE '\\' THEN json_extract(json, '$.tool.input') END AS input";
 
 /** One tool call or turn summary in a time window, with only the fields the Today page reads. JSON booleans read as 1 or 0. */
