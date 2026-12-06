@@ -8,6 +8,7 @@ import { codexShellDisabled, GUEST_CONFINED_CODEX_ARGS } from "./drivers/codex-g
 import { codexLaunch } from "./drivers/codex-process.ts";
 import { CodexConnection } from "./drivers/codex-warm.ts";
 import { augmentedPath } from "./env-path.ts";
+import { DEFAULT_FLEET } from "./instance-fleets.ts";
 import { killCliTree, spawnCli } from "./procs.ts";
 import { LiveSessionError, MAX_SDP_BYTES } from "./live-call.ts";
 import type { LiveSocket } from "./live-call-controller.ts";
@@ -30,7 +31,7 @@ const CODEX_VOICE_PLATFORMS: ReadonlySet<string> = new Set(["darwin", "win32", "
 /** The in-app ChatGPT plan sign-in is never used for voice: its terms do not cover audio. */
 export function localLiveCodex(cfg: AppConfig, allowed: boolean, platform: string = process.platform): LiveCodexCli | null {
   if (!allowed || !CODEX_VOICE_PLATFORMS.has(platform)) return null;
-  const instance = instanceConfigs(cfg).codex;
+  const instance = instanceConfigs(cfg).codex ?? DEFAULT_FLEET.codex;
   if (instance?.driver !== "codex" || instance.enabled === false) return null;
   const options = instance.config as { cli?: string; authMode?: string; endpoint?: unknown; managed?: unknown } | undefined;
   if (options?.authMode === "chatgpt-plan" || options?.endpoint || options?.managed) return null;

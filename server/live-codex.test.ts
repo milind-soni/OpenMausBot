@@ -87,3 +87,9 @@ it("offers the CLI's own ChatGPT login for voice on macOS, Windows and Linux ser
     expect(localLiveCodex(cfg({ managed: true }), true, platform)).toBeNull();
   }
 });
+
+it("uses the default Codex entry when a saved fleet lists other engines but omits codex", () => {
+  const partial = { instances: { claude: { driver: "claudeAgent" } } } as unknown as AppConfig;
+  expect(localLiveCodex(partial, true, "linux")).toMatchObject({ cli: "codex" });
+  expect(localLiveCodex({ instances: { codex: { driver: "codex", enabled: false } } } as unknown as AppConfig, true, "linux")).toBeNull();
+});
