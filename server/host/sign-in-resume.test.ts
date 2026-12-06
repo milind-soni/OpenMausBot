@@ -161,6 +161,20 @@ describe("createSignInResume", () => {
     expect(w.noticeTool("t-kai", kai.notice.id)?.nameCode).toBe("chat.notice.signedInAgain");
   });
 
+  it("keeps waiting-on-you on expire when a person-wait still rests on the thread", async () => {
+    const w = world();
+    const resting = new Set(["t-kai"]);
+    const resume = createSignInResume({ ...w.deps, personWaiting: (threadId) => resting.has(threadId) });
+    const kai = w.stuck("t-kai");
+    w.activities.set("t-kai", "waiting-on-you");
+    resume.waiting(kai.wait); resume.noticed(kai.noticed);
+    w.tick(RESUME_WINDOW_MS + 1);
+    await resume.signedIn("claude");
+    expect(w.sent).toEqual([]);
+    expect(w.activities.get("t-kai")).toBe("waiting-on-you");
+    expect(w.noticeTool("t-kai", kai.notice.id)?.nameCode).toBe("chat.notice.signedInAgain");
+  });
+
   it("a message sent again that meets a sign-out again waits for the next sign-in, not the one that sent it", async () => {
     const w = world();
     const resume = createSignInResume(w.deps);

@@ -55,6 +55,8 @@ export interface SignInResumeDeps {
   /** The conversation is working or has messages queued. */
   busy(botId: string, threadId: string): boolean;
   atCapacity(botId: string, threadId: string): boolean;
+  /** A card or routine question still rests on the person in this conversation. */
+  personWaiting?(threadId: string): boolean;
   /** Sends `message` again as its conversation's Retry does. */
   retry(wait: SignInWait, message: Message): Promise<unknown>;
   now?: () => number;
@@ -83,6 +85,7 @@ export function createSignInResume(deps: SignInResumeDeps) {
   const releaseWaitActivity = (wait: SignInWait): void => {
     if (waiting.some((other) => other.botId === wait.botId && other.threadId === wait.threadId)) return;
     if (deps.busy(wait.botId, wait.threadId)) return;
+    if (deps.personWaiting?.(wait.threadId)) return;
     if (deps.store.taskByThread(wait.botId, wait.threadId)?.activity !== "waiting-on-you") return;
     deps.store.setTaskActivity(wait.botId, wait.threadId, "idle");
   };
