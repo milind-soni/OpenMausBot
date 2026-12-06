@@ -46,9 +46,20 @@ export function readsAroundBrowser(params: unknown): boolean {
   return isRecord(params) && params.name === READ_TOOL && isRecord(params.arguments) && params.arguments.url !== undefined;
 }
 
+/** agent-browser's saved flows (0.42 and later) replay a task's requests with the engine's own HTTP client first, around
+ * the browser, its egress gate and the browser sandbox's address guard: never listed to a bot, and refused if called. */
+const FLOW_TOOL = /^agent_browser_flow_/u;
+export const FLOWS_UNAVAILABLE = "Saved flows are not available in this browser. Do the steps again with the browser tools.";
+
+/** Why a call would reach past the browser (a read of another address, a saved flow), or null. */
+export function aroundBrowserRefusal(params: unknown): string | null {
+  if (readsAroundBrowser(params)) return READ_OPEN_PAGE_ONLY;
+  return isRecord(params) && typeof params.name === "string" && FLOW_TOOL.test(params.name) ? FLOWS_UNAVAILABLE : null;
+}
+
 export function slimBrowserToolList(result: unknown): unknown {
   if (!isRecord(result) || !Array.isArray(result.tools)) return result;
-  const tools = (result.tools as unknown[]).map((tool) => {
+  const tools = (result.tools as unknown[]).filter((tool) => !(isRecord(tool) && typeof tool.name === "string" && FLOW_TOOL.test(tool.name))).map((tool) => {
     if (!isRecord(tool) || !isRecord(tool.inputSchema)) return tool;
     const schema = tool.inputSchema as NonNullable<Tool["inputSchema"]>;
     const hidden = (name: string) => HARNESS_OWNED_BROWSER_PARAMS.has(name) || (tool.name === READ_TOOL && name === "url");

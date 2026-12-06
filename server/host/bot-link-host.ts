@@ -6,6 +6,8 @@ import { mascotBodyColorSchema, mascotMaterialSchema } from "../../shared/bot-av
 
 import { createDialer, createDialers, type Dialer } from "../bot-link/dial.ts";
 import { createBotLink } from "../bot-link/link.ts";
+import { createLinkGrants } from "../bot-link/link-grants.ts";
+import type { OwnerLineage } from "../bot-link/owner-lineage.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
 import type { createPlacesElsewhere, Explained } from "../places-elsewhere.ts";
 import { redactSecretsInText } from "../redact.ts";
@@ -32,6 +34,8 @@ export interface BotLinkHostDeps {
   /** The room's lines as a member reads them, and who stands behind a room thread's words when it is not the person. */
   roomWindow: LinkedRoomsDeps["window"];
   roomOpener?: LinkedRoomsDeps["opener"];
+  /** What is kept from crossing where the person's places work together (server/bot-link/owner-lineage.ts). */
+  lineage?: OwnerLineage;
   /** A room's far members can be reached now, or no longer can: the app hears the room again. */
   roomChanged?(groupId: string): void;
   coordinator(): Coordinator;
@@ -42,8 +46,8 @@ export interface BotLinkHostDeps {
   /** One line in the receiving bot's main chat for each hand-off the other place sends it (server/host/handed-line.ts). */
   handedLine?(input: { botId: string; threadId: string; from: { botId: string; name: string }; text: string }): void;
   refusal(bot: BotRecord): string | null;
-  /** Why this bot cannot take work from the other place now (server/bot-link/far-side.ts), or null. */
-  acceptRefusal?(bot: BotRecord): string | null;
+  /** Why this bot cannot take work from that place now (server/bot-link/far-side.ts), or null. */
+  acceptRefusal?(bot: BotRecord, peer: string): string | null;
   /** The person paused this bot, or its plan keeps it asleep: the other places are told, so they do not offer it. */
   paused?(botId: string): boolean;
   language(threadId: string): string | undefined;
@@ -101,12 +105,12 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
   /** What the app was last told of each room's far members. */
   const farTold = new Map<string, string>();
   const rooms = createLinkedRooms({ dataDir: deps.dataDir, store, coordinator: deps.coordinator, on: () => link.on(), linked: (peer) => link.has(peer), online: (peer) => link.online(peer), linkedBots: () => link.linked(), selfName: () => link.selfName(), wanted: (person, peer) => link.wanted(person, peer),
-    personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}) });
+    personName: deps.personName, line: deps.roomLine, window: deps.roomWindow, log: deps.log, ...(deps.roomOpener ? { opener: deps.roomOpener } : {}), ...(deps.roomFollow ? { follow: deps.roomFollow } : {}), ...(deps.lineage ? { stays: deps.lineage.room } : {}) });
   const link = createBotLink({
-    dataDir: deps.dataDir, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); }, revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
+    dataDir: deps.dataDir, ...(deps.kind ? { kind: deps.kind } : {}), coordinator: deps.coordinator, kick: deps.kick, log: deps.log, rooms, directoryChanged: () => { syncStandIns(); asks.tidy(); endGrants(); }, ...(deps.lineage ? { lineage: deps.lineage } : {}), linked: (peer) => commands.forget(peer), revoke: (sessionId) => { deps.sessions.revoke(sessionId); },
     bots: () => store.bots, bot: (id) => store.bot(id),
     refusal: (bot) => deps.refusal(bot as BotRecord),
-    acceptRefusal: (bot) => deps.acceptRefusal?.(bot as BotRecord) ?? null,
+    acceptRefusal: (bot, peer) => deps.acceptRefusal?.(bot as BotRecord, peer) ?? null,
     paused: (bot) => deps.paused?.(bot.id) ?? false,
     model: (bot) => (bot as BotRecord).modelSelection.model,
     level: (bot) => deps.level(bot as BotRecord),
@@ -145,6 +149,10 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
       else if (!parent.parentId && parent.reply !== "poll") store.patchTask(parent.botId, parent.threadId, { unread: true });
     },
   });
+  /** Which of the person's other places may run commands here, on a server or a Cloud (server/bot-link/link-grants.ts). */
+  const commands = createLinkGrants({ dataDir: deps.dataDir, log: deps.log });
+  /** Security: a place's grant ends with its link, and a place linked again starts with none (`linked`). */
+  const endGrants = () => { for (const peer of commands.list()) if (!link.has(peer)) commands.forget(peer); };
   const dialer = createDialer({ link, log: deps.log });
   /** The dialer of each place this one asks beyond the first link's, by that place's key. */
   const dialers = new Map<string, Dialer>();
@@ -173,7 +181,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
     },
     revoke: (sessionId) => { deps.sessions.revoke(sessionId); } });
   return {
-    link, routes, rooms,
+    link, routes, rooms, commands,
     /** Why no bot here has the name a bot asked for, past "no such bot". With the link on, the other places' bots it can
      * reach are listed and nothing says another place cannot be reached; a team, which the link never joins, is named as
      * before. Off: what the person's app said of their other places, as always. */
@@ -187,6 +195,7 @@ export function createBotLinkHost(deps: BotLinkHostDeps) {
     /** Once the server is up. Off: nothing. On, on the computer: it starts asking the Cloud. */
     start(): void {
       // Off: nothing, unless a room here still has a member from another place, which is then found and shown as away.
+      endGrants();
       if (!link.on()) { if (rooms.any()) { syncStandIns(); watchRooms(); } return; }
       syncStandIns();
       watch();
