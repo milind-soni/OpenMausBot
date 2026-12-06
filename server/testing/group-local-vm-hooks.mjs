@@ -117,6 +117,12 @@ registerHooks({
     if (url.endsWith('/computer-control.ts') && process.env.OMB_TEST_LEASE_GRACE_MS) {
       return { ...result, source: String(result.source).replace('const LEASE_GRACE_MS = 60_000;', `const LEASE_GRACE_MS = ${Number(process.env.OMB_TEST_LEASE_GRACE_MS)};`) };
     }
+    if (url.endsWith('/server/index.ts') && process.env.OMB_TEST_SCREEN_POLL_MS) {
+      const source = String(result.source);
+      const anchor = 'const SCREEN_POLL_MS = 6000;';
+      if (source.split(anchor).length !== 2) throw new Error('Screen poller clock seam changed');
+      return { ...result, source: source.replace(anchor, `const SCREEN_POLL_MS = ${Number(process.env.OMB_TEST_SCREEN_POLL_MS)};`) };
+    }
     if (url.endsWith('/routes/desktop-viewer.ts') && process.env.OMB_TEST_VIEWER_RECHECK_MS) {
       return { ...result, source: String(result.source).replace('const RECHECK_MS = 5_000;', `const RECHECK_MS = ${Number(process.env.OMB_TEST_VIEWER_RECHECK_MS)};`) };
     }
