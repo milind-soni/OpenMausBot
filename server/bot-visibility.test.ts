@@ -155,6 +155,17 @@ describe("VisibleSet", () => {
     expect(new VisibleSet(bots, groups, ADA).attachment("in-hr.png", lookup)).toBe(true);
   });
 
+  it("says when a visible bot's picture decides an attachment before any conversation is asked about", () => {
+    const asked: string[] = [];
+    const lookup = (name: string) => { asked.push(name); return []; };
+    const ada = new VisibleSet(bots, groups, ADA), bob = new VisibleSet(bots, groups, BOB);
+    expect(ada.attachmentShownWithoutThreads("hr.png")).toBe(true);
+    expect(ada.attachment("hr.png", lookup)).toBe(true);
+    expect(asked).toEqual([]);
+    expect([bob.attachmentShownWithoutThreads("hr.png"), bob.attachmentShownWithoutThreads("fresh.png")]).toEqual([false, false]);
+    expect(new VisibleSet(bots, groups, SEES_EVERYTHING).attachmentShownWithoutThreads("fresh.png")).toBe(true);
+  });
+
   it("routes each path to the entity it names", () => {
     expect(pathSubject("/api/bots/hr/messages")).toEqual({ kind: "bot", id: "hr" });
     expect(pathSubject("/api/bots/hr")).toEqual({ kind: "bot", id: "hr" });

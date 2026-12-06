@@ -42,8 +42,8 @@ describe("the widget tools in the catalog", () => {
       },
       required: ["widget"],
     });
-    expect(show.description).toMatch(/^Show an interactive widget in this chat: one question answered with a tap instead of typing/);
-    expect(show.description).toContain("Ask only what you cannot find or sensibly default, one question per widget;");
+    expect(show.description).toMatch(/^Use for numbers over time or across items, or options to choose from\. Shows a widget in this chat: a chart, a question answered with a tap/);
+    expect(show.description).not.toContain("markdown table");
     expect(show.description).toContain("if they type something else instead, that is their answer");
     expect(show.description).not.toMatch(/without being asked/);
     expect(show.description).toMatch(/Never ask for passwords here\. In rooms it is view-only: ask in text there\.$/);
@@ -171,7 +171,7 @@ describe("the chat-app tools", () => {
       expect(names.slice(names.indexOf("show_widget"), names.indexOf("show_widget") + 3)).toEqual(["show_widget", "show_draft", "show_html"]);
     }
     const tools = new Map(availableTools(PROFILE).map((tool) => [tool.name, tool as { description: string; inputSchema: { required: string[] }; annotations?: unknown }]));
-    expect(tools.get("show_html")!.description).toMatch(/^Show a small self-contained web page in this chat, where the person can point at a part to change: /);
+    expect(tools.get("show_html")!.description).toMatch(/^Use for a diagram or layout to look at\. Shows a small self-contained web page in this chat, where the person can point at a part to change: /);
     expect(tools.get("show_html")!.description).toContain("`jsx`, one React component file with a default export");
     // It points a dashboard at the bundled data-dashboards skill.
     expect(tools.get("show_html")!.description).toMatch(/At most 256 KB\. Call again with its app_id to replace it; it reloads\. Never put secrets in it\. In rooms everyone sees it, view-only\. For a data dashboard, follow the data-dashboards skill\. /);
