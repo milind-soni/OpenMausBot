@@ -230,10 +230,10 @@ const quiet = (side: Side) => expect.poll(async () => ((await side("GET", "/api/
 /** A bot of this computer moved to My Cloud by today's move of chosen bots, leaving its line here. */
 async function onMyCloud(name: string) {
   const bot = (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
-  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { mcpServers: [] })).status).toBe(200);
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: `You are ${name}.`, mcpServers: [] })).status).toBe(200);
   await fx.call("cloud-send:move-bots", "local", [bot.id]);
-  await expect.poll(() => moves().moves.length > 0 && moves().moves.every((entry) => entry.phase === "done"), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe(true);
-  await liveOnlyOn(bot.id, "cloud");
+  await expect.poll(async () => where(bot.id), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe("cloud");
+  await expect.poll(() => moves().moves.find((entry: any) => entry.bots?.some((one: { id: string }) => one.id === bot.id))?.phase, { timeout: 60_000, interval: 250 }).toBe("done");
   return bot;
 }
 
@@ -273,7 +273,6 @@ it("the app's engine moves a bot back from My Cloud: what it did there comes, we
   await fx.call("place-move:seen", "local", ivy.id);
 
   // And out again with today's move: My Cloud's line comes back to life, never a second bot there.
-  moves().moves.length = 0;
   await fx.call("cloud-send:move-bots", "local", [ivy.id]);
   await expect.poll(async () => where(ivy.id), { timeout: 120_000, interval: 250 }).toBe("cloud");
   expect(((await fx.onCloud("GET", "/api/bots")).body.bots as Bot[]).filter((bot) => bot.id === ivy.id)).toHaveLength(1);
