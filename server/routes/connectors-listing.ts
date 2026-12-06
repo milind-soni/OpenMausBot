@@ -9,8 +9,8 @@ import { PASS, type RouteHandler } from "./table.ts";
 export interface ConnectorListingDeps {
   cfg(): AppConfig;
   composio: Pick<typeof Composio, "listToolkits" | "configured" | "connectionMode" | "connectorSetup" | "connectorAvailability" | "sharedConnectedInventory">;
-  /** The desktop app or a Cloud home: a host the managed service comes with. */
-  managedHost: boolean;
+  /** Which host serves the catalog: "cloud-home" reports a missing service as an outage; "desktop" reports missing setup the person can add. */
+  host: Composio.ConnectorSetupHost;
   /** On a Team Cloud, the asking person's own apps in place of the team's for the apps that are each person's. */
   own?(auth: RequestAuth, services: Record<string, ConnectorServiceState>): Promise<{ services: Record<string, unknown>; ownApps?: true }>;
 }
@@ -25,7 +25,7 @@ export function createConnectorListingRoutes(deps: ConnectorListingDeps): RouteH
       return json(res, 200, {
         configured: composio.configured(cfg),
         mode: composio.connectionMode(cfg),
-        setup: composio.connectorSetup(cfg, deps.managedHost),
+        setup: composio.connectorSetup(cfg, deps.host),
         source,
         cards,
         ...(pagination ? { pagination } : {}),
