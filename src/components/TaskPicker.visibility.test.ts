@@ -133,33 +133,47 @@ describe("optional bot thread picker", () => {
     expect(renderToStaticMarkup(createElement(TaskPicker, { bot }))).toBe("");
     const markup = renderToStaticMarkup(createElement(BotActivityPicker, { bot }));
     expect(markup).toContain('aria-label="Other activity (4)"');
-    expect(markup).toContain('value="waiting">Approval needed · Waiting');
-    expect(markup).toContain('value="working">Research · Working');
-    expect(markup).toContain('value="queued">Next job · Queued');
-    expect(markup).toContain('value="unread">Finished reply · Unread');
+    expect(markup).toContain("Other activity (4)");
     expect(markup).not.toContain("Quiet history");
     expect(markup).toContain("Current chat");
-    expect(markup).not.toContain('value="current"');
     expect(markup).not.toContain("All threads");
     expect(markup).not.toContain("New thread");
     expect(markup).not.toContain("Rename");
-    expect(fixture.dispatch).not.toHaveBeenCalled();
-  });
-
-  it("selects the exact sibling without creating or stopping work", () => {
-    fixture.showThreads = false;
+    expect(markup).not.toContain("<option");
+    document.documentElement.dataset.reducedMotion = "true";
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
     try {
       flushSync(() => root.render(createElement(BotActivityPicker, { bot })));
-      const select = host.querySelector<HTMLSelectElement>("select")!;
-      expect(select).not.toBeNull();
-      const setValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-      flushSync(() => {
-        setValue.call(select, "waiting");
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!.click());
+      const labels = [...host.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+      expect(labels).toHaveLength(4);
+      expect(labels).toEqual(expect.arrayContaining([
+        `Approval needed · ${t("task.waiting")}`,
+        `Research · ${t("chat.activity.working")}`,
+        `Next job · ${t("task.queued")}`,
+        `Finished reply · ${t("task.unread")}`,
+      ]));
+      expect(fixture.dispatch).not.toHaveBeenCalled();
+    } finally {
+      flushSync(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("selects the exact sibling without creating or stopping work", () => {
+    fixture.showThreads = false;
+    document.documentElement.dataset.reducedMotion = "true";
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      flushSync(() => root.render(createElement(BotActivityPicker, { bot })));
+      flushSync(() => host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!.click());
+      const option = [...host.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent?.startsWith("Approval needed"))!;
+      expect(option).not.toBeNull();
+      flushSync(() => option.click());
       expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({ type: "switchTask", botId: "pepper", threadId: "waiting" });
     } finally {
       flushSync(() => root.unmount());

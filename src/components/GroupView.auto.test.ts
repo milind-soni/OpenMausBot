@@ -19,7 +19,7 @@ vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }))
 
 import { Transcript } from "./GroupView";
 import { DefaultResponderSelect } from "./RoomHeader";
-import { Select } from "./Select";
+import { PopoverSelect } from "./PopoverSelect";
 import { RoutedByLine } from "./RoomQueueList";
 import { loadLocale, setLocale } from "@/lib/i18n";
 
@@ -48,14 +48,14 @@ describe("room responder selector", () => {
   it.each(["jev", "workersai", "openrouter", "custom"] as const)("describes automatic routing without naming a different provider (%s)", (provider) => {
     fixture.config = { ...jev(true), decider: { ...jev(true).decider, provider } } as ConfigStatus;
     const markup = renderToStaticMarkup(createElement(DefaultResponderSelect, { group: room({ kind: "auto" }), members }));
-    expect(markup).toContain('<option value="auto" selected="">Auto</option>');
+    expect(markup).toContain(">Auto<");
     expect(markup).toContain("The decision model picks who answers each plain message");
   });
 
   it("reads plain Auto, and names who answers, while the decision model is off", () => {
     fixture.config = jev(false);
     const markup = renderToStaticMarkup(createElement(DefaultResponderSelect, { group: room({ kind: "auto", fallbackBotId: "theo" }), members }));
-    expect(markup).toContain('<option value="auto" selected="">Auto</option>');
+    expect(markup).toContain(">Auto<");
     expect(markup).toContain("The decision model is off, so plain messages go to Theo");
   });
 
@@ -64,7 +64,7 @@ describe("room responder selector", () => {
     await loadLocale("zh");
     try {
       const markup = renderToStaticMarkup(createElement(DefaultResponderSelect, { group: room({ kind: "auto" }), members }));
-      expect(markup).toContain('<option value="auto" selected="">自动</option>');
+      expect(markup).toContain(">自动<");
       expect(markup).toContain("由决策模型挑选谁回复每一条普通消息");
       expect(markup).not.toContain("Jev");
     } finally {
@@ -74,8 +74,8 @@ describe("room responder selector", () => {
 
   it("switching a lead room to Auto keeps the lead as its fallback", () => {
     const tree = DefaultResponderSelect({ group: room({ kind: "member", botId: "theo" }), members });
-    const select = nodes(tree).find((node) => node.type === Select)!;
-    (select.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: "auto" } });
+    const select = nodes(tree).find((node) => node.type === PopoverSelect)!;
+    (select.props.onValueChange as (value: string) => void)("auto");
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "patchGroup", groupId: "room", patch: { defaultResponder: { kind: "auto", fallbackBotId: "theo" } } });
   });
 });

@@ -34,9 +34,7 @@ describe("conversation turn limit", () => {
     ));
     expect(markup).toContain('data-testid="conversation-turn-limit"');
     expect(markup).toContain("Default (5 min)");
-    expect(markup).toContain("30 minutes");
-    expect(markup).toContain("selected");
-    expect(markup).toContain('value="default"');
+    expect(markup).not.toContain("<option");
   });
 
   it("selects a saved 30 minute limit on that conversation only", () => {
@@ -50,6 +48,7 @@ describe("conversation turn limit", () => {
         ]),
       }),
     ));
-    expect(markup).toContain('value="30" selected');
+    expect(markup).toContain(">30 minutes<");
+    expect(markup).not.toContain("<option");
   });
 });
