@@ -263,9 +263,10 @@ export class PhonePush {
   }
 
   /** One push for the phone behind `key` (a Live Activity or ongoing-notification change), under the same hourly cap as
-   * its alerts at the lower priority; "capped" when there is no room for it, or the relay asked to leave that phone alone. */
-  async callFor(key: string, path: string, body: unknown): Promise<RelayAnswer | "capped" | null> {
-    if (!this.roomFor(key, "other", this.now())) return "capped";
+   * its alerts, at the lower priority unless it tells the person a bot needs them; "capped" when there is no room for it,
+   * or the relay asked to leave that phone alone. */
+  async callFor(key: string, path: string, body: unknown, priority: PushPriority = "other"): Promise<RelayAnswer | "capped" | null> {
+    if (!this.roomFor(key, priority, this.now())) return "capped";
     const answer = await this.relay(path, body);
     if (answer && answer.status < 300) this.noteSent(key, this.now());
     if (answer?.status === 429) this.throttle(key, answer.retryAfterMs);

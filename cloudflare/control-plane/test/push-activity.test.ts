@@ -230,4 +230,43 @@ describe("Live Activities and ongoing notifications by push", () => {
       expect((await push(worker, environment, credential, { token: ACTIVITY_TOKEN, event: "update", activity: partial })).status, JSON.stringify(partial)).toBe(400);
     }
   });
+
+  it("carries a waiting card's choices as buttons whose target names the card, and refuses anything that is not one", async () => {
+    const environment = await pushEnv();
+    const providers = fakeProviders();
+    const worker = createWorker(fetch, providers.fetch);
+    const credential = await installation(worker, environment, "activity-answers@example.test");
+    await register(worker, environment, credential, { purpose: "activity-start", token: START_TOKEN });
+    const request = { threadId: "th_1", requestId: "req_9", permission: true };
+    const answers = [{ label: "Deny", refusal: true }, { label: "Allow", refusal: false }];
+    const asked = { ...activity, version: 1, ask: "approval", status: "Needs your approval", waiting: 1, request, answers };
+    expect((await push(worker, environment, credential, { token: START_TOKEN, event: "start", alert: true, activity: asked })).status).toBe(202);
+    const sent = providers.apns()[0]!.text;
+    expect(new TextEncoder().encode(sent).length).toBeLessThan(4_096);
+    const props = JSON.parse((JSON.parse(sent) as { aps: { "content-state": { props: string } } }).aps["content-state"].props);
+    expect(props.answers).toEqual([
+      { label: "Deny", refusal: true, link: '{"answer":"req_9","t":"th_1","choice":"Deny","p":1}' },
+      { label: "Allow", refusal: false, link: '{"answer":"req_9","t":"th_1","choice":"Allow","p":1}' },
+    ]);
+
+    const longest = { ...asked, answers: [0, 1, 2].map(() => ({ label: "\u{1F600}".repeat(60), refusal: false })) };
+    expect((await push(worker, environment, credential, { token: START_TOKEN, event: "start", alert: true, activity: longest })).status).toBe(202);
+    expect(new TextEncoder().encode(providers.apns()[1]!.text).length).toBeLessThan(4_096);
+
+    const refused = [
+      { ...asked, request: undefined },
+      { ...asked, answers: undefined },
+      { ...asked, answers: [] },
+      { ...asked, answers: [...answers, ...answers] },
+      { ...asked, answers: [{ label: "x".repeat(61), refusal: false }] },
+      { ...asked, answers: [{ label: "two\nlines", refusal: false }] },
+      { ...asked, answers: [{ label: "Allow", refusal: false, link: "openmausbot://answer/th_1/req_9" }] },
+      { ...asked, request: { ...request, text: "What should I delete?" } },
+      { ...asked, kind: "working", ask: "other", status: "Working" },
+      { ...activity, request, answers },
+    ];
+    for (const body of refused) {
+      expect((await push(worker, environment, credential, { token: START_TOKEN, event: "start", alert: true, activity: body })).status, JSON.stringify(body)).toBe(400);
+    }
+  });
 });

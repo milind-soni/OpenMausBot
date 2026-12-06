@@ -150,6 +150,21 @@ status words (`statuses`) gets the activity in its content state version 1
 (`status`, `ask`, `waiting`, `version`); a phone that does not gets the
 earlier shape with `headline`, which the phone app also draws.
 
+A bot needs the person, and gets its activity started, whenever its
+conversation waits on them: an approval or question card, a sign-in, a
+password, an app to connect, or a question it rests on. A phone that also
+registers `answers: true` gets the waiting card's own choices on a pushed ask:
+the server sends `request` (`threadId`, `requestId`, `permission`) and
+`answers` (up to three option labels of at most 60 characters, each with
+`refusal`), and the control plane turns each into a button whose target is
+`{"answer": requestId, "t": threadId, "choice": label, "p": 0 | 1}`. That
+target is not a URL: only the activity's own button hands it to the app, which
+answers only a card it holds live under those ids. The question itself and any
+other message text are never sent. A card with a longer option, or a skill
+request, carries no choices and is answered in the chat. A control plane or an
+Admin from before this refuses the two fields with `400`; the server then sends
+the same ask without them.
+
 ## No duplicates with local notifications
 
 A push goes only to a phone with no live stream, so most of the time only one

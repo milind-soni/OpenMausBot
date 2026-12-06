@@ -95,6 +95,44 @@
       {
         "v": 1,
         "token": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+        "event": "update",
+        "activity": {
+          "version": 1,
+          "ask": "approval",
+          "status": "Needs your approval",
+          "waiting": 1,
+          "botId": "bot_1",
+          "botName": "Scout",
+          "kind": "needsYou",
+          "headline": "Scout needs you",
+          "since": 1700000000000,
+          "link": "openmausbot://chat/th_1",
+          "color": "#5b8def",
+          "gradient": [
+            "#5b8def",
+            "#9b6bff"
+          ],
+          "body": "maus",
+          "request": {
+            "threadId": "th_1",
+            "requestId": "req_1",
+            "permission": true
+          },
+          "answers": [
+            {
+              "label": "Deny",
+              "refusal": true
+            },
+            {
+              "label": "Allow",
+              "refusal": false
+            }
+          ]
+        }
+      },
+      {
+        "v": 1,
+        "token": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
         "event": "end",
         "activity": {
           "botId": "bot_1",
@@ -325,7 +363,7 @@
         }
       },
       {
-        "why": "an answer in the activity",
+        "why": "choices without the card they answer",
         "body": {
           "v": 1,
           "token": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
@@ -350,6 +388,84 @@
             "answers": [
               {
                 "label": "Allow"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "why": "a choice longer than a button",
+        "body": {
+          "v": 1,
+          "token": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+          "event": "update",
+          "activity": {
+            "version": 1,
+            "ask": "approval",
+            "status": "Needs your approval",
+            "waiting": 1,
+            "botId": "bot_1",
+            "botName": "Scout",
+            "kind": "needsYou",
+            "headline": "Scout needs you",
+            "since": 1700000000000,
+            "link": "openmausbot://chat/th_1",
+            "color": "#5b8def",
+            "gradient": [
+              "#5b8def",
+              "#9b6bff"
+            ],
+            "body": "maus",
+            "request": {
+              "threadId": "th_1",
+              "requestId": "req_1",
+              "permission": true
+            },
+            "answers": [
+              {
+                "label": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "refusal": false
+              }
+            ]
+          }
+        }
+      },
+      {
+        "why": "choices on a bot that is working",
+        "body": {
+          "v": 1,
+          "token": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+          "event": "update",
+          "activity": {
+            "version": 1,
+            "ask": "other",
+            "status": "Working",
+            "waiting": 1,
+            "botId": "bot_1",
+            "botName": "Scout",
+            "kind": "working",
+            "headline": "Scout is working",
+            "since": 1700000000000,
+            "link": "openmausbot://chat/th_1",
+            "color": "#5b8def",
+            "gradient": [
+              "#5b8def",
+              "#9b6bff"
+            ],
+            "body": "maus",
+            "request": {
+              "threadId": "th_1",
+              "requestId": "req_1",
+              "permission": true
+            },
+            "answers": [
+              {
+                "label": "Deny",
+                "refusal": true
+              },
+              {
+                "label": "Allow",
+                "refusal": false
               }
             ]
           }
