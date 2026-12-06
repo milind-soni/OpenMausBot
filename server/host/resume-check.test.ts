@@ -102,11 +102,20 @@ describe("whether the next turn carries on a session", () => {
     expect(f.check.nextTurnResumes(began, "session-1")).toBe(false);
   });
 
-  it("does not when a teammate's result the session has not seen changed the configuration it keeps", () => {
+  it("resumes a changed Claude prompt but rebuilds a Codex session after an unseen teammate result", () => {
     const unseen = { handedMessages: { claude: handedAll({ through: "m1", config: "old" }) } };
-    expect(setup(unseen, { keep: ["m3"] }).resumes()).toBe(false);
+    expect(setup(unseen, { keep: ["m3"] }).resumes()).toBe(true);
+    const codex = { lastInstanceId: "codex", resumeCursors: { codex: "session-1" }, handedMessages: { codex: handedAll({ through: "m1", config: "old" }) } };
+    expect(setup(codex, { keep: ["m3"], selection: { instanceId: "codex", model: "model" } }).resumes()).toBe(false);
     expect(setup({ handedMessages: { claude: handedAll({ through: "m1", config: setup().check.sessionConfigFor({ id: "b1", name: "Bot" } as BotRecord, "claudeAgent", "model", undefined)("soul") }) } }, { keep: ["m3"] }).resumes()).toBe(true);
     expect(setup(unseen).resumes()).toBe(true);
+  });
+
+  it("still uses the delivery ledger when the CLI cannot promise a strict resume", () => {
+    const unseen = { handedMessages: { claude: handedAll({ through: "m1", config: "old" }) } };
+    expect(setup(unseen, { keep: ["m3"], strict: false }).resumes()).toBe(false);
+    expect(setup({}, { strict: false }).resumes()).toBe(true);
+    expect(setup({ handedMessages: { claude: handedAll({ session: "other" }) } }, { strict: false }).resumes()).toBe(false);
   });
 
   it("is never true for a task that is gone", () => {

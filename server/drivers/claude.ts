@@ -733,9 +733,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       // would never reach it: rebuild the turn from the recovery text in a fresh session instead of resuming stale.
       const recordedPrompt = createHash("sha256").update(keyedStable(turn) ?? turn.system ?? "").digest("hex");
       const recorded = sessionId === null ? undefined : recordedPrompts.get(threadId);
-      if (sessionId !== null && !knowsRecordedPrompt && recorded !== undefined && recorded.session === sessionId && recorded.prompt !== recordedPrompt) {
+      if (sessionId !== null && !knowsRecordedPrompt && (recorded?.session === sessionId ? recorded.prompt !== recordedPrompt : turn.resumeRefreshesPrompt === true)) {
         const recovery = recoveryPromptFor({ recoveryText: turn.recoveryText, currentText: turn.text, failure: "before-accept" });
-        console.error(`claude (${instanceId}): session ${sessionId} for thread ${threadId} holds a system prompt this CLI cannot refresh, starting a new one`);
+        console.error(`claude (${instanceId}): session ${sessionId} for thread ${threadId} may hold a system prompt this CLI cannot refresh, starting a new one`);
         turn = { ...turn, text: recovery.text, resumeCursor: undefined, recoveryText: undefined };
         sessionId = null;
         newSessionId = newId();
@@ -1715,7 +1715,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           steerImages: true,
           // Only while this CLI can refresh a resumed session's recorded prompt (snapshot off).
           get strictResume() {
-            return cliVersionChecked && cliVersion !== null && claudeCliSupports(cliVersion, "--system-prompt-snapshot");
+            return cliVersionChecked && cliProbedAt === findCliCandidates(config.cli, environment().PATH ?? "")[0] && cliVersion !== null && claudeCliSupports(cliVersion, "--system-prompt-snapshot");
           },
           localComputerMcp: true, nativeCompaction: true,
           hooks: true, askTool: { kind: "mcp", server: ASK_SERVER, name: ASK_TOOL },
