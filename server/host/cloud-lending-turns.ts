@@ -4,6 +4,7 @@
 import { answersOwnersLine, changedRoutineRefusalText, cloudHomeLendingRefusal, cloudHomeOwnTurnRefusal, cloudLendingRefusalText, handedOnForOwner, ON_THE_CARD, ONLY_THE_PERSON, teamLendingRefusal, type CheckBackWake, type CloudLendingRefusal, type CloudLendingTurn } from "../cloud-lending.ts";
 import { unstamped } from "../cloud-owner-lines.ts";
 import { deviceWord } from "../lent-computers.ts";
+import { heldRoutineOf } from "../routine-list.ts";
 import type { Routine, RoutineManager, RoutineRun } from "../routines.ts";
 import type { Message, Store } from "../store.ts";
 import type { RoomRun } from "./acting-person.ts";
@@ -169,7 +170,7 @@ export function createCloudLendingTurns(deps: CloudLendingTurnsDeps) {
     const run = turn.routineRun();
     if (!run || run.ownerAuthored || run.triggerSource === "webhook" || run.triggerSource === "api" || (run.triggerSource === "manual" && !run.ownerStarted)) return undefined;
     const active = deps.activeRoutineRun(capability.threadId);
-    const name = deps.routines()?.listRoutines().find((routine) => routine.id === active?.routineId)?.name;
+    const name = active ? heldRoutineOf(deps.routines(), active.routineId)?.name : undefined;
     return active && name !== undefined ? { runId: active.id, name } : undefined;
   }
 
