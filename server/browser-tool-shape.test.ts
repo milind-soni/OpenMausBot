@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
 import { SANDBOX_STEPS_URL } from "./browser/chrome/host-setup.ts";
 import { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL } from "./browser-runtime.ts";
-import { DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
+import { aroundBrowserRefusal, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
 
 const snapshotTool = {
   name: "agent_browser_snapshot",
@@ -48,6 +48,14 @@ describe("browser tool shaping", () => {
     expect(readsAroundBrowser({ name: "agent_browser_read", arguments: { filter: "main" } })).toBe(false);
     expect(readsAroundBrowser({ name: "agent_browser_read" })).toBe(false);
     expect(readsAroundBrowser({ name: "agent_browser_open", arguments: { url: "https://example.com" } })).toBe(false);
+    // Saved flows (agent-browser 0.42 and later) replay requests with the engine's own HTTP client: never offered, refused if called.
+    expect(aroundBrowserRefusal({ name: "agent_browser_read", arguments: { url: "https://example.com" } })).toBe(READ_OPEN_PAGE_ONLY);
+    for (const name of ["agent_browser_flow_run", "agent_browser_flow_save", "agent_browser_flow_list", "agent_browser_flow_steps"]) {
+      expect(aroundBrowserRefusal({ name, arguments: {} })).toBe(FLOWS_UNAVAILABLE);
+    }
+    expect(aroundBrowserRefusal({ name: "agent_browser_open", arguments: { url: "https://example.com" } })).toBeNull();
+    const listed = slimBrowserToolList({ tools: ["agent_browser_open", "agent_browser_flow_run", "agent_browser_flow_save", "agent_browser_click"].map((name) => ({ name, inputSchema: { type: "object", properties: {} } })) }) as { tools: Array<{ name: string }> };
+    expect(listed.tools.map((tool) => tool.name)).toEqual(["agent_browser_open", "agent_browser_click"]);
   });
 
   it("drops harness-owned arguments from a call and leaves ordinary calls identical", () => {
@@ -135,7 +143,8 @@ describe("browser tool shaping", () => {
   });
 
   it("names only tools the pinned engine advertises", () => {
-    // `agent-browser mcp --tools core` on the pinned 0.39.0 plus OMB's own tools: guidance naming a tool the engine does not list costs a failed call.
+    // `agent-browser mcp --tools core` on the pinned 0.45.0, without its saved flows (hidden above), plus OMB's own tools:
+    // guidance naming a tool the engine does not list costs a failed call.
     const advertised = new Set([
       "agent_browser_tools_profiles", "agent_browser_open", "agent_browser_read", "agent_browser_snapshot", "agent_browser_click",
       "agent_browser_fill", "agent_browser_type", "agent_browser_press", "agent_browser_check", "agent_browser_uncheck",

@@ -6,7 +6,7 @@ import { OwnedFile } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
 import { commitRegistryChange } from "./registry-save.ts";
 import { JsonRegistry } from "./registry-store.ts";
-import { saveThreadChange, threadAdded, threadChanged, threadsGone } from "./registry-threads.ts";
+import { ownerChanged, saveThreadChange, threadAdded, threadChanged, threadsGone } from "./registry-threads.ts";
 import { flushLaterSaves } from "./save-batch.ts";
 import { Store } from "./store.ts";
 import { REGISTRY_SELECTION } from "./testing/registry-diff.ts";
@@ -77,16 +77,19 @@ describe("a registry change names its threads, and its rollback copies only what
     expect(record.tasks.map((task) => task.threadId)).toEqual(["a", "b"]);
   });
 
-  it("maps every change onto today's JSON calls: an upsert of the owner, or a deletion written now", () => {
+  it("maps every change onto the JSON calls: the threads it names, or a deletion written now naming the owner's record", () => {
     const registry = new JsonRegistry();
-    const upsert = vi.spyOn(registry, "upsertThread"), write = vi.fn();
+    const internals = registry as unknown as { name: (...args: unknown[]) => void; save: (...args: unknown[]) => void };
+    const name = vi.spyOn(internals, "name"), save = vi.spyOn(internals, "save"), write = vi.fn();
     const task = { threadId: "a" };
     saveThreadChange(registry, { kind: "bot", id: "b" }, threadChanged(task), "pass", write);
     saveThreadChange(registry, { kind: "group", id: "g" }, threadAdded(task), "now", write);
     saveThreadChange(registry, { kind: "bot", id: "b" }, threadsGone(["a", "c"]), "later", write);
-    expect(upsert.mock.calls.map(([owner, threadId, durability]) => [owner.id, threadId, durability])).toEqual([["b", undefined, "pass"], ["g", undefined, "now"], ["b", undefined, "now"]]);
+    saveThreadChange(registry, { kind: "bot", id: "b" }, ownerChanged, "now", write);
+    expect(name.mock.calls.map(([owner, threadIds]) => [(owner as { id: string }).id, threadIds])).toEqual([["b", ["a"]], ["g", ["a"]], ["b", []], ["b", undefined]]);
+    expect(save.mock.calls.map(([owner, durability]) => [(owner as { id: string }).id, durability])).toEqual([["b", "pass"], ["g", "now"], ["b", "now"], ["b", "now"]]);
     expect(() => saveThreadChange(registry, { kind: "group", id: "g" }, threadChanged(task), "later", write)).toThrow(/never deferred/);
     flushLaterSaves();
-    expect(write).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenCalledTimes(4);
   });
 });

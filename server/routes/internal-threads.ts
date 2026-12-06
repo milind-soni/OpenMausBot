@@ -87,7 +87,7 @@ export function createInternalThreadRoutes(deps: {
         return {
           threadId: task.threadId, botId: bot.id, botName: bot.name, title: task.title,
           state, unread: task.unread === true, openedAt, delegationId: task.openedBy?.delegationId,
-          own: bot.id === from.id, ...(node ? { waiting: deps.queuedReason(node, bot.id === from.id ? deps.shown : undefined), delegationId: node.id } : {}),
+          own: bot.id === from.id, ...(node ? { waiting: deps.queuedReason(node, bot.id === from.id ? shown : undefined), delegationId: node.id } : {}),
           ...(openedBy !== undefined ? { openedBy } : {}), ...(task.archivedAt !== undefined ? { archived: true } : {}),
         };
       });
