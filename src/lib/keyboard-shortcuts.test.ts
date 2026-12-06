@@ -11,6 +11,7 @@ import {
   shouldOpenKeyboardShortcuts,
   shortcutKeysForPlatform,
   shortcutDescription,
+  viewHistoryStep,
 } from "./keyboard-shortcuts";
 import { setLocale } from "./i18n";
 
@@ -189,6 +190,30 @@ describe("botCycleStep", () => {
   it("ignores other keys", () => {
     expect(botCycleStep({ key: "+" })).toBeNull();
     expect(botCycleStep({ key: "1" })).toBeNull();
+  });
+
+  describe("viewHistoryStep", () => {
+    const key = (init: Partial<KeyboardEvent>) => ({
+      key: "[", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, isComposing: false, ...init,
+    });
+
+    it("is ⌘[ / ⌘] on macOS and Ctrl+[ / Ctrl+] elsewhere", () => {
+      expect(viewHistoryStep(key({ metaKey: true }), true)).toBe(-1);
+      expect(viewHistoryStep(key({ key: "]", metaKey: true }), true)).toBe(1);
+      expect(viewHistoryStep(key({ ctrlKey: true }), false)).toBe(-1);
+      expect(viewHistoryStep(key({ key: "]", ctrlKey: true }), false)).toBe(1);
+    });
+
+    it("leaves ⌘⇧[ (switch bot), other modifiers, other keys and handled keys alone", () => {
+      expect(viewHistoryStep(key({ metaKey: true, shiftKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ ctrlKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true }), false)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, altKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({}), true)).toBeNull();
+      expect(viewHistoryStep(key({ key: "p", metaKey: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, defaultPrevented: true }), true)).toBeNull();
+      expect(viewHistoryStep(key({ metaKey: true, isComposing: true }), true)).toBeNull();
+    });
   });
 
   describe("isDictationToggle", () => {
