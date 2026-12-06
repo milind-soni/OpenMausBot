@@ -1,0 +1,43 @@
+name: Connector (Rust)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - connector/**
+      - shared/network-sites.ts
+      - electron/device-link-protocol.mjs
+      - .github/workflows/connector-rust.yml
+  pull_request:
+    paths:
+      - connector/**
+      - shared/network-sites.ts
+      - electron/device-link-protocol.mjs
+      - .github/workflows/connector-rust.yml
+
+permissions:
+  contents: read
+
+jobs:
+  rust-check:
+    name: fmt, clippy, unit tests, and Node interop
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --manifest-path connector/rust/Cargo.toml --check
+      - name: Run clippy
+        run: cargo clippy --manifest-path connector/rust/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Run unit tests
+        run: cargo test --manifest-path connector/rust/Cargo.toml --locked
+      - name: Build release binary
+        run: cargo build --manifest-path connector/rust/Cargo.toml --release --locked
+      - name: Smoke-test distroless container build
+        run: docker build -f connector/Dockerfile.rust -t omb-connector:ci connector/
