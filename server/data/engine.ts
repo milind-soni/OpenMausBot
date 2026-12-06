@@ -9,7 +9,7 @@ import type * as DuckDB from "@duckdb/node-api";
 import { DATA_LIMITS, DATA_RESULTS_SCHEMA } from "../../shared/data-surface.ts";
 import { botFolder as defaultBotFolder } from "../bot-folder.ts";
 import { boxCpus } from "../box-cpus.ts";
-import { boxMemory } from "../box-memory.ts";
+import { boxMemory, isSmallBox } from "../box-memory.ts";
 import { DATA_DIR } from "../config.ts";
 import { tableIdentifierParts } from "./identifiers.ts";
 import { preparePageQuery } from "./page-query.ts";
@@ -53,7 +53,7 @@ export interface DataEngineOptions {
   env?: NodeJS.ProcessEnv;
   idleMs?: number;
   binding?: Binding;
-  /** Tests: the wait before a status read's answer is confirmed by loading the binding. */
+  /** Tests: the wait before a status read that found no binding files is confirmed by loading the binding. */
   confirmInstalledMs?: number;
   /** Tests: the look for the binding's files. */
   filesFound?: (directory: string | null) => boolean;
@@ -78,7 +78,7 @@ function loadBinding(directory: string | null): Binding {
   return nativeRequire(directory)("@duckdb/node-api") as Binding;
 }
 
-/** A status read asks before anything needs the binding; this long after, the binding is loaded to confirm the answer. */
+/** A status read that found no binding files is confirmed by loading the binding this long after. */
 export const CONFIRM_INSTALLED_MS = 5_000;
 
 /** Whether this platform's binding files are where the loader would look, found without loading them. */
@@ -94,16 +94,20 @@ export function bindingFilesFound(directory: string | null): boolean {
 }
 
 /** DuckDB's defaults assume it owns the machine (80 % of RAM, every core), and a native OOM takes the server down. A
- * container's limits count, not its host's: each thread also counts against the container's pids limit. */
+ * container's limits count, not its host's: each thread also counts against the container's pids limit. Each bot that
+ * uses data has an instance of its own, so on a small box each gets SMALL_BOX_DUCKDB_MIB and two threads (about 96 MiB a
+ * thread) and spills to its temp folder past that. */
+export const SMALL_BOX_DUCKDB_MIB = 192;
 export function instanceSettings(folder: string, dataDir: string, duckdbVersion: string, env: NodeJS.ProcessEnv = process.env,
   box: { cpus: number; memoryBytes: number } = { cpus: boxCpus(), memoryBytes: boxMemory().bytes }): Record<string, string> {
+  const small = isSmallBox(box.memoryBytes);
   const quarterOfRam = Math.floor(box.memoryBytes / 4);
-  const memoryMiB = Math.max(256, Math.floor(Math.min(2 * 1024 ** 3, quarterOfRam) / 1024 ** 2));
+  const memoryMiB = small ? SMALL_BOX_DUCKDB_MIB : Math.max(256, Math.floor(Math.min(2 * 1024 ** 3, quarterOfRam) / 1024 ** 2));
   return {
     memory_limit: env.OMB_DUCKDB_MEMORY_LIMIT || `${memoryMiB}MiB`,
     temp_directory: join(folder, DATA_TMP_DIR),
     max_temp_directory_size: env.OMB_DUCKDB_MAX_TEMP_SIZE || "20GB",
-    threads: String(Math.max(1, Math.min(4, Math.floor(box.cpus) || 1))),
+    threads: String(Math.max(1, Math.min(small ? 2 : 4, Math.floor(box.cpus) || 1))),
     // Extensions are tied to the exact DuckDB version.
     extension_directory: join(dataDir, "duckdb-extensions", duckdbVersion),
     autoinstall_known_extensions: "false",
@@ -795,6 +799,8 @@ FROM ${from} AS omb_source, omb_range WHERE ${finite} GROUP BY 1 ORDER BY bin`;
 class Engine implements DataEngine {
   private readonly databases = new Map<string, BotDb>();
   private loaded: { binding: Binding } | { reason: string } | null = null;
+  /** What installed() answered before anything loaded the binding; null until it is asked. */
+  private told: boolean | null = null;
   private confirming: ReturnType<typeof setTimeout> | null = null;
   private readonly installedListeners = new Set<() => void>();
   private readonly confirmInstalledMs: number;
@@ -827,6 +833,7 @@ class Engine implements DataEngine {
         : "Run pnpm install, or set OMB_DUCKDB_DIR to a folder holding node_modules/@duckdb.";
       this.loaded = { reason: `DuckDB did not load ${where}: ${detail}. ${action}` };
     }
+    if (this.told !== null && this.told !== ("binding" in this.loaded)) queueMicrotask(() => { for (const listener of this.installedListeners) listener(); });
     return this.loaded;
   }
 
@@ -843,9 +850,12 @@ class Engine implements DataEngine {
 
   installed(): boolean {
     if (this.loaded) return "binding" in this.loaded;
-    const found = this.filesFound(duckdbDirectory(this.env));
-    if (!this.confirming) {
-      this.confirming = setTimeout(() => { if ((this.unavailable() === null) !== found) for (const listener of this.installedListeners) listener(); }, this.confirmInstalledMs);
+    if (this.told !== null) return this.told;
+    const found = this.told = this.filesFound(duckdbDirectory(this.env));
+    // Files in place: the first statement loads the binding, and a load that fails tells the listeners then. Files not
+    // found hide the tools, so nothing would ever load them: that answer is confirmed by a load, which fails fast.
+    if (!found && !this.confirming) {
+      this.confirming = setTimeout(() => { this.load(); }, this.confirmInstalledMs);
       this.confirming.unref?.();
     }
     return found;

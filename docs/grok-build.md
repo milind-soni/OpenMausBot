@@ -79,13 +79,23 @@ the key (`sdk.run.created`, `sdk.run.completed`, `sdk.run.send_latency`,
 bootstraps Statsig feature gates.
 The SDK is proprietary and used under Cursor's Terms of Service; see `NOTICE`.
 
-## Saved Grok and Cursor engines
+## Grok (SuperGrok) and saved Cursor engines
 
-A saved instance on the removed `grokAgent` or `cursorAgent` driver shows
-unavailable, saying Grok and Cursor are now one engine, Grok Build
-(`server/harness/registry.ts`). Nothing moves by itself: a bot on one needs
-Grok Build chosen, and its next message starts a new session with the
-conversation carried in.
+Grok (SuperGrok), the `grokAgent` driver (`server/drivers/acp/grok.ts`), is a
+second Grok engine next to Grok Build. It runs xAI's official `grok` CLI over
+ACP on the person's own grok.com (SuperGrok) sign-in, which the app starts only
+with `grok login --device-auth`. It exists because a SuperGrok subscriber's
+linked Grok Build account is Free, and Grok Build's backend refuses Free
+accounts. MausBot never opens the CLI's sign-in file (`~/.grok/auth.json`): it
+only checks that the file is there and asks `grok models` whether the login
+still works, and it reads no usage for this engine. Saved `grok` instances and
+their bots work again as they were, with their sessions. Grok Build stays the
+default for new setups.
+
+A saved instance on the removed `cursorAgent` driver shows unavailable, saying
+Cursor is now part of Grok Build (`server/harness/registry.ts`). Nothing moves
+by itself: a bot on one needs Grok Build chosen, and its next message starts a
+new session with the conversation carried in.
 
 ## Tests
 
