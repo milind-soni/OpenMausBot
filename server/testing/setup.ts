@@ -39,9 +39,20 @@ Object.defineProperty(globalThis.navigator, "language", { value: "en", configura
 // Page tests drive the live feed through a fake EventSource; without this a direct page would open a real socket first.
 if ("window" in globalThis) Reflect.deleteProperty(globalThis, "WebSocket");
 
+// The thread rows' test checks (registry-dual.ts, thread-rows/checks.ts) run in every test.
+process.env.OMB_THREAD_ROWS_CHECK ??= "1";
+
 // Windows will not remove a directory holding an open SQLite database: close it before the reset.
 const { closeMessageDb } = await import("../message-db.ts");
 afterEach(closeMessageDb);
+// The same for registry.db (registered by registry-dual.ts once loaded); and a thread-rows check that failed inside a
+// deferred save, which only logs there, fails the test that made it.
+const hooks = globalThis as { ombCloseThreadRows?: () => void; ombThreadRowsCheckFailures?: string[] };
+afterEach(() => {
+  hooks.ombCloseThreadRows?.();
+  const failures = hooks.ombThreadRowsCheckFailures?.splice(0) ?? [];
+  if (failures.length) throw new Error(failures.join("\n"));
+});
 
 // Windows holds a live process's cwd, and a just-killed CLI lets go a beat after the kill returns.
 afterAll(async () => {

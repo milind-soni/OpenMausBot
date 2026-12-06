@@ -38,6 +38,49 @@ describe("a secret held on a page", () => {
     expect(await holds.refuses("s", at(""))).toBe(true);
   });
 
+  it("protects the embedding tab across URL changes until its iframe is cleared", async () => {
+    const holds = new SecretHolds(async (_session, clear) => { await clear(); return true; });
+    const clear = vi.fn(async () => undefined);
+    holds.hold("s", { tab: "T1", url: "https://example.com/login", ms: 60_000, wholeTab: true, clear });
+    expect(await holds.refuses("s", at("https://example.com/next"), "T1")).toBe(true);
+    expect(await holds.refuses("s", at("https://example.com/next"), "T2")).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(clear).toHaveBeenCalledOnce();
+    expect(await holds.refuses("s", at("https://example.com/next"), "T1")).toBe(false);
+  });
+
+  it("retries an embedded clear after the browser is busy and releases the hold only when it runs", async () => {
+    const clear = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("frame not ready")).mockResolvedValue(undefined);
+    let ready = false;
+    const holds = new SecretHolds(async (_session, run) => { if (!ready) return false; await run(); return true; });
+    holds.hold("s", { tab: "T1", url: "https://example.com/login", ms: 60_000, wholeTab: true, clear });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(clear).not.toHaveBeenCalled();
+    ready = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(clear).toHaveBeenCalledOnce();
+    expect(await holds.refuses("s", at("https://elsewhere.test/"), "T1")).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(await holds.refuses("s", at("https://elsewhere.test/"), "T1")).toBe(false);
+  });
+
+  it("stops retrying an embedded clear after half a minute and then holds only the page it was filled on", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const runClear = vi.fn(async () => false);
+    const holds = new SecretHolds(runClear);
+    holds.hold("s", { tab: "T1", url: "https://example.com/login", ms: 60_000, wholeTab: true, clear: async () => undefined });
+    await vi.advanceTimersByTimeAsync(60_000 + 30_000);
+    expect(runClear).toHaveBeenCalledTimes(31);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(runClear).toHaveBeenCalledTimes(31);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(await holds.refuses("s", at("https://example.com/login"), "T1")).toBe(true);
+    expect(await holds.refuses("s", at("https://example.com/next"), "T1")).toBe(false);
+    warn.mockRestore();
+  });
+
   it("clears a form left for the bot when the hold ends, and keeps refusing until the clear has run", async () => {
     let ran = false;
     const runClear = vi.fn(async (_session: string, clear: () => Promise<void>) => { if (!ran) return false; await clear(); return true; });
