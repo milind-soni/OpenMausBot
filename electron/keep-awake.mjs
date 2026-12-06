@@ -30,7 +30,7 @@ export function createKeepAwakeBlocker({ electronBlocker, platform = process.pla
         child = launch(SYSTEMD_INHIBIT, [
           "--what=sleep", "--mode=block", "--who=OpenMausBot", "--why=Keep this computer awake",
           "--", "/usr/bin/cat",
-        ], { stdio: ["pipe", "ignore", "ignore"] });
+        ], { stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
       } catch (error) {
         log(`keep awake: systemd-inhibit failed: ${error.message}`);
         return id;
