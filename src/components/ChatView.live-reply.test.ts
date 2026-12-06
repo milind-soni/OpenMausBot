@@ -183,8 +183,13 @@ describe("a turn of several messages, each streamed under its own id", () => {
     sayIn("Reloaded mid reply. ", "y1");
     engine({ type: "item.completed", itemType: "assistant_text", text: "Reloaded mid reply.", itemId: "y1" } as Partial<RuntimeEvent>);
     expect(liveRows()).toHaveLength(1);
+    const live = liveRows()[0]!;
+    const paragraph = live.querySelector("p");
     render(bot([ask, { id: "m5", role: "bot", kind: "text", at: started + 5_000, text: "Reloaded mid reply.", turnId: "t1", parentId: "ask", itemId: "y1" } as Message]));
     expect(liveRows()).toHaveLength(0);
+    expect(rowOf("m5")).toBe(live);
+    expect(paragraph).not.toBeNull();
+    expect(rowOf("m5")?.querySelector("p")).toBe(paragraph);
     expect(occurrences("Reloaded mid reply.")).toBe(1);
   });
 });
