@@ -468,7 +468,7 @@ export class BrowserService {
     if (profile) await this.#stop(profile, null);
   }
 
-  /** Closes the running browser for a profile key (e.g. a visible macOS window lane). */
+  /** Closes the running browser for a profile key. */
   async closeKey(key: string): Promise<void> {
     const profile = this.#profiles.get(key);
     if (!profile) return;

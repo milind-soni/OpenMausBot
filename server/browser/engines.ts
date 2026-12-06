@@ -165,7 +165,6 @@ export class ChromeEngine {
     return this.#options.cloudDisplay?.() === true && this.#displayRefused === null && this.displays.available;
   }
 
-  /** Closes all active visible macOS browser lanes (used on full desktop takeover). */
   async stopVisibleLanes(): Promise<void> {
     await this.macWindows.stopAll(async (key) => {
       await this.service.closeKey(key);

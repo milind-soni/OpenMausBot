@@ -101,7 +101,6 @@ export function cloudDisplayWanted(cfg: { browserEngine?: BrowserEngineConfig },
   return cfg.browserEngine?.cloudDisplay === true && browserEngineKind(cfg) === "chrome" && host !== "desktop" && platform === "linux";
 }
 
-/** Opt-in macOS side-by-side bot-owned browser windows: enabled in config, on the Chrome engine, on macOS desktop. */
 export function macWindowsWanted(cfg: { browserEngine?: BrowserEngineConfig }, host: "desktop" | "server" | "container", platform: NodeJS.Platform = process.platform): boolean {
   return cfg.browserEngine?.macWindows?.enabled === true && browserEngineKind(cfg) === "chrome" && host === "desktop" && platform === "darwin";
 }

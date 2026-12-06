@@ -80,7 +80,6 @@ describe("MacWindowPool", () => {
     expect(c).toBeNull();
     expect(pool.activeKeys()).toEqual(["bot:a", "bot:b"]);
 
-    // Cancelling bot:a releases only slot 0; bot:b stays undisturbed.
     expect(await a!.release(async () => true)).toBe(true);
     expect(pool.activeKeys()).toEqual(["bot:b"]);
 
@@ -96,11 +95,9 @@ describe("MacWindowPool", () => {
     expect(a?.slotIndex).toBe(0);
     expect(b?.slotIndex).toBe(1);
 
-    // Cleanup fails -> slot 0 stays dirty and cannot be reacquired.
     expect(await a!.release(async () => false)).toBe(false);
     expect(await pool.acquire("bot:c")).toBeNull();
 
-    // Subsequent cleanup succeeds -> slot 0 returns to the pool.
     expect(await pool.release("bot:a", async () => true)).toBe(true);
     const c = await pool.acquire("bot:c");
     expect(c?.slotIndex).toBe(0);

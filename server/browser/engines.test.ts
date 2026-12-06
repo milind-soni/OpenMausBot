@@ -477,11 +477,9 @@ describe("where a bot's browser shows: a desktop pane, a private display, or pic
     expect(slotB?.slotIndex).toBe(1);
     expect(engine.macWindows.activeKeys()).toEqual(["bot:a", "bot:b"]);
 
-    // Cancelling bot:a only releases bot:a's slot.
     await engine.macWindows.release("bot:a", () => true);
     expect(engine.macWindows.activeKeys()).toEqual(["bot:b"]);
 
-    // Re-acquiring bot:a takes slot 0 again, then full desktop takeover stops both visible lanes.
     const slotA2 = await engine.macWindows.acquire("bot:a", 2);
     expect(slotA2?.slotIndex).toBe(0);
     await engine.stopVisibleLanes();

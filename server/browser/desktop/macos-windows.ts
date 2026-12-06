@@ -1,6 +1,3 @@
-// Opt-in macOS visible browser lanes: places up to two bot-owned Chrome windows side by side on a selected display
-// without stealing focus from the person's foreground app, verifies cleanup before returning a slot, and stops both
-// lanes on full desktop takeover.
 import { execFile } from "node:child_process";
 
 export interface MacWindowBounds {
@@ -35,7 +32,7 @@ const runOsascript: Run = (file, args, timeoutMs) =>
     );
   });
 
-/** Queries AppKit for connected displays and converts each screen's visibleFrame to top-left coordinates relative to the primary screen. */
+// AppKit's visibleFrame origin is bottom-left against the primary screen's height; Chrome places windows top-left.
 const LIST_MAC_DISPLAYS_JXA = `
 ObjC.import("AppKit");
 const screens = $.NSScreen.screens;
@@ -119,7 +116,6 @@ export function selectMacDisplay(displays: readonly MacDisplayInfo[], displayId?
   return displays.find((d) => d.primary) ?? displays[0]!;
 }
 
-/** Splits `display.visibleFrame` into 1 or 2 non-overlapping side-by-side window rectangles. */
 export function slotBoundsForDisplay(display: MacDisplayInfo, slotCount = 2): MacWindowBounds[] {
   const vf = display.visibleFrame;
   const count = Math.max(1, Math.min(2, Math.trunc(slotCount)));
@@ -179,10 +175,6 @@ export interface MacWindowPoolOptions {
   log?: (line: string) => void;
 }
 
-/**
- * Pool of up to 2 side-by-side macOS browser window slots on a selected display.
- * A released slot is only returned to the pool after cleanup verification succeeds.
- */
 export class MacWindowPool {
   readonly #maxSlots: number;
   readonly #slots: SlotEntry[];
@@ -216,7 +208,6 @@ export class MacWindowPool {
     return null;
   }
 
-  /** Acquires a visible window slot for `key`, or null if all slots are occupied or awaiting cleanup. */
   async acquire(key: string, maxSlotsOverride?: number): Promise<MacWindowSlot | null> {
     const limit = Math.max(1, Math.min(this.#maxSlots, maxSlotsOverride ?? this.#maxSlots));
     for (let i = 0; i < limit; i++) {
@@ -234,7 +225,7 @@ export class MacWindowPool {
     }
     if (freeIndex < 0) return null;
 
-    // Reserve synchronously before awaiting display enumeration so concurrent callers don't race for the same slot.
+    // Occupied before the await: two callers must never be handed the same slot.
     this.#slots[freeIndex] = { state: "cleaning", key };
     try {
       const displays = await (this.#options.displays ?? (() => listMacDisplays()))();
@@ -259,7 +250,6 @@ export class MacWindowPool {
     };
   }
 
-  /** Releases `key`'s slot only after `verifyCleanup` confirms the window/process is gone. */
   async release(key: string, verifyCleanup?: () => Promise<boolean> | boolean): Promise<boolean> {
     const index = this.#slots.findIndex(
       (entry) => (entry.state === "occupied" || entry.state === "dirty") && entry.key === key,
@@ -282,7 +272,6 @@ export class MacWindowPool {
     return clean;
   }
 
-  /** Stops all active visible lanes (used on full desktop takeover). */
   async stopAll(closeLane: (key: string) => Promise<void>): Promise<void> {
     const keys = this.activeKeys();
     await Promise.allSettled(keys.map((key) => closeLane(key)));

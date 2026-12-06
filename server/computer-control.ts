@@ -53,7 +53,7 @@ export class ComputerControl {
     /** Whether a plea's sign-in card still waits for the person. A plea whose card stopped, left the active branch or lost its
      * conversation is kept but neither shown nor counted, and counts again if its card waits again. */
     waits: (ref: ComputerHelpRef) => boolean = () => true,
-    /** Called once when a new hold starts on a key, before anyone is told, so a full takeover can close what it replaces. */
+    /** Called once when a new hold starts on a key, before the change is announced. */
     onHold: (botId: string) => void = () => {},
   ) {
     this.onChange = onChange;
