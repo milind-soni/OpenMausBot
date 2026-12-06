@@ -573,19 +573,23 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     cancelled: (move) => move.cancelled === true && !move.switching,
     waits(move) {
       if (!from()) return PLACE_WAIT_MS;
-      if (to(farKey(move))) return 0;
+      if (reachable(move)) return 0;
       // A place the person removed takes no bot; one at its switch is still finished once that place is back.
       if (move.phase !== "switch" && forgotten(farKey(move))) return 0;
       return PLACE_WAIT_MS;
     },
   });
 
+  /** The places what is left of the move asks are there: a bot coming here whose place it left has switched needs only
+   * this computer, as it is live nowhere until this computer makes it live. */
+  const reachable = (move) => (comesHere(move) && move.teamDone === true ? Boolean(from()) : Boolean(to(farKey(move))));
+
   const failedLine = (code, move) => (code === "signed_out" ? t("native.placeMove.signedOut", farWords(move)) : code === "unreachable" ? t("native.placeMove.unreachable", farWords(move))
     : t(comesHere(move) ? "native.placeMove.back.failed" : "native.placeMove.failed", words(move)));
 
   /** A move as a page draws it: `error` says what happened and what to do, `detail` is what was answered, to copy. */
   function shown(move) {
-    const done = move.phase === "done", reached = Boolean(to(farKey(move)));
+    const done = move.phase === "done", reached = reachable(move);
     const state = done ? "done" : move.cancelled && !move.switching ? "cancelling" : move.switching || move.phase === "switch" ? "finishing"
       : move.stopped ? "refused" : move.failing ? "failed" : !reached ? "waiting" : "moving";
     const at = state === "moving" ? progress.get(move.bot.id) : null;

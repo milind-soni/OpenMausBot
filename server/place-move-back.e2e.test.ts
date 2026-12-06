@@ -204,3 +204,107 @@ it("there and back: a bot on the server moves to this computer with what it did 
   expect((await rows(garage.as, rover.threadId)).map((row) => row.text).join("\n")).toContain("Back home.");
   expect(((await garage.as("GET", "/api/bots")).body.bots as Bot[]).filter((bot) => bot.id === rover.id)).toHaveLength(1);
 }, hostTimeout(300_000));
+
+const routineOn = async (side: Side, id: string) => ((await side("GET", "/api/routines")).body.routines as Array<{ id: string; enabled: boolean }>).find((entry) => entry.id === id)?.enabled;
+/** Moves the bot back, and has the app killed as the move reaches `reached` (the write that would say so never lands). */
+async function backKilledAt(bot: Bot, reached: (move: any) => boolean) {
+  let killed = false;
+  main.beforeJournalWrite = (value) => {
+    const move = (value?.moves ?? []).find((entry: any) => entry.bot.id === bot.id);
+    if (killed || reached(move)) { killed = true; throw new Error("killed"); }
+  };
+  const run = await watching(bot.id, async () => {
+    await main.page("place-move:start", bot.id, "computer");
+    await expect.poll(() => killed, { timeout: 90_000, interval: 25 }).toBe(true);
+    main.close();
+  });
+  expect(journal().find((move) => move.bot.id === bot.id), "the write the app died in never landed").not.toSatisfy(reached);
+  return run.seen;
+}
+
+const KILL_POINTS = ["freeze", "final", "check", "switch", "switching", "teamDone", "done"] as const;
+it.each(KILL_POINTS)("coming back, the app killed as the move reaches %s goes on from its journal, and the bot is never live in two places", async (point) => {
+  const { bot, routine } = await onGarage(`Back-${point}`);
+  await turn(garage.as, bot, `Done on the server, ${point}.`);
+  const first = await backKilledAt(bot, (move) => (point === "switching" || point === "teamDone" ? move?.[point] === true : move?.phase === point));
+  await fx.relaunch({ kill: true });
+  main = wire();
+  await placesKnown();
+  const second = await watching(bot.id, async () => { await main.moves.kick(); await settled(bot.id, ["done", "failed", "refused"]); });
+  expect(view(bot.id), logs.slice(-2000)).toMatchObject({ state: "done" });
+  expect([...first, ...second].filter((at) => at.includes("+")), "never live in two places").toEqual([]);
+  expect(await where(bot.id)).toBe("computer");
+  expect((await rows(fx.local, bot.threadId)).map((row) => row.text).join("\n")).toContain(`Done on the server, ${point}.`);
+  expect(await routineOn(fx.local, routine), "on here").toBe(true);
+  expect(await routineOn(garage.as, routine), "off there").toBe(false);
+  expect(await botOn(garage.as, bot.id)).toMatchObject({ hidden: true, movedTo: { state: "moved" } });
+  await main.page("place-move:seen", bot.id);
+}, hostTimeout(240_000));
+
+const CANCEL_POINTS = ["copy", "freeze", "final", "check", "switch"] as const;
+it.each(CANCEL_POINTS)("coming back, cancelled at %s: the bot goes on working on the server as it was, and this computer keeps its line", async (point) => {
+  const { bot, routine } = await onGarage(`Stay-${point}`);
+  let asked = false, answered: boolean | null = null;
+  main.beforeJournalWrite = (value) => {
+    const move = (value?.moves ?? []).find((entry: any) => entry.bot.id === bot.id);
+    if (asked || move?.phase !== point) return;
+    asked = true;
+    setImmediate(() => { void main.page("place-move:cancel", bot.id).then((said) => { answered = said.cancelled; }); });
+  };
+  const { seen } = await watching(bot.id, async () => {
+    await main.page("place-move:start", bot.id, "computer");
+    await expect.poll(() => view(bot.id) === null && answered !== null, { timeout: 90_000, interval: 25 }).toBe(true);
+  });
+  main.beforeJournalWrite = null;
+  expect(answered).toBe(true);
+  expect(seen.filter((at) => at.includes("+") || at === "computer"), "never live here, never in two places").toEqual([]);
+  expect(await where(bot.id)).toBe("server");
+  expect((await botOn(garage.as, bot.id))?.movedTo, "no hold there").toBeUndefined();
+  expect(await routineOn(garage.as, routine), "its routine is on again there").toBe(true);
+  expect(await botOn(fx.local, bot.id), "the line of where it lives").toMatchObject({ hidden: true, movedTo: { state: "moved", team: { id: `place-${garageKey}` } } });
+  expect((await garage.as("POST", `/api/bots/${bot.id}/messages`, { text: "Still there?", threadId: bot.threadId })).status, "it takes a turn there").toBe(202);
+  await expect.poll(() => idle(garage.as), { timeout: 60_000, interval: 100 }).toBe(true);
+}, hostTimeout(240_000));
+
+it("the server let go of the bot before the switch (its hold lapsed): nothing switches, and the next try carries what it did meanwhile", async () => {
+  const { bot } = await onGarage("Sleeper");
+  // The app is killed with the check done, as a computer that sleeps past the server's hold.
+  await backKilledAt(bot, (move) => move?.phase === "switch");
+  expect((await garage.as("DELETE", `/api/bot-moves/${bot.id}`)).status).toBe(200);
+  await turn(garage.as, bot, "Worked while the laptop slept.");
+  main = wire();
+  await placesKnown();
+  const { seen } = await watching(bot.id, async () => {
+    await main.moves.kick();
+    await settled(bot.id, ["failed", "done", "refused"]);
+    expect(view(bot.id), "the try that found the hold gone starts again from the copy").toMatchObject({ state: "failed" });
+    expect(await where(bot.id)).toBe("server");
+    await main.page("place-move:retry");
+    await settled(bot.id, ["done", "refused"]);
+  });
+  expect(view(bot.id), logs.slice(-2000)).toMatchObject({ state: "done" });
+  expect(seen.filter((at) => at.includes("+")), "never live in two places").toEqual([]);
+  expect(await where(bot.id)).toBe("computer");
+  expect((await rows(fx.local, bot.threadId)).map((row) => row.text).join("\n")).toContain("Worked while the laptop slept.");
+  await main.page("place-move:seen", bot.id);
+}, hostTimeout(240_000));
+
+it("once the server switched, the move finishes here even while the server can't be reached", async () => {
+  const { bot } = await onGarage("Islander");
+  await backKilledAt(bot, (move) => move?.phase === "done");
+  expect(await where(bot.id), "between the two switch steps: live nowhere").toBe("none");
+  const saved = garage.place;
+  garage.place = { ...saved, origin: "http://127.0.0.1:9" };
+  try {
+    main = wire();
+    await main.moves.kick();
+    await settled(bot.id, ["done", "failed", "refused"], 30_000);
+    expect(view(bot.id), logs.slice(-2000)).toMatchObject({ state: "done" });
+    expect(await where(bot.id)).toBe("computer");
+  } finally {
+    main.close();
+    garage.place = saved;
+    main = wire();
+    await placesKnown();
+  }
+}, hostTimeout(120_000));
