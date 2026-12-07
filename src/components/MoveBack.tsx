@@ -1,15 +1,16 @@
-// A bot that moved from this computer to a server of the person's own, or to My Cloud, brought back here, in the desktop
-// app only and behind the same switch as moving one there: the moved row's ⋯ menu (and right-click) offers "Move to ›"
-// with this computer, and the one confirm it opens says what main read first at the place the bot is in. Main runs the move
-// (electron/place-move-main.mjs) and decides where the bot comes from, by this computer's own line for it.
+// A bot that moved from this computer to a server of the person's own, or to My Cloud, brought back here or carried on to
+// another of those places, in the desktop app only and behind the same switch as moving one there: the moved row's ⋯ menu
+// (and right-click) offers "Move to ›" with this computer and the other places, and the one confirm it opens says what
+// main read first at the place the bot is in. Main runs the move (electron/place-move-main.mjs) and decides where the bot
+// comes from, by this computer's own line for it.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRightLeft, Laptop, Loader2, MoreHorizontal } from "lucide-react";
+import { ArrowRightLeft, Cloud, Laptop, Loader2, MoreHorizontal, Server } from "lucide-react";
 import { ipcErrorText } from "@/lib/cloud-send";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { HERE, livesOnKey, placeMoveLine, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveTarget } from "@/lib/place-move";
+import { HERE, livesOnKey, MY_CLOUD, placeMoveLine, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveTarget } from "@/lib/place-move";
 import type { Bot } from "@/state/store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MENU_SHEET } from "./menu-recipe";
@@ -27,11 +28,23 @@ export function backLines(facts: PlaceMoveFacts | null, names: { bot: string; fr
   return advanced ? lines : lines.slice(0, 2);
 }
 
-/** "Move to this computer" for a bot that lives on another place of the person's own, and the one confirm. */
+/** What the confirm says of a bot this computer carries from one place to another: what stays behind or stays off, most
+ * missed first (Simple shows the one that matters most), and always that this computer carries it. */
+export function carriedLines(facts: PlaceMoveFacts | null, names: { bot: string; place: string; from: string }, toCloud: boolean, advanced: boolean): string[] {
+  const lines = [
+    facts?.ai ? t("placeMove.confirm.ai", { bot: names.bot, place: names.place, ai: facts.ai.name }) : null,
+    !toCloud && facts?.webhooks ? t("placeMove.relay.webhooksOff", { place: names.place }) : null,
+    t("placeMove.confirm.staysThere", { place: names.from }),
+  ].filter((line): line is string => line !== null);
+  return [...(advanced ? lines : lines.slice(0, 1)), t("placeMove.relay.carries")];
+}
+
+/** "Move to" for a bot that lives on another place of the person's own: this computer, or another of those places,
+ * and the one confirm. */
 export function useMoveBack() {
   const known = usePlaceMoves();
   const advanced = useAdvancedMode();
-  const [asked, setAsked] = useState<{ bot: Bot; from: PlaceMoveTarget; facts: PlaceMoveFacts | null } | null>(null);
+  const [asked, setAsked] = useState<{ bot: Bot; from: PlaceMoveTarget; to: { key: string; name: string }; facts: PlaceMoveFacts | null } | null>(null);
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,31 +54,43 @@ export function useMoveBack() {
     const key = livesOnKey(bot);
     return (known.sources ?? []).find((place) => place.key === key && place.state === "ready") ?? null;
   };
+  /** The other places this bot can be carried to from there: My Cloud and each server of the person's own but the one it
+   * is on, each with whether it can take the bot now. */
+  const onward = (bot: Bot): PlaceMoveTarget[] => {
+    const from = source(bot);
+    if (!from) return [];
+    const sources = known.sources ?? [];
+    return [...sources.filter((place) => place.key === MY_CLOUD), ...known.places].filter((place) => place.key !== from.key);
+  };
   /** Main reads the place the bot is in first, so the confirm opens with what it will say. */
-  const ask = (bot: Bot) => {
+  const ask = (bot: Bot, to: { key: string; name: string } = { key: HERE, name: t("place.local") }) => {
     const page = bridge(), from = source(bot);
     if (!page || !from || reading) return;
     setError(null);
     setReading(true);
-    void page.facts(bot.id, HERE).then((facts) => facts, () => null).then((facts) => { setReading(false); setAsked({ bot, from, facts }); });
+    void page.facts(bot.id, to.key).then((facts) => facts, () => null).then((facts) => { setReading(false); setAsked({ bot, from, to, facts }); });
   };
+  const here = asked?.to.key === HERE;
+  const names = { bot: asked?.bot.name ?? "", from: asked?.facts?.from?.name ?? asked?.from.name ?? "", place: asked?.to.key === MY_CLOUD ? t("cloudSetup.myCloud") : asked?.facts?.to.name ?? asked?.to.name ?? "" };
   const confirm = () => {
     const page = bridge();
     if (!asked || !page) return;
     setBusy(true);
     setError(null);
-    void page.start(asked.bot.id, HERE).then(() => { setAsked(null); refreshPlaceMoves(); },
-      (cause: unknown) => setError(ipcErrorText(cause) ?? t("placeMove.line.failedHere", { bot: asked.bot.name, from: asked.from.name })))
+    void page.start(asked.bot.id, asked.to.key).then(() => { setAsked(null); refreshPlaceMoves(); },
+      (cause: unknown) => setError(ipcErrorText(cause) ?? t(here ? "placeMove.line.failedHere" : "placeMove.line.failedRelay", names)))
       .finally(() => setBusy(false));
   };
-  const names = { bot: asked?.bot.name ?? "", from: asked?.facts?.from?.name ?? asked?.from.name ?? "" };
+  const toCloud = asked?.to.key === MY_CLOUD;
   return {
     on: known.on,
-    source, ask,
-    dialog: <ConfirmDialog open={asked !== null} tone="neutral" icon={<Laptop size={18} />} title={t("placeMove.back.title", names)}
-      body={<span className="flex flex-col gap-2" data-move-back-confirm={asked?.from.key ?? ""}>
-        <span dir="auto">{t("placeMove.back.goes", names)}</span>
-        {backLines(asked?.facts ?? null, names, advanced).map((line) => <span key={line} dir="auto" data-move-back-line="">{line}</span>)}
+    source, onward, ask,
+    dialog: <ConfirmDialog open={asked !== null} tone="neutral" icon={here ? <Laptop size={18} /> : toCloud ? <Cloud size={18} /> : <Server size={18} />}
+      title={here ? t("placeMove.back.title", names) : t("placeMove.confirm.title", names)}
+      body={<span className="flex flex-col gap-2" {...(here ? { "data-move-back-confirm": asked?.from.key ?? "" } : { "data-move-carried-confirm": asked?.to.key ?? "" })}>
+        <span dir="auto">{here ? t("placeMove.back.goes", names) : t("placeMove.confirm.goes", names)}</span>
+        {(here ? backLines(asked?.facts ?? null, names, advanced) : carriedLines(asked?.facts ?? null, names, toCloud, advanced))
+          .map((line) => <span key={line} dir="auto" data-move-back-line="">{line}</span>)}
         {error && <span role="alert" className="text-danger">{error}</span>}
       </span>}
       confirmLabel={t("cloudSend.botMove.confirm")} pending={busy} onCancel={() => setAsked(null)} onConfirm={confirm} />,

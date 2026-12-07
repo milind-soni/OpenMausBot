@@ -39,11 +39,19 @@ export function moveToRows({ bot, toCloud, toPlace, onPicked }: {
   return rows;
 }
 
-/** The way back for a bot that lives on another place of the person's own: This computer, while it can come now. */
+/** Where a bot that lives on another place of the person's own can go, while it can leave that place now: this computer,
+ * then My Cloud and each other server of the person's own (this computer carries it there), dimmed with why while one
+ * can't take it. */
 export function backRows({ bot, back, onPicked }: { bot: Bot | null; back: ReturnType<typeof useMoveBack>; onPicked(): void }): ReactNode[] {
   if (!bot || !back.source(bot)) return [];
   return [<PlaceRow key={HERE} place={placeOf(HERE, "this-computer", null)} title={t("place.local")} detail={t("livesOn.where")}
-    data={{ "data-move-to": HERE }} onClick={() => { onPicked(); back.ask(bot); }} />];
+    data={{ "data-move-to": HERE }} onClick={() => { onPicked(); back.ask(bot); }} />,
+  ...back.onward(bot).map((target) => {
+    const cloud = target.key === "cloud";
+    return <PlaceRow key={target.key} place={placeOf(target.key, cloud ? "my-cloud" : "own-server", cloud ? null : target.name)} title={cloud ? t("cloudSetup.myCloud") : target.name}
+      disabled={target.state !== "ready"} detail={cloud ? t("livesOn.cloud") : targetLine(target) ?? t("livesOn.server")}
+      data={{ "data-move-to": target.key, "data-place-move-state": target.state }} onClick={() => { onPicked(); back.ask(bot, target); }} />;
+  })];
 }
 
 export interface MoveAction { id: "retry" | "cancel"; icon: ReactNode; label: string; run(): void }
