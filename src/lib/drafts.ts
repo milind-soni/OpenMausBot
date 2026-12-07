@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAc
 import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
-import { optimisticMessageId } from "../state/optimistic-send.js";
 
 const KEY = "omb-drafts";
 const ATTACHMENTS_KEY = "omb-draft-attachments";
@@ -435,11 +434,11 @@ const placeKeepingSends = new Set<string>();
 
 /** A send from the Cite card leaves the reader where they were, instead of taking the conversation to its end. */
 export function keepReadingPlaceFor(sendId: string): void {
-  placeKeepingSends.add(optimisticMessageId(sendId));
+  placeKeepingSends.add(sendId);
 }
 
-export function keepsReadingPlace(messageId: string | undefined): boolean {
-  return messageId !== undefined && placeKeepingSends.has(messageId);
+export function keepsReadingPlace(sendId: string): boolean {
+  return placeKeepingSends.has(sendId);
 }
 
 /** Asks the composer showing this draft to send it, for a send started outside the message box (the Cite card). */

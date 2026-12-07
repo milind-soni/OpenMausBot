@@ -306,7 +306,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   // The person sent a message: whatever they were reading, the conversation follows its end again, unless they sent it
   // from the Cite card while reading an older message.
   const newestId = messages.at(-1)?.id;
-  const sentLast = Boolean(newestId?.startsWith("optimistic-")) && !keepsReadingPlace(newestId);
+  const sentLast = newestId !== undefined && newestId.startsWith("optimistic-") && !keepsReadingPlace(newestId.slice("optimistic-".length));
   useLayoutEffect(() => {
     if (sentLast) setBottomFollow(true);
   }, [newestId, sentLast, setBottomFollow]);

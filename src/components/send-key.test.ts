@@ -180,7 +180,7 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     expect(sends()).toEqual([expect.objectContaining({ type: "send", botId: "bot", text: expect.stringContaining("look at this") })]);
     expect(sends()[0].text).toContain("the kept quote");
     expect(sends()[0].text.replace("the kept quote", "")).toContain("the quote");
-    expect(keepsReadingPlace(`optimistic-${sends()[0].sendId}`), "the reader keeps their place").toBe(true);
+    expect(keepsReadingPlace(sends()[0].sendId), "the reader keeps their place").toBe(true);
     expect(textarea().value).toBe("");
   });
 
@@ -211,7 +211,7 @@ describe.each(SEND_KEYS)("in %s mode", (mode) => {
     expect(textarea().value).toBe("look at this");
     expect(press(textarea(), { ctrlKey: true }).defaultPrevented).toBe(true);
     expect(sends()).toEqual([expect.objectContaining({ type: "send", text: expect.stringContaining("the quote") })]);
-    expect(keepsReadingPlace(`optimistic-${sends()[0].sendId}`), "a send from the message box follows the end").toBe(false);
+    expect(keepsReadingPlace(sends()[0].sendId), "a send from the message box follows the end").toBe(false);
   });
 
   it("the Cloud's first job starts on the same key", () => {
