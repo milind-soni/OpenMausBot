@@ -13551,5 +13551,13 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · visto por último {when}",
   "places.health.signedOut": "Sessão encerrada. Abra {name} para entrar novamente.",
-  "places.health.outdated": "Precisa de uma atualização para mostrar seus bots aqui. Abra Dispositivos para atualizar {name}."
+  "places.health.outdated": "Precisa de uma atualização para mostrar seus bots aqui. Abra Dispositivos para atualizar {name}.",
+  "media.view": "Ver",
+  "media.fullView": "Tela cheia",
+  "media.fullViewAria": "Abrir {name} em tela cheia",
+  "media.showBeside": "Mostrar ao lado do chat",
+  "media.openBesideAria": "Abrir {name} ao lado do chat",
+  "media.inFullView": "Aberto em tela cheia",
+  "media.fullAria": "{name} em tela cheia",
+  "media.stageImage": "{name}. Role ou clique duas vezes para ampliar, arraste para mover"
 }
