@@ -78,6 +78,7 @@
 //   FAKE_ACP_MODELS_LOCK  path: as OpenCode 1.19.4, a `models` or `acp` process without OPENCODE_DISABLE_MODELS_FETCH=1
 //     starts a catalog fetch under this lock and, ended early, leaves it; `models --refresh` fails while it is held
 //   FAKE_ACP_VERBOSE_FAIL_ONCE  marker path: the first `models --verbose` fails, like a new OpenCode home's first run
+//   FAKE_ACP_MODEL_COSTS  JSON map of model id to { input, output }, included in `models --verbose`
 //   FAKE_ACP_MODEL_STICKS  set_config_option succeeds but keeps the old model
 //   FAKE_ACP_OMIT_MODEL_VALUE  when the live model equals this id, the model option has no currentValue
 //     (Copilot CLI 1.0.105 does this for auto)
@@ -226,6 +227,11 @@ const listedModels = (text: string) => {
   return ids;
 };
 const models = listedModels(modelsText);
+let modelCosts: Record<string, unknown> = {};
+try {
+  const parsed = JSON.parse(process.env.FAKE_ACP_MODEL_COSTS ?? "{}") as unknown;
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) modelCosts = parsed as Record<string, unknown>;
+} catch {}
 if (process.env.FAKE_ACP_MODELS_LIST === "v2" && process.env.FAKE_ACP_MODELS_REFRESH_FROM && process.argv[2] === "acp") {
   setTimeout(() => {
     const upstream = readFileSync(process.env.FAKE_ACP_MODELS_REFRESH_FROM!, "utf8");
@@ -519,6 +525,7 @@ if (argv[0] === "models" || argv.includes("--list-models")) {
               name: slug,
               status: "active",
               limit: { context: 200_000 },
+              ...(modelCosts[slug] ? { cost: modelCosts[slug] } : {}),
             }, null, 2),
           ]
         : [slug]).join("\n"),

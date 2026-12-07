@@ -315,6 +315,8 @@ export async function discoverOpenCodeModels(
     // Neither probe answered: the earlier list stands in, marked so a caller waiting on an edit reads again later.
     const previous = lastSuccessfulCatalog.get(cli);
     const stoodIn = previous ? { ...previous } : { ...NO_MODELS };
+    const prices = previous && catalogPrices.get(previous);
+    if (prices) catalogPrices.set(stoodIn, prices);
     modelReadFailed(stoodIn);
     unconfirmedModelCatalog(stoodIn);
     return stoodIn;

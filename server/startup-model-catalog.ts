@@ -100,6 +100,10 @@ export function modelReadHasFailed(catalog: ModelCatalog): boolean {
   return failedReads.has(catalog);
 }
 
+export function modelReadIsUnconfirmed(catalog: ModelCatalog): boolean {
+  return unconfirmed.has(catalog);
+}
+
 /** Keeps the failed and unconfirmed marks of `from` on `to`, for a copy made of a read's list (a merge, a spread). */
 export function carryModelReadMarks(from: ModelCatalog, to: ModelCatalog): void {
   if (from === to) return;
@@ -113,17 +117,35 @@ export interface StartupModelCacheEntry {
   build: string | null;
 }
 
+/** checkedAt last read or written for this instance in this process. Undefined until either happens. */
+const notedCheckedAt = new Map<string, number | null>();
+
+export function notedStartupModelCheckedAt(instanceId: string): number | null | undefined {
+  return notedCheckedAt.get(instanceId);
+}
+
+function noteCheckedAt(instanceId: string, checkedAt: number | null): void {
+  notedCheckedAt.set(instanceId, typeof checkedAt === "number" && Number.isFinite(checkedAt) ? checkedAt : null);
+}
+
+function checkedAtOf(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 export function readStartupModelCacheEntry(instanceId: string): StartupModelCacheEntry | null {
   const path = startupModelCachePath(instanceId);
   if (!path) return null;
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as { checkedAt?: unknown; build?: unknown };
     const catalog = catalogFrom(raw);
-    return catalog ? {
+    if (!catalog) return null;
+    const checkedAt = checkedAtOf(raw.checkedAt);
+    noteCheckedAt(instanceId, checkedAt);
+    return {
       catalog,
-      checkedAt: typeof raw.checkedAt === "number" && Number.isFinite(raw.checkedAt) ? raw.checkedAt : null,
+      checkedAt,
       build: typeof raw.build === "string" ? raw.build : null,
-    } : null;
+    };
   } catch {
     return null;
   }
@@ -140,8 +162,10 @@ export function writeStartupModelCache(instanceId: string, catalog: ModelCatalog
   if (!path) return;
   const stored = catalogFrom(catalog);
   if (!stored) return;
+  const checkedAt = checkedAtOf(read.checkedAt) ?? (unconfirmed.has(catalog) ? 0 : read.observedAt ?? Date.now());
   mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic(path, JSON.stringify({ ...stored, checkedAt: read.checkedAt ?? (unconfirmed.has(catalog) ? 0 : read.observedAt ?? Date.now()), build: read.build ?? buildStamp() }), { durable: false });
+  writeFileAtomic(path, JSON.stringify({ ...stored, checkedAt, build: read.build ?? buildStamp() }), { durable: false });
+  noteCheckedAt(instanceId, checkedAt);
 }
 
 /** On a small box the saved lists' refreshes at start wait, past the first engine read, at most this long for the

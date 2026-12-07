@@ -12,6 +12,7 @@ import * as procs from "./procs.ts";
 import { holdUntilFirstEngineRead, holdUntilStartupRead } from "./first-engine-read.ts";
 import { CodexDriver } from "./drivers/codex.ts";
 import { openStartupModelCatalog, readStartupModelCache, startupRefreshNow, startupRefreshTurn, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, carryModelReadMarks, modelReadFailed, modelReadHasFailed, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
+import * as startupModelCatalog from "./startup-model-catalog.ts";
 
 /** A box above the small line, whatever machine runs the tests: the small box's own paths are tested with explicit sizes. */
 vi.mock("./box-memory.ts", async (original) => ({
@@ -574,6 +575,131 @@ describe("startup model catalogs", () => {
       await listed();
       expect(loadCatalog).toHaveBeenCalledTimes(1);
     } finally {
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a future-dated opencode.json again when a later save has an earlier mtime", async () => {
+    seedBots();
+    const instanceId = "opencode-live-future-then-saved";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const modelId = "bailian/qwen4-max";
+    const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
+    let offered = CACHED;
+    const loadCatalog = vi.fn(async () => offered);
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-future-then-saved-"));
+    const registry = new ProviderRegistry([driver]);
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = () => registry.describe({ reuse: { ms: 60_000, changed() {} } });
+      const future = Date.now() / 1000 + 3_600;
+      utimesSync(configPath, future, future);
+      await listed();
+      await listed();
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+      offered = withNew;
+      const later = Date.now() / 1000 + 2;
+      utimesSync(configPath, later, later);
+      expect((await listed()).find((row) => row.instanceId === instanceId)?.models.options.map(({ id }) => id)).toContain(modelId);
+      expect(loadCatalog).toHaveBeenCalledTimes(2);
+      await listed();
+      expect(loadCatalog).toHaveBeenCalledTimes(2);
+    } finally {
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("retries an opencode.json edit when the read is unconfirmed but not failed", async () => {
+    seedBots();
+    const instanceId = "opencode-live-unconfirmed";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const modelId = "bailian/qwen4-max";
+    const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
+    let unconfirmed = true;
+    const loadCatalog = vi.fn(async () => {
+      if (!unconfirmed) return withNew;
+      const partial = { default: withNew.default, options: withNew.options.map((option) => ({ ...option })) };
+      unconfirmedModelCatalog(partial);
+      return partial;
+    });
+    let clock = Date.now();
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [], now: () => clock });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-unconfirmed-"));
+    const registry = new ProviderRegistry([driver]);
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = async () => (await registry.describe({ reuse: { ms: 60_000, changed() {} } })).find((row) => row.instanceId === instanceId)?.models;
+      writeFileSync(configPath, JSON.stringify({ provider: { bailian: { models: { "qwen4-max": {} } } } }));
+      await listed();
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+      await listed();
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+      unconfirmed = false;
+      clock += 61_000;
+      expect((await listed())?.options.map(({ id }) => id)).toContain(modelId);
+      expect(loadCatalog).toHaveBeenCalledTimes(2);
+    } finally {
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("does not parse the saved catalog for an unchanged opencode.json, and still sees a newer stamp", async () => {
+    seedBots();
+    const instanceId = "opencode-live-no-parse";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const loadCatalog = vi.fn(async () => CACHED);
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-no-parse-"));
+    const registry = new ProviderRegistry([driver]);
+    const reads = vi.spyOn(startupModelCatalog, "readStartupModelCacheEntry");
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      reads.mockClear();
+      const listed = () => registry.describe({ reuse: { ms: 60_000, changed() {} } });
+      await listed();
+      await listed();
+      expect(loadCatalog).not.toHaveBeenCalled();
+      expect(reads).not.toHaveBeenCalled();
+      const savedLater = checkedAt + 50_000;
+      writeStartupModelCache(instanceId, CACHED, { checkedAt: savedLater });
+      const between = (checkedAt + 20_000) / 1000;
+      utimesSync(configPath, between, between);
+      await listed();
+      expect(loadCatalog).not.toHaveBeenCalled();
+      expect(reads).not.toHaveBeenCalled();
+    } finally {
+      reads.mockRestore();
       await registry.disposeAll();
       rmSync(configHome, { recursive: true, force: true });
     }

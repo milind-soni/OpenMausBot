@@ -774,6 +774,31 @@ describe("OpenCode catalog discovery from the ACP session", () => {
     expect(preferredOpenCodeModel([], null)).toBe("");
   });
 
+  it("keeps price metadata on the list that stands in when both probes fail", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-standin-prices-"));
+    const costs = JSON.stringify({
+      "opencode/big-pickle": { input: 0, output: 0 },
+      "anthropic/claude-sonnet-5": { input: 3, output: 15 },
+    });
+    try {
+      const priced = await discoverOpenCodeModels({
+        ...process.env, HOME: scratch,
+        FAKE_ACP_MODELS: "anthropic/claude-sonnet-5,opencode/big-pickle",
+        FAKE_ACP_MODEL_COSTS: costs,
+      }, FAKE_CLI);
+      expect(priced.default).toBe("opencode/big-pickle");
+      const stoodIn = await discoverOpenCodeModels({ ...process.env, HOME: scratch }, FAKE_CLI);
+      expect(stoodIn).not.toBe(priced);
+      expect(preferredOpenCodeModel(
+        ["anthropic/claude-sonnet-5", "opencode/big-pickle"],
+        "anthropic/claude-sonnet-5",
+        stoodIn,
+      )).toBe("opencode/big-pickle");
+    } finally {
+      await removeTempDir(scratch);
+    }
+  });
+
   it("builds the catalog from ACP and adds OpenCode 1's metadata", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "omb-opencode-discover-"));
     try {
