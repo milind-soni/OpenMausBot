@@ -5185,5 +5185,11 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · zuletzt gesehen {when}",
   "places.health.signedOut": "Abgemeldet. Öffne {name}, um dich wieder anzumelden.",
-  "places.health.outdated": "Braucht ein Update, um seine Bots hier zu zeigen. Öffne Geräte, um {name} zu aktualisieren."
+  "places.health.outdated": "Braucht ein Update, um seine Bots hier zu zeigen. Öffne Geräte, um {name} zu aktualisieren.",
+  "routines.accounts.mail": "E-Mail-Konto",
+  "routines.accounts.outlook": "Outlook-Konto",
+  "routines.accounts.calendar": "Kalenderkonto",
+  "routines.accounts.automatic": "Automatisch",
+  "routines.accounts.unavailable": "{account} (nicht verfügbar)",
+  "routines.accounts.help": "Das verbundene Konto, das diese Routine liest und in dem sie Entwürfe schreibt. Automatisch bleibt bei dem Konto, das sie zuerst gelesen hat."
 }
