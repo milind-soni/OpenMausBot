@@ -132,10 +132,11 @@ export function withEndpointUrls(described: unknown, configs: InstanceConfigMap)
     const entry = instance.instanceId ? configs[instance.instanceId] : undefined;
     if (!entry) return instance;
     const compat = openAiCompatSummaryFields(entry);
+    const url = entry.driver === "openai-compat" ? endpointDisplayUrl(entry.config) : undefined;
     if (!isAddedEndpoint(instance.instanceId!, entry)) {
-      return Object.keys(compat).length ? { ...instance, ...compat } : instance;
+      if (!Object.keys(compat).length && !url) return instance;
+      return { ...instance, ...compat, ...(url ? { url } : {}) };
     }
-    const url = endpointDisplayUrl(entry.config);
     const managedModels = (entry.config as { managedModels?: unknown } | undefined)?.managedModels;
     const placeholderKey = (entry.config as { key?: unknown } | undefined)?.key === OLLAMA_PLACEHOLDER_KEY;
     return { ...instance, ...compat, ...(url ? { url } : {}), ...(Array.isArray(managedModels) ? { managedModels } : {}), ...(placeholderKey ? { placeholderKey } : {}) };

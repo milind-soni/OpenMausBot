@@ -7,7 +7,6 @@ import { keySaved } from "@/lib/product-events";
 import { addedServers } from "@/lib/openai-compat-endpoints";
 import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { isPrivateHost } from "../../shared/private-host";
 import { KEY_FIELD } from "./keys/KeyRow";
 import { OpenAiCompatCustomHeaders } from "./OpenAiCompatCustomHeaders";
 import { Select } from "./Select";
@@ -43,12 +42,20 @@ export function originChanged(saved: string | undefined, next: string): boolean 
   try { return !saved || new URL(next.trim()).origin !== new URL(saved).origin; } catch { return false; }
 }
 
-/** Whether this OpenAI-compatible server gets the local-model queue: a private address, or an opt-in tunnel mark. */
+function onThisNetwork(url: string): boolean {
+  let host: string;
+  try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
+  return host === "localhost" || host === "::1" || (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && host.startsWith("127."))
+    || host.endsWith(".local")
+    || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
+    || /^f[cd][0-9a-f]{2}:/i.test(host);
+}
+
+/** Whether this OpenAI-compatible server gets the local-model queue: an address on this network, or an opt-in tunnel mark. */
 export function localModelServer(server: InstanceInfo, url?: string): boolean {
   if (server.local === true) return true;
   const address = url ?? server.url;
-  if (!address) return false;
-  try { return isPrivateHost(new URL(address).hostname); } catch { return false; }
+  return Boolean(address && onThisNetwork(address));
 }
 
 function ReplyWaitSelect({ server, disabled, onPick }: { server: InstanceInfo; disabled: boolean; onPick: (minutes: number | null) => void }) {
@@ -95,9 +102,9 @@ export function BuiltInReplyWait() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const server = useStoreSelector((state) => state.instances.find((instance) => instance.instanceId === "openaiCompat" && instance.driverKind === "openai-compat"));
-  const url = useStoreSelector((state) => state.config?.openaiCompat?.url);
-  if (!server || !url) return null;
-  const local = localModelServer(server, url);
+  const workspaceUrl = useStoreSelector((state) => state.config?.openaiCompat?.url);
+  if (!server || !workspaceUrl) return null;
+  const local = localModelServer(server, server.url ?? workspaceUrl);
   const pick = (settings: { replyWaitMinutes?: number | null; localConcurrency?: number | null }) => {
     if (busy) return;
     setBusy(true);

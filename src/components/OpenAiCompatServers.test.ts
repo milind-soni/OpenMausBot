@@ -249,10 +249,15 @@ describe("how many requests a local server may take at once", () => {
     }
   }
 
-  it("marks a private address or an opted-in tunnel as a local model server", () => {
+  it("marks a this-network address or an opted-in tunnel as a local model server", () => {
     expect(localModelServer(instance("openai-compat-1", "Ollama", { url: "http://127.0.0.1:11434/v1" }))).toBe(true);
+    expect(localModelServer(instance("openai-compat-lan", "LAN", { url: "http://10.0.0.5:11434/v1" }))).toBe(true);
     expect(localModelServer(instance("openai-compat-2", "Tunnel", { url: "https://tunnel.example.test/v1", local: true }))).toBe(true);
     expect(localModelServer(instance("openai-compat-3", "OpenRouter", { url: "https://openrouter.ai/api/v1" }))).toBe(false);
+    expect(localModelServer(instance("openai-compat-4", "Docker", { url: "http://ollama:11434/v1" }))).toBe(false);
+    expect(localModelServer(instance("openai-compat-5", "Tailscale", { url: "http://box.tailnet.ts.net:11434/v1" }))).toBe(false);
+    expect(localModelServer(instance("openai-compat-6", "CGNAT", { url: "http://100.101.102.103:11434/v1" }))).toBe(false);
+    expect(localModelServer(instance("openai-compat-7", "Marked", { url: "http://box.tailnet.ts.net:11434/v1", local: true }))).toBe(true);
   });
 
   it("saves how many at once for a local server, and Default clears them", async () => {
@@ -288,6 +293,26 @@ describe("how many requests a local server may take at once", () => {
         return [String(rendered.props["aria-label"] ?? "")];
       });
       expect(labels.some((label) => label.includes("at once"))).toBe(false);
+    } finally {
+      fixture.counting = false;
+    }
+  });
+
+  it("classifies the built-in server from its effective instance URL when the workspace URL differs", () => {
+    fixture.values = [];
+    vi.stubGlobal("window", {});
+    vi.spyOn(store, "useStore").mockReturnValue({
+      state: {
+        ...store.initialState,
+        config: { openaiCompat: { url: "https://openrouter.ai/api/v1" } } as unknown as store.ConfigStatus,
+        instances: [instance("openaiCompat", "Other (OpenAI-compatible)", { url: "http://127.0.0.1:11434/v1" })],
+      },
+      dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn(),
+    });
+    fixture.counting = true;
+    fixture.index = 0;
+    try {
+      expect(concurrencyPicker(BuiltInReplyWait())).toBeTruthy();
     } finally {
       fixture.counting = false;
     }
