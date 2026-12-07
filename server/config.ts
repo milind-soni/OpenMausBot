@@ -198,7 +198,7 @@ const featureConfigSchema = z.object({
   sharedComputers: z.boolean().optional(),
   claudeUserMcp: z.boolean().optional(), // Claude bots also load this machine's Claude Code MCP servers. Off unless true: tools cost tokens.
   claudeUserSkills: z.boolean().optional(), // Claude bots also load the skills in ~/.claude/skills, in place. Off unless true.
-  /** A bot's new page sits in its reply at the page's own height, and show_html can check a page before it is shown. Off unless true. */
+  /** A bot's new page sits in its reply at the page's own height, measured before it is shown, and show_html can check a page first. On unless false. */
   inlinePages: z.boolean().optional(),
   /** Retired: generated thread titles are always on. Still accepted so older config files load. */
   llmThreadTitles: z.boolean().optional(),
@@ -606,7 +606,7 @@ export function showToolCallsEnabled(cfg: AppConfig): boolean {
 }
 
 export function inlinePagesEnabled(cfg: Pick<AppConfig, "features">): boolean {
-  return cfg.features?.inlinePages === true;
+  return cfg.features?.inlinePages !== false;
 }
 
 export function builtInBrowserEnabled(cfg: AppConfig, _env: NodeJS.ProcessEnv = process.env): boolean {
