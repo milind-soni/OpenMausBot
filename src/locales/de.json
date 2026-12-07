@@ -5122,6 +5122,7 @@
   "native.sshLaunch.pickPlace": "Wähle links einen anderen Ort oder wähle ihn erneut im Menü „Server“, sobald er wieder da ist.",
   "together.inPlace.modelsOf": "Modelle von {place}, mit eigenen Anmeldungen",
   "together.inPlace.modelThere": "Das Modell dieses Bots wird auf der Seite von {place} geändert.",
+  "server.compaction.thrashing": "Die automatische Verdichtung lief, aber das Gespräch war sofort wieder voll – wahrscheinlich ist eine gelesene Datei oder die Ausgabe eines Tools zu groß für das Kontextfenster. Starte ein neues Gespräch oder lies in kleineren Teilen.",
   "places.all": "Alle Orte",
   "places.filter.aria": "Angezeigte Bots: {place}",
   "places.filter.menu": "Orte",
