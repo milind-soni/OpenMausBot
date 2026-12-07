@@ -26,17 +26,18 @@ describe("the bot panel's page registry", () => {
     ["skills", { tab: "details", page: "skills" }], ["memory", { tab: "details", page: "memory" }], ["routines", { tab: "details", page: "routines" }],
     ["access", { tab: "details", page: "settings", anchor: "computer" }], ["model", { tab: "details", page: "settings", anchor: "model" }], ["permissions", { tab: "details", page: "settings", anchor: "approval" }],
     ["voice", { tab: "details" }], ["visibility", { tab: "details" }], ["history", { tab: "details" }], ["usage", { tab: "details" }], ["slack", { tab: "details" }],
+    ["vault", { tab: "details", page: "vault" }],
   ] as const)("sends a %s link to %o", (section, target) => {
     expect(sectionTarget(section)).toEqual(target);
   });
 
   it("draws the Simple pages on their tabs: all on Details, where it works included", () => {
-    expect(SIMPLE_PAGES).toEqual(["settings", "apps", "routines", "threads", "visibility", "memory", "skills", "folder", "browser", "where"]);
+    expect(SIMPLE_PAGES).toEqual(["settings", "apps", "routines", "threads", "visibility", "memory", "skills", "folder", "browser", "where", "vault"]);
     const home = Object.fromEntries(SIMPLE_PAGES.map((page) => [page, PAGES[page].home]));
     expect(home).toEqual({
       settings: "details", apps: "details", routines: "details", threads: "details", visibility: "details",
       memory: "details", skills: "details", folder: "details",
-      browser: "details", where: "details",
+      browser: "details", where: "details", vault: "details",
     });
     expect(isSimplePage("mcp")).toBe(false);
   });

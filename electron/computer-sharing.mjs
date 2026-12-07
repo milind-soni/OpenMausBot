@@ -838,7 +838,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     return passing;
   };
   return {
-    state, identity,
+    state, identity, lentAs: id => (typeof records[id]?.environmentId === "string" ? records[id].environmentId : null), // the identity lending recorded for that saved server
     activity(id, limit) {
       const env = id === undefined ? null : environments().find(entry => entry.id === id);
       const entries = activity.list(env ? 500 : limit);

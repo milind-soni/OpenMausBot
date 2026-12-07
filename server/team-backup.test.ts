@@ -212,6 +212,18 @@ describe("additive portable team backups", () => {
     expect(readMemoryFile(noMemory.id).text).toBe("");
   });
 
+  it("leaves a routine's mail and calendar accounts out: they name this installation's connected accounts", () => {
+    const { store, routines, chief } = fixture();
+    routines.create({ name: "Watch my inbox", prompt: "Sort my mail.", botId: chief.id, enabled: false, checks: ["mail"], accounts: { gmail: "ca_here" },
+      schedule: { type: "interval", everyMinutes: 15, anchorAt: 0 } });
+    const backup = portableBackup(store, routines, "Checked routine");
+    const saved = backup.routines.find((routine) => routine.name === "Watch my inbox")!;
+    expect(saved.checks).toEqual(["mail"]);
+    expect(saved).not.toHaveProperty("accounts");
+    const { routine } = restoredRoutine(store, routines, backup, "Watch my inbox");
+    expect(routine).not.toHaveProperty("accounts");
+  });
+
   it("exports a disabled limit-reset routine and restores it paused on its new owner", () => {
     const { store, routines, chief } = fixture();
     const created = routines.create({
