@@ -137,9 +137,6 @@ export interface AppPayload {
   /** Bot HTML shown in the reply itself: no card or header, the reply's width, the page's own height, on the chat's
    * background. A client that does not know it shows the card. */
   fit?: true;
-  /** A page in the reply, measured before it was shown: its content height at each width, as [width, height] pairs,
-   * smallest width first. The frame opens at its height for its width, before the page loads. */
-  heights?: Array<[number, number]>;
   /** Origins the frame may reach, after the host's filter, for the info popover. */
   network: AppNetwork;
   mcp?: AppMcpRef;
