@@ -110,7 +110,7 @@ export function serveWithWindow(origin: string, model: string, fetchImpl: typeof
     .then((there) => there ? known! : decide(origin, model, fetchImpl, memoryBytes))
     .then((served) => { decided.set(key, served); checkedAt.set(key, Date.now()); return served; })
     .catch(() => {
-      const unchanged = { model };
+      const unchanged = known?.model === model ? { ...known } : { model };
       decided.set(key, unchanged);
       checkedAt.set(key, Date.now());
       forgetLater(() => {

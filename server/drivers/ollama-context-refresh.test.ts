@@ -56,12 +56,13 @@ async function fixture() {
   }) as typeof fetch);
   let now = Date.now();
   vi.spyOn(Date, "now").mockImplementation(() => now);
-  const sent: Array<{ model: string | null; window: number }> = [];
+  const sent: Array<{ model: string | null; window: number | undefined }> = [];
   const instance = withLocalContext({ adapter: {
     sendTurn: async (input: { model?: string }) => {
       const env: Record<string, string | undefined> = {};
       const chosen = applyClaudeInject(env, input.model);
-      sent.push({ model: chosen.model, window: Number(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS) });
+      const window = env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+      sent.push({ model: chosen.model, window: window === undefined ? undefined : Number(window) });
       return { turnId: "fixture-turn" };
     },
   } } as unknown as ProviderInstance);
@@ -98,21 +99,35 @@ it("picks up a changed explicit Modelfile window before the next injected turn",
   expect(f.created).toEqual([]);
 });
 
-it("keeps the failure backoff when rechecking an original model", async () => {
+it("keeps the known injected window and failure backoff until a recheck succeeds", async () => {
   const f = await fixture();
   await f.turn();
   f.state.fail = true;
   f.later();
   await f.turn();
+  expect(f.sent[1]).toEqual({ model: f.model, window: 65_536 });
   const failedAt = f.requests.length;
   expect(failedAt).toBeGreaterThan(3);
   await f.turn();
   expect(f.requests).toHaveLength(failedAt);
+  expect(f.sent[2]).toEqual({ model: f.model, window: 65_536 });
   f.state.fail = false;
-  f.state.context = null;
+  f.state.pinned = 16_384;
   f.later();
   await f.turn();
-  expect(f.created).toHaveLength(1);
+  expect(f.sent[3]).toEqual({ model: f.model, window: 16_384 });
+  expect(f.created).toEqual([]);
+});
+
+it("leaves the injected window unset when the first decision fails", async () => {
+  const f = await fixture();
+  f.state.fail = true;
+  await f.turn();
+  expect(f.sent[0]).toEqual({ model: f.model, window: undefined });
+  const failedAt = f.requests.length;
+  await f.turn();
+  expect(f.requests).toHaveLength(failedAt);
+  expect(f.sent[1]).toEqual(f.sent[0]);
 });
 
 it("retains a generated context name when a later existence check finds a busy server", async () => {
