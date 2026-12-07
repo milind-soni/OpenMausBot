@@ -48,6 +48,17 @@ export function platformLabel(platform?: string): string | null {
   return (platform && PLATFORM_NAMES[platform]) ?? null;
 }
 
+/** A server-supplied link the page may follow: web addresses only, so a `javascript:` or `data:` value cannot run here. */
+export function safeHttpUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function openExternalLink(url: string): Promise<void> {
   if (window.ogb?.openExternal) {
     await window.ogb.openExternal(ownerPageId(url) ? await ownerPageOnce(url) : url);
@@ -59,10 +70,26 @@ export async function openExternalLink(url: string): Promise<void> {
 /** An owner-only page's link, `/api/published-pages/<id>/`, opens only where the owner is signed in, and the system browser
  * the desktop app hands links to is not. It gets the same link with a one-time code instead, which lets that browser in
  * for this page alone; anything else, or a server that refuses, keeps the link as it was. */
-function ownerPageId(url: string): string | undefined {
+export function ownerPageId(url: string): string | undefined {
   let link: URL;
   try { link = new URL(url); } catch { return undefined; }
   return link.search || link.hash ? undefined : /^\/api\/published-pages\/([a-z0-9]{20,63})\/$/.exec(link.pathname)?.[1];
+}
+
+/** The same one-time link for the app's own preview frame, on the app's own address: the page's cookie is SameSite=Lax,
+ * so a frame inside the app keeps it only when the page loads from the app's own site. Null when the server refuses. */
+export async function ownerPageFrameUrl(url: string): Promise<string | null> {
+  const pageId = ownerPageId(url);
+  if (!pageId) return null;
+  try {
+    // Over MausBot Relay the app's own address is not the server, so a frame there could not reach the page.
+    if ((await import("./relay-server")).relayLink()) return null;
+    const { api } = await import("@/state/api");
+    const once = new URL((await api<{ url: string }>(`/api/published-pages/${pageId}/open`, { method: "POST", body: "{}" })).url, window.location.origin);
+    return once.pathname === new URL(url).pathname ? new URL(`${once.pathname}${once.search}`, window.location.origin).href : null;
+  } catch {
+    return null;
+  }
 }
 
 async function ownerPageOnce(url: string): Promise<string> {

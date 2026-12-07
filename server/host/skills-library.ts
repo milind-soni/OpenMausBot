@@ -18,7 +18,8 @@ import { nativeSkillListing, nativeSkills, projectSkillListing, projectSkills, p
 import { redactSecretsInText } from "../redact.ts";
 import { readSectionContext } from "../section-context.ts";
 import { LEARN_SOURCE_PREFIX } from "../skill-learn.ts";
-import { librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled } from "../skill-library.ts";
+import { readDepartmentSkills } from "../department-skills.ts";
+import { libraryGrantFor, librarySkillFilePath, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot } from "../skill-library.ts";
 import { findWorkflowSkill, skillBurgerEnabled, workflowSkillsPrompt } from "../skill-burger/store.ts";
 import { librarySkillFiles, ownSkillFiles, type StoredSkillFiles } from "../skill-side-files.ts";
 import {
@@ -95,9 +96,15 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const { store, cfg } = deps;
   const mode = () => shareLearnedSkillsMode(cfg);
 
+  /** The department a bot is in can change while a turn holds an older record. */
+  const liveBot = (bot: BotRecord): BotRecord => store.bot(bot.id) ?? bot;
   /** The bot's own skills, and its library skills while the library is on; an imported skill of the same name yields. */
   const ownSkills = (bot: BotRecord) =>
-    skillsLibraryEnabled(cfg) ? resolveBotSkills(bot.id, bot.assignedSkills ?? []) : listSkills(bot.id);
+    skillsLibraryEnabled(cfg) ? resolveBotSkills(liveBot(bot), liveAssigned(bot)) : listSkills(bot.id);
+  const hasLibrarySkill = (bot: BotRecord, name: string): boolean => {
+    const grant = libraryGrantFor(liveBot(bot), liveAssigned(bot));
+    return listLibrarySkills().some((skill) => skill.name === name && grant(skill) !== null);
+  };
   /** What the bot is for, as its settings and its department's shared instructions say: what its skills from this
    * computer are picked by. */
   const aboutBot = (bot: BotRecord): string => {
@@ -122,7 +129,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     // Private wins collisions: a private skill that no longer verifies must not fall through to a same-named shared one.
     if (listSkills(bot.id).some((skill) => skill.name === name)) return null;
     // The library fallback is by assignment only, never by name alone.
-    if (skillsLibraryEnabled(cfg) && listLibrarySkills().some((skill) => skill.name === name && (bot.assignedSkills?.includes(name) || (skill.everyBot && !librarySkillOptOuts(bot.id).has(name))))) return readLibrarySkillFile(name);
+    if (skillsLibraryEnabled(cfg) && hasLibrarySkill(bot, name)) return readLibrarySkillFile(name);
     if (readImportedSkills()[name]) return readImportedSkillFile(name);
     const native = nativesFor(bot).find((skill) => skill.name === name) ?? projectForListing(bot, bot.threadId).find((skill) => skill.name === name);
     return native ? readNativeSkillFile(native) : null;
@@ -132,7 +139,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const readBotSkillFiles = (bot: BotRecord, name: string): StoredSkillFiles => {
     if (readSkillFile(bot.id, name) !== null) return ownSkillFiles(bot.id, name);
     if (listSkills(bot.id).some((skill) => skill.name === name)) return null;
-    if (skillsLibraryEnabled(cfg) && listLibrarySkills().some((skill) => skill.name === name && (bot.assignedSkills?.includes(name) || (skill.everyBot && !librarySkillOptOuts(bot.id).has(name))))) return librarySkillFiles(name);
+    if (skillsLibraryEnabled(cfg) && hasLibrarySkill(bot, name)) return librarySkillFiles(name);
     return [];
   };
 
@@ -159,8 +166,8 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     skillsLibraryEnabled(cfg) ? conversationAssignedSkills(bot.id, liveAssigned(bot), conversationStartedAt(threadId)) : undefined;
   const turnSkillFiles = (bot: BotRecord, threadId: string, instance?: TurnInstance): string[] => {
     const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
-    const names = resolveBotSkills(bot.id, assigned).filter((skill) => skill.enabled).map((skill) => skill.name);
-    return [...new Set([...enabledSkillFiles(bot.id, names, assigned).values(),
+    const names = resolveBotSkills(liveBot(bot), assigned).filter((skill) => skill.enabled).map((skill) => skill.name);
+    return [...new Set([...enabledSkillFiles(liveBot(bot), names, assigned).values(),
       ...importsFor(bot, conversationSkills(bot, threadId), instance).map((skill) => skill.file),
       ...importsFor(bot, assigned, instance).map((skill) => skill.file)])];
   };
@@ -177,7 +184,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   /** This computer's skills for one turn: after the bot's own and library skills (`assigned`), less what the turn's
    * engine already loads from the same folder. */
   const importsFor = (bot: BotRecord, assigned: readonly string[] | undefined, instance: TurnInstance | undefined): ImportedSkillView[] =>
-    importedSkillsFor(bot.id, new Set(resolveBotSkills(bot.id, assigned).map((skill) => skill.name)),
+    importedSkillsFor(bot.id, new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)),
       nativeSkillFolders(engineOf(instance), { claudeUserSkills: claudeUserSkillsEnabled(cfg) }));
   /** The ones of those the turn's prompt lists and links into its task folder; it searches for the rest. */
   const listedImports = (bot: BotRecord, available: readonly ImportedSkillView[]) => listedImportedSkills(bot.id, available, aboutBot(bot));
@@ -218,7 +225,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   const projectInUse = (bot: BotRecord, threadId: string, cwd: string | null | undefined, instance: TurnInstance | undefined, assigned: readonly string[] | undefined): NativeSkill[] => {
     const folder = cwd === undefined ? threadFolder(bot, threadId) : cwd;
     const names = new Set([
-      ...resolveBotSkills(bot.id, assigned).map((skill) => skill.name), ...Object.keys(readImportedSkills()),
+      ...resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name), ...Object.keys(readImportedSkills()),
       ...nativesFor(bot, threadId, instance, folder).map((skill) => skill.name),
     ]);
     return projectFor(bot, threadId, folder, instance).filter((skill) => !names.has(skill.name));
@@ -323,8 +330,9 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     if (!entry.source.startsWith(LEARN_SOURCE_PREFIX)) return { error: `skill "${change.name}" was imported — it cannot be renamed from here` };
     if (entry.reviewState !== "approved") return { error: `the library's "${change.name}" is switched off` };
     const audience = sourceAudience(self, threadId);
+    const departments = readDepartmentSkills(skillsLibraryRoot());
     const wider = bots.filter((other) => other.id !== self.id
-      && (other.assignedSkills?.includes(change.name) === true || (entry.everyBot === true && !librarySkillOptOuts(other.id).has(change.name)))
+      && libraryGrantFor(other, other.assignedSkills ?? [], { departments })(entry) !== null
       && !audienceWithin(other.visibility, audience));
     if (wider.length) {
       return { error: `skill "${change.name}" is also on for ${wider.map((other) => other.name).join(", ")}, which more people can see than can see this conversation — it is not renamed from here` };
@@ -389,7 +397,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const listed = listedImports(bot, available);
       const thread = threadId ?? bot.threadId;
       const project = thread ? projectInUse(bot, thread, cwd, instance, assigned) : [];
-      return skillsSystemPrompt(bot.id, assigned, threadId === undefined ? undefined : conversationStartedAt(threadId)) +
+      return skillsSystemPrompt(liveBot(bot), assigned, threadId === undefined ? undefined : conversationStartedAt(threadId)) +
         importedSkillsPrompt(listed, available.length - listed.length) + projectSkillsPrompt(project) +
         (skillsLibraryEnabled(cfg) || !skillBurgerEnabled(cfg) ? "" : workflowSkillsPrompt(bot.id, undefined, new Set(listSkills(bot.id).map((skill) => skill.name)))); // with the library on, saved workflows are every-bot library skills already
     },
@@ -418,7 +426,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const mentioned = skillCalls(text, typed, ownStart);
       if (!mentioned.length) return text;
       const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
-      const files = enabledSkillFiles(bot.id, mentioned, assigned);
+      const files = enabledSkillFiles(liveBot(bot), mentioned, assigned);
       const add = (skills: readonly ImportedSkillView[]) => {
         for (const skill of skills) if (mentioned.includes(skill.name) && !files.has(skill.name)) files.set(skill.name, skill.file);
       };
@@ -427,7 +435,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       const cwd = engine ? threadFolder(bot, threadId, privateOnly) : null;
       if (files.size < mentioned.length) {
         // A skill switched off on the Skills page stays off, even when the engine holds one of the same name.
-        const switched = new Set([...resolveBotSkills(bot.id, assigned), ...importedSkillListings(bot.id, new Set())]
+        const switched = new Set([...resolveBotSkills(liveBot(bot), assigned), ...importedSkillListings(bot.id, new Set())]
           .filter((skill) => !skill.enabled).map((skill) => skill.name));
         add(nativesFor(bot, threadId, instance, cwd).filter((skill) => !switched.has(skill.name) && isNativeSkillEnabled(bot.id, skill.name)));
       }
@@ -455,9 +463,9 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       name: string; description: string; editable: boolean; enabled: boolean; sha256: string; body?: string | null;
     }> {
       const bot = store.bot(botId);
-      if (mode() === "off" || !bot?.assignedSkills?.length) return own;
+      if (mode() === "off" || !bot) return own;
       const ownNames = new Set(own.map((skill) => skill.name));
-      const shared = resolveBotSkills(botId, bot.assignedSkills)
+      const shared = resolveBotSkills(bot, bot.assignedSkills ?? [])
         .filter((skill) => !ownNames.has(skill.name))
         .map((skill) => {
           const canEdit = editable(botId, skill.name);
@@ -562,8 +570,9 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       if (!self) return { claimed: true, state: "invalid", error: `no shared skill named "${request.name}"`, status: 409 };
       // The forward rename refuses a wider audience, so its undo must too: neither may move a skill other people see.
       const audience = sourceAudience(self, threadId);
+      const departments = readDepartmentSkills(skillsLibraryRoot());
       const wider = bots.filter((other) => other.id !== self.id
-        && (other.assignedSkills?.includes(request.name) === true || (entry.everyBot === true && !librarySkillOptOuts(other.id).has(request.name)))
+        && libraryGrantFor(other, other.assignedSkills ?? [], { departments })(entry) !== null
         && !audienceWithin(other.visibility, audience));
       if (wider.length) {
         return { claimed: true, state: "invalid", status: 409, error: `skill "${request.name}" is also on for ${wider.map((other) => other.name).join(", ")}, which more people can see than can see this conversation — it is not renamed from here` };

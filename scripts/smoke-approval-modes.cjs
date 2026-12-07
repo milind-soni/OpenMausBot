@@ -164,7 +164,8 @@ app.whenReady().then(async () => {
   const future = (await api(`/api/bots/${whole.id}/tasks`, "POST", { title: "Future thread" })).body.task;
   assert.equal(future.approvalMode, "full");
   assert.equal((await api("/api/bots?messages=0")).body.bots.find(bot => bot.id === untouched.id).approvalMode, untouched.approvalMode);
-  const persisted = JSON.parse(readFileSync(join(home, "bots.json"), "utf8")).find(bot => bot.id === whole.id);
+  const { readRegistry } = await import("../server/testing/registry.ts");
+  const persisted = readRegistry(home).bots.find(bot => bot.id === whole.id);
   assert.ok(persisted.tasks.every(task => task.approvalMode === "full"));
   assert.equal(persisted.approvalGrant, undefined);
   const revoked = await coordinator.request(child, whole.id, "ask", { allThreads: true });
