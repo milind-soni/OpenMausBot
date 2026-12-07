@@ -68,6 +68,8 @@ async function replaceFile(current: CurrentFile, bytes: Buffer): Promise<void> {
     const staged = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, current.mode);
     try {
       await staged.writeFile(bytes);
+      // The server's umask filtered the mode it was created with; the file keeps its own.
+      await staged.chmod(current.mode);
       await staged.datasync();
     } finally {
       await staged.close();

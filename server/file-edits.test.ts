@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -158,6 +159,24 @@ describe("hand edits of a bot's file", () => {
     expect([...seen].filter((each) => each.startsWith("torn"))).toEqual([]);
     expect(readFileSync(path, "utf8")).toBe(saved ? after : before);
     expect(readdirSync(workspace)).toEqual(["big.md"]);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the file's own permissions, whatever the server's umask", async () => {
+    const path = file("shared.md", "shared\n");
+    chmodSync(path, 0o664);
+    // A worker thread can't change the umask, so the save runs in its own process.
+    const script = `
+      import { createFileEdits } from ${JSON.stringify(new URL("./file-edits.ts", import.meta.url).href)};
+      process.umask(0o022);
+      const [path, workspace, dir] = process.argv.slice(1);
+      const store = createFileEdits({ dir });
+      const { sha } = await store.open("t_1", path, [workspace]);
+      await store.save({ threadId: "t_1", target: path, roots: [workspace], text: "still shared\\n", base: sha, force: false });
+    `;
+    const child = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", script, path, workspace, dataDir], { encoding: "utf8", timeout: 20_000 });
+    expect(child.status, child.stderr).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe("still shared\n");
+    expect(statSync(path).mode & 0o777).toBe(0o664);
   });
 
   it("saves a file whose name is as long as the folder allows", async () => {
