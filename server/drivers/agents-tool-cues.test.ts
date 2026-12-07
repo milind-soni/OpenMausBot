@@ -31,7 +31,8 @@ describe("toolCues", () => {
     const block = cued({});
     for (const name of ["coordinate_bots", "start_thread", "attach_file", "show_widget", "show_html"]) expect(block).toContain(`\n${name}: `);
     expect(block).toContain("\nshow_widget: numbers over time or across items, or options to choose from.");
-    expect(block).toContain("\nshow_html: a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for;");
+    expect(block).toContain("\nshow_html: a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for.");
+    expect(block).not.toContain("state");
     expect(Buffer.byteLength(block, "utf8")).toBeLessThan(450);
     expect(cued({ OMB_TOOLS_OFF: "pages" })).not.toContain("show_html");
   });

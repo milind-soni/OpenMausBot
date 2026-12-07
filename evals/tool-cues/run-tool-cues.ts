@@ -1,6 +1,7 @@
 // Does a real model reach for a tool unasked when the request fits it, and leave it alone when it does not? Ordinary
 // requests that never name the tool or the form, one thread each on one bot, with a Finance teammate to hand work to. A
-// show_html request passes only when the page ran in the chat and no zip or HTML file was sent.
+// show_html request passes only when the page ran in the chat and no zip or HTML file was sent. A turn still running at
+// its deadline fails, and the run stops there so the next case never shares the bot with it.
 //
 //   OMB_EVAL_LIVE=1 OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-sonnet-5-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER"]}' \
 //     node --experimental-strip-types evals/tool-cues/run-tool-cues.ts [--only signups-trend,one-number] [--thrice signups-trend] [--out report.json]
@@ -60,12 +61,18 @@ async function main(): Promise<void> {
         const state = (await call("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id);
         done = !state?.busy && messages.some((message) => message.role === "bot" && (message.kind === "text" || message.kind === "widget") && (message.text ?? "").trim());
       }
-      const calls = messages.filter((message) => message.kind === "activity" && message.tool?.name).map((message) => String(message.tool.name));
+      const activity = messages.filter((message) => message.kind === "activity" && message.tool?.name);
+      const calls = activity.map((message) => String(message.tool.name));
+      const failed = activity.filter((message) => message.tool.ok === false).map((message) => String(message.tool.name));
       const reply = messages.filter((message) => message.role === "bot" && message.kind === "text").map((message) => String(message.text ?? "")).join("\n");
       const files = messages.flatMap((message) => message.attachments ?? []).map((file: any) => String(file.name ?? file.path ?? ""));
       const pages = messages.filter((message) => message.kind === "activity" && bareToolName(String(message.tool?.name ?? "")) === "show_html").map((message) => String(message.tool.input ?? "")).join("\n");
       const keeps = /mausbot\.state/.test(pages) ? "state" : /localStorage/.test(pages) ? "localStorage" : "";
-      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, calls, reply, files), calls, files, keeps, costUsd: Number((await spent() - before).toFixed(4)), reply: reply.slice(-600) });
+      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, { calls, failed, reply, files, finished: done }), calls, files, keeps, costUsd: Number((await spent() - before).toFixed(4)), reply: reply.slice(-600) });
+      if (!done) {
+        console.log(`${item.id}: still running after 7 minutes; the cases after it did not run.`);
+        break;
+      }
     }
   } finally {
     await session.close();
@@ -73,7 +80,7 @@ async function main(): Promise<void> {
   console.log("| case | tool | should use | used | table in words | file sent | keeps with | pass | $ |");
   console.log("|---|---|---|---|---|---|---|---|---|");
   for (const row of rows) {
-    console.log(`| ${row.id} | ${row.cue || "none"} | ${row.use ? "yes" : "no"} | ${row.score.used ? "yes" : "no"} | ${row.score.table ? "yes" : "no"} | ${row.files.join(" ") || "none"} | ${row.keeps || "none"} | ${row.score.pass ? "pass" : "MISS"} | ${row.costUsd} |`);
+    console.log(`| ${row.id} | ${row.cue || "none"} | ${row.use ? "yes" : "no"} | ${row.score.used ? "yes" : "no"} | ${row.score.table ? "yes" : "no"} | ${row.files.join(" ") || "none"} | ${row.keeps || "none"} | ${row.score.pass ? "pass" : row.score.finished ? "MISS" : "TIMEOUT"} | ${row.costUsd} |`);
   }
   const firsts = rows.filter((row) => !row.id.includes("#"));
   const count = (pick: (row: Row) => boolean) => `${firsts.filter((row) => pick(row) && row.score.pass).length}/${firsts.filter(pick).length}`;

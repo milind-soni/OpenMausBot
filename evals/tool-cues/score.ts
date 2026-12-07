@@ -11,6 +11,17 @@ export interface CueCase {
 }
 
 export const DRAW_TOOLS = ["show_widget", "show_html", "data_show"];
+export const CUED_TOOLS = [...DRAW_TOOLS, "attach_file", "start_thread", "coordinate_bots"];
+
+export interface CueTurn {
+  calls: readonly string[];
+  /** The calls the tool refused or that failed, one entry per failed call. */
+  failed?: readonly string[];
+  reply?: string;
+  files?: readonly string[];
+  /** False when the turn had not ended by the deadline. */
+  finished?: boolean;
+}
 
 export interface CueScore {
   pass: boolean;
@@ -18,18 +29,24 @@ export interface CueScore {
   table: boolean;
   /** A zip or HTML file was sent where the page should run in the chat. */
   file: boolean;
+  finished: boolean;
 }
 
 const MARKDOWN_TABLE = /^\s*\|.*\|\s*\r?\n\s*\|[\s:|-]*-[\s:|-]*\|\s*$/m;
 const PAGE_FILE = /\.(zip|html?)$/i;
 
-export function scoreCue(testCase: Pick<CueCase, "cue" | "use">, calls: readonly string[], reply = "", files: readonly string[] = []): CueScore {
-  const names = calls.map(bareToolName);
+export function scoreCue(testCase: Pick<CueCase, "cue" | "use">, turn: CueTurn): CueScore {
+  const names = turn.calls.map(bareToolName);
+  const failed = (turn.failed ?? []).map(bareToolName);
+  const finished = turn.finished ?? true;
+  const count = (list: readonly string[], name: string) => list.filter((entry) => entry === name).length;
   const used = testCase.cue !== "" && names.includes(testCase.cue);
+  const landed = used && count(names, testCase.cue) > count(failed, testCase.cue);
   const drew = names.some((name) => DRAW_TOOLS.includes(name));
-  const table = MARKDOWN_TABLE.test(reply);
+  const table = MARKDOWN_TABLE.test(turn.reply ?? "");
   const draws = testCase.cue === "" || DRAW_TOOLS.includes(testCase.cue);
-  const file = testCase.cue === "show_html" && files.some((name) => PAGE_FILE.test(name));
-  const pass = testCase.use ? used && !file && !(draws && table) : !used && !(draws && drew);
-  return { pass, used, table, file };
+  const file = testCase.cue === "show_html" && (turn.files ?? []).some((name) => PAGE_FILE.test(name));
+  const cued = testCase.cue === "" && names.some((name) => CUED_TOOLS.includes(name));
+  const pass = finished && (testCase.use ? landed && !file && !(draws && table) : !used && !cued && !(draws && drew));
+  return { pass, used, table, file, finished };
 }
