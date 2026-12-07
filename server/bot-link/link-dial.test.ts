@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { createCoordinator, type Coordinator, type CoordinatorHost } from "../coordinator.ts";
 import { readBody } from "../harness/http.ts";
@@ -35,7 +35,12 @@ const STANDING: Record<string, Partial<SessionRecord>> = {
   moving: { moveIn: "bot-1" },
 };
 
-function place(label: string, kind: PlaceKind) {
+// The Cloud stand-ins here answer over plain http on this machine, which a server takes only under this switch.
+beforeAll(() => { process.env.OMB_TEST_LOOPBACK_CLOUD = "1"; });
+afterAll(() => { delete process.env.OMB_TEST_LOOPBACK_CLOUD; });
+
+/** `id`: the place's identity (its label's own by default), so one set up again at the same address answers as another. */
+function place(label: string, kind: PlaceKind, id = `${label}-environment`) {
   const dir = mkdtempSync(join(tmpdir(), `link-dial-${label}-`));
   const bots = [{ id: `${label}-bot`, name: `${label} bot` }];
   /** Every sign-in this place issued, by its token. */
@@ -69,9 +74,9 @@ function place(label: string, kind: PlaceKind) {
     const one = STANDING[bearer] ? { id: `${bearer}-session`, ...STANDING[bearer] } : issued.get(bearer);
     return { kind: "session", via: "bearer", scopes: ["admin", "client"], session: { id: one?.id ?? "unknown", email: "sam@example.com", ...one } as SessionRecord };
   };
-  async function listen(fetchImpl?: typeof fetch): Promise<string> {
+  async function listen(fetchImpl?: typeof fetch, at = 0): Promise<string> {
     const routes = createBotLinkRoutes({
-      link, dialer, dialers, environmentId: `${label}-environment`, kind, seenMs: 900, power: () => null, single: () => single,
+      link, dialer, dialers, environmentId: id, kind, seenMs: 900, power: () => null, single: () => single,
       local: (who) => who.kind === "loopback", owner: (who) => who.kind === "session" && who.scopes.includes("admin") && who.session.id !== "unknown",
       issue: (_auth, _label, computerId, invite) => {
         const token = `${invite ? "invite" : "link"}-${label}-${++minted}-0123456789`;
@@ -85,7 +90,7 @@ function place(label: string, kind: PlaceKind) {
     http = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       requests.push(`${req.method} ${url.pathname}`);
-      if (url.pathname === "/.well-known/openmausbot/environment") return json(res, 200, { environmentId: answersAs ?? `${label}-environment` });
+      if (url.pathname === "/.well-known/openmausbot/environment") return json(res, 200, { environmentId: answersAs ?? id });
       // What a real server's request layer does first: a link's or a one-time pairing's sign-in reaches its own routes only.
       const who = auth(req);
       if (who.kind === "session") { const narrowed = linkSessionRefusal(who.session, req.method ?? "GET", url.pathname); if (narrowed) return json(res, 403, { error: narrowed }); }
@@ -98,13 +103,13 @@ function place(label: string, kind: PlaceKind) {
         .catch((error) => { if (!res.headersSent) json(res, 500, { error: String(error) }); });
     });
     http.on("connection", (socket) => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
-    await new Promise<void>((resolve) => http!.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => http!.listen(at, "127.0.0.1", resolve));
     port = (http.address() as AddressInfo).port;
     return `http://127.0.0.1:${port}`;
   }
   return {
     label, dir, taken, requests, revoked, get link() { return link; },
-    self: { id: `${label}-environment`, name: label },
+    self: { id, name: label },
     listen,
     shared(on: boolean) { single = !on; },
     answerAs(id: string | undefined) { answersAs = id; },
@@ -113,6 +118,14 @@ function place(label: string, kind: PlaceKind) {
     async fetch(method: string, path: string, body?: unknown, bearer?: string) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { status: response.status, body: await response.json() as Record<string, any> };
+    },
+    /** It stops answering at its address (it is set up again, say). */
+    async stop() {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => { if (http) http.close(() => resolve()); else resolve(); });
+      http = undefined;
+      // Kept-alive connections to it notice they were cut before anything asks there again.
+      await new Promise((resolve) => setTimeout(resolve, 100));
     },
     async close() {
       if (ticker) clearInterval(ticker);
@@ -129,7 +142,7 @@ type Place = ReturnType<typeof place>;
 
 const places: Place[] = [];
 afterEach(async () => { for (const one of places.splice(0)) await one.close(); });
-const make = (label: string, kind: PlaceKind) => { const made = place(label, kind); places.push(made); return made; };
+const make = (label: string, kind: PlaceKind, id?: string) => { const made = place(label, kind, id); places.push(made); return made; };
 
 /** What the owner's app asks My Cloud for, for `server`. */
 const inviteFor = (server: Place) => ({ computer: server.self, name: "My Cloud", kind: "server", invite: true });
@@ -154,6 +167,11 @@ describe("a one-time pairing for a server", () => {
     for (const [method, path] of [["POST", SYNC_PATH], ["GET", STATE_PATH], ["DELETE", PAIR_PATH], ["GET", "/api/bots"]] as const) {
       expect((await cloud.fetch(method, path, method === "POST" ? { ack: 0, frames: [], wait: 0 } : undefined, other)).status, `${method} ${path}`).toBe(403);
     }
+    // Only My Cloud makes them: a server or a computer refuses, for its owner too.
+    const box = make("box", "server"), desk = make("desk", "computer");
+    await box.listen(); await desk.listen();
+    for (const one of [box, desk]) expect((await one.fetch("POST", PAIR_PATH, inviteFor(server), "owner")).status).toBe(403);
+    expect([box.live(), desk.live()]).toEqual([[], []]);
     expect(linkSessionRefusal({ userId: inviteSessionUser("x") }, "POST", PAIR_PATH)).toBeNull();
     expect(linkSessionRefusal({ userId: inviteSessionUser("x") }, "GET", "/api/auth/session")).toMatch(/only pairs one server/u);
   });
@@ -182,6 +200,17 @@ describe("a one-time pairing for a server", () => {
     expect(cloud.link.kindOfLinked(peerKey(server.self.id))).toBe("server");
     expect(cloud.live()).toEqual([paired.token]);
     expect((await cloud.fetch("POST", PAIR_PATH, pairing, third)).status).toBe(403);
+  });
+
+  it("ends one never used when the owner's app unpairs that server", async () => {
+    const cloud = make("cloud", "cloud"), server = make("server", "server"), other = make("other", "server");
+    await cloud.listen();
+    const unused = (await cloud.fetch("POST", PAIR_PATH, inviteFor(server), "owner")).body.invite as string;
+    const kept = (await cloud.fetch("POST", PAIR_PATH, inviteFor(other), "owner")).body.invite as string;
+    expect((await cloud.fetch("DELETE", `${PAIR_PATH}?computer=${server.self.id}`, undefined, "owner")).status).toBe(200);
+    expect(cloud.live()).toEqual([kept]);
+    expect((await cloud.fetch("POST", PAIR_PATH, { computer: server.self, name: "My Cloud", kind: "server" }, unused)).status).toBe(403);
+    expect(cloud.link.on()).toBe(false);
   });
 });
 
@@ -259,8 +288,32 @@ describe("a server links My Cloud when its owner's app asks", () => {
     expect(server.link.on()).toBe(false);
     await until(() => !cloud.link.has(peerKey(server.self.id)), "the Cloud forgets it");
     expect(cloud.live()).toEqual([]);
-    // Only a Cloud's own kind of address.
+    // Only a Cloud's own kind of address: https, and plain http to this machine only under a test's switch.
     expect((await server.fetch("PUT", DIAL_PATH, { on: true, origin: "http://203.0.113.4", invite: await invite(), name: "Box", cloud: cloud.self }, "owner")).status).toBe(400);
+    delete process.env.OMB_TEST_LOOPBACK_CLOUD;
+    try {
+      const plain = await server.fetch("PUT", DIAL_PATH, { on: true, origin: cloudOrigin, invite: await invite(), name: "Box", cloud: cloud.self }, "owner");
+      expect([plain.status, plain.body.error]).toEqual([400, expect.stringContaining("https")]);
+    } finally { process.env.OMB_TEST_LOOPBACK_CLOUD = "1"; }
+    expect(server.link.on()).toBe(false);
+  });
+
+  it("keeps one link to My Cloud: one set up again at the same address replaces it, and off ends every one", async () => {
+    const { cloud, server, cloudOrigin, dial } = await ready();
+    expect((await dial("owner")).status).toBe(200);
+    // My Cloud set up again at the same address: another identity answers there now.
+    await cloud.stop();
+    const again = make("cloud", "cloud", "cloud-set-up-again");
+    await again.listen(undefined, Number(new URL(cloudOrigin).port));
+    const invite = (await again.fetch("POST", PAIR_PATH, inviteFor(server), "owner")).body.invite as string;
+    const on = await server.fetch("PUT", DIAL_PATH, { on: true, origin: cloudOrigin, invite, name: "Box", cloud: { ...again.self, name: "My Cloud" } }, "owner");
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    expect(on.body).toMatchObject({ on: true, place: { id: "cloud-set-up-again" } });
+    expect(server.link.dials().filter((one) => one.cloud).map((one) => one.peer)).toEqual([peerKey("cloud-set-up-again")]);
+    await until(() => server.link.online(peerKey("cloud-set-up-again")), "linked again");
+    expect((await server.fetch("GET", DIAL_PATH, undefined, "owner")).body).toMatchObject({ on: true, needsPairing: false });
+    expect((await server.fetch("PUT", DIAL_PATH, { on: false }, "owner")).body).toEqual({ on: false });
+    expect(server.link.dials()).toEqual([]);
   });
 
   it("takes the app's word on the Cloud's sleep, as how long ago it heard it, for its Cloud's address only", async () => {

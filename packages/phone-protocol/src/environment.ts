@@ -50,7 +50,7 @@ export interface EnvironmentDescriptor {
     /** One person's own place (their Cloud, or a server or computer nobody else signs in to) that takes the link its
      * owner's other places make to it, and holds several such links at once (server/bot-link/protocol.ts, level 3). */
     botLink?: 3;
-    /** Such a place that mints a one-time pairing for one of its owner's servers (POST /api/bot-link/pair with `invite`),
+    /** A person's own Cloud home that mints a one-time pairing for one of its owner's servers (POST /api/bot-link/pair with `invite`),
      * which only that server can use, once, to pair as a server. */
     botLinkInvite?: 1;
     /** A server of one person's own that its owner's app can ask to link My Cloud itself (PUT /api/bot-link/dial). */

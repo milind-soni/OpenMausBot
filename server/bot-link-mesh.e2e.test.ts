@@ -84,7 +84,8 @@ beforeAll(async () => {
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { allPlaces: true, placesWorkTogether: true } }));
   await fx.relaunch({ kill: false });
   // The server: a real `openmausbot serve` whose Claude can run a turn without its shell, scripted.
-  boxFixture = await launchVerificationServer({ FAKE_CLAUDE_VERSION: "2.1.284" }, undefined, undefined, undefined, undefined, { scripted: true });
+  // It asks the Cloud stand-in over plain http on this machine, which only this test switch allows.
+  boxFixture = await launchVerificationServer({ FAKE_CLAUDE_VERSION: "2.1.284", OMB_TEST_LOOPBACK_CLOUD: "1" }, undefined, undefined, undefined, undefined, { scripted: true });
   const url = boxFixture.info.url;
   // `openmausbot pair` on that server, then the link opened in the owner's app: a session of the admin scope.
   const opened = await (await fetch(`${url}/api/auth/pairing`, { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ label: "My desktop" }) })).json() as { code: string };
@@ -188,6 +189,18 @@ it("the server links My Cloud as main brokers it, and their bots hand each other
   await until(() => cloud!.providerTurns().filter((turn) => turn.botId === nova.id).length >= 3, "Nova works for Atlas", hostTimeout(60_000));
   expect(cloud!.providerTurns().filter((turn) => turn.botId === nova.id).at(-1)).toMatchObject({ restricted: true });
   expect((await omb("wait", "--bot", atlas.id, "--task", atlas.activeTaskId, "--timeout", "60")).status).toBe("settled");
+
+  // A secret in what the server's bot answers never reaches My Cloud's bot (what masks it is tested in
+  // server/bot-link/link-crossing.test.ts, with the rest of what such a server keeps back).
+  const novaTurns = () => cloud!.providerTurns().filter((turn) => turn.botId === nova.id);
+  const secret = "AKIAIOSFODNN7MESHTST";
+  boxPlan(atlas.id, { reply: `The bucket key is ${secret}.` });
+  cloud!.plan(nova.id, { steps: [{ tool: "coordinate_bots", arguments: { bot_ids: ["Atlas"], request_key: "bucket", message: "Which key opens the bucket?" } }], reply: "Asked Atlas." }, { reply: "Got it." });
+  expect((await cloud!.api("POST", `/api/bots/${nova.id}/messages`, { text: "Ask Atlas which key opens the bucket.", threadId: nova.threadId })).status).toBe(202);
+  await until(() => novaTurns().length >= 5, "Nova has the bucket answer", hostTimeout(60_000));
+  const answered = JSON.stringify(novaTurns().at(-1));
+  expect(answered).toContain("The bucket key is");
+  expect(answered).not.toContain(secret);
 }, hostTimeout(300_000));
 
 it("refuses every sign-in at the server's dial route but its owner's own, and the owner too once someone else can sign in", async () => {

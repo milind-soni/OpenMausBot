@@ -30,7 +30,8 @@ export const MESH_RETRY_MS = 6 * 60 * 60_000;
 export const MESH_OUTDATED_MS = 24 * 60 * 60_000;
 /** One that did not answer is asked again after this long. */
 export const MESH_UNREACHED_MS = 5 * 60_000;
-/** A brokered link nothing could end is forgotten after this long: My Cloud ends a link unused that long itself. */
+/** How long main keeps trying to end a brokered link it could not end. My Cloud ends such a link itself only once its
+ * server has not used it for as long; one still in use stays there until the person ends it at My Cloud. */
 export const MESH_FORGET_MS = 30 * 24 * 60 * 60_000;
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
