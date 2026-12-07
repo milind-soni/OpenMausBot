@@ -12998,7 +12998,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const requestedPath = typeof body.path === "string" ? body.path : "";
         const requestedName = typeof body.name === "string" ? body.name : undefined;
         try {
-          const vm = await attachmentVmForTurn(internalCapability), level = () => roomTurnLevels.forRequest(threadId, internalCapability.botId, () => sourceApprovalMode(internalCapability.botId, threadId)), outsideReach = outsideReachGate(() => !cloudGuestDriven(threadId) && !botApiThread(threadId) && (linkLimits.held(threadId)?.level(level(), "attach_file") ?? level()) === "full");
+          const vm = await attachmentVmForTurn(internalCapability), level = () => roomTurnLevels.forRequest(threadId, internalCapability.botId, () => sourceApprovalMode(internalCapability.botId, threadId)), outsideReach = outsideReachGate(() => !cloudGuestDriven(threadId) && !botApiThread(threadId) && (linkLimits.held(threadId)?.level(level(), "attach_file") ?? level()) === "full", () => botBox.enabled() || botBox.refusing());
           const outcome = await attachForTurn(internalCapability, MAX_ATTACHED_FILES_PER_TURN, {
             save: () => saveTurnFile(internalCapability, from.id, vm, requestedPath, requestedName, Boolean(internalCapability.roomHandoffId), outsideReach.grant()),
             stillLive: () => internalCapabilityIsActive({ ...internalCapability, ...(vm ? { localVmTarget: vm } : {}) }) &&

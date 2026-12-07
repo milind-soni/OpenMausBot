@@ -13778,7 +13778,7 @@ describe("bot memory API", () => {
         body: JSON.stringify({ path }),
       });
       mkdirSync(workspaceOf(bot.id), { recursive: true });
-      const shared = join(home, "OpenBot", "Shared");
+      const shared = join(home, "Team", "Shared");
       mkdirSync(shared, { recursive: true });
       const old = join(shared, "report.pdf");
       writeFileSync(old, "%PDF-shared");

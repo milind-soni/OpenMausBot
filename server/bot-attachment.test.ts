@@ -391,7 +391,7 @@ describe("saveBotAttachment for a file a turn saved outside its folders", () => 
 
 describe("saveBotAttachment at Full access on a self-hosted install", () => {
   // A folder the person shares, outside the bot's working folder, holding files made long before this turn.
-  const SHARED = join(DATA_ROOT, "OpenBot", "Shared");
+  const SHARED = join(DATA_ROOT, "Team", "Shared");
   const anyReadable = [process.env.OMB_DATA_DIR!];
   const old = join(SHARED, "report.pdf");
   beforeAll(() => {
@@ -427,7 +427,7 @@ describe("saveBotAttachment at Full access on a self-hosted install", () => {
   });
 
   it("keeps a relative path inside the roots", async () => {
-    await expect(saveBotAttachment({ path: "../OpenBot/Shared/report.pdf", roots: [WORK], anyReadable })).rejects.toMatchObject({ status: 403 });
+    await expect(saveBotAttachment({ path: "../Team/Shared/report.pdf", roots: [WORK], anyReadable })).rejects.toMatchObject({ status: 403 });
   });
 });
 
@@ -457,7 +457,7 @@ describe("attachForTurn", () => {
 
   it("does not publish a Full-access save after its conversation leaves Full while the copy is pending", async () => {
     let level = "full";
-    const reach = outsideReachGate(() => level === "full");
+    const reach = outsideReachGate(() => level === "full", () => false);
     const copy = deferred<string>();
     const seen = hooks({ save: () => { reach.grant(); return copy.promise; }, stillLive: () => reach.holds() });
     const pending = attachForTurn({}, 3, seen.hooks);
@@ -470,10 +470,22 @@ describe("attachForTurn", () => {
 
   it("publishes a save that never had Full-access reach after a level change", async () => {
     let level = "ask";
-    const reach = outsideReachGate(() => level === "full");
+    const reach = outsideReachGate(() => level === "full", () => false);
     const seen = hooks({ save: async () => { reach.grant(); level = "full"; return "inside"; }, stillLive: () => reach.holds() });
     await expect(attachForTurn({}, 3, seen.hooks)).resolves.toEqual({ status: "attached", saved: "inside" });
     expect(seen.published).toEqual(["inside"]);
+  });
+
+  it("grants the outside reach at Full access only where turns are not boxed", () => {
+    let boxed = false;
+    const reach = outsideReachGate(() => true, () => boxed);
+    expect(reach.grant()).toBe(true);
+    expect(reach.holds()).toBe(true);
+    boxed = true;
+    expect(reach.holds()).toBe(false);
+    // A boxed Full-access bot never gets it: the server would read for it what its box hides.
+    expect(outsideReachGate(() => true, () => true).grant()).toBe(false);
+    expect(outsideReachGate(() => false, () => false).grant()).toBe(false);
   });
 
   it("holds the cap under parallel calls that are all still copying", async () => {
