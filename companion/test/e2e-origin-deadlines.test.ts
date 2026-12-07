@@ -9,7 +9,7 @@ describe("encrypted streams without an explicit deadline", () => {
   it("uses the same header and body deadlines as the phone relay", async () => {
     const scheduled: number[] = [];
     const real = setTimeout;
-    const spy = vi.spyOn(global, "setTimeout").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+    const spy = vi.spyOn(global, "setTimeout").mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
       if (typeof ms === "number") scheduled.push(ms);
       return real(fn as () => void, ms, ...(args as []));
     }) as typeof setTimeout);
