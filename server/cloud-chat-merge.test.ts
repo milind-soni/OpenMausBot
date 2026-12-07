@@ -96,7 +96,7 @@ describe("planning across bots and rooms", () => {
       surface: { kind: "this-computer" } as never, handedMessages: {}, appliedCompactionId: "x" });
     const desktop = side(
       [{ ...bots[0]!, tasks: [task("main"), carried, task("in-gone-project", { createdAt: 100, projectId: "gone" })] }, { id: "only-here", threadId: "solo", tasks: [task("solo")] }],
-      [{ id: "room", threadId: "r1", tasks: [{ threadId: "r1", title: "Room", createdAt: 1 }, { threadId: "r2", title: "Second", createdAt: 100 }] },
+      [{ id: "room", threadId: "r1", tasks: [{ threadId: "r1", title: "Room", createdAt: 1 }, { threadId: "r2", title: "Second", createdAt: 100, openedByBotId: "ava" }] },
         { id: "room-here", threadId: "r9", tasks: [{ threadId: "r9", title: "Here", createdAt: 1 }] }, { id: "dm-here", threadId: "dm", dm: true }],
       { main: chain(["m1", 1]), new: chain(["n1", 100], ["n2", 101]), "in-gone-project": chain(["g1", 100]), solo: chain(["s1", 5]), r2: chain(["q1", 100]),
         r9: chain(["h1", 5]), dm: chain(["dm1", 5]), r1: chain(["x1", 1]) });
@@ -105,7 +105,7 @@ describe("planning across bots and rooms", () => {
     const added = plan.threads.find((entry) => entry.threadId === "new")!;
     expect(added.task).toEqual({ threadId: "new", title: "Plan", createdAt: 100, projectId: "p1", pinned: true, updatedAt: 101, lastThreadOrderAt: 101, resumeCursors: {}, unread: false });
     expect(plan.threads.find((entry) => entry.threadId === "in-gone-project")!.task).not.toHaveProperty("projectId");
-    expect(plan.threads.find((entry) => entry.threadId === "r2")).toMatchObject({ owner: { kind: "group", id: "room" }, task: { threadId: "r2", title: "Second", updatedAt: 100 } });
+    expect(plan.threads.find((entry) => entry.threadId === "r2")).toMatchObject({ owner: { kind: "group", id: "room" }, task: { threadId: "r2", title: "Second", updatedAt: 100, openedByBotId: "ava" } });
     expect(plan.threads.map((entry) => entry.threadId).sort()).toEqual(["in-gone-project", "new", "r2"]);
   });
 
