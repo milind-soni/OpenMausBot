@@ -194,11 +194,13 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
       if (tunnel !== "up") return failing();
     }
     const server = serverRequests(entry, fetchImpl), get = (route) => server.request("GET", route, { timeoutMs: TIMEOUT_MS }).then(answered);
+    // Who answers there, asked with no sign-in: this window's goes only to the server pinned for that entry.
     let session, described;
-    try { [session, described] = await Promise.all([get("/api/auth/session"), get("/.well-known/openmausbot/environment")]); } catch { return failing(); }
+    try { described = await fetchImpl(`${entry.origin}/.well-known/openmausbot/environment`, { redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" } }).then(answered); } catch { return failing(); }
     const environmentId = described.ok && typeof described.body?.environmentId === "string" && ENVIRONMENT_ID.test(described.body.environmentId) ? described.body.environmentId : null;
     if (!environmentId) return failing();
     if (environmentId === self || (pin && environmentId !== pin)) return { drop: true };
+    try { session = await get("/api/auth/session"); } catch { return failing(); }
     if (refused(session.status)) return pin && last ? stay("signed-out") : { skip: true };
     if (!session.ok) return failing();
     // Through an ssh tunnel a request without this window's sign-in can be answered as the server's own loopback: that

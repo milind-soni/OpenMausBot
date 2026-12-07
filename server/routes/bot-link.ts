@@ -8,7 +8,9 @@
 // Security: pairing needs the owner's session on a place that is one person's own (never a team's or a shared server),
 // and that is asked again on every pairing and exchange: once someone else can sign in, every link that asks this place
 // ends (`single`). A link to an own server or computer asks only an address that keeps its sign-in private (protocol.ts
-// `linkOriginAllowed`).
+// `linkOriginAllowed`). A link through an SSH tunnel asks only while the app says that tunnel is up. A link to a server or
+// a computer ends without a word to its address: the app tells that place itself, over the person's own sign-in, once it
+// read who answers there.
 // The sign-in it issues is good for the link's own routes and nothing else (`linkSessionRefusal`), so the file that keeps
 // it on the computer (bot-link.json, mode 600) is not the person's sign-in to their Cloud. Each computer has its own; one
 // computer's never reads or answers another's work. Turning the link off on either side ends that session.
@@ -21,7 +23,7 @@ import { z } from "zod";
 
 import { createDialers, type Dialer, type Dialers } from "../bot-link/dial.ts";
 import type { BotLink } from "../bot-link/link.ts";
-import { BOTS_PATH, FILE_PATH, LEVEL_HEADER, PAIR_PATH, PROTOCOL_LEVEL, SEEN_MS, STATE_PATH, SYNC_PATH, cloudOriginAllowed, fileWay, levelOf, linkOriginAllowed, peerKey, placeSchema, syncRequest } from "../bot-link/protocol.ts";
+import { BOTS_PATH, FILE_PATH, LEVEL_HEADER, PAIR_PATH, PROTOCOL_LEVEL, SEEN_MS, STATE_PATH, SYNC_PATH, cloudOriginAllowed, fileWay, levelOf, linkOriginAllowed, peerKey, placeSchema, syncRequest, type PlaceKind } from "../bot-link/protocol.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 import { answerAsleep } from "../cloud-power.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -39,12 +41,17 @@ const switchBody = z.union([
   /** `peer`: one link's key (`links[].key`, with or without the `s` a place's key starts with, or `cloud`); without it,
    * every link this place asks. */
   z.object({ on: z.literal(false), peer: z.string().regex(/^(?:cloud|s?[0-9a-f]{8})$/u).optional() }).strict(),
+  /** The app's word on the SSH tunnel one link asks through (`via: "tunnel"`): `up` once the tunnel is up and the server
+   * behind it answered as the one the link was made with, `down` the moment it is not. */
+  z.object({ tunnel: z.enum(["up", "down"]), peer: z.string().regex(/^s?[0-9a-f]{8}$/u) }).strict(),
   /** `heardAt`: when the app heard the word (this computer's clock): an "asleep" older than the Cloud's own answers parks
    * nothing, and an "awake" older than the link's last park starts nothing. */
   z.object({ cloud: z.enum(["asleep", "awake"]), origin, heardAt: z.number().int().nonnegative().optional() }).strict(),
 ]);
-/** `kind`: what the place that asks is, when it is not a computer. */
+/** `kind`: what the place that asks is. A server or a computer is always told; a Cloud takes a pairing that does not
+ * say as a computer's, as apps from before places had kinds send it, unless it says it reads this version. */
 const pairBody = z.object({ computer: placeSchema, name, kind: z.enum(["computer", "server"]).optional() }).strict();
+const KIND_OWED = "send { computer: { id, name }, name, kind: \"computer\" | \"server\" }: say what kind of place is asking.";
 const NOT_OWN = "This place is no longer one person's own, so its links to that person's other places ended.";
 
 /** What marks a session as one computer's link, in the session's `userId`. */
@@ -71,6 +78,8 @@ export interface BotLinkRouteDeps {
   single?(): boolean;
   /** This server's own identity. */
   environmentId: string;
+  /** What this place is. Absent: nothing is asked of a pairing that an older app would not send. */
+  kind?: PlaceKind;
   /** The app on this computer: the only caller of the switch. */
   local(auth: RequestAuth): boolean;
   /** This place is one person's own Cloud or server, and `auth` is that person's session. */
@@ -121,17 +130,23 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
     const status = link.status();
     if (!status.on) return status;
     return { ...status, ...(status.role === "dialer" ? dialer.state() : {}),
-      links: status.links.map((one) => { const asking = one.role === "dialer" ? asks.of(one.key)?.state() : undefined; return asking ? { ...one, asleep: asking.asleep, needsPairing: asking.needsPairing } : one; }) };
+      links: status.links.map((one) => { const asking = one.role === "dialer" ? asks.of(one.key)?.state() : undefined;
+        return asking ? { ...one, asleep: asking.asleep, needsPairing: asking.needsPairing, ...(asking.held !== undefined ? { held: asking.held } : {}), ...(asking.changed ? { changed: true } : {}) } : one; }) };
   };
   /** Links this place asks are turned off: these, or (`all`) every one. Each end is written down before its place is
    * asked, so a server stopped mid-way tells it later (when the app next says it is awake); a Cloud the app says sleeps is
-   * not woken to be told. */
+   * not woken to be told. Security: only a Cloud is told here. A server or a computer ends without a word to its address,
+   * and nothing is kept to say there later: what answers there may not be the place the link was made with (an SSH
+   * tunnel's port while it is down, a server set up again), and the link's sign-in is not sent to it to find out. The app
+   * tells that place itself, over the person's own sign-in there, once it read who answers. */
   const endHere = async (peers: readonly string[], all = false) => {
     const ended: string[] = [];
+    const clouds = new Set(link.dials().filter((one) => one.cloud).map((one) => one.peer));
     for (const peer of peers) {
       const target = link.targetOf(peer), asking = asks.of(peer), sleeping = asking?.state().asleep === true;
       await asking?.stop();
-      if (target && !sleeping) ended.push(target.origin);
+      if (!clouds.has(peer)) link.turnOff(true, peer);
+      else if (target && !sleeping) ended.push(target.origin);
     }
     if (all) link.turnOff(false); else for (const peer of peers) link.turnOff(false, peer);
     asks.tidy();
@@ -159,7 +174,12 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
       if (method === "GET") return json(res, 200, state());
       if (method !== "PUT") { req.resume(); return json(res, 405, { error: "method not allowed" }); }
       const body = switchBody.safeParse(await readBody(req, 16 * 1024));
-      if (!body.success) return json(res, 400, { error: "send { on: true, origin, token, name, cloud: { id, name } }, { on: true, kind, origin, token, name, peer: { id, name }, environmentId }, { on: false, peer? } or { cloud: \"asleep\" | \"awake\", origin }" });
+      if (!body.success) return json(res, 400, { error: "send { on: true, origin, token, name, cloud: { id, name } }, { on: true, kind, origin, token, name, peer: { id, name }, environmentId }, { on: false, peer? }, { tunnel: \"up\" | \"down\", peer } or { cloud: \"asleep\" | \"awake\", origin }" });
+      if ("tunnel" in body.data) {
+        const peer = body.data.peer.replace(/^s/u, ""), asking = link.dials().some((one) => one.peer === peer && one.tunnel) ? asks.of(peer) : null;
+        if (body.data.tunnel === "up") asking?.release(); else asking?.hold();
+        return json(res, 200, state());
+      }
       if (!("on" in body.data)) {
         // The word is one Cloud's: a link to another place is not told it.
         // A word that does not say when the app heard it is too old to act on: nothing is sent or parked for it.
@@ -187,11 +207,14 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
       } else {
         if (body.data.environmentId !== place.id) return json(res, 400, { error: "That place is not the one this link was made for." });
         if (!linkOriginAllowed(body.data.origin)) return json(res, 400, { error: "That place's address must be https, this computer's own, or one inside your Tailscale network." });
+        if (body.data.via && !(body.data.origin.startsWith("http://") && cloudOriginAllowed(body.data.origin))) return json(res, 400, { error: "An SSH tunnel's address is this computer's own." });
       }
       const refused = link.turnOn({ self: { id: deps.environmentId, name: body.data.name }, origin: body.data.origin, token: body.data.token, peer: place,
         ...("cloud" in body.data ? (body.data.account ? { account: body.data.account } : {}) : { kind: body.data.kind, ...(body.data.via ? { via: body.data.via } : {}) }) });
       if (refused) return json(res, 409, { error: refused });
       deps.turnedOn?.();
+      // The app pairs through a tunnel only while it is up, so its word that it is comes with the link.
+      asks.of(key)?.release();
       asks.of(key)?.start();
       // That place is awake (it just paired): an earlier link to it that ended while it could not be told is ended there now.
       void dialer.tellEnded(body.data.origin);
@@ -210,6 +233,9 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
       if (!stillOwn()) { req.resume(); return json(res, 403, { error: NOT_OWN }); }
       const body = pairBody.safeParse(await readBody(req, 16 * 1024));
       if (!body.success) return json(res, 400, { error: "send { computer: { id, name }, name }" });
+      // Security: a place that does not say what it is would be taken for the person's computer, whose work runs here at
+      // the bot's own level (server/bot-link/far-side.ts), so only a pairing an app from before kinds could send goes without.
+      if (!body.data.kind && ((deps.kind && deps.kind !== "cloud") || levelOf(req.headers[LEVEL_HEADER]) >= 3)) return json(res, 400, { error: KIND_OWED });
       if (link.roleOf(peerKey(body.data.computer.id)) === "dialer") return json(res, 409, { error: "This place is linked to that place already, from its own side." });
       const issued = deps.issue(auth, `Bot link · ${body.data.computer.name}`, body.data.computer.id);
       const self = { id: deps.environmentId, name: body.data.name };
