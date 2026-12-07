@@ -664,8 +664,8 @@ export interface OptionCardData extends WaitCardField, ComputerAskField, AccessR
   /** Terminal: no answer came in time, or this proposal went stale while open (revision mismatch or a superseding
    * request). Nothing can answer it; a fresh proposal is needed, and clients must not offer its options. */
   expired?: boolean;
-  /** Stop ended the work that asked: nothing can answer it any more. */
-  stopped?: boolean;
+  /** Stop ended the work that asked: nothing can answer it any more. */ stopped?: boolean;
+  /** OpenMausBot restarted while it was open: nobody answered it, nothing ran, and nothing can answer it any more. */ restarted?: boolean;
   /** Catalog key for held when it is one of the fixed notes. */
   heldCode?: string;
   /** the narrow grant "always allow" remembers for a harness-native card. */

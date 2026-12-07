@@ -54,6 +54,8 @@ export interface BurstManagerDeps {
   postParts(burst: BurstRecord, parts: BurstChild[]): string;
   /** The merged result reached the chat: put it in the person's Inbox too. */
   deliver(burst: BurstRecord, text: string): void;
+  /** What a part the restart cut while it waited on an approval ends with, in place of running again; null when it did not wait. */
+  approvalCut?: (threadId: string) => string | null;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -345,6 +347,10 @@ export function createBurstManager(deps: BurstManagerDeps) {
       const most = burstPartMaxRestarts();
       for (const burst of store.active()) {
         if (burst.phase === "running") {
+          for (const part of store.childrenIn(burst.id, "running")) {
+            const cut = part.threadId ? deps.approvalCut?.(part.threadId) ?? null : null;
+            if (cut !== null) store.settle(burst.id, part.seq, "failed", { error: cut });
+          }
           store.requeueRunning(burst.id, most, cutOffTooOften(most));
           enlist(burst.id);
           const left = store.get(burst.id);

@@ -19,6 +19,7 @@ function settledLabel(row: InboxRow): string {
   if (row.kind !== "ask") return t("common.done");
   const card = row.card;
   if (card?.stopped) return t("ask.settled.stopped");
+  if (card?.restarted) return t("approval.status.restarted");
   if (card?.expired) return t(card.tool ? "approval.status.expired" : "ask.settled.expired");
   if (card?.answered === "allow") return t("approval.status.allowed");
   if (card?.answered === "deny") return t("approval.status.denied");

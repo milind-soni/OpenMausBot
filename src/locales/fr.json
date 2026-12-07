@@ -2931,6 +2931,7 @@
   "skills.import.reason.lfs": "conservé dans le stockage de gros fichiers de GitHub",
   "skills.import.reason.unlisted": "GitHub n'a pas listé le dossier, seul le fichier principal est arrivé",
   "approval.status.timedOut": "Pas de réponse à temps ; rien n’a été exécuté",
+  "approval.status.restarted": "Sans réponse : OpenMausBot a redémarré. Rien n’a été exécuté",
   "secretCard.ref": "{app} le conserve pour un seul usage par ses propres outils. Votre bot ne le voit jamais, et il n’est jamais ajouté au chat.",
   "secretCard.file": "Enregistré dans un fichier privé que les commandes de votre bot peuvent lire pendant 24 heures, puis supprimé. Il n’est jamais ajouté au chat.",
   "secretCard.resumed": "Le bot a repris",

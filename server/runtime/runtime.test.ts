@@ -1746,6 +1746,24 @@ describe("Runtime: a turn cut by the restart after a memory freeze", () => {
     runtime.close();
     store.close();
   });
+
+  it("closes the open approvals of a turn cut a second time, which still fails as before", () => {
+    const store = openRuntimeStore(":memory:");
+    const first = world(undefined, {}, store);
+    first.runtime.begin(beginReq({ id: "root-twice", assignee: { botId: "chief", destination: { kind: "standing_thread", threadId: "twice-chat" } } }));
+    first.runtime.close();
+    const second = new Runtime(store, fakeRunner(() => "hold"), { clock: fakeClock() });
+    second.open(); second.tick(); second.close();
+    expect(store.get("root-twice")).toMatchObject({ status: "running", restart: "rerun" });
+
+    const closed: string[] = [];
+    const third = new Runtime(store, fakeRunner(() => "hold"), { clock: fakeClock(), restartCut: () => null, closeCutAsks: (threadId) => { closed.push(threadId); } });
+    third.open();
+    expect(store.get("root-twice")).toMatchObject({ status: "failed", outcome: "interrupted" });
+    expect(closed).toEqual(["twice-chat"]);
+    third.close();
+    store.close();
+  });
 });
 
 describe("Runtime: a settlement the store refused is retried, not lost", () => {

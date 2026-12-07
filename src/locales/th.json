@@ -1152,6 +1152,7 @@
   "approval.status.byReaction": "ด้วยรีแอ็กชัน",
   "approval.status.expired": "หมดอายุแล้ว ขอข้อเสนอใหม่",
   "approval.status.timedOut": "ไม่มีคำตอบทันเวลา จึงไม่ได้รัน",
+  "approval.status.restarted": "ไม่ได้ตอบ: OpenMausBot เริ่มใหม่ จึงไม่ได้ทำงาน",
   "approval.status.waitingConfirmation": "รอการยืนยันจากคุณด้านล่าง",
   "approval.status.waitingAnswer": "รอคำตอบจากคุณด้านล่าง",
   "approval.status.modelChanged": "เปลี่ยนโมเดลเริ่มต้นแล้ว",

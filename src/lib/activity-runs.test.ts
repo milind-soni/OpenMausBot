@@ -4,6 +4,7 @@ import { describeRun, groupActivityRuns, groupTranscript, isRecoveryActivity, is
 import { setLocale } from "./i18n";
 import { toolStepLabel } from "./tool-step-label";
 import type { Message } from "@/state/store";
+import { resumedLineTool } from "../../server/restart-asks";
 
 let seq = 0;
 const tool = (name: string, ok = true): Message =>
@@ -102,6 +103,17 @@ describe("groupActivityRuns", () => {
       const items = group(messages);
       expect(items.map(item => item.kind)).toEqual(["run", "message", "run"]);
       expect(items[1]).toEqual({ kind: "message", message: notice });
+    }
+  });
+
+  it("shows the pick-up line after a restart as a notice in the person's language", () => {
+    const line: Message = { ...tool("x"), tool: resumedLineTool() };
+    expect(statusActivity(line)).toEqual({ kind: "notice", text: "Resuming after a restart" });
+    setLocale("pt-br");
+    try {
+      expect(statusActivity(line)?.text).toBe("Retomando após uma reinicialização");
+    } finally {
+      setLocale("en");
     }
   });
 

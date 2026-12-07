@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "@/lib/i18n";
-import { StoreProvider, type Bot, type Message } from "@/state/store";
-import { ApprovalCard } from "./ApprovalCard";
+import { StoreProvider, type Bot, type Message, type OptionCardData } from "@/state/store";
+import { ApprovalCard, approvalCardOutcome } from "./ApprovalCard";
 import {
   PendingApprovalActions,
   PendingApprovalPanel,
@@ -41,6 +41,15 @@ function commandApproval(answered?: "allow" | "deny"): { message: Message; pendi
 
 afterEach(() => {
   setLocale("en");
+});
+
+describe("an approval card open when OpenMausBot restarted", () => {
+  it("says nobody answered it, never that it was denied", () => {
+    const card: OptionCardData = { title: "Approval needed", subtitle: "rm -rf sample-build", options: [], requestId: "r1", requestType: "permission", tool: "Bash", dismissed: true, expired: true, restarted: true };
+    expect(approvalCardOutcome(card)).toBe("Not answered: OpenMausBot restarted. It did not run");
+    setLocale("pt-br");
+    expect(approvalCardOutcome(card)).toBe("Sem resposta: o OpenMausBot reiniciou. Não foi executado");
+  });
 });
 
 describe("German approval cards", () => {

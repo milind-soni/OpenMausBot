@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import { isRoutineProblemRun } from "../shared/routines.ts";
 import { ROUTINE_SUPERSEDED } from "./routine-execution.ts";
+import { WAITING_AT_RESTART } from "./restart-asks.ts";
 import { noStartSpacing } from "./routine-no-start.ts";
 import { RUN_PROGRESS_WINDOW_MS } from "./routine-progress-save.ts";
 import {
@@ -1680,6 +1681,23 @@ describe("RoutineManager", () => {
     h.setNow(routine.nextRunAt! + 60_000);
     await reloaded.tick();
     expect(h.started.map((turn) => turn.threadId)).toEqual(["thread-1"]);
+  });
+
+  it("fails a run the restart cut while it waited on an approval, with the restart's line, instead of starting it again", async () => {
+    const h = harness();
+    const routine = h.manager.create({ name: "Prices", prompt: "Check the prices page", botId: "maus-1", schedule: { type: "once", at: new Date(2026, 7, 17, 8, 5).getTime() } });
+    h.setNow(routine.nextRunAt!);
+    await h.manager.tick();
+    h.manager.handleRuntimeEvent({ eventId: "opened-1", provider: "fake", threadId: "thread-1", requestId: "req-1", createdAt: new Date(0).toISOString(),
+      type: "request.opened", requestType: "permission", tool: "Bash", summary: "rm -rf build" });
+    expect(h.manager.listRuns()[0]!.status).toBe("waiting");
+    h.manager.stop();
+    const asked: string[] = [];
+    h.options.restartCut = (threadId) => { asked.push(threadId); return null; };
+    const reloaded = new RoutineManager(h.options);
+    expect(asked).toEqual(["thread-1"]);
+    expect(reloaded.listRuns()).toMatchObject([{ routineId: routine.id, status: "failed", threadId: "thread-1", error: WAITING_AT_RESTART }]);
+    expect(reloaded.listRuns()[0]!.retried).toBeUndefined();
   });
 
   it("keeps a run that waits on teammates' hand-offs waiting through the restart after a memory freeze", async () => {

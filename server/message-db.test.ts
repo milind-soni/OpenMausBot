@@ -17,6 +17,7 @@ import { closeMessageDb,
   latestMessageAts,
   latestPersonLineAts,
   optionCardsForTools,
+  outboundCards,
   openCardRows,
   logNotification,
   openRescueMessages,
@@ -620,6 +621,15 @@ describe("start-up reads on their indexes", () => {
     expect(optionCardsForTools(["your_computer"])).toEqual([{ threadId: "b", messageId: "second" }, { threadId: "a", messageId: "first" }]);
     expect(optionCardsForTools(["your_computer", "ask_peer"]).map((row) => row.messageId)).toEqual(["second", "first", "other"]);
     expect(optionCardsForTools([])).toEqual([]);
+  });
+
+  it("finds the Send on your behalf? cards, oldest first, and no other option card", () => {
+    const card = (id: string, at: number, outbound: boolean): Message => ({ ...msg(id, "", { at, role: "bot" }), kind: "options",
+      card: { title: "Send on your behalf?", subtitle: "", options: ["Allow", "Deny"], requestId: id, tool: "gmail_send", ...(outbound ? { outboundRequest: { tool: "gmail_send", app: "Gmail", calls: [] } } : {}) } as Message["card"] });
+    insertMessage("b", card("second", 20, true));
+    insertMessage("a", card("first", 10, true));
+    insertMessage("a", card("plain", 30, false));
+    expect(outboundCards()).toEqual([{ threadId: "b", messageId: "second" }, { threadId: "a", messageId: "first" }]);
   });
 
   it("says which open card is an automation's copy of another one", () => {

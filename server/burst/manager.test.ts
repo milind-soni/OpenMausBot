@@ -347,6 +347,23 @@ describe("after a restart", () => {
     restarted.close();
   });
 
+  it("fails a part that waited on an approval when the restart cut it, with the given line, and runs only the others again", () => {
+    const one = fresh({ limits: { parallel: 2, maxTasks: 50, smallPlan: false } });
+    const { manager, started, store } = one;
+    const { burstId } = one.propose(items(2));
+    manager.run(burstId);
+    const line = "Was waiting on you when OpenMausBot restarted.";
+    const restarted = createBurstManager({ store, limits: () => ({ parallel: 2, maxTasks: 50, smallPlan: false }), hasRoom: () => true,
+      openThread: () => "thread-new", startChild: async (burst, child, text, done) => { started.push({ burst, child, text, done }); }, stopChild: () => {},
+      startMerge: async () => true, draw: () => undefined, postParts: () => "", deliver: () => {}, log: () => {},
+      approvalCut: (threadId) => (threadId === "thread-1" ? line : null) });
+    started.length = 0;
+    restarted.recover();
+    expect(started.map((run) => run.child.threadId)).toEqual(["thread-2"]);
+    expect(store.childrenIn(burstId, "failed")).toMatchObject([{ threadId: "thread-1", error: line }]);
+    restarted.close();
+  });
+
   it("in a crash loop, starts a part or its merge at most OMB_BURST_PART_MAX_RESTARTS more times, then fails the part with one line and posts what is left", () => {
     const one = fresh({ limits: { parallel: 2, maxTasks: 50, smallPlan: false } });
     const { manager, started, store } = one;
