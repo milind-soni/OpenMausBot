@@ -317,6 +317,26 @@ describe("how many requests a local server may take at once", () => {
       fixture.counting = false;
     }
   });
+
+  it("shows the concurrency control when only the built-in instance URL is set", () => {
+    fixture.values = [];
+    vi.stubGlobal("window", {});
+    vi.spyOn(store, "useStore").mockReturnValue({
+      state: {
+        ...store.initialState,
+        config: { openaiCompat: { url: "" } } as unknown as store.ConfigStatus,
+        instances: [instance("openaiCompat", "Other (OpenAI-compatible)", { url: "http://127.0.0.1:11434/v1" })],
+      },
+      dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn(),
+    });
+    fixture.counting = true;
+    fixture.index = 0;
+    try {
+      expect(concurrencyPicker(BuiltInReplyWait())).toBeTruthy();
+    } finally {
+      fixture.counting = false;
+    }
+  });
 });
 
 describe("LM Studio and Bionic setup", () => {

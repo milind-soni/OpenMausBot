@@ -103,8 +103,9 @@ export function BuiltInReplyWait() {
   const [error, setError] = useState<string | null>(null);
   const server = useStoreSelector((state) => state.instances.find((instance) => instance.instanceId === "openaiCompat" && instance.driverKind === "openai-compat"));
   const workspaceUrl = useStoreSelector((state) => state.config?.openaiCompat?.url);
-  if (!server || !workspaceUrl) return null;
-  const local = localModelServer(server, server.url ?? workspaceUrl);
+  const address = server?.url || workspaceUrl;
+  if (!server || !address) return null;
+  const local = localModelServer(server, address);
   const pick = (settings: { replyWaitMinutes?: number | null; localConcurrency?: number | null }) => {
     if (busy) return;
     setBusy(true);
