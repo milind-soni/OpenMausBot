@@ -271,6 +271,8 @@ function withHeldGoModels(
   if (!held.length) return catalog;
   // The startup cache asks about the very object it is handed, so the merged copy is the one marked.
   const merged = { ...catalog, options: [...catalog.options, ...held] };
+  const prices = catalogPrices.get(catalog);
+  if (prices) catalogPrices.set(merged, prices);
   unconfirmedModelCatalog(merged);
   return merged;
 }

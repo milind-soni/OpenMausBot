@@ -7,11 +7,12 @@ import { DATA_DIR } from "./config.ts";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, SendTurnInput } from "./contracts.ts";
 import { createAcpDriver, type AcpSupport } from "./drivers/acp/core.ts";
 import { createOpenCodeDriver } from "./drivers/acp/opencode-go.ts";
+import { keepOpenCodeModelsFresh } from "./drivers/acp/opencode-model-refresh.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
 import * as procs from "./procs.ts";
 import { holdUntilFirstEngineRead, holdUntilStartupRead } from "./first-engine-read.ts";
 import { CodexDriver } from "./drivers/codex.ts";
-import { openStartupModelCatalog, readStartupModelCache, startupRefreshNow, startupRefreshTurn, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, carryModelReadMarks, modelReadFailed, modelReadHasFailed, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
+import { openStartupModelCatalog, readStartupModelCache, startupRefreshNow, startupRefreshTurn, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, SMALL_BOX_CATALOG_WAIT_MS, carryModelReadMarks, modelReadFailed, modelReadHasFailed, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
 import * as startupModelCatalog from "./startup-model-catalog.ts";
 
 /** A box above the small line, whatever machine runs the tests: the small box's own paths are tested with explicit sizes. */
@@ -425,6 +426,151 @@ describe("startup model catalogs", () => {
     } finally {
       await registry.disposeAll();
       rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("reads again when opencode.json is saved while that list's own read is still running", async () => {
+    seedBots();
+    const instanceId = "opencode-live-during-read";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const modelId = "bailian/qwen4-max";
+    const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
+    const gate = deferredCatalog();
+    let calls = 0;
+    const loadCatalog = vi.fn(async () => {
+      calls += 1;
+      return calls === 1 ? gate.promise : withNew;
+    });
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-during-read-"));
+    const registry = new ProviderRegistry([driver]);
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = async () => (await registry.describe({ reuse: { ms: 60_000, changed() {} } })).find((row) => row.instanceId === instanceId)?.models;
+      const seen = checkedAt / 1000 + 2;
+      utimesSync(configPath, seen, seen);
+      const picker = listed();
+      await vi.waitFor(() => expect(calls).toBe(1));
+      // A real save while this list's read is still open: its mtime is after the read began.
+      writeFileSync(configPath, JSON.stringify({ provider: { bailian: { models: { "qwen4-max": {} } } } }));
+      gate.release(CACHED);
+      expect((await picker)?.options.map(({ id }) => id)).toContain(modelId);
+      expect(calls).toBe(2);
+      await listed();
+      expect(calls).toBe(2);
+    } finally {
+      gate.release(CACHED);
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a future-dated opencode.json again when a read ends on an earlier covered mtime", async () => {
+    seedBots();
+    const instanceId = "opencode-live-covered-mtime";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const modelId = "bailian/qwen4-max";
+    const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
+    const gate = deferredCatalog();
+    let calls = 0;
+    const loadCatalog = vi.fn(async () => {
+      calls += 1;
+      if (calls === 2) return gate.promise;
+      return calls === 1 ? CACHED : withNew;
+    });
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-covered-mtime-"));
+    const registry = new ProviderRegistry([driver]);
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = async () => (await registry.describe({ reuse: { ms: 60_000, changed() {} } })).find((row) => row.instanceId === instanceId)?.models;
+      const future = Date.now() / 1000 + 3_600;
+      utimesSync(configPath, future, future);
+      await listed();
+      expect(calls).toBe(1);
+      const further = Date.now() / 1000 + 7_200;
+      utimesSync(configPath, further, further);
+      const during = listed();
+      await vi.waitFor(() => expect(calls).toBe(2));
+      utimesSync(configPath, future, future);
+      gate.release(CACHED);
+      expect((await during)?.options.map(({ id }) => id)).toContain(modelId);
+      expect(calls).toBe(3);
+    } finally {
+      gate.release(CACHED);
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("starts a queued startup refresh from a model list without waiting out the small-box start-up read", async () => {
+    vi.useFakeTimers();
+    const releaseFirst = holdUntilFirstEngineRead();
+    const releaseStartup = holdUntilStartupRead();
+    let instance: ProviderInstance | undefined;
+    let listed: Promise<void> | undefined;
+    try {
+      seedBots();
+      const instanceId = "opencode-small-box-list";
+      const checkedAt = Date.now() - 60_000;
+      writeStartupModelCache(instanceId, CACHED, { checkedAt });
+      let reads = 0;
+      const opened = await openStartupModelCatalog({
+        instanceId,
+        use: () => {},
+        current: () => CACHED,
+        refresh: async () => { reads += 1; },
+        modelConfigMtimeMs: () => Date.now() - 30_000,
+        small: true,
+      });
+      expect(reads).toBe(0);
+      instance = {
+        instanceId,
+        driverKind: "opencodeGo",
+        displayName: "OpenCode",
+        enabled: true,
+        models: CACHED,
+        startupModelRefresh: opened!.pending,
+        refreshModels: async () => { reads += 1; },
+        snapshot: async () => ({ state: "available", version: "0" }),
+        dispose: async () => {},
+        adapter: { provider: "opencodeGo", capabilities: { sessionModelSwitch: "unsupported" }, sendTurn: async () => ({ turnId: "t" }) },
+      } as unknown as ProviderInstance;
+      const prepare = keepOpenCodeModelsFresh(instance, instanceId, {
+        everyMs: Infinity,
+        configMtimeMs: () => Date.now() - 30_000,
+      });
+      releaseFirst();
+      listed = prepare();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(reads).toBe(1);
+      await listed;
+      expect(reads).toBe(1);
+    } finally {
+      releaseFirst();
+      releaseStartup();
+      await vi.advanceTimersByTimeAsync(SMALL_BOX_CATALOG_WAIT_MS);
+      await listed?.catch(() => {});
+      await instance?.dispose();
+      vi.useRealTimers();
     }
   });
 

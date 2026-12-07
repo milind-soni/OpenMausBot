@@ -5,7 +5,7 @@ import { openCodeModelId } from "../../../shared/opencode-model-id.ts";
 import { writeFileAtomic } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
-import { modelReadHasFailed, modelReadIsUnconfirmed, notedStartupModelCheckedAt, readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
+import { modelReadHasFailed, modelReadIsUnconfirmed, notedStartupModelCheckedAt, readStartupModelCacheEntry, startupRefreshNow } from "../../startup-model-catalog.ts";
 import { modelReadBeganAt } from "./model-catalog.ts";
 import { declareOpenCodeModels } from "./opencode-typed-model.ts";
 
@@ -222,7 +222,7 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
         confirmed = !modelReadHasFailed(instance.models) && !modelReadIsUnconfirmed(instance.models);
         // A read started here, with the file unchanged until it returned, read this file even when its mtime is ahead
         // of the clock. That mtime stays off `covered`: a later save can be dated earlier than a future-dated file.
-        if (confirmed && startedHere && mtime() === seen) coveredMtime = seen;
+        if (confirmed && startedHere) coveredMtime = mtime() === seen ? seen : null;
       } catch {}
       if (inflight === entry) inflight = null;
       if (confirmed) {
@@ -234,11 +234,11 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     return entry;
   };
 
-  /** Awaits `running`. When it began before `edited`, its catalog does not cover that edit: checks again, which reads
-   * once more unless the retry wait after a failed or unconfirmed read is running. */
-  const followUp = async (running: { done: Promise<void>; seen: number }, edited: number, again: boolean): Promise<void> => {
+  /** Awaits `running`. When it began before the config's mtime now, its catalog does not cover that save: checks
+   * again, which reads once more unless the retry wait after a failed or unconfirmed read is running. */
+  const followUp = async (running: { done: Promise<void>; seen: number }, again: boolean): Promise<void> => {
     await running.done;
-    if (again && running.seen < edited && !disposed) return refreshIfEdited(false);
+    if (again && running.seen < mtime() && !disposed) return refreshIfEdited(false);
   };
 
   /** `again`: this call may follow up once on a read that began before the edit. So one list starts at most two reads. */
@@ -250,12 +250,13 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     if (covered !== null && !(edited > covered)) return;
     if (now() < retryAt) return;
     const running = inflight;
-    if (running) return followUp(running, edited, again);
+    if (running) return followUp(running, again);
     if (!startupAwaited && instance.startupModelRefresh) {
-      // The start-up read is not in `inflight`: judge it by when it began.
+      // The start-up read is not in `inflight`: judge it by when it began. A list inside that read waits on the
+      // gate the refresh itself waits on, so a queued refresh starts before this await.
       startupAwaited = true;
       const startupSeen = beganBefore(edited);
-      await instance.startupModelRefresh.catch(() => {});
+      await startupRefreshNow(instance.startupModelRefresh).catch(() => {});
       if (disposed) return;
       // The start-up read may have saved a newer list.
       syncCovered();
@@ -263,10 +264,10 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
       if (covered !== null && !(edited > covered)) return;
       if (startupSeen < edited && again) return refreshIfEdited(false);
       const started = inflight;
-      if (started) return followUp(started, edited, again);
+      if (started) return followUp(started, again);
     }
     if (now() < retryAt) return;
-    return followUp(read(mtime()), edited, again);
+    return followUp(read(mtime()), again);
   };
 
   const refreshWhenDue = () => {
