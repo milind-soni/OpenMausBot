@@ -12,15 +12,35 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { createLinkMux, LINK_ASLEEP } from "../electron/device-link-protocol.mjs";
+import { createLinkMux, LINK_ASLEEP, MAX_STREAMS, STREAM_WINDOW } from "../electron/device-link-protocol.mjs";
 import { formatNetworkSite, networkHost, parseNetworkSite, siteMatches } from "../shared/network-sites.ts";
 
 const VERSION = "1";
 const LINK_REMOVED = 4003;
+/** This program's own code for a link whose Cloud left too much unread (see MAX_UNSENT). */
+const LINK_UNREAD = 1008;
 const CONNECT_MS = 10_000, PING_MS = 20_000, SILENT_MS = 60_000, ASLEEP_MS = 150_000, BACKOFF_MAX_MS = 60_000;
-/** Bytes waiting to go to a Cloud that isn't reading them: past this the link ends rather than holding more. Credit
- * windows keep honest traffic far below it (each stream's bytes wait for room before they are read). */
-export const MAX_UNSENT = 8 * 1024 * 1024;
+/** What may wait to go to a Cloud that isn't reading it, past which the program stops rather than hold more: bytes, plus
+ * MESSAGE_COST for each message (a short answer costs the runtime far more than its bytes). Honest traffic stays below
+ * it: each stream's bytes wait for the Cloud's room, so at most a window per stream is unsent. */
+export const MAX_UNSENT = MAX_STREAMS * STREAM_WINDOW + 8 * 1024 * 1024;
+export const MESSAGE_COST = 512;
+
+/** Counts what waits unsent on one link: `fits(buffered, size)` is whether a message of `size` bytes may be sent now,
+ * given the WebSocket's `bufferedAmount`, and counts it if so. */
+export function unsentMeter(limit = MAX_UNSENT) {
+  let sent = 0, head = 0;
+  const ends = [];
+  return (buffered, size) => {
+    const flushed = sent - buffered;
+    while (head < ends.length && ends[head] <= flushed) head++;
+    if (head > 1024 && head * 2 > ends.length) { ends.splice(0, head); head = 0; }
+    if (buffered + size + (ends.length - head + 1) * MESSAGE_COST > limit) return false;
+    sent += size;
+    ends.push(sent);
+    return true;
+  };
+}
 
 const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
 /** A host the Cloud sent, safe to print: control and non-ASCII characters escaped, and never longer than a name. */
@@ -70,6 +90,7 @@ function link(config) {
     const ws = new WebSocket(url, { headers: { "x-omb-connector-secret": config.secret } });
     ws.binaryType = "arraybuffer";
     let heard = Date.now(), opened = false, over = false;
+    const fits = unsentMeter();
     const end = (code) => {
       if (over) return;
       over = true;
@@ -80,7 +101,7 @@ function link(config) {
     const send = (frame) => {
       if (over || ws.readyState !== WebSocket.OPEN) return;
       // A Cloud that keeps asking and never reads the answers: the link ends instead of holding them all here.
-      if (ws.bufferedAmount > MAX_UNSENT) { log("the Cloud is not reading this connector's answers"); ws.close(); end(1008); return; }
+      if (!fits(ws.bufferedAmount, typeof frame === "string" ? Buffer.byteLength(frame) : frame.length)) { ws.close(); end(LINK_UNREAD); return; }
       ws.send(frame);
     };
     const mux = createLinkMux({ send, accept: (target) => acceptTarget(config.allow, target) });
@@ -133,6 +154,9 @@ export async function main(argv = process.argv.slice(2)) {
   for (let wait = 2_000; ;) {
     const ended = await link(config);
     if (ended.code === LINK_REMOVED) stop("An admin removed this connector. Ask for a new code to connect again.");
+    // The runtime's WebSocket cannot drop a connection whose close the Cloud never reads, so dialling again would keep
+    // each one (and what waits in it) open here: the program stops instead, and its service manager starts it afresh.
+    if (ended.code === LINK_UNREAD) stop("The Cloud kept asking without reading this connector's answers, so it stopped rather than hold them. Start it again to reconnect.");
     if (!ended.opened && await refused(config)) stop("The Cloud refused this connector: it was removed, or its secret changed. Ask an admin for a new code.");
     if (ended.code === LINK_ASLEEP) { log("the Cloud is asleep; trying again in a few minutes"); await new Promise((resolve) => setTimeout(resolve, ASLEEP_MS)); wait = 2_000; continue; }
     if (ended.opened) wait = 2_000;

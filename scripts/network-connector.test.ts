@@ -12,7 +12,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { networkConnectorScript } from "../server/network-connector-script.ts";
 import { hostTimeout } from "../server/testing/host-timeout.ts";
-import { acceptTarget, allowed, MAX_UNSENT, shown } from "./network-connector.mjs";
+import { acceptTarget, allowed, MAX_UNSENT, MESSAGE_COST, shown, unsentMeter } from "./network-connector.mjs";
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); });
@@ -56,6 +56,19 @@ it("connects the address it checked, never the host as the Cloud sent it", async
   expect(await acceptTarget(allow, { host: "10.10.10.5.", port: 80 }, fake, noLookup)).toEqual({ failed: "refused" });
   expect(await acceptTarget(allow, { host: "SnipeIT.corp", port: 443 }, fake, noLookup)).toEqual({ failed: "refused" });
   expect(asked).toEqual(["10.10.10.5", "snipeit.corp"]);
+});
+
+it("counts what waits unsent as bytes plus a share per message, and forgets what the WebSocket has sent", () => {
+  const fits = unsentMeter(10 * MESSAGE_COST);
+  for (let i = 0; i < 9; i++) expect(fits(i * 10, 10), `message ${i}`).toBe(true);
+  expect(fits(90, 10), "ten short messages waiting is over the limit, though they are only 100 bytes").toBe(false);
+  expect(fits(0, 10), "once the WebSocket sent them all there is room again").toBe(true);
+  // Nothing sent yet: full chunks fit up to a window on every stream and a little more, then no more.
+  const big = unsentMeter(MAX_UNSENT);
+  let chunks = 0;
+  while (big(chunks * 65_536, 65_536)) chunks++;
+  expect(chunks).toBeGreaterThan(MAX_UNSENT / 65_536 - 16);
+  expect(chunks).toBeGreaterThanOrEqual(128 * 4);
 });
 
 it("prints a host the Cloud sent with its control characters escaped", () => {
@@ -107,7 +120,7 @@ const listening = async (server: Server | TcpServer) => {
   return (server.address() as AddressInfo).port;
 };
 
-it("ends a link whose Cloud keeps asking and never reads the answers, instead of holding them all", async () => {
+it("stops when its Cloud keeps asking and never reads the answers, instead of holding them all", async () => {
   // A Cloud that floods stream openings (each answered with a refusal) and never reads a byte back.
   const links: Socket[] = [];
   const server = createHttpServer();
@@ -119,7 +132,7 @@ it("ends a link whose Cloud keeps asking and never reads the answers, instead of
     socket.on("error", () => {});
     let id = 0;
     const pump = () => {
-      if (socket.destroyed || id >= 2_000_000) return;
+      if (socket.destroyed || id >= 4_000_000) return;
       const frames: Buffer[] = [];
       for (let i = 0; i < 5_000; i++) {
         const body = Buffer.from(JSON.stringify({ t: "open", id: ++id, chrome: true }));
@@ -134,9 +147,10 @@ it("ends a link whose Cloud keeps asking and never reads the answers, instead of
   const dir = temp();
   writeFileSync(join(dir, "network-connector.json"), JSON.stringify({ cloud: `http://127.0.0.1:${port}`, id: "nc_aaaaaaaaaaaa", secret: "s", name: "Flood", allow: ["127.0.0.1:9"] }));
   const run = await program(dir);
-  await expect.poll(run.output, { timeout: 30_000, interval: 100 }).toContain("the Cloud is not reading this connector's answers");
-  await expect.poll(run.output, { timeout: 10_000, interval: 100 }).toMatch(/link ended \(1008\)/);
-  expect(MAX_UNSENT).toBe(8 * 1024 * 1024);
+  expect(await run.exited).toBe(1);
+  expect(run.output()).toContain("The Cloud kept asking without reading this connector's answers");
+  expect(links, "it did not dial again").toHaveLength(1);
+  expect(MAX_UNSENT).toBe(40 * 1024 * 1024);
 }, hostTimeout(60_000));
 
 it("enrols without following a redirect, and leaves the saved secret readable only by its owner", async () => {

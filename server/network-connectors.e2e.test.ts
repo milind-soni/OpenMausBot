@@ -117,6 +117,11 @@ it("enrols once, carries a bot's HTTP and CONNECT to listed sites inside the net
 
   expect(await viaGate(`http://localhost:${insidePort}/api/hardware?limit=1`)).toEqual({ status: 200, body: "inside: GET /api/hardware?limit=1" });
   expect(await tunnel(`localhost:${echoPort}`, "hello through the office")).toEqual({ status: "HTTP/1.1 200 Connection Established", echoed: "hello through the office" });
+  // Several windows, in full-size frames both ways, come back whole and in order.
+  const big = Array.from({ length: 1024 * 1024 / 8 }, (_, i) => String(i % 10_000_000).padStart(8, "0")).join("");
+  const bigEcho = await tunnel(`localhost:${echoPort}`, big);
+  expect(bigEcho.echoed.length).toBe(big.length);
+  expect(bigEcho.echoed === big, "1 MiB echoed intact").toBe(true);
   expect(resolved, "a routed name is never resolved on the Cloud").toEqual([]);
 
   // Nothing listens on the third site inside: the connector says so.
