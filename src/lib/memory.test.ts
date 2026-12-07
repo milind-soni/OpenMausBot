@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   capacityStatus,
+  memoryLimitLabel,
   fileManagerLabel,
   formatBytes,
   journalSource,
@@ -81,6 +82,14 @@ describe("capacityStatus", () => {
 
   it("does not divide by a zero budget", () => {
     expect(capacityStatus(index({ maxLines: 0, maxBytes: 0 })).lineShare).toBe(0);
+  });
+});
+
+describe("memoryLimitLabel", () => {
+  it("stays quiet until memory is past the limit the bot loads", () => {
+    expect(memoryLimitLabel(index())).toBeNull();
+    expect(memoryLimitLabel(index({ lines: 160 }))).toBeNull();
+    expect(memoryLimitLabel(index({ lines: 260, loadedLines: 200, truncated: true }))).toContain("not being loaded");
   });
 });
 
