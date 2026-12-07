@@ -3845,7 +3845,7 @@ button:disabled.bg-danger {
   -webkit-app-region: no-drag;
 }
 
-/* Simple's sidebar in the window frame: Search and New sit in its top corner
+/* Simple's sidebar in the window frame: Inbox, Search and New sit in its top corner
    (Sidebar's corner row), and the bot tiles rise beside them while their first
    row leaves the corner free (SidebarTileGrid measures it). */
 [data-sidebar-top-row="corner"] + [data-sidebar-tiles][data-beside-corner] {
