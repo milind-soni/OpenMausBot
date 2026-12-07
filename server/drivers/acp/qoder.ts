@@ -24,7 +24,8 @@ const AGENT_DEFAULT = { id: "agent-default", label: "Qoder default" };
 const MODELS: ModelCatalog = { default: AGENT_DEFAULT.id, options: [AGENT_DEFAULT] };
 const SPAWN_ARGS = ["--acp"];
 const SIGN_IN = "qodercli login";
-const LOGIN_NOTE = `Qoder is not signed in. Run ${SIGN_IN}, or set QODER_PERSONAL_ACCESS_TOKEN to a Qoder personal access token, then check again.`;
+const TOKEN_ENV = "QODER_PERSONAL_ACCESS_TOKEN";
+const LOGIN_NOTE = `Qoder is not signed in. Run ${SIGN_IN}, or set ${TOKEN_ENV} to a Qoder personal access token, then check again.`;
 const MODE_OPTION = "mode";
 const MODE_ASK = "default";
 const MODE_FULL = "yolo";
@@ -34,7 +35,7 @@ export function qoderConfigDir(env: Record<string, string | undefined>): string 
 }
 
 export function qoderSignedIn(env: Record<string, string | undefined>): boolean {
-  return Boolean(env.QODER_PERSONAL_ACCESS_TOKEN?.trim()) || existsSync(join(qoderConfigDir(env), ".auth", "user"));
+  return Boolean(env[TOKEN_ENV]?.trim()) || existsSync(join(qoderConfigDir(env), ".auth", "user"));
 }
 
 const DISCOVERY: AcpDiscoveryOptions = { passthrough: AGENT_DEFAULT, exitGraceMs: 1_000 };
@@ -74,6 +75,7 @@ const SUPPORT: AcpSupport = {
     signInCommand: SIGN_IN,
   },
   spawnArgs: () => SPAWN_ARGS,
+  credentialEnv: [TOKEN_ENV],
   resolveModels: (env, config) => resolveQoderModels(env, config),
   // Every fleet has this instance: the catalog comes from the startup cache and refreshes when the engine is picked.
   resolveModelsOnCreate: false,
@@ -92,6 +94,8 @@ const SUPPORT: AcpSupport = {
       const answer = await request("session/set_config_option", { sessionId, configId: MODE_OPTION, value });
       confirmed = answer?.configOptions?.find((option: { id?: unknown }) => option.id === MODE_OPTION)?.currentValue;
     } catch (error) {
+      // A sign-in refusal keeps its ACP code, so the turn still gets the sign-in note.
+      if (classifyQoderError(error)) throw error;
       throw new Error(`Qoder rejected permission mode "${value}": ${(error as Error).message}`);
     }
     // Qoder's settings can open the session on another mode, so a turn must not start unless the reply confirms it.

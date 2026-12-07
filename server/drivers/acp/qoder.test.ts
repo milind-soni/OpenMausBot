@@ -132,6 +132,15 @@ describe("Qoder ACP driver", () => {
     expect(existsSync(join(scratch, "launch.json.prompts.jsonl"))).toBe(false);
   });
 
+  it("keeps a sign-in refusal of the permission mode a sign-in error, so the turn shows the sign-in note", async () => {
+    const { instance, recorder } = await create({
+      FAKE_ACP_EXTRA_CONFIG_ERROR: JSON.stringify({ code: -32000, message: "Authentication required: Authentication is required." }),
+    });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "qoder-mode-signed-out", text: "hello", model: "agent-default", approvalMode: "ask" });
+    expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).toMatchObject({ ok: false, stopReason: "auth_required" });
+    expect(existsSync(join(scratch, "launch.json.prompts.jsonl"))).toBe(false);
+  });
+
   it("leaves Qoder on its own default model, and switches to yolo only under Full access", async () => {
     const { instance, recorder } = await create();
     const { turnId } = await instance.adapter.sendTurn({ threadId: "qoder-full", text: "hello", model: "agent-default", approvalMode: "full" });
