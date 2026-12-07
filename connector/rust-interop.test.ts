@@ -123,6 +123,11 @@ it.skipIf(!RUST_BIN)("Rust omb-connector enrols, tunnels HTTP + CONNECT, enforce
 
   expect(await viaGate(`http://localhost:${insidePort}/api/status?ok=1`)).toEqual({ status: 200, body: "rust-inside: GET /api/status?ok=1" });
   expect(await tunnel(`localhost:${echoPort}`, "hello via rust omb-connector")).toEqual({ status: "HTTP/1.1 200 Connection Established", echoed: "hello via rust omb-connector" });
+  // Several windows, in full-size (4 + 64 KiB) frames both ways, come back whole and in order.
+  const big = Array.from({ length: 1024 * 1024 / 8 }, (_, i) => String(i % 10_000_000).padStart(8, "0")).join("");
+  const bigEcho = await tunnel(`localhost:${echoPort}`, big);
+  expect(bigEcho.echoed.length).toBe(big.length);
+  expect(bigEcho.echoed === big, "1 MiB echoed intact").toBe(true);
 
   // Narrow local allow list on disk, restart connector without --code, and verify narrowed target is refused.
   program.kill();
