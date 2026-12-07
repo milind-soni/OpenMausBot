@@ -9,6 +9,8 @@
 import { Host, Runtime, type Json } from "psychoscript";
 
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
+import { PAGE_MOVED } from "../browser-tool-shape.ts";
+import { TRUNCATION_MARK } from "../mcp-trim.ts";
 import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
 
 export const SCRIPT_TOOL = "agent_browser_script";
@@ -30,6 +32,9 @@ const WAIT_DEFAULT_MS = 15_000;
 const URL_POLL_MS = 200;
 /** A page view is not started with less time than this left. */
 const VIEW_MIN_MS = 500;
+/** The page view's size: a script that returned what it was for gets the top of the page (enough for a form's refs). */
+export const VIEW_BYTES = 5_000;
+export const VIEW_BYTES_RETURNED = 2_000;
 
 const OUT_OF_TIME = "script ran out of time";
 const PERSON_TOOK_OVER = "A person took control of the browser, so the script stopped. Wait for them to hand it back, then take a new snapshot.";
@@ -57,18 +62,71 @@ const REF = /^@?(e\d+)$/u;
 const tool = (name: string, args: Args = {}): Call => ({ tool: `agent_browser_${name}`, args });
 const given = (args: Args): Args => Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
 
+/** Playwright's `:has-text()`, which models reach for out of habit: neither engine's selectors read it as such. */
+const HAS_TEXT = /^([a-zA-Z][\w-]*|\*)?((?:[#.][\w-]+)*):has-text\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^"')]*))\s*\)$/u;
+const PLAYWRIGHT_ONLY = /:has-text\(|:text(?:-is|-matches)?\(|:visible\b|\s>>\s/u;
+const unescape = (text: string) => text.replace(/\\(.)/gu, "$1");
+
 /** Chrome takes a snapshot's ref as `ref`, anything else as a CSS, text= or role= `selector`. */
 function chromeTargetArg(target: string | undefined): Args {
   if (target === undefined) return {};
   const ref = REF.exec(target.trim());
-  return ref ? { ref: ref[1] } : { selector: target };
+  if (ref) return { ref: ref[1] };
+  if (PLAYWRIGHT_ONLY.test(target)) throw new Error(`The selector ${target} is not one this browser reads. Write a ref (e12), CSS, text=Label for the element showing that text, or role=button[name="Label"].`);
+  return { selector: target };
 }
 
-/** agent-browser takes both as `selector`, a ref written @e12. */
+const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/** An XPath string literal for any text, quotes of both kinds included. */
+function xpathString(value: string): string {
+  if (!value.includes("\"")) return `"${value}"`;
+  if (!value.includes("'")) return `'${value}'`;
+  return `concat(${value.split("\"").map((part) => `"${part}"`).join(", '\"', ")})`;
+}
+/** Text that matches as Chrome's text= does: whitespace folded, exact when quoted, else any part in any (ASCII) case. */
+function textMatch(text: string, exact: boolean): string {
+  const normal = text.replace(/\s+/gu, " ").trim();
+  return exact ? `normalize-space(.)=${xpathString(normal)}` : `contains(translate(normalize-space(.), "${UPPER}", "${UPPER.toLowerCase()}"), ${xpathString(normal.replace(/[A-Z]/gu, (char) => char.toLowerCase()))})`;
+}
+const SHOWN = "not(ancestor-or-self::*[@hidden or @aria-hidden=\"true\" or contains(translate(@style, \" \", \"\"), \"display:none\")])";
+const NOT_CODE = "not(self::script or self::style or self::noscript or self::template)";
+
+/** What a text selector names on agent-browser, which reads CSS and xpath= but neither text= nor :has-text(): text=
+ * the innermost shown element whose text matches (as on the Chrome engine), tag:has-text() each such tag holding it. */
+function agentBrowserText(target: string): { xpath: string; text: string; exact: boolean } | null {
+  const trimmed = target.trim();
+  if (trimmed.startsWith("text=")) {
+    const raw = trimmed.slice(5).trim();
+    const quoted = /^"((?:[^"\\]|\\.)*)"$/u.exec(raw) ?? /^'((?:[^'\\]|\\.)*)'$/u.exec(raw);
+    const text = quoted ? unescape(quoted[1]!) : raw;
+    if (!text) return null;
+    const match = textMatch(text, quoted !== null);
+    return { xpath: `xpath=//body//*[${NOT_CODE}][${match}][not(*[${match}])][${SHOWN}]`, text, exact: quoted !== null };
+  }
+  const has = HAS_TEXT.exec(trimmed);
+  if (!has) return null;
+  const text = unescape(has[3] ?? has[4] ?? has[5] ?? "").trim();
+  if (!text) return null;
+  const match = textMatch(text, false);
+  const [tag, rest] = [has[1], has[2] ?? ""];
+  if ((!tag || tag === "*") && !rest) return { xpath: `xpath=//body//*[${NOT_CODE}][${match}][not(*[${match}])][${SHOWN}]`, text, exact: false };
+  const narrowed = (rest.match(/[#.][\w-]+/gu) ?? []).map((part) => (part.startsWith("#")
+    ? `[@id=${xpathString(part.slice(1))}]`
+    : `[contains(concat(" ", normalize-space(@class), " "), ${xpathString(` ${part.slice(1)} `)})]`)).join("");
+  return { xpath: `xpath=//body//${tag || "*"}${narrowed}[${match}][${SHOWN}]`, text, exact: false };
+}
+
+const AGENT_BROWSER_SELECTORS = "Write a ref (e12), CSS, or text=Label for the element showing that text.";
+
+/** agent-browser takes both as `selector`, a ref written @e12; text= and tag:has-text() as the XPath they name. */
 function agentBrowserTargetArg(target: string | undefined): Args {
   if (target === undefined) return {};
   const ref = REF.exec(target.trim());
-  return { selector: ref ? `@${ref[1]}` : target };
+  if (ref) return { selector: `@${ref[1]}` };
+  const text = agentBrowserText(target);
+  if (text) return { selector: text.xpath };
+  if (target.trim().startsWith("role=") || target.trim().startsWith("text=") || PLAYWRIGHT_ONLY.test(target)) throw new Error(`The selector ${target} is not one this browser reads. ${AGENT_BROWSER_SELECTORS}`);
+  return { selector: target.trim().startsWith("css=") ? target.trim().slice(4) : target };
 }
 
 type Table = Record<string, (ask: Ask) => Call[]>;
@@ -114,7 +172,14 @@ function agentBrowserWait(ask: Ask): Call[] {
   if (wait.load !== undefined) calls.push(tool("wait_for_load", { state: wait.load, waitTimeoutMs }));
   if (wait.urlIncludes !== undefined) calls.push({ urlIncludes: wait.urlIncludes, timeoutMs: waitTimeoutMs });
   if (wait.text !== undefined) calls.push(tool("wait_for_text", { text: wait.text, waitTimeoutMs }));
-  if (ask.target !== undefined) calls.push(tool("wait_for_selector", { ...agentBrowserTargetArg(ask.target), state: wait.gone ? "hidden" : "visible", waitTimeoutMs }));
+  if (ask.target !== undefined) {
+    // Its selector wait reads no XPath: a text target is waited for as that text.
+    const text = REF.test(ask.target.trim()) ? null : agentBrowserText(ask.target);
+    if (text && wait.gone) throw new Error(`page.wait cannot wait for ${ask.target} to go on this browser. Wait for a CSS selector or a ref to go instead.`);
+    calls.push(text
+      ? tool("wait_for_text", { text: text.text, waitTimeoutMs })
+      : tool("wait_for_selector", { ...agentBrowserTargetArg(ask.target), state: wait.gone ? "hidden" : "visible", waitTimeoutMs }));
+  }
   return calls;
 }
 
@@ -144,20 +209,41 @@ const AGENT_BROWSER_CALLS: Table = {
 
 export const SCRIPT_CALLS = { chrome: CHROME_CALLS, agentBrowser: AGENT_BROWSER_CALLS } as const;
 
+/** The most an action waits for the page it opened to finish loading, within the script's own time. */
+export const LOAD_WAIT_MS = 10_000;
+/** Actions whose answer can say they moved the tab (both engines follow a navigation only to its first paint). */
+const MAY_NAVIGATE = new Set(["click", "fill", "type", "press", "select", "check", "hover"]);
+/** agent-browser's history moves answer without saying where they went: they always wait. Chrome's wait for load. */
+const HISTORY = new Set(["back", "forward", "reload"]);
+
+/** The load wait an action that opened a page ends with, or null when it opened none. */
+function loadWaitAfter(name: string, parts: string[], chrome: boolean, timeoutMs: number): Call | null {
+  const moved = (MAY_NAVIGATE.has(name) && parts.some((part) => part.includes(PAGE_MOVED))) || (!chrome && HISTORY.has(name));
+  if (!moved) return null;
+  return chrome ? tool("wait", { load: "load", timeoutMs }) : tool("wait_for_load", { state: "load", waitTimeoutMs: timeoutMs });
+}
+
 const FUNCTIONS = "page.open(url) page.click(target) page.fill(target, text, {submit}) page.type(target, text) page.press(key) page.select(target, values) page.check(target, on=true) page.hover(target) page.scroll({dy, dx, target}) page.back() page.forward() page.reload() page.tab(id) page.wait({text, target, gone, urlIncludes, load, ms, timeoutMs}) sleep(ms) page.text(target?) page.snapshot() page.eval(js) page.url() page.title() page.tabs()";
 
+/** The rule the tool and both browser prompts lead with, written for small models: the first sentence is what a tool
+ * list cut to its shortest still shows. */
+export const SCRIPT_RULE = "When a task needs 3 or more browser actions that don't need you to look at the page in between (filling and submitting a form, paging through a table, clicking through to a value), use ONE agent_browser_script call instead of separate calls.";
+
 function description(chrome: boolean): string {
-  const target = chrome
-    ? "target is a string: a ref from the latest snapshot (e12) or a selector (CSS, text=Save, or role=button[name=\"Save\"])."
-    : "target is a string: a ref from the latest snapshot (e12 or @e12) or a CSS selector.";
+  const targets = chrome
+    ? "Targets: a ref from the latest snapshot (e12), CSS, text=Next for the element showing that text, or role=button[name=\"Save\"]."
+    : "Targets: a ref from the latest snapshot (e12), CSS, or text=Next for the element showing that text.";
   return [
-    "Run one short JavaScript program that drives your browser through several steps in one call: prefer it for multi-step work such as filling a form and submitting it, or clicking through pages and reading values, and use the single tools for a one-off look.",
-    "The program is the body of an async function: await, loops, try/catch and return work; there are no imports, timers or fetch. Each page function is one ordinary browser step. A step that fails throws its error, which the program may catch; uncaught, it stops the script. Nothing is retried. The answer holds the returned value, console.log lines, the steps that ran, and the page's actionable elements with current refs afterwards.",
-    target + " Refs stop applying when the page changes, so after a navigation use selectors or the refs of a new page.snapshot().",
-    "Actions, each returning what the step reported (such as the text that appeared): page.open(url), page.click(target), page.fill(target, text, {submit: true} to press Enter after), page.type(target, text) key by key, page.press(key), page.select(target, values), page.check(target, on = true), page.hover(target), page.scroll({dy, dx, target}), page.back(), page.forward(), page.reload(), page.tab(id).",
-    "Waits: page.wait({text, target, gone, urlIncludes, load, ms, timeoutMs}) until every condition given holds (gone: until target is gone; load: \"load\", \"domcontentloaded\" or \"networkidle\"), and sleep(ms).",
-    "Reads: page.text(target?) the visible text of the page or one element, page.snapshot() the actionable elements with refs, page.eval(js) a JavaScript expression's value, page.url(), page.title(), page.tabs().",
-    "Example:\nawait page.open(\"https://example.com/signup\");\nawait page.fill(\"#name\", \"Ada\");\nawait page.fill(\"#email\", \"ada@example.com\");\nawait page.select(\"#plan\", \"pro\");\nawait page.check(\"#terms\");\nawait page.click(\"button[type=submit]\");\nawait page.wait({ urlIncludes: \"/welcome\" });\nreturn { title: await page.title(), greeting: await page.text(\"h1\") };",
+    `${SCRIPT_RULE} Use the single tools for a one-off look, or when you must see the page before choosing the next action.`,
+    "Actions wait for the page they open to load: never sleep after them. page.wait is only for something that appears later.",
+    "The script is the body of an async function: await, loops, try/catch and return work; no imports, timers or fetch. Each page function is one browser step; a failed step throws (catch it to go on; uncaught, it stops the script). Nothing is retried.",
+    `${targets} Refs stop applying once the page changes; then use selectors.`,
+    "Actions: page.open(url), page.click(t), page.fill(t, text, {submit: true}), page.type(t, text), page.press(key), page.select(t, values), page.check(t, on = true), page.hover(t), page.scroll({dy, dx, target}), page.back(), page.forward(), page.reload(), page.tab(id).",
+    "Waits: page.wait({text, target, gone, urlIncludes, load, ms, timeoutMs}), sleep(ms).",
+    "Reads: page.text(t) one element's text (page.text() alone is the whole page: give a target), page.eval(js), page.snapshot(), page.url(), page.title(), page.tabs().",
+    "Return only what you need. The answer holds it, console.log lines, the steps that ran, and the page's elements with current refs (view: false leaves those out).",
+    "Example:\nawait page.fill(\"#email\", \"ada@example.com\");\nawait page.select(\"#plan\", \"pro\");\nawait page.check(\"#terms\");\nawait page.click(\"text=Create account\");\nreturn await page.text(\"h1\");",
+    "Paging until a row shows up:\nfor (let i = 0; i < 20; i++) {\n  const row = await page.eval(`[...document.querySelectorAll(\"tr\")].map((r) => r.innerText).find((t) => t.includes(\"Grace\"))`);\n  if (row) return row;\n  await page.click(\"text=Next\");\n}",
   ].join("\n");
 }
 
@@ -173,6 +259,7 @@ export function scriptToolSpec(chrome: boolean): ToolSpec {
       properties: {
         script: { type: "string", minLength: 1, maxLength: 20_000, description: "The program: the body of an async function that calls page functions and may return a JSON value." },
         timeoutMs: { type: "integer", minimum: 1_000, maximum: SCRIPT_MAX_MS, description: `The most time the whole script may take, in milliseconds. Defaults to ${SCRIPT_DEFAULT_MS}.` },
+        view: { type: "boolean", description: "false leaves the page's elements out of the answer." },
       },
     },
   };
@@ -244,9 +331,26 @@ export function actionableView(snapshot: string): string {
   return snapshot.split("\n").filter((line) => !TREE_LINE.test(line) || ACTIONABLE.test(line)).join("\n");
 }
 
+const CUT_NOTE = "… (the page's tree was cut here; agent_browser_snapshot with a selector shows a part of it)";
+
+/** A tree the runtime cut to its budget, without the banners it put at both ends (and the hint after them): the last
+ * tree line before the closing banner, cut mid-way, goes too, and one line says the tree goes on. */
+export function withoutTruncation(tree: string): string {
+  const lines = tree.split("\n");
+  if (!lines.some((line) => line.startsWith(TRUNCATION_MARK))) return tree;
+  const kept = lines.filter((line) => !line.startsWith(TRUNCATION_MARK));
+  while (kept.length && !kept.at(-1)!.trim()) kept.pop();
+  const closing = lines.findLastIndex((line) => line.startsWith(TRUNCATION_MARK));
+  if (closing > 0 && lines.slice(0, closing).some((line) => TREE_LINE.test(line))) kept.pop();
+  while (kept.length && !kept[0]!.trim()) kept.shift();
+  return [...kept, CUT_NOTE].join("\n");
+}
+
+/** The page's tree from a snapshot's text parts: agent-browser's is the part holding tree lines, which the runtime may
+ * have led with its truncation banner. */
 function snapshotOf(parts: string[], chrome: boolean): string {
-  if (!chrome) return parts.find((part) => part.startsWith("- ")) ?? parts.join("\n");
-  return actionableView(parts.find((part) => SNAPSHOT_HEADER.test(part)) ?? parts.join("\n"));
+  if (!chrome) return withoutTruncation(parts.find((part) => part.split("\n").some((line) => TREE_LINE.test(line))) ?? parts.join("\n"));
+  return withoutTruncation(actionableView(parts.find((part) => SNAPSHOT_HEADER.test(part)) ?? parts.join("\n")));
 }
 
 /** What a page function gives the program, from its last tool call's text parts. */
@@ -334,7 +438,7 @@ const delay = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) 
 function fitLines(view: string, bytes: number): string {
   if (utf8(view) <= bytes) return view;
   const lines = view.split("\n");
-  const note = (left: number) => `… (${left} more lines; agent_browser_snapshot shows the whole page)`;
+  const note = (left: number) => `… (${left} more lines; agent_browser_snapshot shows them)`;
   const kept: string[] = [];
   let used = utf8(note(lines.length));
   for (const line of lines) {
@@ -369,6 +473,7 @@ export async function runBrowserScript(params: unknown, deps: ScriptDeps): Promi
   let lastWasSnapshot = false;
   let failure = "";
   let valueCut = false;
+  let returned = false;
   const abort = new AbortController();
 
   const stop = (why: string) => { stopped ??= why; };
@@ -422,6 +527,16 @@ export async function runBrowserScript(params: unknown, deps: ScriptDeps): Promi
         let parts: string[] = [];
         for (const call of calls[name]!(askOf(name, args, left))) {
           parts = "urlIncludes" in call ? await untilUrl(call.urlIncludes, call.timeoutMs) : await callTool(call.tool, call.args);
+        }
+        // An action that opened a page returns once that page has loaded, so a program never sleeps to let it: the
+        // action itself happened, so a page still loading at the bound is said, never thrown.
+        const loadMs = Math.min(LOAD_WAIT_MS, deadline - now());
+        const load = loadMs > 0 ? loadWaitAfter(name, parts, deps.chrome, loadMs) : null;
+        if (load && "tool" in load) {
+          try { await callTool(load.tool, load.args); } catch (error) {
+            if (stopped) throw error;
+            parts = [...parts, `The page was still loading after ${loadMs}ms.`];
+          }
         }
         entry.ok = true;
         lastWasSnapshot = name === "snapshot";
@@ -485,6 +600,7 @@ export async function runBrowserScript(params: unknown, deps: ScriptDeps): Promi
       if (outcome.value !== null && outcome.value !== undefined) {
         const value = typeof outcome.value === "string" ? outcome.value : JSON.stringify(outcome.value);
         valueCut = value.length > VALUE_CHARS || (outcome as { truncated?: unknown }).truncated === true;
+        returned = true;
         lines.push(`Returned: ${clip(value, VALUE_CHARS)}`);
       }
       else if (!failed) lines.push("The script finished and returned nothing.");
@@ -514,9 +630,9 @@ export async function runBrowserScript(params: unknown, deps: ScriptDeps): Promi
   // The page as it is now, so the bot's next call has current refs without a snapshot of its own.
   const viewLeft = hardStop - now();
   // A script that ended on its own snapshot and returned it whole has said this already.
-  if (!stillRunning && steps.length && !(lastWasSnapshot && !failed && !valueCut) && viewLeft >= VIEW_MIN_MS) {
+  if (input.view !== false && !stillRunning && steps.length && !(lastWasSnapshot && !failed && !valueCut) && viewLeft >= VIEW_MIN_MS) {
     const view = await Promise.race([pageView(calls, deps, callTool).catch(() => ""), delay(viewLeft).then(() => "")]);
-    const room = SCRIPT_RESULT_BYTES - utf8(lines.join("\n")) - 20;
+    const room = Math.min(returned && !failed ? VIEW_BYTES_RETURNED : VIEW_BYTES, SCRIPT_RESULT_BYTES - utf8(lines.join("\n")) - 20);
     const fitted = view ? fitLines(view, room) : "";
     if (fitted) lines.push(`Page now:\n${fitted}`);
   }

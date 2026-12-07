@@ -228,7 +228,7 @@ describe("the runtime router", () => {
       const result = await runtime.agentRpc("s", spec, "tools/list", {}) as { tools: Array<{ name: string; description?: string }> };
       expect(result.tools.map((tool) => tool.name)).toEqual(["agent_browser_open", "agent_browser_snapshot", SCRIPT_TOOL, "agent_browser_click"]);
       // Each engine's description names the selectors that engine takes.
-      expect(result.tools[2]!.description!.includes("text=Save")).toBe(spec === CHROME);
+      expect(result.tools[2]!.description!.includes("role=button")).toBe(spec === CHROME);
     }
     expect(listed.tools).toHaveLength(3);
   });

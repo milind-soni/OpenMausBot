@@ -156,9 +156,12 @@ export function sanitizeUrl(href: string): string {
   return text.length > 500 ? `${text.slice(0, 499)}…` : text;
 }
 
+/** How an action's answer starts the line saying it moved the tab to another address. */
+export const PAGE_MOVED = "The page is now ";
+
 export function describePageChange(before: PageState, after: PageState): string {
   if (after.url !== before.url) {
-    return `The page is now ${sanitizeUrl(after.url) || "a new address"}${after.title ? ` (${JSON.stringify(after.title)})` : ""}. Refs from earlier snapshots do not apply to it; take a snapshot before acting on refs.`;
+    return `${PAGE_MOVED}${sanitizeUrl(after.url) || "a new address"}${after.title ? ` (${JSON.stringify(after.title)})` : ""}. Refs from earlier snapshots do not apply to it; take a snapshot before acting on refs.`;
   }
   const previous = visibleLines(before.text);
   const next = visibleLines(after.text);

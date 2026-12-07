@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
 import { capToolListResult } from "../tool-count-limit.ts";
 import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
-import { actionableView, runBrowserScript, SCRIPT_MAX_MS, SCRIPT_RESULT_BYTES, SCRIPT_TOOL, scriptToolSpec, withScriptTool } from "./script-tool.ts";
+import { CHROME_BROWSER_SYSTEM_PROMPT } from "./prompt.ts";
+import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "../browser-engine.ts";
+import { actionableView, LOAD_WAIT_MS, runBrowserScript, SCRIPT_MAX_MS, SCRIPT_RESULT_BYTES, SCRIPT_RULE, SCRIPT_TOOL, scriptToolSpec, VIEW_BYTES, VIEW_BYTES_RETURNED, withoutTruncation, withScriptTool } from "./script-tool.ts";
 
 type Result = { content: Array<{ type: "text"; text: string }>; isError?: true };
 type Reply = Result | Error | ((args: Record<string, unknown>) => Result | Promise<Result>);
@@ -59,8 +61,8 @@ function engine(chrome: boolean, replies: Record<string, Reply> = {}) {
     if (reply instanceof Error) throw reply;
     return typeof reply === "function" ? reply(args) : reply;
   };
-  const run = async (script: string, options: { timeoutMs?: number; graceMs?: number } = {}) => {
-    const result = await runBrowserScript({ name: SCRIPT_TOOL, arguments: { script, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) } }, { chrome, call, ...(options.graceMs !== undefined ? { graceMs: options.graceMs } : {}) });
+  const run = async (script: string, options: { timeoutMs?: number; graceMs?: number; view?: boolean } = {}) => {
+    const result = await runBrowserScript({ name: SCRIPT_TOOL, arguments: { script, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}), ...(options.view !== undefined ? { view: options.view } : {}) } }, { chrome, call, ...(options.graceMs !== undefined ? { graceMs: options.graceMs } : {}) });
     return { result, text: result.content[0]!.text, calls };
   };
   return { run, calls };
@@ -97,8 +99,11 @@ describe("a script's page functions as each engine's tool calls", () => {
     expect(result.isError, text).toBeUndefined();
     expect(calls.slice(0, -1)).toEqual([
       ["agent_browser_open", { url: "https://example.com/form" }],
+      // The click's answer names the page it moved to, so the step waits for that page to load before it returns.
       ["agent_browser_click", { ref: "e5" }],
+      ["agent_browser_wait", { load: "load", timeoutMs: LOAD_WAIT_MS }],
       ["agent_browser_click", { ref: "e6" }],
+      ["agent_browser_wait", { load: "load", timeoutMs: LOAD_WAIT_MS }],
       ["agent_browser_fill", { selector: "#name", text: "Ada", submit: true }],
       ["agent_browser_type", { selector: "text=Email", text: "a@b.c" }],
       ["agent_browser_press", { key: "Enter" }],
@@ -136,7 +141,7 @@ describe("a script's page functions as each engine's tool calls", () => {
       ["agent_browser_click", { selector: "@e6" }],
       ["agent_browser_fill", { selector: "#name", text: "Ada" }],
       ["agent_browser_press", { key: "Enter" }],
-      ["agent_browser_type", { selector: "text=Email", text: "a@b.c" }],
+      ["agent_browser_type", { selector: expect.stringMatching(/^xpath=\/\/body\/\/\*.*"email"/u), text: "a@b.c" }],
       ["agent_browser_press", { key: "Enter" }],
       ["agent_browser_select", { selector: "#plan", values: ["pro"] }],
       ["agent_browser_select", { selector: "@e3", values: ["a", "b"] }],
@@ -154,9 +159,13 @@ describe("a script's page functions as each engine's tool calls", () => {
       ["agent_browser_get_text", { selector: "@e7" }],
       ["agent_browser_snapshot", { interactive: true, compact: true }],
       ["agent_browser_eval", { script: "document.title" }],
+      // Its history moves do not say where they went, so each waits for the page to load.
       ["agent_browser_back", {}],
+      ["agent_browser_wait_for_load", { state: "load", waitTimeoutMs: LOAD_WAIT_MS }],
       ["agent_browser_forward", {}],
+      ["agent_browser_wait_for_load", { state: "load", waitTimeoutMs: LOAD_WAIT_MS }],
       ["agent_browser_reload", {}],
+      ["agent_browser_wait_for_load", { state: "load", waitTimeoutMs: LOAD_WAIT_MS }],
       ["agent_browser_tab_list", {}],
       ["agent_browser_tab_switch", { tab: "2" }],
       ["agent_browser_get_url", {}],
@@ -377,17 +386,131 @@ describe("a script's answer", () => {
     expect(nothing.calls).toEqual([]);
   });
 
-  it("stays within its size: a long page view is cut by whole lines first, then everything else", async () => {
+  it("stays within its size: a long page view is cut by whole lines, to less when the script returned a value, then everything else", async () => {
     const tree = Array.from({ length: 2_000 }, (_, index) => `- button "Item number ${index}" [ref=e${index + 1}]`).join("\n");
-    const long = await engine(true, { agent_browser_snapshot: ok(`Page t1: "Long" at http://127.0.0.1:1/long.\n${tree}`) }).run(`await page.click("#go");\nreturn "kept";`);
-    expect(Buffer.byteLength(long.text)).toBeLessThanOrEqual(SCRIPT_RESULT_BYTES);
-    expect(Buffer.byteLength(long.text)).toBeGreaterThan(SCRIPT_RESULT_BYTES - 200);
-    expect(long.text).toContain("Returned: kept");
-    expect(long.text).toMatch(/\n… \(\d+ more lines; agent_browser_snapshot shows the whole page\)$/u);
+    const long = engine(true, { agent_browser_snapshot: ok(`Page t1: "Long" at http://127.0.0.1:1/long.\n${tree}`) });
+    const viewOf = (text: string) => text.slice(text.indexOf("Page now:\n") + "Page now:\n".length);
+    const kept = await long.run(`await page.click("#go");\nreturn "kept";`);
+    expect(kept.text).toContain("Returned: kept");
+    expect(Buffer.byteLength(viewOf(kept.text))).toBeLessThanOrEqual(VIEW_BYTES_RETURNED);
+    expect(Buffer.byteLength(viewOf(kept.text))).toBeGreaterThan(VIEW_BYTES_RETURNED - 200);
+    expect(kept.text).toMatch(/\nPage now:\nPage t1: "Long"[^]*\n- button "Item number 0" \[ref=e1\][^]*\n… \(\d+ more lines; agent_browser_snapshot shows them\)$/u);
+    // A program's last expression is what it returns, so this one ends with a statement.
+    const nothing = await long.run(`const report = await page.click("#go");`);
+    expect(Buffer.byteLength(viewOf(nothing.text))).toBeLessThanOrEqual(VIEW_BYTES);
+    expect(Buffer.byteLength(viewOf(nothing.text))).toBeGreaterThan(VIEW_BYTES - 200);
 
     const loud = await engine(true).run(`for (let i = 0; i < 400; i++) console.log("line " + i + " " + "x".repeat(60));\nawait page.click("#go");\nreturn "y".repeat(50000);`);
     expect(Buffer.byteLength(loud.text)).toBeLessThanOrEqual(SCRIPT_RESULT_BYTES);
     expect(loud.text).toContain("Steps: 1 ran in ");
+  });
+});
+
+describe("text selectors", () => {
+  it("reads text= and tag:has-text() on agent-browser as the XPath they name, which it takes as a selector", async () => {
+    const { run, calls } = engine(false);
+    const { result, text } = await run(`
+      await page.click("text=Next");
+      await page.click('text="Save it"');
+      await page.click("a.pager:has-text('Next')");
+      await page.fill(${JSON.stringify(`text=He said "it's"`)}, "x");
+      await page.wait({ target: "text=Done", timeoutMs: 1000 });
+      await page.click("css=#go");`, { view: false });
+    expect(result.isError, text).toBeUndefined();
+    const selectors = calls.map(([, args]) => args.selector ?? args.text);
+    const shown = `[not(ancestor-or-self::*[@hidden or @aria-hidden="true" or contains(translate(@style, " ", ""), "display:none")])]`;
+    const lower = (needle: string) => `contains(translate(normalize-space(.), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), ${needle})`;
+    // The innermost shown element whose text holds it, in any case; quoted, exactly.
+    expect(selectors[0]).toBe(`xpath=//body//*[not(self::script or self::style or self::noscript or self::template)][${lower(`"next"`)}][not(*[${lower(`"next"`)}])]${shown}`);
+    expect(selectors[1]).toBe(`xpath=//body//*[not(self::script or self::style or self::noscript or self::template)][normalize-space(.)="Save it"][not(*[normalize-space(.)="Save it"])]${shown}`);
+    expect(selectors[2]).toBe(`xpath=//body//a[contains(concat(" ", normalize-space(@class), " "), " pager ")][${lower(`"next"`)}]${shown}`);
+    // Text with quotes of both kinds.
+    expect(selectors[3]).toContain(`concat("he said ", '"', "it's", '"', "")`);
+    // Its selector wait takes no XPath: a text target is waited for as text.
+    expect(calls[4]).toEqual(["agent_browser_wait_for_text", { text: "Done", waitTimeoutMs: 1000 }]);
+    expect(selectors[5]).toBe("#go");
+  });
+
+  it("refuses, without a call, a selector neither engine reads, and says what to write instead", async () => {
+    const agentBrowser = engine(false);
+    const ab = await agentBrowser.run(`
+      const errors = [];
+      for (const target of ["role=button[name=Save]", "#list >> text=Next", "button:text('Go')", "div > a:has-text('Next')"]) {
+        try { await page.click(target); } catch (error) { errors.push(error.message); }
+      }
+      try { await page.wait({ target: "text=Loading", gone: true }); } catch (error) { errors.push(error.message); }
+      return errors;`, { view: false });
+    const abErrors = JSON.parse(ab.text.split("\n")[0]!.replace("Returned: ", "")) as string[];
+    expect(abErrors.slice(0, 4)).toEqual(["role=button[name=Save]", "#list >> text=Next", "button:text('Go')", "div > a:has-text('Next')"].map((target) =>
+      `The selector ${target} is not one this browser reads. Write a ref (e12), CSS, or text=Label for the element showing that text.`));
+    expect(abErrors[4]).toContain("cannot wait for text=Loading to go");
+    expect(agentBrowser.calls).toEqual([]);
+
+    const chrome = engine(true);
+    const { text } = await chrome.run(`await page.click("a:has-text('Next')");`);
+    expect(text).toContain(`Step 1 (click) failed: The selector a:has-text('Next') is not one this browser reads. Write a ref (e12), CSS, text=Label for the element showing that text, or role=button[name="Label"].`);
+    expect(chrome.calls.filter(([name]) => name === "agent_browser_click")).toEqual([]);
+  });
+});
+
+describe("an action that opens a page", () => {
+  const moved = ok("{\"data\":{\"clicked\":\"#go\"},\"error\":null,\"success\":true}", "The page is now http://127.0.0.1:1/done (\"Done\"). Refs from earlier snapshots do not apply to it; take a snapshot before acting on refs.");
+
+  it("returns once that page has loaded, on either engine, and waits for nothing when the page stayed", async () => {
+    const agentBrowser = engine(false, { agent_browser_click: (args) => (args.selector === "#go" ? moved : ok("{\"data\":{},\"error\":null,\"success\":true}", "The visible text of the page did not change.")) });
+    const { result, text } = await agentBrowser.run(`const report = await page.click("#go");\nawait page.click("#stay");\nawait page.press("Enter");\nreturn report;`, { view: false });
+    expect(result.isError, text).toBeUndefined();
+    expect(agentBrowser.calls.map(([name, args]) => [name, args.selector ?? args.state ?? args.key])).toEqual([
+      ["agent_browser_click", "#go"], ["agent_browser_wait_for_load", "load"], ["agent_browser_click", "#stay"], ["agent_browser_press", "Enter"],
+    ]);
+    // The step still answers with the action's own words, and counts as one step.
+    expect(text).toContain("Returned: The page is now http://127.0.0.1:1/done");
+    expect(text).toMatch(/Steps: 3 ran in \d+ms\./u);
+
+    const chrome = engine(true);
+    await chrome.run(`await page.click("#go");\nawait page.fill("#name", "Ada");\nawait page.back();`, { view: false });
+    // Chrome's navigate already waits for the load.
+    expect(chrome.calls.map(([name]) => name)).toEqual(["agent_browser_click", "agent_browser_wait", "agent_browser_fill", "agent_browser_navigate"]);
+  });
+
+  it("holds the wait to the time the script has left, and says a page still loading instead of failing the action", async () => {
+    const { run, calls } = engine(false, { agent_browser_click: moved, agent_browser_wait_for_load: fail("Wait timed out after 1000ms") });
+    const { result, text } = await run(`return await page.click("#go");`, { timeoutMs: 1_000, view: false });
+    expect(result.isError).toBeUndefined();
+    expect((calls[1]![1].waitTimeoutMs as number)).toBeLessThanOrEqual(1_000);
+    expect(text).toMatch(/^Returned: The page is now [^\n]*\nThe page was still loading after \d+ms\./u);
+  });
+
+  it("stops the script when a person takes the browser during that wait", async () => {
+    const { run } = engine(false, { agent_browser_click: moved, agent_browser_wait_for_load: new Error(BROWSER_CONTROL_REFUSAL) });
+    const { result, text } = await run(`try { await page.click("#go"); } catch {}\nawait page.fill("#name", "Ada");`, { view: false });
+    expect(result.isError).toBe(true);
+    expect(text).toContain("A person took control of the browser, so the script stopped.");
+  });
+});
+
+describe("the page view's size and its banner", () => {
+  const banner = "⚠️ TRUNCATED by OpenMausBot: kept the first 31,402 of 82,020 chars; the text is cut mid-way, so it may be incomplete JSON. The rest was NOT shown. If the tool supports paging (offset/limit/page) or a narrower query or filter, call it again for the remaining items; never assume you saw everything.";
+  const hint = " For a snapshot, pass selector or depth, or set compact; for one value such as a price, use agent_browser_get_text with a selector instead of reading the whole page.";
+  const cut = `${banner}\n\n- link "Jump to content" [ref=e302]\n- heading "Ada Lovelace" [level=1, ref=e309]\n- link "[58" \n\n${banner}${hint}`;
+
+  it("drops the runtime's truncation banners, and the line it cut mid-way, and says the tree goes on", () => {
+    expect(withoutTruncation(cut)).toBe(`- link "Jump to content" [ref=e302]\n- heading "Ada Lovelace" [level=1, ref=e309]\n… (the page's tree was cut here; agent_browser_snapshot with a selector shows a part of it)`);
+    expect(withoutTruncation(AB_SNAPSHOT)).toBe(AB_SNAPSHOT);
+  });
+
+  it("shows agent-browser's tree without the banner, for a page that was cut, and nothing else that part held", async () => {
+    const { text } = await engine(false, { agent_browser_snapshot: ok(cut) }).run(`await page.click("#go");\nreturn { title: await page.title() };`);
+    expect(text).toContain(`Page now:\nPage at http://127.0.0.1:1/done\n- link "Jump to content" [ref=e302]`);
+    expect(text).not.toContain("TRUNCATED");
+    expect(text).not.toContain("For a snapshot, pass selector");
+  });
+
+  it("leaves the page out when the program asks for that with view: false", async () => {
+    const { text, calls } = await engine(true).run(`await page.click("#go");\nreturn 1;`, { view: false });
+    expect(text).not.toContain("Page now:");
+    expect(calls.map(([name]) => name)).not.toContain("agent_browser_snapshot");
+    expect((scriptToolSpec(false).inputSchema as { properties: Record<string, unknown> }).properties.view).toEqual({ type: "boolean", description: "false leaves the page's elements out of the answer." });
   });
 });
 
@@ -429,11 +552,20 @@ describe("the script tool in an engine's tool list", () => {
         expect(spec.description, name).toContain(`page.${name}(`);
       }
       expect(spec.description).toContain("sleep(ms)");
-      expect(spec.description).toContain("Example:\nawait page.open(");
-      expect(spec.description.includes("text=Save")).toBe(chrome);
+      expect(spec.description).toContain("Example:\nawait page.fill(");
+      expect(spec.description).toContain("Paging until a row shows up:\nfor (");
+      expect(spec.description).toContain("text=Next");
+      expect(spec.description.includes("role=button")).toBe(chrome);
+      expect(spec.description).toContain("Actions wait for the page they open to load: never sleep after them.");
+      expect(spec.description).toContain("page.text() alone is the whole page: give a target");
+      expect(spec.description).toContain("view: false");
       expect((spec.inputSchema as { required: string[] }).required).toEqual(["script"]);
+      // Paid for on every turn whether or not the tool is used, and cut by a session's tool budget: keep it short.
+      expect(spec.description.length).toBeLessThanOrEqual(2_100);
+      // The first sentence is what a list cut to its shortest still shows: the rule for when to write a script.
+      expect(spec.description.split(/(?<=[.!?])\s/u)[0]).toBe(SCRIPT_RULE);
     }
-    // The first sentence is what a list cut to its shortest still shows.
-    expect(scriptToolSpec(true).description.split(/(?<=[.!?])\s/u)[0]).toContain("several steps in one call");
+    // Both browsers' prompts say the same rule.
+    for (const prompt of [CHROME_BROWSER_SYSTEM_PROMPT, BUILT_IN_BROWSER_SYSTEM_PROMPT]) expect(prompt).toContain(SCRIPT_RULE.replace(/\.$/u, ""));
   });
 });

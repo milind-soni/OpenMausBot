@@ -1956,6 +1956,9 @@
             "type": "integer",
             "minimum": 1000,
             "maximum": 50000
+          },
+          "view": {
+            "type": "boolean"
           }
         }
       }
