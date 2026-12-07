@@ -3,12 +3,12 @@ import { Check, MessageSquarePlus, Send, Undo2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { storeDraftPart, storedDraftPart } from "@/lib/drafts";
-import { cellBlock } from "@/lib/sheet-cells";
+import { cellBlock, inCellBlock } from "@/lib/sheet-cells";
 import { addFileComment, queueFileComments, reattachFileComments, removeFileComment, setFileCommentStatus, useFileComments } from "@/lib/pointed-chips";
 import { useOptionalStoreRef } from "@/state/store-ref";
 import { useStoreSelector } from "@/state/store-select";
 import type { MessageAttachmentContext } from "./AttachmentPreview";
-import { anchorIn, FILE_COMMENT_LIMITS, isStoredFileComment, type FileComment, type FileCommentAnchor } from "../../shared/file-comment";
+import { anchorIn, FILE_COMMENT_LIMITS, isStoredFileComment, quoteSpans, type FileComment, type FileCommentAnchor } from "../../shared/file-comment";
 
 const HIGHLIGHT = "omb-file-comment";
 const BUTTON_HEIGHT = 32;
@@ -109,8 +109,6 @@ function placeSelection(surface: Surface, range: Range, quote: string, source: s
   return { anchor: { kind: "passage" }, before: around.before, after: around.after };
 }
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 /** The part of the surface a comment's quote is looked for in; null when it is not on screen. */
 function scopeOf(surface: Surface, anchor: FileCommentAnchor): Element | null {
   if (anchor.kind === "page") return surface.kind === "page" ? surface.root.querySelector(`[data-pdf-page="${anchor.page}"]`) : null;
@@ -125,13 +123,15 @@ function paintHighlights(surface: Surface, list: ReadonlyArray<Pick<FileComment,
   const ranges: Range[] = [];
   for (const comment of list) {
     const scope = scopeOf(surface, comment.anchor);
-    const words = comment.quote.trim().split(/\s+/).slice(0, 400).map(escapeRegExp);
-    if (!scope || !words.length) continue;
+    if (!scope || !comment.quote.trim()) continue;
+    const anchor = comment.anchor;
+    const inAnchor = anchor.kind === "cells" ? (node: Text) => inCellBlock(node.parentElement?.closest<HTMLElement>("[data-cell]")?.dataset.cell, anchor.cells) : () => true;
     const nodes: Text[] = [];
     const starts: number[] = [];
     let text = "";
     const walker = surface.root.ownerDocument.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!inAnchor(node as Text)) continue;
       nodes.push(node as Text);
       starts.push(text.length);
       text += (node as Text).data;
@@ -149,9 +149,9 @@ function paintHighlights(surface: Surface, list: ReadonlyArray<Pick<FileComment,
     };
     const want = comment.anchor.kind === "lines" && sourceLength ? comment.anchor.start / sourceLength : 0;
     let best: { start: number; end: number; distance: number } | null = null;
-    for (const match of text.matchAll(new RegExp(words.join("\\s*"), "gu"))) {
-      const distance = Math.abs(match.index / Math.max(1, text.length) - want);
-      if (!best || distance < best.distance) best = { start: match.index, end: match.index + match[0].length, distance };
+    for (const span of quoteSpans(text, comment.quote, false)) {
+      const distance = Math.abs(span.start / Math.max(1, text.length) - want);
+      if (!best || distance < best.distance) best = { ...span, distance };
     }
     const start = best && at(best.start);
     const end = best && at(best.end);
@@ -317,7 +317,13 @@ export function FileCommentLayer({ threadId, path, source, children }: { threadI
 
   const save = () => {
     if (!draft) return;
-    if (!addFileComment(threadId, { ...draft, note: note.trim() })) {
+    const now = draft.anchor.kind === "lines" && source !== undefined ? anchorIn(source, draft.quote, draft.before, draft.after, draft.anchor.start) : null;
+    if (draft.anchor.kind === "lines" && source !== undefined && !now) {
+      setProblem(t("fileComments.notFound"));
+      return;
+    }
+    const { ambiguous: _ambiguous, ...placed } = now ?? {};
+    if (!addFileComment(threadId, { ...draft, ...placed, note: note.trim() })) {
       setProblem(t("fileComments.full"));
       return;
     }
@@ -364,8 +370,8 @@ export function FileCommentLayer({ threadId, path, source, children }: { threadI
             }}
             className="mt-2 w-full resize-none rounded-lg border border-ink/[0.12] bg-composer px-2.5 py-1.5 text-[13px] text-ink outline-none focus:border-accent/60" />
           <div className="mt-1.5 flex justify-end gap-1.5">
-            <button type="button" className="rounded-lg px-3 py-1.5 text-[13px] text-ink-secondary hover:bg-raised" onClick={cancel}>{t("common.cancel")}</button>
-            <button type="button" data-file-comment-save className="rounded-lg bg-accent px-3 py-1.5 text-[13px] font-medium text-accent-ink hover:opacity-90" onClick={save}>{t("fileComments.save")}</button>
+            <button type="button" className="ui-button ui-button-sm ui-button-pill" onClick={cancel}>{t("common.cancel")}</button>
+            <button type="button" data-file-comment-save className="ui-button ui-button-sm ui-button-pill ui-button-primary" onClick={save}>{t("fileComments.save")}</button>
           </div>
         </div>
       )}
@@ -374,7 +380,7 @@ export function FileCommentLayer({ threadId, path, source, children }: { threadI
           <header className="flex items-center gap-2 border-b border-hairline/40 px-2.5 py-1.5">
             <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{t("fileComments.title")}</h3>
             {open > 0 && <button type="button" data-file-comments-send onClick={() => queueFileComments(threadId, path)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-accent-text hover:bg-raised">
+              className="ui-button ui-button-sm ui-button-pill gap-1.5">
               <Send size={13} aria-hidden="true" />{t("fileComments.send")}
             </button>}
           </header>

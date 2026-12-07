@@ -613,6 +613,35 @@ export function parseAntigravityAuthorizationUrl(authorizationUrl: string): {
   return { authorizationUrl, redirectUri, state };
 }
 
+/** The callback URL for what the person pasted. Google ends on the redirect page, but when that redirect cannot land —
+ * the browser is on another machine, or accounts were signed out and Google shows the code itself — the person is left
+ * holding only the authorization code. A bare code carries nothing that ties it to this sign-in, so it is only turned
+ * into this sign-in's own callback address when the person also pastes the state from the sign-in link's address;
+ * anything that already looks like an address is passed through. */
+export function antigravityPastedCallbackUrl(
+  pending: { redirectUri: string; state: string },
+  pasted: string,
+): string {
+  const text = pasted.trim();
+  if (/^https?:\/\//iu.test(text)) return text;
+  const instruction = "Paste the full address of the page Google ends on, or the sign-in code together with the state from the sign-in link's address.";
+  const parts = text.split(/\s+/u);
+  const [code, pastedState] = parts;
+  if (!text || text.length > 2_048 || parts.length > 2 || !/^[\w./~+=%-]+$/u.test(code)) {
+    throw new Error(instruction);
+  }
+  if (pastedState === undefined) {
+    throw new Error(`A bare sign-in code does not identify this sign-in. ${instruction}`);
+  }
+  if (pastedState !== pending.state) {
+    throw new Error(`That state does not belong to this sign-in. ${instruction}`);
+  }
+  const callback = new URL(pending.redirectUri);
+  callback.searchParams.set("code", code);
+  callback.searchParams.set("state", pending.state);
+  return callback.href;
+}
+
 export function validateAntigravityCallbackUrl(
   pending: { redirectUri: string; state: string },
   callbackUrl: string,

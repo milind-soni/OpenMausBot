@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { findInPage, fitToWidth, pageAt, pageLinks, pagesInView, pageTops, usablePageSize, type PdfMatch } from "./pdf-view";
+import { findInPage, fitToWidth, foldCase, pageAt, pageLinks, pagesInView, pageTops, usablePageSize, type PdfMatch } from "./pdf-view";
+
+describe("foldCase", () => {
+  it("maps a match in the folded text back to the same characters, where lower-casing changes a length", () => {
+    const text = "İ cat";
+    const { folded, origin } = foldCase(text);
+    const found: PdfMatch[] = [];
+    findInPage(folded, "cat", 1, found, 10);
+    expect(text.slice(origin[found[0]!.start], origin[found[0]!.end])).toBe("cat");
+  });
+});
 
 describe("findInPage", () => {
   it("stops at the cap however many times the text repeats", () => {
@@ -40,6 +50,7 @@ describe("a page's width on screen", () => {
     expect(fitToWidth(Number.NaN, 612)).toBe(1);
     expect(fitToWidth(612, 612)).toBe(1);
     expect(fitToWidth(306, 612)).toBeCloseTo(0.5);
+    expect(fitToWidth(400, 14_400)).toBeCloseTo(400 / 14_400);
     const page = usablePageSize(0, 0);
     expect(page).toEqual({ width: 612, height: 792 });
     expect(Number.isNaN(Math.floor(page.width * fitToWidth(400, page.width)))).toBe(false);

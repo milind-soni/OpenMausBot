@@ -13,9 +13,9 @@ const LANGUAGE_BY_EXTENSION: Record<string, string> = {
 const extension = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
 
 export function isCodeFile(name: string): boolean {
-  return extension(name) in LANGUAGE_BY_EXTENSION;
+  return Object.hasOwn(LANGUAGE_BY_EXTENSION, extension(name));
 }
 
 export function codeFileLanguage(name: string): string {
-  return LANGUAGE_BY_EXTENSION[extension(name)] ?? "text";
+  return isCodeFile(name) ? LANGUAGE_BY_EXTENSION[extension(name)]! : "text";
 }

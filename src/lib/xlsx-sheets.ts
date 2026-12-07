@@ -10,13 +10,15 @@ export interface SheetData extends SheetPlace {
 }
 
 /** Each sheet's header row plus up to `limit` data rows, inside the column and cell caps, without its blank rows, and
- * with the sheet row each row came from. */
+ * with the sheet row each row came from. SheetJS's `sheetRows` counts from row 1 of the sheet, so on a sheet whose
+ * data starts lower down the parser can stop before `limit`; `!ref` then ends above the range being read. */
 export function readSheets(book: WorkBook, limit: number): SheetData[] {
   return book.SheetNames.map((name) => {
     const sheet = book.Sheets[name];
     const ref = sheet?.["!fullref"] ?? sheet?.["!ref"];
     if (!sheet || !ref) return { name, rows: [], rowNumbers: [], firstColumn: 0, truncated: false, columnsCut: false };
     const { range, rowsCut, columnsCut } = clampSheetRange(utils.decode_range(ref), limit + 1);
+    const parsed = sheet["!ref"] ? utils.decode_range(sheet["!ref"]) : range;
     const read = utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "", blankrows: true, range });
     const rows: string[][] = [];
     const rowNumbers: number[] = [];
@@ -26,6 +28,6 @@ export function readSheets(book: WorkBook, limit: number): SheetData[] {
       rows.push(cells);
       rowNumbers.push(range.s.r + index + 1);
     });
-    return { name, rows, rowNumbers, firstColumn: range.s.c, truncated: rowsCut, columnsCut };
+    return { name, rows, rowNumbers, firstColumn: range.s.c, truncated: rowsCut || parsed.e.r < range.e.r, columnsCut };
   });
 }

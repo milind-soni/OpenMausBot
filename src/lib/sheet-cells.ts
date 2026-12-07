@@ -23,12 +23,24 @@ export function cellName(place: SheetPlace, row: number, column: number): string
   return number === undefined ? undefined : `${columnName(place.firstColumn + column)}${number}`;
 }
 
+function placeOf(cell: string): { column: number; row: number } {
+  const [, letters = "A", digits = "1"] = /^([A-Z]+)(\d+)$/.exec(cell) ?? [];
+  return { column: columnIndex(letters), row: Number(digits) };
+}
+
+/** Whether `cell` ("C5") is the cell, or inside the block, that `block` ("C5" or "B2:C5") names. */
+export function inCellBlock(cell: string | undefined, block: string): boolean {
+  if (!cell || !/^[A-Z]+\d+$/.test(cell)) return false;
+  const [first = "", last = first] = block.split(":");
+  const at = placeOf(cell);
+  const top = placeOf(first);
+  const bottom = placeOf(last);
+  return at.column >= top.column && at.column <= bottom.column && at.row >= top.row && at.row <= bottom.row;
+}
+
 /** One cell ("B4"), or the block the cells span, top left to bottom right ("B2:C5"). */
 export function cellBlock(cells: readonly string[]): string {
-  const places = cells.map((cell) => {
-    const [, letters = "A", digits = "1"] = /^([A-Z]+)(\d+)$/.exec(cell) ?? [];
-    return { column: columnIndex(letters), row: Number(digits) };
-  });
+  const places = cells.map(placeOf);
   const columns = places.map((each) => each.column);
   const rows = places.map((each) => each.row);
   const top = `${columnName(Math.min(...columns))}${Math.min(...rows)}`;

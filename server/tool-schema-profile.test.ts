@@ -238,6 +238,22 @@ describe("fitting a tool list to Gemini's list budget", () => {
     expect(bytes(fitToolListForBudget([other], { ...GEMINI, maxListBytes: 100 }))).toBeGreaterThan(100);
   });
 
+  it("the log line names the tools whose schemas were trimmed", () => {
+    const tools = [
+      { name: "wide", inputSchema: wideSchema(200) as Json },
+      { name: "page", inputSchema: createPageSchema() as Json },
+    ];
+    const logged: string[] = [];
+    fitToolListForBudget(tools, { ...GEMINI, maxListBytes: bytes(tools) / 2 }, (line) => logged.push(line));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("; trimmed schemas: ");
+    for (const tool of tools) expect(logged[0]).toContain(tool.name);
+    const untouched = [{ name: "small", inputSchema: { type: "object", properties: { id: { type: "string" } } } }];
+    const quiet: string[] = [];
+    fitToolListForBudget(untouched, { ...GEMINI, maxListBytes: undefined }, (line) => quiet.push(line));
+    expect(quiet).toHaveLength(0);
+  });
+
   it("each tool keeps its required fields and the trimming loses the deep words first", () => {
     const required = ["id"];
     const tools = [

@@ -1,7 +1,7 @@
 import { utils } from "xlsx";
 import { describe, expect, it } from "vitest";
 
-import { cellBlock, cellName, columnName } from "./sheet-cells";
+import { cellBlock, cellName, columnName, inCellBlock } from "./sheet-cells";
 import { readSheets } from "./xlsx-sheets";
 
 describe("a spreadsheet cell's name", () => {
@@ -25,5 +25,13 @@ describe("a spreadsheet cell's name", () => {
     expect(cellBlock(["C6", "B4"])).toBe("B4:C6");
     expect(cellBlock(["C4", "D4", "B6"])).toBe("B4:D6");
     expect(cellBlock(["AA10", "AA10"])).toBe("AA10");
+  });
+
+  it("tells which cells a comment's block holds, so its highlight never lands on a twin elsewhere", () => {
+    expect(inCellBlock("C5", "C5")).toBe(true);
+    expect(inCellBlock("C4", "C5")).toBe(false);
+    expect(inCellBlock("C4", "B2:D6")).toBe(true);
+    expect(inCellBlock("E4", "B2:D6")).toBe(false);
+    expect(inCellBlock(undefined, "B2:D6")).toBe(false);
   });
 });

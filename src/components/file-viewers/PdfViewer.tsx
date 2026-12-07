@@ -6,7 +6,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { BundledCMapReader, BundledStandardFonts } from "@/lib/pdf-assets";
-import { findInPage, fitToWidth, pageAt, pageLinks, pagesInView, pageTops, usablePageSize, type PdfMatch } from "@/lib/pdf-view";
+import { findInPage, fitToWidth, foldCase, pageAt, pageLinks, pagesInView, pageTops, usablePageSize, type PdfMatch } from "@/lib/pdf-view";
 import { previewHeight } from "../HtmlFilePreview";
 import "./pdf-viewer.css";
 
@@ -50,6 +50,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
   const flushFrame = useRef(0);
   const scrollAnchor = useRef<{ page: number; within: number } | null>(null);
   const topsNow = useRef<Float64Array | null>(null);
+  const sizesNow = useRef<PageSizes | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +92,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     if (!text && pdf) {
       text = pdf.getPage(page).then((p) => p.getTextContent()).then((content) => content.items.map((item) => ("str" in item ? item.str : "")).join(""));
       pageTexts.current.set(page, text);
+      text.catch(() => pageTexts.current.delete(page));
     }
     return text ?? Promise.resolve("");
   }, [pdf]);
@@ -100,9 +102,12 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
   const tops = useMemo(() => sizes ? pageTops(sizes.heights, scale, PAGE_GAP) : null, [sizes, scale]);
   const widest = useMemo(() => sizes ? sizes.widths.reduce((most, value) => Math.max(most, value), 0) : 0, [sizes]);
   topsNow.current = tops;
+  sizesNow.current = sizes;
   const scrollToPage = useCallback((page: number) => {
     if (scroller.current && tops) scroller.current.scrollTop = tops[page - 1] ?? 0;
   }, [tops]);
+  const scrollToPageNow = useRef(scrollToPage);
+  scrollToPageNow.current = scrollToPage;
 
   const learnSize = useCallback((page: number, size: PageSize) => {
     learnedSizes.current.set(page, size);
@@ -111,6 +116,8 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
       flushFrame.current = 0;
       const learned = learnedSizes.current;
       learnedSizes.current = new Map();
+      const old = sizesNow.current;
+      if (!old || withLearnedSizes(old, learned) === old) return;
       const element = scroller.current;
       const before = topsNow.current;
       if (element && before && !scrollAnchor.current) {
@@ -133,7 +140,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     void (async () => {
       for (let page = 2; page <= pdf.numPages && !cancelled; page += 1) {
         const viewport = (await pdf.getPage(page).catch(() => null))?.getViewport({ scale: 1 });
-        if (viewport && !cancelled) learnSize(page, { width: viewport.width, height: viewport.height });
+        if (viewport && !cancelled) learnSize(page, usablePageSize(viewport.width, viewport.height));
       }
     })();
     return () => { cancelled = true; };
@@ -147,24 +154,30 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     }
     let cancelled = false;
     setSearching(true);
-    const needle = query.toLocaleLowerCase();
+    const needle = foldCase(query).folded;
     const timer = setTimeout(() => void (async () => {
       const found: Match[] = [];
       for (let page = 1; page <= pdf.numPages && !cancelled && found.length < MAX_MATCHES; page += 1) {
-        findInPage((await pageText(page)).toLocaleLowerCase(), needle, page, found, MAX_MATCHES);
+        const { folded, origin } = foldCase(await pageText(page).catch(() => ""));
+        const from = found.length;
+        findInPage(folded, needle, page, found, MAX_MATCHES);
+        for (let index = from; index < found.length; index += 1) {
+          const match = found[index]!;
+          found[index] = { ...match, start: origin[match.start]!, end: origin[match.end]! };
+        }
         if (page % 20 === 0 && !cancelled) setMatches(found.slice());
       }
       if (cancelled) return;
       setMatches(found);
       setMatchIndex(0);
       setSearching(false);
-      if (found[0]) scrollToPage(found[0].page);
+      if (found[0]) scrollToPageNow.current(found[0].page);
     })(), 150);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pdf, query, pageText, scrollToPage]);
+  }, [pdf, query, pageText]);
 
   const stepMatch = (step: 1 | -1) => {
     if (matches.length === 0) return;
@@ -330,6 +343,8 @@ function PdfPage({ pdf, number, scale, size, onSize, near, matches, current }: {
   const [page, setPage] = useState<PDFPageProxy | null>(null);
   const [textLayer, setTextLayer] = useState<TextLayer | null>(null);
   const [links, setLinks] = useState<Array<{ url: string; rect: number[] }>>([]);
+  const [broken, setBroken] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!near || page) return;
@@ -339,9 +354,9 @@ function PdfPage({ pdf, number, scale, size, onSize, near, matches, current }: {
       const viewport = loaded.getViewport({ scale: 1 });
       onSize(number, usablePageSize(viewport.width, viewport.height));
       setPage(loaded);
-    }).catch(() => undefined);
+    }).catch(() => { if (!cancelled) setBroken(true); });
     return () => { cancelled = true; };
-  }, [near, page, pdf, number, onSize]);
+  }, [near, page, pdf, number, onSize, attempt]);
 
   useEffect(() => {
     if (!page) return;
@@ -363,7 +378,9 @@ function PdfPage({ pdf, number, scale, size, onSize, near, matches, current }: {
     const context = target.getContext("2d");
     if (!context) return;
     let render: RenderTask | null = page.render({ canvasContext: context, viewport, transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0] });
-    render.promise.catch(() => undefined).finally(() => { render = null; });
+    render.promise.catch((error: unknown) => {
+      if (!(error instanceof Error && error.name === "RenderingCancelledException")) setBroken(true);
+    }).finally(() => { render = null; });
     const host = textLayerHost.current;
     host.replaceChildren();
     host.style.setProperty("--scale-factor", String(scale));
@@ -391,6 +408,14 @@ function PdfPage({ pdf, number, scale, size, onSize, near, matches, current }: {
     style={{ width: Math.floor(size.width * scale), height: Math.floor(size.height * scale) }}>
     <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 h-full w-full" />
     <div ref={textLayerHost} className="textLayer" />
+    {broken && <div role="alert" className="absolute inset-x-0 top-6 z-[3] flex flex-col items-center gap-2 p-4 text-center text-[13px] text-ink-secondary">
+      {t("pdf.pageFailed")}
+      <button type="button" className="ui-button ui-button-sm ui-button-pill" onClick={() => {
+        setBroken(false);
+        setPage(null);
+        setAttempt((count) => count + 1);
+      }}>{t("chat.retry")}</button>
+    </div>}
     {viewport && links.map((link, index) => {
       const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(link.rect);
       return <a key={index} href={link.url} target="_blank" rel="noreferrer noopener" title={link.url} aria-label={link.url}

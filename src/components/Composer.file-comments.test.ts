@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
-import { restoreComposerDraft } from "@/lib/drafts";
+import { markDraftEdited, restoreComposerDraft } from "@/lib/drafts";
 import { addFileComment, addPointedChip, forgetPointedChips } from "@/lib/pointed-chips";
 import type { FileComment } from "../../shared/file-comment";
 
@@ -74,6 +74,36 @@ describe("a message with comments on files and no typed words", () => {
     expect(button).not.toBeNull();
     flushSync(() => button!.click());
     expect(sentComments()).toEqual([{ text: "", pointed: [{ ...comment }] }]);
+  });
+
+  it("retries a failed send of comments alone with its comments, after the person started a new draft", () => {
+    addFileComment(bot.threadId, comment);
+    render();
+    enter();
+    const [[first]] = fixture.dispatch.mock.calls;
+    flushSync(() => markDraftEdited(draftId));
+    flushSync(() => first.onError());
+    expect(container.querySelector("[data-file-comment-chip]")).toBeNull();
+    const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Retry");
+    flushSync(() => retry!.click());
+    expect(sentComments()).toEqual([{ text: "", pointed: [{ ...comment }] }, { text: "", pointed: [{ ...comment }] }]);
+    expect(fixture.dispatch.mock.calls[1]![0].sendId).toBe(first.sendId);
+  });
+
+  it("sends a restored draft under a new identity when its comments changed, since the server answers a reused one with the first receipt", () => {
+    addFileComment(bot.threadId, comment);
+    render();
+    enter();
+    const [[first]] = fixture.dispatch.mock.calls;
+    flushSync(() => first.onError());
+    expect(container.querySelector("[data-file-comment-chip]")).not.toBeNull();
+    enter();
+    expect(fixture.dispatch.mock.calls[1]![0].sendId).toBe(first.sendId);
+    flushSync(() => fixture.dispatch.mock.calls[1]![0].onError());
+    flushSync(() => addFileComment(bot.threadId, { ...comment, quote: "Monday was quiet", note: "And Monday?" }));
+    enter();
+    expect(fixture.dispatch.mock.calls[2]![0].pointed).toHaveLength(2);
+    expect(fixture.dispatch.mock.calls[2]![0].sendId).not.toBe(first.sendId);
   });
 
   it("still needs words to go with parts of a page", () => {

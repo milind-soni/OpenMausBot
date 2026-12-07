@@ -13,6 +13,7 @@ import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
 import { isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
 import { replaySkillRenameRecovery, skillRenameRecoveryPending, writeSkillRenameRecovery, type RenameRecoveryBot, type SkillRenameRecovery } from "./skill-rename-recovery.ts";
+import { DEPARTMENT_SKILLS_FILE, parseDepartmentAssignments, readDepartmentSkills, setSkillDepartments, type DepartmentSkills } from "./department-skills.ts";
 
 export function skillsLibraryEnabled(cfg: AppConfig): boolean {
   return cfg.features?.skillsLibrary === true;
@@ -360,34 +361,76 @@ export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boo
   writeFileAtomic(path, `${JSON.stringify([...names].sort(), null, 2)}\n`, { mode: 0o600 });
 }
 
-/** Library skills this bot has: an explicit assignment, or every bot unless this bot opted out. */
-export function librarySkillsForBot(botId: string, assigned: ReadonlySet<string>, owned: ReadonlySet<string>, dataDir: string = DATA_DIR): LibrarySkillListing[] {
-  const optedOut = librarySkillOptOuts(botId, dataDir);
-  return listLibrarySkills(skillsLibraryRoot(dataDir)).filter((skill) => !owned.has(skill.name) && (assigned.has(skill.name) || (skill.everyBot && !optedOut.has(skill.name))));
+/** The bot a library skill is resolved for: its department decides department skills. */
+export interface LibraryBot {
+  id: string;
+  section?: string;
 }
 
-/** Library skills this bot can still add: not owned, not assigned, and not already on for every bot. */
-export function librarySkillsToOffer(botId: string, assigned: ReadonlySet<string>, owned: ReadonlySet<string>): LibrarySkillListing[] {
-  const optedOut = librarySkillOptOuts(botId);
-  return listLibrarySkills().filter((entry) => !owned.has(entry.name) && !assigned.has(entry.name) && (!entry.everyBot || optedOut.has(entry.name)));
+export type LibraryGrant = "assigned" | "everyBot" | "department";
+
+export interface LibraryGrantOptions {
+  dataDir?: string;
+  /** Read once by a caller resolving many bots, or one from a library outside `dataDir`. */
+  departments?: DepartmentSkills;
 }
 
-/** Drops one bot's assignment. A skill on for every bot is opted out here so the others keep it. */
+/** Why `bot` has a library skill, or null. An explicit assignment wins over the bot's own opt-out; every bot and the
+ * bot's department pass a skill on unless the bot opted out. */
+export function libraryGrantFor(
+  bot: LibraryBot,
+  assigned: Iterable<string>,
+  { dataDir = DATA_DIR, departments = readDepartmentSkills(skillsLibraryRoot(dataDir)) }: LibraryGrantOptions = {},
+): (skill: { name: string; everyBot?: boolean }) => LibraryGrant | null {
+  const explicit = new Set(assigned);
+  const optedOut = librarySkillOptOuts(bot.id, dataDir);
+  const department = departments.forSection(bot.section);
+  return (skill) => {
+    if (explicit.has(skill.name)) return "assigned";
+    if (optedOut.has(skill.name)) return null;
+    if (skill.everyBot) return "everyBot";
+    return department.has(skill.name) ? "department" : null;
+  };
+}
+
+/** Library skills this bot has, each with why it has it. */
+export function librarySkillsForBot(
+  bot: LibraryBot,
+  assigned: Iterable<string>,
+  owned: ReadonlySet<string>,
+  dataDir: string = DATA_DIR,
+): Array<LibrarySkillListing & { via: LibraryGrant }> {
+  const grant = libraryGrantFor(bot, assigned, { dataDir });
+  return listLibrarySkills(skillsLibraryRoot(dataDir)).flatMap((skill) => {
+    const via = owned.has(skill.name) ? null : grant(skill);
+    return via ? [{ ...skill, via }] : [];
+  });
+}
+
+/** Drops one bot's assignment. A skill it has from every bot or its department is opted out here so the others keep it. */
 export function unassignLibrarySkill(
-  botId: string,
+  bot: LibraryBot,
   name: string,
   assigned: readonly string[] | undefined,
 ): { unassigned: true; assignedSkills?: string[] } | { absent: true } {
   if (!isSkillName(name)) return { absent: true };
   const listing = listLibrarySkills().find((skill) => skill.name === name);
-  if (!listing) return { absent: true };
-  const explicit = assigned?.includes(name) === true;
-  const viaEvery = listing.everyBot && !librarySkillOptOuts(botId).has(name);
-  if (!explicit && !viaEvery) return { absent: true };
-  setLibrarySkillOptOut(botId, name, true);
-  return explicit
-    ? { unassigned: true, assignedSkills: assigned!.filter((skill) => skill !== name) }
+  if (!listing || libraryGrantFor(bot, assigned ?? [])(listing) === null) return { absent: true };
+  setLibrarySkillOptOut(bot.id, name, true);
+  return assigned?.includes(name)
+    ? { unassigned: true, assignedSkills: assigned.filter((skill) => skill !== name) }
     : { unassigned: true };
+}
+
+export function setLibrarySkillDepartments(
+  name: string,
+  departments: readonly string[],
+  root: string = skillsLibraryRoot(),
+): { departments: string[] } | { absent: true } | { error: string } {
+  if (!readSkillLibraryIndex(root)[name]) return { absent: true };
+  const result = setSkillDepartments(name, departments, root);
+  if (!("error" in result)) skillLibraryEvents.emit("invalidate", { kind: "departments", name });
+  return result;
 }
 
 export function setLibrarySkillEveryBot(
@@ -590,6 +633,7 @@ function libraryReferenceFiles(root: string, dataDir: string): string[] {
     join(root, "shared-assignments.json"),
     join(root, "share-notes.json"),
     join(root, "skill-burger-savers.json"),
+    join(root, DEPARTMENT_SKILLS_FILE),
     ...libraryOptOutFiles(dataDir),
   ];
 }
@@ -603,6 +647,11 @@ function renamedReferenceText(file: SkillRenameRecovery["references"][number]["f
       if (!Array.isArray(value) || !value.every((name) => typeof name === "string")) throw new Error("invalid library opt-outs");
       const moved = movedNameList(value, from, to);
       if (moved) after = `${JSON.stringify(moved, null, 2)}\n`;
+    } else if (file === DEPARTMENT_SKILLS_FILE) {
+      const assignments = parseDepartmentAssignments(value);
+      if (!assignments) throw new Error("invalid department skills");
+      if (moveNamesInLists(assignments, from, to)) after = `${JSON.stringify(assignments, null, 2)}
+`;
     } else {
       if (!isRecord(value)) throw new Error("invalid library references");
       if (file === "pending-assignments.json") changed = moveNamesInLists(value, from, to);
