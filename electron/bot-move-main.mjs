@@ -74,12 +74,15 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     async function holdLines() {
       const { id: team } = await self();
       if (!team) return;
-      const there = await session(), name = await label(), returning = [];
+      const there = await session(), name = await label(), returning = new Set(list(current().returning));
       for (const id of ids()) {
         const held = await there.call("POST", `/api/bot-moves/${id}`, { v: 1, state: "returning", team: { id: team, name } });
-        if (held.ok && held.body?.movedTo?.back) returning.push(id);
+        if (held.ok && held.body?.movedTo?.back) returning.add(id);
+        // No line there to hold (or a release from before lines were held): the bot goes as it always did. Any other answer
+        // is My Cloud not answering, and the move tries again rather than go on without the line.
+        else if (!held.ok && ![400, 404, 409].includes(held.status)) throw Object.assign(new Error(held.body?.error ?? "My Cloud did not answer."), { status: held.status });
       }
-      note(move.bot.id, { returning: returning.length ? returning : undefined });
+      note(move.bot.id, { returning: returning.size ? [...returning] : undefined });
     }
     return {
       engine: {
@@ -189,12 +192,24 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       for (const move of moves().filter((entry) => entry.phase === "done" && entry.account === account)) {
         for (const bot of list(move.bots)) {
           const answer = await local.call("POST", `/api/bot-moves/${bot.id}`, { v: 1, state: "back", team: MY_CLOUD }).catch(() => null);
+          // Refused: its line here no longer says My Cloud (it came back and went elsewhere), so My Cloud ending is not its.
+          if (answer?.status === 409) continue;
           if (!answer?.ok) { log(`bot move: ${bot.name} comes back later`); return; }
         }
         const left = parseTeamMoves(journal.read());
         journal.write({ ...left, moves: left.moves.filter((entry) => entry.bot.id !== move.bot.id) });
       }
       onChange();
+    },
+    /** The bot came back here from My Cloud by a move of its own: no move of this kind says it lives there any more. */
+    forget(botId) {
+      const kept = parseTeamMoves(journal.read());
+      const left = kept.moves.flatMap((entry) => {
+        if (entry.phase !== "done" || !list(entry.bots).some((bot) => bot.id === botId)) return [entry];
+        const bots = list(entry.bots).filter((bot) => bot.id !== botId);
+        return bots.length ? [{ ...entry, bots }] : [];
+      });
+      if (left.length !== kept.moves.length || left.some((entry, at) => entry !== kept.moves[at])) journal.write({ ...kept, moves: left });
     },
     close: () => engine.close(),
   };

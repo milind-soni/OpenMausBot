@@ -28,6 +28,7 @@ export function installPlaceMove(deps: {
   fetch: typeof fetch;
   ownPlaces(): { places(): any[] | null; place(key: string): any | null; knows(key: string): boolean; look?(): void } | null;
   cloud?(): { origin: string; open(): Promise<any>; done?(): void } | null;
+  arrived?(botId: string, fromKey: string): void;
   installation(): Promise<string | null>;
   journal: Store;
   sendState(file: string): Store;

@@ -26,6 +26,7 @@ const ENVIRONMENT = "/.well-known/openmausbot/environment";
 /** The switch, and each place's word on whether it moves one bot, are read at most this often. */
 const KNOWN_MS = 60_000;
 const ASK_MS = 10_000;
+const SESSION_KEPT_MS = 2 * 60_000;
 
 async function answer(response) {
   const text = await response.text();
@@ -123,12 +124,12 @@ export function moveFacts({ bot, instances, there, folder }) {
  * this window's own requests, with its sign-ins. `ownPlaces()`: own-places.mjs. `installation()`: this computer as
  * other places name it. `cloud()`: My Cloud while the Admin's last verified word is that it is this person's and
  * ready, with its owner's session for a move (`open`) and `done()` once no move needs that session; null otherwise.
- * `publish()`: the moves changed, for the page. `blocked()`: every bot of this
+ * `arrived(botId, fromKey)`: a bot came here from that place. `publish()`: the moves changed, for the page. `blocked()`: every bot of this
  * computer is moving, or has moved, to one home: no bot moves alone then, and one on its way that has not reached its
  * switch stops.
  */
 export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, now = Date.now, log = () => {},
-  t = nativeText.englishText.t, ...engineDeps }) {
+  arrived = () => {}, t = nativeText.englishText.t, ...engineDeps }) {
   const local = async (route) => { const response = await localRequest(route, { signal: AbortSignal.timeout(ASK_MS), headers: { accept: "application/json" } }); return response.ok ? response.json() : null; };
   let flag = false, flagAt = -Infinity, self = null, selfAsking = null;
 
@@ -199,15 +200,33 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     sessionOut = false;
     try { cloud()?.done?.(); } catch {}
   };
+  /** After a confirm read My Cloud: the person may never press Move, and opening it again soon reuses the session (each
+   * new one costs one of the Admin's codes). */
+  let settling = null;
+  const settleSoon = () => {
+    if (settling) clearTimeout(settling);
+    settling = setTimeout(() => { settling = null; settle(); }, SESSION_KEPT_MS);
+    settling.unref?.();
+  };
 
   const moves = createPlaceMove({
     from: () => { if (!self) void readSelf(); return self; },
     to: other,
     forgotten: (key) => key !== CLOUD && ownPlaces()?.knows(key) === false,
     journal, sendState, now, log, t,
-    onChange: () => { settle(); publish(); },
+    onChange: () => { settle(); told(); publish(); },
     ...engineDeps,
   });
+
+  /** Each bot that came here from another place, said once per run of this app (`arrived`), and again after a restart. */
+  const said = new Set();
+  function told() {
+    for (const view of moves.views()) {
+      if (view.state !== "done" || !view.from || said.has(view.bot.id)) continue;
+      said.add(view.bot.id);
+      try { arrived(view.bot.id, view.from.key); } catch (error) { log(`place move: ${error?.message ?? error}`); }
+    }
+  }
 
   /** Whether each place moves one bot, by its own word, kept KNOWN_MS. */
   const takes = new Map();
@@ -291,8 +310,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   // What the confirm says, read before it shows: from this computer's server and the destination's, never from the page.
   ipcMain.handle("place-move:facts", localPage("place-move:facts", async (botId, key) => {
     if (!(await switchedOn()) || !ID.test(String(botId))) return null;
-    // My Cloud's session is signed out again once this is read: the person may never press Move.
-    if (key === COMPUTER) { await readSelf(); const line = await botHere(String(botId)); return line ? factsBack(line).catch(() => null).finally(settle) : null; }
+    if (key === COMPUTER) { await readSelf(); const line = await botHere(String(botId)); return line ? factsBack(line).catch(() => null).finally(settleSoon) : null; }
     const place = destination(key), bot = await botHere(String(botId));
     if (!place || !bot) return null;
     const [instances, changes, there] = await Promise.all([
@@ -352,6 +370,6 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     start: (input) => moves.start(input),
     cancel: (botId) => moves.cancel(botId),
     targets,
-    close: () => { clearInterval(watch); moves.close(); if (sessionOut) { sessionOut = false; try { cloud()?.done?.(); } catch {} } },
+    close: () => { clearInterval(watch); if (settling) clearTimeout(settling); moves.close(); if (sessionOut) { sessionOut = false; try { cloud()?.done?.(); } catch {} } },
   };
 }

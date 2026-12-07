@@ -185,8 +185,8 @@ export function botOnlySession(session, { botId, from, log = () => {} }) {
     log(`place move: not sent, only the bot moves (${refused})`);
     throw coded("bot_only", "Only the bot moves: this was not sent.", { final: true });
   };
+  // Security: only these three reach the destination; a raw request would pass the guard by.
   return {
-    ...session,
     call(method, route, body, options) {
       guard(method, route, body);
       const held = method === "POST" && route === "/api/bots" ? { ...body, arriving: { team: { id: from.id, name: from.name } } } : body;
