@@ -1,6 +1,7 @@
 // The computer's side of MausBot Relay: one outbound control socket, and one data socket per phone session. The relay
 // splices sealed bytes and can't open them; everything here is outside the encryption. Wire spec: README section 9.
 import { getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
+import { WebSocket as ProbeSocket } from "ws";
 
 import { webSocketTransport } from "./phone.ts";
 import type { RecordTransport } from "./session.ts";
@@ -70,6 +71,8 @@ export interface RelayClientOptions {
   timing?: Partial<typeof DEFAULT_TIMING>;
 }
 
+type ControlSocket = WebSocket | ProbeSocket;
+
 interface ControlMessage {
   t?: unknown;
   sid?: unknown;
@@ -86,9 +89,9 @@ export class RelayClient {
   readonly #random: () => number;
   #nodes: string[];
   #token: string;
-  #control: WebSocket | null = null;
+  #control: ControlSocket | null = null;
   #controlNode = 0;
-  #probe: WebSocket | null = null;
+  #probe: ProbeSocket | null = null;
   #status: RelayStatus = "off";
   #problem: RelayProblem | null = null;
   #attempt = 0;
@@ -154,7 +157,8 @@ export class RelayClient {
     this.#clearTimers();
     for (const interval of this.#intervals) clearInterval(interval);
     this.#intervals = [];
-    for (const socket of [this.#control, this.#probe]) socket?.close(1000);
+    this.#control?.close(1000);
+    this.#probe?.terminate();
     this.#control = null;
     this.#probe = null;
     this.#setStatus("off");
@@ -183,7 +187,7 @@ export class RelayClient {
     this.#control = null;
     this.#probe = null;
     old?.close(1000);
-    probe?.close(1000);
+    probe?.terminate();
     this.#attempt = 0;
     this.#setStatus("connecting");
     this.#connect(0);
@@ -260,7 +264,7 @@ export class RelayClient {
 
   /** A control socket that never said `hello`, or stopped answering: dropped without waiting for its close, and
    * dialled again once, with backoff. */
-  #unanswered(socket: WebSocket): void {
+  #unanswered(socket: ControlSocket): void {
     this.#ackTimer = null;
     if (socket !== this.#control || this.#stopped) return;
     const wasConnected = this.#status === "connected";
@@ -283,14 +287,16 @@ export class RelayClient {
   #connect(index: number, probe = false): void {
     if (this.#stopped || this.#nodes.length === 0) return;
     const nodeIndex = index % this.#nodes.length;
-    const socket = new WebSocket(this.#url(this.#nodes[nodeIndex], "/v1/host"), [RELAY_PROTOCOL]);
-    if (probe) {
-      this.#probe = socket;
+    const url = this.#url(this.#nodes[nodeIndex], "/v1/host");
+    const first = probe ? new ProbeSocket(url, [RELAY_PROTOCOL]) : null;
+    const socket = first ?? new WebSocket(url, [RELAY_PROTOCOL]);
+    if (first) {
+      this.#probe = first;
       this.#probeTimer = this.#timer(() => {
         this.#probeTimer = null;
         if (socket !== this.#probe || this.#stopped) return;
         this.#probe = null;
-        socket.close(1000);
+        first.terminate();
         this.#scheduleFirstNode();
       }, this.#timing.helloTimeoutMs);
     } else {
@@ -300,7 +306,7 @@ export class RelayClient {
       this.#ackTimer = this.#timer(() => this.#unanswered(socket), this.#timing.helloTimeoutMs);
     }
     socket.onopen = () => socket.send(JSON.stringify({ t: "auth", v: 1, token: this.#token }));
-    socket.onmessage = (event: MessageEvent) => {
+    socket.onmessage = (event: { data: unknown }) => {
       if (typeof event.data !== "string") return;
       let message: ControlMessage;
       try {
@@ -310,11 +316,11 @@ export class RelayClient {
       }
       this.#onControlMessage(socket, nodeIndex, message);
     };
-    socket.onclose = (event: CloseEvent) => this.#onControlClose(socket, nodeIndex, event.code, event.reason);
+    socket.onclose = (event: { code: number; reason: string }) => this.#onControlClose(socket, nodeIndex, event.code, event.reason);
     socket.onerror = () => {};
   }
 
-  #onControlMessage(socket: WebSocket, nodeIndex: number, message: ControlMessage): void {
+  #onControlMessage(socket: ControlSocket, nodeIndex: number, message: ControlMessage): void {
     if (message.t === "hello") {
       if (socket === this.#control && this.#status === "connected") {
         if (this.#ackTimer) clearTimeout(this.#ackTimer);
@@ -362,7 +368,7 @@ export class RelayClient {
     }
   }
 
-  #onControlClose(socket: WebSocket, nodeIndex: number, code: number, reason: string): void {
+  #onControlClose(socket: ControlSocket, nodeIndex: number, code: number, reason: string): void {
     if (socket === this.#probe) {
       if (this.#probeTimer) clearTimeout(this.#probeTimer);
       this.#probeTimer = null;

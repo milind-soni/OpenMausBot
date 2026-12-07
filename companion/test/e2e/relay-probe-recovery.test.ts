@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("ws", () => ({ WebSocket: class { constructor(url: string) { return new globalThis.WebSocket(url); } } }));
+
 import { RelayClient } from "../../src/e2e/relay-client.ts";
 
 class ControlSocket {
@@ -7,6 +9,7 @@ class ControlSocket {
   static sockets: ControlSocket[] = [];
   readonly readyState = ControlSocket.OPEN;
   readonly closed: number[] = [];
+  terminated = false;
   readonly url: string;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
@@ -15,6 +18,7 @@ class ControlSocket {
   constructor(url: string) { this.url = url; ControlSocket.sockets.push(this); }
   send(): void {}
   close(code: number): void { this.closed.push(code); }
+  terminate(): void { this.terminated = true; }
   hello(): void { this.onmessage?.({ data: JSON.stringify({ t: "hello" }) }); }
   fail(): void { this.onclose?.({ code: 1011, reason: "" }); }
 }
@@ -56,7 +60,7 @@ describe("returning from a fallback relay", () => {
     if (changeNodes) client.setToken("next-grant", ["new.example"]);
     else client.redial();
     const active = ControlSocket.sockets[3]!;
-    expect(probe.closed).toEqual([1000]);
+    expect(probe.terminated).toBe(true);
 
     probe.hello();
     expect(client.status).toBe("connecting");
@@ -68,7 +72,7 @@ describe("returning from a fallback relay", () => {
   it("retries a silent primary probe while keeping the fallback connected", async () => {
     const { client, fallback, probe } = await probingFirstNode();
     await vi.advanceTimersByTimeAsync(10);
-    expect(probe.closed).toEqual([1000]);
+    expect(probe.terminated).toBe(true);
     expect(fallback.closed).toEqual([]);
     expect(client.node).toBe("second.example");
     probe.hello();
@@ -89,7 +93,7 @@ describe("returning from a fallback relay", () => {
     client.stop();
     probe.hello();
     await vi.advanceTimersByTimeAsync(100);
-    expect(probe.closed).toEqual([1000]);
+    expect(probe.terminated).toBe(true);
     expect(client.status).toBe("off");
     expect(ControlSocket.sockets).toHaveLength(3);
   });
