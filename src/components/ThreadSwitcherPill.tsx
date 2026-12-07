@@ -6,6 +6,7 @@ import { useSharedClock } from "@/lib/shared-clock";
 import { localizedTaskTitle } from "@/lib/task-title";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch } from "@/state/store-select";
+import { readAheadIntent } from "@/state/use-thread-prefetch";
 import { BOT_PANEL_ID } from "./bot-panel/side-panel";
 import { ELEVATED_FLOAT, ELEVATED_OPEN, ELEVATED_TINT } from "./elevated";
 import { ShortcutHint } from "./ShortcutHint";
@@ -109,6 +110,7 @@ export function ThreadSwitcherPill({ bot, tabs, head, label, panelOpen, onToggle
       value: at ? threadUpdatedLabel(at, now) : undefined,
       trailing: selected && (tab.working || tab.pinned) ? <ThreadMark tab={tab} /> : undefined,
       onSelect: () => { if (!selected) dispatch({ type: "switchTask", botId: bot.id, threadId: tab.threadId }); },
+      rowIntent: readAheadIntent(bot.id, tab.threadId),
     };
   };
   const folders = new Map(bot.projects?.map((folder) => [folder.id, { name: folder.name, items: [] as SidebarMenuItem[] }]));
