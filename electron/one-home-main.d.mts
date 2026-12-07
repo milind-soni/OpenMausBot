@@ -65,4 +65,5 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   marker(): Promise<{ frozen: boolean; cloud?: string; busy?: string }>;
   lastInput(): number;
   teamMove: ReturnType<typeof installTeamMove>;
+  placeMove: ReturnType<typeof import("./place-move-main.mjs").installPlaceMove>;
 };

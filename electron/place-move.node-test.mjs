@@ -573,7 +573,7 @@ test("coming back: this computer's line is held first, the place it leaves holds
   const order = w.calls.filter((call) => / (POST|DELETE) \/api\/bot-moves/.test(call)).filter((call, at, all) => call !== all[at - 1]);
   assert.deepEqual(order, [`here POST /api/bot-moves/${ROVER.id} place-returning`, `far POST /api/bot-moves/${ROVER.id} place-moving lapse`, `far POST /api/bot-moves/${ROVER.id} place-moved`,
     `here POST /api/bot-moves/${ROVER.id} place-arrived`]);
-  assert.equal(w.calls.some((call) => / place-moving$/.test(call)), false, "every hold of the place it leaves asks to lapse");
+  assert.equal(w.calls.some((call) => call.endsWith(" place-moving")), false, "every hold of the place it leaves asks to lapse");
   assert.deepEqual(w.arrivedOn, ["routine:r1", "webhook:h1"], "what was on there is said here; the server keeps a webhook off itself");
   assert.deepEqual(w.view().offHere, { webhooks: ["Orders"], tools: ["dodo"] });
   assert.equal(w.line, null, "live here");
