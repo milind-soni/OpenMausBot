@@ -12,6 +12,7 @@ import { botHtmlDocument, mcpAppDocument, ROOM_CAN } from "../../../shared/app-f
 import { getDraft, getDraftAttachments, setDraft, setDraftAttachments } from "@/lib/drafts";
 import { createAppPool, type AppPool } from "./app-pool";
 import { AppMessage, forgetAppRows } from "./AppMessage";
+import { fitHeights } from "./fit-heights";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -111,9 +112,34 @@ afterEach(() => {
 });
 
 describe("a page in the reply (fit)", () => {
+  /** The reply column, as wide as on a desktop: happy-dom lays nothing out. */
+  let width = 760;
   beforeEach(() => {
+    width = 760;
     fetchMock.mockImplementation(async (path) => /\/app(\?|$)/.test(path) ? json(200, htmlDoc()) : json(202, { ok: true }));
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+    document.documentElement.removeAttribute("data-skin");
   });
+  const frames = (n: number) => act(async () => { for (let i = 0; i < n; i++) await new Promise((resolve) => requestAnimationFrame(() => resolve(null))); });
+  const box = () => find<HTMLElement>("[data-app-box]")!.style.height;
+  /** happy-dom fires the frame's load at once, before any View could talk: no frames are drawn while `work` runs, as in a
+   * browser where the helper talks while the page parses. */
+  const noFrames = async (work: () => Promise<void>) => {
+    const raf = window.requestAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    try { await work(); } finally { vi.stubGlobal("requestAnimationFrame", raf); }
+  };
+  /** A reload: what the rows kept in memory goes; what this browser stored stays. */
+  const forgetAppRowsInMemoryOnly = () => {
+    const keep = vi.spyOn(fitHeights, "clear").mockImplementation(() => {});
+    forgetAppRows();
+    keep.mockRestore();
+  };
+  const remount = async (message: Message) => {
+    act(() => root.unmount());
+    root = createRoot(host);
+    await mount(message);
+  };
 
   it("has no card, header or toolbar, only an Open button, and an older payload without fit keeps the card", () => {
     const markup = renderToStaticMarkup(view(row(htmlPayload({ fit: true, height: undefined }))));
@@ -122,8 +148,20 @@ describe("a page in the reply (fit)", () => {
     expect(markup).not.toContain("rounded-2xl bg-composer");
     // A new row about to load, whose size nothing knows: it takes no room until its frame says it.
     expect(markup).toContain("height:0");
-    expect(renderToStaticMarkup(view(row(htmlPayload({ fit: true, height: 300 }))))).toContain("height:300px");
+    // The bot's height is a hint for the unseen frame, never room taken in the reply.
+    expect(renderToStaticMarkup(view(row(htmlPayload({ fit: true, height: 300 }))))).toContain("height:0");
     expect(renderToStaticMarkup(view(row(htmlPayload())))).toContain("Page made by Pepper");
+  });
+
+  it("loads unseen at the bot's height when it gave one, and goes in at the height its frame says", async () => {
+    await noFrames(async () => {
+      await mount(row(htmlPayload({ fit: true, height: 300 })));
+      expect(box()).toBe("0px");
+      expect(frame().style.height).toBe("300px");
+      await handshake();
+    });
+    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 412 } });
+    expect(box()).toBe("412px");
   });
 
   it("with nothing knowing its size, goes in once at the size its frame says, with no step and no clock", async () => {
@@ -135,50 +173,95 @@ describe("a page in the reply (fit)", () => {
       await mount(row(htmlPayload({ fit: true, height: undefined })));
       await handshake();
       vi.stubGlobal("requestAnimationFrame", raf);
-      // However long a talking page takes to say its size (a reply still streaming), the row never steps to a placeholder.
-      await act(async () => {
-        frame().dispatchEvent(new Event("load"));
-        for (let i = 0; i < 5; i++) await new Promise((resolve) => raf(() => resolve(null)));
-        vi.advanceTimersByTime(10_000);
-      });
+      await act(async () => { vi.advanceTimersByTime(10_000); });
     } finally { vi.useRealTimers(); }
-    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("0px");
+    expect(box()).toBe("0px");
     expect(find("[data-page-frame]")!.hasAttribute("inert")).toBe(true);
     expect(find("[data-page-skeleton]")).toBeNull();
     await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 240 } });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
-    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("240px");
+    expect(box()).toBe("240px");
     expect(find("[data-page-frame]")!.className).toContain("opacity-100");
     expect(find("[data-page-frame]")!.hasAttribute("inert")).toBe(false);
   });
 
   it("a page whose View never starts talking goes in at its starting height once its frame has loaded and drawn", async () => {
     await mount(row(htmlPayload({ fit: true, height: undefined })));
-    await act(async () => {
-      frame().dispatchEvent(new Event("load"));
-      for (let i = 0; i < 5; i++) await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-    });
-    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("160px");
+    await act(async () => { frame().dispatchEvent(new Event("load")); });
+    await frames(5);
+    expect(box()).toBe("160px");
     expect(find("[data-page-frame]")!.className).toContain("opacity-100");
   });
 
-  it("opens at the height measured for its width and shows the page at once, with no placeholder before it", async () => {
-    const measured = htmlPayload({ fit: true, height: undefined, heights: [[320, 300], [728, 256]] });
-    expect(renderToStaticMarkup(view(row(measured)))).toContain("height:256px");
-    await mount(row(measured));
-    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("256px");
+  it("a page whose View started talking but never says its size goes in too, three frames after the first three", async () => {
+    // Frames drawn one at a time, by the test.
+    const queued: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => queued.push(callback));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const draw = (n: number) => act(async () => { for (let i = 0; i < n; i++) for (const callback of queued.splice(0)) callback(0); });
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
+    await handshake();
+    queued.splice(0);
+    await act(async () => { frame().dispatchEvent(new Event("load")); });
+    await draw(5);
+    expect(box()).toBe("0px");
+    await draw(1);
+    expect(box()).toBe("160px");
     expect(find("[data-page-frame]")!.className).toContain("opacity-100");
-    expect(find("[data-page-skeleton]")).toBeNull();
+  });
+
+  it("opens again at the height it said in this browser, for the same width, theme and text size only", async () => {
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
     await handshake();
     await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 256 } });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
-    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("256px");
+    // Drawn again (a reload, the pool giving the frame back): at its height at once, shown, before the page says anything.
+    forgetAppRowsInMemoryOnly();
+    await remount(row(htmlPayload({ fit: true, height: undefined })));
+    expect(box()).toBe("256px");
     expect(find("[data-page-frame]")!.className).toContain("opacity-100");
+    expect(find("[data-page-skeleton]")).toBeNull();
+    // Another width, or another skin: not known there.
+    await noFrames(async () => {
+      width = 390;
+      await remount(row(htmlPayload({ fit: true, height: undefined })));
+      expect(box()).toBe("0px");
+      width = 760;
+      document.documentElement.setAttribute("data-skin", "paper");
+      await remount(row(htmlPayload({ fit: true, height: undefined })));
+      expect(box()).toBe("0px");
+    });
+  });
+
+  it("a known page going in above the reading place moves nothing: its first size is not a change", async () => {
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
+    await handshake();
+    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 256 } });
+    act(() => root.unmount());
+    const scroller = document.createElement("div");
+    scroller.className = "glass-scroller";
+    Object.defineProperties(scroller, { scrollHeight: { value: 5000 }, clientHeight: { value: 800 } });
+    scroller.scrollTop = 1000;
+    document.body.appendChild(scroller);
+    scroller.appendChild(host);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const top = this === scroller ? 0 : -900, height = this === scroller ? 800 : 256;
+      return { top, bottom: top + height, left: 0, right: 760, width: 760, height, x: 0, y: top, toJSON() {} } as DOMRect;
+    });
+    forgetAppRowsInMemoryOnly();
+    root = createRoot(host);
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
+    expect(box()).toBe("256px");
+    expect(scroller.scrollTop).toBe(1000);
+    act(() => root.unmount());
+    document.body.appendChild(host);
+    scroller.remove();
+    root = createRoot(host);
   });
 
   it("opens bigger on a click in the page the person made, never on the page's own say, and gives the keyboard back to its open button", async () => {
-    await mount(row(htmlPayload({ fit: true, height: 300 })));
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
     await handshake();
+    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 300 } });
     const open = { jsonrpc: "2.0", method: "mausbot/notifications/open", params: {} };
     await fromView(open);
     expect(find("[data-page-fullscreen]")).toBeNull();
@@ -188,6 +271,24 @@ describe("a page in the reply (fit)", () => {
     await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(document.querySelector("[data-page-fullscreen]")).toBeNull();
     expect(document.activeElement).toBe(find("[data-page-open]"));
+  });
+
+  it("after a click in the page, leaves the keyboard alone when the open button cannot be pointed at; after the keyboard opened it, gives it back", async () => {
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
+    await handshake();
+    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 300 } });
+    const opener = () => find<HTMLButtonElement>("[data-page-open]")!;
+    opener().style.pointerEvents = "none";
+    await engage();
+    await fromView({ jsonrpc: "2.0", method: "mausbot/notifications/open", params: {} });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.querySelector("[data-page-fullscreen]")).toBeNull();
+    expect(document.activeElement).not.toBe(opener());
+    // Enter on the focused button: a click with no pointer behind it.
+    await act(async () => { opener().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })); });
+    expect(document.querySelector("[data-page-fullscreen]")).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.activeElement).toBe(opener());
   });
 
   it("grows to the page's own height past the card's cap, opens again at it, and paints on the chat's background", async () => {
@@ -201,11 +302,10 @@ describe("a page in the reply (fit)", () => {
       expect(init.result.hostContext.styles.variables["--color-background-primary"]).toBe("#121212");
       expect(init.result.hostContext.containerDimensions.maxHeight).toBe(20_000);
       await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 1400 } });
-      expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("1400px");
+      expect(box()).toBe("1400px");
       expect(frame().style.height).toBe("1400px");
-      act(() => root.unmount());
-      root = createRoot(host);
-      expect(renderToStaticMarkup(view(row(htmlPayload({ fit: true, height: undefined }))))).toContain("height:1400px");
+      await remount(row(htmlPayload({ fit: true, height: undefined })));
+      expect(box()).toBe("1400px");
     } finally {
       document.documentElement.style.removeProperty("--color-app");
       document.documentElement.style.removeProperty("--color-composer");

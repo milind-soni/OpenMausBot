@@ -66,6 +66,15 @@ describe("the host page", () => {
     expect(page.win.document.querySelectorAll("iframe")).toHaveLength(1);
   });
 
+  it("never opens the frame taller than it may grow, and draws it in the chat's light or dark as that changes", () => {
+    const page = setup();
+    page.api.load({ v: 1, doc: DOC, hostContext: { theme: "dark" }, limits: { maxHeight: 400, height: 900 } });
+    expect(page.frame().style.height).toBe("400px");
+    expect(page.frame().style.colorScheme).toBe("dark");
+    page.api.contextChanged({ theme: "light" });
+    expect(page.frame().style.colorScheme).toBe("light");
+  });
+
   it("runs the bridge: initialize, initialized, size, and a message that waits for native's reply", async () => {
     const page = setup();
     page.load();

@@ -57,6 +57,13 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   const onLeave = () => { over = false; };
   const onKey = (event: KeyboardEvent) => { if (event.key === "Tab") tabAt = now(); };
   const onMove = (event: PointerEvent) => { last = { x: event.clientX, y: event.clientY }; };
+  // A touch screen has no pointer moving over the page before a tap: where a finger came down is all this page sees.
+  const onDown = (event: PointerEvent) => { last = { x: event.clientX, y: event.clientY }; if (event.target === iframe) over = true; };
+  const onTouch = (event: TouchEvent) => {
+    const touch = event.touches[0];
+    if (touch) last = { x: touch.clientX, y: touch.clientY };
+    if (event.target === iframe) over = true;
+  };
   const onGone = () => { last = null; };
   const onLeft = () => { entered = false; };
   iframe.addEventListener("pointerenter", onEnter);
@@ -65,6 +72,8 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
   iframe.addEventListener("blur", onLeft);
   doc.addEventListener("keydown", onKey, true);
   doc.addEventListener("pointermove", onMove, { capture: true, passive: true });
+  doc.addEventListener("pointerdown", onDown, { capture: true, passive: true });
+  doc.addEventListener("touchstart", onTouch, { capture: true, passive: true });
   doc.documentElement.addEventListener("mouseleave", onGone);
   win?.addEventListener("blur", soon);
   win?.addEventListener("focus", onLeft);
@@ -81,6 +90,8 @@ export function trackAppEngagement(iframe: HTMLIFrameElement): AppEngagement {
       iframe.removeEventListener("blur", onLeft);
       doc.removeEventListener("keydown", onKey, true);
       doc.removeEventListener("pointermove", onMove, { capture: true });
+      doc.removeEventListener("pointerdown", onDown, { capture: true });
+      doc.removeEventListener("touchstart", onTouch, { capture: true });
       doc.documentElement.removeEventListener("mouseleave", onGone);
       win?.removeEventListener("blur", soon);
       win?.removeEventListener("focus", onLeft);

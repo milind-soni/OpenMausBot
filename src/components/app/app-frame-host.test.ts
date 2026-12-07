@@ -391,6 +391,27 @@ describe("engagement", () => {
     engagement.dispose();
   });
 
+  it("counts a finger that came down on the frame, or at its edge, on a touch screen with no pointer moving first", async () => {
+    const { iframe, engagement } = setup();
+    vi.spyOn(iframe, "getBoundingClientRect").mockReturnValue({ left: 100, top: 200, right: 700, bottom: 400, width: 600, height: 200, x: 100, y: 200, toJSON() {} } as DOMRect);
+    // a touch at the frame's edge, then focus going in: the person's
+    document.dispatchEvent(Object.assign(new Event("pointerdown", { bubbles: true }), { clientX: 300, clientY: 199 }));
+    iframe.focus();
+    window.dispatchEvent(new Event("blur"));
+    await tick();
+    expect(engagement.engaged()).toBe(true);
+    // a touchstart on the frame itself counts as well
+    window.dispatchEvent(new Event("focus"));
+    document.documentElement.dispatchEvent(new Event("mouseleave"));
+    const touch = new Event("touchstart", { bubbles: true });
+    Object.defineProperty(touch, "touches", { value: [{ clientX: 650, clientY: 380 }] });
+    iframe.dispatchEvent(touch);
+    window.dispatchEvent(new Event("blur"));
+    await tick();
+    expect(engagement.engaged()).toBe(true);
+    engagement.dispose();
+  });
+
   it("a frame that takes focus by itself while the pointer is away is not engaged", async () => {
     const { iframe, engagement } = setup();
     iframe.dispatchEvent(new Event("pointerenter"));

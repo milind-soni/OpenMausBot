@@ -164,19 +164,26 @@ export function useAppPoolSlot(args: {
       if (auto) open();
       return;
     }
-    let wasVisible = false;
+    let wasNear = false;
     const scroller = margin === undefined ? null : element.closest<HTMLElement>(".glass-scroller");
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries.some((entry) => entry.isIntersecting);
+    const seen = (visible: boolean) => {
       inView.current = visible;
       pool.seen(key, visible || heldRef.current);
+    };
+    const near = new IntersectionObserver((entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      // Against the scroller, the margin only says when to draw ahead; what the pool keeps is said by the view itself.
+      if (!scroller) seen(visible);
       // Ask on the way in only: a frame torn down while in view (the pool
       // needed its slot) waits for the next time it is scrolled to.
-      if (visible && !wasVisible && auto) open();
-      wasVisible = visible;
+      if (visible && !wasNear && auto) open();
+      wasNear = visible;
     }, scroller ? { root: scroller, rootMargin: `${margin}px 0px` } : { rootMargin: `${APP_POOL_LIMITS.marginPx}px 0px` });
-    observer.observe(element);
-    return () => observer.disconnect();
+    near.observe(element);
+    // A row drawn ahead but not yet in view is the first the pool gives up, before any the person can see.
+    const view = scroller ? new IntersectionObserver((entries) => seen(entries.some((entry) => entry.isIntersecting)), { root: scroller }) : null;
+    view?.observe(element);
+    return () => { near.disconnect(); view?.disconnect(); };
   }, [pool, key, target, auto, open, margin]);
 
   // Untouched until first held, so rows that are never held keep the observer's word alone.

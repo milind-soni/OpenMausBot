@@ -160,6 +160,19 @@ describe("the bot-page helper", () => {
     expect(page.root.style.colorScheme).toBe("light");
   });
 
+  it("drops a variable the new theme no longer sets, and keeps the set when a change carries no styles", async () => {
+    const page = boot();
+    await expect.poll(() => page.bridge.initialized).toBe(true);
+    page.bridge.contextChanged({ styles: { variables: { "--color-text-primary": "#111111", "--color-border-primary": "#dddddd" } } });
+    await expect.poll(() => page.root.style.getPropertyValue("--color-border-primary")).toBe("#dddddd");
+    page.bridge.contextChanged({ theme: "light", styles: { variables: { "--color-text-primary": "#222222" } } });
+    await expect.poll(() => page.root.style.getPropertyValue("--color-text-primary")).toBe("#222222");
+    expect(page.root.style.getPropertyValue("--color-border-primary")).toBe("");
+    page.bridge.contextChanged({ containerDimensions: { maxHeight: 900 } });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(page.root.style.getPropertyValue("--color-text-primary")).toBe("#222222");
+  });
+
   it("sends, opens and sets context through the bridge", async () => {
     const page = boot();
     await page.mausbot().send("Book the 3pm slot");

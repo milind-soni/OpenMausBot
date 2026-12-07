@@ -175,7 +175,32 @@ describe("a row's slot", () => {
     host.appendChild(scroller);
     const inner = createRoot(scroller);
     act(() => inner.render(createElement(Row, { id: "fit", pool, auto: true, onState: () => {}, evict: async () => {}, scrollerMarginPx: 900 })));
-    expect(observers.at(-1)!.options).toEqual({ root: scroller, rootMargin: "900px 0px" });
+    expect(observers.at(-2)!.options).toEqual({ root: scroller, rootMargin: "900px 0px" });
+    expect(observers.at(-1)!.options).toEqual({ root: scroller });
+    act(() => inner.unmount());
+  });
+
+  it("drawn a screen ahead, a page out of view is the first the pool gives up, before one the person can see", async () => {
+    const pool = createAppPool({ limit: 2 });
+    const scroller = document.createElement("div");
+    scroller.className = "glass-scroller";
+    host.appendChild(scroller);
+    const inner = createRoot(scroller);
+    const evicted: string[] = [];
+    const fitRow = (id: string) => createElement(Row, { key: id, id, pool, auto: true, onState: () => {}, evict: async () => { evicted.push(id); }, scrollerMarginPx: 900 });
+    act(() => inner.render(createElement("div", null, [fitRow("seen"), fitRow("ahead"), fitRow("next")])));
+    // Observers in pairs per row: [ahead band, view].
+    const band = (row: number) => 2 * row, view = (row: number) => 2 * row + 1;
+    await intersect(view(0), true);
+    await intersect(band(0), true);
+    await intersect(band(1), true);
+    await intersect(view(1), false);
+    // Both are drawn; "seen" came first, but it is in view and "ahead" is not.
+    expect(pool.live().sort()).toEqual(["ahead", "seen"]);
+    await intersect(band(2), true);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(evicted).toEqual(["ahead"]);
+    expect(pool.live().sort()).toEqual(["next", "seen"]);
     act(() => inner.unmount());
   });
 

@@ -11,7 +11,8 @@ import { AppDocumentError, fetchAppDocument, type AppFetchFailure } from "./app-
 import { APP_POOL_LIMITS, fitAppPool, useAppPoolSlot, type AppPool } from "./app-pool";
 import { AppDone, AppHeader, AppInfo, AppOpenButton, AppPlaceholder, AppStrip, APP_SURFACE, PageCardFooter } from "./AppChrome";
 import { AppFrame, type AppFrameHandle, type AppFrameProblem } from "./AppFrame";
-import { afterLoadDrawn, FIT_FRAME, fitHeightFor, fitOpenClass, FitSkeleton, useFitGutter, useHoldReadingPlace, useRowWidth } from "./FitPage";
+import { afterLoadDrawn, FIT_FRAME, fitOpenClass, FitSkeleton, useFitGutter, useHoldReadingPlace, useRowWidth } from "./FitPage";
+import { currentFitLook, fitHeightKey, fitHeights } from "./fit-heights";
 import type { AppSelection } from "./app-frame-host";
 import { PageCitationButton } from "../CitationUI";
 import { addCitationToDraft, appendComposerDraft } from "@/lib/drafts";
@@ -27,10 +28,8 @@ const CARD_TITLE = "truncate px-5 pt-5 text-[17px] font-semibold leading-6 text-
 const CARD_TITLE_HEIGHT = 44;
 /** A page in the reply grows to its own height; this only stops one that grows with its frame. */
 const FIT_MAX_HEIGHT = 20_000;
-/** Where a page in the reply opens when neither the bot's checked height nor a measured one is known: it only grows. */
+/** The height a page in the reply loads at, unseen, when the bot gave none: it is shown once its frame says its own. */
 const FIT_START_HEIGHT = 160;
-/** The reply's width a page is measured at when the row's own width is not known yet (server markup). */
-const FIT_COLUMN_WIDTH = 728;
 const DOC_REUSE_MS = 60_000;
 
 const heights = new Map<string, number>();
@@ -50,6 +49,7 @@ function rememberHeading(key: string, opens: boolean) {
 
 export function forgetAppRows(): void {
   heights.clear();
+  fitHeights.clear();
   headings.clear();
   docs.clear();
 }
@@ -146,15 +146,18 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const compact = !fit && (Boolean(pane) || (page && Boolean(room)));
   const paneOpen = Boolean(pane && fullScreen);
   const row = useRef<HTMLDivElement | null>(null);
-  // A page in the reply opens at the height measured for its width before it was shown, until its frame says its own.
+  // A page in the reply opens at the height its frame said in this browser for the same page, width, theme and text
+  // size (fit-heights.ts), until its frame says it again. Nothing else is trusted for it: the bot's height is only what
+  // the unseen frame loads at.
   const sizeKey = `${message.id}:${rev}`;
-  const [reportedKey, setReportedKey] = useState(() => (heights.has(sizeKey) ? sizeKey : null));
+  const [reportedKey, setReportedKey] = useState(() => (!fit && heights.has(sizeKey) ? sizeKey : null));
   const reported = reportedKey === sizeKey;
-  const rowWidth = useRowWidth(row, fit && Boolean(payload.heights?.length));
-  const reserved = fit && version.latest && !reported ? fitHeightFor(payload.heights, rowWidth ?? FIT_COLUMN_WIDTH) : undefined;
-  // A page whose size is known (measured, given by the bot, or said by its frame) is shown at once at that size. One whose
-  // size nothing knows takes no room until its frame says it, then goes in once at its size, like a new message.
-  const sizeKnown = !fit || reported || reserved !== undefined || payload.height !== undefined || heights.has(`${message.id}:${rev - 1}`);
+  const rowWidth = useRowWidth(row, fit);
+  const reserved = fit && !reported && rowWidth !== null && docKey ? fitHeights.get(fitHeightKey(docKey, rowWidth, currentFitLook())) : undefined;
+  // A page whose size is known (seen here before, said by its frame, or a new version of a page already in) is shown at
+  // once at that size. One whose size nothing knows takes no room until its frame says it, then goes in once at its
+  // size, like a new message.
+  const sizeKnown = !fit || reported || reserved !== undefined || heights.has(`${message.id}:${rev - 1}`);
   const gutter = useFitGutter(row, fit);
 
   const mounted = useRef(true);
@@ -207,17 +210,27 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
 
   const onHeight = useCallback((next: number) => {
     heights.set(`${message.id}:${rev}`, next);
+    // The frame is as wide as its row: the height holds for this width.
+    const width = row.current?.clientWidth;
+    if (fit && docKey && width) fitHeights.set(fitHeightKey(docKey, width, currentFitLook()), next);
     if (mounted.current) { setHeight(next); setReportedKey(`${message.id}:${rev}`); }
-  }, [message.id, rev]);
+  }, [message.id, rev, fit, docKey]);
   // A page that never says its size (its View never started talking) still goes in, at its starting height, once loaded
   // and drawn. One that is talking says its size itself.
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  // Each load counts afresh: a frame that loads again (its page went somewhere) starts the count again.
+  const [loadedAt, setLoadedAt] = useState<{ key: string; n: number } | null>(null);
   const speaks = useRef<() => boolean>(() => false);
-  const onLoaded = useCallback((talking: () => boolean) => { speaks.current = talking; setLoadedKey(sizeKey); }, [sizeKey]);
+  const onLoaded = useCallback((talking: () => boolean) => { speaks.current = talking; setLoadedAt((was) => ({ key: sizeKey, n: (was?.n ?? 0) + 1 })); }, [sizeKey]);
   useEffect(() => {
-    if (!fit || sizeKnown || loadedKey !== sizeKey) return;
-    return afterLoadDrawn(() => { if (mounted.current && !speaks.current()) setReportedKey(sizeKey); });
-  }, [fit, sizeKnown, loadedKey, sizeKey]);
+    if (!fit || sizeKnown || loadedAt?.key !== sizeKey) return;
+    let stop = afterLoadDrawn(() => {
+      if (!mounted.current) return;
+      if (!speaks.current()) return setReportedKey(sizeKey);
+      // Talking but not said its size: three more frames, then in at its starting height all the same.
+      stop = afterLoadDrawn(() => { if (mounted.current) setReportedKey(sizeKey); });
+    });
+    return () => stop();
+  }, [fit, sizeKnown, loadedAt, sizeKey]);
   const arrived = Boolean(wanted) && loaded?.key === wanted;
   const onHeading = useCallback((next: boolean | null) => {
     if (!arrived) return;
@@ -321,11 +334,15 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const previewHeight = height + (titled ? CARD_TITLE_HEIGHT : 0);
   const boxHeight = compact ? Math.min(previewHeight, PAGE_PREVIEW_HEIGHT) : shownHeight;
   const revealed = !fit || sizeKnown;
-  useHoldReadingPlace(row, fit ? boxHeight : 0);
-  // Closing the page's pane puts the keyboard back on the page's open button.
+  useHoldReadingPlace(row, fit && rowWidth !== null ? boxHeight : null);
+  // Closing the page's pane puts the keyboard back on the page's open button: when the keyboard opened it, or the button
+  // can be pointed at. A button only the keyboard reaches is left alone after a click on the page.
   const wasOpen = useRef(false);
+  const openedByKey = useRef(false);
   useEffect(() => {
-    if (wasOpen.current && !fullScreen && fit) row.current?.querySelector<HTMLButtonElement>("[data-page-open]")?.focus({ preventScroll: true });
+    const opener = wasOpen.current && !fullScreen && fit ? row.current?.querySelector<HTMLButtonElement>("[data-page-open]") : null;
+    if (opener && (openedByKey.current || getComputedStyle(opener).pointerEvents !== "none")) opener.focus({ preventScroll: true });
+    if (!fullScreen) openedByKey.current = false;
     wasOpen.current = fullScreen;
   }, [fullScreen, fit]);
   const frameEl = current ? (
@@ -336,10 +353,10 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       threadId={threadId}
       title={payload.title}
       // A frame of no size is never drawn by the browser, so a page held at 0 still loads in a frame of its starting size.
-      height={shownHeight || FIT_START_HEIGHT}
+      height={shownHeight || height || FIT_START_HEIGHT}
       handle={frame}
       onHeight={onHeight}
-      {...(fit ? { onLoaded, ...(!room && !fullScreen && !point.pointing ? { onOpen: tools.fullScreen.toggle } : {}) } : {})}
+      {...(fit ? { onLoaded, ...(!room && !fullScreen && !point.pointing ? { onOpen: () => { openedByKey.current = false; tools.fullScreen.toggle(); } } : {}) } : {})}
       {...(compact ? { onHeading } : {})}
       onProblem={setProblem}
       onTeardownRequested={onTeardownRequested}
@@ -432,7 +449,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
           {reopen}
           {body}
           {current && !point.pointing && (
-            <button type="button" data-page-open onClick={tools.fullScreen.toggle} aria-pressed={fullScreen}
+            <button type="button" data-page-open onClick={(event) => { openedByKey.current = event.detail === 0; tools.fullScreen.toggle(); }} aria-pressed={fullScreen}
               aria-label={t(pane ? (fullScreen ? "chat.preview.closePage" : "chat.preview.openPage") : (fullScreen ? "chat.preview.exitFullScreen" : "chat.preview.fullScreen"))}
               title={t(pane ? (fullScreen ? "chat.preview.closePage" : "chat.preview.openPage") : (fullScreen ? "chat.preview.exitFullScreen" : "chat.preview.fullScreen"))}
               className={fitOpenClass(gutter)}>

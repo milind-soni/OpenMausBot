@@ -119,6 +119,7 @@ const helperSource = (room: boolean) => `(function () {
   };
   var notify = function (method, params) { post({ jsonrpc: "2.0", method: method, params: params || {} }); };
   var api = { theme: "light", room: room };
+  var applied = {};
   var apply = function (context) {
     if (!context || typeof context !== "object") return;
     if (context.theme === "light" || context.theme === "dark") {
@@ -128,8 +129,12 @@ const helperSource = (room: boolean) => `(function () {
     }
     var vars = context.styles && context.styles.variables;
     if (vars && typeof vars === "object") {
+      // The host sends the whole set each time: one the new theme no longer sets goes, rather than keep the old value.
+      Object.keys(applied).forEach(function (key) {
+        if (typeof vars[key] !== "string") { root.style.removeProperty(key); delete applied[key]; }
+      });
       Object.keys(vars).forEach(function (key) {
-        if (key.indexOf("--") === 0 && typeof vars[key] === "string") root.style.setProperty(key, vars[key]);
+        if (key.indexOf("--") === 0 && typeof vars[key] === "string") { root.style.setProperty(key, vars[key]); applied[key] = true; }
       });
     }
   };
