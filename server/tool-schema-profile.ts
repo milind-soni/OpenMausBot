@@ -460,7 +460,11 @@ export function fitToolListForBudget<Tool extends { name: string; inputSchema?: 
     const schema = schemas.get(tool);
     return { ...tool, ...(words.has(tool) && { description: words.get(tool) }), ...(schema && { inputSchema: schema }) };
   });
-  log?.(`fitted the tool list to ${profile.provider}'s list budget (${from} → ${total} bytes)`);
+  const trimmed = list.filter((tool) => JSON.stringify(schemas.get(tool)) !== JSON.stringify(schemaOf(tool))).map((tool) => tool.name);
+  log?.(
+    `fitted the tool list to ${profile.provider}'s list budget (${from} → ${total} bytes)` +
+      (trimmed.length > 0 ? `; trimmed schemas: ${trimmed.join(", ")}` : ""),
+  );
   return fitted;
 
   function replace(schema: Json, top: Json): void {
