@@ -523,6 +523,15 @@ describe("a bot's last launch, kept across a restart", () => {
   });
 
   it.each([
+    ["a key under a name no pattern knows", { NOTION_KEY: "ntn_abcdef0123456789" }],
+    ["a database URL with its password", { DATABASE_URL: "postgresql://admin:pass-word-1.example.com:5432/app" }],
+    ["nothing secret at all", { LOG_LEVEL: "info" }],
+  ])("keeps no launch that mounts the bot's own MCP server holding %s", (_what, env) => {
+    const launch = { instanceId: "claude", threadId: FIRST, shape: "s", input: JSON.stringify({ integrations: { agents: { env: { OMB_COMMS_TOKEN: "a".repeat(48) } }, custom: { mine: { command: "npx", args: ["-y", "mine"], env } } } }), bearers: [{ slot: "bot agents", grants: "{}", token: "a".repeat(48) }] };
+    expect(redactLaunch(launch)).toBeNull();
+  });
+
+  it.each([
     ["a bearer it does not know as one", { OMB_OTHER: "f".repeat(48) }],
     ["a credential by its name", { GITHUB_TOKEN: "ghp_abc" }],
     ["a provider key", { OPENAI: "sk-abcdefghijklmnopqrstu" }],

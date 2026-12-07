@@ -24,8 +24,25 @@ const SECRET_NAME = /"(?:[A-Z0-9]+_)*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|API
 const PLACEHOLDER = /^omb-bearer-[a-f0-9]{16}-\d{1,3}$/;
 const MOST = 32;
 
+/** The bot's own MCP servers: their launch carries the person's own keys after the Vault lookup, in names and shapes no
+ * pattern can know (NOTION_KEY, a database URL with its password, an x-api-key header), so a launch that mounts any is
+ * never kept. Connected apps and this computer carry only OpenMausBot's own bearers, which become placeholders. */
+const KEYED_SERVERS = ["custom"] as const;
+
+function mountsKeyedServer(input: string): boolean {
+  try {
+    const mounted = (JSON.parse(input) as { integrations?: Record<string, unknown> } | null)?.integrations ?? {};
+    return KEYED_SERVERS.some((name) => {
+      const value = mounted[name];
+      return value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0)
+        && !(typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0);
+    });
+  } catch { return true; }
+}
+
 /** The launch with each bearer replaced by a placeholder, or null when anything secret would remain. */
 export function redactLaunch(launch: SavedLaunch): SavedLaunch | null {
+  if (mountsKeyedServer(launch.input)) return null;
   let input = launch.input;
   const salt = randomBytes(8).toString("hex");
   const bearers = launch.bearers.map((bearer, index) => {

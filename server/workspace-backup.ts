@@ -48,6 +48,9 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   "box",
   // The processes this machine's servers started (engine-records.ts), stopped by its next start.
   "engine-runs",
+  // Engines started ahead (engine-prestart-saved.ts, prepared-threads.ts) and cached tool lists (mcp-list-cache.ts):
+  // this machine's own, made again as it is used.
+  "engine-launches.json", "prepared-threads.json", "mcp-lists",
   // Deleted and idle conversations' dependency trees on their way out, what the orphan sweep has seen on this disk and
   // what the idle reclaim shed (host/conversation-folder-cleanup.ts, host/orphan-sweep.ts, host/idle-reclaim.ts).
   ".removing", "orphan-sweep.json", "idle-reclaim.json",
