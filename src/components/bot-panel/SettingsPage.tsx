@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { AppWindow, Archive, AudioLines, Bell, CircleCheck, ExternalLink, FileText, Monitor, Plug, ShieldCheck, Slack, Sparkles, Trash2 } from "lucide-react";
+import { AppWindow, Archive, AudioLines, Bell, CircleCheck, ExternalLink, FileText, LockKeyhole, Monitor, Plug, ShieldCheck, Slack, Sparkles, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { simpleApprovalName } from "@/lib/approval-mode-options";
@@ -28,6 +28,7 @@ import { CheckWorkSetting } from "../bot-settings/CheckWorkSetting";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
 import { REPLY_STYLE_LABELS } from "../bot-settings/ReplyStyleField";
 import { useChoosesVisibility, VisibilitySection } from "../bot-settings/VisibilitySection";
+import { useShowsBotVault, VaultSettings } from "../VaultSettings";
 import { useBotApps } from "../bot-settings/useBotApps";
 import { useSlackManagementUrl } from "../bot-settings/useSlackManagement";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
@@ -70,6 +71,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   const thread = useShownThread(bot);
   const openComputer = useOpenComputer(bot);
   const places = usePlaceChoices(bot);
+  const showsVault = useShowsBotVault();
   const [jobDraft, setJobDraft] = useState<string | null>(null);
   const { patch, approvalMode, engine } = derived;
   const name = bot.name;
@@ -200,6 +202,8 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
             </Card>
           </>,
         };
+      case "vault":
+        return { title: t("botSettings.sections.vault"), body: <VaultSettings key={bot.id} botId={bot.id} /> };
       case "where":
         return { title: t("computer.simple.whereWorks", { name }), body: <WherePage bot={bot} derived={derived} /> };
       case "apps":
@@ -302,6 +306,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
           value={enabledApps.length > 0 ? enabledApps.join(", ") : t("botPanel.appsNoneYet")}
           onClick={() => open("apps")}
         />
+        {showsVault && <NavRow data-panel-row="vault" icon={LockKeyhole} title={t("botSettings.sections.vault")} onClick={() => open("vault")} />}
       </SettingsGroup>
 
       <SettingsGroup label={t("botPanel.group.permissions")} anchor="approval">

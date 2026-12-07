@@ -28,6 +28,7 @@ describe("the bot panel's page registry", () => {
     ["permissions", { tab: "details", page: "settings", anchor: "approval", popup: "access" }],
     ["voice", { tab: "details", page: "settings", anchor: "model", popup: "voice" }], ["visibility", { tab: "details", page: "settings", anchor: "approval", popup: "access" }],
     ["history", { tab: "details" }], ["usage", { tab: "details" }], ["slack", { tab: "details", page: "settings", anchor: "manage", popup: "connect" }],
+    ["vault", { tab: "details", page: "settings", anchor: "computer", popup: "vault" }],
   ] as const)("sends a %s link to %o", (section, target) => {
     expect(sectionTarget(section)).toEqual(target);
   });
@@ -38,6 +39,7 @@ describe("the bot panel's page registry", () => {
     expect(home).toEqual({
       settings: "details", apps: "details", routines: "details", threads: "details",
       memory: "details", skills: "details", folder: "details",
+
     });
     expect(isSimplePage("mcp")).toBe(false);
     expect(isSimplePage("where")).toBe(false);

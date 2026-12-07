@@ -403,5 +403,6 @@ export function PageBody({ page, popup = null, onPopup, addingRoutine, onAddingR
       return <SkillsPage {...context} />;
     case "folder":
       return <FolderPage {...context} />;
+
   }
 }

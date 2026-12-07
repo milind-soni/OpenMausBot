@@ -30,6 +30,11 @@ describe("named links into a bot's settings", () => {
     expect(linkTarget("access", link({ section: "access" }))).toEqual({ tab: "details", page: "settings", anchor: "computer", popup: "where" });
   });
 
+  it("opens the Vault pop-up on Bot settings for the vault section and for a link to the vault page", () => {
+    expect(linkTarget("vault", null)).toEqual({ tab: "details", page: "settings", anchor: "computer", popup: "vault" });
+    expect(linkTarget("vault", link({ section: "vault", page: "vault" }))).toEqual({ tab: "details", page: "settings", popup: "vault" });
+  });
+
   it("lands a link that names a card on that card, on its section's tab, and on no other section", () => {
     expect(linkTarget("overview", link({ section: "overview", anchor: "conversations" }))).toEqual({ tab: "details", anchor: "conversations" });
     expect(linkTarget("access", link({ section: "access", anchor: "conversations" }))).toEqual({ tab: "details", page: "settings", anchor: "conversations" });

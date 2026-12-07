@@ -41,10 +41,10 @@ function Shell({ onSubmit, onCancel, pending, error, submitLabel, children, form
 }
 
 /** Adds a secret, or changes one: its name, its value (empty keeps the saved one) and who may use it. */
-export function SecretForm({ secret, bots, onCancel, onSaved }: { secret?: VaultSecret; bots: Bots; onCancel: () => void; onSaved: () => Promise<void> }) {
+export function SecretForm({ secret, bots, initialBots = "all", onCancel, onSaved }: { secret?: VaultSecret; bots: Bots; initialBots?: LoginBots; onCancel: () => void; onSaved: () => Promise<void> }) {
   const [name, setName] = useState(secret?.name ?? "");
   const [value, setValue] = useState("");
-  const [who, setWho] = useState<LoginBots>(secret?.bots ?? "all");
+  const [who, setWho] = useState<LoginBots>(secret?.bots ?? initialBots);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async (event: FormEvent) => {
@@ -83,9 +83,9 @@ export function SecretForm({ secret, bots, onCancel, onSaved }: { secret?: Vault
 }
 
 /** A pasted .env file: each NAME=value line becomes a secret named NAME. */
-export function EnvImportForm({ bots, onCancel, onSaved }: { bots: Bots; onCancel: () => void; onSaved: () => Promise<void> }) {
+export function EnvImportForm({ bots, initialBots = "all", onCancel, onSaved }: { bots: Bots; initialBots?: LoginBots; onCancel: () => void; onSaved: () => Promise<void> }) {
   const [text, setText] = useState("");
-  const [who, setWho] = useState<LoginBots>("all");
+  const [who, setWho] = useState<LoginBots>(initialBots);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<number | null>(null);

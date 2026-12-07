@@ -52,7 +52,7 @@ export function usePanelLink(): PanelLink | null {
 const SIMPLE_ALIAS: Partial<Record<PageId, SimplePageId>> = { mcp: "apps" };
 
 /** Pages Simple mode folds into a pop-up on Bot settings. */
-const FOLDED_INTO: Partial<Record<PageId, SettingPopupId>> = { where: "where", browser: "apps", visibility: "access" };
+const FOLDED_INTO: Partial<Record<PageId, SettingPopupId>> = { where: "where", browser: "apps", visibility: "access", vault: "vault" };
 
 /** Where a named open of `section` lands: the link's page when it came with one for that section and Simple mode draws
  * that page or the pop-up holding it, else the section's place, at the link's card when it named one. */

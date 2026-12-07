@@ -15,13 +15,13 @@ export type PageId =
   | "memory" | "skills"
   | "browser" | "folder" | "android"
   | "voice" | "blurb" | "team" | "chiefteams" | "mcp" | "tools" | "webhooks" | "visibility" | "slack"
-  | "overview" | "prompt" | "history";
+  | "overview" | "prompt" | "history" | "vault";
 
 /** The pages Simple mode draws; a link to any other page lands where its section does. */
 export const SIMPLE_PAGES = ["settings", "apps", "routines", "threads", "memory", "skills", "folder"] as const satisfies readonly PageId[];
 export type SimplePageId = (typeof SIMPLE_PAGES)[number];
 
-export const SETTING_POPUPS = ["instructions", "model", "voice", "memory", "skills", "folder", "where", "apps", "access", "check-work", "connect"] as const;
+export const SETTING_POPUPS = ["instructions", "model", "voice", "memory", "skills", "folder", "where", "apps", "vault", "access", "check-work", "connect"] as const;
 export type SettingPopupId = (typeof SETTING_POPUPS)[number];
 
 export function isSimplePage(page: PageId): page is SimplePageId {
@@ -62,6 +62,7 @@ export const PAGES: Record<PageId, PageMeta> = {
   overview: { title: "botPanel.page.overview", home: "details" },
   prompt: { title: "botPanel.page.prompt", home: "details" },
   history: { title: "botPanel.page.history", home: "details" },
+  vault: { title: "botSettings.sections.vault", home: "details" },
 };
 
 export const PAGE_IDS = Object.keys(PAGES) as PageId[];
@@ -87,6 +88,7 @@ const SECTION_TARGET: Record<BotSettingsSection, PanelTarget> = {
   permissions: { tab: "details", page: "settings", anchor: "approval", popup: "access" },
   voice: { tab: "details", page: "settings", anchor: "model", popup: "voice" },
   visibility: { tab: "details", page: "settings", anchor: "approval", popup: "access" },
+  vault: { tab: "details", page: "settings", anchor: "computer", popup: "vault" },
   history: { tab: "details" },
   usage: { tab: "details" },
 };
