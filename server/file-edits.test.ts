@@ -73,6 +73,17 @@ describe("hand edits of a bot's file", () => {
     expect((await store.version(thread, path, [workspace], forced.versions[1]!.id)).text).toBe("the bot wrote this meanwhile\n");
   });
 
+  it("refuses a save when the bot rewrites the file after the save read it, and keeps the bot's text", async () => {
+    const path = file("busy.md", "one\n");
+    let botWrites = false;
+    // The clock is read while the save keeps the version it replaces: after it read the file, before it writes it.
+    const store = createFileEdits({ dir: dataDir, now: () => { if (botWrites) writeFileSync(path, "the bot wrote this meanwhile\n"); return now(); } });
+    const { sha } = await store.open(thread, path, [workspace]);
+    botWrites = true;
+    expect(await rejection(store.save({ threadId: thread, target: path, roots: [workspace], text: "mine\n", base: sha, force: false }))).toMatchObject({ status: 409, code: "file_changed" });
+    expect(readFileSync(path, "utf8")).toBe("the bot wrote this meanwhile\n");
+  });
+
   it("lets only one of two saves from the same starting point through", async () => {
     const path = file("race.md", "start\n");
     const store = edits();

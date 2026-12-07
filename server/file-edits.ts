@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { lstat, open, readFile, realpath, rm, stat } from "node:fs/promises";
+import { open, readFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { FILE_EDIT_LIMITS, isHandEditableName, type FileVersion } from "../shared/file-edit.ts";
@@ -19,6 +19,7 @@ interface CurrentFile {
   sha: string;
   dev: number;
   ino: number;
+  mode: number;
 }
 
 interface VersionLog {
@@ -48,41 +49,36 @@ async function readCurrent(target: string, roots: readonly string[]): Promise<Cu
     if (!isHandEditableName(file.path)) throw editError(415, "not_editable", "only Markdown, text and HTML files can be edited here");
     const opened = await file.handle.stat();
     const bytes = await file.handle.readFile();
-    return { canonical: file.path, bytes, sha: sha256(bytes), dev: opened.dev, ino: opened.ino };
+    return { canonical: file.path, bytes, sha: sha256(bytes), dev: opened.dev, ino: opened.ino, mode: opened.mode & 0o777 };
   } finally {
     await file.handle.close().catch(() => undefined);
   }
 }
 
 /** Writes the whole new text beside the file, then renames it over the file, so a reader sees the whole old or the whole
- * new file, never an empty or half written one. Only once the file and its folder are proven to be the same ones that
- * were read, so a path swapped meanwhile is never written. */
+ * new file, never an empty or half written one. Only once the file is proven to be the same file, with the same text, in
+ * the same folder, as was read: a path swapped meanwhile is never written, and the bot's write meanwhile is never lost. */
 async function replaceFile(current: CurrentFile, bytes: Buffer): Promise<void> {
   const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
-  const handle = await open(current.canonical, constants.O_RDONLY | noFollow);
-  let mode: number;
-  try {
-    const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) {
-      throw editError(409, "file_changed", "the file was replaced while it was being saved");
-    }
-    mode = opened.mode & 0o777;
-  } finally {
-    await handle.close();
-  }
   const folder = dirname(current.canonical);
   const temp = join(folder, `.${basename(current.canonical)}.${randomUUID()}.tmp`);
   try {
-    const staged = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, mode);
+    const staged = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, current.mode);
     try {
       await staged.writeFile(bytes);
       await staged.datasync();
     } finally {
       await staged.close();
     }
-    const still = await lstat(current.canonical);
-    if ((await realpath(folder)) !== folder || !still.isFile() || still.dev !== current.dev || still.ino !== current.ino) {
-      throw editError(409, "file_changed", "the file was replaced while it was being saved");
+    const handle = await open(current.canonical, constants.O_RDONLY | noFollow);
+    try {
+      const opened = await handle.stat();
+      if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino || (await realpath(folder)) !== folder) {
+        throw editError(409, "file_changed", "the file was replaced while it was being saved");
+      }
+      if (sha256(await handle.readFile()) !== current.sha) throw editError(409, "file_changed", "the file changed while it was being saved");
+    } finally {
+      await handle.close();
     }
     renameWithRetry(temp, current.canonical);
   } catch (error) {
