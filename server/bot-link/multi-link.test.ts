@@ -243,7 +243,7 @@ describe("one place holds several links", () => {
 
     // A server restarted over the record holds the same links.
     const reopened = createBotLink({ dataDir: computer.dir, coordinator: () => { throw new Error("not run"); }, bots: () => [], bot: () => undefined, level: () => "full", openThread: () => undefined, hasThread: () => false, personName: () => undefined, sentRow: () => {}, resultRow: () => {}, kick: () => {} });
-    expect(reopened.dials()).toEqual([{ peer: keyOf("server"), cloud: false, tunnel: false }]);
+    expect(reopened.dials()).toEqual([{ peer: keyOf("server"), cloud: false, tunnel: false, dialed: false }]);
     expect(reopened.targetOf(keyOf("server"))).toMatchObject({ origin: serverOrigin });
     expect(reopened.linked().map((one) => [one.bot.name, one.kind])).toEqual([["Builder", "server"]]);
     reopened.close();
