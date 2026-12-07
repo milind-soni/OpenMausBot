@@ -110,10 +110,17 @@ describe("app_settings about and doctor on this server", () => {
   });
 
   it("doctor checks the engine this conversation runs on, not its bot's default", async () => {
-    const { host } = fixture({ bots: (turn) => [{ id: "kiwi", name: "Kiwi", modelSelection: { instanceId: turn.threadId === "member-thread" ? "codex" : "claude" } }] });
+    const { host } = fixture({ bots: () => [{ id: "kiwi", name: "Kiwi", modelSelection: { instanceId: "claude" } }], turnEngine: (turn) => (turn.threadId === "member-thread" ? "codex" : undefined) });
     const text = await host.doctor(memberTurn);
     expect(text).toContain("Codex: can't run right now");
     expect(text).not.toContain("Claude: ready");
+  });
+
+  it("still tells the owner a bot's saved engine is gone while this conversation runs on another", async () => {
+    const { host } = fixture({ bots: () => [{ id: "kiwi", name: "Kiwi", modelSelection: { instanceId: "gone" } }], turnEngine: () => "claude" });
+    const text = await host.doctor(ownerTurn);
+    expect(text).toContain("Kiwi is set to an engine that is not set up any more.");
+    expect(text).toContain("Claude: ready, signed in.");
   });
 });
 

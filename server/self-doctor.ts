@@ -27,7 +27,10 @@ export interface SelfEngine {
 export interface SelfBot {
   id: string;
   name: string;
+  /** The engine saved in the bot's settings. */
   instanceId?: string;
+  /** The engine this conversation runs on, when it is this bot's and differs from the saved one. */
+  runsOn?: string;
 }
 
 export interface SelfComputer {
@@ -121,7 +124,7 @@ const enginesCheck: SelfCheck = {
   id: "engines", title: "AI engines", scope: "own",
   look(facts, viewer) {
     const bots = viewer.owner ? facts.bots() : facts.bots().filter((bot) => bot.id === viewer.botId);
-    const used = new Set(bots.map((bot) => bot.instanceId).filter(Boolean));
+    const used = new Set(bots.map((bot) => bot.runsOn ?? bot.instanceId).filter(Boolean));
     const all = facts.engines();
     const engines = viewer.owner ? all : all.filter((engine) => used.has(engine.id));
     if (!engines.length) {
