@@ -21,33 +21,70 @@ export function restartedCard(card: OptionCardData): OptionCardData {
   return closed;
 }
 
-/** The runtime's restartCut: `first` (the memory freeze's) wins; then a turn the restart cut while it waited on an
- * approval ends with WAITING_AT_RESTART in place of running again. Cards still open are closed as restarted; a clean
- * stop closed them already. */
+export interface RestartAsks {
+  /** The runtime's restartCut: `first` (the memory freeze's) wins; then a turn the restart cut while it waited on an
+   * approval ends with WAITING_AT_RESTART in place of running again. Either way its open approvals are closed. */
+  cut: RestartCut;
+  /** Closes the approvals still open in a turn the restart cut as restarted, and says whether that turn waited on one
+   * (a clean stop may have closed them already). A card that cannot be written stays open but still counts. */
+  close: (threadId: string, startedAt: number | undefined) => boolean;
+}
+
 export function restartCutAsks(deps: {
   first: RestartCut;
   lines: (threadId: string) => readonly Line[];
   closeCard: (threadId: string, messageId: string, card: OptionCardData) => void;
-}): RestartCut {
-  const waitingCut: RestartCut = (threadId, startedAt) => {
-    if (startedAt === undefined) return null;
+  log?: (line: string) => void;
+}): RestartAsks {
+  const log = deps.log ?? ((line: string) => console.error(line));
+  const close: RestartAsks["close"] = (threadId, startedAt) => {
+    if (startedAt === undefined) return false;
     const waiting = deps.lines(threadId).filter((line) => (line.at ?? 0) >= startedAt && line.id && (line.card?.restarted || openApproval(line.card)));
-    if (waiting.length === 0) return null;
-    for (const line of waiting) if (openApproval(line.card)) deps.closeCard(threadId, line.id!, line.card);
-    return WAITING_AT_RESTART;
+    for (const line of waiting) {
+      if (!openApproval(line.card)) continue;
+      try { deps.closeCard(threadId, line.id!, line.card); } catch (error) { log(`restart: approval ${line.id} in ${threadId} could not be closed: ${errorText(error)}`); }
+    }
+    return waiting.length > 0;
   };
-  return (threadId, startedAt) => deps.first(threadId, startedAt) ?? waitingCut(threadId, startedAt);
+  return {
+    close,
+    cut: (threadId, startedAt) => {
+      const first = deps.first(threadId, startedAt);
+      return close(threadId, startedAt) && first === null ? WAITING_AT_RESTART : first;
+    },
+  };
 }
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function resumedLineTool() {
   return runtimeNoticeTool({ message: chatNotice("chat.notice.resumingAfterRestart"), text: { key: "chat.notice.resumingAfterRestart" } });
+}
+
+interface CardStore {
+  messagesFor(threadId: string): readonly Pick<Message, "id" | "card">[];
+  patchMessage(threadId: string, messageId: string, patch: { card: OptionCardData }): unknown;
+}
+
+/** At startup, every approval among `rows` still open reads Not answered: what asked it lived only in memory. */
+export function closeLeftOpenApprovals(store: CardStore, rows: Iterable<{ threadId: string; messageId: string }>): number {
+  let closed = 0;
+  for (const { threadId, messageId } of rows) {
+    const card = store.messagesFor(threadId).find((message) => message.id === messageId)?.card;
+    if (openApproval(card) && store.patchMessage(threadId, messageId, { card: restartedCard(card) })) closed += 1;
+  }
+  return closed;
 }
 
 /** At shutdown, an approval still open (held only in memory) reads Not answered with Retry instead of waiting forever. */
 export function closeApprovalsCutByShutdown(asks: Iterable<[string, string]>, cardOf: (threadId: string, messageId: string) => OptionCardData | undefined, close: (threadId: string, messageId: string, card: OptionCardData) => void): void {
   for (const [key, messageId] of asks) {
     const threadId = key.slice(0, key.indexOf(":"));
-    const card = cardOf(threadId, messageId);
-    if (openApproval(card)) close(threadId, messageId, restartedCard(card));
+    try {
+      const card = cardOf(threadId, messageId);
+      if (openApproval(card)) close(threadId, messageId, restartedCard(card));
+    } catch (error) {
+      console.error(`shutdown: approval ${messageId} in ${threadId} could not be closed: ${errorText(error)}`);
+    }
   }
 }

@@ -40,7 +40,7 @@ import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; im
 import { sanitizeInput } from "./routine-input.ts";
 import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, type CheckHold } from "./routine-check-pacing.ts";
-import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
+import { applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts"; import { WAITING_AT_RESTART } from "./restart-asks.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
 export { intervalHasRestrictions } from "./routine-intervals.ts";
@@ -368,11 +368,11 @@ export class RoutineManager {
     const cut = settleRestored(this.routines, this.runs, this.ledger.restoredThrough, this.now(), (routine, past) => this.advancePastOccurrence(routine, past, past)).map(cloneRun); this.ledger.restoredThrough = null;
     let restarts = 0;
     for (const run of this.runs.filter((candidate) => candidate.status === "running" || candidate.status === "waiting")) {
-      const turnRan = run.status === "running"; settleAsk(run, undefined, this.now());
+      const turnRan = run.status === "running", approvalCut = run.asked?.approval === true; settleAsk(run, undefined, this.now());
       if (run.threadId && run.target === "bot" && this.options.hasPendingDelegations?.(run.threadId) === true) {
         this.wait(run, ROUTINE_HANDOFF_WAIT);
         continue;
-      } const froze = run.threadId && turnRan ? this.options.restartCut?.(run.threadId, run.startedAt) ?? null : null; // A run waiting on hand-offs keeps waiting; one whose turn ran through a memory freeze ends.
+      } const restartLine = run.threadId && (turnRan || approvalCut) ? this.options.restartCut?.(run.threadId, run.startedAt) : null, froze = restartLine ?? (approvalCut ? WAITING_AT_RESTART : null); // A run waiting on hand-offs keeps waiting; one whose turn ran through a memory freeze, or that waited on an approval, ends.
       if (froze !== null || !requeueOnce(run, "restarted", ROUTINE_RESTARTED, this.now(), restartRetryAt(this.now(), restarts++, this.ledger.retryAfterBoot(run)))) {
         Object.assign(run, { status: "failed", error: froze ?? ROUTINE_RESTARTED, attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>);
         if (run.target === "room-goal") run.goalStatus = "failed";

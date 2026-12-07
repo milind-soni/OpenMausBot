@@ -23,6 +23,9 @@ export interface RuntimeOptions {
   /** What a turn a restart cut, which would start again, ends with instead; null to start it again (memory-freeze-restart.ts:
    * a turn that browsed when the server froze for want of memory). */
   restartCut?: (threadId: string, startedAt: number | undefined) => string | null;
+  /** Closes the approvals still open in a turn the restart cut that ends or waits for another reason (handed-out work,
+   * an outward action done, cut twice): what asked them lived only in memory. */
+  closeCutAsks?: (threadId: string, startedAt: number | undefined) => void;
 }
 
 /** After a restart, the first RERUN_BURST turns it cut start again at once and the rest one at a time this far apart: a
@@ -95,6 +98,7 @@ export class Runtime {
   private nextRerunAt = Number.NEGATIVE_INFINITY;
   private rerunsStarted = 0;
   private readonly restartCut: RuntimeOptions["restartCut"];
+  private readonly closeCutAsks: RuntimeOptions["closeCutAsks"];
 
   constructor(store: RuntimeStore, runner: TurnRunner, options: RuntimeOptions = {}) {
     this.store = store;
@@ -106,6 +110,7 @@ export class Runtime {
     this.bootAt = this.clock.now();
     this.rerunGapMs = options.rerunGapMs ?? RERUN_GAP_MS;
     this.restartCut = options.restartCut;
+    this.closeCutAsks = options.closeCutAsks;
   }
 
   /** Restart reconciliation and re-park of needs_input, from stored data only. Idempotent; runs before the first tick. */
@@ -130,6 +135,7 @@ export class Runtime {
         let stop: string | null;
         const handedOut = childrenSince(this.store, n).length > 0;
         const outward = handedOut ? [] : this.outwardOf(n);
+        if (handedOut || outward.length > 0 || n.restart === "rerun") this.safe("closeCutAsks", () => this.closeCutAsks?.(n.assignee.destination.threadId, n.startedAt));
         if (handedOut) {
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });

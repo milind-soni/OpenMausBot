@@ -671,6 +671,11 @@ export function optionCardsForTools(tools: readonly string[]): Array<{ threadId:
   return rows.map((row) => ({ threadId: row.thread_id, messageId: row.id }));
 }
 
+/** "Send on your behalf?" card rows, oldest first; the caller judges each card itself. */
+export function outboundCards(): Array<{ threadId: string; messageId: string }> {
+  return (db().prepare(`SELECT thread_id, id FROM messages INDEXED BY messages_work_at WHERE ${WORK_KINDS} AND kind = 'options' AND json_extract(json, '$.card.outboundRequest') IS NOT NULL ORDER BY rowid`).all() as Array<{ thread_id: string; id: string }>).map((row) => ({ threadId: row.thread_id, messageId: row.id }));
+}
+
 export function appDocRefs(): string[] {
   const rows = prepared("SELECT json_extract(json, '$.app.doc') AS doc FROM messages WHERE kind = 'app' UNION SELECT h.value FROM messages m, json_each(m.json, '$.app.history') h WHERE m.kind = 'app'").all() as Array<{ doc: unknown }>;
   return rows.flatMap((row) => (typeof row.doc === "string" && row.doc ? [row.doc] : []));

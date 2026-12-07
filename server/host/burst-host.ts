@@ -60,6 +60,7 @@ export interface BurstHostDeps {
   modelName(selection: ModelSelection): string;
   route(notification: Notification): Notification | null;
   announce(notification: Notification): void;
+  approvalCut?: (threadId: string) => string | null;
   log?: (line: string) => void;
 }
 
@@ -79,6 +80,7 @@ export function createBurstHost(deps: BurstHostDeps): BurstManager & { model(bot
     store: burstStore,
     limits,
     hasRoom: deps.hasRoom,
+    ...(deps.approvalCut ? { approvalCut: deps.approvalCut } : {}),
     openThread(burst, child) {
       const bot = store.bot(burst.botId);
       if (!bot) return null;

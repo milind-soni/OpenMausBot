@@ -7,6 +7,7 @@ import { optionCardsForTools } from "./message-db.ts";
 import { buildNotification, type Notification } from "./notify.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { turnWaitedOnPerson } from "./waiting-on-person.ts";
+import { restartedCard } from "./restart-asks.ts";
 import {
   cleanAppName,
   cleanSiteName,
@@ -145,7 +146,7 @@ export function dismissStaleYourComputerCards(store: Store): number {
   for (const { threadId, messageId } of optionCardsForTools([YOUR_COMPUTER_TOOL])) {
     const card = store.messagesFor(threadId).find((message) => message.id === messageId)?.card;
     if (!card?.requestId || card.answered || card.dismissed || pending.has(card.requestId)) continue;
-    if (store.patchMessage(threadId, messageId, { card: { ...card, answered: "deny", dismissed: true } })) dismissed += 1;
+    if (store.patchMessage(threadId, messageId, { card: restartedCard(card) })) dismissed += 1;
   }
   return dismissed;
 }
