@@ -35,9 +35,10 @@ const OFF_LABEL = () => t("place.off");
 
 export function useOpenComputer(bot: Pick<Bot, "id">) {
   const dispatch = useStoreDispatch();
+  const computerOpen = useStoreSelector((s) => s.computerOpen);
   return (view: ComputerPanelView = "computer") => {
     writeComputerPanelView(bot.id, view);
-    holdSidePanelForHandoff();
+    if (!computerOpen) holdSidePanelForHandoff();
     dispatch({ type: "toggleSettings", open: false });
     dispatch({ type: "toggleComputer", open: true });
   };

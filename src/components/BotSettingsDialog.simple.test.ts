@@ -24,6 +24,7 @@ const fixture = vi.hoisted(() => {
     index: 0,
     own: 0,
     dispatch: (() => {}) as (...args: unknown[]) => void,
+    holdPanel: vi.fn(),
     api: (() => Promise.resolve({})) as (...args: unknown[]) => Promise<unknown>,
     storeState: {} as Record<string, unknown>,
     skills: {
@@ -106,6 +107,10 @@ vi.mock("./PlaceChip", async (importOriginal) => ({
 vi.mock("./bot-settings/useBotApps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./bot-settings/useBotApps")>()),
   useBotApps: () => fixture.apps,
+}));
+vi.mock("./bot-panel/side-panel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./bot-panel/side-panel")>()),
+  holdSidePanelForHandoff: () => fixture.holdPanel(),
 }));
 vi.mock("@/state/store", async (importOriginal) => {
   const store = await importOriginal<typeof import("@/state/store")>();
@@ -734,6 +739,16 @@ describe("the Details tab", () => {
     click(row);
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: false });
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleComputer", open: true });
+  });
+
+  it("holds the closing panel for the computer only when the computer is not already open", () => {
+    const row = () => find(capture(() => ComputerCard({ bot: makeBot() })), "data-panel-action", "open-computer");
+    fixture.holdPanel.mockClear();
+    click(row());
+    expect(fixture.holdPanel).toHaveBeenCalledOnce();
+    fixture.storeState = { ...fixture.storeState, computerOpen: true };
+    click(row());
+    expect(fixture.holdPanel).toHaveBeenCalledOnce();
   });
 
   describe("the Model and Reasoning rows, on Bot settings", () => {
