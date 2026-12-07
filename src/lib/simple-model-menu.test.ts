@@ -410,3 +410,19 @@ describe("custom Claude endpoint", () => {
     expect(rows(menu([endpoint]), 0)).toEqual(["deepseek-chat", "deepseek-reasoner"]);
   });
 });
+
+describe("models hidden in Settings", () => {
+  const hidden = { hiddenModels: ["fable-5", "opus-5", "haiku-5", "sonnet-4-5"] };
+
+  it("leave the suggestions and the full list, and the count says how many are left", () => {
+    const opened = menu([claude(hidden)], { expanded: new Set(["claude"]) });
+    expect(rows(opened)).toEqual(["Fable 5.1", "Opus 5.5", "Haiku 5.5"]);
+    const shown = body(opened);
+    expect(shown.kind === "models" && shown.total).toBe(4);
+  });
+
+  it("are still found by search", () => {
+    const found = menu([claude(hidden), codex, cursor, openaiKey], { query: "opus" });
+    expect(rows(found)).toEqual(["Opus 5.5", "Opus 5"]);
+  });
+});

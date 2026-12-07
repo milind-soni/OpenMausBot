@@ -8,6 +8,7 @@ import { favoriteKey, favoriteModels, favoritesFirst, splitFavorites } from "./f
 import { localModelDetail } from "./local-model";
 import { displayModelLabel, shortModelLabel } from "./model-friendly";
 import { choiceIsSelected, modelChoices, takesTypedModels, type ModelChoice } from "./model-choices";
+import { shownModels } from "../../shared/hidden-models";
 
 export type ModelOption = InstanceInfo["models"]["options"][number];
 
@@ -214,7 +215,8 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
       return rows.length === 0 ? null
         : { kind: "models", rows, total: all.length, toggle: null, localFrom: localFrom(rows, mixed), signInForOwn: false, probing: false };
     }
-    const others = all.filter((option) => (!currentSelection || !choiceIsSelected(option, currentSelection))
+    const shown = shownModels(all, instance.hiddenModels);
+    const others = shown.filter((option) => (!currentSelection || !choiceIsSelected(option, currentSelection))
       && (!botSelection || !choiceIsSelected(option, botSelection)));
     const { favorites, rest: unstarred } = splitFavorites(others, instance.instanceId);
     const limit = currentSelection === undefined ? GROUP_SUGGESTIONS : CURRENT_GROUP_SUGGESTIONS;
@@ -225,7 +227,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
     const looking = probing.has(instance.instanceId) && own.length === all.length;
     if (rows.length === 0 && !signedOut && !looking) return null;
     return {
-      kind: "models", rows, total: all.length,
+      kind: "models", rows, total: shown.length,
       toggle: rest.length > 1 ? (expanded.has(instance.instanceId) ? "less" : "more") : null,
       localFrom: localFrom(rows, mixed), signInForOwn: signedOut, probing: looking,
     };

@@ -113,6 +113,8 @@ export interface InstanceConfig {
   enabled?: boolean;
   /** Left out of every model list, picker and automatic choice; the engine itself (its CLI and sign-in) is untouched. */
   hidden?: boolean;
+  /** Model ids left out of the pickers' lists, still found by search; a bot on one keeps running on it. */
+  hiddenModels?: string[];
   /** Picker group over the driver's default: an `openai-compat` instance on a provider's own key is "api". */
   access?: EngineAccess;
   config?: unknown;

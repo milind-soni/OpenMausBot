@@ -30,6 +30,7 @@ import { InstanceProviderMark } from "./ProviderIcons";
 import { GEMINI_PRESET, GeminiServer, hasGeminiServer } from "./OpenAiCompatServers";
 import { HiddenEngines, HiddenProviderRows, useHiddenProviders } from "./HiddenProviders";
 import { AdminOnly } from "./AdminOnly";
+import { EngineModelChoices } from "./EngineModelChoices";
 import { modelgoOfferable, sponsorRowRaised } from "@/lib/modelgo-offer";
 import { sameFields, useStoreActions, useStoreSelector } from "@/state/store-select";
 
@@ -326,6 +327,7 @@ function EngineAdvanced({ instance, accountName }: { instance: InstanceInfo; acc
           <div role="status" className="mt-1 text-[12px] text-success">{t("engines.claudeUpdated", { version: updatedVersion })}</div>
         )}
         {error && <div role="alert" className="mt-1 text-[12px] text-danger">{error}</div>}
+        <EngineModelChoices instance={instance} />
         {cliMotion.shown && (
           <div className={cliMotion.className} {...cliMotion.exitProps}>
             <CustomPicker

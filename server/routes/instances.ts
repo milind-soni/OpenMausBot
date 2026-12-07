@@ -593,6 +593,10 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           if (body.hidden) entry.hidden = true;
           else delete entry.hidden;
         }
+        if (body.hiddenModels !== undefined) {
+          if (body.hiddenModels.length) entry.hiddenModels = [...new Set(body.hiddenModels)];
+          else delete entry.hiddenModels;
+        }
         if (body.tools !== undefined) {
           if (!["openai-compat", "grok", "minimax", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta"].includes(entry.driver)) {
             return json(res, 400, { error: "The tools setting is available for OpenAI-compatible, Grok API, MiniMax API, Mistral API, Cerebras API, Groq API, Greenference API, ModelGo API and Meta API instances only." });

@@ -10,6 +10,7 @@ export interface SelectableInstance {
   capabilities?: { effortLevels?: readonly EffortLevel[]; modelVariants?: boolean };
   access?: EngineAccess;
   enabled?: boolean;
+  hiddenModels?: readonly string[];
 }
 
 export interface DefaultSelectionContext {
@@ -34,6 +35,7 @@ export function withInstanceConfig<T extends SelectableInstance>(instances: read
   return instances.filter((instance) => configs[instance.instanceId]?.hidden !== true).map((instance) => ({
     ...instance,
     enabled: configs[instance.instanceId]?.enabled ?? instance.enabled,
+    ...(configs[instance.instanceId]?.hiddenModels?.length ? { hiddenModels: configs[instance.instanceId].hiddenModels } : {}),
     ...(configs[instance.instanceId]?.access ? { access: configs[instance.instanceId].access } : {}),
   }));
 }
@@ -53,9 +55,12 @@ export function readyToRun(instance: SelectableInstance, context: DefaultSelecti
   return instance.enabled !== false && confirmedAvailable(instance) && context.refusal?.(instance) === undefined && !signedOut(instance);
 }
 
-const defaultModel = (instance: SelectableInstance) => instance.models.default.trim()
-  ? instance.models.default
-  : instance.models.options.find((model) => model.id.trim())?.id ?? "";
+const defaultModel = (instance: SelectableInstance) => {
+  const shown = (id: string) => id.trim() !== "" && !instance.hiddenModels?.includes(id);
+  if (shown(instance.models.default)) return instance.models.default;
+  return instance.models.options.find((model) => shown(model.id))?.id
+    ?? (instance.models.default.trim() ? instance.models.default : instance.models.options.find((model) => model.id.trim())?.id ?? "");
+};
 
 /** A saved choice is intentional: an unavailable provider sends new bots to setup, never silently to another provider. On
  * an enrolled desktop a working personal engine beats a Company one, so billing stays the person's choice. */

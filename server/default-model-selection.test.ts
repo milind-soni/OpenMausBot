@@ -382,6 +382,20 @@ describe("new bot effort default", () => {
   });
 });
 
+describe("hidden models", () => {
+  it("ride on the provider for the pickers, and a new bot starts on a model still shown", () => {
+    const [configured] = withInstanceConfig<SelectableInstance>([codex], { codex: { driver: "codex", hiddenModels: ["codex-default"] } });
+    expect(configured!.hiddenModels).toEqual(["codex-default"]);
+    expect(selectDefaultModelSelection([configured!])).toEqual({ instanceId: "codex", model: "selected-model" });
+    expect(selectDefaultModelSelection(withInstanceConfig([codex], { codex: { driver: "codex" } }))).toEqual({ instanceId: "codex", model: "codex-default" });
+  });
+
+  it("never leave a provider without a model: with all of them hidden, its default still starts a new bot", () => {
+    const [configured] = withInstanceConfig<SelectableInstance>([codex], { codex: { driver: "codex", hiddenModels: ["codex-default", "selected-model"] } });
+    expect(selectDefaultModelSelection([configured!])).toEqual({ instanceId: "codex", model: "codex-default" });
+  });
+});
+
 describe("a hidden provider", () => {
   it("drops out of every selectable list, and an unhidden one comes back", () => {
     const instances = [{ instanceId: "claude" }, { instanceId: "hermes" }] as unknown as SelectableInstance[];

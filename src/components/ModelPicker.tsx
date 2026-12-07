@@ -39,6 +39,7 @@ import { usePickerPane } from "@/lib/model-picker-pane";
 import { SimpleModelTrigger } from "./ModelPickerTrigger";
 import { USAGE_WARN_WIDENS, UsageBars, UsageMenuRows } from "./EngineUsage";
 import { Select } from "./Select";
+import { shownModels } from "../../shared/hidden-models";
 
 const COMPACT_MODEL_COUNT = 5;
 
@@ -490,12 +491,13 @@ export function ModelPicker({
     ? official.find((option) => choiceIsSelected(option, selection))?.id : undefined;
   const modelInstanceId = railInstance?.instanceId ?? "";
   const filteredOfficial = filterCustomModels(official, query);
+  const listedOfficial = shownModels(official, railInstance?.hiddenModels, (option) => option.id === currentModel);
   const compactOfficial = railInstance
-    ? suggestedWithFavorites(official, modelInstanceId, railInstance.models.default, currentModel, COMPACT_MODEL_COUNT, starred)
+    ? suggestedWithFavorites(listedOfficial, modelInstanceId, railInstance.models.default, currentModel, COMPACT_MODEL_COUNT, starred)
     : [];
   const shownOfficial = query
     ? favoritesFirst(filteredOfficial, modelInstanceId, starred)
-    : showAll ? favoritesFirst(official, modelInstanceId, starred) : compactOfficial;
+    : showAll ? favoritesFirst(listedOfficial, modelInstanceId, starred) : compactOfficial;
   const filteredCustom = filterCustomModels(custom, query);
   const { favorites: customFavorites, rest: customUnstarred } = splitFavorites(filteredCustom, modelInstanceId, starred);
   const { pinned, rest } = partitionCustomModels(customUnstarred);
@@ -788,7 +790,7 @@ export function ModelPicker({
                           {query
                             ? t("model.results", { count: filteredOfficial.length })
                             : showAll
-                              ? t("model.allModels", { count: official.length })
+                              ? t("model.allModels", { count: listedOfficial.length })
                               : t("model.suggested")}
                         </div>
                         {shownOfficial.map(renderRow)}
@@ -797,13 +799,13 @@ export function ModelPicker({
                             {isGlmInstance(railInstance) && !official.length ? t("apiInstances.glmNoModels") : t("model.noMatch", { query: query.trim() })}
                           </div>
                         )}
-                        {!query && !showAll && official.length > compactOfficial.length && (
+                        {!query && !showAll && listedOfficial.length > compactOfficial.length && (
                           <button type="button" data-menu-row onClick={() => setShowAll(true)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                            <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: official.length })}</span>
+                            <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: listedOfficial.length })}</span>
                             <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
                           </button>
                         )}
-                        {!query && showAll && official.length > COMPACT_MODEL_COUNT && (
+                        {!query && showAll && listedOfficial.length > COMPACT_MODEL_COUNT && (
                           <button type="button" data-menu-row onClick={() => setShowAll(false)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
                             <span className="min-w-0 flex-1 truncate">{t("model.showSuggested")}</span>
                             <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />

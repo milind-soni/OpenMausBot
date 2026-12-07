@@ -4850,6 +4850,8 @@
   "engines.resetting": "Redefinindo…",
   "engines.setCli": "Definir CLI…",
   "engines.hide": "Ocultar",
+  "engines.models.choose": "Modelos no seletor: {shown} de {count}",
+  "engines.models.hint": "Modelos desmarcados saem das listas do seletor de modelos. A busca ainda os encontra, e um bot que já usa um deles continua com ele.",
   "engines.hideHint": "Deixar este provedor fora de todas as listas de modelos. O app e o login dele continuam como estão, e você pode mostrá-lo novamente aqui.",
   "engines.hiddenTitle": "Provedores ocultos: {count}",
   "engines.hiddenHint": "Ficam fora de todas as listas de modelos. Os apps e os logins deles continuam como estão.",

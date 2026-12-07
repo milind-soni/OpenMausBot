@@ -560,6 +560,29 @@ describe("hiding a provider", () => {
   });
 });
 
+describe("hiding single models", () => {
+  it("saves the models left out of the pickers, even one a bot uses, clears them with [], and refuses anything but a list of ids", async () => {
+    const persisted: Array<Record<string, { driver: string; hiddenModels?: string[] }>> = [];
+    const cfg = { instances: { a: { driver: "fake" } } };
+    const bots = [{ id: "pen", modelSelection: { instanceId: "a", model: "old" } }];
+    const { call, base } = await serve({
+      cfg: cfg as unknown as AppConfig,
+      store: { bots, tasks: () => [] } as never,
+      persistProviderInstance: async (_id: string, instances: typeof persisted[number]) => {
+        persisted.push(structuredClone(instances));
+        (cfg as { instances: unknown }).instances = instances;
+      },
+    });
+    await call("PATCH", "/api/instances/a", { hiddenModels: ["old", "older", "old"] });
+    expect(persisted.at(-1)!.a).toEqual({ driver: "fake", hiddenModels: ["old", "older"] });
+    await call("PATCH", "/api/instances/a", { hiddenModels: [] });
+    expect(persisted.at(-1)!.a).toEqual({ driver: "fake" });
+    for (const body of [{ hiddenModels: "old" }, { hiddenModels: [""] }, { hiddenModels: Array.from({ length: 201 }, (_, index) => `m${index}`) }]) {
+      expect((await fetch(`${base}/api/instances/a`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status).toBe(400);
+    }
+  });
+});
+
 
 describe("removing or hiding an account a conversation uses", () => {
   it("names the conversations that still use it, on Remove and Hide, instead of blaming the bots", async () => {

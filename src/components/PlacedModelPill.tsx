@@ -38,6 +38,7 @@ import { SimpleModelTrigger } from "./ModelPickerTrigger";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { Select } from "./Select";
 import { SimpleModelMenu, type SimpleThinking } from "./SimpleModelMenu";
+import { shownModels } from "../../shared/hidden-models";
 
 type Where = NonNullable<ReturnType<typeof placeOfBot>>;
 const FULL_WIDTH = 420, FULL_HEIGHT = 600, COMPACT_MODEL_COUNT = 5;
@@ -184,8 +185,9 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
   const options = modelChoices(rail, rail.models.options);
   const currentId = selection.instanceId === rail.instanceId ? options.find((option) => choiceIsSelected(option, selection))?.id : undefined;
   const found = filterCustomModels(options, query);
-  const suggested = suggestedWithFavorites(options, rail.instanceId, rail.models.default, currentId, COMPACT_MODEL_COUNT, starred);
-  const listed = query ? favoritesFirst(found, rail.instanceId, starred) : showAll ? favoritesFirst(options, rail.instanceId, starred) : suggested;
+  const pickable = shownModels(options, rail.hiddenModels, (option) => option.id === currentId);
+  const suggested = suggestedWithFavorites(pickable, rail.instanceId, rail.models.default, currentId, COMPACT_MODEL_COUNT, starred);
+  const listed = query ? favoritesFirst(found, rail.instanceId, starred) : showAll ? favoritesFirst(pickable, rail.instanceId, starred) : suggested;
   const fullPane = advanced && (
     <>
       {follows !== undefined && <FollowBotModelRow name={profile.name} follows={follows} onPick={() => { if (!busy && follows === false) write(botSelection); close(true); }}
@@ -202,16 +204,16 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
           </div>
           {options.length > COMPACT_MODEL_COUNT && <ModelSearch value={query} local={isClaudeAccount(rail) ? false : rail.access === "custom"} onChange={(value) => { setQuery(value); if (value) setShowAll(true); }} />}
           <div data-model-list className="flex min-h-[min(180px,30dvh)] flex-1 flex-col gap-0.5 overflow-y-auto p-1.5">
-            <div className={MENU_LABEL}>{query ? t("model.results", { count: found.length }) : showAll ? t("model.allModels", { count: options.length }) : t("model.suggested")}</div>
+            <div className={MENU_LABEL}>{query ? t("model.results", { count: found.length }) : showAll ? t("model.allModels", { count: pickable.length }) : t("model.suggested")}</div>
             {listed.map((option) => <ModelRow key={option.id} option={option} current={option.id === currentId} defaultId={rail.models.default} instanceId={rail.instanceId}
               onPick={() => pick(rail, option.nativeModel ?? option.id, option.variant)} />)}
             {listed.length === 0 && <div className="px-2 py-5 text-center text-[13px] leading-[18px] text-ink-secondary">{t("model.noMatch", { query: query.trim() })}</div>}
-            {!query && !showAll && options.length > suggested.length && (
+            {!query && !showAll && pickable.length > suggested.length && (
               <button type="button" data-menu-row onClick={() => setShowAll(true)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
-                <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: options.length })}</span><ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: pickable.length })}</span><ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
               </button>
             )}
-            {!query && showAll && options.length > COMPACT_MODEL_COUNT && (
+            {!query && showAll && pickable.length > COMPACT_MODEL_COUNT && (
               <button type="button" data-menu-row onClick={() => setShowAll(false)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
                 <span className="min-w-0 flex-1 truncate">{t("model.showSuggested")}</span><ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />
               </button>
