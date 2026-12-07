@@ -27,6 +27,8 @@ export interface CodexEndpointInfo {
   baseUrl: string;
   models: string[];
   tokenSaved: boolean;
+  /** False when Codex's native web search is forced off for this endpoint. */
+  webSearch?: false;
 }
 
 /** The instance fields only a custom endpoint has. */

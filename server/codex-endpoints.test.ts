@@ -24,6 +24,15 @@ describe("Codex direct API endpoints", () => {
     expect(() => updateCodexEndpoint({ instances: { codex: { driver: "codex" } } } as never, "codex", { model: "m" })).toThrow();
   });
 
+  it("saves web search off for an endpoint that refuses it, and clears with null", () => {
+    const { instanceId, instances } = newCodexEndpoint({ instances: {} } as never, { ...fields, webSearch: false });
+    expect(instances[instanceId].config).toMatchObject({ endpoint: { webSearch: false } });
+    const info = withCodexEndpointInfo([{ instanceId }], instances) as Array<{ codexEndpoint: { webSearch?: false } }>;
+    expect(info[0]!.codexEndpoint.webSearch).toBe(false);
+    const cleared = updateCodexEndpoint({ instances } as never, instanceId, { webSearch: null }).instances[instanceId];
+    expect(cleared.config).toEqual({ endpoint: { url: fields.baseUrl, model: "custom-model", models: ["custom-model"] } });
+  });
+
   it.each(["http://gateway.example/v1", "https://user:password@gateway.example/v1", "https://gateway.example/v1?key=secret", "file:///tmp/socket"])("rejects unsafe URLs (%s)", baseUrl => {
     expect(codexEndpointSchema.safeParse({ ...fields, baseUrl }).success).toBe(false);
   });

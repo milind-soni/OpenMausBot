@@ -17,15 +17,18 @@ interface Draft {
   url: string;
   token: string;
   model: string;
+  /** Codex only: native web search on unless false. */
+  webSearch: boolean;
 }
 
-const EMPTY: Draft = { name: "", url: "", token: "", model: "" };
+const EMPTY: Draft = { name: "", url: "", token: "", model: "", webSearch: true };
 
 const draftOf = (instance: InstanceInfo): Draft => ({
   name: instance.displayName,
   url: (instance.claudeEndpoint ?? instance.codexEndpoint)?.baseUrl ?? "",
   token: "",
   model: "",
+  webSearch: instance.codexEndpoint?.webSearch !== false,
 });
 
 function EndpointForm({ instance, engine, onDone }: { instance?: InstanceInfo; engine: Engine; onDone: () => void }) {
@@ -34,7 +37,7 @@ function EndpointForm({ instance, engine, onDone }: { instance?: InstanceInfo; e
   const [draft, setDraft] = useState<Draft>(instance ? draftOf(instance) : EMPTY);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const field = (key: keyof Draft) => ({
+  const field = (key: "name" | "url" | "token" | "model") => ({
     value: draft[key],
     onChange: (event: { target: { value: string } }) => setDraft((current) => ({ ...current, [key]: event.target.value })),
     spellCheck: false,
@@ -46,12 +49,16 @@ function EndpointForm({ instance, engine, onDone }: { instance?: InstanceInfo; e
     if (saving || !ready) return;
     setSaving(true);
     setError(null);
+    const webSearch = engine !== "codex" ? undefined
+      : draft.webSearch ? (instance?.codexEndpoint?.webSearch === false ? null : undefined)
+      : false;
     const body = {
       displayName: draft.name.trim(),
       baseUrl: draft.url.trim() || official.url,
       ...(draft.token.trim() ? { token: draft.token.trim() } : {}),
       // Empty lets the server read the host's model list.
       ...(draft.model.trim() ? { model: draft.model.trim() } : {}),
+      ...(webSearch !== undefined ? { webSearch } : {}),
     };
     try {
       const result = instance
@@ -88,6 +95,22 @@ function EndpointForm({ instance, engine, onDone }: { instance?: InstanceInfo; e
         <input {...field("model")} maxLength={160} placeholder={official.model} aria-label={t("claudeEndpoints.model")} className={cn(INPUT, "font-mono")} />
       </label>
       <p className="text-[12px] leading-4 text-ink-secondary">{t("claudeEndpoints.modelHint")}</p>
+      {engine === "codex" && (
+        <label className="flex items-start gap-2 text-[13px]">
+          <input
+            className="mt-1 accent-accent"
+            type="checkbox"
+            checked={draft.webSearch}
+            disabled={saving}
+            onChange={(event) => setDraft((current) => ({ ...current, webSearch: event.target.checked }))}
+            aria-label={t("agentEndpoints.codexWebSearch")}
+          />
+          <span className="text-ink">
+            {t("agentEndpoints.codexWebSearch")}
+            <span className="mt-0.5 block text-[12px] leading-4 text-ink-secondary">{t("agentEndpoints.codexWebSearchHint")}</span>
+          </span>
+        </label>
+      )}
       {error && <p role="alert" className="text-[12px] text-danger">{error}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onDone} disabled={saving} className="rounded-lg px-3 py-1.5 text-[12px] text-ink-secondary hover:bg-control disabled:opacity-50">{t("common.cancel")}</button>
