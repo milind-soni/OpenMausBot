@@ -43,4 +43,18 @@ export interface TaskCreation {
   origin?: ForkOrigin;
   /** Opaque receipt for a keyed conversation creation, scoped to the caller and owner. */
   creationKey?: string;
+  /** A side chat (`/side`, `/btw`): the conversation it was opened beside. Its history is `origin`'s, when that had any. */
+  sideOf?: string;
+  /** start_thread with context "clean": a subagent of its bot that loads only its message, without the bot's persona,
+   * memory, skills or any chat history. Set once at creation and kept, so every later turn stays clean. */
+  contextMode?: "clean";
+  /** Where the thread runs, when that is another machine of the bot's (bot link). Absent: here. */
+  machine?: ThreadMachine;
+}
+
+/** A linked machine as a thread names it: its identity as recorded when linked, its name now, and whether it is online. */
+export interface ThreadMachine {
+  id: string;
+  name: string;
+  online?: boolean;
 }

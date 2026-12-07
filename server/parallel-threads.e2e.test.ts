@@ -447,6 +447,10 @@ describe("a Starter Cloud", () => {
     expect(opened.body.state).toBe("running");
     await whenStarted(opened.body.threadId);
     expect((await busyThreads(f, botId)).sort(), "parent and child run at once").toEqual([main, opened.body.threadId].sort());
+    // The row that opened it is a spawn of the parent's running turn, and the child knows the thread it came from.
+    const chip = ((await f.api("GET", `/api/threads/${main}/messages?limit=30`)).body.messages as any[]).find((line) => line.threadRef?.threadId === opened.body.threadId);
+    expect(chip).toMatchObject({ spawn: true, turnId: expect.any(String) });
+    expect((await botRow(f, botId)).tasks.find((task: any) => task.threadId === opened.body.threadId).openedBy).toMatchObject({ botId, threadId: main });
     // A job the bot opened on itself opens no more (self-threads.e2e): only the person's own request does.
     const grandchild = await startThread(opened.body.threadId, "Own grandchild");
     expect(grandchild.status, JSON.stringify(grandchild.body)).toBe(409);
