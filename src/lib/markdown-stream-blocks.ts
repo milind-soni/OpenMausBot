@@ -94,7 +94,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   return blocks;
 }
 
-/** A streamed block that is one list or one table, cut so that only its last piece is still being written. */
+/** One block of a message as ChatMarkdown draws it. */
 export interface MarkdownPart {
   text: string;
   source: string;
@@ -109,6 +109,7 @@ export interface MarkdownPart {
   repair?: boolean;
 }
 
+/** A streamed block that is one list or one table, cut so that only its last piece is still being written. */
 export type StreamPieces =
   | { kind: "list"; lead: string; items: string[]; loose: boolean }
   | { kind: "table"; head: string; rows: string[] };
