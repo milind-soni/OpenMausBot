@@ -1,0 +1,81 @@
+// GET /api/bots/:botId/browser/preview: whether a dev server a conversation's work started can show in the bot's own
+// browser here, the browser every device's browser view streams. That browser runs on the machine that runs the
+// conversation's commands, so the server's own loopback address stays the same server and the same origin.
+import { connect } from "node:net";
+
+import { devPreviewLink, type DevPreviewCheck, type DevPreviewUnavailable } from "../../shared/dev-preview.ts";
+import type { Audience } from "../audience.ts";
+import type { Refusal } from "../browser/egress/policy.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { PASS, type RouteHandler } from "./table.ts";
+
+const PREVIEW = /^\/api\/bots\/([\w-]+)\/browser\/preview$/;
+const PROBE_TIMEOUT_MS = 1_500;
+const MAX_URL_CHARS = 2_048;
+
+type Outcome = { state: "running" | "stopped" } | { state: "unavailable"; reason: DevPreviewUnavailable };
+
+export interface BrowserPreviewRouteDeps {
+  /** Whose browser of the bot this person's view shows; null when they may not see that conversation. */
+  audience(auth: RequestAuth, threadId: string | null): Audience | null;
+  /** Whether the bot's browser is on here; null for no such bot. */
+  browserOn(botId: string): boolean | null;
+  /** The name people know this computer by. */
+  machine(): string;
+  /** Why bots' commands here run in another network than their browser, or null when they share this one. */
+  apart(): "sandbox" | "cloud" | null;
+  /** Why the bot's browser would refuse this loopback destination, or null. */
+  refusal(target: { host: string; port: number }, addresses: readonly string[]): Promise<Refusal | null>;
+  /** Whether something accepts connections on this loopback address and port. */
+  listening?(address: string, port: number): Promise<boolean>;
+}
+
+/** The loopback addresses a dev server's host name reaches: `localhost` is both families. */
+export function loopbackAddresses(hostname: string): string[] {
+  if (hostname === "localhost") return ["127.0.0.1", "::1"];
+  return [hostname.replace(/^\[|\]$/g, "")];
+}
+
+export function acceptsConnections(address: string, port: number, timeoutMs = PROBE_TIMEOUT_MS): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: address, port });
+    const done = (open: boolean) => { socket.destroy(); resolve(open); };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.once("connect", () => done(true));
+    socket.once("error", () => done(false));
+  });
+}
+
+function unavailableReason(refusal: Refusal): DevPreviewUnavailable {
+  return refusal === "omb" ? "omb-port" : "refused";
+}
+
+export function createBrowserPreviewRoutes(deps: BrowserPreviewRouteDeps): RouteHandler {
+  const listening = deps.listening ?? acceptsConnections;
+  return async ({ res, url, path, method, auth, json }) => {
+    const botId = PREVIEW.exec(path)?.[1];
+    if (!botId) return PASS;
+    res.setHeader("cache-control", "no-store");
+    if (method !== "GET") return json(res, 405, { error: "method not allowed" });
+    const raw = url.searchParams.get("url") ?? "";
+    const link = raw.length <= MAX_URL_CHARS ? devPreviewLink(raw) : null;
+    if (!link) return json(res, 400, { error: "Pass a loopback address with its port, as http://localhost:5173/." });
+    if (!deps.audience(auth, url.searchParams.get("threadId"))) return json(res, 404, { error: "no such conversation" });
+    const on = deps.browserOn(botId);
+    if (on === null) return json(res, 404, { error: "no such bot" });
+    const machine = deps.machine();
+    const answer = (check: Outcome) => json(res, 200, { ...check, url: link.url, machine } satisfies DevPreviewCheck);
+    if (!on) return answer({ state: "unavailable", reason: "browser-off" });
+    const apart = deps.apart();
+    if (apart) return answer({ state: "unavailable", reason: apart });
+    const host = new URL(link.url).hostname;
+    const addresses = loopbackAddresses(host);
+    // Security: a port the bot's browser may not open reads as stopped before anything connects to it, so this route
+    // never tells a viewer whether some other service listens on this machine.
+    const refusal = await deps.refusal({ host: host.replace(/^\[|\]$/g, ""), port: link.port }, addresses);
+    if (refusal === "this-computer") return answer({ state: "stopped" });
+    if (refusal) return answer({ state: "unavailable", reason: unavailableReason(refusal) });
+    const open = await Promise.all(addresses.map((address) => listening(address, link.port)));
+    return answer({ state: open.some(Boolean) ? "running" : "stopped" });
+  };
+}
