@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { movedHome, restoreWorkspacePaths } from "./workspace-backup-paths.ts";
 
+// Rebased paths are joined with the platform's separator, so on Windows they come back with backslashes.
+const slashes = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll("\\\\", "/"));
+
 describe("restoreWorkspacePaths", () => {
   it("moves working folders in the old Mac home folder to the new one", () => {
     const paths = restoreWorkspacePaths("/Users/old/.openmausbot", "/Users/new/.openmausbot");
@@ -9,7 +12,7 @@ describe("restoreWorkspacePaths", () => {
       { threadId: "w", cwd: "/Users/old/.openmausbot/task-workspaces/bot/w" },
     ] };
     paths.definitions(bot, "bot");
-    expect(bot).toEqual({ id: "bot", cwd: "/Users/new/maus/site", tasks: [
+    expect(slashes(bot)).toEqual({ id: "bot", cwd: "/Users/new/maus/site", tasks: [
       { threadId: "t", cwd: "/Users/new/maus/site", resumeCursors: { claude: "kept" } },
       { threadId: "w", cwd: "/Users/new/.openmausbot/task-workspaces/bot/w" },
     ] });
@@ -17,7 +20,7 @@ describe("restoreWorkspacePaths", () => {
       .toBe("Work in /Users/new/maus/site and /Users/new/.openmausbot/files. Not /Users/older/x.");
     const message = { text: "hi", attachments: [{ path: "/Users/old/Desktop/a.png" }] };
     paths.message(message);
-    expect(message.attachments[0]!.path).toBe("/Users/new/Desktop/a.png");
+    expect(slashes(message.attachments[0]!.path)).toBe("/Users/new/Desktop/a.png");
     expect(paths.leftBehind()).toBeNull();
   });
 
