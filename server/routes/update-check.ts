@@ -94,8 +94,11 @@ export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandle
   };
 }
 
+/** A check for the setup doctor: an answer from the last few minutes or a new lookup, never a day-old one that could
+ * call this version the newest. */
 export function serverUpdateChecker(where: { desktopManaged: boolean; managed: boolean }): () => Promise<UpdateCheck> {
-  return createUpdateChecker({ current: serverVersion(), install: installKind({ ...where, serverRoot: SERVER_ROOT }), channel: updateChannel() });
+  const check = createUpdateChecker({ current: serverVersion(), install: installKind({ ...where, serverRoot: SERVER_ROOT }), channel: updateChannel() });
+  return () => check({ fresh: true });
 }
 
 /** Both routes' parts for this server: one shared check, and the button where the install has one. */
