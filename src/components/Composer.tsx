@@ -644,7 +644,7 @@ export function Composer({
     setChannelMode("chat");
   };
 
-  useSendOnRequest(draftId, (fromCiteCard) => send(followUpFor(false), fromCiteCard), !locked && !attachmentPending);
+  useSendOnRequest(draftId, () => send(followUpFor(false), true), !locked && !attachmentPending);
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const pastedFiles = clipboardFilesToAttach(e.clipboardData); if (placed && (pastedFiles.length || clipboardHasImages(e.clipboardData))) { e.preventDefault(); filesThere(); return; }
     if (pastedFiles.length > 0) {
