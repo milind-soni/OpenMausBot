@@ -53,7 +53,9 @@ describe("a worker's role", () => {
       coordinator: { ownWorker: true, openedBy: { botId: "b", threadId: "main" } as TaskRecord["openedBy"] },
       leaf: { ownWorker: true, openedBy: { botId: "b", threadId: "coordinator" } as TaskRecord["openedBy"] },
       orphan: { ownWorker: true },
+      "deleted-coordinator's": { ownWorker: true, openedBy: { botId: "b", threadId: "deleted-coordinator" } as TaskRecord["openedBy"] },
     });
+    expect(workerRole(store, "b", "deleted-coordinator's")).toBe("leaf");
     expect(workerRole(store, "b", "main")).toBeUndefined();
     expect(workerRole(store, "b", "coordinator")).toBe("coordinator");
     expect(workerRole(store, "b", "leaf")).toBe("leaf");

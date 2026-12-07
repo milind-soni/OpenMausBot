@@ -41,8 +41,8 @@ export type WorkerRole = "coordinator" | "leaf";
 export function workerRole(store: Pick<Store, "taskByThread">, botId: string, threadId: string): WorkerRole | undefined {
   const task = store.taskByThread(botId, threadId);
   if (!task?.ownWorker) return undefined;
-  const opener = task.openedBy?.botId === botId ? task.openedBy.threadId : undefined;
-  return opener !== undefined && opener !== threadId && !store.taskByThread(botId, opener)?.ownWorker ? "coordinator" : "leaf";
+  const opener = task.openedBy?.botId === botId && task.openedBy.threadId !== threadId ? store.taskByThread(botId, task.openedBy.threadId) : undefined;
+  return opener && !opener.ownWorker ? "coordinator" : "leaf";
 }
 
 /** What a worker that tries to open a thread or hand work on is told. */
