@@ -242,14 +242,22 @@ test("without this computer's name for My Cloud, nothing is held there: the move
 });
 
 /** My Cloud's answers to a line held as coming back, one per ask, then `ok` for every ask after. */
-const linesThere = (answers) => (method, route, body) => {
-  const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
-  if (id && body?.state === "returning") {
-    const next = answers.length ? answers.shift() : "ok";
-    if (next === "ok") return reply(200, { v: 1, movedTo: { state: "moving", back: true } });
-    return reply(next, { error: `answered ${next}` });
-  }
-  return reply(200, { v: 1 });
+/** My Cloud's answers to a line held as coming back, one per ask, then `ok` for every ask after; it says which lines it
+ * holds as coming back, and lets go of them. */
+const linesThere = (answers) => {
+  const back = new Map();
+  return (method, route, body) => {
+    const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
+    if (id && body?.state === "returning") {
+      const next = answers.length ? answers.shift() : "ok";
+      if (next !== "ok") return reply(next, { error: `answered ${next}` });
+      back.set(id, body.team);
+      return reply(200, { v: 1, movedTo: { state: "moving", back: true, team: body.team } });
+    }
+    if (id && method === "GET") return reply(200, { v: 1, movedTo: back.has(id) ? { state: "moving", back: true, team: back.get(id) } : { state: "moved", team: { id: "computer-inst-1" } } });
+    if (id && method === "DELETE") { back.delete(id); return reply(200, { v: 1, released: true }); }
+    return reply(200, { v: 1 });
+  };
 };
 const arrivedAsks = (w) => w.cloud.filter(([, , body]) => body?.state === "arrived").map(([, route]) => route);
 
@@ -311,19 +319,39 @@ test("a bot that came back from My Cloud on a move of its own is no longer this 
   w.move.forget("b9");
 });
 
-/** My Cloud's lines: held as coming back, let go of (DELETE, answered `release` while it can't), made live. */
-const cloudLines = (w, { release = () => 200 } = {}) => (method, route, body) => {
+/** My Cloud's lines (`w.lines`: id → line | returning | live | gone, `w.team`: who holds them as coming back): held,
+ * read, let go of (DELETE, answered `release`, which may wait), made live. */
+const cloudLines = (w, { release = () => 200 } = {}) => async (method, route, body) => {
   const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
-  if (id && method === "DELETE") { const status = release(id); if (status === 200 && w.lines.get(id) === "returning") w.lines.set(id, "line"); return reply(status, { v: 1, released: true }); }
-  if (id && body?.state === "returning") { w.lines.set(id, "returning"); return reply(200, { v: 1, movedTo: { state: "moving", back: true } }); }
-  if (id && body?.state === "arrived") { w.lines.set(id, "live"); return reply(200, { v: 1 }); }
+  if (!id) return reply(200, { v: 1 });
+  if (!w.lines.has(id) || w.lines.get(id) === "gone") return reply(404, { error: "This bot is no longer here." });
+  const state = w.lines.get(id);
+  if (method === "GET") return reply(200, { v: 1, movedTo: state === "returning" ? { state: "moving", back: true, team: { id: w.team ?? "computer-inst-1" } } : state === "line" ? { state: "moved", team: { id: "computer-inst-1" } } : null });
+  if (method === "DELETE") {
+    const status = await release(id);
+    if (status === 200 && w.lines.get(id) === "returning") w.lines.set(id, "line");
+    w.released.push(id);
+    return reply(status, { v: 1, released: true });
+  }
+  if (body?.state === "returning") { w.lines.set(id, "returning"); w.held.push(id); return reply(200, { v: 1, movedTo: { state: "moving", back: true, team: body.team } }); }
+  if (body?.state === "arrived") {
+    if (w.lines.get(id) !== "returning") return reply(409, { error: "This bot is not moving to that team." });
+    w.lines.set(id, "live");
+    return reply(200, { v: 1 });
+  }
   return reply(200, { v: 1 });
+};
+const linesWorld = (lines, options = {}) => {
+  let w;
+  w = world({ installation: async () => "inst-1", ...options, cloudAnswer: (...args) => cloudLines(w, options)(...args) });
+  w.lines = new Map(lines.map((id) => [id, "line"]));
+  w.held = []; w.released = [];
+  return w;
 };
 
 test("a line My Cloud does not let go of after a failed pass stays the move's, so the switch still makes it live", async () => {
   let refuse = true;
-  const w = world({ installation: async () => "inst-1", checks: [false, false, false], cloudAnswer: (...args) => cloudLines(w, { release: () => (refuse ? 503 : 200) })(...args) });
-  w.lines = new Map([["b0", "line"]]);
+  const w = linesWorld(["b0"], { checks: [false, false, false], release: () => (refuse ? 503 : 200) });
   w.move.start(bots(1));
   await settle(w);
   assert.equal(w.journal.moves[0].failing, true);
@@ -336,39 +364,61 @@ test("a line My Cloud does not let go of after a failed pass stays the move's, s
   assert.equal(w.lines.get("b0"), "live");
 });
 
-test("a dropped move lets My Cloud's lines go; one My Cloud doesn't answer for is owed, and let go of at the next look", async () => {
-  let refuse = true;
-  const w = world({ installation: async () => "inst-1", busy: () => "Bot 0", cloudAnswer: (...args) => cloudLines(w, { release: () => (refuse ? 503 : 200) })(...args) });
-  w.lines = new Map([["b0", "line"], ["b1", "line"]]);
+test("a dropped choice is let go of by the move's own run: its holds here, and its lines at My Cloud", async () => {
+  const w = linesWorld(["b0", "b1"], { busy: () => "Bot 0" });
   w.move.start(bots(2));
   await settle(w);
   assert.equal(w.journal.moves[0].phase, "freeze", "waiting for the bot to finish");
   assert.deepEqual(w.journal.moves[0].returning, ["b0", "b1"]);
   await w.move.drop();
   assert.deepEqual(w.journal.moves, []);
-  assert.deepEqual(w.journal.release, ["b0", "b1"], "owed");
-  assert.equal(w.lines.get("b0"), "returning");
-  refuse = false;
-  await w.move.kick();
-  assert.equal(w.journal.release, undefined, "paid");
   assert.deepEqual([...w.lines.values()], ["line", "line"]);
+  assert.deepEqual([...w.holds.keys()], [], "nothing held here");
 });
 
-test("an owed line is left alone while a new move carries that bot, and the new move holding it takes it over", async () => {
-  let refuse = true;
-  const w = world({ installation: async () => "inst-1", busy: () => "Bot 0", cloudAnswer: (...args) => cloudLines(w, { release: () => (refuse ? 503 : 200) })(...args) });
-  w.lines = new Map([["b0", "line"]]);
+test("the race: a bot dropped while its line is being let go of can't start again until that is done, and its new move's line is never let go of", async () => {
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const w = linesWorld(["b0", "b1"], { busy: () => (w.busyNow ? "Bot" : null), release: (id) => (id === "b0" ? gate.then(() => 200) : 200) });
+  w.busyNow = true;
+  w.move.start(bots(2));
+  await settle(w);
+  w.busyNow = false;
+  const dropping = w.move.drop();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(w.move.start([{ id: "b1", name: "Bot 1" }]), null, "b1 is still the dropped move's: it does not start again yet");
+  open();
+  await dropping;
+  assert.deepEqual(w.journal.moves, []);
+  const releasedBefore = w.released.length;
+  assert.ok(w.move.start([{ id: "b1", name: "Bot 1" }]));
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "done", JSON.stringify(w.journal.moves[0]));
+  assert.equal(w.lines.get("b1"), "live", "its new move made it live at the switch");
+  assert.equal(w.released.length, releasedBefore, "nothing let go of under the new move");
+});
+
+test("no hammering: a line My Cloud doesn't let go of when a choice is dropped is left held (the next move there holds it again), and later looks ask My Cloud nothing", async () => {
+  for (const status of [503, 404]) {
+    const w = linesWorld(["b0"], { busy: () => "Bot 0", release: () => status });
+    w.move.start(bots(1));
+    await settle(w);
+    await w.move.drop();
+    assert.deepEqual(w.journal.moves, [], String(status));
+    const sessions = w.sessions, asked = w.cloud.length;
+    for (let look = 0; look < 10; look++) { w.advance(60_000); await w.tick(); }
+    assert.equal(w.sessions, sessions, `${status}: no session opened by later looks`);
+    assert.equal(w.cloud.length, asked, `${status}: nothing asked of My Cloud`);
+  }
+});
+
+test("only a line My Cloud says is held as coming back to this computer is let go of", async () => {
+  const w = linesWorld(["b0"], { busy: () => "Bot 0" });
   w.move.start(bots(1));
   await settle(w);
+  w.team = "computer-someone-else";
   await w.move.drop();
-  assert.deepEqual(w.journal.release, ["b0"]);
-  refuse = false;
-  const deletes = () => w.cloud.filter(([method]) => method === "DELETE").length;
-  const before = deletes();
-  w.move.start(bots(1));
-  await settle(w);
-  assert.equal(deletes(), before, "never let go of under the move that holds it");
-  assert.equal(w.journal.release, undefined, "the new move holds that line, so nothing is owed for it");
+  assert.deepEqual(w.released, [], "another holder's line is never let go of");
   assert.equal(w.lines.get("b0"), "returning");
 });
 
@@ -383,8 +433,8 @@ test("with no line held at My Cloud, a failed pass and a drop open no session th
   assert.deepEqual(w.cloud.filter(([method]) => method === "DELETE"), []);
 });
 
-test("a line a failed pass let go of is still known there: a later hold answered with anything but a clear hold stops the pass, and nothing switches", async () => {
-  for (const status of [400, 404, 409]) {
+test("a line a failed pass let go of is still known there: a later hold answered 400 or 503 stops the pass, and nothing switches", async () => {
+  for (const status of [400, 503]) {
     const w = world({ installation: async () => "inst-1", checks: [false, false, false], cloudAnswer: linesThere(["ok", status]) });
     w.move.start(bots(1));
     await settle(w);
@@ -393,7 +443,6 @@ test("a line a failed pass let go of is still known there: a later hold answered
     w.advance(w.journal.moves[0].retryAt);
     await w.tick();
     assert.equal(w.journal.moves[0].phase, "copy", `${status}: the pass stops`);
-    assert.equal(w.journal.moves[0].failing, true);
     assert.deepEqual(arrivedAsks(w), []);
     assert.equal(w.cloud.some(([, route]) => route === "/api/cloud-send/arrived"), false, "nothing switched");
     w.advance(w.journal.moves[0].retryAt);
@@ -403,10 +452,44 @@ test("a line a failed pass let go of is still known there: a later hold answered
   }
 });
 
-test("a release My Cloud answers 404 for keeps the line the move's", async () => {
-  const w = world({ installation: async () => "inst-1", checks: [false, false, false], cloudAnswer: (...args) => cloudLines(w, { release: () => 404 })(...args) });
-  w.lines = new Map([["b0", "line"]]);
+test("a line it held that is gone (404) or no longer this computer's (409) is the move as it always was, never a retry forever", async () => {
+  for (const status of [404, 409]) {
+    const w = world({ installation: async () => "inst-1", checks: [false, false, false], cloudAnswer: linesThere(["ok", status]) });
+    w.move.start(bots(1));
+    await settle(w);
+    w.advance(w.journal.moves[0].retryAt);
+    await w.tick();
+    assert.equal(w.journal.moves[0].phase, "done", String(status));
+    assert.equal(w.journal.moves[0].linesThere, undefined);
+    assert.deepEqual(arrivedAsks(w), []);
+  }
+});
+
+test("a line My Cloud no longer has (404 when read) is nothing to let go of, and is not kept", async () => {
+  let w;
+  w = linesWorld(["b0"], { checks: { shift: () => { w.lines.set("b0", "gone"); return false; } } });
   w.move.start(bots(1));
   await settle(w);
-  assert.deepEqual(w.journal.moves[0].returning, ["b0"]);
+  assert.equal(w.journal.moves[0].failing, true, "the check failed");
+  assert.equal(w.journal.moves[0].returning, undefined, "read as no line there, so nothing is kept");
+  assert.deepEqual(w.released, [], "nothing to let go of");
+});
+
+test("the race: after a drop My Cloud didn't answer, moving the bot again while the app looks again never lets go of the new move's line", async () => {
+  let refuse = true;
+  const w = linesWorld(["b0", "b1"], { busy: () => (w.busyNow ? "Bot" : null), release: () => (refuse ? 503 : 200) });
+  w.busyNow = true;
+  w.move.start(bots(2));
+  await settle(w);
+  w.busyNow = false;
+  await w.move.drop();
+  refuse = false;
+  const before = w.released.length;
+  assert.ok(w.move.start([{ id: "b1", name: "Bot 1" }]));
+  await Promise.all([w.move.kick(), w.move.kick()]);
+  await settle(w);
+  const move = w.journal.moves.find((entry) => entry.bots.some((bot) => bot.id === "b1"));
+  assert.equal(move.phase, "done", JSON.stringify(move));
+  assert.equal(w.lines.get("b1"), "live", "live on My Cloud, never live nowhere");
+  assert.deepEqual(w.released.slice(before), [], "nothing let go of under the new move");
 });

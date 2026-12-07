@@ -85,6 +85,8 @@ beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => {
+  // Another place's menu is kept by its module while open: closed here, so it never carries into the next test.
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
   await act(async () => root.unmount()); host.remove(); document.body.innerHTML = "";
   resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
   vi.unstubAllGlobals(); delete (window as { ogb?: unknown }).ogb;
@@ -128,6 +130,20 @@ const OLD = { key: "s9f3a61c2", name: "Old box" };
 const ON: PlaceMoveState = { on: true, places: [{ ...MINI, state: "ready" }, { ...OLD, state: "update" }], sources: [{ ...MINI, state: "ready" }, { key: "cloud", name: "My Cloud", state: "ready" }], moves: [], here: { name: "Work laptop" } };
 const going = (over: Partial<PlaceMoveView> = {}): PlaceMoveView => ({ bot: { id: "scout", name: "Scout" }, to: MINI, state: "moving", step: "copy", cancel: true, progress: { done: 2, total: 5 }, ...over });
 const placeRows = () => all("[data-bot-menu-flyout=place] [data-move-to]").map((row) => `${row.dataset.moveTo}${row.hasAttribute("disabled") ? " (dimmed)" : ""}: ${row.textContent}`);
+
+describe("with the switch off, another place's row keeps its one item", () => {
+  it.each([false, true])("advanced %s: My Cloud's row of a bot that moved there from here offers only Open on My Cloud's page", async (advanced) => {
+    mode.advanced = advanced;
+    const together = { v: 1, available: true, on: true, here: "computer", home: "computer", arranged: [],
+      other: { home: "cloud", state: "ready", bots: [{ home: "cloud", id: "ivy", threadId: "t-ivy", name: "Ivy", color: "blue" }], newBot: true } } as unknown as PlacesTogetherState;
+    window.ogb = { placeMove, cloudSendPage, placesTogether: { state: vi.fn(async () => together), open: vi.fn(async () => true), openInPlace: vi.fn(async () => ({ ok: true })),
+      onChanged: vi.fn(() => () => {}), arrange: vi.fn(async (entries: unknown[]) => entries) } } as never;
+    await render([...OWN, onCloud("ivy")]);
+    await click(q('[data-placed-actions="cloud:ivy"]'));
+    expect(all("[data-placed-menu] [role=menuitem]").map((item) => item.textContent)).toEqual(["Open on My Cloud's page"]);
+    expect(q("[data-move-to-open]")).toBeNull();
+  });
+});
 
 describe("with the switch on, one Move to lists every place", () => {
   it.each([false, true])("advanced %s: Move to replaces Move to My Cloud and Move to {server}; its rows open the confirms that exist", async (advanced) => {

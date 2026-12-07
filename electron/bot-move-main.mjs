@@ -36,34 +36,30 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  * `installation`: this computer as My Cloud names it, so a bot that came back from My Cloud goes there again onto the line
  * it left, held as coming back and made live at the switch, never live in neither place.
  */
-export function createBotMove({ journal: file, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {}, installation = async () => null }) {
-  /** Lines at My Cloud still held as coming back by a move that was dropped, let go of once My Cloud answers. Kept beside
-   * the moves in the same file: every write keeps it. */
-  const owed = () => list(file.read()?.release).filter((id) => ID.test(String(id)));
-  const owe = (ids) => { const { release: _gone, ...rest } = record(file.read()) ? file.read() : { v: 1, moves: [] }; file.write(ids.length ? { ...rest, release: [...new Set(ids)] } : rest); };
-  const journal = { read: () => file.read(), write: (value) => { const debt = owed(); file.write(debt.length ? { ...value, release: debt } : value); } };
+export function createBotMove({ journal, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {}, installation = async () => null }) {
   const moves = () => parseTeamMoves(journal.read()).moves;
-  /** Lets go of these lines at My Cloud (each is its line again, hidden, as it was before the move held it); the ids
-   * still held, for a later try. Only a line this computer's move held as coming back is ever named here. */
+  const team = async () => { const mine = await installation(); return mine ? `computer-${mine}` : null; };
+  /** Lets go of these lines at My Cloud (each is its line again, hidden, as it was before the move held it); the ids still
+   * held, for the move's own next look. Only a line My Cloud says is held as coming back to this computer is let go of:
+   * nothing else is this computer's to let go. Asked only from the move's own run, so no pass holds a line meanwhile. */
   async function letGo(ids) {
     if (!ids.length) return [];
+    const ours = await team();
+    if (!ours) return ids;
     let there;
     try { there = await session(); } catch (error) { log(`bot move: My Cloud's lines are let go of later (${error?.message ?? error})`); return ids; }
     const held = [];
     for (const id of ids) {
+      const seen = await there.call("GET", `/api/bot-moves/${id}`).catch(() => null);
+      // No line there (or no such route): nothing is held.
+      if (seen?.status === 404) continue;
+      if (!seen?.ok) { held.push(id); continue; }
+      const line = seen.body?.movedTo;
+      if (line?.back !== true || line.team?.id !== ours) continue;
       const answer = await there.call("DELETE", `/api/bot-moves/${id}`).catch(() => null);
-      // 409: the line is not held (it says where the bot lives again). Anything else, a 404 too (the route is off), is kept.
-      if (!answer || (!answer.ok && answer.status !== 409)) held.push(id);
+      if (!answer || (!answer.ok && answer.status !== 404 && answer.status !== 409)) held.push(id);
     }
     return held;
-  }
-  /** Dropped moves' lines, once nothing on its way carries those bots again. */
-  async function payOwed() {
-    const debt = owed();
-    if (!debt.length) return;
-    const carried = new Set(moves().filter((move) => move.phase !== "done").flatMap((move) => list(move.bots).map((bot) => bot.id)));
-    const kept = await letGo(debt.filter((id) => !carried.has(id)));
-    owe([...kept, ...owed().filter((id) => carried.has(id))]);
   }
   const note = (id, change) => {
     const kept = parseTeamMoves(journal.read());
@@ -95,7 +91,7 @@ export function createBotMove({ journal: file, local, send, session, lease = nul
       return token;
     };
     const label = async () => String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim().slice(0, 80) || "this computer";
-    const self = async () => { const mine = await installation(); return { id: mine ? `computer-${mine}` : null }; };
+    const self = async () => ({ id: await team() });
     /** A bot that came back here from My Cloud left its line there: that line is held as coming back before anything is
      * copied, so the copy brings it up to date rather than writing into a line that stays hidden. */
     async function holdLines() {
@@ -112,8 +108,10 @@ export function createBotMove({ journal: file, local, send, session, lease = nul
           returning.add(id);
           known.add(id);
           note(move.bot.id, { returning: [...returning], linesThere: [...known] });
-          // This move holds the line now: a dropped move's debt for it is this move's to settle.
-          if (owed().includes(id)) owe(owed().filter((other) => other !== id));
+        } else if (known.has(id) && (held.status === 404 || held.status === 409)) {
+          // The line it held is gone, or no longer this computer's to hold: the bot goes as it always did.
+          known.delete(id);
+          note(move.bot.id, { linesThere: known.size ? [...known] : undefined });
         }
         // No line there to hold (or a release from before lines were held): the bot goes as it always did. Any other answer
         // is My Cloud not answering, and the move tries again rather than go on without the line.
@@ -183,22 +181,25 @@ export function createBotMove({ journal: file, local, send, session, lease = nul
           note(move.bot.id, { lend: lendFolders ? [...new Set(bots.filter((bot) => going.has(bot?.id) && typeof bot.cwd === "string" && bot.cwd).map((bot) => bot.cwd))] : [] });
         },
       },
-      /** A pass that failed before the switch lets My Cloud's lines go too: each is its line again until the next try
-       * holds it. One that could not be let go of stays the move's, so the switch still makes it live. */
+      /** A pass that failed before the switch, or a choice dropped, lets My Cloud's lines go too: each is its line again
+       * until a next try holds it. One that could not be let go of stays the move's, so its switch still makes it live. */
       close: async () => {
         await lease?.release().catch(() => {});
         const after = current(), lines = list(after.returning);
-        if (!lines.length || after.phase !== "copy" || after.teamDone || !(after.retryAt || after.stopped)) return;
+        if (!lines.length || after.phase === "switch" || after.phase === "done" || after.teamDone || !(after.dropped || (after.phase === "copy" && (after.retryAt || after.stopped)))) return;
         const kept = await letGo(lines);
         note(move.bot.id, { returning: kept.length ? kept : undefined });
       },
     };
   }
 
-  const engine = createTeamMove({ journal, open, inTeam: () => ready(), onChange: () => onChange(), log, ...(now ? { now } : {}), ...(timers ? { timers } : {}) });
+  // A dropped choice is let go of by the move's own run, between passes: never while a pass holds or writes, and never at
+  // its switch, from where it only goes forward.
+  const engine = createTeamMove({ journal, open, inTeam: () => ready(), onChange: () => onChange(), log, cancelled: (move) => move.dropped === true && move.phase !== "switch",
+    ...(now ? { now } : {}), ...(timers ? { timers } : {}) });
 
   return {
-    kick: () => payOwed().catch((error) => log(`bot move: ${error?.message ?? error}`)).then(() => engine.kick()).finally(lendWaiting),
+    kick: () => engine.kick().finally(lendWaiting),
     /** Moves this choice of bots for this account; bots already on their way are left out. Null when none is left to move.
      * `keepFolders`: false when the person chose not to lend the bots' working folders to My Cloud. `commandsError`: why
      * letting the Clouds run commands here, asked for with this move, failed; the move's line says it. */
@@ -225,13 +226,22 @@ export function createBotMove({ journal: file, local, send, session, lease = nul
      * One at its switch is past the point of no return (My Cloud has switched its automations on), so it finishes: let go
      * here, its bots would run in both places. */
     async drop() {
-      for (const move of moves().filter((entry) => entry.phase !== "done" && entry.phase !== "switch")) {
-        for (const bot of list(move.bots)) await local.call("DELETE", `/api/bot-moves/${bot.id}`).catch(() => null);
-        // My Cloud's lines it held as coming back are let go of too; what My Cloud doesn't answer now is owed.
-        const kept = move.teamDone ? [] : await letGo(list(move.returning));
-        const left = parseTeamMoves(journal.read());
-        journal.write({ ...left, moves: left.moves.filter((entry) => entry.bot.id !== move.bot.id) });
-        if (kept.length) owe([...owed(), ...kept]);
+      const kept = parseTeamMoves(journal.read());
+      const dropping = kept.moves.filter((entry) => entry.phase !== "done" && entry.phase !== "switch");
+      if (!dropping.length) return;
+      // Written down first: from here no pass of it goes on to its switch, and its bots can't start again until the
+      // move's own run has let go of its holds here and its lines at My Cloud.
+      const ids = new Set(dropping.map((entry) => entry.bot.id));
+      journal.write({ ...kept, moves: kept.moves.map((entry) => (ids.has(entry.bot.id) ? { ...entry, dropped: true } : entry)) });
+      onChange();
+      await engine.kick();
+      // Without My Cloud to ask, the run stopped it instead (letting go of its holds here): the choice is over all the same.
+      const left = parseTeamMoves(journal.read());
+      const stopped = left.moves.filter((entry) => entry.dropped === true && entry.stopped && entry.phase !== "switch");
+      if (stopped.length) {
+        for (const move of stopped) for (const bot of list(move.bots)) await local.call("DELETE", `/api/bot-moves/${bot.id}`).catch(() => null);
+        const now = parseTeamMoves(journal.read());
+        journal.write({ ...now, moves: now.moves.filter((entry) => !stopped.some((move) => move.bot.id === entry.bot.id)) });
       }
       onChange();
     },
