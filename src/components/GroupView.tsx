@@ -319,7 +319,7 @@ export const Transcript = memo(function Transcript({
                 ))}
               </TurnNarrationRun>
             )}
-            {isLiveReply(m) ? <StreamingReplyContext value>{row}</StreamingReplyContext> : row}
+            <StreamingReplyContext value={isLiveReply(m)}>{row}</StreamingReplyContext>
           </div>
         );
       })}
