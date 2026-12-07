@@ -166,6 +166,18 @@ describe("a dev server on the person's computer, from a chat on their own server
     expect(lendPreviews).not.toHaveBeenCalled();
   });
 
+  it("still runs on that computer while this server's sandbox is on, and says sandbox only where it doesn't answer", async () => {
+    const msi = lentComputer("join");
+    const lendPreviews = vi.fn();
+    const sandboxed = { ...onServer, apart: () => "sandbox" as const, lendPreviews };
+    expect((await (await serve({ ...sandboxed, lent: () => msi.route })).ask("http://localhost:5174/")).body).toEqual({ state: "running", url: "http://localhost:5174/", machine: "MSI" });
+    expect(lendPreviews).toHaveBeenCalledOnce();
+    for (const lent of [() => lentComputer("failed").route, () => null]) {
+      expect((await (await serve({ ...sandboxed, lent })).ask("http://localhost:5174/")).body).toMatchObject({ state: "unavailable", reason: "sandbox" });
+    }
+    expect(lendPreviews).toHaveBeenCalledOnce();
+  });
+
   it("never asks that computer about a port this server opens itself or keeps for OpenMausBot", async () => {
     const msi = lentComputer("join");
     const dev = await devServer();

@@ -54,7 +54,9 @@ server there, the card reads **Running on <that computer>**, and the page opens 
 through that computer while its desktop app is open. Every device sees it in the chat's browser panel, and notes you
 leave on the page land in that chat. For the next 8 hours after a card finds a server there, the bots' browsers on
 your server reach that computer's other local ports too (an API or hot reload on its own port). They never reach ports
-below 1024 or the ports OpenMausBot and Chrome use on that computer. Stop lending the terminal to end it.
+below 1024 or the ports OpenMausBot and Chrome use on that computer. Stop lending the terminal to end it. This works
+with the server's sandbox on too: the card asks that computer first, and says the page can't open yet only when the
+server isn't running there.
 
 ## Moving bots by hand
 

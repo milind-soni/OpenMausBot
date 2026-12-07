@@ -72,21 +72,26 @@ export function createBrowserPreviewRoutes(deps: BrowserPreviewRouteDeps): Route
     const machine = deps.machine();
     const answer = (check: Outcome, where = machine) => json(res, 200, { ...check, url: link.url, machine: where } satisfies DevPreviewCheck);
     if (!on) return answer({ state: "unavailable", reason: "browser-off" });
+    // A lent computer's commands run there whatever this server's sandbox does, and the bots' browsers reach it through
+    // their gate, which runs beside them, so it is asked before "sandbox" is.
     const apart = deps.apart();
-    if (apart) return answer({ state: "unavailable", reason: apart });
+    const lent = apart === "cloud" ? null : deps.lent?.(auth) ?? null;
+    if (apart && !lent) return answer({ state: "unavailable", reason: apart });
     const host = new URL(link.url).hostname;
     const addresses = loopbackAddresses(host);
     // Security: a port the bot's browser may not open reads as stopped before anything connects to it, so this route
     // never tells a viewer whether some other service listens on this machine.
     const refusal = await deps.refusal({ host: host.replace(/^\[|\]$/g, ""), port: link.port }, addresses);
-    if (refusal === "this-computer") {
-      const lent = deps.lent?.(auth) ?? null;
-      const opened = lent ? await lent.open(link.port) : null;
-      if (!lent || !opened || !("join" in opened)) return answer({ state: "stopped" });
-      opened.cancel();
-      deps.lendPreviews?.(() => deps.lent?.(auth) ?? null);
-      return answer({ state: "running" }, lent.machine || machine);
+    if (refusal === "this-computer" && lent) {
+      const opened = await lent.open(link.port);
+      if ("join" in opened) {
+        opened.cancel();
+        deps.lendPreviews?.(() => deps.lent?.(auth) ?? null);
+        return answer({ state: "running" }, lent.machine || machine);
+      }
     }
+    if (apart) return answer({ state: "unavailable", reason: apart });
+    if (refusal === "this-computer") return answer({ state: "stopped" });
     if (refusal) return answer({ state: "unavailable", reason: unavailableReason(refusal) });
     const open = await Promise.all(addresses.map((address) => listening(address, link.port)));
     return answer({ state: open.some(Boolean) ? "running" : "stopped" });
