@@ -187,6 +187,16 @@ describe("a file edited by hand beside the chat", () => {
     expect(disk.saves.at(-1)).toMatchObject({ text: "first, then more\n", base: sha("first\n") });
   });
 
+  it("keeps a draft typed just before the pane closed", async () => {
+    await show();
+    await click("[data-file-edit-start]");
+    await type("typed a moment ago\n");
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show();
+    expect((await editor()).state.doc.toString()).toBe("typed a moment ago\n");
+  });
+
   it("shows no Edit button when the file can't be edited here, and draws the file as before", async () => {
     await show(disk.text, false);
     expect(button("[data-file-edit-start]")).toBeNull();

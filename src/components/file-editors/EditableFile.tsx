@@ -69,6 +69,13 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [attempt, setAttempt] = useState(0);
   const storeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Stores the draft the timer is waiting to store; run early when the editor goes away. */
+  const pendingStore = useRef<(() => void) | null>(null);
+  const dropStore = () => {
+    if (storeTimer.current) clearTimeout(storeTimer.current);
+    storeTimer.current = null;
+    pendingStore.current = null;
+  };
 
   useEffect(() => {
     if (!enabled) return;
@@ -87,7 +94,11 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
     return () => { gone = true; };
   }, [enabled, message.threadId, message.messageId, path, attempt]);
 
-  useEffect(() => () => { if (storeTimer.current) clearTimeout(storeTimer.current); }, []);
+  useEffect(() => () => {
+    const store = pendingStore.current;
+    dropStore();
+    store?.();
+  }, []);
 
   const edited = Boolean(live?.versions.some((version) => version.by === "you"));
   const shownText = live && edited ? live.text : loaded;
@@ -111,13 +122,18 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
     typed.current = doc;
     if (!dirty) setDirty(true);
     if (status.kind === "saved" || status.kind === "failed") setStatus({ kind: "idle" });
-    if (storeTimer.current) clearTimeout(storeTimer.current);
+    dropStore();
     const base = draft.base;
-    storeTimer.current = setTimeout(() => keepDraft(draftKey, { text: textOf(doc), base }), DRAFT_STORE_DELAY_MS);
+    const store = () => {
+      dropStore();
+      keepDraft(draftKey, { text: textOf(doc), base });
+    };
+    pendingStore.current = store;
+    storeTimer.current = setTimeout(store, DRAFT_STORE_DELAY_MS);
   };
 
   const stopEditing = () => {
-    if (storeTimer.current) clearTimeout(storeTimer.current);
+    dropStore();
     keepDraft(draftKey, undefined);
     typed.current = null;
     setDraft(null);
@@ -130,7 +146,7 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
     setStatus({ kind: "saving" });
     try {
       const saved = await saveFileEdit(target, text, base, force);
-      if (storeTimer.current) clearTimeout(storeTimer.current);
+      dropStore();
       setLive((before) => before && { ...before, text, sha: saved.sha, versions: saved.versions });
       // What the person typed while the save was on its way stays a draft, from the text just saved.
       const later = typed.current ? textOf(typed.current) : text;
