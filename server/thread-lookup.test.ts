@@ -106,22 +106,24 @@ describe("createThreadOwnerIndex", () => {
 
   it("stays O(1) across many bots with thousands of threads instead of scanning non-owning bots", () => {
     const index = createThreadOwnerIndex<Task>();
-    const bots: Array<ThreadTaskOwner<Task> & { tasks: Task[] }> = Array.from({ length: 50 }, (_, b) => ({
-      id: `bot-${b}`,
-      tasks: Array.from({ length: 200 }, (_, t) => ({ threadId: `b${b}-t${t}` })),
-    }));
+    // Each bot's task list counts how often it is read, so the test checks work done, not time.
+    let reads = 0;
+    const bots: Array<ThreadTaskOwner<Task> & { tasks: Task[] }> = Array.from({ length: 50 }, (_, b) => {
+      const tasks: Task[] = Array.from({ length: 200 }, (_, t) => ({ threadId: `b${b}-t${t}` }));
+      return { id: `bot-${b}`, get tasks() { reads++; return tasks; } };
+    });
     const groups: ThreadTaskOwner<Task>[] = [];
     // Prime the lookup for a thread on the very last bot.
     let hits = 0;
     index.visit(bots, groups, "b49-t199", () => { hits++; });
     expect(hits).toBe(1);
 
-    // 10,000 repeat activity notifications (as during message streaming) must stay well under 50 ms.
-    const started = performance.now();
+    // 10,000 repeat activity notifications (as during message streaming) read only the owner's list, never the other 49.
+    reads = 0;
     for (let i = 0; i < 10_000; i++) {
       index.visit(bots, groups, "b49-t199", () => { hits++; });
     }
-    expect(performance.now() - started).toBeLessThan(50);
+    expect(reads).toBeLessThanOrEqual(10_000 * 2);
     expect(hits).toBe(10_001);
   });
 });

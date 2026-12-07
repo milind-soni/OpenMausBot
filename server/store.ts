@@ -349,7 +349,7 @@ export class Store {
       if (b.approvalGrant !== undefined) {
         const threadOnly = b.approvalGrant.threadOnly === true;
         if (threadOnly) {
-          const target = b.approvalGrant ? taskIn(b.tasks, b.approvalGrant.threadId) : undefined;
+          const target = b.approvalGrant?.threadId !== undefined ? taskIn(b.tasks, b.approvalGrant.threadId) : undefined;
           if (target) { target.approvalMode = "ask"; target.autoApprove = false; }
         }
         if (!threadOnly) {
