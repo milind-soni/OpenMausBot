@@ -20,7 +20,8 @@ real injected agents proxy. Nothing touches live app data.
   changes nothing: `config.json` and `doctor-backups/` are the same after it.
 - **Who sees what** (`server/host/self-help-host.test.ts`). A turn that is not the
   owner's own sees only its bot, that bot's engine and its person's computers; the
-  disk, data folder, other places and settings checks are not run for it. No
+  disk, data folder and other places checks are not run for it, and the settings
+  check looks only at that bot. No
   secret's value, from config, the environment or an engine's reason, is in the
   report.
 

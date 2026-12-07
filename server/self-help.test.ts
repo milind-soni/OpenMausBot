@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { ABOUT_PAGE_CHARS, guideRoutes, pageParts, routePage, selfHelpAbout } from "./self-help.ts";
+import { ABOUT_PAGE_CHARS, guideRoutes, pageParts, routedPages, routePage, selfHelpAbout, withoutLinks } from "./self-help.ts";
 
 const shipped = readFileSync(join(import.meta.dirname, "..", "skills", "openmausbot-docs", "SKILL.md"), "utf8");
 const routes = guideRoutes(shipped);
@@ -56,6 +56,27 @@ describe("about with a topic", () => {
     expect(routePage(routes, "What does Simple mode hide?")).toBeNull();
     expect(routePage(routes, "What's the capital of Australia?")).toBeNull();
     expect(routePage(null, "approval")).toBeNull();
+  });
+
+  it("picks the page of a shared row whose name fits the topic, and ships every page a row names", () => {
+    expect(routePage(routes, "team incidents")).toBe("team-incidents.md");
+    expect(routePage(routes, "image generation")).toBe("image-generation.md");
+    expect(routePage(routes, "meeting notes")).toBe("meeting-notes.md");
+    expect(routePage(routes, "shared departments")).toBe("team-sharing.md");
+    expect(routedPages(routes)).toEqual(expect.arrayContaining(["team-incidents.md", "image-generation.md", "meeting-notes.md", "byo-vps.md"]));
+  });
+
+  it("gives the opening of a matching section too long to pass on whole", () => {
+    const page = `# Memory\nIntro.\n\n## Memory upkeep\nUpkeep tidies memory each night.\n\n${"Upkeep detail. ".repeat(600)}\n\n## Other\nUnrelated.`;
+    const text = pageParts(page, "memory upkeep");
+    expect(text).toContain("## Memory upkeep\nUpkeep tidies memory each night.");
+    expect(text.length).toBeLessThanOrEqual(ABOUT_PAGE_CHARS);
+  });
+
+  it("passes on a link's words without its address, and leaves code as written", () => {
+    expect(withoutLinks("See [the guide](https://example.com/guide) or https://example.com/x.\n\n```sh\ncurl https://example.com/install.sh\n```\nRun `open https://localhost:5173`.")).toBe(
+      "See the guide or .\n\n```sh\ncurl https://example.com/install.sh\n```\nRun `open https://localhost:5173`.",
+    );
   });
 
   it("gives the page's parts that answer it, within the limit, then says to answer from them", () => {

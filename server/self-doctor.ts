@@ -130,7 +130,7 @@ const enginesCheck: SelfCheck = {
         : { status: "problem", lines: ["This bot's engine is not set up any more."], instruction: "Pick another model for this bot in its settings." };
     }
     const down = engines.filter((engine) => !ready(engine) && !engine.busy && (used.has(engine.id) || signedOut(engine)));
-    const none = viewer.owner && !engines.some(ready);
+    const none = viewer.owner && !engines.some(ready) && engines.some((engine) => !engine.busy);
     const said = engines.filter((engine) => used.has(engine.id) || ready(engine) || signedOut(engine));
     const unused = engines.length - said.length;
     return {

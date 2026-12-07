@@ -49,6 +49,13 @@ describe("the doctor in chat", () => {
     expect(text).toMatch(/Nothing wrong found\. Tell the person in plain words, one short line for each check above\.$/);
   });
 
+  it("calls no setup broken while the only engine is still being checked", async () => {
+    const checking = await runSelfDoctor(facts({ engines: () => [{ id: "claude", name: "Claude", state: "unavailable", busy: true }], bots: () => [{ id: "kiwi", name: "Kiwi", instanceId: "claude" }] }), { owner: true });
+    expect(checking.checks.find((check) => check.id === "engines")!.status).toBe("ok");
+    const down = await runSelfDoctor(facts({ engines: () => [{ id: "claude", name: "Claude", state: "unavailable" }], bots: () => [] }), { owner: true });
+    expect(down.checks.find((check) => check.id === "engines")!.status).toBe("problem");
+  });
+
   it("tells a member only about their own bot, engine and computers, and runs no server-wide check", async () => {
     const report = await runSelfDoctor(facts({ contradictions: () => ["Skill review is on, but bots may not draft skills."] }), { owner: false, botId: "kiwi" });
     const text = selfReportText("0.1.195", report);

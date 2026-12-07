@@ -31,20 +31,27 @@ function routeRows(routes: string | null): Array<{ asks: string; pages: string[]
   }).filter((row) => row.pages.length);
 }
 
-/** The routes table's page for a topic: the row whose words share the most with it, its first page. */
+const nameHits = (wanted: readonly string[], page: string) => {
+  const parts = page.slice(0, -3).split("-");
+  return wanted.filter((word) => parts.some((part) => sameWord(part, word))).length;
+};
+
+/** The routes table's page for a topic: the row whose words share the most with it, then that row's page whose name
+ * shares the most, its first page on a tie. */
 export function routePage(routes: string | null, topic: string): string | null {
   const wanted = words(topic);
-  let best: { page: string; score: number } | null = null;
+  let best: { pages: string[]; score: number } | null = null;
   for (const row of routeRows(routes)) {
     const stems = row.pages.map((name) => name.slice(0, -3));
     const score = hits(wanted, row.asks) + wanted.filter((word) => stems.some((stem) => sameWord(stem, word))).length;
-    if (score > (best?.score ?? 0)) best = { page: row.pages[0]!, score };
+    if (score > (best?.score ?? 0)) best = { pages: row.pages, score };
   }
-  return best?.page ?? null;
+  if (!best) return null;
+  return best.pages.reduce((pick, page) => (nameHits(wanted, page) > nameHits(wanted, pick) ? page : pick));
 }
 
 /** Every page routePage can return. */
-export const routedPages = (routes: string | null): string[] => [...new Set(routeRows(routes).map((row) => row.pages[0]!))];
+export const routedPages = (routes: string | null): string[] => [...new Set(routeRows(routes).flatMap((row) => row.pages))];
 
 /** Copies the pages about answers from out of `docsDir` into `into`, for an install without the docs folder; returns
  * their names. */
@@ -59,21 +66,41 @@ export function shipAboutDocs(guide: string, docsDir: string, into: string): str
 export const aboutDocsDir = (serverDir: string): string | undefined =>
   [join(serverDir, "docs"), join(serverDir, "..", "docs")].find((dir) => existsSync(dir));
 
+const CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/;
+
+/** A docs page as about passes it on: a link keeps its words, a bare web address goes, and code stays as written. */
+export function withoutLinks(text: string): string {
+  return text.split(CODE).map((part, index) => index % 2 ? part : part
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<https?:\/\/[^>\s]*>/g, "")
+    .replace(/\bhttps?:\/\/[^\s)>\]]*[^\s)>\].,;:!?]/g, "")).join("");
+}
+
+/** The opening of a section too long to pass on whole, cut at its last paragraph break within `room`. */
+function sectionStart(section: string, room: number): string {
+  const head = section.slice(0, room);
+  const cut = head.lastIndexOf("\n\n");
+  return (cut > 0 ? head.slice(0, cut) : head).trim();
+}
+
 /** The parts of a page that answer a topic, in page order and at most `limit` characters: its opening, then the
- * sections that share the most words with the topic. */
+ * sections that share the most words with the topic. The best section, when too long, gives its opening instead. */
 export function pageParts(text: string, topic: string, limit = ABOUT_PAGE_CHARS): string {
-  const [opening = "", ...sections] = text.split(/\n(?=## )/);
+  const [opening = "", ...sections] = withoutLinks(text).split(/\n(?=## )/);
   const wanted = words(topic);
   const ranked = sections.map((section, index) => ({ section, index, score: hits(wanted, section) }))
     .filter((part) => part.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
   const kept: typeof ranked = [];
   let size = Math.min(opening.length, limit);
   for (const part of ranked) {
-    if (size + part.section.length > limit) continue;
+    if (size + part.section.length > limit) {
+      if (kept.length || limit - size < 200) continue;
+      part.section = sectionStart(part.section, limit - size - 1);
+    }
     kept.push(part);
     size += part.section.length;
   }
-  if (!kept.length && !ranked.length) return text.slice(0, limit).trim();
+  if (!kept.length && !ranked.length) return withoutLinks(text).slice(0, limit).trim();
   return [opening.slice(0, limit), ...kept.sort((a, b) => a.index - b.index).map((part) => part.section)].join("\n").trim();
 }
 
@@ -81,7 +108,7 @@ export function pageParts(text: string, topic: string, limit = ABOUT_PAGE_CHARS)
  * the app ships for it, then how to answer. Never a link: everything it knows is here. */
 export function selfHelpAbout(version: string, guide: string | null, features: readonly string[] = [],
   found: { topic?: string; page?: { name: string; text: string }; unshipped?: string; settings?: readonly string[] } = {}): string {
-  const page = found.page && found.topic ? pageParts(found.page.text, found.topic) : found.page?.text.slice(0, ABOUT_PAGE_CHARS).trim();
+  const page = found.page && found.topic ? pageParts(found.page.text, found.topic) : found.page && withoutLinks(found.page.text).slice(0, ABOUT_PAGE_CHARS).trim();
   const settings = found.settings ?? [];
   const nothing = Boolean(found.topic?.trim()) && !page && !found.unshipped && !settings.length;
   const routes = guideRoutes(guide);

@@ -52,7 +52,6 @@ function fixture(over: Partial<SelfHelpHostDeps> & { features?: AppConfig["featu
     cfg: () => cfg,
     dataDir,
     version: "0.1.195",
-    env: { OPENAI_COMPAT_URL: "https://env.example/v1", OMB_OPENAI_API_KEY: ENV_SECRET },
     now: () => Date.parse("2026-12-05T00:00:00Z"),
     bots: () => [{ id: "kiwi", name: "Kiwi", modelSelection: { instanceId: "claude" } }, { id: "rex", name: "Rex", modelSelection: { instanceId: "codex" } }],
     instances: () => [{ instanceId: "claude", displayName: "Claude", driverKind: "claude" }, { instanceId: "codex", displayName: "Codex", driverKind: "codex" }],
@@ -99,7 +98,6 @@ describe("app_settings about and doctor on this server", () => {
     const text = await host.doctor(ownerTurn);
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain(ENV_SECRET);
-    expect(text).toContain("OPENAI_COMPAT_URL in the server's environment overrides");
     expect(text).toContain("Codex: can't run: rejected key [hidden]");
   });
 
@@ -163,11 +161,11 @@ describe("engines in the doctor, as Settings' provider card has them", () => {
 
 describe("settings that disagree", () => {
   it("names each pair by name only", () => {
-    expect(contradictions({ features: { skillReview: true, skillAuthoring: false } } as AppConfig, {})).toEqual([
+    expect(contradictions({ features: { skillReview: true, skillAuthoring: false } } as AppConfig)).toEqual([
       "Skill review is on, but bots may not draft skills (skillAuthoring is off), so no review runs.",
     ]);
-    expect(contradictions({ features: { shareLearnedSkills: "auto" } } as AppConfig, {})[0]).toMatch(/skills library is off/);
-    expect(contradictions({ features: { shareLearnedSkills: "auto", skillsLibrary: true } } as AppConfig, {})).toEqual([]);
-    expect(contradictions({ openaiCompat: { url: "https://a" } } as AppConfig, {})).toEqual([]);
+    expect(contradictions({ features: { shareLearnedSkills: "auto" } } as AppConfig)[0]).toMatch(/skills library is off/);
+    expect(contradictions({ features: { shareLearnedSkills: "auto", skillsLibrary: true } } as AppConfig)).toEqual([]);
+    expect(contradictions({ openaiCompat: { url: "https://a" } } as AppConfig)).toEqual([]);
   });
 });

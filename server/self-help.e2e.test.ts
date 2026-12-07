@@ -60,7 +60,7 @@ beforeAll(async () => {
   helper.approvalMode = "full"; helper.autoApprove = false;
   for (const task of helper.tasks) { task.approvalMode = "full"; task.autoApprove = false; }
   writeRegistry(dataDir, { bots: saved });
-  const env = verificationServerEnvironment({}, dataDir, Number(new URL(url).port));
+  const env = { ...verificationServerEnvironment({}, dataDir, Number(new URL(url).port)), OMB_APP_VERSION: serverVersion() };
   const log = openSync(fixture.info.logPath, "a", 0o600);
   child = spawn(process.execPath, verificationServerArgs(env), { cwd: join(import.meta.dirname, ".."), env, stdio: ["ignore", log, log] });
   closeSync(log);

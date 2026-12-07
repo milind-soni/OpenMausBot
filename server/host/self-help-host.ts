@@ -14,12 +14,12 @@ import type { UpdateCheck } from "../update-check.ts";
 
 /** The data doctor's full SQLite check of messages.db can take a long while on a big folder; its start-up result stands in. */
 const SLOW_DATA_CHECKS = new Set(["messages-db"]);
-const PAGE_CHARS = 16_000;
+const PAGE_CHARS = 400_000;
 
 type Turn = { botId: string; threadId: string; generation: string };
 
 /** Each pair of settings that cannot both hold, said by name; the values are never read beyond on or off. */
-export function contradictions(cfg: Pick<AppConfig, "features" | "openaiCompat">, env: NodeJS.ProcessEnv): string[] {
+export function contradictions(cfg: Pick<AppConfig, "features">): string[] {
   const found: string[] = [];
   if (cfg.features?.skillReview === true && !skillAuthoringEnabled(cfg as AppConfig)) {
     found.push("Skill review is on, but bots may not draft skills (skillAuthoring is off), so no review runs.");
@@ -28,9 +28,6 @@ export function contradictions(cfg: Pick<AppConfig, "features" | "openaiCompat">
   if ((sharing === "ask" || sharing === "auto") && !skillsLibraryEnabled(cfg as AppConfig)) {
     found.push(`Sharing learned skills is set to "${sharing}", but the skills library is off, so nothing is shared.`);
   }
-  if (env.OPENAI_COMPAT_URL?.trim() && cfg.openaiCompat?.url?.trim()) {
-    found.push("OPENAI_COMPAT_URL in the server's environment overrides the OpenAI-compatible address saved in Settings.");
-  }
   return found;
 }
 
@@ -38,7 +35,6 @@ export interface SelfHelpHostDeps {
   cfg(): AppConfig;
   dataDir: string;
   version: string;
-  env?: NodeJS.ProcessEnv;
   now?: () => number;
   bots(): ReadonlyArray<{ id: string; name: string; modelSelection?: { instanceId?: string } }>;
   instances(): ReadonlyArray<{ instanceId: string; displayName?: string; driverKind: string }>;
@@ -57,7 +53,6 @@ export interface SelfHelpHostDeps {
 }
 
 export function createSelfHelpHost(deps: SelfHelpHostDeps) {
-  const env = deps.env ?? process.env;
   const facts = (turn: Turn): SelfDoctorFacts => ({
     version: deps.version,
     now: deps.now ?? Date.now,
@@ -91,7 +86,7 @@ export function createSelfHelpHost(deps: SelfHelpHostDeps) {
     data: () => runDoctor({ dataDir: deps.dataDir, version: deps.version, mode: "command", fix: false,
       checks: defaultChecks().filter((check) => !SLOW_DATA_CHECKS.has(check.id)) }),
     dataAtStart: () => (doctorSummary()?.problems ?? []).filter((id) => SLOW_DATA_CHECKS.has(id)),
-    contradictions: () => contradictions(deps.cfg(), env),
+    contradictions: () => contradictions(deps.cfg()),
     defaultInstanceId: () => deps.cfg().defaultModelSelection?.instanceId,
   });
 
