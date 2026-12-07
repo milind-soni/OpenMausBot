@@ -2,8 +2,9 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Attachment } from "./composer-attachments";
 import { useDraftFileOffers } from "./drafts";
-import { POINT_LIMITS, type PointedElement } from "../../shared/app-frame/point";
+import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
+import type { PointedItem } from "../../shared/file-comment";
 import { pointedChipCount, takePointedChips } from "./pointed-chips";
 import { randomUuid } from "./random-uuid";
 
@@ -103,15 +104,17 @@ export function takeBrowserPicks(threadId: string, attached: ReadonlySet<string>
   };
 }
 
-/** Everything one send points at, the page's picks first, within the per-message limit. `restore` puts all of it back
- * when the message box has nothing pointed at since; `fits` says whether it has. */
-export function takeAllPointed(threadId: string, attachments: ReadonlyArray<{ kind: string; name?: string }>): { pointed: Array<PointedElement | BrowserPick>; fits(): boolean; restore(): void } | null {
+/** Everything one send points at within the per-message limit, in the chips' order: the page's picks, the browser's,
+ * then comments on files (`commentIds` names those). `restore` puts all of it back when the message box has no page or
+ * browser pick since; `fits` says whether it has. */
+export function takeAllPointed(threadId: string, attachments: ReadonlyArray<{ kind: string; name?: string }>): { pointed: Array<PointedItem | BrowserPick>; commentIds: string[]; fits(): boolean; restore(): void } | null {
   const points = takePointedChips(threadId);
-  const browser = takeBrowserPicks(threadId, attachedNames(attachments), POINT_LIMITS.perMessage - (points?.pointed.length ?? 0));
+  const browser = takeBrowserPicks(threadId, attachedNames(attachments), POINT_LIMITS.perMessage - (points?.pointed.length ?? 0) - (points?.comments.length ?? 0));
   if (!points && !browser) return null;
   const fits = () => pointedChipCount(threadId) === 0 && browserPicksFor(threadId).length === 0;
   return {
-    pointed: [...(points?.pointed ?? []), ...(browser?.picks ?? [])],
+    pointed: [...(points?.pointed ?? []), ...(browser?.picks ?? []), ...(points?.comments ?? [])],
+    commentIds: points?.commentIds ?? [],
     fits,
     restore: () => { if (!fits()) return; points?.restore(); browser?.restore(); },
   };

@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
-import { Crosshair, Highlighter, PenLine, SquareDashed, StickyNote, X } from "lucide-react";
+import { Crosshair, Highlighter, MessageSquare, PenLine, SquareDashed, StickyNote, X } from "lucide-react";
 import { t } from "@/lib/i18n";
-import { removePointedChip, setPointedNote, usePointedChips } from "@/lib/pointed-chips";
+import { removePointedChip, setFileCommentStatus, setPointedNote, useFileComments, usePointedChips } from "@/lib/pointed-chips";
 import { removeBrowserPick, setBrowserPickNote, useBrowserPicks, type BrowserPickChip } from "@/lib/browser-picks";
+import { fileCommentPlaceLabel } from "../FileComments";
 import { pointedLabel } from "../../../shared/app-frame/point";
 import { browserPickSite } from "../../../shared/browser-pick";
 
@@ -16,8 +17,9 @@ export function browserPickLabel(pick: Pick<BrowserPickChip, "what" | "element">
   return pointedLabel({ text: pick.element?.text ?? "" }) ?? t("chat.preview.pointedPart");
 }
 
-/** The parts of a page, or of the bot's browser, the person pointed at, waiting to go with their next message. Each is
- * numbered as its outline in the page is, and a click on it opens a note that goes to the bot with that part. */
+/** The parts of a page, or of the bot's browser, the person pointed at, and their comments on files, waiting to go with
+ * their next message in that order. Each is numbered as its outline in the page is, and a click on a pick opens a note
+ * that goes to the bot with that part. */
 export function PointedChips({ threadId, onPictureRemoved }: {
   threadId: string;
   /** A removed browser pick's picture, to take off the message with it. */
@@ -27,7 +29,8 @@ export function PointedChips({ threadId, onPictureRemoved }: {
   const browserPicks = useBrowserPicks(threadId);
   const [editing, setEditing] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  if (!chips.length && !browserPicks.length) return null;
+  const comments = useFileComments(threadId).filter((comment) => comment.status === "queued");
+  if (!chips.length && !browserPicks.length && !comments.length) return null;
   const openChip = chips.find((chip) => chip.id === editing);
   const openPick = browserPicks.find((pick) => pick.id === editing);
   const open = openChip ?? openPick;
@@ -71,6 +74,23 @@ export function PointedChips({ threadId, onPictureRemoved }: {
               <Icon size={14} aria-hidden="true" className="shrink-0 text-accent-text" />
               {noteButton(pick.id, label, chips.length + index + 1, detail, pick.note)}
               <button type="button" onClick={remove} aria-label={t("chat.preview.removePoint", { label })} className={REMOVE}>
+                <X size={12} />
+              </button>
+            </span>
+          );
+        })}
+        {comments.map((comment, index) => {
+          const name = comment.path.split(/[\\/]/).pop() || comment.path;
+          const label = pointedLabel({ text: comment.quote }) ?? fileCommentPlaceLabel(comment.anchor);
+          return (
+            <span key={comment.id} data-file-comment-chip={comment.id} title={`${comment.path} · ${fileCommentPlaceLabel(comment.anchor)}${comment.note ? `
+${comment.note}` : ""}`} className={CHIP}>
+              <MessageSquare size={14} aria-hidden="true" className="shrink-0 text-accent-text" />
+              <span className="shrink-0 text-[12px] font-semibold text-accent-text">{chips.length + browserPicks.length + index + 1}</span>
+              <bdi dir="auto" className="min-w-0 truncate">{label}</bdi>
+              <bdi dir="auto" className="max-w-24 shrink-0 truncate text-[12px] text-ink-tertiary">{name}</bdi>
+              {comment.note ? <StickyNote size={12} aria-hidden="true" className="shrink-0 text-accent-text" /> : null}
+              <button type="button" onClick={() => setFileCommentStatus(threadId, comment.id, "open")} aria-label={t("fileComments.chipRemove", { label })} className={REMOVE}>
                 <X size={12} />
               </button>
             </span>

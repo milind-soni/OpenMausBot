@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { addStrokePoint, startStroke, strokePath } from "@/lib/annotation-stroke";
 import { addBrowserPick, attachedNames, browserPicksFor, pictureStillPicked, removeBrowserPick, takeAllPointed, takeBrowserPicks } from "@/lib/browser-picks";
-import { addPointedChip, takePointedChips } from "@/lib/pointed-chips";
+import { addFileComment, addPointedChip, fileCommentsFor, takePointedChips } from "@/lib/pointed-chips";
+import type { FileComment } from "../../../shared/file-comment";
 import { useDraftFileOffers } from "@/lib/drafts";
 import { POINT_LIMITS } from "../../../shared/app-frame/point";
 import { BROWSER_PICK_LIMITS, type BrowserPick, type PagePick } from "../../../shared/browser-pick";
@@ -35,6 +36,7 @@ const layerProps = (overrides: Partial<Parameters<typeof AnnotateLayer>[0]> = {}
 });
 
 const AREA: BrowserPick = { kind: "browser", what: "area", pageUrl: PAGE.url, title: "", viewport: { width: 1280, height: 800 }, rect: { x: 0, y: 0, width: 10, height: 10 } };
+const FILE_COMMENT: FileComment = { kind: "file", threadId: "", path: "/w/notes.md", quote: "installer is slow", note: "Which laptops?", before: "", after: "", anchor: { kind: "lines", startLine: 3, endLine: 3, start: 10, end: 27 } };
 
 describe("annotation strokes", () => {
   it("smooths through the middle of each pair of points and ends on the last one", () => {
@@ -170,6 +172,28 @@ describe("browser picks in the message box", () => {
     taken.restore();
     expect(takePointedChips("t-all")!.pointed).toHaveLength(1);
     expect(takeBrowserPicks("t-all", new Set(), 10)!.picks).toEqual([AREA]);
+  });
+
+  it("go in one send with a comment on a file, numbered as their chips are, and all come back if the send fails", () => {
+    addPointedChip("t-mixed", { appId: "app1", rev: 3, title: "Shop", tag: "button", role: "button", text: "Buy", selector: "#buy", html: "" });
+    addBrowserPick("t-mixed", AREA);
+    expect(addFileComment("t-mixed", { ...FILE_COMMENT, threadId: "t-mixed" })).toBe(true);
+    const host = mount();
+    act(() => root!.render(createElement(PointedChips, { threadId: "t-mixed" })));
+    expect(host.querySelector("[data-browser-pick-chip]")!.textContent).toMatch(/^2/);
+    expect(host.querySelector("[data-file-comment-chip]")!.textContent).toMatch(/^3/);
+    const taken = takeAllPointed("t-mixed", [])!;
+    expect(taken.pointed).toEqual([
+      { appId: "app1", rev: 3, tag: "button", role: "button", text: "Buy", selector: "#buy", html: "" },
+      AREA,
+      { ...FILE_COMMENT, threadId: "t-mixed" },
+    ]);
+    expect(taken.commentIds).toHaveLength(1);
+    expect(fileCommentsFor("t-mixed")[0]!.status).toBe("sent");
+    expect(taken.fits()).toBe(true);
+    taken.restore();
+    expect(fileCommentsFor("t-mixed")[0]!.status).toBe("queued");
+    expect(takeAllPointed("t-mixed", [])!.pointed).toHaveLength(3);
   });
 
   it("never pushes out a pick made while a send was on its way: the failed send keeps its own picks", () => {

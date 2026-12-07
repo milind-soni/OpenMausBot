@@ -246,7 +246,7 @@ describe("steer-queue module", () => {
     const store = fakeStore([bot]);
     const run = vi.fn();
     const pointed = [{ appId: "", label: "an area on example.com", picture: "example.com-area-0a1b2c3d.png" }];
-    queueSteeredMessage(bot.id, bot.threadId, "make this green", { pointed });
+    queueSteeredMessage(bot.id, bot.threadId, "make this green", { pointedRefs: pointed });
     const [row] = chatFollowups("bot").filter((each) => each.threadId === bot.threadId);
     expect(queuedPointed(row!.payload)).toEqual({ pointed });
     restoreSteeredMessages();

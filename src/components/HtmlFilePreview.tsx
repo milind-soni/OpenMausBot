@@ -3,6 +3,7 @@ import { Check, Code2, Download, ExternalLink, Eye, LoaderCircle, RotateCcw } fr
 import { requestMessageFile, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { OutsideWorkspacePreview, canOpenOutsideWorkspace, refusedAsOutsideWorkspace } from "./OutsideWorkspacePreview";
 import { TableDialog } from "./RichTable";
+import { CommentableFile } from "./FileComments";
 import { ViewerBoundary } from "./file-viewers/ViewerBoundary";
 import { readResponseBytes, readTableResponse, TableFileContent } from "./TableFilePreview";
 import { cn } from "@/lib/cn";
@@ -276,7 +277,9 @@ function PdfFileContent({ path, shownPath, name, message, fill }: { path: string
     {save.state === "failed" && <p role="alert" className="text-end text-[12px] text-danger">{save.reason}</p>}
     <ViewerBoundary fallback={browserViewer}>
       <Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}>
-        <PdfViewer data={file.value} fill={fill} fallback={browserViewer} />
+        <CommentableFile enabled={fill} message={message} copy={path} shownPath={shownPath}>
+          <PdfViewer data={file.value} fill={fill} fallback={browserViewer} />
+        </CommentableFile>
       </Suspense>
     </ViewerBoundary>
   </div>;
@@ -297,7 +300,9 @@ function OfficeFileContent({ kind, path, shownPath, name, message, fill }: { kin
     {save.state === "failed" && <p role="alert" className="text-end text-[12px] text-danger">{save.reason}</p>}
     <MarkdownPreviewBoundary>
       <Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>}>
-        {kind === "word" ? <WordViewer data={file.value} name={name} fill={fill} /> : <SpreadsheetViewer data={file.value} name={name} />}
+        <CommentableFile enabled={fill} message={message} copy={path} shownPath={shownPath}>
+          {kind === "word" ? <WordViewer data={file.value} name={name} fill={fill} /> : <SpreadsheetViewer data={file.value} name={name} />}
+        </CommentableFile>
       </Suspense>
     </MarkdownPreviewBoundary>
   </div>;

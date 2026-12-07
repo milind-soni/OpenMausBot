@@ -44,6 +44,23 @@ describe("browser picks with a message", () => {
     expect(outside).not.toContain("do it");
   });
 
+  it("travels in one message with a comment on a file, each in its own block and numbered across the message", () => {
+    const comment = { kind: "file", threadId: "t1", path: "C:/w/notes.md", quote: "installer is slow", note: "Which laptops?", before: "", after: "", anchor: { kind: "lines", startLine: 3, endLine: 3, start: 10, end: 27 } };
+    const pointed = preparePointed(store, "t1", [element, comment]);
+    if (!pointed?.ok) throw new Error("refused");
+    expect(pointed.block).toContain("pointed at your browser");
+    expect(pointed.block).toContain("1. element <button>");
+    expect(pointed.block).toContain("left comments on files");
+    expect(pointed.block).toContain("2. file C:/w/notes.md, line 3; quote: installer is slow");
+    expect(pointed.block).toContain("2. Which laptops?");
+    expect(pointed.block.indexOf("pointed at your browser")).toBeLessThan(pointed.block.indexOf("left comments on files"));
+    expect(pointed.refs).toEqual([
+      { appId: "", label: "“Sign in” on example.com", picture: "example.com-element-1.png" },
+      { appId: "", label: "1 comment on notes.md: Which laptops?" },
+    ]);
+    expect(preparePointed(store, "elsewhere", [element, comment])).toMatchObject({ ok: false, status: 400 });
+  });
+
   it("refuses a pick whose kind and fields disagree", () => {
     expect(preparePointed(store, "t1", [{ ...area, what: "element" }])?.ok).toBe(false);
     expect(preparePointed(store, "t1", [{ ...element, rect: undefined }])?.ok).toBe(false);
