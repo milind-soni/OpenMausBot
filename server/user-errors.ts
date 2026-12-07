@@ -79,6 +79,7 @@ export const USER_ERROR = {
   "serverError.chat.ownerOrAdmin": "Only the owner or an admin can do that.",
   "serverError.routine.checks": "Choose checks from calendar, mail and runs",
   "serverError.routine.checksRepeat": "Checks need a bot routine that repeats",
+  "serverError.routine.severalBots": "Only a bot routine that repeats on a schedule (not on a usage limit reset), without checks, a brief, a chosen model or one kept conversation, can run for several bots",
   "serverError.routine.access": "Choose read-and-draft access or none",
   "serverError.routine.deliver": "Only a bot routine can deliver to the brief",
   "serverError.team.noSuchPhone": "no such phone",
