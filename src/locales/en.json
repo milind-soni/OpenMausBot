@@ -3530,6 +3530,7 @@
   "model.blurb.light": "Quick and light.",
   "model.simple.model": "Model",
   "model.simple.manage": "Manage AI accounts",
+  "model.simple.connectMore": "Connect more AI accounts",
   "model.simple.needsSetup": "{name} needs to be set up before you can use it.",
   "model.simple.setUp": "Set up",
   "model.simple.apiKey": "API key",
