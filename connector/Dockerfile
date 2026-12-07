@@ -2,7 +2,7 @@
 # a server of its owner's with the Docker socket, its state volume and /etc/mausbot (read-only), and talks only outward.
 # Node runs its TypeScript as it is; it has no npm dependencies. bubblewrap is here only for the box probe, which runs
 # from this image with the home's own security settings.
-FROM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
+FROM node:24-bookworm-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends bubblewrap ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
