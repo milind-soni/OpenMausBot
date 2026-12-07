@@ -56,7 +56,7 @@ export default function SpreadsheetViewer({ data, name }: { data: Uint8Array; na
       rows: body.map((row) => Array.from({ length: width }, (_, index) => ({ text: row[index] ?? "" }))),
     };
   }, [sheet]);
-  if (failed && !(failed === "size" && sheets)) return <p role="alert" className="p-8 text-center text-sm text-ink-secondary">{t(failed === "size" ? "preview.tooLarge" : "table.invalid")}</p>;
+  if (failed && !(failed === "size" && sheets?.length)) return <p role="alert" className="p-8 text-center text-sm text-ink-secondary">{t(failed === "size" ? "preview.tooLarge" : "table.invalid")}</p>;
   if (sheets?.length === 0 && !partial) return <p role="status" className="p-8 text-center text-sm text-ink-secondary">{t("table.empty")}</p>;
   if (!sheets || !table || !sheet) return <div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("table.loading")}</div>;
   const loading = partial && !failed;

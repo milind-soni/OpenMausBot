@@ -17,7 +17,7 @@ import {
   saveFile,
   saveImage,
 } from "./attachments.ts";
-import { isCodeName } from "./code-files.ts";
+import { codeExtensionOf, isCodeName } from "./code-files.ts";
 import { mimeFor, openFileSavedSince, openMessageFile, referencedPathIdentity, type OpenedMessageFile } from "./message-file.ts";
 import type { ConversationAttachment } from "./conversation-attachments.ts";
 import type { Message } from "./store.ts";
@@ -215,7 +215,7 @@ export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<
       const saved = await saveFile(file.handle.createReadStream({ start: 0, autoClose: false }), name || basename(file.name), mime, {
         expectedBytes: file.bytes, ...(uploadId ? { uploadId } : {}),
       });
-      const shown = code ? sanitizeSharedFileName(isCodeName(name) ? name : basename(file.name), "") : saved.name;
+      const shown = code ? sanitizeSharedFileName(isCodeName(name) ? name : `${name}.${codeExtensionOf(file.name)}`, "") : saved.name;
       return { attachment: { kind: "file", path: saved.path, mime: saved.mime, name: shown, source: file.path }, bytes: saved.bytes, ...content };
     };
     return await (uploadId ? oneAtATime(uploadId, store) : store());

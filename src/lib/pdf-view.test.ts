@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { findInPage, fitToWidth, pageAt, pageLinks, pagesInView, pageTops, usablePageSize, type PdfMatch } from "./pdf-view";
+import { findInPage, fitToWidth, foldCase, pageAt, pageLinks, pagesInView, pageTops, usablePageSize, type PdfMatch } from "./pdf-view";
+
+describe("foldCase", () => {
+  it("maps a match in the folded text back to the same characters, where lower-casing changes a length", () => {
+    const text = "İ cat";
+    const { folded, origin } = foldCase(text);
+    const found: PdfMatch[] = [];
+    findInPage(folded, "cat", 1, found, 10);
+    expect(text.slice(origin[found[0]!.start], origin[found[0]!.end])).toBe("cat");
+  });
+});
 
 describe("findInPage", () => {
   it("stops at the cap however many times the text repeats", () => {

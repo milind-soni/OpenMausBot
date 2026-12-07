@@ -165,6 +165,7 @@
   "html.openInBrowser": "Open {name} in your browser",
   "html.openFailed": "Could not open this page in your browser.",
   "pdf.loadFailed": "Could not open this PDF. Check your connection and try again.",
+  "pdf.pageFailed": "This page could not be drawn.",
   "pdf.refused": "Could not open this PDF: {reason}",
   "pdf.page": "Page",
   "pdf.ofPages": "of {count}",

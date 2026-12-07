@@ -1,6 +1,10 @@
 /** Security: an Office file is a zip whose parts can expand far past the download limit; a preview refuses one whose
  * parts unpack to more than this. */
 export const OFFICE_EXPANDED_MAX_BYTES = 200 * 1024 * 1024;
+/** Security: SheetJS keeps every cell of the rows it reads before a preview's cell cap applies, and a cell takes at
+ * least about 20 bytes of sheet XML, so a workbook unpacking to more than this is refused rather than parsed into
+ * millions of cells. */
+export const WORKBOOK_EXPANDED_MAX_BYTES = 48 * 1024 * 1024;
 /** Security: a zip listing more parts than this is refused before any part is read. */
 export const OFFICE_MAX_ENTRIES = 20_000;
 /** A viewer gives up on a worker that is still reading after this long. */
@@ -35,7 +39,9 @@ function entriesAt(view: DataView, end: number): ZipEntry[] | null {
     });
     at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
   }
-  return at <= directoryEnd ? entries : null;
+  // JSZip reads every central record in a row, so one past the counted records would reach a parser unchecked.
+  if (at > directoryEnd || (at + 4 <= view.byteLength && view.getUint32(at, true) === CENTRAL_ENTRY)) return null;
+  return entries;
 }
 
 /** The parts listed by the last end record whose comment, counts and directory all fit the file, so a stray end
@@ -95,6 +101,9 @@ export async function assertOfficeZipInflates(bytes: Uint8Array, limit = OFFICE_
   for (const entry of zipEntries(bytes) ?? []) {
     const local = entry.localOffset;
     if (local + 30 > bytes.length || view.getUint32(local, true) !== LOCAL_ENTRY) throw new Error("format");
+    // SheetJS takes the method and sizes from the local header, so both headers must agree on what is counted here.
+    const localSize = view.getUint32(local + 18, true);
+    if (view.getUint16(local + 8, true) !== entry.method || (localSize !== 0 && localSize !== entry.compressedSize)) throw new Error("format");
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     if (entry.compressedSize === ZIP64_MARK || start + entry.compressedSize > bytes.length) throw new Error("format");
     const data = bytes.subarray(start, start + entry.compressedSize);

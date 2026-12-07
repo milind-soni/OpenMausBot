@@ -191,6 +191,7 @@
   "html.openInBrowser": "Abrir {name} no navegador",
   "html.openFailed": "Não foi possível abrir esta página no navegador.",
   "pdf.loadFailed": "Não foi possível abrir este PDF. Verifique sua conexão e tente novamente.",
+  "pdf.pageFailed": "Não foi possível desenhar esta página.",
   "pdf.refused": "Não foi possível abrir este PDF: {reason}",
   "pdf.page": "Página",
   "pdf.ofPages": "de {count}",
