@@ -21,15 +21,16 @@ export function serverCommand(here: string, env: NodeJS.ProcessEnv, options: { e
   };
 }
 
-export function superviseServer(start: () => ChildProcess, options: { signals?: Pick<NodeJS.Process, "on" | "off">; now?: () => number } = {}): Promise<number> {
-  const signals = options.signals ?? process, now = options.now ?? Date.now;
+export function superviseServer(start: () => ChildProcess, options: { signals?: Pick<NodeJS.Process, "on" | "off">; now?: () => number; platform?: NodeJS.Platform } = {}): Promise<number> {
+  const signals = options.signals ?? process, now = options.now ?? Date.now, platform = options.platform ?? process.platform;
   return new Promise((done) => {
     let child: ChildProcess, stopping = false, waiting: ReturnType<typeof setTimeout> | undefined;
     const policy = restartPolicy(now);
-    const finish = (code: number) => { signals.off("SIGTERM", onTerm); signals.off("SIGINT", onInt); done(code); };
-    // Stopped while waiting to start again after a crash: there is no server to pass the signal to.
     const pass = (signal: NodeJS.Signals) => () => { stopping = true; if (waiting) { clearTimeout(waiting); waiting = undefined; finish(0); } else child.kill(signal); };
     const onTerm = pass("SIGTERM"), onInt = pass("SIGINT");
+    const onHup = () => { if (!waiting && !stopping) try { child.kill("SIGHUP"); } catch {} };
+    const finish = (code: number) => { signals.off("SIGTERM", onTerm); signals.off("SIGINT", onInt); if (platform !== "win32") signals.off("SIGHUP", onHup); done(code); };
+    // Stopped while waiting to start again after a crash: there is no server to pass the signal to.
     const run = () => {
       waiting = undefined;
       child = start();
@@ -46,6 +47,7 @@ export function superviseServer(start: () => ChildProcess, options: { signals?: 
     };
     signals.on("SIGTERM", onTerm);
     signals.on("SIGINT", onInt);
+    if (platform !== "win32") signals.on("SIGHUP", onHup);
     run();
   });
 }

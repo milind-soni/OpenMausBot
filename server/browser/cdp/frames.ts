@@ -116,13 +116,14 @@ export class FrameTree {
    * document when it was set up: a tab session restore reopens commits its
    * page before any frame event reaches the driver (measured on 153).
    */
-  adopt(tree: FrameTreeNode): void {
+  adopt(tree: FrameTreeNode, session = this.mainSession): void {
     const visit = (node: FrameTreeNode, parentId: string | null) => {
       const existing = this.#frames.get(node.frame.id);
-      if (!existing || existing.session === this.mainSession) {
+      if (!existing || existing.session === session) {
         const url = node.frame.url + (node.frame.urlFragment ?? "");
-        if (!existing || existing.url !== url || existing.loaderId === null) {
-          this.#frames.set(node.frame.id, { id: node.frame.id, parentId, session: this.mainSession, url, loaderId: node.frame.loaderId ?? existing?.loaderId ?? null });
+        const parent = parentId ?? node.frame.parentId ?? existing?.parentId ?? null;
+        if (!existing || existing.url !== url || existing.loaderId === null || existing.parentId !== parent) {
+          this.#frames.set(node.frame.id, { id: node.frame.id, parentId: parent, session, url, loaderId: node.frame.loaderId ?? existing?.loaderId ?? null });
         }
       }
       for (const child of node.childFrames ?? []) visit(child, node.frame.id);

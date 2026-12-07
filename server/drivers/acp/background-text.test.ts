@@ -10,7 +10,6 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import * as procs from "../../procs.ts";
 import { BACKGROUND_TEXT_TIMEOUT_MS } from "./background-text.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
-import { CursorAgentDriver } from "./cursor.ts";
 import { GeminiAgentDriver } from "./gemini.ts";
 import { GrokAgentDriver } from "./grok.ts";
 import { QwenAgentDriver } from "./qwen.ts";
@@ -43,7 +42,6 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
   it.each([
     ["grok cli", GrokAgentDriver],
     ["gemini", GeminiAgentDriver],
-    ["cursor", CursorAgentDriver],
     ["qwen", QwenAgentDriver],
   ])("answers with the engine's own text on %s, in a fresh session with no MCP servers", async (_name, driver) => {
     process.env.FAKE_ACP_TEXT_REPLY = '[{"text":"The person likes jazz","kind":"preference"}]';
@@ -63,26 +61,34 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
   it("runs in the interactive mode even on an instance set to full auto", async () => {
     process.env.FAKE_ACP_TEXT_REPLY = "[]";
     process.env.FAKE_ACP_DUMP = join(scratch, "dump.json");
+    await (await create(GeminiAgentDriver)).generateMemoryText!("prompt");
+    const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP, "utf8"));
+    expect(argv).toEqual(["--acp"]);
+  });
+
+  it("runs Grok in its default permission mode even on an instance set to full auto", async () => {
+    process.env.FAKE_ACP_TEXT_REPLY = "[]";
+    process.env.FAKE_ACP_DUMP = join(scratch, "dump.json");
     await (await create(GrokAgentDriver)).generateMemoryText!("prompt");
     const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP, "utf8"));
     expect(argv.slice(0, 2)).toEqual(["--permission-mode", "default"]);
   });
 
   it("fails closed when the agent reaches for a tool", async () => {
-    const engine = await create(GrokAgentDriver);
+    const engine = await create(QwenAgentDriver);
     // the default fake turn streams text and then a tool call
     await expect(engine.generateMemoryText!("prompt")).rejects.toThrow(/tried to use a tool/);
   });
 
   it("refuses a permission request instead of answering it", async () => {
     process.env.FAKE_ACP_MODE = "permission";
-    const engine = await create(GrokAgentDriver);
+    const engine = await create(QwenAgentDriver);
     await expect(engine.generateMemoryText!("prompt")).rejects.toThrow(/may not use|tried to use a tool/);
   });
 
   it("waits as long as the caller's options say", async () => {
     process.env.FAKE_ACP_MODE = "hang";
-    const engine = await create(GrokAgentDriver);
+    const engine = await create(QwenAgentDriver);
     const started = Date.now();
     await expect(engine.generateMemoryText!("prompt", { timeoutMs: 500 })).rejects.toThrow(/timed out/);
     expect(Date.now() - started).toBeLessThan(BACKGROUND_TEXT_TIMEOUT_MS);
@@ -90,7 +96,7 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
 
   it("stops on abort", async () => {
     process.env.FAKE_ACP_MODE = "hang";
-    const engine = await create(GrokAgentDriver);
+    const engine = await create(QwenAgentDriver);
     const controller = new AbortController();
     const pending = engine.generateMemoryText!("prompt", { signal: controller.signal });
     setTimeout(() => controller.abort(), 200);
@@ -99,7 +105,7 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
 
   it.each([false, true])("waits for process shutdown before removing its folder (tool refusal: %s)", async (refused) => {
     if (!refused) process.env.FAKE_ACP_TEXT_REPLY = "[]";
-    const engine = await create(GrokAgentDriver);
+    const engine = await create(QwenAgentDriver);
     const kill = procs.killCliTree;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -213,22 +219,47 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
         .rejects.toThrow("this Grok sign-in offers grok-4.7, omni-combo-fast and explicit-combo");
     });
 
+    it.each(["--evil", "bad model", "../x", "default", ""])("never passes an unsafe slug (%j) to -m or session/set_model", async (bad) => {
+      await (await create(GrokAgentDriver)).generateMemoryText!("prompt", { model: bad, fallback: botModel(bad) });
+      const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
+      expect(argv).not.toContain("-m");
+      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.config.json`)).toBe(false);
+    });
+  });
+
+  describe("on an engine that takes its one-shot model on argv", () => {
+    const botModel = (model: string) => ({ model, refused: new Set<string>(), onRefused: () => {} });
+    const ArgvModelDriver = createAcpDriver({
+      driverKind: "argv-model-test", displayName: "Argv model", models: { default: "m-default", options: [{ id: "m-default", label: "m-default" }] },
+      defaultCli: FAKE_CLI, nativeSource: "argv-model-test.acp", loginNote: "sign in",
+      spawnArgs: (_c, turn) => (turn.model ? ["-m", turn.model] : []),
+      pickAuthMethod: () => null, authFailure: "continue", isAuthenticated: () => true,
+      oneShotModel: (model) => model,
+    });
+
+    beforeEach(() => {
+      process.env.FAKE_ACP_TEXT_REPLY = "[]";
+      process.env.FAKE_ACP_DUMP = join(scratch, "dump.json");
+    });
+
+    it("carries the bot's configured model via -m and books usage to it", async () => {
+      const usage: TextGenerationUsage[] = [];
+      await (await create(ArgvModelDriver)).generateMemoryText!("prompt", { fallback: botModel("omni-combo-fast"), onUsage: (row) => usage.push(row) });
+      const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
+      expect(argv).toContain("-m");
+      expect(argv[argv.indexOf("-m") + 1]).toBe("omni-combo-fast");
+      expect(usage).toEqual([expect.objectContaining({ model: "omni-combo-fast" })]);
+    });
+
     it("lets an explicit model override the bot fallback", async () => {
-      await (await create(GrokAgentDriver)).generateMemoryText!("prompt", { model: "explicit-combo", fallback: botModel("omni-combo-fast") });
+      await (await create(ArgvModelDriver)).generateMemoryText!("prompt", { model: "explicit-combo", fallback: botModel("omni-combo-fast") });
       const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
       expect(argv).toContain("-m");
       expect(argv[argv.indexOf("-m") + 1]).toBe("explicit-combo");
     });
 
     it("omits -m when neither model nor fallback is supplied", async () => {
-      await (await create(GrokAgentDriver)).generateMemoryText!("prompt");
-      const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
-      expect(argv).not.toContain("-m");
-      expect(existsSync(`${process.env.FAKE_ACP_DUMP}.config.json`)).toBe(false);
-    });
-
-    it.each(["--evil", "bad model", "../x", "default", ""])("never passes an unsafe slug (%j) to -m or session/set_model", async (bad) => {
-      await (await create(GrokAgentDriver)).generateMemoryText!("prompt", { model: bad, fallback: botModel(bad) });
+      await (await create(ArgvModelDriver)).generateMemoryText!("prompt");
       const { argv } = JSON.parse(readFileSync(process.env.FAKE_ACP_DUMP!, "utf8"));
       expect(argv).not.toContain("-m");
       expect(existsSync(`${process.env.FAKE_ACP_DUMP}.config.json`)).toBe(false);

@@ -64,6 +64,10 @@ describe("sidebar previews", () => {
     expect(botPreview(bot, [bracketed, step("Read")], [], false)).toBe("Following up on a wait");
   });
 
+  it("says nothing under a room nobody has written in", () => {
+    expect(groupPreview({ id: "g", name: "Corporate", memberIds: ["ada"], messages: [] } as unknown as Group, [bot], [], false)).toBe("");
+  });
+
   it("credits a line the person typed in a group chat to them", () => {
     const typed = message({ role: "user", text: "Summarize the report." });
     const group = (messages: Message[]) => ({ id: "g", name: "Team", memberIds: ["ada"], messages }) as unknown as Group;

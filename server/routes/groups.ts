@@ -17,6 +17,8 @@ export interface GroupRouteDeps {
   publicGroupState(record: GroupRecord): WireGroup;
   /** A room as this person has read it (a Team Cloud); the room itself anywhere else. */
   groupFor?(auth: RequestAuth, group: WireGroup): WireGroup;
+  /** A Team Cloud: whether this person may open the department's own group (department-access.ts). */
+  mayOpenDepartment?(auth: RequestAuth, section: string): boolean;
   ensureDefaultGroup?(target: { kind: "team" } | { kind: "department"; section: string }): { group: GroupRecord; created: boolean } | { error: string; status: number };
   createCrossDepartmentGroup?(input: { sections: string[]; botIds?: string[]; name?: string; bulletin?: string }): { group: GroupRecord } | { error: string; status: number };
 }
@@ -68,7 +70,7 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       if (kind === "department") {
         const section = typeof body?.section === "string" ? body.section.trim() : "";
         if (!section) return json(res, 400, { error: "section is required for department default group" });
-        if (!visible.everything && !visible.sections(store.sections).includes(section)) {
+        if ((!visible.everything && !visible.sections(store.sections).includes(section)) || deps.mayOpenDepartment?.(auth, section) === false) {
           return json(res, 404, { error: "No such department" });
         }
         const result = deps.ensureDefaultGroup({ kind: "department", section });

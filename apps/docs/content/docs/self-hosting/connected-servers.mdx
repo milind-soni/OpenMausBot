@@ -4,8 +4,8 @@ description: For a security reviewer. Exactly what MausBot can do on a server yo
 icon: ShieldCheck
 ---
 
-<Callout title="Connected mode is not on sale yet">
-  A standalone server, the default, has no connector and nothing on this page applies to it. This page describes the connector's code as it is in the [public repository](https://github.com/milind-soni/OpenMausBot/tree/main/connector), so you can check every line against it. No released connector or server contains this mode yet. Items marked **planned** do not exist yet.
+<Callout title="Only for a connected server">
+  A standalone server, the default, has no connector and nothing on this page applies to it. A server is connected on the Server plan: [Buy the Server plan and get your licence](/docs/self-hosting/server-plan). This page describes the connector's code as it is in the [public repository](https://github.com/milind-soni/OpenMausBot/tree/main/connector), so you can check every line against it. A server needs release 0.1.193 or later to take a licence from MausBot. Items marked **planned** do not exist yet.
 </Callout>
 
 A connected server is a MausBot server you installed and run yourself, which MausBot's control plane (the Admin) may start, stop, update and back up for you, and whose health it watches. The part that does this on your server is the **connector**. On a server you run it works in **customer-run mode**, and that mode is what this page describes.
@@ -90,7 +90,7 @@ MausBot can send this server its licence, which the connector saves to the serve
 - It is not a job, so pausing remote management and your policy file do not stop it. A licence changes no bot, no data and no setting; refusing one would only let a paid server run into its grace period. To refuse licences from MausBot, stop the connector.
 - Before each licence is written, one line goes to your audit log, with the first 12 characters of its SHA-256, never the licence itself. When that line cannot be written, the licence is not written either. A write that then fails gets a second line saying so.
 
-Without a connection, the same file takes a licence you paste: download it from your MausBot account and run, on the server:
+Without a connection, the same file takes a licence you paste: download it from your MausBot account ([how](/docs/self-hosting/server-plan#by-hand-as-a-fallback)) and run, on the server:
 
 ```sh
 cd /opt/openmausbot && sudo docker compose exec -T omb sh -c 'umask 077; cat > "$OMB_DATA_DIR/license.key"' < licence.txt
@@ -149,7 +149,7 @@ Your server is a standalone MausBot, and a standalone MausBot talks to MausBot i
 - **Emailed sign-in codes**, unless you use your own mail server: the address being signed in goes to MausBot's account service.
 - **A report to the developers**, only when a person writes a message that tags `@devs`: it carries that message, the bot's name and recent log lines, with secrets removed. While such a report is open, the server asks for its status once an hour.
 - **An update check**, only when a person opens it in the app: it asks GitHub for the latest release.
-- **In the browser:** [usage analytics](/docs/security/analytics), which each person can turn off.
+- **In the browser:** [usage data](/docs/security/analytics), which each person can turn off, and the server's daily check-in.
 
 It does not send what a server MausBot operates sends: no health report to the Admin, no team summary with members' addresses, no registration with MausBot's connected-apps broker, no traffic through MausBot's AI, voice or research hosts.
 
@@ -157,7 +157,7 @@ Traffic to the AI providers, engines and apps you set up is between your server 
 
 ## Planned
 
-- A released server installer that puts `update.sh` in place, so `update` works without a manual step.
+- Choosing an update window from your MausBot account. Today you hold updates with your policy file.
 - Backups to storage of yours outside the server (a bucket). Today a backup is a Docker volume on the same server.
 - A pause switch in Settings.
 - Signed connector images, checked on your server before a connector is replaced.

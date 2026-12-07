@@ -52,9 +52,10 @@ export function customerRunRefusal(type: string, by: JobSource): string | null {
  * An `update` never moves the server to an older version than the one it runs, and never below this one. Checked on
  * the image's own version label, once in the connector and again by the updater's runner on the server, which is the
  * one that counts. The owner goes back with `./update.sh --rollback` or `--version` on the server, never the Admin.
- * Raise this to the first release that carries the hardened profile when that release exists.
+ * The first release with the bots' sandbox on by default and the current licence key; mausbot-update-runner.sh's FLOOR
+ * says the same (connector/test/update-runner.test.ts).
  */
-export const SERVER_VERSION_FLOOR = "0.0.0";
+export const SERVER_VERSION_FLOOR = "0.1.193";
 export const VERSION_LABEL = "org.opencontainers.image.version";
 
 /** "v0.1.130" → [0, 1, 130]; null for anything that is not a released version. */

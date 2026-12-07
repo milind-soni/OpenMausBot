@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { InstanceInfo } from "@/state/store";
-import { backupNote, configuredModelInstances, isClaudeAccount, modelsAwaitEngine, signInFamily, splitEngineRail } from "./engine-rail";
+import { backupNote, configuredModelInstances, hidesSignInForOwn, isClaudeAccount, modelsAwaitEngine, pickerModelInstances, signInFamily, splitEngineRail, usedInstanceIds } from "./engine-rail";
 
 describe("splitEngineRail", () => {
   it("groups sign-in plans, pasted provider keys and Local engines", () => {
@@ -120,6 +120,100 @@ describe("configuredModelInstances", () => {
   });
 });
 
+describe("pickerModelInstances", () => {
+  const grokModel = { id: "grok-5", label: "Grok 5" };
+  const ollama = { id: "ollama::qwen3", label: "qwen3 (Ollama)", custom: true };
+  const signedOut = (overrides: Partial<InstanceInfo> = {}): InstanceInfo => ({
+    instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build", access: "subscription",
+    snapshot: { state: "available", authenticated: false },
+    models: { default: grokModel.id, options: [grokModel] },
+    ...overrides,
+  });
+  const unused = new Set<string>();
+
+  it("leaves out a signed-out provider nothing here runs on", () => {
+    expect(pickerModelInstances([signedOut()], undefined, unused)).toEqual([]);
+  });
+
+  it("keeps a signed-out provider a bot, a thread or a backup is set to", () => {
+    expect(pickerModelInstances([signedOut()], undefined, new Set(["grokBuild"]))).toHaveLength(1);
+  });
+
+  it("keeps the provider the picker is already on", () => {
+    expect(pickerModelInstances([signedOut()], "grokBuild", unused)).toHaveLength(1);
+  });
+
+  it("keeps a signed-out provider whose local models still run", () => {
+    const withLocal = signedOut({ models: { default: grokModel.id, options: [grokModel, ollama] } });
+    expect(pickerModelInstances([withLocal], undefined, unused)).toEqual([withLocal]);
+  });
+
+  it("keeps custom endpoints, managed providers, signed-in providers and providers whose sign-in state is unknown", () => {
+    const custom = signedOut({ instanceId: "hermes", access: "custom" });
+    const managed = signedOut({ instanceId: "company.openai", policy: { organizationName: "Acme", reason: "Company models only." } });
+    const signedIn = signedOut({ instanceId: "claude", snapshot: { state: "available", authenticated: true } });
+    const unknown = signedOut({ instanceId: "kimi", snapshot: { state: "available" } });
+    expect(pickerModelInstances([custom, managed, signedIn, unknown], undefined, unused)).toEqual([custom, managed, signedIn, unknown]);
+  });
+
+  it("leaves out what configuredModelInstances already leaves out", () => {
+    const missing = signedOut({ instanceId: "missing", snapshot: { state: "unavailable", reason: "`grok` not found" } });
+    const empty = signedOut({ instanceId: "empty", models: { default: "", options: [] } });
+    expect(pickerModelInstances([missing, empty], undefined, unused)).toEqual([]);
+  });
+
+  it("hides the own-models sign-in row only when custom models are the only reason the provider stays", () => {
+    const withLocal = signedOut({ models: { default: grokModel.id, options: [grokModel, ollama] } });
+    expect(hidesSignInForOwn(withLocal, undefined, unused)).toBe(true);
+    expect(hidesSignInForOwn(withLocal, "grokBuild", unused)).toBe(false);
+    expect(hidesSignInForOwn(withLocal, undefined, new Set(["grokBuild"]))).toBe(false);
+    expect(hidesSignInForOwn(signedOut({ instanceId: "hermes", access: "custom", models: withLocal.models }), undefined, unused)).toBe(false);
+    expect(hidesSignInForOwn(signedOut({ instanceId: "company", policy: { organizationName: "Acme", reason: "Company models only." }, models: withLocal.models }), undefined, unused)).toBe(false);
+    expect(hidesSignInForOwn(signedOut({ snapshot: { state: "available", authenticated: true }, models: withLocal.models }), undefined, unused)).toBe(false);
+    expect(hidesSignInForOwn(signedOut({ snapshot: { state: "available" }, models: withLocal.models }), undefined, unused)).toBe(false);
+    expect(hidesSignInForOwn(signedOut(), undefined, unused)).toBe(false);
+  });
+});
+
+describe("usedInstanceIds", () => {
+  it("collects every provider the app runs or falls back to, and skips empty ids and disabled routes", () => {
+    const used = usedInstanceIds({
+      bots: [
+        {
+          modelSelection: { instanceId: "claude", model: "m" },
+          newThreadModel: { instanceId: "new-thread", model: "m" },
+          imageModelSelection: { instanceId: "images", model: "m" },
+          tasks: [
+            { threadId: "one", title: "One", createdAt: 1, modelSelection: { instanceId: "codex", model: "m" } },
+            { threadId: "two", title: "Two", createdAt: 2 },
+          ],
+          fallback: [{ instanceId: "grok", model: "m" }],
+        },
+        {
+          modelSelection: { instanceId: "", model: "" },
+          tasks: [
+            { threadId: "three", title: "Three", createdAt: 3, modelSelection: { instanceId: "", model: "" } },
+          ],
+          fallback: [{ instanceId: "", model: "" }],
+        },
+        { modelSelection: { instanceId: "", model: "" } },
+      ],
+      routines: [
+        { enabled: true, modelSelection: { instanceId: "routine", model: "m" } },
+        { enabled: false, modelSelection: { instanceId: "off", model: "m" } },
+      ],
+      config: {
+        threadTitles: { model: { instanceId: "titles", model: "m" } },
+        automaticRecovery: { enabled: true, backup: { instanceId: "recovery", model: "m" } },
+      },
+      departmentMeta: { defaults: { Design: { modelSelection: { instanceId: "department", model: "m" } } } },
+    });
+    expect([...used].sort()).toEqual(["claude", "codex", "department", "grok", "images", "new-thread", "recovery", "routine", "titles"]);
+    expect(used.has("off")).toBe(false);
+    expect([...usedInstanceIds({ bots: [], config: { automaticRecovery: { enabled: false, backup: { instanceId: "recovery", model: "m" } } } })]).toEqual([]);
+  });
+});
+
 describe("Claude in the picker when Claude Code is signed out or not found", () => {
   const official = [{ id: "claude-opus-5-5", label: "Opus 5.5" }, { id: "claude-sonnet-5", label: "Sonnet 5" }];
   const ollama = { id: "ollama:qwen3", label: "qwen3", custom: true, provider: "Ollama" };
@@ -199,5 +293,13 @@ describe("backupNote", () => {
     expect(backupNote(engine("claude-key", "claudeAgent", { access: "api" }), engine("claude-plan", "claudeAgent"))).toBeUndefined();
     expect(backupNote(engine("ollama", "openaiChat"), engine("ollama-2", "openaiChat"))).toBeUndefined();
     expect(backupNote(undefined, engine("codex-sub1", "codex"))).toBeUndefined();
+  });
+
+  it("warns when a backup cannot keep the project folder or the main AI's tools", () => {
+    expect(backupNote(engine("claude", "claudeAgent"), engine("grok", "grok"))).toMatch(/project folder/);
+    expect(backupNote(
+      engine("claude", "claudeAgent", { capabilities: { browserMcp: true } }),
+      engine("codex", "codex", { capabilities: {} }),
+    )).toMatch(/tools or attachments/);
   });
 });

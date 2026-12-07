@@ -49,3 +49,30 @@ describe("modal dialog focus trap", () => {
     expect(document.activeElement).toBe(named("Source"));
   });
 });
+
+describe("modal dialog Escape", () => {
+  it("leaves Escape to a control whose menu is open, and closes the dialog otherwise", () => {
+    let closed = 0;
+    function WithMenu() {
+      const ref = useRef<HTMLDivElement>(null);
+      useModalDialog(ref, () => { closed += 1; });
+      return createElement("div", { ref, role: "dialog", tabIndex: -1 },
+        createElement("button", { type: "button", "aria-haspopup": "menu", "aria-expanded": true }, "Open menu"),
+        createElement("button", { type: "button", "aria-expanded": true }, "Disclosure"),
+      );
+    }
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    flushSync(() => root!.render(createElement(WithMenu)));
+    const escape = (text: string) => {
+      const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      named(text).dispatchEvent(event);
+      return event;
+    };
+    expect(escape("Open menu").defaultPrevented).toBe(false);
+    expect(closed).toBe(0);
+    escape("Disclosure");
+    expect(closed, "an open disclosure is no popup").toBe(1);
+  });
+});

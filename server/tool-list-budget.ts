@@ -5,8 +5,10 @@
 // bytes, on 1.5.18 up to about 56,780, about 38 more per further tool. There is no limit for one tool: with many tools
 // the cut only looks like one, since every tool over some size goes. A session's servers share out
 // ANTIGRAVITY_CLI_TOOL_BUDGET and each fits its list into its share, least loss first: the schema compacted, then its
-// annotations, shorter parameter descriptions, shorter tool descriptions, and last nested fields. No tool is left out,
-// no name or required field changes, and every call is still checked against the tool's own full schema.
+// annotations, shorter parameter descriptions, shorter tool descriptions, and last nested fields. No name or required
+// field changes, and every call is still checked against the tool's own full schema. A list still over its share at its
+// shortest leaves out its own largest tools, never a PROTECTED_TOOLS one, until it fits: left to the CLI, the cut is
+// session-wide and takes the protected tools first, since they are the ones kept whole while every other tool shrinks.
 import { compactAdvertisedSchema } from "./advertised-schema.ts";
 import { itemsOf, schemaBytes } from "./tool-schema-profile.ts";
 
@@ -15,6 +17,11 @@ export type ListedTool = { name: string; description?: string; inputSchema?: unk
 
 /** Below the CLI's drop point, with room for its per-path overhead and the person's own servers. */
 export const ANTIGRAVITY_CLI_TOOL_BUDGET = 55_000;
+
+/** Bytes past a session's budget its lists may still hold, at their shortest, before any leaves a tool out: the budget is
+ * where shortening starts, and the lowest drop point measured (58,700 bytes, 1.5.16) is 3,700 above it, less the tools'
+ * server prefixes. Sessions that only just pass the budget keep every tool, as the CLI does. */
+export const TOOL_KEEP_HEADROOM = 2_000;
 
 /** The value of OMB_TOOL_SCHEMA_PROFILE that gives a server its share of a session's budget, in bytes. */
 const SHARE_PREFIX = "listShare:";
@@ -42,7 +49,7 @@ export function definitionListBytes(tools: readonly ListedTool[]): number {
  * fit these are made smaller still. `request_credential` is how a bot reads a Vault secret and how any engine asks for a
  * missing key, and the connected-apps entry tools are the only way to search and run an app action. */
 export const PROTECTED_TOOLS: readonly string[] = [
-  "coordinate_bots", "request_credential", "start_thread", "show_html", "trigger", "memory_update", "attach_file",
+  "coordinate_bots", "request_credential", "start_thread", "show_html", "trigger", "memory_update", "skill_manage", "attach_file",
   "COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_MANAGE_CONNECTIONS",
 ];
 
@@ -223,23 +230,37 @@ export function toolListFloorBytes(tools: readonly ListedTool[]): number {
   return definitionListBytes(withDescriptionLevel(withCompactSchemas(tools), { parameters: 0, tools: TOOL_DESCRIPTION_MIN, annotations: true, topLevelOnly: true }));
 }
 
-export interface FittedToolList<T> { tools: T[]; bytes: number; from: number; level: DescriptionLevel; fits: boolean }
+/** `left`: the tools left out to fit, largest first; `fits`: whether the list fit without leaving any out. */
+export interface FittedToolList<T> { tools: T[]; bytes: number; from: number; level: DescriptionLevel; fits: boolean; left: string[] }
 
-/** `tools` as this engine is shown them within `share` bytes. A list that cannot fit keeps every tool at its shortest,
- * with PROTECTED_TOOLS shrunk further; another tool keeps its nested fields only where leaving them out would take it
- * below the largest protected tool, so the engine's largest-first drop still takes it before them. */
+/** `tools` as this engine is shown them within `share` bytes. A list that cannot fit takes every tool to its shortest,
+ * with PROTECTED_TOOLS shrunk further, then leaves out its largest other tools until it fits. Protected tools stay even
+ * when they alone are over the share. */
 export function fitToolListToShare<T extends ListedTool>(tools: readonly T[], share: number): FittedToolList<T> {
   const compacted = withCompactSchemas(tools);
   const from = definitionListBytes(compacted);
   const { level, fits } = descriptionLevelFor(compacted, share);
   let fitted = withDescriptionLevel(compacted, level);
+  const left: string[] = [];
   if (!fits) {
     const nested = withDescriptionLevel(compacted, { ...level, topLevelOnly: false });
     fitted = fitted.map((tool, index) => (PROTECTED_TOOLS.includes(tool.name) ? smallest(nested[index]!) : tool));
-    const largestProtected = Math.max(0, ...fitted.filter((tool) => PROTECTED_TOOLS.includes(tool.name)).map(definitionBytes));
-    fitted = fitted.map((tool, index) => (definitionBytes(tool) < largestProtected && definitionBytes(nested[index]!) >= largestProtected ? nested[index]! : tool));
+    let bytes = definitionListBytes(fitted);
+    const largestFirst = fitted.filter((tool) => !PROTECTED_TOOLS.includes(tool.name)).sort((a, b) => definitionBytes(b) - definitionBytes(a));
+    for (const tool of largestFirst) {
+      if (bytes <= share) break;
+      bytes -= definitionBytes(tool);
+      left.push(tool.name);
+    }
+    if (left.length) fitted = fitted.filter((tool) => !left.includes(tool.name));
   }
-  return { tools: fitted, bytes: definitionListBytes(fitted), from, level, fits };
+  return { tools: fitted, bytes: definitionListBytes(fitted), from, level, fits, left };
+}
+
+/** The log line for a list that could not fit its share whole: what it left out, and what it is still over by. */
+export function unfitNote(fitted: Pick<FittedToolList<unknown>, "bytes" | "left">, share: number): string {
+  const over = fitted.bytes > share ? `; still ${fitted.bytes - share} bytes over with only protected tools left` : "";
+  return `tool list is over its ${share}-byte share of the session's tool budget at its shortest: left out ${fitted.left.length} tool(s), largest first (${fitted.left.join(", ") || "none"})${over}`;
 }
 
 /** A tools/list `tools` array under OMB_TOOL_SCHEMA_PROFILE `profile`: fitted when the profile is a share, else as it came. */
@@ -251,7 +272,7 @@ export function toolsForShareProfile<T extends ListedTool>(tools: readonly T[], 
   const known = FITTED.get(key);
   if (known) return known as T[];
   const fitted = fitToolListToShare(tools, share);
-  if (!fitted.fits) log?.(`tool list is ${fitted.bytes} bytes at its shortest, ${fitted.bytes - share} over its ${share}-byte share of the session's tool budget`);
+  if (!fitted.fits) log?.(unfitNote(fitted, share));
   if (FITTED.size >= FITTED_KEPT) FITTED.delete(FITTED.keys().next().value!);
   FITTED.set(key, fitted.tools);
   return fitted.tools;

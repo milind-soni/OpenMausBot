@@ -26,7 +26,7 @@ interface Msg {
 
 /** One row per engine family with a fake in server/testing; `tools` is what that fake's default turn emits. */
 const ENGINES = [
-  { id: "acp", driver: "grokAgent", cli: "fake-acp-cli.ts", env: {}, tools: ["run"] },
+  { id: "acp", driver: "customAcp", cli: "fake-acp-cli.ts", env: { FAKE_ACP_MODELS: "fake-model" }, tools: ["run"] },
   { id: "claude", driver: "claudeAgent", cli: "fake-claude-cli.ts", env: {}, tools: ["Bash"] },
   { id: "codex", driver: "codex", cli: "fake-codex-app-server.ts", env: {}, tools: ["*"] },
   { id: "pi", driver: "piAgent", cli: "fake-pi-cli.ts", env: { FAKE_PI_MODE: "tooluse" }, tools: ["bash"] },
@@ -71,13 +71,13 @@ posixOnly("work digest e2e (every fake engine)", () => {
     // a gated ACP instance for the file-change test, and a second plain ACP
     // instance that echoes its prompt so the replay can be read back
     instances.gated = {
-      driver: "grokAgent",
-      environment: { FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gate(), FAKE_ACP_STARTED_FILE: started() },
+      driver: "customAcp",
+      environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated", FAKE_ACP_GATE_FILE: gate(), FAKE_ACP_STARTED_FILE: started() },
       config: { cli: fake("fake-acp-cli.ts"), fullAuto: true },
     };
     instances.echo = {
-      driver: "grokAgent",
-      environment: { FAKE_ACP_MODE: "echo-gated" },
+      driver: "customAcp",
+      environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "echo-gated" },
       config: { cli: fake("fake-acp-cli.ts"), fullAuto: true },
     };
     writeFileSync(join(home, ".openmausbot", "config.json"), JSON.stringify({ instances }));

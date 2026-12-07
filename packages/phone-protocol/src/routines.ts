@@ -70,6 +70,13 @@ export type RoutineRunTrigger = "schedule" | "manual" | "webhook" | "startup" | 
 export type RoutineCheck = "calendar" | "mail" | "runs";
 export const ROUTINE_CHECKS: readonly RoutineCheck[] = ["calendar", "mail", "runs"];
 
+/** The apps a routine's mail and calendar checks read: `mail` reads Gmail and Outlook, `calendar` Google Calendar. */
+export type RoutineCheckApp = "gmail" | "googlecalendar" | "outlook";
+export const ROUTINE_CHECK_APPS: readonly RoutineCheckApp[] = ["gmail", "googlecalendar", "outlook"];
+/** The connected account (its id) a routine's checks and its runs use in each app; an app left out uses the one the
+ * checks pick by themselves, which stays the same until it is gone. */
+export type RoutineCheckAccounts = Partial<Record<RoutineCheckApp, string>>;
+
 /** What a routine's runs may do. `read-and-draft`: read Gmail and Google Calendar and write reply drafts; every other
  * tool is refused outright, never turned into a card. Missing means the bot's own level. */
 export type RoutineAccess = "read-and-draft";
@@ -154,6 +161,8 @@ export interface Routine {
   /** The room a "room-goal" runs in; none runs the goal in the bot's own one-on-one chat, a room of one. */
   groupId?: string;
   runOn: RoutineRunOn;
+  /** May use the computer the person lends this server; on only when they saved it on, on a server only they use. */
+  useLentComputer?: true;
   enabled: boolean;
   schedule: RoutineSchedule;
   durationMinutes: number;
@@ -163,11 +172,15 @@ export interface Routine {
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
+  /** Each run continues the same conversation thread as the previous run instead of starting a new one. */
+  sameConversation?: boolean;
   /** The model each run's thread uses instead of its bot's. Missing means the bot's model. */
   modelSelection?: ModelSelection;
   /** Also run once each time OpenMausBot starts. */
   runOnStartup?: boolean;
   checks?: RoutineCheck[];
+  /** The account its checks read in an app with several, kept only with `checks`. */
+  accounts?: RoutineCheckAccounts;
   access?: RoutineAccess;
   deliver?: RoutineDelivery;
   /** When its checks last read everything and found nothing for the AI. */
@@ -216,6 +229,8 @@ export interface RoutineRun {
   botId: string;
   groupId?: string;
   runOn: RoutineRunOn;
+  /** The routine's opt-in as it stood when the run started; absent means this run lends nothing. */
+  useLentComputer?: true;
   scheduledFor: number;
   status: RoutineRunStatus;
   manual: boolean;
@@ -244,7 +259,8 @@ export interface RoutineRun {
   attentionCode?: string;
   attentionParams?: ServerTextParams;
   error?: string;
-  /** A failed run whose reply still came back: only a step it ran failed or wasn't allowed. */
+  /** The turn stopped on a step it ran that failed or wasn't allowed; a failed run with this and an output is partly
+   * done. */
   partial?: boolean;
   /** Set when the run used its one automatic second start, and why. */
   retried?: RoutineRetryCause;
@@ -275,6 +291,8 @@ export interface RoutineInput {
   botId: string;
   groupId?: string | null;
   runOn?: RoutineRunOn;
+  /** May use the person's lent computer; only a bot routine on a server only they use can. */
+  useLentComputer?: boolean;
   enabled?: boolean;
   schedule: RoutineScheduleInput;
   durationMinutes?: number;
@@ -283,11 +301,15 @@ export interface RoutineInput {
   overlap?: "skip" | "queue";
   /** Each run starts with the previous run's report. */
   continuity?: boolean;
+  /** Reuse the previous run's thread. Omission preserves the setting on updates, and `false` clears it. */
+  sameConversation?: boolean;
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;
   runOnStartup?: boolean;
   /** `null` explicitly removes them on updates; omission preserves them. */
   checks?: RoutineCheck[] | null;
+  /** `null` removes the choice, so every app reads the account its checks pick; omission preserves it. */
+  accounts?: RoutineCheckAccounts | null;
   access?: RoutineAccess | null;
   deliver?: RoutineDelivery | null;
   attachments?: RoutineContextAttachment[];

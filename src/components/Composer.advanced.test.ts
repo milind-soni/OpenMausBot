@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot, Group } from "@/state/store";
+import type { Bot, Group, InstanceInfo } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
 import { setCallMode } from "@/lib/call-mode";
 import { BOT_BUTTON, botButtonTone } from "@/lib/bot-button";
@@ -18,12 +18,13 @@ const fixture = vi.hoisted(() => ({
   groupCall: null as Record<string, unknown> | null,
   model: null as Record<string, unknown> | null,
   config: undefined as unknown,
+  instances: null as InstanceInfo[] | null,
 }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
-    state: { ...original.initialState, config: fixture.config ?? original.initialState.config, bots: [bot, peer], instances: [{
+    state: { ...original.initialState, config: fixture.config ?? original.initialState.config, bots: [bot, peer], instances: fixture.instances ?? [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: fixture.agentsMcp },
     }] },
     dispatch: fixture.dispatch,
@@ -89,6 +90,7 @@ function openPlus() {
 beforeEach(() => {
   fixture.agentsMcp = true;
   fixture.config = undefined;
+  fixture.instances = null;
   fixture.call = null;
   fixture.groupCall = null;
   fixture.model = null;
@@ -155,6 +157,20 @@ describe("the Advanced composer in a bot chat", () => {
     openPlus();
     click(item("attach"));
     expect(picker).toHaveBeenCalledOnce();
+  });
+
+  it("uploads an image through the image route when the session cannot read the engine list", async () => {
+    fixture.instances = [];
+    const uploads = vi.fn(async (_url: string) => new Response(JSON.stringify({ path: "/api/attachments/abc.png", mime: "image/png", bytes: 3 }),
+      { status: 201, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", uploads);
+    render({ bot });
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [new File([new Uint8Array([1, 2, 3])], "check.png", { type: "image/png" })] });
+    flushSync(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+    const called = (fragment: string) => uploads.mock.calls.some(([url]) => String(url).includes(fragment));
+    await vi.waitFor(() => expect(called("/api/attachments?uploadId=")).toBe(true));
+    expect(called("/api/files?")).toBe(false);
   });
 
   it("starts a /learn draft from Teach a task, ahead of anything typed", () => {

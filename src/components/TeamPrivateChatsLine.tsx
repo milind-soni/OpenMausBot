@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Lock, UserRound, Users } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { useStoreSelector } from "@/state/store-select";
 
 const SEEN_KEY = (teamId: string) => `omb.team-private-chats.${teamId}`;
 
@@ -65,4 +66,14 @@ export function TeamPrivateFirstLine({ team }: { team: { id: string; name: strin
   const [due] = useState(() => teamPrivateChatsLineDue(team.id, typeof localStorage === "undefined" ? null : localStorage));
   if (!due) return null;
   return <p role="status" data-team-private-chats className="mx-5 mb-2 text-[13px] text-ink-secondary">{t("team.privateChats", { team: team.name })}</p>;
+}
+
+/** Beside a team's group chat's name: everyone in it reads it, said once, in its tooltip. */
+export function RoomAudienceMark() {
+  const team = useStoreSelector((state) => Boolean(state.config?.team));
+  if (!team) return null;
+  const label = t("teamSide.groupAudience");
+  return <span data-room-audience title={label} className="flex shrink-0 text-ink-tertiary">
+    <Users size={13} aria-hidden="true" /><span className="sr-only">{label}</span>
+  </span>;
 }

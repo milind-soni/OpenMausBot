@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import { ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
-import { CLAUDE_ACCOUNT_ENV_KEYS, ClaudeDriver, resolveClaudeConfigDir } from "./claude.ts";
+import { CLAUDE_ACCOUNT_ENV_KEYS, ClaudeDriver, claudeEnvironment, readClaudeAuthSettings, resolveClaudeConfigDir } from "./claude.ts";
 import { AWS_CREDENTIAL_ENV_KEYS } from "./claude-bedrock-aws.ts";
 
 // Reads synthetic account labels and records its spawn contract; never the real CLI, Keychain or network.
@@ -26,16 +26,19 @@ const out = value => process.stdout.write(JSON.stringify(value) + "\\n");
 if (args[0] === "--version") { console.log("fixture-claude"); process.exit(0); }
 if (args[0] === "--help") { console.log("Usage: claude [options]\\n  --model <model>  Model"); process.exit(0); }
 if (args[0] === "auth") { out(auth); process.exit(auth.loggedIn ? 0 : 1); }
-if (args.includes("text")) {
-  process.stdin.resume();
-  process.stdin.on("end", () => console.log(auth.email));
-} else {
-  createInterface({ input: process.stdin }).on("line", () => {
-    out({ type: "system", subtype: "init", session_id: auth.email });
-    out({ type: "assistant", message: { content: [{ type: "text", text: auth.email }] } });
-    out({ type: "result", subtype: "success", result: auth.email, session_id: auth.email, usage: {} });
-  });
-}
+// The official Claude Agent SDK speaks stream-json: control requests get an answer, each user line is one turn.
+createInterface({ input: process.stdin }).on("line", line => {
+  const message = JSON.parse(line);
+  if (message.type === "control_request") {
+    const response = message.request.subtype === "initialize" ? { commands: [], agents: [], models: [], output_style: "default", available_output_styles: ["default"], pid: process.pid } : {};
+    out({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response } });
+    return;
+  }
+  if (message.type !== "user") return;
+  out({ type: "system", subtype: "init", session_id: auth.email });
+  out({ type: "assistant", message: { content: [{ type: "text", text: auth.email }] } });
+  out({ type: "result", subtype: "success", is_error: false, result: auth.email, session_id: auth.email, usage: {}, permission_denials: [], duration_ms: 0, duration_api_ms: 0, num_turns: 1, total_cost_usd: 0 });
+});
 `;
 
 let scratch: string;
@@ -114,7 +117,8 @@ describe("Claude account configuration", () => {
       recorder.stop();
       expect(await provider.reviewPermission?.("review fixture only")).toBe(`${name}@example.test`);
       const recorded = calls(dirs[index]!);
-      expect(recorded).toHaveLength(5);
+      expect(recorded).toHaveLength(6);
+      expect(recorded.filter(call => call.args[0] === "auth")).toHaveLength(1);
       expect(recorded.filter(call => call.args[0] === "--help")).toHaveLength(1);
       for (const call of recorded) {
         expect(call.configDir).toBe(dirs[index]);
@@ -227,6 +231,31 @@ describe("Claude account configuration", () => {
     ]) {
       writeFileSync(join(dir, "fixture-auth.json"), JSON.stringify(auth));
       expect(await provider.snapshot()).not.toHaveProperty("account");
+    }
+  });
+});
+
+describe("a Team Cloud never runs anyone's turn on a subscription token from outside their own sign-in", () => {
+  const token = { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-someone", CLAUDE_CODE_OAUTH_REFRESH_TOKEN: "refresh" };
+
+  it("drops a token from the server's or the account's environment on a Team Cloud, and keeps it elsewhere", () => {
+    const onTeam = claudeEnvironment(null, { ...token, PATH: "/usr/bin" }, undefined, { ...token }, false, false, true);
+    expect(onTeam.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(onTeam.CLAUDE_CODE_OAUTH_REFRESH_TOKEN).toBeUndefined();
+    const own = claudeEnvironment(null, { ...token, PATH: "/usr/bin" }, undefined, {}, false, false, false);
+    expect(own.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat-someone");
+  });
+
+  it("drops a token from the server's ~/.claude/settings.json env on a Team Cloud", () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-team-oauth-"));
+    try {
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { ...token, ANTHROPIC_BASE_URL: "https://gateway.example" } }));
+      const env = { HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") };
+      expect(readClaudeAuthSettings(env, {}, true)).toEqual({ env: { ANTHROPIC_BASE_URL: "https://gateway.example" } });
+      expect(readClaudeAuthSettings(env, {}, false).env).toMatchObject(token);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });

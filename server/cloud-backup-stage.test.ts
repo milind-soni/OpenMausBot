@@ -117,6 +117,15 @@ describe("prepareBackupStage", () => {
     }
   });
 
+  it("stages registry.db (the thread rows), which a workspace backup never carries, beside the others", async () => {
+    const data = directory();
+    database(join(data, "messages.db"), 3);
+    database(join(data, "registry.db"), 7);
+    const done = await prepareBackupStage({ dataDir: data, disk: roomy, log: () => {} });
+    expect(done.staged).toEqual(["messages.db", "registry.db"]);
+    expect(restored(join(done.stage, "registry.db"))).toMatchObject({ check: "ok", count: 7 });
+  });
+
   it("skips a database the disk has no room to copy (leaving the reserve free), says so, and leaves no partial copy", async () => {
     const data = directory();
     database(join(data, "messages.db"), 200);

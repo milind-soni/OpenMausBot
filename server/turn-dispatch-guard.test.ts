@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { createToolTurnMessages } from "./host/tool-turn-messages.ts";
 import {
   PendingTurnCancellations,
   ProviderTurnGenerationRegistry,
@@ -147,7 +148,10 @@ describe("turn dispatch cancellation boundary", () => {
     vi.useFakeTimers();
     try {
       const pending = new PendingTurnCancellations(100);
-      const retired = new RetiredTurnRegistry();
+      const tools = createToolTurnMessages();
+      const retired = new RetiredTurnRegistry(undefined, tools.retire);
+      tools.start("thread-1", "cancelled-turn", "read", "old-row");
+      tools.start("thread-1", "replacement-turn", "read", "new-row");
       pending.mark("thread-1", "direct-a");
 
       expect(isTurnEventQuarantined(pending, retired, {
@@ -156,6 +160,8 @@ describe("turn dispatch cancellation boundary", () => {
       })).toBe(true);
 
       vi.advanceTimersByTime(100);
+      expect(tools.take("thread-1", "cancelled-turn", "read")).toBeUndefined();
+      expect(tools.take("thread-1", "replacement-turn", "read")).toBe("new-row");
       expect(pending.has("thread-1")).toBe(false);
       expect(isTurnEventQuarantined(pending, retired, {
         threadId: "thread-1",

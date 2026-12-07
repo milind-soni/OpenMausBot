@@ -63,9 +63,13 @@ async function boundedJson(response: Response, name: string): Promise<unknown> {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
+const timeoutOrCancel = (timeout: AbortSignal, signal: AbortSignal | undefined) => signal ? AbortSignal.any([signal, timeout]) : timeout;
+
 export async function harnessMcpRequest(
   frame: unknown,
   connection: { url: string; token: string; kind: HarnessMcpKind; toolLimit?: number; schemaProfile?: unknown; textOnly?: boolean },
+  /** The caller's own cancel (Stop, or its client closing): ends the request, so the endpoint sees the disconnect and stops. */
+  signal?: AbortSignal,
 ): Promise<unknown | undefined> {
   if (!frame || typeof frame !== "object" || Array.isArray(frame)) return failure(null, null, "Invalid request.", -32600);
   const message = frame as { id?: RpcId; jsonrpc?: unknown; method?: unknown; params?: unknown };
@@ -92,7 +96,7 @@ export async function harnessMcpRequest(
     const response = await fetch(new URL(`/api/internal/${connection.kind}/mcp`, url), {
       method: "POST", redirect: "error",
       headers: { "content-type": "application/json", authorization: `Bearer ${connection.token}` },
-      body, signal: AbortSignal.timeout(HARNESS_PROXY_TIMEOUTS_MS[connection.kind] ?? HARNESS_PROXY_TIMEOUT_MS),
+      body, signal: timeoutOrCancel(AbortSignal.timeout(HARNESS_PROXY_TIMEOUTS_MS[connection.kind] ?? HARNESS_PROXY_TIMEOUT_MS), signal),
     });
     const payload = await boundedJson(response, name) as { result?: unknown; error?: unknown };
     if (!response.ok || !payload || typeof payload !== "object" || !Object.hasOwn(payload, "result")) {

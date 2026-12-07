@@ -61,6 +61,10 @@ export interface InboxRow {
   replies?: true;
   answers?: InboxItem["answers"];
   reason?: InboxItem["reason"];
+  /** A reply to it is posted in this room thread (its title), as the person's own line there. */
+  replyIn?: string;
+  /** It came from a room thread the person cannot post in: a reply reaches only whoever sent it. */
+  replyPrivate?: true;
   /** An ask's card as the inbox holds it: answering it answers the card where it was asked. */
   card?: OptionCardData;
   /** A password the bot asked for, answered with the chat's own card for it. */

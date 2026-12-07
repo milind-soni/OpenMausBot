@@ -243,7 +243,7 @@ test("lending on opens the app at login, out of sight; off removes only the logi
   kept.follow(true);
   kept.follow(false);
   assert.equal(theirs.settings.openAtLogin, true, "a login item the person set up is theirs");
-  assert.equal(kept.startedHidden(), false, "and it opens the window as before");
+  assert.equal(kept.startedHidden(), true, "and a launch from it starts in the tray too");
   const windows = fakeApp();
   const win = createOpenAtLogin({ app: windows, file: path.join(dir, "win.json"), platform: "win32", home: dir, argv: ["OpenMausBot.exe", HIDDEN_ARG] });
   win.follow(true);

@@ -178,6 +178,11 @@ describe("Devin ACP driver", () => {
     expect(BUILT_IN_DRIVERS.some((driver) => driver.driverKind === "devinAgent")).toBe(true);
     expect(instanceConfigs({}).devin?.driver).toBe("devinAgent");
     expect(instanceConfigs({ instances: { claude: { driver: "claudeAgent" } } }).devin?.driver).toBe("devinAgent");
+    expect(DevinAgentDriver.install?.command).toMatchObject({
+      darwin: expect.stringContaining("cli.devin.ai/install.sh"),
+      linux: expect.stringContaining("cli.devin.ai/install.sh"),
+      win32: expect.stringContaining("static.devin.ai/cli/setup.ps1"),
+    });
     expect(DevinAgentDriver.metadata.displayName).toBe("Devin");
     expect(DevinAgentDriver.models).toEqual({ default: "agent-default", options: [{ id: "agent-default", label: "Devin default" }] });
   });

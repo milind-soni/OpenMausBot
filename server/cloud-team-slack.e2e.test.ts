@@ -85,7 +85,7 @@ async function slack(token: string, ask: Ask) {
   return { id, ...answer };
 }
 const stop = (token: string, id: string) => team.as(token, "POST", `/api/slack/team/messages/${id}/stop`, { v: 1 });
-const dump = () => JSON.parse(readFileSync(file("dump.json"), "utf8")) as { prompt?: unknown; systemPrompt?: string; mcpConfig?: { mcpServers?: { ogb?: { args?: string[] } } } };
+const dump = () => JSON.parse(readFileSync(file("dump.json"), "utf8")) as { prompt?: unknown; systemPrompt?: string; askSocket?: string };
 
 beforeAll(async () => {
   adminServer = createServer((req, res) => {
@@ -342,7 +342,7 @@ it("an approval is reported as waiting, sits in the member's inbox and conversat
   await until(() => {
     try {
       const turn = dump();
-      if (JSON.stringify(turn.prompt).includes(text)) socketPath = turn.mcpConfig?.mcpServers?.ogb?.args?.[1];
+      if (JSON.stringify(turn.prompt).includes(text)) socketPath = turn.askSocket;
     } catch { /* not written yet */ }
     return socketPath !== undefined;
   }, 30_000);

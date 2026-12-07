@@ -113,37 +113,17 @@ export function mcpServerProblemFor(servers: Record<string, unknown> | undefined
   return mcpServerServes(server, botId) ? null : "that server belongs to another bot";
 }
 
-/** How many MCP servers one bot can use: the shared ones plus its own. */
-export const MAX_MCP_SERVERS = 20;
-/** How many the whole install can hold, shared and per-bot together. */
+/** How many MCP servers the whole install can hold, shared and per-bot together; a bot can use every one it may start. */
 export const MAX_MCP_SERVERS_TOTAL = 100;
 
-/** How many servers there are, how many every bot uses, and the most any one bot has of its own. */
-function countMcpServers(values: readonly unknown[]): { total: number; shared: number; mostOwn: number } {
-  const own = new Map<string, number>();
-  let shared = 0;
-  for (const value of values) {
-    const bot = value && typeof value === "object" ? (value as { bot?: unknown }).bot : undefined;
-    if (typeof bot === "string" && bot) own.set(bot, (own.get(bot) ?? 0) + 1);
-    else shared++;
-  }
-  return { total: values.length, shared, mostOwn: Math.max(0, ...own.values()) };
-}
-
-/** Why `adding` would not fit next to `current`: at most 100 servers in all, and no bot may use more than 20, the shared ones plus its own. */
+/** Why `adding` would not fit next to `current`. */
 export function mcpServerLimitError(current: Record<string, unknown>, adding: readonly unknown[]): string | null {
-  const { total, shared, mostOwn } = countMcpServers([...Object.values(current), ...adding]);
-  if (total > MAX_MCP_SERVERS_TOTAL) return `You can add at most ${MAX_MCP_SERVERS_TOTAL} MCP servers in all.`;
-  if (shared + mostOwn <= MAX_MCP_SERVERS) return null;
-  return mostOwn
-    ? `A bot can use at most ${MAX_MCP_SERVERS} MCP servers: the shared ones plus its own.`
-    : `You can add at most ${MAX_MCP_SERVERS} MCP servers.`;
+  return Object.keys(current).length + adding.length > MAX_MCP_SERVERS_TOTAL ? `You can add at most ${MAX_MCP_SERVERS_TOTAL} MCP servers in all.` : null;
 }
 
-/** How many more shared servers (ones every bot uses) fit next to `current`. */
-export function mcpSharedServerRoom(current: Record<string, unknown>): number {
-  const { total, shared, mostOwn } = countMcpServers(Object.values(current));
-  return Math.max(0, Math.min(MAX_MCP_SERVERS_TOTAL - total, MAX_MCP_SERVERS - shared - mostOwn));
+/** How many more servers fit next to `current`. */
+export function mcpServerRoom(current: Record<string, unknown>): number {
+  return Math.max(0, MAX_MCP_SERVERS_TOTAL - Object.keys(current).length);
 }
 
 const MAX_ARGS = 64;
@@ -582,8 +562,8 @@ export function parseMcpServersImport(
   }
   const names = Object.keys(entries);
   if (names.length === 0) return { ok: false, error: "No servers found in that JSON." };
-  if (names.length > MAX_MCP_SERVERS) {
-    return { ok: false, error: `Import at most ${MAX_MCP_SERVERS} servers at once.` };
+  if (names.length > MAX_MCP_SERVERS_TOTAL) {
+    return { ok: false, error: `Import at most ${MAX_MCP_SERVERS_TOTAL} servers at once.` };
   }
   const servers: Record<string, StoredMcpServer> = {};
   for (const rawName of names) {

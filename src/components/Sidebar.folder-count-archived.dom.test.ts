@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, type Bot } from "@/state/store";
-import { forgetSidebarShowAllForTests } from "@/lib/sidebar-preferences";
+import { forgetSidebarCollapsedFoldersForTests, forgetSidebarShowAllForTests } from "@/lib/sidebar-preferences";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true }));
@@ -38,6 +38,7 @@ const folderCount = () => host.querySelectorAll('[data-sidebar-folder-label="tax
 beforeEach(() => {
   localStorage.clear();
   forgetSidebarShowAllForTests();
+  forgetSidebarCollapsedFoldersForTests();
 });
 afterEach(() => { document.body.innerHTML = ""; });
 

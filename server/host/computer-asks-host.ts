@@ -23,6 +23,8 @@ export interface ComputerAsksHostDeps {
   continueRequest(botId: string, text: string, opts: { threadId: string; cardContinuation: true; requestMessageId: string }): Promise<unknown>;
   /** Why this turn can't use the person's computer, in the words the bot says; null when it can. */
   refusal(turn: Turn): string | null;
+  /** Settles what `refusal` reads without holding the event loop, just before it is asked. */
+  ready?(turn: Turn): Promise<void>;
   request(threadId: string): { messageId?: string; generations: ReadonlySet<string>; stopped?: boolean } | undefined;
   /** The turn still runs: one that ended raises nothing. */
   active(turn: Turn): boolean;
@@ -62,6 +64,7 @@ export function createComputerAsksHost(deps: ComputerAsksHostDeps) {
     if (need === "screen" && bot.computer === "off") {
       return { status: 403, body: { error: "This bot has no computer. Change its Computer setting to use their computer's apps and screen." } };
     }
+    await deps.ready?.(turn);
     const refused = deps.refusal(turn);
     if (refused) return { status: 403, body: { error: refused } };
     const request = deps.request(turn.threadId);

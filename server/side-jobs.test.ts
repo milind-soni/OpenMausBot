@@ -65,7 +65,7 @@ const bot = (id: string, instanceId: string): SideJobBot => ({ id, name: `Bot ${
 function setup(options: { helper?: { instanceId: string; model?: string } | null; modelAllowed?: SideJobsDeps["modelAllowed"]; smallModels?: SideJobsDeps["smallModels"]; slots?: SideJobsDeps["slots"] } = {}) {
   const claude = textEngine("claude", "claudeAgent");
   const openrouter = textEngine("openrouter", "openai-compat");
-  const acp = backgroundEngine("grok", "grokAgent");
+  const acp = backgroundEngine("grok", "grokBuild");
   const codex = backgroundEngine("codex", "codex");
   const state = {
     helper: options.helper === undefined ? { instanceId: "claude" } : options.helper,

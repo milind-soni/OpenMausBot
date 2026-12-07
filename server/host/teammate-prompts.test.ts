@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { BotRecord } from "../store.ts";
 import { LONG_WAIT_MS, waitedWords } from "./long-waits.ts";
-import { createAsksActingPerson, createTeammatePrompts, type TeammatePromptDeps } from "./teammate-prompts.ts";
+import { coordinateResultMessage, createAsksActingPerson, createTeammatePrompts, type TeammatePromptDeps } from "./teammate-prompts.ts";
 
 vi.mock("../peer-roster.ts", () => ({ canManage: () => true }));
 
@@ -28,6 +28,29 @@ function questions(fullAccess: boolean, since = NOW - 60_000, now = NOW, over: P
   } as unknown as TeammatePromptDeps;
   return createTeammatePrompts(deps).questions(chief, "job");
 }
+
+describe("what a coordinate_bots call tells its sender", () => {
+  it("says a one-way notice that is only queued is queued, not sent", () => {
+    const said = coordinateResultMessage("none", false, ["queued"]);
+    expect(said).toContain("Queued one way");
+    expect(said).not.toContain("Sent one way");
+  });
+
+  it("keeps sent for a notice delivered into a running turn", () => {
+    const said = coordinateResultMessage("none", false, ["injected"]);
+    expect(said).toContain("Sent one way");
+    expect(said).not.toContain("Queued one way");
+  });
+
+  it("says part is queued when queued and injected work are mixed", () => {
+    expect(coordinateResultMessage("none", false, ["queued", "injected"])).toContain("some work is queued");
+  });
+
+  it("leaves resume and poll messages alone", () => {
+    expect(coordinateResultMessage("resume", false, ["queued"])).not.toContain("Queued one way");
+    expect(coordinateResultMessage("poll", false, ["queued"])).toContain("assignment_status");
+  });
+});
 
 describe("what a Chief is told about its teammates' questions", () => {
   it("answers on its own certainty only at Full access", () => {

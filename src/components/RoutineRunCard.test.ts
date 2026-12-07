@@ -35,6 +35,12 @@ describe("RoutineRunCard", () => {
     const legacy = renderToStaticMarkup(createElement(RoutineRunCard, { message: message("completed") }));
     expect(legacy).toContain('dateTime="1970-01-01T00:00:00.001Z"');
   });
+  it("says a run may use the person's lent computer only when it carries the opt-in", () => {
+    const lent = renderToStaticMarkup(createElement(RoutineRunCard, { message: message("running", { useLentComputer: true }) }));
+    expect(lent).toContain("This run may use your lent computer");
+    const plain = renderToStaticMarkup(createElement(RoutineRunCard, { message: message("running") }));
+    expect(plain).not.toContain("This run may use your lent computer");
+  });
   it("shows a compact completion receipt and a path to the isolated run", () => {
     const markup = renderToStaticMarkup(createElement(RoutineRunCard, {
       message: message("completed", { summary: "The brief is ready with three follow-ups." }),

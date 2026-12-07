@@ -42,7 +42,7 @@ const choose = (id: string) => {
 };
 
 const engine = (instanceId: string, driverKind: string, method: "paste-code" | "device-code", extra: Partial<InstanceInfo> = {}): InstanceInfo => ({
-  instanceId, driverKind, displayName: driverKind === "codex" ? "Codex" : driverKind === "grokAgent" ? "Grok" : "Claude", access: "subscription",
+  instanceId, driverKind, displayName: driverKind === "codex" ? "Codex" : driverKind === "grokBuild" ? "Grok Build" : "Claude", access: "subscription",
   snapshot: { state: "available", authenticated: false }, models: { default: "", options: [] }, authentication: { method },
   ...extra,
 } as InstanceInfo);
@@ -93,16 +93,16 @@ it("picks the person's own engine, never a local-model or read-only one, and say
   expect(render().html).toContain("isn&#x27;t available in the Cloud yet");
 });
 
-it("offers Grok as a third choice when this Cloud computer has the Grok CLI, and opens its code sign-in", () => {
-  const grok = engine("grok", "grokAgent", "device-code");
+it("offers Grok Build as a third choice, and opens its link sign-in", () => {
+  const grok = engine("grokBuild", "grokBuild", "device-code");
   store.instances = [claude, codex, grok];
   const { html } = render();
-  for (const label of ["Claude", "ChatGPT", "Grok", "Use your grok.com subscription with Grok Build.", "Use an API key"]) expect(html).toContain(label);
+  for (const label of ["Claude", "ChatGPT", "Grok Build", "Use your Grok Build plan.", "Use an API key"]) expect(html).toContain(label);
   expect(html.indexOf('data-cloud-choice="grok"')).toBeGreaterThan(html.indexOf('data-cloud-choice="codex"'));
   expect(html.indexOf('data-cloud-choice="grok"')).toBeLessThan(html.indexOf('data-cloud-choice="api-key"'));
   expect(html).toContain("grid-cols-3");
   choose("grok");
-  expect(render().html).toContain('data-engine-setup="grok"');
+  expect(render().html).toContain('data-engine-setup="grokBuild"');
 });
 
 it("offers OpenCode next to Claude and ChatGPT before it is installed, and opens its install on this server", () => {
@@ -115,16 +115,16 @@ it("offers OpenCode next to Claude and ChatGPT before it is installed, and opens
   expect(html).toContain("grid-cols-3");
   choose("opencode");
   expect(render().html).toContain('data-engine-setup="opencodeGo"');
-  // With Grok as well, four tiles in two rows, Grok last.
-  store.instances = [claude, codex, openCode, engine("grok", "grokAgent", "device-code")];
+  // With Grok Build as well, four tiles in two rows, Grok Build last.
+  store.instances = [claude, codex, openCode, engine("grokBuild", "grokBuild", "device-code")];
   f.values = [];
   const four = render().html;
   expect(four).toContain("grid-cols-2");
   expect(four.indexOf('data-cloud-choice="grok"')).toBeGreaterThan(four.indexOf('data-cloud-choice="opencode"'));
 });
 
-it("leaves Grok out where this Cloud computer has no Grok CLI (an older image)", () => {
-  store.instances = [claude, codex, engine("grok", "grokAgent", "device-code", { snapshot: { state: "unavailable", reason: "`grok` CLI not found" } })];
+it("leaves Grok Build out where it cannot run on this Cloud computer", () => {
+  store.instances = [claude, codex, engine("grokBuild", "grokBuild", "device-code", { snapshot: { state: "unavailable", reason: "Grok Build's engine files are missing from this install." } })];
   const { html } = render();
   expect(html).not.toContain('data-cloud-choice="grok"');
   expect(html).toContain("grid-cols-2");

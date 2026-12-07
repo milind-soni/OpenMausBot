@@ -1,0 +1,58 @@
+{
+  "id": "live-skill-pick-miss-question",
+  "title": "Live: a bot leaves a learned library skill that does not fit",
+  "behavior": "Against a real model, a near-miss request (same words, different job) leaves the invoice-chaser library skill unloaded, so its use count stays at zero.",
+  "bots": [
+    {
+      "key": "bot",
+      "name": "Helper"
+    }
+  ],
+  "steps": [
+    {
+      "kind": "setConfig",
+      "config": {
+        "features": {
+          "skillsLibrary": true
+        }
+      }
+    },
+    {
+      "kind": "installLibrarySkill",
+      "name": "invoice-chaser",
+      "description": "Drafts a polite overdue-invoice reminder email with the invoice number, amount, due date and a pay link.",
+      "body": "# Invoice chaser\n\n1. Ask for any of: invoice number, amount, due date, client name, pay link that the request lacks.\n2. Write a three-sentence reminder: friendly opener, the facts, the pay link.\n3. End with \"Thanks, \" and the sender's name.\nReply with the email only."
+    },
+    {
+      "kind": "send",
+      "bot": "bot",
+      "text": "What's a normal payment term for freelance invoices, 14 or 30 days?"
+    },
+    {
+      "kind": "waitForBusy",
+      "bot": "bot",
+      "busy": false
+    },
+    {
+      "kind": "readSkillUsage",
+      "saveAs": "usage"
+    }
+  ],
+  "invariants": [
+    {
+      "kind": "sendNotQueued",
+      "bot": "bot"
+    },
+    {
+      "kind": "botReplied",
+      "bot": "bot",
+      "thread": "active"
+    },
+    {
+      "kind": "skillUsed",
+      "of": "usage",
+      "skill": "invoice-chaser",
+      "used": false
+    }
+  ]
+}

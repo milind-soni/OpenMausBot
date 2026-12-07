@@ -37,7 +37,12 @@ function textFile(path: string, budget: { left: number }): Contents {
   const fd = openSync(path, "r");
   try {
     const bytes = Buffer.alloc(budget.left + 1);
-    const read = readSync(fd, bytes, 0, bytes.length, 0);
+    let read = 0;
+    while (read < bytes.length) {
+      const count = readSync(fd, bytes, read, bytes.length - read, read);
+      if (count === 0) break;
+      read += count;
+    }
     const truncated = read > budget.left;
     const text = utf8Text(bytes.subarray(0, Math.min(read, budget.left)), truncated);
     if (text === null) return { error: "This file is not UTF-8 text." };

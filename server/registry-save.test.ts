@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OwnedFile } from "./atomic.ts";
 import { RegistrySaveError } from "./registry-save.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection } from "./contracts.ts";
@@ -149,6 +150,67 @@ describe("bots.json save failures", () => {
 
     expect(fullDisk.message).toBe("Couldn't save the thread's usage: OpenMausBot couldn't write bots.json.");
     expect(fullDisk.cause).toMatchObject({ code: "ENOSPC" });
+  });
+
+  // These changes snapshot only the bot and the one thread they name; every other thread must come through untouched too.
+  const oneThreadChanges: [string, (store: Store, botId: string, threadId: string) => unknown][] = [
+    ["a thread edit", (store, botId, threadId) => store.patchTask(botId, threadId, { title: "Renamed", unread: true, archivedAt: 1, pinned: true })],
+    ["a widened thread level", (store, botId, threadId) => store.patchTask(botId, threadId, { approvalMode: "full", autoApprove: true, alwaysAllow: ["tool-z"] })],
+    ["an unpinned folder", (store, _botId, threadId) => store.unpinTaskCwd(threadId)],
+    ["no folder", (store, botId, threadId) => store.pinTaskCwd(botId, threadId, undefined, { none: true })],
+    ["who opened the thread", (store, botId, threadId) => store.setTaskOpenedBy(botId, threadId, { botId: "opener", name: "Opener", at: 7 })],
+    ["who closed the thread", (store, botId, threadId) => store.setTaskClosedBy(botId, threadId, { botId: "closer", name: "Closer", at: 9 })],
+    ["a thread switch", (store, botId, threadId) => store.switchTask(botId, threadId)],
+    ["a title from the first message", (store, botId, threadId) => store.titleTaskFromFirstMessage(botId, "Check the invoices", threadId)],
+  ];
+  for (const [change, run] of oneThreadChanges) {
+    for (const target of change === "a thread switch" ? ["inactive"] as const : ["active", "inactive"] as const) {
+      it(`puts back the whole bot and every thread when ${change} on the ${target} thread cannot be saved`, () => {
+        rmSync(DATA_DIR, { recursive: true, force: true });
+        const store = new Store(selection);
+        const bot = store.createBot();
+        store.setResumeCursor(bot.id, "claude", "session-zero");
+        const inactive = store.createTask(bot.id)!;
+        store.setResumeCursor(bot.id, "claude", "session-one");
+        const active = store.createTask(bot.id)!;
+        store.setResumeCursor(bot.id, "claude", "session-two");
+        for (const task of bot.tasks!) task.cwd = `/work/${task.threadId}`;
+        store.patchTask(bot.id, inactive.threadId, { pinnedMessageId: "pin-one", unread: true });
+        const threadId = (target === "active" ? active : inactive).threadId;
+        const before = structuredClone(bot), tasks = bot.tasks!, threads = [...tasks];
+        const onDisk = structuredClone(new Store(selection).bot(bot.id));
+        const changes = vi.fn();
+        store.onChange(changes);
+        failNextSave(store);
+
+        expect(() => run(store, bot.id, threadId)).toThrow(RegistrySaveError);
+        expect(bot.tasks).toBe(tasks);
+        threads.forEach((task, index) => expect(bot.tasks![index]).toBe(task));
+        expect(structuredClone(bot)).toStrictEqual(before);
+        expect(new Store(selection).bot(bot.id)).toStrictEqual(onDisk);
+        expect(changes).not.toHaveBeenCalled();
+
+        run(store, bot.id, threadId);
+        expect(structuredClone(bot)).not.toStrictEqual(before);
+      });
+    }
+  }
+
+  it("puts back the whole bot when the disk write itself fails under a one-thread change", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const inactive = store.createTask(bot.id)!;
+    store.createTask(bot.id);
+    const before = structuredClone(bot), threads = [...bot.tasks!];
+    const write = vi.spyOn(OwnedFile.prototype, "write").mockImplementationOnce(() => { throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); });
+    try {
+      expect(() => store.switchTask(bot.id, inactive.threadId)).toThrow(RegistrySaveError);
+    } finally {
+      write.mockRestore();
+    }
+    expect(structuredClone(bot)).toStrictEqual(before);
+    threads.forEach((task, index) => expect(bot.tasks![index]).toBe(task));
+    expect(new Store(selection).bot(bot.id)?.threadId).toBe(before.threadId);
   });
 });
 

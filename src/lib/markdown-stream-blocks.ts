@@ -94,6 +94,21 @@ export function splitMarkdownBlocks(text: string): string[] | null {
   return blocks;
 }
 
+/** One block of a message as ChatMarkdown draws it. */
+export interface MarkdownPart {
+  text: string;
+  source: string;
+  imageOffsets?: Map<number, number>;
+  /** Finished text, whose drawing is kept for the next render. */
+  finished: boolean;
+  /** A code fence still being written, drawn without parsing. */
+  fence?: { lang: string; wrap: boolean; code: string };
+  /** A list or table still being written, of which only the last piece is parsed again. */
+  pieces?: StreamPieces;
+  /** Whether the message repairs tables. */
+  repair?: boolean;
+}
+
 /** A streamed block that is one list or one table, cut so that only its last piece is still being written. */
 export type StreamPieces =
   | { kind: "list"; lead: string; items: string[]; loose: boolean }

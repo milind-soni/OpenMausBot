@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, Plus, Zap } from "lucide-react";
+import { Pause, Play, Plus, Search, Zap } from "lucide-react";
 
 import { automationsFrom, automationSentence, automationStatus, orderAutomations, runLine, statusLine, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
@@ -18,6 +18,7 @@ import { AutomationPanel } from "./automations/AutomationPanel";
 import { AutomationsCalendar } from "./automations/AutomationsCalendar";
 import { LimitWarnings } from "./automations/LimitWarnings";
 import { NewAutomation, type SetUpKind } from "./automations/NewAutomation";
+import { groupByBot, matchesSearch } from "./automations/list-groups";
 import { FixButton, StatusMark } from "./automations/parts";
 import { usePausedByAll } from "./automations/paused-by-all";
 import { RoutineEditor } from "./RoutineCalendarPage";
@@ -28,7 +29,7 @@ import { UndoToast, useUndoToast } from "./UndoToast";
 import { WebhookEditor } from "./WebhookTrigger";
 import { schedulableBots, useTeamPeople } from "@/state/team-people";
 
-/** The bot filter earns its place only on a long list shared by several bots. */
+/** The bot filter earns its place only on a long list shared by several bots; the search box only on a long list. */
 const FILTER_FROM = 9;
 const NO_BOTS: Bot[] = [];
 
@@ -47,6 +48,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const [openId, setOpenId] = useState<string | null>(focus?.section !== "logs" ? focus?.routineId ?? null : null);
   const [botFilter, setBotFilter] = useState(focus?.botId ?? "all");
   const [department, setDepartment] = useState("all");
+  const [search, setSearch] = useState("");
   const [newText, setNewText] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ kind: SetUpKind; id?: string; botId?: string } | null>(null);
   const routinesOnly = window.ogb?.remoteClient?.active === true;
@@ -55,6 +57,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const editorBots = useStoreSelector((s) => editing ? s.bots : NO_BOTS).filter((bot) => !bot.hidden);
   const team = useTeamPeople();
   const botName = (botId: string) => bots.find((bot) => bot.id === botId)?.name ?? t("routines.unavailableBot");
+  const botDepartment = (botId: string) => bots.find((bot) => bot.id === botId)?.section?.trim() || undefined;
 
   useEffect(() => {
     setBotFilter(focus?.botId ?? "all");
@@ -76,10 +79,15 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const inDepartment = (botId: string) => botInDepartment(bots.find((bot) => bot.id === botId), activeDepartment);
   const departmentBots = visibleBots.filter((bot) => botInDepartment(bot, activeDepartment));
   const showFilter = all.length >= FILTER_FROM && new Set(all.map((automation) => automation.botId)).size > 1;
-  const listed = orderAutomations(all.filter((automation) => inDepartment(automation.botId) && (!showFilter || botFilter === "all" || automation.botId === botFilter)));
-  const open = all.find((automation) => automation.id === openId) ?? null;
+  const showSearch = all.length >= FILTER_FROM;
+  const query = showSearch ? search.trim() : "";
   const sentenceOf = (automation: Automation) => automationSentence(automation, botName(automation.botId));
-  const setAll = usePauseAll(view === "list" ? listed : [], JSON.stringify([activeDepartment, showFilter ? botFilter : "all"]), actions);
+  const listed = orderAutomations(all.filter((automation) => inDepartment(automation.botId) && (!showFilter || botFilter === "all" || automation.botId === botFilter)
+    && matchesSearch(query, automation.name, sentenceOf(automation), botName(automation.botId))));
+  const emptyShown = view === "list" && listed.length === 0 && !query && !state.routinesUnreadable && (all.length > 0 || (state.routinesLoadState !== "loading" && state.hydrated));
+  const groups = groupByBot(listed, botName);
+  const open = all.find((automation) => automation.id === openId) ?? null;
+  const setAll = usePauseAll(view === "list" ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query]), actions);
 
   const editRoutine = editing?.kind === "schedule" ? state.routines.find((routine) => routine.id === editing.id) : undefined;
   const editWebhook = editing?.kind === "webhook" ? state.webhooks.find((webhook) => webhook.id === editing.id) : undefined;
@@ -117,7 +125,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                 </button>
               ))}
             </div>
-            <button type="button" onClick={() => setNewText("")} className="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-ink hover:brightness-110"><Plus size={15} aria-hidden="true" />{t("automations.new")}</button>
+            {!emptyShown && <button type="button" data-automations-new onClick={() => setNewText("")} className="flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-[13px] font-semibold text-accent-ink hover:brightness-110"><Plus size={15} aria-hidden="true" />{t("automations.new")}</button>}
           </ToolPageActions>
       </ToolPageHeader>
 
@@ -134,18 +142,41 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                   <button type="button" onClick={() => setNewText(t("automations.empty.example"))} className="mt-3 text-[14px] text-accent-text underline-offset-2 hover:underline">{t("automations.empty.try")}</button>
                   <div><button type="button" onClick={() => setNewText("")} className="mt-6 inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-[13px] font-medium text-accent-ink hover:brightness-110"><Plus size={15} />{t("automations.new")}</button></div>
                 </section>
+              ) : listed.length === 0 && !query ? (
+                <section data-automations-filter-empty aria-label={t("automations.empty.title")} className="rounded-2xl border border-dashed border-hairline/60 px-6 py-12 text-center">
+                  <p className="text-[14px] font-medium text-ink">
+                    {activeDepartment !== "all" && activeDepartment !== GENERAL_DEPARTMENT
+                      ? t("automations.departmentEmpty", { department: activeDepartment })
+                      : t("automations.filterEmpty")}
+                  </p>
+                  <button type="button" onClick={() => setNewText("")} className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-[13px] font-medium text-accent-ink hover:brightness-110"><Plus size={15} />{t("automations.new")}</button>
+                </section>
               ) : (
-                <ul aria-label={t("automations.title")} className="divide-y divide-hairline/30 overflow-hidden rounded-2xl border border-hairline/40 bg-card">
-                  {listed.map((automation) => {
+                <>
+                {showSearch && <label className="mb-3 flex h-9 items-center gap-2 rounded-lg bg-ink/[0.045] px-3 ring-[0.5px] ring-ink/[0.12] focus-within:ring-ink/30">
+                  <Search size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
+                  <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("automations.search")} aria-label={t("automations.search")} data-automations-search=""
+                    className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" />
+                </label>}
+                {showSearch && <div aria-live="polite">{listed.length === 0 && query && <p className="px-1 py-6 text-center text-[13px] text-ink-secondary" data-automations-no-match="">{t("automations.searchEmpty", { query })}</p>}</div>}
+                {groups.map((group) => (
+                <section key={group.botId} data-automation-group={group.botId} className="mt-5 first-of-type:mt-0">
+                {groups.length > 1 && <h2 className="mb-2 px-1 text-[13px] font-semibold text-ink-secondary">{group.name} <span className="font-normal text-ink-tertiary">· {group.automations.length}</span></h2>}
+                <ul aria-label={groups.length > 1 ? group.name : t("automations.title")} className="divide-y divide-hairline/30 overflow-hidden rounded-2xl border border-hairline/40 bg-card">
+                  {group.automations.map((automation) => {
                     const status = automationStatus(automation);
                     const name = automation.name.trim();
                     const unseenProblem = automation.runs.find((run) => isRoutineProblemRun(run) && !run.seenAt);
                     const problemLine = unseenProblem && runLine(unseenProblem);
+                    const dept = activeDepartment === "all" ? botDepartment(automation.botId) : undefined;
                     return (
                       <li key={automation.id} data-automation={automation.id} data-automation-status={status.state} className={cn("relative flex items-start gap-3 px-4 py-3.5", openId === automation.id && "bg-raised/60")}>
                         <StatusMark status={status} className="mt-[5px]" />
                         <div className="min-w-0 flex-1">
-                          <button type="button" onClick={() => setOpenId(automation.id)} className="block text-left text-[15px] font-medium leading-snug text-ink after:absolute after:inset-0 hover:text-accent-text">{name || sentenceOf(automation)}</button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button type="button" onClick={() => setOpenId(automation.id)} className="block text-left text-[15px] font-medium leading-snug text-ink after:absolute after:inset-0 hover:text-accent-text">{name || sentenceOf(automation)}</button>
+                            {dept && <span data-automation-department={dept} className="ui-chip border border-hairline text-ink-secondary">{dept}</span>}
+                          </div>
                           {name && <div className="mt-0.5 text-[13px] text-ink">{sentenceOf(automation)}</div>}
                           {status.state === "needs-you"
                             ? <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warning">{t("automations.needsYou", { reason: status.reason ?? "" })}<FixButton automation={automation} status={status} actions={actions} onEdit={() => setEditing({ kind: automation.kind, id: automation.id })} className="relative z-10" /></div>
@@ -162,6 +193,9 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                     );
                   })}
                 </ul>
+                </section>
+                ))}
+                </>
               )}
               {!open && actions.error && !listed.some((automation) => actions.errorFor?.endsWith(`:${automation.id}`)) && <p role="alert" className="mt-3 text-[12px] text-danger">{actions.error}</p>}
               <RoutineWakeBar />
@@ -176,7 +210,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
       </div>
 
       {newText !== null && (
-        <NewAutomation initialText={newText} onClose={() => setNewText(null)} onSetUpYourself={(kind, botId) => { setNewText(null); setEditing({ kind, botId }); }} />
+        <NewAutomation initialText={newText} preferredBotId={activeDepartment !== "all" ? departmentBots[0]?.id : undefined} onClose={() => setNewText(null)} onSetUpYourself={(kind, botId) => { setNewText(null); setEditing({ kind, botId }); }} />
       )}
       {editing?.kind === "schedule" && (editRoutine || !editing.id) && <RoutineEditor routine={editRoutine} bots={schedulableBots(editorBots, team, editRoutine?.botId)} initialBotId={editing.botId} plain onClose={() => setEditing(null)} />}
       {editing?.kind === "webhook" && (editWebhook || !editing.id) && (
@@ -191,19 +225,20 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
 /** "Pause all" turns off every automation on in the list shown, with Undo; "Resume all" then turns back on only the
  * ones it turned off and that are still off. One the person switches by hand is theirs again. Shown for two or more
  * automations with a switch. */
-function usePauseAll(listed: readonly Automation[], list: string, actions: AutomationActions) {
+function usePauseAll(listed: readonly Automation[], everyAutomation: readonly Automation[], list: string, actions: AutomationActions) {
   const [pausedByAll, remember] = usePausedByAll(list);
   const [toast, showToast] = useUndoToast();
-  const latest = useRef({ listed, actions });
-  latest.current = { listed, actions };
+  const latest = useRef({ everyAutomation, actions });
+  latest.current = { everyAutomation, actions };
   const switchable = listed.filter((automation) => automationStatus(automation).state !== "done");
   const toResume = switchable.filter((automation) => !automation.enabled && pausedByAll.includes(automation.id));
   const toPause = switchable.filter((automation) => automation.enabled);
   const offer = switchable.length < 2 ? null : toResume.length ? "resume" : toPause.length ? "pause" : null;
 
-  /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. */
+  /** Turns back on those of `ids` still off, and keeps in the list's set only the ones that could not be. Looks them up
+   * among all automations, so Undo still finds them after a search or filter change hid them from the list. */
   const resume = async (ids: readonly string[]) => {
-    const off = latest.current.listed.filter((automation) => !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
+    const off = latest.current.everyAutomation.filter((automation) => !automation.enabled && ids.includes(automation.id) && automationStatus(automation).state !== "done");
     const resumed = await latest.current.actions.setAllEnabled(off, true);
     remember(off.map((automation) => automation.id).filter((id) => !resumed.includes(id)));
   };

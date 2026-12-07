@@ -83,7 +83,8 @@ it("after: the conversation is summarized while idle, so the next turn starts sm
   // The summary ran on a fork of the conversation's session, with Claude Code's own /compact.
   const dump = f.compactDump();
   expect(dump.prompt).toMatch(/^\/compact Keep the person's latest requests/);
-  expect(dump.argv.slice(dump.argv.indexOf("--resume"), dump.argv.indexOf("--resume") + 3)).toEqual(["--resume", before, "--fork-session"]);
+  expect(dump.argv[dump.argv.indexOf("--resume") + 1]).toBe(before);
+  expect(dump.argv).toContain("--fork-session");
   expect(dump.argv).not.toContain("--no-session-persistence");
   const fork = f.task().resumeCursors.claude;
   expect(fork).not.toBe(before);

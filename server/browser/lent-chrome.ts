@@ -8,7 +8,7 @@ export type LentChromeProblem = "offline" | "not-lent" | "no-chrome" | "unreacha
 export type ChromeLender = { name: string; device: "PC" | "Mac" | "computer"; online: boolean };
 
 export interface LentChromeDeps {
-  route(): ChromeRoute | null;
+  route(session: string): ChromeRoute | null;
   /** Whether the session's last holder may use the lent computer (lentDevice's rule). */
   allowed(session: string): boolean;
   idleMs(): number;
@@ -148,7 +148,7 @@ export class LentChromeDoors {
       this.#problems.set(session, "not-allowed");
       return answer(socket, "403 Forbidden");
     }
-    const route = this.#deps.route();
+    const route = this.#deps.route(session);
     if (!route) {
       this.#problems.set(session, "offline");
       return answer(socket, "503 Service Unavailable");

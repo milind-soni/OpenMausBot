@@ -7,8 +7,9 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { openBotThread, type Bot } from "@/state/store";
 import { AttachedFileChip } from "../AttachmentPreview";
-import { Card, CardLabel, NavRow } from "./rows";
+import { Card, CardLabel, NavRow, panelTabStackCls } from "./rows";
 import { useStoreDispatch } from "@/state/store-select";
+import { LibraryThumbnail } from "./LibraryThumbnail";
 import { allLibraryItems, libraryItems, threadLabel } from "./library-items";
 import { useBotLibrary } from "./use-bot-library";
 
@@ -27,7 +28,8 @@ function ShowAll({ group, onClick }: { group: string; onClick: () => void }) {
   );
 }
 
-export function LibraryTab({ bot }: { bot: Bot }) {
+/** `onOpened`: shown inside every bot's Library (AllBotsLibrary), which closes once a page, app or chat is opened. */
+export function LibraryTab({ bot, onOpened }: { bot: Bot; onOpened?: () => void }) {
   const dispatch = useStoreDispatch();
   const openPage = usePageOpener();
   const phone = !useMediaQuery(SIDEBAR_INLINE, true);
@@ -40,14 +42,18 @@ export function LibraryTab({ bot }: { bot: Bot }) {
   const more = (group: string, items: readonly unknown[]): ReactNode => !open.has(group) && items.length > LIBRARY_SHOWN
     ? <ShowAll group={group} onClick={() => setOpen((groups) => new Set(groups).add(group))} /> : null;
   const showInChat = (threadId: string, messageId: string) => {
+    // The window over every bot's Library may belong to another bot: its own open chat only needs the bot selected,
+    // which keeps the loaded messages, so the focus below finds the item.
     if (threadId !== bot.threadId) openBotThread(dispatch, bot, threadId, showThreads);
+    else if (onOpened) dispatch({ type: "select", id: bot.id });
     dispatch({ type: "focusMessage", threadId, messageId });
     if (phone) dispatch({ type: "toggleSettings", open: false });
+    onOpened?.();
   };
 
   if (pages.length + apps.length + shared.length + unshared.length === 0) {
     return (
-      <div data-panel-tabpanel="library">
+      <div data-panel-tabpanel="library" className={panelTabStackCls}>
         <p data-panel-empty="library" className="px-3 py-7 text-center text-[13px] leading-[18px] text-ink-tertiary">
           {t("botPanel.library.empty")}
         </p>
@@ -55,33 +61,39 @@ export function LibraryTab({ bot }: { bot: Bot }) {
     );
   }
   return (
-    <div data-panel-tabpanel="library">
+    <div data-panel-tabpanel="library" className={panelTabStackCls}>
+      {/* A card and its Show all are one item of the stack, so the button stays right under its card. */}
       {pages.length > 0 && (
-        <Card label={t("botPanel.library.pages")} anchor="pages">
-          {shown("pages", pages).map((page) => (
-            <NavRow key={page.url} data-panel-row="page" icon={Globe} title={<span className="block truncate">{page.title}</span>}
-              hint={<span className="block truncate">{threadLabel(bot, page.threadId, showThreads) ?? page.url}</span>} onClick={() => openPage(page.url)} />
-          ))}
-        </Card>
+        <div>
+          <Card label={t("botPanel.library.pages")} anchor="pages">
+            {shown("pages", pages).map((page) => (
+              <NavRow key={page.url} data-panel-row="page" icon={Globe} title={<span className="block truncate">{page.title}</span>}
+                hint={<span className="block truncate">{threadLabel(bot, page.threadId, showThreads) ?? page.url}</span>} onClick={() => { openPage(page.url); onOpened?.(); }} />
+            ))}
+          </Card>
+          {more("pages", pages)}
+        </div>
       )}
-      {more("pages", pages)}
       {apps.length > 0 && (
-        <Card label={t("botPanel.library.apps")} anchor="apps">
-          {shown("apps", apps).map((app) => {
-            const label = threadLabel(bot, app.threadId, showThreads);
-            return <NavRow key={`${app.threadId}:${app.messageId}`} data-panel-row="app" icon={AppWindow} title={<span className="block truncate">{app.title}</span>}
-              hint={label && <span className="block truncate">{label}</span>} onClick={() => showInChat(app.threadId, app.messageId)} />;
-          })}
-        </Card>
+        <div>
+          <Card label={t("botPanel.library.apps")} anchor="apps">
+            {shown("apps", apps).map((app) => {
+              const label = threadLabel(bot, app.threadId, showThreads);
+              return <NavRow key={`${app.threadId}:${app.messageId}`} data-panel-row="app" icon={AppWindow} title={<span className="block truncate">{app.title}</span>}
+                hint={label && <span className="block truncate">{label}</span>} onClick={() => showInChat(app.threadId, app.messageId)} />;
+            })}
+          </Card>
+          {more("apps", apps)}
+        </div>
       )}
-      {more("apps", apps)}
       {shared.length + unshared.length > 0 && (
         <section data-panel-card="files">
           <CardLabel>{t("botPanel.library.files")}</CardLabel>
           <ul className="flex flex-col gap-1.5">
             {shown("files", shared).map((item) => (
               <li key={`${item.threadId}:${item.messageId}:${item.file.path}`} className="min-w-0">
-                <AttachedFileChip file={item.file} message={{ threadId: item.threadId, messageId: item.messageId }} linked={item.file.linked} note={threadLabel(bot, item.threadId, showThreads)} className="w-full max-w-none" />
+                <AttachedFileChip file={item.file} message={{ threadId: item.threadId, messageId: item.messageId }} linked={item.file.linked} note={threadLabel(bot, item.threadId, showThreads)} className="w-full max-w-none"
+                  icon={<LibraryThumbnail file={item.file} message={{ threadId: item.threadId, messageId: item.messageId }} />} />
               </li>
             ))}
             {(open.has("files") ? unshared : unshared.slice(0, Math.max(0, LIBRARY_SHOWN - shared.length))).map((path) => (

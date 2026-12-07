@@ -17,6 +17,8 @@ export interface Voice {
   id: string;
   label: string;
   description?: string;
+  /** A short sample ElevenLabs hosts for the voice, so a person can hear it before choosing. */
+  previewUrl?: string;
   publicOwnerId?: string;
 }
 
@@ -75,26 +77,38 @@ async function getJson(key: string, url: string, what: string): Promise<any> {
   return body;
 }
 
+/** The renderer plays this URL directly, so only an https sample from the provider is passed through. */
+const previewUrl = (value: unknown): string | undefined =>
+  typeof value === "string" && /^https:\/\/\S+$/.test(value.trim()) ? value.trim() : undefined;
+
 async function accountVoices(key: string, api: string): Promise<Voice[]> {
   const body = await getJson(key, `${api}/voices`, "listing voices");
   return (body?.voices ?? [])
-    .map((v: any): Voice => ({
-      id: String(v.voice_id ?? ""),
-      label: String(v.name ?? "Voice"),
-      description: [v.labels?.accent, v.labels?.description].filter(Boolean).join(" · ") || undefined,
-    }))
+    .map((v: any): Voice => {
+      const preview = previewUrl(v.preview_url);
+      return {
+        id: String(v.voice_id ?? ""),
+        label: String(v.name ?? "Voice"),
+        description: [v.labels?.accent, v.labels?.description].filter(Boolean).join(" · ") || undefined,
+        ...(preview ? { previewUrl: preview } : {}),
+      };
+    })
     .filter((v: Voice) => v.id);
 }
 
 async function sharedVoices(key: string, api: string, query: string): Promise<Voice[]> {
   const body = await getJson(key, `${api}/shared-voices?page_size=100&${query}`, "searching the Voice Library");
   return (body?.voices ?? [])
-    .map((v: any): Voice => ({
-      id: String(v.voice_id ?? ""),
-      label: String(v.name ?? "Voice"),
-      description: [v.accent, v.description].filter(Boolean).join(" · ") || undefined,
-      ...(v.is_added_by_user ? {} : { publicOwnerId: String(v.public_owner_id ?? "") }),
-    }))
+    .map((v: any): Voice => {
+      const preview = previewUrl(v.preview_url);
+      return {
+        id: String(v.voice_id ?? ""),
+        label: String(v.name ?? "Voice"),
+        description: [v.accent, v.description].filter(Boolean).join(" · ") || undefined,
+        ...(preview ? { previewUrl: preview } : {}),
+        ...(v.is_added_by_user ? {} : { publicOwnerId: String(v.public_owner_id ?? "") }),
+      };
+    })
     .filter((v: Voice) => v.id && v.publicOwnerId !== "");
 }
 

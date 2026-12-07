@@ -15,7 +15,7 @@ import { screenFramePreview } from "../ScreenFrame";
 import { CloudPreference } from "../bot-settings/AccessSection";
 import type { BotPatch, useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import type { SimplePageId } from "./page-registry";
-import { Card, NavRow, RadioRow } from "./rows";
+import { Card, NavRow, panelTabStackCls, RadioRow } from "./rows";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 type Derived = ReturnType<typeof useBotSettingsDerived>;
@@ -141,36 +141,38 @@ export function ComputerTab({ bot, derived, onOpen }: { bot: Bot; derived: Deriv
   const screenSrc = screen ? screenFramePreview({ threadId: bot.threadId, messageId: screen.id }, screen.mime).src : null;
 
   return (
-    <div data-panel-tabpanel="computer">
-      <button
-        type="button"
-        data-panel-action="open-computer"
-        aria-label={`${t("place.action.watch")}: ${screenOf}`}
-        onClick={() => openComputer()}
-        className="group relative mt-2.5 flex aspect-[16/10] w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-xl bg-composer ring-1 ring-inset ring-ink/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-border"
-      >
-        {screenSrc ? (
-          <img src={screenSrc} alt="" className="absolute inset-0 size-full object-cover" />
-        ) : bot.busy ? (
-          <>
-            <span className="opacity-55"><BotAvatar bot={bot} size={52} animated={false} /></span>
-            <span className="max-w-[80%] text-center text-[13px] text-ink-secondary">{t("botPanel.screen.working")}</span>
-          </>
-        ) : (
-          <>
-            <span className="opacity-60"><BotAvatar bot={bot} size={44} state="sleeping" animated={false} /></span>
-            <span className="max-w-[80%] text-center text-[13px] font-medium text-ink">{t("botPanel.screen.resting")}</span>
-          </>
-        )}
-        <span
-          aria-hidden="true"
-          className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1.5 rounded-full border border-ink/10 bg-panel/80 px-2.5 text-[12px] text-ink opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100"
+    <div data-panel-tabpanel="computer" className={panelTabStackCls}>
+      <div className="flex flex-col gap-1.5">
+        <button
+          type="button"
+          data-panel-action="open-computer"
+          aria-label={`${t("place.action.watch")}: ${screenOf}`}
+          onClick={() => openComputer()}
+          className="group relative flex aspect-[16/10] w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-xl bg-composer ring-1 ring-inset ring-ink/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-border"
         >
-          <Monitor size={13} aria-hidden="true" />
-          {t("place.action.watch")}
-        </span>
-      </button>
-      <div className="mt-3 text-center text-[13px] text-ink-tertiary">{screenOf}</div>
+          {screenSrc ? (
+            <img src={screenSrc} alt="" className="absolute inset-0 size-full object-cover" />
+          ) : bot.busy ? (
+            <>
+              <span className="opacity-55"><BotAvatar bot={bot} size={52} animated={false} /></span>
+              <span className="max-w-[80%] text-center text-[13px] text-ink-secondary">{t("botPanel.screen.working")}</span>
+            </>
+          ) : (
+            <>
+              <span className="opacity-60"><BotAvatar bot={bot} size={44} state="sleeping" animated={false} /></span>
+              <span className="max-w-[80%] text-center text-[13px] font-medium text-ink">{t("botPanel.screen.resting")}</span>
+            </>
+          )}
+          <span
+            aria-hidden="true"
+            className="absolute bottom-2.5 right-2.5 flex h-7 items-center gap-1.5 rounded-full border border-ink/10 bg-panel/80 px-2.5 text-[12px] text-ink opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100"
+          >
+            <Monitor size={13} aria-hidden="true" />
+            {t("place.action.watch")}
+          </span>
+        </button>
+        <div className="text-center text-[13px] text-ink-tertiary">{screenOf}</div>
+      </div>
 
       <Card anchor="where">
         <NavRow

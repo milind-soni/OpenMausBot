@@ -182,6 +182,7 @@ describe("desktop companion pairing", () => {
       code: "123456",
       deviceName: "Laptop",
       pairRequestId: "request-00000001",
+      platform: process.platform,
     });
   });
 

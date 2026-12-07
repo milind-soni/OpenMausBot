@@ -14,6 +14,8 @@ export const STREAM_WINDOW = 256 * 1024;
 export const MAX_CHUNK = 64 * 1024;
 export const MAX_STREAMS = 128;
 export const OPEN_MS = 20_000;
+/** Writes a stream may have waiting on its socket at once; the peer's bytes that come meanwhile wait here in blocks. */
+const MAX_WRITES = 64;
 const MAX_ID = 0xffff_ffff;
 
 const header = (id) => { const bytes = Buffer.allocUnsafe(4); bytes.writeUInt32BE(id); return bytes; };
@@ -29,7 +31,7 @@ export function createLinkMux({ send, accept = null, window = STREAM_WINDOW, max
   let closed = false;
   const control = (message) => { if (!closed) send(JSON.stringify(message)); };
 
-  const stream = (id) => ({ id, socket: null, pending: [], room: window, unread: 0, consumed: 0, credited: 0, inbox: [], ended: false, endSent: false, peerEnded: false, settle: null, timer: null });
+  const stream = (id) => ({ id, socket: null, pending: [], room: window, unread: 0, consumed: 0, credited: 0, queued: [], writes: 0, ended: false, endSent: false, peerEnded: false, endedHere: false, settle: null, timer: null });
 
   /** Sends what the peer has room for; a socket whose bytes wait for room is paused. */
   const flush = (entry) => {
@@ -65,18 +67,45 @@ export function createLinkMux({ send, accept = null, window = STREAM_WINDOW, max
     }
   };
 
+  const writeOut = (entry, bytes) => {
+    entry.writes += 1;
+    entry.socket.write(bytes, (error) => {
+      entry.writes -= 1;
+      if (error) return;
+      drained(entry, bytes.length);
+      if (streams.get(entry.id) === entry) pump(entry);
+    });
+  };
+
+  /** Hands what waits to the socket, a few writes at a time, and ends it once the peer ended and nothing waits. */
+  const pump = (entry) => {
+    if (!entry.socket) return;
+    while (entry.writes < MAX_WRITES && entry.queued.length) {
+      const next = entry.queued.shift();
+      writeOut(entry, next.block.subarray(0, next.used));
+    }
+    if (entry.peerEnded && !entry.queued.length && !entry.endedHere) { entry.endedHere = true; entry.socket.end(); }
+  };
+
+  /** The peer's bytes, for this side's socket. While writes wait on it (or before it is connected) they are kept in
+   * blocks of MAX_CHUNK, so a peer sending a byte a frame holds no more here than the window, never a write per byte. */
   const write = (entry, bytes) => {
-    entry.socket.write(bytes, (error) => { if (!error) drained(entry, bytes.length); });
+    if (entry.socket && entry.writes < MAX_WRITES && !entry.queued.length) return writeOut(entry, Buffer.from(bytes));
+    let last = entry.queued.at(-1);
+    if (!last || last.used + bytes.length > last.block.length) entry.queued.push(last = { block: Buffer.allocUnsafe(Math.max(MAX_CHUNK, bytes.length)), used: 0 });
+    last.used += bytes.copy(last.block, last.used);
   };
 
   const attach = (entry, socket, early = []) => {
     entry.socket = socket;
+    // The socket's end is the peer's to give: one whose own side ended keeps writing what is still waiting here, and
+    // pump() ends it once the peer ended and nothing waits. (Node would otherwise end it with the readable side.)
+    socket.allowHalfOpen = true;
     socket.on("data", (chunk) => { entry.pending.push(chunk); flush(entry); });
     socket.on("end", () => { entry.ended = true; flush(entry); });
     socket.on("close", () => forget(entry, true));
     socket.on("error", () => socket.destroy());
-    for (const bytes of entry.inbox.splice(0)) write(entry, bytes);
-    if (entry.peerEnded) socket.end();
+    pump(entry);
     for (const chunk of early) if (chunk.length) entry.pending.push(chunk);
     flush(entry);
   };
@@ -120,7 +149,7 @@ export function createLinkMux({ send, accept = null, window = STREAM_WINDOW, max
       case "end":
         if (!entry) return;
         entry.peerEnded = true;
-        entry.socket?.end();
+        pump(entry);
         return;
       case "close":
         if (entry) forget(entry, false);
@@ -129,7 +158,8 @@ export function createLinkMux({ send, accept = null, window = STREAM_WINDOW, max
   };
 
   const onData = (frame) => {
-    if (frame.length < 4) return;
+    // A frame with no bytes moves nothing and takes no room, so it would only queue a write: it is dropped.
+    if (frame.length <= 4) return;
     const entry = streams.get(frame.readUInt32BE(0));
     if (!entry || entry.settle) return;
     const bytes = frame.subarray(4);
@@ -137,8 +167,7 @@ export function createLinkMux({ send, accept = null, window = STREAM_WINDOW, max
     // Bytes beyond the room this side gave: the peer ignores flow control, so the stream ends.
     if (entry.unread - entry.credited > window) return forget(entry, true);
     traffic();
-    if (entry.socket) write(entry, Buffer.from(bytes));
-    else entry.inbox.push(Buffer.from(bytes));
+    write(entry, bytes);
   };
 
   return {

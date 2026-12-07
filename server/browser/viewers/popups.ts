@@ -140,10 +140,12 @@ export async function cursorAt(page: CdpPage, x: number, y: number): Promise<str
 }
 
 const EDITABLE_AT = `((x, y) => {
-  let element = (${ELEMENT_AT})(x, y);
-  if (element && element.tagName === "LABEL" && element.control) element = element.control;
+  const under = (${ELEMENT_AT})(x, y);
+  if (!under) return false;
+  if (under.tagName === "IFRAME" || under.tagName === "FRAME" || under.isContentEditable) return true;
+  let element = under.closest("input, textarea, label");
+  if (element && element.tagName === "LABEL") element = element.control;
   if (!element) return false;
-  if (element.tagName === "IFRAME" || element.tagName === "FRAME" || element.isContentEditable) return true;
   if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;
   return element.tagName === "INPUT" && !${NON_TEXT_INPUTS}.includes(element.type) && !element.disabled && !element.readOnly;
 })`;

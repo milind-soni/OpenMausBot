@@ -68,3 +68,32 @@ describe("@department people notifications", () => {
     expect(f.lines(f.inboxOf(BEN).threadId)).toEqual([]);
   });
 });
+
+describe("whom a tagged room line reached", () => {
+  it("names the people its tags reached and the bots the room woke", () => {
+    const f = fixture({ departmentMembers: { Sales: [{ email: CLEO.email }, { email: BEN.email }] } });
+    const line = f.said("room-thread", "@Sales can we confirm the Q4 forecast?", CLEO);
+    f.team.noteReach("room-thread", line.id, [{ name: "Scout" }]);
+    expect(f.lines("room-thread").find((one) => one.id === line.id)!.reach).toEqual({ people: ["Ben"], bots: ["Scout"], unseen: [] });
+    f.team.noteReach("room-thread", line.id, [{ name: "Again" }]);
+    expect(f.lines("room-thread").find((one) => one.id === line.id)!.reach!.bots, "said once").toEqual(["Scout"]);
+  });
+
+  it("says which tagged department and teammate can't see the thread, without opening it to them", () => {
+    const f = fixture({ roomPeople: [CLEO.email], departmentMembers: { Design: [{ email: BEN.email }] } });
+    const line = f.said("room-thread", "@Design and @Ben please look", CLEO);
+    f.team.noteReach("room-thread", line.id, []);
+    expect(f.lines("room-thread").find((one) => one.id === line.id)!.reach).toEqual({ people: ["Ben"], bots: [], unseen: ["Ben", "Design"] });
+    expect(f.lines(f.inboxOf(BEN).threadId).at(-1)!.inbox!.origin, "Ben still can't open it").toBeUndefined();
+  });
+
+  it("carries nothing for a line that tagged nobody, or one in a bot's own chat", () => {
+    const f = fixture();
+    const plain = f.said("room-thread", "Morning all", CLEO);
+    f.team.noteReach("room-thread", plain.id, [{ name: "Scout" }]);
+    expect(f.lines("room-thread").find((one) => one.id === plain.id)!.reach).toBeUndefined();
+    const chat = f.said("scout-main", "@Ben hello", CLEO);
+    f.team.noteReach("scout-main", chat.id, []);
+    expect(f.lines("scout-main").find((one) => one.id === chat.id)!.reach).toBeUndefined();
+  });
+});

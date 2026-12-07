@@ -8,6 +8,14 @@ import { KimiAgentDriver } from "./kimi.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
+const CODES: Record<string, string> = {
+  "isn't installed, or isn't on this app's PATH": "cli-not-installed-recheck",
+  "isn't executable": "cli-not-executable-recheck",
+  "timed out": "cli-version-timeout",
+  "version check failed": "cli-version-check-failed",
+  "returned no version": "cli-version-empty-recheck",
+};
+
 it.each([
   [{ code: "ENOENT" }, "isn't installed, or isn't on this app's PATH"],
   [{ code: "EACCES" }, "isn't executable"],
@@ -24,6 +32,7 @@ it.each([
     const snapshot = await instance.snapshot();
     expect(snapshot.state).toBe("unavailable");
     expect(snapshot.reason).toContain(reason);
+    expect(snapshot.reasonCode).toEqual({ code: CODES[reason], params: reason === "timed out" ? { cli: expect.any(String), seconds: 8 } : { cli: expect.any(String) } });
     expect(snapshot.reason).not.toContain("private stderr");
   } finally { await instance.dispose(); }
 });

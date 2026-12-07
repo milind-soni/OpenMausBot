@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { chiefChoices, chiefFor, chiefStepFits, createChiefPatch, hiddenFromSidebar, INTRO_CHIPS, introChips, myDefaultBot, setupSteps, someoneElsesDefaultBot } from "./default-bot";
+import { chiefFor, meetsMausBot, createChiefPatch, hiddenFromSidebar, INTRO_CHIPS, introChips, myDefaultBot, setupSteps, someoneElsesDefaultBot } from "./default-bot";
 import { partitionSidebarBots } from "./sidebar-layout";
 import type { DefaultBotFields } from "../../shared/default-bot";
 
@@ -68,6 +68,15 @@ describe("what MausBot offers to set up", () => {
     expect(INTRO_CHIPS).toBe(3);
   });
 
+  it("offers to turn notifications on only where they are known to be off, after the phone and before the Cloud", () => {
+    expect(introChips({ ...fresh, aiReady: true, notificationsOff: true })).toEqual(["apps", "phone", "notify", "cloud"]);
+    expect(introChips({ ...fresh, aiReady: true, appsConnected: true, phonePaired: true, notificationsOff: true })).toEqual(["notify", "cloud"]);
+    expect(introChips({ ...fresh, aiReady: true, notificationsOff: false })).not.toContain("notify");
+    expect(introChips({ ...fresh, aiReady: true })).not.toContain("notify");
+    expect(introChips({ ...fresh, aiReady: true, ownBots: 2, notificationsOff: true })).toEqual([]);
+    expect(introChips({ ...fresh, team: true, notificationsOff: true })).toEqual([]);
+  });
+
   it("never offers a bot (the sidebar's + adds one), nor nags a person who is set up or a Team Cloud member", () => {
     expect(introChips(fresh)).not.toContain("bots");
     expect(introChips({ ...fresh, aiReady: true, ownBots: 3, importFound: true })).toEqual([]);
@@ -80,20 +89,20 @@ describe("the first run's Chief step", () => {
   const maus = { id: "maus", defaultBot: {}, chiefOfStaff: true };
 
   it("shows for a MausBot not yet introduced, where it is the Chief or there is none", () => {
-    expect(chiefStepFits([maus], maus)).toBe(true);
-    expect(chiefStepFits([{ ...maus, chiefOfStaff: false }], { ...maus, chiefOfStaff: false })).toBe(true);
+    expect(meetsMausBot([maus], maus)).toBe(true);
+    expect(meetsMausBot([{ ...maus, chiefOfStaff: false }], { ...maus, chiefOfStaff: false })).toBe(true);
   });
 
   it("is skipped where another bot is the Chief, once MausBot has met the person, and with no MausBot", () => {
     const other = { ...maus, chiefOfStaff: false };
-    expect(chiefStepFits([other, { id: "research", chiefOfStaff: true }], other)).toBe(false);
-    expect(chiefStepFits([{ ...maus, welcomed: true }], { ...maus, welcomed: true })).toBe(false);
-    expect(chiefStepFits([{ id: "research" }], undefined)).toBe(false);
+    expect(meetsMausBot([other, { id: "research", chiefOfStaff: true }], other)).toBe(false);
+    expect(meetsMausBot([{ ...maus, welcomed: true }], { ...maus, welcomed: true })).toBe(false);
+    expect(meetsMausBot([{ id: "research" }], undefined)).toBe(false);
   });
 
   it("keeps a Chief in another department out of it", () => {
     const other = { ...maus, chiefOfStaff: false };
-    expect(chiefStepFits([other, { id: "sales", chiefOfStaff: true, section: "Sales" }], other)).toBe(true);
+    expect(meetsMausBot([other, { id: "sales", chiefOfStaff: true, section: "Sales" }], other)).toBe(true);
   });
 });
 
@@ -109,13 +118,7 @@ describe("who becomes the Chief of Staff on the first run", () => {
     expect(chiefFor([{ ...maus, chiefOfStaff: false }, { id: "old", chiefOfStaff: true, hidden: true }], maus)).toBeUndefined();
   });
 
-  it("offers the person's own bots there to choose from, never MausBot, a hidden bot or someone else's", () => {
-    const bots: Candidate[] = [maus, research, { id: "sales", section: "Sales" }, { id: "gone", hidden: true }, { id: "ada-maus", defaultBot: { person: "ada@example.com" } }];
-    expect(chiefChoices(bots, maus, null).map((bot) => bot.id)).toEqual(["research"]);
-    expect(chiefChoices([maus], maus, null)).toEqual([]);
-  });
-
-  it("Create makes MausBot the Chief only where there is none, and never takes the role from a Chief someone has", () => {
+  it("the first run makes MausBot the Chief only where there is none, and never takes the role from a Chief someone has", () => {
     expect(createChiefPatch({ defaultBot: {} }, undefined)).toEqual({ welcomed: true, chiefOfStaff: true });
     expect(createChiefPatch({ defaultBot: {} }, maus)).toEqual({ welcomed: true });
     expect(createChiefPatch({ defaultBot: {}, sidebarHidden: true }, maus), "back in the sidebar").toEqual({ welcomed: true, sidebarHidden: false });

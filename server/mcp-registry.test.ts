@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   addDisabledMcpServer,
   listMcpServers,
-  MAX_MCP_SERVERS,
+  MAX_MCP_SERVERS_TOTAL,
   mcpServerLimitError,
-  mcpSharedServerRoom,
+  mcpServerRoom,
   mcpServerNameError,
   mcpServerProblemFor,
   parseMcpServerMutation,
@@ -174,12 +174,12 @@ describe("addDisabledMcpServer", () => {
 
   it("refuses a new server once the installation is already full", () => {
     const current: Record<string, unknown> = {};
-    for (let i = 0; i < MAX_MCP_SERVERS; i++) current[`s${i}`] = { command: "x", args: [], env: {}, enabled: false };
+    for (let i = 0; i < MAX_MCP_SERVERS_TOTAL; i++) current[`s${i}`] = { command: "x", args: [], env: {}, enabled: false };
     const before = structuredClone(current);
     expect(addDisabledMcpServer(current, { name: "extra", command: "npx" })).toEqual({
       ok: false,
       status: 400,
-      error: `You can add at most ${MAX_MCP_SERVERS} MCP servers.`,
+      error: `You can add at most ${MAX_MCP_SERVERS_TOTAL} MCP servers in all.`,
     });
     expect(addDisabledMcpServer(current, { name: "s0", command: "new" })).toMatchObject({ ok: false, status: 409 });
     expect(current).toEqual(before);
@@ -187,6 +187,13 @@ describe("addDisabledMcpServer", () => {
 });
 
 describe("parseMcpServersImport", () => {
+  it("takes as many servers at once as the install holds, and no more", () => {
+    const block = (count: number) => JSON.stringify({ mcpServers: Object.fromEntries(Array.from({ length: count }, (_, i) => [`s${i}`, { command: "x" }])) });
+    const many = parseMcpServersImport(block(30));
+    expect(many.ok && Object.keys(many.servers)).toHaveLength(30);
+    expect(parseMcpServersImport(block(MAX_MCP_SERVERS_TOTAL + 1))).toEqual({ ok: false, error: `Import at most ${MAX_MCP_SERVERS_TOTAL} servers at once.` });
+  });
+
   it("reads the standard mcpServers block, disabled until explicitly enabled", () => {
     const result = parseMcpServersImport(JSON.stringify({
       mcpServers: {
@@ -450,15 +457,15 @@ describe("the \"Show its apps in chat\" switch", () => {
   });
 });
 
-describe("mcpSharedServerRoom", () => {
+describe("mcpServerRoom", () => {
   const own = (bot: string) => ({ command: "x", args: [], env: {}, enabled: false, bot });
   const shared = { command: "x", args: [], env: {}, enabled: false };
-  it("is what is left for every bot: 20 less the shared ones and the most any one bot has of its own, within 100 in all", () => {
-    expect(mcpSharedServerRoom({})).toBe(MAX_MCP_SERVERS);
-    expect(mcpSharedServerRoom({ s: shared, a1: own("a"), a2: own("a"), b1: own("b") })).toBe(MAX_MCP_SERVERS - 3);
+  it("is what is left of the 100 in all, shared and per-bot servers alike", () => {
+    expect(mcpServerRoom({})).toBe(MAX_MCP_SERVERS_TOTAL);
+    expect(mcpServerRoom({ s: shared, a1: own("a"), a2: own("a"), b1: own("b") })).toBe(MAX_MCP_SERVERS_TOTAL - 4);
     const full: Record<string, unknown> = {};
     for (let i = 0; i < 100; i++) full[`b${i}`] = own(`bot${i}`);
-    expect(mcpSharedServerRoom(full)).toBe(0);
+    expect(mcpServerRoom(full)).toBe(0);
   });
 });
 
@@ -483,19 +490,17 @@ describe("a web connection that is one bot's own", () => {
     expect(Object.keys(customMcpServers(cfg, undefined, "someone-else"))).toEqual(["shared"]);
   });
 
-  it("counts as that bot's own, not against every bot's 20", () => {
-    const own = (i: number) => ({ type: "http", url: `https://mcp.linear.app/mcp?${i}`, headers: {}, enabled: true, bot: `bot${i}` });
-    const servers: Record<string, unknown> = {};
-    for (let i = 0; i < 30; i++) servers[`l${i}`] = own(i);
-    expect(mcpSharedServerRoom(servers)).toBe(MAX_MCP_SERVERS - 1);
-  });
-
-  it("lets one bot reach 20 with its own web connections, refuses a 21st, and leaves other bots' own out of its count", () => {
+  it("lets one bot use more than 20 servers, its own and the shared ones, up to what the install holds", () => {
     const mine = (i: number) => ({ type: "http", url: `https://m.example/${i}`, headers: {}, enabled: true, bot: BOT });
-    const servers: Record<string, unknown> = { theirs: { ...mine(99), bot: "other-bot" } };
-    for (let i = 0; i < 19; i++) servers[`m${i}`] = mine(i);
-    expect(mcpServerLimitError(servers, [mine(19)])).toBeNull();
-    expect(mcpServerLimitError(servers, [mine(19), mine(20)])).toBe(`A bot can use at most ${MAX_MCP_SERVERS} MCP servers: the shared ones plus its own.`);
+    const shared = (i: number) => ({ type: "http", url: `https://s.example/${i}`, headers: {}, enabled: true });
+    const servers: Record<string, unknown> = { theirs: { ...mine(999), bot: "other-bot" } };
+    for (let i = 0; i < 30; i++) servers[`m${i}`] = mine(i);
+    for (let i = 0; i < 30; i++) servers[`s${i}`] = shared(i);
+    expect(mcpServerLimitError(servers, [mine(30), shared(30)])).toBeNull();
+    for (let i = 31; i < 69; i++) servers[`m${i}`] = mine(i);
+    expect(Object.keys(servers)).toHaveLength(MAX_MCP_SERVERS_TOTAL - 1);
+    expect(mcpServerLimitError(servers, [mine(69)])).toBeNull();
+    expect(mcpServerLimitError(servers, [mine(69), shared(31)])).toBe(`You can add at most ${MAX_MCP_SERVERS_TOTAL} MCP servers in all.`);
   });
 
   it("an sse connection can be one bot's own too", () => {

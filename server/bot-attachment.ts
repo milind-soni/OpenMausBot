@@ -13,10 +13,12 @@ import {
   extensionForMime,
   FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
+  sanitizeSharedFileName,
   saveFile,
   saveImage,
 } from "./attachments.ts";
-import { mimeFor, openFileSavedSince, openMessageFile, referencedPathIdentity, type OpenedMessageFile } from "./message-file.ts";
+import { codeExtensionOf, isCodeName } from "./code-files.ts";
+import { mimeFor, openFileSavedSince, openMessageFile, openOutsideWorkspaceMessageFile, referencedPathIdentity, type OpenedMessageFile } from "./message-file.ts";
 import type { ConversationAttachment } from "./conversation-attachments.ts";
 import type { Message } from "./store.ts";
 
@@ -25,7 +27,10 @@ export type BotAttachment = NonNullable<Message["attachments"]>[number];
 export const ATTACH_SUPPORTED_TYPES =
   "images (png, jpg, gif, webp), video (mp4, webm, mov), audio (mp3, m4a, aac, wav, ogg, opus, flac), " +
   "pdf, Word/Excel/PowerPoint and OpenDocument files, csv, tsv, txt, md, json, rtf, " +
+  "code and config files (ts, tsx, js, jsx, py, go, rs, java, c, cpp, css, sql, sh, yaml, toml and the like), " +
   "and archives (zip, rar, 7z, tar, gz, tgz, bz2, xz)";
+
+const CODE_MIME = "text/plain; charset=utf-8";
 
 function statusError(status: number, message: string): Error & { status: number } {
   return Object.assign(new Error(message), { status });
@@ -65,6 +70,11 @@ export interface SaveBotAttachmentInput {
   guest?: { root: string; host: string };
   /** A file this turn saved outside the roots, at a place the person named: one copied file, never a folder or a link grant. */
   savedThisTurn?: { since: number; refuse: readonly string[] };
+  /** A Full-access turn on a self-hosted install: any other readable file by its absolute path, with the refusals of an
+   * owner's outside link (hidden folders, secret files, these app-data folders). */
+  anyReadable?: readonly string[];
+  /** Told when the file was opened through `anyReadable`, so the caller rechecks that reach before publishing it. */
+  onOutsideRead?: () => void;
   /** Store the copy under a name made from its bytes, so the same file passed between bots again is kept once. */
   byContent?: boolean;
   /** The conversation's inbox of files other bots passed it: a place the bot may also send from, read without
@@ -111,7 +121,7 @@ async function sha256Of(file: OpenedMessageFile): Promise<string> {
 /** Only the roots' outside_workspace refusal falls through, so a missing or oversized file in the folder says exactly that.
  * Opened at the store's limit, not the preview one: the copy streams, and a person may send the same size. A path the
  * roots do not hold is tried in the conversation's inbox before anything else. */
-async function openSource(path: string, roots: readonly string[], savedThisTurn: SaveBotAttachmentInput["savedThisTurn"], inbox: InboxRead | undefined, attached?: () => readonly ConversationAttachment[]): Promise<OpenedMessageFile> {
+async function openSource(path: string, roots: readonly string[], savedThisTurn: SaveBotAttachmentInput["savedThisTurn"], inbox: InboxRead | undefined, attached?: () => readonly ConversationAttachment[], anyReadable?: readonly string[], onOutsideRead?: () => void): Promise<OpenedMessageFile> {
   const href = sourceFileLink(path);
   try {
     return await openMessageFile(href, roots, FILE_MAX_BYTES);
@@ -121,8 +131,17 @@ async function openSource(path: string, roots: readonly string[], savedThisTurn:
     if (received) return { ...received, mime: mimeFor(received.name) };
     const stored = outside || status === 404 ? await openAttached(path, attached) : null;
     if (stored) return stored;
-    if (!savedThisTurn || !outside) throw error;
-    return openFileSavedSince(href, savedThisTurn, FILE_MAX_BYTES);
+    if (!outside) throw error;
+    // The saved-this-turn rule first: a file it allows does not depend on Full access, so a later drop to Edits keeps it.
+    if (savedThisTurn && !anyReadable) return openFileSavedSince(href, savedThisTurn, FILE_MAX_BYTES);
+    if (!anyReadable) throw error;
+    if (savedThisTurn) {
+      const saved = await openFileSavedSince(href, savedThisTurn, FILE_MAX_BYTES).catch(() => null);
+      if (saved) return saved;
+    }
+    const opened = await openOutsideWorkspaceMessageFile(href, anyReadable, FILE_MAX_BYTES);
+    onOutsideRead?.();
+    return opened;
   }
 }
 
@@ -173,7 +192,7 @@ async function openBotFile(input: Omit<SaveBotAttachmentInput, "name" | "byConte
   // A bot with a VM works in it: a relative path means its VM workspace first.
   const roots = input.guest ? [input.guest.host, ...input.roots] : input.roots;
   // A VM turn's tools never wrote to the host, so it gets roots only.
-  return openSource(guestHost ?? requested, roots, input.guest ? undefined : input.savedThisTurn, guestHost ? undefined : input.inbox, guestHost ? undefined : input.attached);
+  return openSource(guestHost ?? requested, roots, input.guest ? undefined : input.savedThisTurn, guestHost ? undefined : input.inbox, guestHost ? undefined : input.attached, input.guest ? undefined : input.anyReadable, input.onOutsideRead);
 }
 
 /** A bot's own file read whole, by the same rule as attach_file, for a tool that sends it on (an email attachment). */
@@ -189,7 +208,8 @@ export async function readBotFile(input: Omit<SaveBotAttachmentInput, "name" | "
 export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<SavedBotAttachment> {
   const file = await openBotFile(input);
   try {
-    const mime = mimeFor(file.name);
+    const code = isCodeName(file.name);
+    const mime = code ? CODE_MIME : mimeFor(file.name);
     const name = displayNameFor(input.name, file.name);
     const imageExtension = extensionForMime(mime), fileExtension = extensionForFileMime(mime);
     if (imageExtension && file.bytes > IMAGE_MAX_BYTES) throw statusError(413, `image exceeds ${IMAGE_MAX_BYTES} bytes`);
@@ -209,7 +229,8 @@ export async function saveBotAttachment(input: SaveBotAttachmentInput): Promise<
       const saved = await saveFile(file.handle.createReadStream({ start: 0, autoClose: false }), name || basename(file.name), mime, {
         expectedBytes: file.bytes, ...(uploadId ? { uploadId } : {}),
       });
-      return { attachment: { kind: "file", path: saved.path, mime: saved.mime, name: saved.name, source: file.path }, bytes: saved.bytes, ...content };
+      const shown = code ? sanitizeSharedFileName(isCodeName(name) ? name : `${name}.${codeExtensionOf(file.name)}`, "") : saved.name;
+      return { attachment: { kind: "file", path: saved.path, mime: saved.mime, name: shown, source: file.path }, bytes: saved.bytes, ...content };
     };
     return await (uploadId ? oneAtATime(uploadId, store) : store());
   } finally {
@@ -296,4 +317,16 @@ export async function attachForTurn<S>(
       if (saved !== undefined) hooks.discard(saved);
     }
   }
+}
+
+/** The Full-access reach of one attach_file call: `grant` reads the level when the save starts, `opened` marks a save that
+ * came through that reach, and `holds` asks again before publishing only for such a save, so a file from outside the
+ * bot's folders is not published after its conversation left Full, while one from its own folders still is.
+ * Security: never where turns run in the bot box (`boxed`). The server opens the file with its own rights, which reach
+ * what the box hides from the bot (/etc, /proc/<pid>/environ, other bots' folders); only an unboxed Full-access bot,
+ * whose shell already reads as the server does, gains nothing from it. */
+export function outsideReachGate(full: () => boolean, boxed: () => boolean): { grant: () => boolean; opened: () => void; holds: () => boolean } {
+  let used = false;
+  const reach = () => !boxed() && full();
+  return { grant: reach, opened: () => { used = true; }, holds: () => !used || reach() };
 }

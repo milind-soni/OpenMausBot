@@ -85,10 +85,10 @@ it("passes a file to a teammate in another folder, and brings back the file it a
 }), 60_000);
 
 it("refuses a file outside the sender's folders, an unsupported type and too many files, and sends nothing", () => fixture(async f => {
-  f.own(f.sender.id, "run.sh", "echo hi");
+  f.own(f.sender.id, "run.exe", "echo hi");
   f.own(f.sender.id, "brief.txt", "kept");
   const send = (files: string[]) => ({ arguments: { bot_ids: [f.teammate.id], message: "Read these.", files }, expectError: true });
-  f.plan[f.sender.id] = { steps: [send(["/etc/hosts"]), send(["run.sh"]), send(["missing.txt"]), send(["a", "b", "c", "d", "e", "f"])], reply: "Nothing was sent" };
+  f.plan[f.sender.id] = { steps: [send(["/etc/hosts"]), send(["run.exe"]), send(["missing.txt"]), send(["a", "b", "c", "d", "e", "f"])], reply: "Nothing was sent" };
   f.plan[f.teammate.id] = { reply: "Should not run" };
 
   await f.start();

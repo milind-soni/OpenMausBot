@@ -57,7 +57,7 @@ export interface RunState {
 }
 
 /** What the run waits on: the bot's own step or answer, teammates' replies, or the bot fixing a failed step. */
-export type HandedType = "ai_step" | "decide" | "missing_case" | "teammates" | "review" | "missing_bot" | "check" | "failed";
+export type HandedType = "ai_step" | "decide" | "missing_case" | "teammates" | "review" | "missing_bot" | "check" | "failed" | "job";
 
 /** The run's answer, in the statuses of the workflow tools agents already know: ok, needs_input or cancelled; a failed
  * step is ok:false with the step named. */
@@ -87,7 +87,25 @@ export interface RunEnvelope {
 
 export type ExecResult = { ok: true; output: unknown } | { ok: false; error: string; tooLarge?: true };
 
+/** How a long command started in the background on the cloud computer stands. `lost`: it ended without leaving its exit
+ * code (the computer restarted or slept under it). `unreachable`: nothing could be told this time; ask again later. */
+export type JobStatus =
+  | { state: "running" }
+  | { state: "finished"; exitCode: number; stdout: string; stderr: string }
+  | { state: "lost"; error: string }
+  | { state: "unreachable"; error: string };
+export type JobFinished = Extract<JobStatus, { state: "finished" }>;
+
+/** Script burgers' long commands on the cloud computer: started once in the background, then checked on until they end.
+ * `dir` names the job's own folder there, where it leaves its exit code and output for when the computer forgets it. */
+export interface JobExecutors {
+  start(input: { command: string; dir: string; env: Record<string, string>; signal: AbortSignal }): Promise<{ ok: true; processId: string } | { ok: true; finished: JobFinished } | { ok: false; error: string }>;
+  status(input: { processId: string; dir: string; waitSeconds: number; signal: AbortSignal }): Promise<JobStatus>;
+}
+
 export interface StepExecutors extends Partial<DelegateExecutors> {
+  /** Script burgers' `vm.job`. */
+  job?: JobExecutors;
   shell(input: { command: string; cwd?: string; env: Record<string, string>; stdin?: string; where: "bot" | "vm"; tool: string; signal: AbortSignal; maxBytes: number }): Promise<ExecResult>;
   app(input: { app: string; tool: string; args: Record<string, unknown>; account?: string; signal: AbortSignal; maxBytes: number }): Promise<ExecResult>;
   browser(input: { url: string; where?: "browser" | "vm"; signal: AbortSignal }): Promise<ExecResult>;

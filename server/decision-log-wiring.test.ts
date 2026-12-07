@@ -105,13 +105,13 @@ posixOnly("authorization decisions are logged", () => {
       JSON.stringify({
         instances: {
           grok: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "permission" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "permission" },
             config: { cli: FAKE_CLI, fullAuto: false },
           },
           grokq: {
-            driver: "grokAgent",
-            environment: { FAKE_ACP_MODE: "question" },
+            driver: "customAcp",
+            environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "question" },
             config: { cli: FAKE_CLI, fullAuto: false },
           },
         },

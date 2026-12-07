@@ -163,7 +163,7 @@ describe("new bot default: one ranking with the welcome, tested AIs first", () =
   const ready = (instanceId: string, driverKind: string, model: string, snapshot: Partial<ProviderSnapshot> = {}): SelectableInstance => ({
     instanceId, driverKind, snapshot: { state: "available", authenticated: true, ...snapshot }, models: { default: model, options: [{ id: model, label: model }] },
   });
-  const grok = ready("grok", "grokAgent", "grok-default");
+  const grok = ready("grok", "grokBuild", "grok-default");
   const kimi = ready("kimi", "kimiAgent", "kimi-default");
   const chatgpt = ready("chatgpt", "codex", "gpt-default", { chatgptPlan: true });
   const claudeReady = ready("claude", "claudeAgent", "claude-default");

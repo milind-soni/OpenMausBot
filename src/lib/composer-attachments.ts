@@ -228,6 +228,16 @@ export function isImageFile(file: { type: string; size?: number }): boolean {
   );
 }
 
+/** A chat-only session may not read the engine list at all: an empty list is unknown, not a no, so the server decides
+ * whether the turn takes the image. A listed engine that does not take images is a no. */
+export function instanceTakesImages(
+  instances: readonly { instanceId: string; capabilities?: { images?: boolean } }[],
+  instanceId: string | undefined,
+): boolean {
+  const instance = instanceId ? instances.find((candidate) => candidate.instanceId === instanceId) : undefined;
+  return instance ? instance.capabilities?.images === true : instances.length === 0;
+}
+
 /** Items first: Chromium on macOS exposes screenshots via items while clipboardData.files may stay empty. */
 export function clipboardImageFiles(
   clipboardData: {

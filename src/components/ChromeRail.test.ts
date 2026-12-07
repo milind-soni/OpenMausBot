@@ -8,13 +8,13 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
-it("the window's own rail wears the skin of the page beside it, never keeping it as its own choice", async () => {
-  let skinOf: (skin: string) => void = () => {};
+it("the window's own rail wears the look of the page beside it, never keeping it as its own choice", async () => {
+  let lookOf: (look: { skin: string; paint: Record<string, string> }) => void = () => {};
   const places = { places: [{ id: "local", name: "This computer", color: null, kind: "computer", opens: true, active: true }, { id: "vps", name: "Office", color: null, kind: "server", opens: true }],
     add: { cloud: false, link: true, address: false } };
   const applySkin = vi.fn(async () => true);
   Object.assign(window, { ogb: { applySkin, workspaces: { places: vi.fn(async () => places), open: vi.fn(), add: vi.fn(), onChanged: () => () => {} },
-    rail: { expand: vi.fn(async () => {}), onSkin: (callback: (skin: string) => void) => { skinOf = callback; return () => {}; } } } });
+    rail: { expand: vi.fn(async () => {}), onLook: (callback: typeof lookOf) => { lookOf = callback; return () => {}; } } } });
   const { ChromeRail } = await import("./ChromeRail");
   const { refreshPlaces } = await import("@/lib/places");
   const host = document.createElement("div"); document.body.append(host);
@@ -22,12 +22,12 @@ it("the window's own rail wears the skin of the page beside it, never keeping it
   await act(async () => { await refreshPlaces(); root!.render(createElement(ChromeRail)); });
   await act(async () => { await Promise.resolve(); });
   expect(host.querySelectorAll("[data-rail-place]")).toHaveLength(2);
-  // The rail first asks which theme is worn (none here), then wears the page's skin.
-  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
-  const told = async (skin: string) => act(async () => { skinOf(skin); await new Promise((resolve) => setTimeout(resolve, 0)); });
-  await told("midnight");
+  const told = async (skin: string, paint: Record<string, string> = {}) => act(async () => { lookOf({ skin, paint }); });
+  await told("midnight", { "--color-frame": "#101418" });
   expect(document.documentElement.dataset.skin).toBe("midnight");
+  expect(document.documentElement.style.getPropertyValue("--color-frame"), "and the colours its theme painted").toBe("#101418");
   await told("<b>");
   expect(document.documentElement.dataset.skin).toBe("midnight");
+  expect(document.documentElement.style.getPropertyValue("--color-frame"), "a page beside without a theme: none left over").toBe("");
   expect(applySkin, "the page's choice, never sent back to main as this one's").not.toHaveBeenCalled();
 });

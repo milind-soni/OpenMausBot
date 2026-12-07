@@ -12,6 +12,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { Store } from "../store.ts";
 import { createBoardDispatcher, type BoardBrief } from "./dispatcher.ts";
 import { createBoard } from "./host.ts";
+import { isOpen } from "./state.ts";
 
 /** Brief text of the item's first line the bot is handed; the whole thread is in its context anyway. */
 const BRIEF_TEXT_MAX = 2_000;
@@ -40,8 +41,21 @@ export interface TeamBoardDeps {
   askPerson(botId: string, threadId: string, to: { name?: string; key?: string }, question: string, title: string): { status: number; text: string; person?: string; name?: string };
   /** A card in this thread waits on a person (person-waits.ts), which owns the thread's waiting state while it does. */
   cardWaiting(threadId: string): boolean;
+  /** The line @-tags a teammate (a person, not a bot). */
+  mentionsPerson?(text: string): boolean;
+  /** The team's departments, by name. */
+  departments?(): readonly string[];
+  /** A teammate by name or address who can see the room, or why not (team-messages.ts `personFor`). */
+  teammate?(raw: string, groupId: string): { key: string; name: string } | { error: string };
   /** Multiplies the dispatcher's waits and a later's minute; only tests set it (OMB_BOARD_TIME_SCALE, up to 1,000). */
   timeScale?: number;
+}
+
+/** A person's line in a thread whose item `bot` holds, as that bot is to read it: as it is when it names the bot, null
+ * when it talks to a teammate instead (it is theirs, not the bot's), else with the bot's @name in front. */
+export function lineForHolder(text: string, bot: { name: string }, mentionsPerson: (text: string) => boolean): string | null {
+  if (resolveMentions(text, [bot]).bots.length > 0) return text;
+  return mentionsPerson(text) ? null : `@${bot.name} ${text}`;
 }
 
 export function createTeamBoard(deps: TeamBoardDeps) {
@@ -76,6 +90,7 @@ export function createTeamBoard(deps: TeamBoardDeps) {
   const dispatcher = createBoardDispatcher({
     board, on, timeScale: scale,
     roomBots: memberBots,
+    departmentOf: (botId) => store.bot(botId)?.section ?? "",
     botFree: deps.botFree,
     // A person's line queued behind a running turn starts the next one there: the thread is still at work.
     threadWorking: (groupId, threadId) => deps.threadWorking(groupId, threadId) || queuedChannelSends(threadId) > 0,
@@ -114,8 +129,8 @@ export function createTeamBoard(deps: TeamBoardDeps) {
     const item = board.get(threadId);
     const bot = item?.holder ? store.bot(item.holder.botId) : null;
     if (!item || item.groupId !== groupId || !states.includes(item.state) || !bot || bot.hidden || !memberBots(groupId)?.includes(bot.id)) return null;
-    const named = resolveMentions(text, [bot]).bots.length > 0;
-    return { text: named ? text : `@${bot.name} ${text}`, botId: bot.id };
+    const addressed = lineForHolder(text, bot, (said) => deps.mentionsPerson?.(said) ?? false);
+    return addressed === null ? null : { text: addressed, botId: bot.id };
   }
 
   const routes = createBoardRoutes({
@@ -165,6 +180,12 @@ export function createTeamBoard(deps: TeamBoardDeps) {
         return { ok: asked.status === 200, text: asked.text, ...(asked.person ? { person: asked.person, ...(asked.name ? { name: asked.name } : {}) } : {}) };
       },
       tooManyLaters: (threadId) => line(threadId, "server.board.tooManyLaters", { count: BOARD_LIMITS.latersMax }),
+      ...(deps.departments ? { departments: deps.departments } : {}),
+      ...(deps.teammate ? { person: deps.teammate } : {}),
+      tell: (botId, threadId, to, title) => {
+        const bot = store.bot(botId);
+        deps.askPerson(botId, threadId, { key: to.key }, line(threadId, "server.board.yours", { title }), line(threadId, "server.board.yoursTitle", { bot: bot?.name ?? botId, title }));
+      },
     }),
     /** A person's chat line in a room thread whose item waits on a person: addressed to the bot that asked, with the move
      * that takes the item back to work once the line is sent. Null for every other line. */
@@ -175,6 +196,11 @@ export function createTeamBoard(deps: TeamBoardDeps) {
     /** What a resent line may have been saved as: addressed to the item's bot. */
     addressed(groupId: string, threadId: string, text: string): string | null {
       return addressedTo(groupId, threadId, text, ["needs_person", "working"])?.text ?? null;
+    },
+    /** A person closed a room thread: a piece that was theirs is done. */
+    closed(threadId: string, person: string): void {
+      const item = board.get(threadId);
+      if (item?.forPerson && isOpen(item.state)) board.move(threadId, { move: "done" }, { kind: "person", person });
     },
     start(): void {
       dispatcher.start();

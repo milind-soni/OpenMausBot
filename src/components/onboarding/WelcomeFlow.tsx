@@ -1,29 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { setEmailGateDone, track } from "@/lib/analytics";
-import { cn } from "@/lib/cn";
-import { chiefStepFits, myDefaultBot, setChiefStepOpen, useViewerEmail } from "@/lib/default-bot";
-import { beatsFor, completionPatch, firstRunPatch, markWelcomeFinished, resumeBeat, showWelcome, type BeatId } from "@/lib/onboarding";
-import { clearWelcomeDraft, readWelcomeDraft, saveWelcomeDraft } from "@/lib/welcome-draft";
-import { api, useStore } from "@/state/store";
-import { ChiefIntro } from "./ChiefIntro";
-import { MeetScreen } from "./MeetScreen";
+import { offTheGrid, settleAnalyticsChoice, usageDataForcedBy, usageDataOn } from "@/lib/usage-data";
+import { saveUsageData } from "@/lib/privacy-switches";
+import { firstReplyPending } from "@/lib/corner-popup";
+import { chiefFor, createChiefPatch, meetsMausBot, myDefaultBot, stageIntro, useViewerEmail } from "@/lib/default-bot";
+import { skipWhatsNew } from "@/lib/notices";
+import { firstRunPatch, markWelcomeFinished, showWelcome } from "@/lib/onboarding";
+import type { ConfigStatus } from "@/state/config-status";
+import { api } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { aiReadyForChat, FirstAiScreen } from "./FirstAiScreen";
 import { localDesktopPage } from "./welcome-viewer";
-
-const LEAVE_MS = 100;
-const FADE_MS = 150;
-
-type Config = ReturnType<typeof useStore>["state"]["config"];
 
 /** A genuine first run on this computer's own page names the person after its account, where their profile has none
  * (never on a Cloud, a Team Cloud or a remote page). The name stays theirs to change in Settings. */
-async function nameFromComputer(config: Config, done: (config: NonNullable<Config>) => void): Promise<void> {
+async function nameFromComputer(config: ConfigStatus | null, done: (config: ConfigStatus) => void): Promise<void> {
   const bridge = window.ogb;
   if (!config || config.onboarding?.completedAt || config.profile?.name?.trim() || config.cloudHome || config.team) return;
   if (!localDesktopPage() || bridge?.remoteClient?.active) return;
   const name = await bridge?.desktopProfile?.systemName().catch(() => null);
   if (!name) return;
   try {
-    done(await api<NonNullable<Config>>("/api/config", { method: "PUT", body: JSON.stringify({ profile: { name } }), signal: AbortSignal.timeout(10_000) }));
+    done(await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ profile: { name } }), signal: AbortSignal.timeout(10_000) }));
   } catch {
   }
 }
@@ -46,104 +44,78 @@ function trapTab(event: ReactKeyboardEvent<HTMLElement>, root: HTMLElement | nul
   }
 }
 
-/** The first run: two screens, then the chat. Meeting the app (with an AI to connect when none works), then the Chief of
- * Staff over the app itself. Its end is the chat with the bot chosen there (`onDone`). */
-export function WelcomeFlow({
-  onDone,
-  replay = false,
-  initialBeat,
-  embedded = false,
-  hosted = false,
-}: {
+/** The first run lands in the chat with MausBot, the person's Chief of Staff, whose greeting arrives there. Only a
+ * computer with no AI working yet first shows one screen to connect one (FirstAiScreen). A hosted place's admin goes
+ * straight to the chat: their organization provides the AI. `onDone` gets the bot to open. */
+export function WelcomeFlow({ onDone, embedded = false, hosted = false }: {
   onDone: (botId: string | null) => void;
-  replay?: boolean;
-  initialBeat?: BeatId;
   embedded?: boolean;
   hosted?: boolean;
 }) {
-  const { state, dispatch } = useStore();
-  const maus = myDefaultBot(state.bots, useViewerEmail());
-  // A first run keeps its screen in this browser, so a reload resumes it; a replay starts over. A hosted place's
-  // browser may hold another person's draft.
-  const keepsDraft = !replay && !embedded && !hosted;
-  const beats = beatsFor({ hosted });
-  const [beat, setBeat] = useState<BeatId>(() => resumeBeat(beats, initialBeat ?? (keepsDraft ? readWelcomeDraft()?.beat : undefined)));
+  const state = useStoreSelector((s) => ({
+    bots: s.bots, instances: s.instances, config: s.config, hydrated: s.hydrated === true, firstReply: firstReplyPending(s),
+  }), sameFields);
+  const dispatch = useStoreDispatch();
+  const viewer = useViewerEmail();
   const root = useRef<HTMLDivElement>(null);
   const finishing = useRef(false);
-  const record = useRef(state.config?.onboarding);
-  record.current = state.config?.onboarding;
-
-  useEffect(() => {
-    track("onboarding_step", { step: beat, replay });
-    if (keepsDraft && !finishing.current) saveWelcomeDraft({ beat });
-  }, [beat, replay, keepsDraft]);
+  const [screen, setScreen] = useState<"chat" | "connect" | null>(null);
+  // Ticked, unless this page or the server already turned it off: showing the welcome again never undoes an opt-out.
+  const [usageData, setUsageData] = useState(() => usageDataOn());
+  const settled = state.hydrated && viewer !== undefined && (hosted || state.instances.length > 0);
+  if (settled && screen === null) setScreen(hosted || state.instances.some(aiReadyForChat) ? "chat" : "connect");
 
   // A Cloud sheet opened over the welcome never switches the window away from it (CloudAddDialog).
   useEffect(() => (embedded ? undefined : showWelcome()), [embedded]);
   useEffect(() => {
-    if (!replay && !embedded && !hosted) void nameFromComputer(state.config, (config) => dispatch({ type: "configStatus", config }));
+    if (!embedded && !hosted) void nameFromComputer(state.config, (config) => dispatch({ type: "configStatus", config }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const finish = useCallback(
-    async (reason: "completed" | "skipped", botId: string | null) => {
-      if (finishing.current) return;
-      finishing.current = true;
-      track("onboarding_completed", { reason, at: beat, replay });
-      setEmailGateDone("submitted");
-      if (!replay && !embedded) markWelcomeFinished();
-      if (keepsDraft) clearWelcomeDraft();
-      onDone(botId);
-      try {
-        const patch = replay ? completionPatch() : firstRunPatch(record.current, new Date());
-        const config = await api("/api/config", { method: "PUT", body: JSON.stringify(patch), signal: AbortSignal.timeout(10_000) });
-        dispatch({ type: "configStatus", config });
-      } catch {
-      }
-    },
-    [beat, dispatch, onDone, replay, embedded, keepsDraft, hosted],
-  );
-
-  // The first screen fades away before the Chief step comes up; a timer moves on, since a hidden window runs no
-  // animation to its end.
-  const toChief = beats.includes("chief") && chiefStepFits(state.bots, maus);
-  const leaving = useRef(false);
-  const next = useCallback(() => {
-    if (finishing.current || leaving.current) return;
-    if (!toChief) return void finish("completed", null);
-    leaving.current = true;
-    root.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LEAVE_MS, easing: "ease-in", fill: "forwards" });
-    setTimeout(() => {
-      root.current?.getAnimations().forEach((animation) => animation.cancel());
-      setBeat("chief");
-    }, LEAVE_MS);
-  }, [toChief, finish]);
-
-  const chief = beat === "chief";
   useEffect(() => {
-    if (!chief || embedded) return;
-    setChiefStepOpen(true);
-    return () => setChiefStepOpen(false);
-  }, [chief, embedded]);
-  // The scrim fades with the dialog and lets clicks through while MausBot lands.
-  const fadeScrim = useCallback(() => {
-    if (!root.current) return;
-    root.current.style.pointerEvents = "none";
-    root.current.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE_MS, fill: "forwards" });
-  }, []);
+    if (screen === "connect") track("onboarding_step", { step: "meet", replay: false });
+  }, [screen]);
+
+  const finish = useCallback((reason: "completed" | "skipped") => {
+    if (finishing.current || !settled) return;
+    finishing.current = true;
+    // Every way out keeps an answer: the box's where it was shown, else the choice so far.
+    if (screen === "connect" && !usageDataForcedBy() && !offTheGrid()) void saveUsageData(usageData, true).then((config) => { if (config) dispatch({ type: "configStatus", config }); }, () => {});
+    else settleAnalyticsChoice();
+    track("onboarding_completed", { reason, at: screen === "connect" ? "meet" : "chat", replay: false });
+    setEmailGateDone("submitted");
+    if (!embedded) markWelcomeFinished();
+    const maus = myDefaultBot(state.bots, viewer);
+    const meets = !hosted && meetsMausBot(state.bots, maus);
+    if (maus && meets) {
+      dispatch({ type: "updateBot", botId: maus.id, patch: createChiefPatch(maus, chiefFor(state.bots, maus)) });
+      stageIntro(maus.id);
+    }
+    onDone(maus && meets ? maus.id : null);
+    // Someone new (no welcome finished before, no reply yet) has no What's new to catch up on.
+    const newcomer = !state.config?.onboarding?.completedAt && state.firstReply !== false;
+    const patch = firstRunPatch(state.config?.onboarding, new Date(), newcomer ? skipWhatsNew() : []);
+    void api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify(patch), signal: AbortSignal.timeout(10_000) })
+      .then((config) => dispatch({ type: "configStatus", config }), () => {});
+  }, [settled, screen, usageData, embedded, hosted, state.bots, state.config, state.firstReply, viewer, dispatch, onDone]);
 
   useEffect(() => {
-    if (beat === "meet") root.current?.focus({ preventScroll: true });
-  }, [beat]);
+    if (screen === "chat") finish("completed");
+  }, [screen, finish]);
+  useEffect(() => {
+    if (screen === "connect") root.current?.focus({ preventScroll: true });
+  }, [screen]);
+  const connected = useCallback(() => finish("completed"), [finish]);
+  const later = useCallback(() => finish("skipped"), [finish]);
 
-  // Escape moves on as Later does; Enter on the screen itself presses Next while it can be pressed.
+  // Escape sets up later; Enter on the screen itself presses its first sign-in.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (beat === "meet" && event.key === "Escape") {
+    if (screen !== "connect") return;
+    if (event.key === "Escape") {
       event.preventDefault();
-      next();
+      later();
       return;
     }
-    if (beat === "meet" && event.key === "Enter" && event.target === root.current) {
+    if (event.key === "Enter" && event.target === root.current) {
       event.preventDefault();
       root.current.querySelector<HTMLButtonElement>("[data-primary]:not([disabled])")?.click();
       return;
@@ -154,23 +126,15 @@ export function WelcomeFlow({
   return (
     <div
       ref={root}
-      role={chief ? undefined : "dialog"}
-      aria-modal={chief ? undefined : true}
-      aria-labelledby={chief ? undefined : "welcome-title"}
+      role={screen === "connect" ? "dialog" : undefined}
+      aria-modal={screen === "connect" ? true : undefined}
+      aria-labelledby={screen === "connect" ? "welcome-title" : undefined}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      data-welcome={beat}
-      className={cn(
-        "welcome-screen flex outline-none",
-        embedded ? "relative h-full w-full" : "fixed inset-0 z-50",
-        chief ? "ui-scrim items-center justify-center p-4" : "overflow-y-auto bg-app",
-      )}
+      data-welcome={screen ?? "waiting"}
+      className={embedded ? "relative h-full w-full overflow-y-auto bg-app outline-none" : "welcome-screen fixed inset-0 z-50 overflow-y-auto bg-app outline-none"}
     >
-      {chief ? (
-        <ChiefIntro replay={replay} onLeave={fadeScrim} onDone={(botId) => void finish("completed", botId)} />
-      ) : (
-        <MeetScreen hosted={hosted} onNext={next} />
-      )}
+      {screen === "connect" && <FirstAiScreen onConnected={connected} onLater={later} usageData={usageDataForcedBy() || offTheGrid() ? null : usageData} onUsageData={setUsageData} />}
     </div>
   );
 }

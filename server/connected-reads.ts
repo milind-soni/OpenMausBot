@@ -101,7 +101,7 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 export const isAddress = (value: string): boolean => ADDRESS.test(value);
 
 /** The tool itself answered that it failed, as opposed to the relay or Composio failing around it. */
-class ToolAnswerError extends Error {}
+export class ToolAnswerError extends Error {}
 /** The connected-apps service sends an answer past its size limit as a short preview with no data: the read must ask for less. */
 class ShortenedAnswerError extends Error {}
 
@@ -142,7 +142,7 @@ export function toolData(slug: string, frame: Record<string, unknown> | null): u
     throw new Error(`${slug}: the answer was not JSON`);
   }
   if (!body) throw new Error(`${slug}: the answer was not an object`);
-  if (body.successful === false) throw new Error(String(body.error ?? `${slug} failed`).slice(0, 300));
+  if (body.successful === false) throw new ToolAnswerError(String(body.error ?? `${slug} failed`).slice(0, 300));
   const results = record(body.data)?.results;
   if (Array.isArray(results)) {
     const response = record(results.map(record).find((item) => item?.tool_slug === slug)?.response);
@@ -427,11 +427,12 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () =
 }
 
 /** The account to name per app, for apps with several connected. */
-type AppAccounts = Partial<Record<ReadApp, string>>;
+export type AppAccounts = Partial<Record<ReadApp, string>>;
 
 export interface ConnectedReadDeps {
-  /** Null when connected apps are not set up here; else which of the read apps are connected. */
-  connected(): Promise<Partial<Record<ReadApp, boolean>> | null>;
+  /** Null when connected apps are not set up here; else which of the read apps are connected, or "pending" while one is
+   * being connected and cannot be read yet. */
+  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
   /** The account to read for each app with several connected (Composio refuses a read that names none then); an app
    *  with one is left out, and its reads name no account. Asked once per session, with the bot the session reads for. */
   accounts?(botId?: string): Promise<AppAccounts>;
@@ -469,9 +470,10 @@ export interface MailBodySession extends ReadSession {
 }
 
 export interface ConnectedReads {
-  connected(): Promise<Partial<Record<ReadApp, boolean>> | null>;
-  /** `botId`: the bot the reads are for, so an account limit of its own picks the account. */
-  session(botId?: string): ReadSession;
+  connected(): Promise<Partial<Record<ReadApp, boolean | "pending">> | null>;
+  /** `botId`: the bot the reads are for, so an account limit of its own picks the account. `named`: the account to read
+   * per app, chosen by the caller; an app it leaves out reads the one the lookup picks. */
+  session(botId?: string, named?: AppAccounts): ReadSession;
 }
 
 // A 50-email page is past the connected-apps service's size limit and comes back shortened; 20 fits, and a page that
@@ -485,10 +487,10 @@ type AccountPin = { accounts?: Promise<AppAccounts> };
 
 const appOf = (slug: string): ReadApp => (slug.startsWith("GMAIL_") ? "gmail" : slug.startsWith("OUTLOOK_") ? "outlook" : "googlecalendar");
 
-export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedReads, "session"> & { session(botId?: string): MailBodySession } {
+export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedReads, "session"> & { session(botId?: string, named?: AppAccounts): MailBodySession } {
   const readTimeoutMs = deps.readTimeoutMs ?? READ_TIMEOUT_MS;
 
-  function session(botId?: string): MailBodySession {
+  function session(botId?: string, named: AppAccounts = {}): MailBodySession {
     let opened: Promise<string | undefined> | undefined;
     let accounts: Promise<AppAccounts> | undefined;
 
@@ -509,7 +511,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
     async function call(slug: string, args: Record<string, unknown>, options: { signal?: AbortSignal; gone?: (toolError: string) => boolean; shortened?: boolean; pin?: AccountPin } = {}): Promise<unknown> {
       const { gone, shortened, pin, signal = AbortSignal.timeout(readTimeoutMs) } = options;
       const app = appOf(slug);
-      let account: string | undefined;
+      let account: string | undefined = Object.hasOwn(named, app) ? named[app] : undefined;
       try {
         signal.throwIfAborted();
         opened ??= open(signal).catch((error: unknown) => {
@@ -517,17 +519,19 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
           throw error;
         });
         const transport = await opened;
-        // A failed lookup reads as the fallback (no account named, unless the bot is limited to some) and is asked again
-        // on the next read, not kept for the session.
-        const lookup = pin?.accounts ?? (accounts ??= deps.accounts?.(botId).catch((): AppAccounts => {
-          accounts = undefined;
-          return deps.fallbackAccounts?.(botId) ?? {};
-        }) ?? Promise.resolve<AppAccounts>({}));
-        if (pin) pin.accounts = lookup;
-        // The lookup counts toward this read's time limit; one that runs out is dropped so the next read asks again.
-        account = (await untilAborted(lookup, signal, () => {
-          if (accounts === lookup) accounts = undefined;
-        }))[app];
+        if (account === undefined) {
+          // A failed lookup reads as the fallback (no account named, unless the bot is limited to some) and is asked again
+          // on the next read, not kept for the session.
+          const lookup = pin?.accounts ?? (accounts ??= deps.accounts?.(botId).catch((): AppAccounts => {
+            accounts = undefined;
+            return deps.fallbackAccounts?.(botId) ?? {};
+          }) ?? Promise.resolve<AppAccounts>({}));
+          if (pin) pin.accounts = lookup;
+          // The lookup counts toward this read's time limit; one that runs out is dropped so the next read asks again.
+          account = (await untilAborted(lookup, signal, () => {
+            if (accounts === lookup) accounts = undefined;
+          }))[app];
+        }
         const answer = await deps.relay({
           jsonrpc: "2.0", id: CALL_ID, method: "tools/call",
           params: { name: MULTI_EXECUTE, arguments: { tools: [{ tool_slug: slug, arguments: args, ...(account ? { account } : {}) }] } },

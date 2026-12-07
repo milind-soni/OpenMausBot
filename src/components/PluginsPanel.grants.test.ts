@@ -33,6 +33,7 @@ vi.mock("@/lib/connected-apps", () => ({
   preloadConnectedApps: vi.fn(async () => ({ services: fixture.services, authoritative: true })),
   connectorStatusMemory: () => null,
   rememberConnectorStatus: () => {},
+  ownAppsPossible: () => false,
 }));
 vi.mock("@/lib/connected-apps-cache", () => ({ readCachedInventory: () => null, writeCachedInventory: () => {} }));
 vi.mock("@/lib/connector-oauth", () => ({

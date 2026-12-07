@@ -5,12 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Group, GroupTask } from "@/state/store";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), find: vi.fn() }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), find: vi.fn(), team: false }));
 vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("@/state/api")>()), api: vi.fn(() => new Promise(() => {})) }));
 vi.mock("@/lib/chat-find", async (original) => ({ ...(await original<typeof import("@/lib/chat-find")>()), requestChatFind: fixture.find }));
 vi.mock("@/state/store", async (original) => {
   const real = await original<typeof import("@/state/store")>();
-  return { ...real, useStore: () => ({ state: { ...real.initialState, config: { rooms: { turnTimeoutMinutes: 5 } } }, dispatch: fixture.dispatch }) };
+  return { ...real, useStore: () => ({ state: { ...real.initialState, config: { rooms: { turnTimeoutMinutes: 5 }, ...(fixture.team ? { team: { id: "acme", name: "Acme" } } : {}) } }, dispatch: fixture.dispatch }) };
 });
 vi.mock("@/state/store-ref", () => ({ useStoreRef: () => ({ dispatch: fixture.dispatch, state: () => ({}) }) }));
 
@@ -33,6 +33,22 @@ const open = () => {
 const menuItem = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("[data-thread-overlay] button")].find((button) => button.textContent?.trim() === label);
 
 describe("the heading of a room thread beside its feed", () => {
+  it("on a team, says who reads the thread only when its room's own header is not beside it", () => {
+    fixture.team = true;
+    try {
+      for (const roomShown of [true, false]) {
+        root = createRoot(document.body.appendChild(document.createElement("header")));
+        act(() => root!.render(createElement(ThreadPanelHeading, { group, task, messages: [], working: false, onClose: vi.fn(), roomShown })));
+        expect(document.querySelectorAll("[data-room-audience]").length, `room shown: ${roomShown}`).toBe(roomShown ? 0 : 1);
+        act(() => root!.unmount());
+        document.body.innerHTML = "";
+      }
+    } finally {
+      fixture.team = false;
+      root = null;
+    }
+  });
+
   it("says where its piece of work stands after the room's name, and nothing for a thread that is not one", () => {
     show({ kind: "needs", label: "Needs Mira" });
     expect(document.querySelector("header p")!.textContent).toBe("Launch room · Needs Mira");

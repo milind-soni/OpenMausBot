@@ -121,7 +121,7 @@ export interface PhonePushOptions {
   dataDir: string;
   access: () => PhonePushAccess | null;
   enabled: () => boolean;
-  /** Whether this phone holds a live event stream right now. */
+  /** Whether this phone holds an event stream it is reading right now. */
   live: (key: string) => boolean;
   /** The room a notification came out of, for its name. */
   room: (notification: PushableNotification) => { id: string; name: string } | undefined;

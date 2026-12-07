@@ -366,7 +366,7 @@ function liveRowOf(item: LiveReplyItem, speaker?: LiveSpeaker): Message | null {
   const from = speaker?.(item.botId);
   let row = rowCache.get(item);
   if (!row || row.text !== text || !sameSpeaker(row.message.from, from)) {
-    row = { text, message: { id: `${LIVE_ID}${item.key}`, role: "bot", kind: "text", text, at: item.at, ...(item.turnId ? { turnId: item.turnId } : {}), ...(from ? { from } : {}) } as Message };
+    row = { text, message: { id: `${LIVE_ID}${item.key}`, role: "bot", kind: "text", text, at: item.at, ...(item.itemId ? { itemId: item.itemId } : {}), ...(item.turnId ? { turnId: item.turnId } : {}), ...(from ? { from } : {}) } };
     rowCache.set(item, row);
   }
   return row.message;
@@ -439,7 +439,7 @@ function standInFor(shape: LiveRowShape, speaker?: LiveSpeaker): Message | null 
   if (!shape.shown) return null;
   const from = speaker?.(shape.botId);
   let row = standIns.get(shape);
-  if (!row || !sameSpeaker(row.from, from)) standIns.set(shape, (row = { id: `${LIVE_ID}${shape.key}`, role: "bot", kind: "text", text: shape.harness, at: shape.at, ...(shape.turnId ? { turnId: shape.turnId } : {}), ...(from ? { from } : {}) } as Message));
+  if (!row || !sameSpeaker(row.from, from)) standIns.set(shape, (row = { id: `${LIVE_ID}${shape.key}`, role: "bot", kind: "text", text: shape.harness, at: shape.at, ...(shape.itemId ? { itemId: shape.itemId } : {}), ...(shape.turnId ? { turnId: shape.turnId } : {}), ...(from ? { from } : {}) }));
   return row;
 }
 

@@ -39,6 +39,10 @@ async function main() {
     writeFileSync(terminal, `#!/bin/sh\necho "$@" > ${JSON.stringify(receipt)}\n`);
     chmodSync(terminal, 0o755);
 
+    // The hand-off only offers a .deb command where apt-get exists; it never runs it, so a stand-in will do.
+    const aptGet = (folder) => { writeFileSync(join(folder, "apt-get"), "#!/bin/sh\nexit 1\n"); chmodSync(join(folder, "apt-get"), 0o755); };
+    aptGet(workspace);
+
     clipboard.writeText("something else entirely");
     process.env.PATH = workspace;
     const result = await handOff([staged]);
@@ -51,6 +55,7 @@ async function main() {
     if (result.command === expected) say("hand-off-returned-the-command");
 
     const empty = mkdtempSync(join(tmpdir(), "omb-handoff-empty-"));
+    aptGet(empty);
     clipboard.writeText("something else entirely");
     process.env.PATH = empty;
     const withoutTerminal = await handOff([staged]);

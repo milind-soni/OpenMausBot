@@ -13,10 +13,15 @@ const NOW = 1_700_000_010_000; // 10 s into a 30 s step
 const DASHBOARD = { url: "https://example.com/dashboard?session=abc", html: "<title>Dashboard</title><h1>Welcome back</h1>" };
 
 let page: FakeLoginPage | null = null;
-afterEach(() => { page?.close(); page = null; });
+const embeddedPages: FakeLoginPage[] = [];
+afterEach(() => {
+  page?.close();
+  page = null;
+  for (const frame of embeddedPages.splice(0)) frame.close();
+});
 
 type Login = Partial<LoginPlace> & { id?: string; host?: string; username: string; password?: string; totp?: TotpKey | null };
-function setup(url: string, html: string, saved: Login[], options: { submit?: boolean } = {}) {
+function setup(url: string, html: string, saved: Login[], options: { submit?: boolean; frames?: FillLoginDeps["frames"]; afterSleep?: (now: number) => void } = {}) {
   page = new FakeLoginPage(url, html);
   const remembered: Array<[string, string]> = [];
   const logins = saved.map((login, index): FillCandidate => ({
@@ -28,12 +33,13 @@ function setup(url: string, html: string, saved: Login[], options: { submit?: bo
   let clock = NOW;
   const deps: FillLoginDeps = {
     engine: (args) => page!.engine(args),
+    frames: options.frames,
     insertText: (text) => page!.insertText(text),
     press: (key) => page!.press(key),
     click: (selector) => page!.click(selector),
     remember: (value, kind) => { remembered.push([kind, value]); },
     now: () => clock,
-    sleep: async (ms) => { clock += ms; },
+    sleep: async (ms) => { clock += ms; options.afterSleep?.(clock); },
   };
   const fill = (username?: string) => fillLogin({
     username, submit: options.submit,
@@ -41,6 +47,21 @@ function setup(url: string, html: string, saved: Login[], options: { submit?: bo
     available: async () => logins.map(({ site, hosts, exactHost, username: name }) => ({ site, hosts, exactHost, username: name })),
   }, deps);
   return { page, fill, remembered };
+}
+
+function embedded(url: string, { declaredUrl = url, origin = new URL(url).origin, parentId = null, id = "login" }: {
+  declaredUrl?: string; origin?: string; parentId?: string | null; id?: string;
+} = {}) {
+  const page = new FakeLoginPage(url, LOGIN_FORM);
+  embeddedPages.push(page);
+  const window = page.window;
+  Object.defineProperty(window, "origin", { value: origin });
+  return { page, frame: {
+    id, parentId, url: declaredUrl,
+    evaluate: async (script: string) => page.window === window ? window.eval(script) as unknown : null,
+    gone: async () => page.window !== window,
+    click: async (selector: string) => page.click(selector),
+  } };
 }
 
 function expectNoSecret(outcome: unknown, current: FakeLoginPage, secrets: string[]) {
@@ -131,6 +152,220 @@ describe("fill_login fills and submits in one call", () => {
 });
 
 describe("a login fills on its own site, and nowhere else", () => {
+  it("fills the authorized iframe and holds the embedding tab until the password is cleared", async () => {
+    const child = embedded("https://accounts.example.com/login");
+    const { page, fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], { submit: false, frames: async () => [child.frame] });
+    const result = await fill();
+    expect(result).toMatchObject({ ok: true, filled: ["username", "password"], held: { url: "https://app.example.com/login", wholeTab: true, ms: SECRET_HOLD_MS } });
+    expect(child.page.state).toMatchObject({ email: "alice@example.com", password: PASSWORD });
+    expect(page.typed).toEqual([]);
+    expectNoSecret(result, page, [PASSWORD]);
+    await result.held?.clear?.();
+    expect(child.page.field("#password").value).toBe("");
+  });
+
+  it("waits for a displayed iframe's login fields to load", async () => {
+    const child = embedded("https://accounts.example.com/login");
+    let ready = false;
+    const { fill } = setup("https://app.example.com/login", `<iframe title="Sign in"></iframe>`,
+      [{ host: "example.com", username: "alice@example.com" }], {
+        submit: false,
+        frames: async () => ready ? [child.frame] : [],
+        afterSleep(now) { ready = now >= NOW + 5_000; },
+      });
+
+    const result = await fill();
+
+    expect(result).toMatchObject({ ok: true, filled: ["username", "password"] });
+    expect(child.page.state).toMatchObject({ email: "alice@example.com", password: PASSWORD });
+  });
+
+  it("waits for the next iframe step when the live region announces loading", async () => {
+    const child = embedded("https://accounts.example.com/login");
+    const doc = child.page.window.document;
+    doc.body.innerHTML = `<main><input name="account" autocomplete="username"><button>Continue</button><div aria-live="polite"></div></main>`;
+    doc.querySelector("button")!.addEventListener("click", () => {
+      doc.querySelector("[aria-live]")!.textContent = "Loading...";
+    });
+    const { page, fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], {
+        frames: async () => [child.frame],
+        afterSleep(now) {
+          if (now < NOW + 500 || !doc.querySelector("[aria-live]")?.textContent) return;
+          doc.body.innerHTML = `<main><input name="password" type="password"><button>Sign in</button></main>`;
+          doc.querySelector("button")!.addEventListener("click", () => {
+            doc.body.innerHTML = "<h1>Signed in</h1>";
+          });
+        },
+      });
+
+    const result = await fill();
+
+    expect(result).toMatchObject({ ok: true, filled: ["username", "password"] });
+    expect(child.page.state).toEqual({ account: "alice@example.com", password: PASSWORD });
+    expect(doc.querySelector("h1")?.textContent).toBe("Signed in");
+    expect(page.typed).toEqual([]);
+    expect(child.page.clicked).toHaveLength(2);
+    expectNoSecret(result, page, [PASSWORD]);
+  });
+
+  it.each([true, false])("rechecks the origin of a replacement iframe (allowed: %s)", async (allowed) => {
+    const first = embedded("https://accounts.example.com/username", { id: "first" });
+    const second = embedded(allowed ? "https://accounts.example.com/password" : "https://unrelated.test/password", { id: "next" });
+    const doc = first.page.window.document;
+    doc.body.innerHTML = `<input autocomplete="username"><button>Continue</button>`;
+    let replaced = false;
+    first.frame.gone = async () => replaced;
+    const evaluate = first.frame.evaluate;
+    first.frame.evaluate = async (script) => replaced ? null : evaluate(script);
+    doc.querySelector("button")!.addEventListener("click", () => { replaced = true; });
+    const next = second.page.window.document;
+    next.querySelector("form")!.addEventListener("submit", (event) => {
+      event.preventDefault();
+      next.body.innerHTML = "<h1>Signed in</h1>";
+    });
+    const { page, fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], {
+        frames: async () => replaced ? [second.frame] : [first.frame],
+      });
+
+    const result = await fill();
+
+    expect(result.ok).toBe(allowed);
+    expect(result.filled).toEqual(allowed ? ["username", "password"] : ["username"]);
+    expect(first.page.clicked).toHaveLength(1);
+    expect(second.page.clicked).toHaveLength(allowed ? 1 : 0);
+    expect(second.page.state.password).toBe(allowed ? PASSWORD : undefined);
+    if (!allowed) expect(result.text).toContain("did not show a next sign-in step");
+    expectNoSecret(result, page, [PASSWORD]);
+  });
+
+  it("uses one outcome wait and reports an unchanged embedded submission as unconfirmed", async () => {
+    const child = embedded("https://accounts.example.com/login");
+    let end = NOW;
+    const { fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], {
+        frames: async () => [child.frame],
+        afterSleep: (time) => { end = time; },
+      });
+
+    const result = await fill();
+
+    expect(end - NOW).toBe(8_000);
+    expect(child.page.clicked).toHaveLength(1);
+    expect(result).toMatchObject({ ok: false, filled: ["username", "password"] });
+    expect(result.text).toContain("did not show a next sign-in step");
+    expect(child.page.field("#password").value).toBe("");
+  });
+
+  it("finds a password input replaced during account entry and submits only the completed form", async () => {
+    const child = embedded("https://accounts.example.com/login");
+    const doc = child.page.window.document;
+    doc.querySelector("#email")!.addEventListener("input", () => {
+      doc.querySelector("#password")!.outerHTML = '<input id="password" name="password" type="password" autocomplete="current-password">';
+    }, { once: true });
+    const submissions: string[] = [];
+    doc.querySelector("form")!.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submissions.push(child.page.field("#password").value);
+      if (submissions[0] === PASSWORD) doc.body.innerHTML = "<h1>Signed in</h1>";
+    });
+    const { fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], { frames: async () => [child.frame] });
+
+    expect(await fill()).toMatchObject({ ok: true, filled: ["username", "password"] });
+    expect(submissions).toEqual([PASSWORD]);
+  });
+
+  it.each(["ready", "disabled", "reset"] as const)("handles an embedded submit control that starts disabled (%s)", async (outcome) => {
+    const child = embedded("https://accounts.example.com/login");
+    const doc = child.page.window.document;
+    const button = doc.querySelector("button")!;
+    button.disabled = true;
+    let submissions = 0;
+    doc.querySelector("form")!.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submissions++;
+      doc.body.innerHTML = "<h1>Signed in</h1>";
+    });
+    const { page, fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], {
+        frames: async () => [child.frame],
+        afterSleep(now) {
+          if (outcome === "disabled" || now < NOW + 500) return;
+          if (outcome === "reset") child.page.field("#password").value = "";
+          button.disabled = false;
+        },
+      });
+
+    const result = await fill();
+    expect(submissions).toBe(outcome === "ready" ? 1 : 0);
+    expect(page.pressed).toEqual([]);
+    if (outcome === "disabled") expect(result.text).toContain("could not submit this form");
+    if (outcome === "reset") expect(result.text).toContain("reset a login field before submission");
+  });
+
+  it("does not claim progress if an iframe switches back to asking for a username", async () => {
+    const child = embedded("https://accounts.example.com/login");
+    const doc = child.page.window.document;
+    doc.querySelector("form")!.addEventListener("submit", (event) => {
+      event.preventDefault();
+      doc.body.innerHTML = `<input autocomplete="username"><button>Continue</button>`;
+    });
+    const { fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], {
+        frames: async () => [child.frame],
+      });
+
+    const result = await fill();
+
+    expect(child.page.clicked).toHaveLength(1);
+    expect(result).toMatchObject({ ok: false, filled: ["username", "password"] });
+    expect(result.text).toContain("did not show a next sign-in step");
+  });
+
+  it("keeps the fields marked if the embedded password could not be cleared", async () => {
+    const child = embedded("https://accounts.example.com/login");
+    const evaluate = child.frame.evaluate;
+    let failClear = true;
+    child.frame.evaluate = async (script) => {
+      if (failClear && script.includes("let cleared = 0")) throw new Error("Frame did not answer");
+      return evaluate(script);
+    };
+    const { fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], { submit: false, frames: async () => [child.frame] });
+    const result = await fill();
+
+    await expect(result.held?.clear?.()).rejects.toThrow("Could not clear the embedded login");
+    expect(child.page.field("#password").value).toBe(PASSWORD);
+    failClear = false;
+    await result.held?.clear?.();
+    expect(child.page.field("#password").value).toBe("");
+  });
+
+  it.each([
+    ["an unrelated host", "https://other.test/login", "https://other.test/login", "https://other.test"],
+    ["a document that moved", "https://other.test/login", "https://accounts.example.com/login", "https://other.test"],
+    ["an opaque origin", "https://accounts.example.com/login", "https://accounts.example.com/login", "null"],
+  ])("does not fill an iframe with %s", async (_description, url, declaredUrl, origin) => {
+    const child = embedded(url, { declaredUrl, origin });
+    const { fill, remembered } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], { frames: async () => [child.frame] });
+    expect(await fill()).toMatchObject({ ok: false, filled: [] });
+    expect(remembered).toEqual([]);
+    expect(child.page.field("#password").value).toBe("");
+  });
+
+  it("checks the iframe's ancestors before looking for login fields", async () => {
+    const outer = embedded("https://other.test/login", { id: "outer" });
+    const login = embedded("https://accounts.example.com/login", { parentId: "outer" });
+    const { fill } = setup("https://app.example.com/login", "<h1>Sign in</h1>",
+      [{ host: "example.com", username: "alice@example.com" }], { frames: async () => [outer.frame, login.frame] });
+    expect(await fill()).toMatchObject({ ok: false, filled: [] });
+    expect(login.page.field("#password").value).toBe("");
+  });
+
   it.each([
     ["a subdomain", "https://accounts.example.com/login"],
     ["www", "https://www.example.com/login"],

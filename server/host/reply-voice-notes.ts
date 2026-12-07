@@ -42,7 +42,7 @@ export interface ReplyVoiceNoteDeps {
   speak(cfg: AppConfig, text: string, voice?: string): Promise<{ bytes: Uint8Array | Buffer; mime: string }>;
   save(bytes: Buffer, mime: string): { path: string; mime: string };
   remove(path: string): void;
-  redact(text: string): string;
+  redact(text: string, botId?: string): string;
   /** The language a line in this conversation is written in. */
   language(threadId: string): string | undefined;
 }
@@ -95,7 +95,7 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     const reply = (said.findLast((message) => message.turnTerminal) ?? said.at(-1))?.text ?? "";
     const failure = failureWords(turn);
     const words = failure
-      ? endedTurnNoteWords(reply, serverLine(deps.language(turn.threadId), "server.voice.turnEnded", { reason: deps.redact(failure) }))
+      ? endedTurnNoteWords(reply, serverLine(deps.language(turn.threadId), "server.voice.turnEnded", { reason: deps.redact(failure, turn.bot.id) }))
       : replyNoteWords(reply);
     if (!words) return;
     if (!deps.voiceReady(cfg, turn.bot.voice)) return tellOnce(turn.bot, turn.threadId, "server.voice.noNoteNoVoice");
@@ -107,7 +107,7 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
       return tellOnce(turn.bot, turn.threadId, "server.voice.noNoteFailed", { reason: (error instanceof Error ? error.message : String(error)).slice(0, 200) });
     }
     if (lines().some(audio)) return deps.remove(saved.path);
-    landTurnFiles(deps.store, { threadId: turn.threadId, turnId: turn.turnId }, [{ kind: "audio", path: saved.path, mime: saved.mime, text: deps.redact(words) }],
+    landTurnFiles(deps.store, { threadId: turn.threadId, turnId: turn.turnId }, [{ kind: "audio", path: saved.path, mime: saved.mime, text: deps.redact(words, turn.bot.id) }],
       (line) => deps.store.appendMessage(turn.threadId, line));
   }
 

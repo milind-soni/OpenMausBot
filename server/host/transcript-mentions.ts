@@ -30,20 +30,22 @@ try {
 const MAX_WORDS = 200;
 const TIMEOUT_MS = 120_000;
 
-/** Runs the worker once; rejects on any failure. */
+/** Runs the worker once; rejects on any failure. The answer is taken when the worker exits, not when it posts: the worker
+ * closes messages.db after it posts, so a caller that removes the folder on the answer could meet the open file. */
 function ask<T>(workerData: Record<string, unknown>, pick: (reply: Record<string, unknown>) => T | undefined): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const worker = new Worker(WORKER, { eval: true, workerData, execArgv: [] });
+    let reply: Record<string, unknown> | undefined;
     const timer = setTimeout(() => { void worker.terminate(); reject(new Error("reading the transcripts took too long")); }, TIMEOUT_MS);
-    worker.once("message", (reply: Record<string, unknown>) => {
+    worker.once("message", (message: Record<string, unknown>) => { reply = message; });
+    worker.once("error", (error) => { clearTimeout(timer); reject(error); });
+    worker.once("exit", (exitCode) => {
       clearTimeout(timer);
-      void worker.terminate();
-      const value = reply.error === undefined ? pick(reply) : undefined;
-      if (value === undefined) reject(new Error(typeof reply.error === "string" ? reply.error : "no answer"));
+      if (exitCode !== 0) return reject(new Error(`stopped (${exitCode})`));
+      const value = reply && reply.error === undefined ? pick(reply) : undefined;
+      if (value === undefined) reject(new Error(typeof reply?.error === "string" ? reply.error : "no answer"));
       else resolve(value);
     });
-    worker.once("error", (error) => { clearTimeout(timer); reject(error); });
-    worker.once("exit", (exitCode) => { clearTimeout(timer); if (exitCode !== 0) reject(new Error(`stopped (${exitCode})`)); });
   });
 }
 

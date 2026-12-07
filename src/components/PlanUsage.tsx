@@ -273,7 +273,7 @@ export function PlanUsage() {
       {loading && !report && <p role="status" className="text-[13px] text-ink-secondary">{t("planUsage.loading")}</p>}
       {error && <p role="alert" className="mb-3 text-[13px] text-danger">{error}</p>}
       {report && report.providers.length === 0 && (
-        <p className="text-[13px] text-ink-secondary">{t("planUsage.empty")}</p>
+        <p className="text-[13px] text-ink-secondary">{t("planUsage.noAccounts")}</p>
       )}
       {report && report.providers.length > 0 && (
         <div className="flex flex-col gap-4">

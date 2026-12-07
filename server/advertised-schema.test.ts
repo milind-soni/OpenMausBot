@@ -53,6 +53,11 @@ describe("a schema as a model is shown it", () => {
     expect(compactAdvertisedSchema(values)).toEqual(values);
   });
 
+  it("leaves out an enum that holds anything but strings, which Gemini rejects, and keeps the field's type", () => {
+    const schema = { type: "object", properties: { level: { type: "integer", enum: [1, 2, 3] }, flag: { enum: ["on", true] }, mode: { type: "string", enum: ["a", "b"] } } };
+    expect(compactAdvertisedSchema(schema)).toEqual({ type: "object", properties: { level: { type: "integer" }, flag: {}, mode: { type: "string", enum: ["a", "b"] } } });
+  });
+
   it("does not change the schema it was given", () => {
     const schema = { type: "object", additionalProperties: true, properties: { a: { anyOf: [{ type: "string" }, { type: "null" }] } } };
     const copy = structuredClone(schema);

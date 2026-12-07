@@ -55,14 +55,9 @@ describe("approval mode selector", () => {
     ]);
   });
 
-  it.each(["cursorAgent", "opencodeGo"])("offers Full access for %s, and no Edits level it cannot map", (kind) => {
+  it.each(["grokBuild", "opencodeGo"])("offers Full access for %s, and no Edits level it cannot map", (kind) => {
     expect(approvalModeOptionsFor(kind).map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
     expect(approvalModeOptionsFor(kind, false).map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
-  });
-
-  it("offers Grok its native acceptEdits as Auto-accept edits", () => {
-    expect(approvalModeOptionsFor("grokAgent").map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
-    expect(approvalModeOptionsFor("grokAgent", false).map((option) => option.mode)).toEqual(["ask", "edits", "auto", "full"]);
   });
 
   it("offers Antigravity Auto as the explicit full-access grant, not native review", () => {
@@ -91,7 +86,7 @@ describe("approval mode selector", () => {
   });
 
   it("explains Auto fallbacks and offers Full, the default level, on every provider", () => {
-    expect(approvalModeOptionsFor("grokAgent").find((option) => option.mode === "auto")?.description).toContain("automatic review to approve routine actions");
+    expect(approvalModeOptionsFor("grokBuild").find((option) => option.mode === "auto")?.description).toContain("automatic review to approve routine actions");
     expect(approvalModeOptionsFor("customAgent").find((option) => option.mode === "auto")?.description).toContain("behaves like Ask");
     expect(approvalModeOptionsFor("customAgent").map((option) => option.mode)).toEqual(["ask", "auto", "full"]);
   });
@@ -107,13 +102,13 @@ describe("approval mode selector", () => {
 
   it("keeps the composer trigger icon-only and the settings trigger labeled", () => {
     const compact = renderToStaticMarkup(createElement(ApprovalModeSelector, {
-      approvalMode: "full", providerName: "Grok", driverKind: "grokAgent", onSelect: () => {},
+      approvalMode: "full", providerName: "Grok Build", driverKind: "grokBuild", onSelect: () => {},
     }));
-    expect(compact).toContain('aria-label="Full access for Grok"');
+    expect(compact).toContain('aria-label="Full access for Grok Build"');
     expect(compact).toContain('title="Full access"');
     expect(compact).not.toMatch(/<span class="truncate">Full access<\/span>/);
     const settings = renderToStaticMarkup(createElement(ApprovalModeSelector, {
-      approvalMode: "full", providerName: "Grok", driverKind: "grokAgent", onSelect: () => {}, wide: true,
+      approvalMode: "full", providerName: "Grok Build", driverKind: "grokBuild", onSelect: () => {}, wide: true,
     }));
     expect(settings).toMatch(/<span class="truncate">Full access<\/span>/);
   });

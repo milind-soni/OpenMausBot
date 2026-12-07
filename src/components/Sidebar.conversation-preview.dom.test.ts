@@ -228,3 +228,58 @@ it("keeps every expanded panel preview when the list exceeds the shared cache", 
   expect(network).toHaveBeenCalledTimes(205);
   expect(host.querySelectorAll("[data-conversation]")).toHaveLength(205);
 });
+
+const busyFirst = (updatedAt: number): Bot => ({ ...bot, tasks: bot.tasks!.map((task) => task.threadId === "first" ? { ...task, updatedAt } : task) });
+const sidebarOf = (current: Bot) => createElement(BotThreadList, { ...botRowProps(initialState, vi.fn(), current, { density: "comfortable", query: "", onMenu: vi.fn() }), selected: true });
+
+it("keeps a busy conversation's preview on screen while its newer messages load", async () => {
+  const pending: Array<(page: unknown) => void> = [];
+  const tree = (current: Bot) => createElement(StoreProvider, null, sidebarOf(current), createElement(BotConversations, { bot: current }));
+  await act(async () => root.render(tree(busyFirst(20))));
+  await visible("first");
+  expect(row("first").textContent).toContain("First answer");
+  network.mockImplementation(() => new Promise((resolve) => { pending.push(resolve); }));
+  await act(async () => root.render(tree(busyFirst(21))));
+  expect(pending.length).toBeGreaterThan(0);
+  expect(row("first").textContent).toContain("First answer");
+  expect(host.querySelector('[data-conversation="first"]')?.textContent).toContain("First answer");
+  await act(async () => { for (const resolve of pending) resolve({ messages: [{ id: "newer", role: "bot", kind: "text", text: "Newer answer", at: 21 }] }); });
+  expect(row("first").textContent).toContain("Newer answer");
+  expect(host.querySelector('[data-conversation="first"]')?.textContent).toContain("Newer answer");
+});
+
+it("keeps an idle conversation's cached preview while another conversation updates many times", async () => {
+  await act(async () => root.render(sidebarOf(busyFirst(20))));
+  await visible("first");
+  await visible("second");
+  expect(row("second").textContent).toContain("Second answer");
+  for (let step = 21; step < 21 + 205; step++) await act(async () => root.render(sidebarOf(busyFirst(step))));
+  expect(row("second").textContent).toContain("Second answer");
+  expect(network.mock.calls.filter(([path]) => path.includes("/second/"))).toHaveLength(1);
+});
+
+it("does not let a late answer for an older update replace a newer preview", async () => {
+  const pending = new Map<number, (page: unknown) => void>();
+  network.mockImplementation(() => new Promise((resolve) => { pending.set(network.mock.calls.length - 1, resolve); }));
+  const tree = (current: Bot, sidebar: boolean) => createElement(StoreProvider, null, sidebar ? sidebarOf(current) : null, createElement(BotConversations, { bot: current }));
+  await act(async () => root.render(tree(busyFirst(30), false)));
+  await act(async () => root.render(tree(busyFirst(31), false)));
+  const [stale, newest] = network.mock.calls.flatMap(([path], i) => String(path).includes("/first/") ? [i] : []);
+  await act(async () => pending.get(newest!)!({ messages: [{ id: "newest", role: "bot", kind: "text", text: "Newest answer", at: 31 }] }));
+  await act(async () => pending.get(stale!)!({ messages: [{ id: "stale", role: "bot", kind: "text", text: "Stale answer", at: 30 }] }));
+  await act(async () => root.render(tree(busyFirst(31), true)));
+  await visible("first");
+  expect(row("first").textContent).toContain("Newest answer");
+  expect(network.mock.calls.filter(([path]) => String(path).includes("/first/"))).toHaveLength(2);
+});
+
+it("hides the old branch's preview while the moved conversation's lines load or fail", async () => {
+  const moved = (generation: number) => createElement(BotThreadList, { ...botRowProps({ ...initialState, transcriptGeneration: { first: generation } }, vi.fn(), bot, { density: "comfortable", query: "", onMenu: vi.fn() }), selected: true });
+  await act(async () => root.render(moved(0)));
+  await visible("first");
+  expect(row("first").textContent).toContain("First answer");
+  network.mockImplementation(async () => { throw new Error("offline"); });
+  await act(async () => root.render(moved(1)));
+  await visible("first");
+  expect(row("first").textContent).not.toContain("First answer");
+});

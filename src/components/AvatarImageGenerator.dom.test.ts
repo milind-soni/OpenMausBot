@@ -30,10 +30,10 @@ const render = async (imageGen: unknown) => {
 const keyLink = () => [...container.querySelectorAll("a")].find((a) => a.getAttribute("href") === GEMINI_KEY_URL);
 
 describe("Generate with AI: no image provider yet", () => {
-  it("says a subscription can't make pictures and links to a Gemini API key", async () => {
+  it("says avatars need a key or a Higgsfield sign-in, not a subscription, and links to a Gemini API key", async () => {
     await render({ ready: false, primary: { provider: "gemini", configured: false } });
     expect(container.textContent).toContain("No image provider is set up yet.");
-    expect(container.textContent).toContain("Pictures need an image API key. AI subscriptions such as Antigravity or Gemini can't make them here.");
+    expect(container.textContent).toContain("Avatars need an image provider: an image API key or a Higgsfield sign-in. AI subscriptions can't make avatars.");
     const link = keyLink();
     expect(link?.textContent).toBe("Get a Gemini API key");
     expect(link?.getAttribute("target")).toBe("_blank");
@@ -43,14 +43,14 @@ describe("Generate with AI: no image provider yet", () => {
 
   it("shows the same help before the image settings were ever loaded", async () => {
     await render(undefined);
-    expect(container.textContent).toContain("can't make them here");
+    expect(container.textContent).toContain("can't make avatars");
     expect(keyLink()).toBeTruthy();
   });
 
   it("shows only the provider in use once a key is set", async () => {
     await render({ ready: true, primary: { provider: "gemini", configured: true } });
     expect(container.textContent).toContain("Uses Gemini, as set in Image generation.");
-    expect(container.textContent).not.toContain("can't make them here");
+    expect(container.textContent).not.toContain("can't make avatars");
     expect(keyLink()).toBeUndefined();
     expect(container.querySelector("textarea")?.disabled).toBe(false);
   });

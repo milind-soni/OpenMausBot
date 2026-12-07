@@ -35,11 +35,11 @@ export function BotPickerList({
           <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{teamBotName(b, team)}</span>
           <span
             className={cn(
-              "flex size-[18px] shrink-0 items-center justify-center rounded-full border",
-              picked.has(b.id) ? "border-accent bg-accent text-white" : "border-hairline/60",
+              "flex size-[18px] shrink-0 items-center justify-center rounded-md border",
+              picked.has(b.id) ? "border-accent bg-accent text-accent-ink" : "border-ink-tertiary/60",
             )}
           >
-            {picked.has(b.id) && <Check size={12} />}
+            {picked.has(b.id) && <Check size={12} strokeWidth={3} aria-hidden="true" />}
           </span>
         </button>
       ))}

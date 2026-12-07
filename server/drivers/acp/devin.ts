@@ -119,7 +119,7 @@ const SUPPORT: AcpSupport = {
     command: {
       darwin: "curl -fsSL https://cli.devin.ai/install.sh | bash",
       linux: "curl -fsSL https://cli.devin.ai/install.sh | bash",
-      win32: "irm https://static.devin.ai/cli/setup.ps1 | iex",
+      win32: "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://static.devin.ai/cli/setup.ps1 | iex\"",
     },
     docsUrl: "https://docs.devin.ai/cli",
     signInCommand: SIGN_IN,

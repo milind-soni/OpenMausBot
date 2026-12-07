@@ -1,4 +1,4 @@
-// The connection a draft card's Save runs through: the bot's connected apps, as the person pressing, checked against the
+// The connection a draft card's presses run through: the bot's connected apps, as the person pressing, checked against the
 // Rules and the bot's app permissions. index.ts builds it once and hands it what it needs.
 import { connectorAccessDecision, type ConnectorScopes } from "../../shared/connector-scopes.ts";
 import type { ConnectorCall } from "../../shared/outbound.ts";
@@ -6,7 +6,7 @@ import type { ConnectorToolGrant } from "../../shared/wire.ts";
 import * as composio from "../composio.ts";
 import type { AppConfig } from "../config.ts";
 import { evaluateConnectorTools } from "../connector-verdict.ts";
-import { DraftRefused, type DraftConnection } from "../email-draft-card.ts";
+import { DraftRefused, GMAIL_SEND_DRAFT, type DraftConnection } from "../email-draft-card.ts";
 import type { createTeamConnectionsHost } from "./team-connections-host.ts";
 import type { ManagedDesktopPolicy } from "../managed-policy.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -27,10 +27,11 @@ export function createDraftConnection(deps: DraftConnectionDeps): (auth: Request
   const appsOn = (bot: Bot | null | undefined): bot is Bot => Boolean(bot) && bot!.composio !== false && composio.configured(deps.cfg());
   return async (auth, botId, calls) => {
     if (!appsOn(deps.bot(botId))) return { ok: false, refusal: userError("serverError.emailDraft.appsOff") };
+    const send = calls.some((call) => call.slug === GMAIL_SEND_DRAFT);
     const { teamConnections } = deps;
     // Where each person connects Gmail themselves, the person pressing uses their own; the draft is only in the mailbox that saved it.
     const own = teamConnections.personApps().includes("gmail") ? (auth.kind === "session" ? teamConnections.people.appsAccess(deps.person(auth)) : null) : undefined;
-    if (own === null) return { ok: false, refusal: userError("serverError.emailDraft.ownGmail") };
+    if (own === null) return { ok: false, refusal: userError(send ? "serverError.emailDraft.sendOwnGmail" : "serverError.emailDraft.ownGmail") };
     const via = teamConnections.via(own);
     const services = await composio.connectedServiceSlugs(...via).catch(() => null);
     if (!services) return { ok: false, refusal: userError("serverError.emailDraft.appsDown") };
@@ -43,7 +44,7 @@ export function createDraftConnection(deps: DraftConnectionDeps): (auth: Request
       if (rules) return { error: rules };
       const allowed = connectorAccessDecision(fresh.connectorScopes, calls, services).ok
         && (fresh.connectorTools === undefined || evaluateConnectorTools(calls.map((one) => one.slug), fresh.connectorTools, services).allowed);
-      return allowed ? undefined : userError("serverError.emailDraft.notAllowed", { name: fresh.name });
+      return allowed ? undefined : userError(send ? "serverError.emailDraft.sendNotAllowed" : "serverError.emailDraft.notAllowed", { name: fresh.name });
     };
     const now = refusal();
     if (now) return { ok: false, refusal: now };

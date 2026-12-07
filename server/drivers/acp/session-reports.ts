@@ -3,6 +3,7 @@
 import { cacheUntilConfigChanges } from "../../config.ts";
 import { redactSecretsInText } from "../../redact.ts";
 import { toolDetailPreview } from "../../tool-summary.ts";
+import { planChecklist } from "../plan-checklist.ts";
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -124,7 +125,7 @@ export function readSessionReport(
       const line = planLine(update.entries);
       if (line === null || line === reported.planLine) return {};
       reported.planLine = line;
-      return { step: { title: line, input: toolDetailPreview(update.entries) } };
+      return { step: { title: line, input: toolDetailPreview(planChecklist(update.entries) ?? update.entries) } };
     }
     default:
       return {};

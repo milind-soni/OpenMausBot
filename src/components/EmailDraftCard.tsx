@@ -61,9 +61,9 @@ function Field({ label, value, onChange, multiline, disabled }: { label: string;
 
 export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: string; message: Message; viewOnly?: boolean }) {
   const card = message.emailDraft!;
-  const [editing, setEditing] = useState<Fields | null>(null);
-  // The draft as the card showed it when editing started: Save sends it, and the server saves nothing if Gmail changed since.
-  const [base, setBase] = useState<EmailDraftEdit | null>(null);
+  // The fields being edited and the draft the card showed when editing started: Save sends both, and the server saves
+  // nothing if Gmail changed since.
+  const [editing, setEditing] = useState<{ fields: Fields; base: EmailDraftEdit } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const live = !viewOnly && Boolean(threadId) && !card.sentAt;
@@ -74,21 +74,26 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
     setEditing(null);
   }
 
-  const save = async (draft: EmailDraftEdit): Promise<boolean> => {
+  type PressBody = { action: "send"; draftId: string; base: EmailDraftEdit } | { action: "save"; base: EmailDraftEdit; draft: EmailDraftEdit };
+
+  const press = async (body: PressBody): Promise<boolean> => {
     setSaving(true);
     setError(null);
     try {
-      await api(EMAIL_DRAFT_PATH, { method: "POST", body: JSON.stringify({ threadId, messageId: message.id, action: "save", base, draft }) });
+      await api(EMAIL_DRAFT_PATH, { method: "POST", body: JSON.stringify({ threadId, messageId: message.id, ...body }) });
       return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
-      // Changed in Gmail meanwhile: the card now shows that version, and the edit started from an older one.
+      // Changed in Gmail meanwhile: the card now shows that version, so an edit based on the older one is dropped.
       if (failure instanceof ApiError && failure.body?.errorKey === "serverError.emailDraft.changed") setEditing(null);
       return false;
     } finally {
       setSaving(false);
     }
   };
+
+  const send = (): Promise<boolean> => press({ action: "send", draftId: card.draftId, base: baseOf(card) });
+  const save = (draft: EmailDraftEdit, base: EmailDraftEdit): Promise<boolean> => press({ action: "save", base, draft });
 
   const button = "ui-button ui-button-sm";
   return (
@@ -98,13 +103,13 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
       {editing && live ? (
         <form className="flex flex-col gap-2" onSubmit={(event) => {
           event.preventDefault();
-          void save(editOf(editing)).then((saved) => { if (saved) setEditing(null); });
+          void save(editOf(editing.fields), editing.base).then((saved) => { if (saved) setEditing(null); });
         }}>
-          <Field label={t("chat.emailDraft.to")} value={editing.to} onChange={(to) => setEditing({ ...editing, to })} disabled={saving} />
-          <Field label={t("chat.emailDraft.cc")} value={editing.cc} onChange={(cc) => setEditing({ ...editing, cc })} disabled={saving} />
-          <Field label={t("chat.emailDraft.bcc")} value={editing.bcc} onChange={(bcc) => setEditing({ ...editing, bcc })} disabled={saving} />
-          <Field label={t("chat.emailDraft.subject")} value={editing.subject} onChange={(subject) => setEditing({ ...editing, subject })} disabled={saving} />
-          <Field label={t("chat.emailDraft.body")} value={editing.body} onChange={(body) => setEditing({ ...editing, body })} multiline disabled={saving} />
+          <Field label={t("chat.emailDraft.to")} value={editing.fields.to} onChange={(to) => setEditing({ ...editing, fields: { ...editing.fields, to } })} disabled={saving} />
+          <Field label={t("chat.emailDraft.cc")} value={editing.fields.cc} onChange={(cc) => setEditing({ ...editing, fields: { ...editing.fields, cc } })} disabled={saving} />
+          <Field label={t("chat.emailDraft.bcc")} value={editing.fields.bcc} onChange={(bcc) => setEditing({ ...editing, fields: { ...editing.fields, bcc } })} disabled={saving} />
+          <Field label={t("chat.emailDraft.subject")} value={editing.fields.subject} onChange={(subject) => setEditing({ ...editing, fields: { ...editing.fields, subject } })} disabled={saving} />
+          <Field label={t("chat.emailDraft.body")} value={editing.fields.body} onChange={(body) => setEditing({ ...editing, fields: { ...editing.fields, body } })} multiline disabled={saving} />
           <div className="flex flex-wrap gap-2">
             <button type="submit" disabled={saving} className={`${button} ui-button-primary`}>{t(saving ? "common.saving" : "common.save")}</button>
             <button type="button" disabled={saving} onClick={() => { setEditing(null); setError(null); }} className={button}>{t("common.cancel")}</button>
@@ -118,7 +123,8 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
           <Line label={t("chat.emailDraft.subject")} value={card.subject || t("chat.emailDraft.noSubject")} />
           <p dir="auto" className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words border-t border-hairline/45 pt-2 text-[14px] leading-relaxed text-ink">{draftBodyText(card)}</p>
           <div className="flex flex-wrap gap-2">
-            {live && !card.html && <button type="button" disabled={saving} onClick={() => { setEditing(fieldsOf(card)); setBase(baseOf(card)); }} className={button}>{t("chat.emailDraft.edit")}</button>}
+            {live && !card.html && <button type="button" disabled={saving} aria-busy={saving || undefined} onClick={() => void send()} className={`${button} ui-button-primary`}>{t(saving ? "chat.emailDraft.sending" : "chat.send")}</button>}
+            {live && !card.html && <button type="button" disabled={saving} onClick={() => setEditing({ fields: fieldsOf(card), base: baseOf(card) })} className={button}>{t("chat.emailDraft.edit")}</button>}
             {!card.sentAt && <button type="button" onClick={() => void openExternalLink(card.url ?? GMAIL_DRAFTS)} className={button}>{t("chat.emailDraft.openInGmail")}</button>}
           </div>
         </>

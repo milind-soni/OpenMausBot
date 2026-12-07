@@ -12,7 +12,7 @@ import { relayBaseUrlOverride } from "../companion/src/e2e/config.ts";
 import { b64u, fromB64u } from "../companion/src/e2e/credentials.ts";
 import type { E2EDescriptor } from "../companion/src/e2e/descriptor.ts";
 import { generateKeyPair, keyPairFromPrivate, TRANSPORT_RELAY, type KeyPair } from "../companion/src/e2e/noise.ts";
-import { createE2EOrigin, e2eContextOf, type E2EOriginDeadlines } from "../companion/src/e2e/origin.ts";
+import { createE2EOrigin, e2eContextOf, RELAY_STREAM_DEADLINES, type E2EOriginDeadlines } from "../companion/src/e2e/origin.ts";
 import { E2ERegistry, type E2EContext, type E2EDevices, type Peer } from "../companion/src/e2e/registry.ts";
 import { RelayClient, type RelayStatus } from "../companion/src/e2e/relay-client.ts";
 import { COMPANION_INSTALLATION_CREDENTIAL_FIELD, resolveCompanionControlPlaneURL } from "../electron/companion-account-service.mjs";
@@ -43,7 +43,6 @@ const RELAY_ONLY_ADDRESS = "relay-only.invalid";
 /** Live sessions one phone may hold, and sessions on one pairing window: the relay carries 16 per server. */
 export const MAX_SESSIONS_PER_PHONE = 4;
 const MAX_SESSIONS_PER_WINDOW = 2;
-const STREAM_DEADLINES: E2EOriginDeadlines = { headersMs: 30_000, requestMs: 300_000 };
 const PAIRING_SESSION_ROUTES = new Set(["POST /api/pair", "GET /api/health"]);
 
 /** `tunnel`: this machine holds or needs a tunnel address, so it never asks for a relay token (`reason` says why). */
@@ -258,7 +257,7 @@ export function startPhoneRelay(options: PhoneRelayOptions): PhoneRelay | null {
 
   // An upgrade meets the same checks as a request before its route answers the handshake.
   const origin = createE2EOrigin((req, res) => relayed(req, res), (req, socket, head) => options.upgrades.accept(req, socket, head, async (upgrade, res) => relayed(upgrade, res)),
-    options.streamDeadlines ?? STREAM_DEADLINES);
+    options.streamDeadlines ?? RELAY_STREAM_DEADLINES);
 
   /** One phone (or one pairing window) holds a few live sessions; a new one closes its oldest, so a phone that lost its
    * sessions without the relay noticing can still come back. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { appliesNow, directApply } from "./direct-apply.ts";
+import { appliesNow, directApply, ownSkillWriteApplies } from "./direct-apply.ts";
 
 describe("appliesNow", () => {
   it("applies at Full access and at every other level, with no card of OpenMausBot's own", () => {
@@ -10,6 +10,19 @@ describe("appliesNow", () => {
 
   it("waits for the owner only in a Cloud turn the owner did not drive", () => {
     expect(appliesNow({ fullAccess: false, ownerMustConfirm: true })).toBeNull();
+  });
+});
+
+describe("ownSkillWriteApplies", () => {
+  it("applies the bot's own learned-skill write in every conversation, a guest's included", () => {
+    expect(ownSkillWriteApplies(null, false)).toBe("level");
+    expect(ownSkillWriteApplies("full-access", false)).toBe("full-access");
+    expect(ownSkillWriteApplies("level", false)).toBe("level");
+  });
+
+  it("leaves an import from outside to the conversation's rule", () => {
+    expect(ownSkillWriteApplies(null, true)).toBeNull();
+    expect(ownSkillWriteApplies("level", true)).toBe("level");
   });
 });
 

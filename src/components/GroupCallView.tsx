@@ -37,5 +37,5 @@ export function RoomHeaderCallButton({ group, members }: { group: Group; members
 export function GroupCallOverlay({ group, members }: { group: Group; members: Bot[] }) {
   const active = useOnCall() === group.id;
   if (!active) return null;
-  return <GroupCall group={group} members={members} />;
+  return <GroupCall key={group.threadId ?? "turns"} group={group} members={members} />;
 }

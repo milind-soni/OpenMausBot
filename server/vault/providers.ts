@@ -39,7 +39,7 @@ export function linkedSites(provider: VaultProvider, bots: string | readonly str
 
 export function linkedCandidates(provider: VaultProvider, pageHost: string, bots: string | readonly string[]): FillCandidate[] {
   return logins(provider, bots).filter((login) => loginMatchesHost(login, pageHost)).map((login) => ({
-    id: login.id, site: login.site, hosts: [...login.hosts], exactHost: login.exactHost, username: login.username, source: login.source,
+    id: login.id, site: login.site, hosts: [...login.hosts], exactHost: login.exactHost, username: login.username, source: login.source, bots: login.bots,
     secrets: async () => {
       const { password, totp } = await provider.read(login.id);
       if (!password) throw new Error(`This login is no longer in ${provider.label}, or has no password there.`);

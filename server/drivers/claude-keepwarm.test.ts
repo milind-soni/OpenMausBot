@@ -13,8 +13,7 @@ import { ClaudeDriver } from "./claude.ts";
 import {
   KEEP_WARM_DENY_HOOK,
   KEEP_WARM_PROMPT,
-  keepWarmArgs,
-  keepWarmMcpServers,
+  keepWarmOptions,
   keepWarmSettings,
   parseKeepWarmResult,
 } from "./claude-keepwarm.ts";
@@ -22,32 +21,18 @@ import {
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "testing", "fake-claude-cli.ts");
 
 describe("keep-warm ping shape", () => {
-  it("keeps every prefix-shaping flag and swaps the session, stream and private files", () => {
-    const launch = [
-      "-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--include-partial-messages",
-      "--permission-mode", "acceptEdits", "--replay-user-messages", "--strict-mcp-config", "--setting-sources", "project",
-      "--system-prompt-snapshot", "off", "--model", "claude-opus-5-5", "--effort", "high",
-      "--permission-prompt-tool", "mcp__ogb__approve", "--mcp-config", "/tmp/old/mcp.json", "--allowedTools", "mcp__ogb,mcp__agents",
-      "--settings", "/tmp/old/auth-settings.json", "--append-system-prompt-file", "/tmp/old/prompt.txt", "--resume", "live-session",
-    ];
-    expect(keepWarmArgs(launch, { sessionId: "live-session", mcpConfigPath: "/k/mcp.json", settingsPath: "/k/settings.json", systemPromptPath: "/k/prompt.txt" })).toEqual([
-      "-p", "--permission-mode", "acceptEdits", "--strict-mcp-config", "--setting-sources", "project",
-      "--system-prompt-snapshot", "off", "--model", "claude-opus-5-5", "--effort", "high",
-      "--permission-prompt-tool", "mcp__ogb__approve", "--allowedTools", "mcp__ogb,mcp__agents",
-      "--output-format", "json", "--append-system-prompt-file", "/k/prompt.txt", "--mcp-config", "/k/mcp.json", "--settings", "/k/settings.json",
-      "--resume", "live-session", "--fork-session", "--no-session-persistence",
-    ]);
-    expect(keepWarmArgs(["-p", "--session-id", "new-one"], { sessionId: "new-one", mcpConfigPath: null, settingsPath: null, systemPromptPath: null }))
-      .toEqual(["-p", "--output-format", "json", "--resume", "new-one", "--fork-session", "--no-session-persistence"]);
-  });
-
-  it("points the permission proxy nowhere and leaves every other server alone", () => {
-    const servers = { ogb: { command: "node", args: ["/proxy.js", "/live.sock"], alwaysLoad: true }, agents: { command: "node", args: ["/a.js"] } };
-    expect(keepWarmMcpServers(servers, "/dead.sock")).toEqual({
-      ogb: { command: "node", args: ["/proxy.js", "/dead.sock"], alwaysLoad: true },
-      agents: { command: "node", args: ["/a.js"] },
+  it("keeps every prefix-shaping option and resumes a fork of the session that is never written", () => {
+    const launch = {
+      cwd: "/work", env: { SECRET: "x" }, permissionMode: "acceptEdits" as const, includePartialMessages: true, strictMcpConfig: true,
+      settingSources: ["project" as const], model: "claude-opus-5-5", effort: "high" as const, allowedTools: ["mcp__ogb", "mcp__agents"],
+      systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: "You are Editor.", snapshot: false },
+      extraArgs: { "replay-user-messages": null },
+    };
+    const { env: _env, ...prefix } = launch;
+    expect(keepWarmOptions({ options: launch }, { sessionId: "live-session", settingsPath: "/k/settings.json" })).toEqual({
+      ...prefix, settings: "/k/settings.json", resume: "live-session", forkSession: true, persistSession: false,
     });
-    expect(servers.ogb.args[1]).toBe("/live.sock");
+    expect(keepWarmOptions({ options: launch }, { sessionId: "live-session", settingsPath: "/k/settings.json" }, true)).not.toHaveProperty("persistSession");
   });
 
   it("drops the harness's hooks and denies every tool", () => {
@@ -116,12 +101,12 @@ describe("ClaudeDriver keep-warm (fake CLI)", () => {
     const dump = JSON.parse(readFileSync(join(scratch, "ping.json"), "utf8"));
     expect(dump.prompt).toBe(KEEP_WARM_PROMPT);
     const argv: string[] = dump.argv;
-    expect(argv.slice(argv.indexOf("--resume"), argv.indexOf("--resume") + 4)).toEqual(["--resume", sessionId, "--fork-session", "--no-session-persistence"]);
-    expect(argv[argv.indexOf("--output-format") + 1]).toBe("json");
-    expect(argv).not.toContain("stream-json");
+    expect(argv[argv.indexOf("--resume") + 1]).toBe(sessionId);
+    expect(argv).toContain("--fork-session");
+    expect(argv).toContain("--no-session-persistence");
     expect(argv[argv.indexOf("--model") + 1]).toBe("claude-sonnet-5");
+    expect(argv[argv.indexOf("--permission-prompt-tool") + 1]).toBe("stdio");
     expect(dump.systemPrompt).toBe("You are Editor.");
-    expect(dump.mcpConfig.mcpServers.ogb.args.at(-1)).toMatch(/no-broker\.sock$/);
     expect(dump.settings.hooks).toEqual({ PreToolUse: [expect.objectContaining({ matcher: "*" })] });
     expect(Object.keys(dump.env).filter((key) => key.startsWith("OMB_HOOK_"))).toEqual([]);
   });

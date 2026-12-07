@@ -3,6 +3,7 @@
 // routine editor, a bot's own tool, an imported bot's routines), so the first run already finds its bot awake. It tells the
 // person once, in one quiet line in the bot's own chat: no card, nothing to answer. A bot the person paused is left alone.
 import type { Coordinator } from "../coordinator.ts";
+import { routineBots as botsOf } from "../routine-lanes.ts";
 import { conversationLanguage, serverLine, type ServerLineKey } from "../server-lines.ts";
 import type { Store } from "../store.ts";
 import type { StarterAwake } from "./starter-awake.ts";
@@ -13,8 +14,8 @@ import type { StarterAwake } from "./starter-awake.ts";
 export const PAUSED_RUN_ROUTINE_TURNS_ONLY = true;
 
 /** A routine, webhook or app trigger, as much of it as the rule reads. A webhook that only posts its event to a chat or a
- * room (`delivery: "post"`) starts no turn, so it does not count. */
-export interface RoutineLike { id?: string; botId: string; name: string; enabled: boolean; target?: string; delivery?: string }
+ * room (`delivery: "post"`) starts no turn, so it does not count. A routine for several bots (`botIds`) counts for each. */
+export interface RoutineLike { id?: string; botId: string; botIds?: string[]; name: string; enabled: boolean; target?: string; delivery?: string }
 
 /** A run as much as `refusal` reads: a webhook's or app event's (and a wait's follow-up) has trigger source "webhook". */
 export interface RunLike { botId: string; routineId: string; manual: boolean; byPerson?: true; triggerSource?: string }
@@ -37,7 +38,7 @@ const runsTheBot = (item: RoutineLike) => item.enabled && (item.target ?? "bot")
 /** Bots whose routines and triggers would run a turn of theirs. */
 export function routineBots(items: Iterable<RoutineLike>): Set<string> {
   const bots = new Set<string>();
-  for (const item of items) if (runsTheBot(item)) bots.add(item.botId);
+  for (const item of items) if (runsTheBot(item)) for (const botId of botsOf(item)) bots.add(botId);
   return bots;
 }
 
@@ -86,7 +87,7 @@ export function createStarterRoutineWake(deps: {
     else if (done.kind === "ran" && done.first) tell(botId, "server.starter.routineRanPaused", { bot: name(botId), routine, limit });
   };
   const saved = (item: RoutineLike | null | undefined) => {
-    if (item && runsTheBot(item)) apply(item.botId, item.name, false);
+    if (item && runsTheBot(item)) for (const botId of botsOf(item)) apply(botId, item.name, false);
   };
   return {
     running: (botId, routine) => apply(botId, routine, true),

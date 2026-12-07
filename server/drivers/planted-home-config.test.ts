@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { whichOnPath } from "../bot-box/detect.ts";
-import { backgroundCallArgs, backgroundIsolated, spawnBackgroundCall } from "./claude-background.ts";
+import { backgroundCallOptions, backgroundIsolated } from "./claude-background.ts";
+import { runClaudeOnce } from "./claude-sdk.ts";
 import { readCodexAppServerModelCatalog } from "./codex-catalog.ts";
 import { botBox } from "../bot-box/box.ts";
 import { CODEX_OFFICIAL_READ_ARGS, codexAccountEmail, codexReadArgs } from "./codex-identity.ts";
@@ -26,8 +27,7 @@ describe("the server's own engine reads leave config planted in HOME out", () =>
     expect(backgroundIsolated(true, true)).toBe(true);
     expect(backgroundIsolated(false, false)).toBe(true);
     expect(backgroundIsolated(true, false)).toBe(false);
-    const args = backgroundCallArgs({ model: "haiku", outputFormat: "text", supports: () => true, isolated: backgroundIsolated(true, true) });
-    expect(args).toEqual(expect.arrayContaining(["--setting-sources", "project", "--strict-mcp-config"]));
+    expect(backgroundCallOptions({ model: "haiku", supports: () => true, isolated: backgroundIsolated(true, true) })).toMatchObject({ settingSources: ["project"], strictMcpConfig: true });
   });
 });
 
@@ -88,11 +88,11 @@ describe.skipIf(!real)("the real CLIs, with config planted in a throwaway HOME",
   it("Claude's sign-in check and an isolated background call run none of it", async () => {
     const status = spawn(claude!, ["auth", "status", "--json"], { cwd: home, env, stdio: ["ignore", "ignore", "ignore"] });
     await ended(status, 20_000);
-    const args = backgroundCallArgs({ model: "haiku", outputFormat: "text", supports: () => true, isolated: backgroundIsolated(true, true) });
-    const { child, removeCwd } = spawnBackgroundCall(claude!, [...args, "hi"], env);
-    child.stdin.end();
-    await ended(child, 30_000);
-    removeCwd();
+    const cwd = mkdtempSync(join(root, "background-"));
+    await runClaudeOnce({
+      cli: claude!, executable: claude!, prompt: "hi", spawn: {}, timeoutMs: 30_000,
+      options: { ...backgroundCallOptions({ model: "haiku", supports: () => true, isolated: backgroundIsolated(true, true) }), cwd, env },
+    });
     expect(ran()).toEqual([]);
   }, 60_000);
 });

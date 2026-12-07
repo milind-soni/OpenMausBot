@@ -85,7 +85,7 @@ describe("EffortRow", () => {
     }
     const markup = renderToStaticMarkup(createElement(EffortRow, { bot: bot(), compact: true }));
     expect(markup).toContain('aria-label="Reasoning effort"');
-    expect(markup).not.toContain("<button");
+    expect([...markup.matchAll(/<button[^>]*>/g)].map(([tag]) => tag.includes('aria-haspopup="listbox"')), "only the dropdown's own trigger").toEqual([true]);
     expect([...markup.matchAll(/<option[^>]*>([^<]+)</g)].map((match) => match[1])).toEqual(["Default", "None", "Low", "High"]);
   });
   it("pins thread effort changes without changing profile defaults", () => {

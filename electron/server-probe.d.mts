@@ -26,3 +26,4 @@ export declare function createServerConnect(deps: {
   connect: (address: string, code?: string) => Promise<ConnectOutcome>;
   connectAsking: (input: string, name?: string) => Promise<boolean>;
 };
+export declare function failureKind(error: unknown): "dns" | "certificate" | "timeout" | "refused" | "noRoute" | "unreachable";

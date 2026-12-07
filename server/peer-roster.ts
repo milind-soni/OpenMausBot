@@ -1,6 +1,6 @@
 import { botOwner } from "../shared/bot-owner.ts";
 import { audienceWithin, sameAudience } from "./bot-visibility.ts"; import { audienceOf, type DepartmentBot } from "./department-access.ts"; import type { DefaultBotFields } from "../shared/default-bot.ts";
-import type { BotActivity } from "./store.ts";
+import type { BotActivity } from "./store.ts"; import type { DepartmentReach } from "../shared/departments.ts";
 
 export interface RosterMember extends Pick<DefaultBotFields, "defaultBot"> {
   id: string;
@@ -137,10 +137,22 @@ export const peerAllowed = (
   target: string | (DepartmentBot & { id: string }),
 ): boolean => typeof target === "string" || sameAudience(audienceOf(from), audienceOf(target));
 
-/** Departments are folders, not walls: any bot reaches any other visible bot, a Chief someone owns included. Only the
- * bots' audiences narrow it, and reaching a bot grants no authority over it. */
+/** The team's department rule (server/department-wall.ts), once the server has its bots and settings. */
+export interface DepartmentWallRule {
+  allows(from: RosterMember, target: RosterMember): boolean;
+  refusal(from: RosterMember, target: RosterMember): string | null;
+  ruleRefusal(from: RosterMember, target: RosterMember): string | null;
+  reach(): DepartmentReach;
+}
+let departmentWall: DepartmentWallRule | null = null;
+export function setDepartmentWall(rule: DepartmentWallRule | null): void { departmentWall = rule; }
+
+const WALLED_ACCESS_HELP = "Bots reach the bots in their own department, and other departments through their Chiefs; list_bots shows each bot you can reach with its exact id. A bot it does not show is archived, shared with different people or in a department you reach through its Chief. Never use computer control to get around this.";
+const peerAccessHelp = (): string => (departmentWall && departmentWall.reach() !== "open" ? WALLED_ACCESS_HELP : PEER_ACCESS_HELP);
+
+/** Security: the bots' audiences, then the team's department rule, decide reach; reaching a bot grants no authority over it. */
 export function canReach(from: RosterMember, target: RosterMember): boolean {
-  return from.id !== target.id && !target.hidden && peerAllowed(from, target);
+  return from.id !== target.id && !target.hidden && peerAllowed(from, target) && (departmentWall?.allows(from, target) ?? true);
 }
 
 /** The name of the person who looks after a bot, or null when nobody does. */
@@ -149,13 +161,32 @@ export type LookedAfterBy = (bot: RosterMember) => string | null;
 /** Why `from` cannot reach `target`, in words for the bot: null when it can. */
 export function reachRefusal(from: RosterMember, target: RosterMember, lookedAfterBy?: LookedAfterBy): string | null {
   if (canReach(from, target)) return null;
+  const walled = !target.hidden && from.id !== target.id && peerAllowed(from, target) ? departmentWall?.refusal(from, target) : null;
+  if (walled) return walled;
   if (!target.hidden && !sameAudience(audienceOf(from), audienceOf(target))) {
     const name = peerName(target.name);
     const who = lookedAfterBy?.(target);
     const ask = who ? `ask ${peerName(who)}, who looks after it` : "ask an admin";
     return `${name} is shared with different people from ${peerName(from.name)}, so nothing was sent. Tell the person in one plain sentence: "${name} isn't shared here; ${ask}." Never use computer control to get around this.`;
   }
-  return `${peerName(target.name)} cannot be reached from ${peerName(from.name)}. ${PEER_ACCESS_HELP}`;
+  return `${peerName(target.name)} cannot be reached from ${peerName(from.name)}. ${peerAccessHelp()}`;
+}
+
+/** Why a hand-off that rooms play no part in stops at the department rule; null when it does not. */
+export function departmentWallRefusal(from: RosterMember, target: RosterMember): string | null {
+  return from.id === target.id || target.hidden ? null : departmentWall?.refusal(from, target) ?? null;
+}
+
+/** Why the team's own rules stop a hand-off, wherever it goes, a room included; null when they do not. */
+export function teamRuleRefusal(from: RosterMember, target: RosterMember): string | null {
+  return from.id === target.id || target.hidden ? null : departmentWall?.ruleRefusal(from, target) ?? null;
+}
+
+/** Why `from` could not reach `target`, for the people watching: the team's own rules, the department rule, or the bots
+ * being shared with different people. */
+export function refusalReason(from: RosterMember, target: RosterMember): "rules" | "department" | "apart" {
+  if (teamRuleRefusal(from, target)) return "rules";
+  return peerAllowed(from, target) && departmentWallRefusal(from, target) ? "department" : "apart";
 }
 
 /** What a bot is told about its team can never be wider than what the comms endpoints allow. Its own department comes
@@ -244,12 +275,12 @@ export function resolveTeammate<T extends RosterMember>(
   }
   const near = reachable.filter(bot => loose(bot.name) === loose(wanted));
   if (near.length === 1) return { id: near[0]!.id, byName: true };
-  const apart = bots.find(bot => bot.id !== from.id && !bot.hidden && !bot.defaultBot && !wider?.hides(bot) && !sameAudience(audienceOf(from), audienceOf(bot)) && (fold(bot.name) === name || loose(bot.name) === loose(wanted)));
+  const apart = bots.find(bot => bot.id !== from.id && !bot.hidden && !bot.defaultBot && !wider?.hides(bot) && !canReach(from, bot) && (fold(bot.name) === name || loose(bot.name) === loose(wanted)));
   if (apart) return { error: wider?.refusal(apart) ?? reachRefusal(from, apart, lookedAfterBy)! };
   // An archived bot of that name keeps the answer here; the stub a bot left when it moved away does not, since it lives on elsewhere.
   const away = bots.some(bot => !movedAway(bot) && !wider?.hides(bot) && (fold(bot.name) === name || loose(bot.name) === loose(wanted))) ? null : elsewhere(wanted);
   if (away && "where" in away) return { error: away.where };
-  return { error: `No bot with id or name "${shown}" — call list_bots and copy the exact id from the result.${teammateChoices(reachable)}${away ? ` ${away.hint}` : ""} ${PEER_ACCESS_HELP}` };
+  return { error: `No bot with id or name "${shown}" — call list_bots and copy the exact id from the result.${teammateChoices(reachable)}${away ? ` ${away.hint}` : ""} ${peerAccessHelp()}` };
 }
 
 /** The hidden stub a bot leaves behind when it moved to another place for good. */

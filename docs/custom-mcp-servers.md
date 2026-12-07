@@ -414,7 +414,7 @@ limit, or half of it or more.
 
 ### Which engines reach which servers
 
-| Server | Claude Code bots | Codex bots | ACP bots (Cursor, Grok, Kimi, …) | API-model bots |
+| Server | Claude Code bots | Codex bots | ACP bots (Grok Build, Kimi, Gemini, …) | API-model bots |
 | --- | --- | --- | --- | --- |
 | Command (stdio) | yes, through the result gate | yes | yes | yes |
 | URL, Streamable HTTP | yes | yes | yes | yes |
@@ -506,8 +506,15 @@ The switch drops the CLI flag `--strict-mcp-config` (Claude Code 1.0.60+)
 while keeping `--setting-sources project` (1.0.122+). The environment variable
 `OMB_CLAUDE_INHERIT_USER_CONFIG=1` on the OpenMausBot process remains the full
 escape hatch back to the old launch: it restores everything, for every Claude
-bot, until you remove it. The harness also picks the session's compaction
-window with `--autocompact` (2.1.122+). OpenMausBot reads `claude --version`
+bot, until you remove it. To load only the hooks you installed in your own
+`~/.claude/settings.json` (tools that hook into Claude Code, such as command
+rewriters) while every other isolation keeps holding, set
+`OMB_CLAUDE_USER_HOOKS=1` on the OpenMausBot process itself (an engine's saved
+environment does not turn it on): those hooks join each turn's settings after
+the harness's own, `--setting-sources` stays `project`, and nothing else from
+the user config (MCP servers, skills, agents, memory, permissions) is read.
+Confined guest turns never run user hooks. The harness also picks the
+session's compaction window with `--autocompact` (2.1.122+). OpenMausBot reads `claude --version`
 whenever it lists engines (app load, the Engines page, after an update) and
 only passes each flag to a CLI that accepts it, so an older CLI keeps working
 — without the controls it predates — and the Engines page shows an update

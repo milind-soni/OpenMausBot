@@ -70,6 +70,15 @@ describe("warm summary scheduling", () => {
     expect(warm.state("t1")).toMatchObject({ running: false, last: { outcome: "summarized" } });
   });
 
+  it("notes a summary with nothing to do as skipped, not failed", async () => {
+    const { time, warm, runs } = setup();
+    warm.turnCompleted(target, { ok: true, contextTokens: 150_000 });
+    await time.advance(WARM_SUMMARY_IDLE_MS);
+    runs[0]!.finish({ ok: false, reason: "the conversation does not need a summary yet", nothingToDo: true });
+    await time.advance(0);
+    expect(warm.state("t1")).toMatchObject({ running: false, last: { outcome: "skipped: the conversation does not need a summary yet" } });
+  });
+
   it("starts as soon as the turn has settled when the next turn would summarize anyway", async () => {
     const { time, warm, runs } = setup({}, { way: "native", soon: true, ahead: true });
     warm.turnCompleted(target, { ok: true, contextTokens: 170_000 });

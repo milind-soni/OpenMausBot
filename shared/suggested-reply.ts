@@ -73,7 +73,8 @@ export function cleanSuggestion(raw: string | null | undefined): string | null {
     .replace(/^["'“”‘’«»「『]+|["'“”‘’«»」』]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!text || /^none\.?$/i.test(text)) return null;
+  // A line ending in a colon is the model introducing an answer (its own reasoning), not the person's message.
+  if (!text || /^none\.?$/i.test(text) || /[:：]$/.test(text)) return null;
   if (text.length > SUGGESTION_MAX_CHARS || words(text) > SUGGESTION_MAX_WORDS + 2) return null;
   return text;
 }

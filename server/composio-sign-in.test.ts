@@ -1,0 +1,149 @@
+// Sign in with Composio against a fake of the two CLI login routes Composio's own `composio login` calls: approved,
+// refused, timed out and cancelled. The key comes back once, only to an admin, and never to a request without the secret.
+import { createHash } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { createComposioSignIn, SIGN_IN_TIMEOUT_MS } from "./composio-sign-in.ts";
+import { requiredScope } from "./request-auth.ts";
+import { createComposioUserRoutes } from "./routes/composio-users.ts";
+
+const KEY = "uak_fixture_signed_in";
+let api: Server;
+const sessions = new Map<string, { challenge: string; status: "pending" | "linked"; scope: string }>();
+const polls: Array<{ id: string; secretOk: boolean }> = [];
+let made = 0;
+
+beforeAll(async () => {
+  api = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://fake");
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const json = (status: number, value: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
+    if (req.method === "POST" && url.pathname === "/api/v3.1/cli/create-session") {
+      const body = JSON.parse(raw) as { scope: string; code_challenge: string; code_challenge_method: string };
+      if (req.headers["x-api-key"] || req.headers["x-user-api-key"] || body.code_challenge_method !== "S256") return json(400, { error: { message: "bad request" } });
+      const id = `00000000-0000-4000-8000-00000000000${++made}`;
+      sessions.set(id, { challenge: body.code_challenge, status: "pending", scope: body.scope });
+      return json(201, { id, code: "ABC123", expiresAt: new Date(Date.now() + SIGN_IN_TIMEOUT_MS).toISOString(), status: "pending", scope: body.scope, code_challenge_method: "S256" });
+    }
+    if (req.method === "GET" && url.pathname === "/api/v3.1/cli/get-session") {
+      const session = sessions.get(url.searchParams.get("id") ?? "");
+      if (!session) return json(404, { error: { message: "Session not found or expired" } });
+      const secret = String(req.headers["x-cli-session-secret"] ?? "");
+      const secretOk = createHash("sha256").update(secret).digest("base64url") === session.challenge;
+      polls.push({ id: url.searchParams.get("id")!, secretOk });
+      if (!secretOk) return json(401, { error: { message: "wrong session secret" } });
+      return json(200, { id: url.searchParams.get("id"), code: "ABC123", status: session.status, expiresAt: "", account: session.status === "linked" ? { id: "acc", email: "owner@example.test", name: "Owner" } : null, api_key: session.status === "linked" ? KEY : null, scope: session.scope });
+    }
+    return json(404, { error: { message: "not found" } });
+  });
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+  process.env.OMB_COMPOSIO_API = `http://127.0.0.1:${(api.address() as { port: number }).port}/api/v3.1`;
+});
+
+afterAll(async () => {
+  delete process.env.OMB_COMPOSIO_API;
+  await new Promise<void>((resolve) => api.close(() => resolve()));
+});
+
+beforeEach(() => { sessions.clear(); polls.length = 0; });
+
+function clock() {
+  let at = 1_000_000;
+  return { now: () => at, pass: (ms: number) => { at += ms; } };
+}
+
+const onlySession = () => [...sessions][0]!;
+
+describe("Sign in with Composio", () => {
+  it("opens Composio's own approval page for a user-scoped session, waits, and hands the personal key over once when approved", async () => {
+    const time = clock();
+    const signIn = createComposioSignIn({ now: time.now });
+    const started = await signIn.start();
+    const [id, session] = onlySession();
+    expect(started).toEqual({ state: "waiting", url: `https://dashboard.composio.dev/?cliKey=${id}` });
+    expect(session.scope).toBe("user");
+    expect(await signIn.poll()).toMatchObject({ state: "waiting" });
+    session.status = "linked";
+    time.pass(5_000);
+    expect(await signIn.poll()).toEqual({ state: "linked", key: KEY });
+    expect(await signIn.poll()).toEqual({ state: "none" });
+    expect(polls.every((poll) => poll.secretOk)).toBe(true);
+  });
+
+  it("polls no faster than Composio's CLI does", async () => {
+    const time = clock();
+    const signIn = createComposioSignIn({ now: time.now });
+    await signIn.start();
+    for (let n = 0; n < 4; n += 1) await signIn.poll();
+    expect(polls).toHaveLength(1);
+    time.pass(5_000);
+    await signIn.poll();
+    expect(polls).toHaveLength(2);
+  });
+
+  it("says Composio refused when the session is gone or declined", async () => {
+    const time = clock();
+    const signIn = createComposioSignIn({ now: time.now });
+    await signIn.start();
+    sessions.clear();
+    expect(await signIn.poll()).toEqual({ state: "refused", reason: "Session not found or expired" });
+    expect(await signIn.poll()).toEqual({ state: "none" });
+  });
+
+  it("stops after ten minutes, as the CLI does, without asking Composio again", async () => {
+    const time = clock();
+    const signIn = createComposioSignIn({ now: time.now });
+    await signIn.start();
+    time.pass(SIGN_IN_TIMEOUT_MS);
+    expect(await signIn.poll()).toEqual({ state: "timedOut" });
+    expect(polls).toEqual([]);
+  });
+
+  it("forgets the session when cancelled, so an approval afterwards gives nothing", async () => {
+    const time = clock();
+    const signIn = createComposioSignIn({ now: time.now });
+    await signIn.start();
+    signIn.cancel();
+    onlySession()[1].status = "linked";
+    time.pass(5_000);
+    expect(await signIn.poll()).toEqual({ state: "none" });
+    expect(polls).toEqual([]);
+  });
+});
+
+describe("the sign-in routes", () => {
+  function routes(shared: boolean, held = false) {
+    const handler = createComposioUserRoutes({
+      cfg: () => ({}), shared: () => shared, personalHeld: () => held, mode: () => "unavailable",
+      state: async () => { throw new Error("unused"); }, switchUser: async () => { throw new Error("unused"); }, rediscover: async () => { throw new Error("unused"); },
+      signIn: createComposioSignIn(), switched: () => undefined,
+    });
+    return async (method: "GET" | "POST" | "DELETE") => {
+      const replies: Array<{ status: number; body: unknown }> = [];
+      await handler({ req: {}, res: {}, url: new URL("http://host/api/connectors/composio-sign-in"), path: "/api/connectors/composio-sign-in", method, auth: {},
+        json: (_res: unknown, status: number, body: unknown) => { replies.push({ status, body }); }, readBody: async () => null } as unknown as Parameters<typeof handler>[0]);
+      return replies[0]!;
+    };
+  }
+
+  it("are an admin's only, as saving a key is", () => {
+    for (const method of ["GET", "POST", "DELETE"]) expect(requiredScope(method, "/api/connectors/composio-sign-in")).toBe("admin");
+  });
+
+  it("are not offered where a personal key isn't: a server several people share, or one with a guest", async () => {
+    for (const call of [routes(true), routes(false, true)]) {
+      for (const method of ["POST", "GET", "DELETE"] as const) expect((await call(method)).status).toBe(403);
+    }
+    expect(sessions.size).toBe(0);
+  });
+
+  it("start, report and cancel on a computer that is one person's", async () => {
+    const call = routes(false);
+    expect(await call("POST")).toMatchObject({ status: 200, body: { state: "waiting", url: expect.stringContaining("?cliKey=") } });
+    expect(await call("GET")).toMatchObject({ status: 200, body: { state: "waiting" } });
+    expect(await call("DELETE")).toEqual({ status: 200, body: { state: "none" } });
+    expect(await call("GET")).toEqual({ status: 200, body: { state: "none" } });
+  });
+});

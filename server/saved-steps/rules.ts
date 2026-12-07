@@ -129,7 +129,7 @@ export function personTextRequest(message: Message): boolean {
 }
 
 const HARMLESS_TOOLS: ReadonlySet<string> = new Set([
-  "Read", "Glob", "Grep", "LS", "ToolSearch", "TodoWrite", "WebSearch", "WebFetch", "mcp__agents__select_computer", "select_computer", "web_search",
+  "Read", "Glob", "Grep", "LS", "ToolSearch", "TodoWrite", "update_plan", "WebSearch", "WebFetch", "mcp__agents__select_computer", "select_computer", "web_search",
 ]);
 const COMPUTER_TOOL_PREFIX = "mcp__computer__";
 

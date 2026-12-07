@@ -9,8 +9,18 @@ import { ownMcpOverHttp } from "./turn-mcp.ts";
  * every tool without asking, "prompt" asks for each call. */
 export type McpApprovalMode = "approve" | "auto" | "prompt";
 
+/** Where a mount's settings go: `-c` arguments on the app-server's command line, or the dotted keys of a thread's
+ * `config`, which merge with the command line's per key (checked on codex-cli 0.172.0). Windows caps a command line at
+ * 32,767 characters, about 40 proxied URL servers, so a bot's own servers go in the thread's config. */
+export type McpConfigTarget = string[] | Record<string, unknown>;
+
+function configSetter(target: McpConfigTarget): (key: string, value: string | readonly string[] | Record<string, string>) => void {
+  if (!Array.isArray(target)) return (key, value) => { target[key] = value; };
+  return (key, value) => target.push("-c", `${key}=${typeof value === "object" && !Array.isArray(value) ? tomlInlineTable(value as Record<string, string>) : JSON.stringify(value)}`);
+}
+
 export function mountMcpServer(
-  appServerArgs: string[],
+  target: McpConfigTarget,
   env: Record<string, string | undefined>,
   name: string,
   server: StdioMcpSpec,
@@ -22,17 +32,16 @@ export function mountMcpServer(
   forward: readonly string[] = [],
 ): void {
   const prefix = `mcp_servers.${name}`;
-  if (mountOwnOverHttp(appServerArgs, env, prefix, server, approval, written)) return;
+  const set = configSetter(target);
+  if (mountOwnOverHttp(set, env, prefix, server, approval, written)) return;
   Object.assign(env, server.env);
   for (const name of Object.keys(server.env)) written.add(name);
-  appServerArgs.push(
-    "-c", `${prefix}.command=${JSON.stringify(server.command)}`,
-    "-c", `${prefix}.args=${JSON.stringify(server.args)}`,
-    // argv carries names only, so credentials never appear in process listings.
-    "-c", `${prefix}.env_vars=${JSON.stringify([...new Set([...Object.keys(server.env), ...forward])])}`,
-  );
-  if (Object.keys(literalEnv).length) appServerArgs.push("-c", `${prefix}.env=${tomlInlineTable(literalEnv)}`);
-  if (approval !== "prompt") appServerArgs.push("-c", `${prefix}.default_tools_approval_mode="${approval}"`);
+  set(`${prefix}.command`, server.command);
+  set(`${prefix}.args`, server.args);
+  // Names only, so credentials never appear in process listings or the thread's config.
+  set(`${prefix}.env_vars`, [...new Set([...Object.keys(server.env), ...forward])]);
+  if (Object.keys(literalEnv).length) set(`${prefix}.env`, literalEnv);
+  if (approval !== "prompt") set(`${prefix}.default_tools_approval_mode`, approval);
 }
 
 /** In the bot box the network is reached only through the box's proxy (bot-box/box.ts), and Codex starts an MCP server with
@@ -66,7 +75,7 @@ export function boxAdmittedEnv(custom: { box?: { allowEnv: string[] } }): Set<st
  * no proxy process. The token stays in Codex's environment under the name the proxy read it from, and argv names it only
  * (`bearer_token_env_var`); the other headers (the agents server's settings, a tool limit) go as `http_headers`. Checked
  * on codex-cli 0.50.0, 0.80.0, 0.117.0, 0.146.0 and 0.169.0. */
-function mountOwnOverHttp(appServerArgs: string[], env: Record<string, string | undefined>, prefix: string, server: StdioMcpSpec,
+function mountOwnOverHttp(set: ReturnType<typeof configSetter>, env: Record<string, string | undefined>, prefix: string, server: StdioMcpSpec,
   approval: McpApprovalMode, written: Set<string>): boolean {
   const http = ownMcpHttpEnabled() ? ownMcpOverHttp({ name: prefix, command: server.command, args: server.args, env: server.env }) : null;
   const tokenName = http && Object.keys(server.env).find((key) => http.headers.authorization === `Bearer ${server.env[key]}`);
@@ -75,8 +84,9 @@ function mountOwnOverHttp(appServerArgs: string[], env: Record<string, string | 
   withLoopbackNoProxy(env);
   written.add(tokenName);
   const { authorization: _token, ...headers } = http.headers;
-  appServerArgs.push("-c", `${prefix}.url=${JSON.stringify(http.url)}`, "-c", `${prefix}.bearer_token_env_var=${JSON.stringify(tokenName)}`);
-  if (Object.keys(headers).length) appServerArgs.push("-c", `${prefix}.http_headers=${tomlInlineTable(headers)}`);
-  if (approval !== "prompt") appServerArgs.push("-c", `${prefix}.default_tools_approval_mode="${approval}"`);
+  set(`${prefix}.url`, http.url);
+  set(`${prefix}.bearer_token_env_var`, tokenName);
+  if (Object.keys(headers).length) set(`${prefix}.http_headers`, headers);
+  if (approval !== "prompt") set(`${prefix}.default_tools_approval_mode`, approval);
   return true;
 }

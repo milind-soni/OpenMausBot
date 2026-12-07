@@ -12,6 +12,7 @@ import { initialState, StoreContext } from "@/state/store";
 import type { UpdaterState } from "@/types/ogb";
 import { fullContext } from "../settings-index";
 import { SettingsShellContext, type SettingsShell } from "../settings-shell";
+import { askUpdateAllWhenShown } from "../../devices/UpdateAll";
 import { DevicesPage } from "./DevicesPage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -121,25 +122,29 @@ async function render(over: Partial<SettingsShell["ctx"]> = {}) {
 }
 
 describe("Update all on the Devices page", () => {
-  it("sits in the header beside Add a device while something would update, asking each server once without a fresh check", async () => {
+  it("sits in the header beside Add a device, and asks no machine anything (so nothing reaches npm or Google) until it is pressed", async () => {
     await render();
     const header = $("[data-settings-header]")!;
     expect(header.querySelector("[data-update-all]")?.textContent).toBe("Update all");
     expect(header.querySelector("[data-add-device]")).not.toBeNull();
-    expect(updateAll.survey).toHaveBeenCalledWith(false);
-    expect(updateAll.survey.mock.calls.every(([fresh]) => fresh === false)).toBe(true);
+    expect(updateAll.survey).not.toHaveBeenCalled();
     // Nothing else on the page announces it: no card, banner or dialog until it is pressed.
     expect($$('[role="dialog"], [role="alertdialog"]')).toHaveLength(0);
     expect($("[data-update-all-state]")).toBeNull();
   });
 
-  it("is not shown when nothing would update, nor on a page that is not this computer's", async () => {
-    survey = { ...survey, servers: survey.servers.filter((entry) => entry.id !== "vps") };
-    updater = { status: "idle" };
+  it("opens its dialog at once, with a fresh check, when Settings → Updates sent the person here, and only that once", async () => {
+    askUpdateAllWhenShown();
     await render();
-    expect($("[data-update-all]")).toBeNull();
+    expect($("[data-update-all-dialog]")).not.toBeNull();
+    expect(updateAll.survey).toHaveBeenCalledWith(true);
     act(() => root.unmount());
     root = createRoot(host);
+    await render();
+    expect($("[data-update-all-dialog]")).toBeNull();
+  });
+
+  it("is not shown on a page that is not this computer's", async () => {
     survey = { ...survey, servers: [{ id: "vps", plan: { updates: true, current: "0.1.170", latest: "0.1.175", activeTurns: 0 } }] };
     await render({ here: false });
     expect($("[data-update-all]")).toBeNull();
@@ -160,7 +165,7 @@ describe("Update all on the Devices page", () => {
     expect(dialog.querySelector("h2")?.textContent).toBe("Update 2 machines?");
     expect(dialog.textContent).toContain("A bot is answering in 1 chat right now.");
     const rows = $$("[data-update-all-row]").map((row) => [...row.querySelectorAll('[role="cell"]')].map((cell) => cell.textContent));
-    expect(rows).toEqual([["Hetzner box", "To 0.1.175"], ["This computer", "This app, to 0.1.182 · restarts last"]]);
+    expect(rows).toEqual([["Hetzner box", "0.1.170 → 0.1.175"], ["This computer", "This app, to 0.1.182 · restarts last"]]);
     const toggle = $("[data-update-all-skipped]")!;
     expect(toggle.textContent).toBe("4 skipped");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -201,7 +206,7 @@ describe("Update all on the Devices page", () => {
     const confirm = [...$('[role="alertdialog"]')!.querySelectorAll("button")].find((button) => button.textContent === "Update")!;
     await act(async () => confirm.click());
     await settle();
-    expect(updateAll.start).toHaveBeenCalledWith(["vps"], true);
+    expect(updateAll.start).toHaveBeenCalledWith(["vps"], true, []);
   });
 
   it("shows each device's state on its row as main reports the run, with Try again on a failure", async () => {
@@ -217,6 +222,22 @@ describe("Update all on the Devices page", () => {
     const failed = $("[data-device-row='place:vps'] [data-update-all-state]")!;
     expect(failed.textContent).toContain("Failed: The server isn't back yet.");
     await act(async () => failed.querySelector<HTMLElement>("[data-update-all-retry]")!.click());
+    await settle();
+    expect(updateAll.retry).toHaveBeenCalledWith("vps");
+  });
+
+  it("puts a server that cannot hold its chats to the person with Update anyway, in no failure's colour or words", async () => {
+    await render();
+    current = { running: false, rows: { vps: { phase: "failed", since: Date.now(), latest: "0.1.175", failure: { why: "no-hold" } } } };
+    await act(async () => pushView!(current));
+    await settle();
+    const row = $("[data-device-row='place:vps'] [data-update-all-state]")!;
+    expect(row.textContent).toContain("can't hold new chats while it restarts");
+    expect(row.textContent).not.toContain("Failed");
+    expect(row.querySelector(".text-danger")).toBeNull();
+    const choice = row.querySelector<HTMLElement>("[data-update-all-retry]")!;
+    expect(choice.textContent).toBe("Update anyway");
+    await act(async () => choice.click());
     await settle();
     expect(updateAll.retry).toHaveBeenCalledWith("vps");
   });

@@ -186,7 +186,10 @@ export interface SpawnedRelay {
 
 /** `node src/main.ts` as a child process, configured only through its environment. */
 export async function spawnRelay(env: Record<string, string>): Promise<SpawnedRelay> {
-  const proc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/main.ts"], {
+  const relayBin = process.env.RELAY_BIN;
+  const cmd = relayBin ?? process.execPath;
+  const args = relayBin ? [] : ["--disable-warning=ExperimentalWarning", "src/main.ts"];
+  const proc = spawn(cmd, args, {
     cwd: RELAY_DIR,
     env: { PATH: process.env.PATH ?? "", RELAY_HOST: "127.0.0.1", RELAY_PORT: "0", ...env },
     stdio: ["ignore", "pipe", "pipe"],

@@ -31,14 +31,15 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
     return () => { if (opener?.isConnected) opener.focus(); };
   }, []);
   const moving = section !== undefined && !rename;
-  const title = rename ? t("team.rename") : managing ? t(initialMembers.current.size ? "team.manageBots" : "team.addBots") : moving ? t("team.moveTo", { name: section || t("teamSettings.general") }) : t("team.create");
+  const title = rename ? t("team.rename") : managing ? t(initialMembers.current.size ? "team.manageBots" : "team.addBots") : moving ? t("team.moveTo", { name: section || t("team.noDepartment") }) : t("team.create");
   // A Lead, who is no admin, moves only the bots they can edit, by the route that checks it (/api/sidebar-sections/bots).
   const lead = useOwnerOrAdmin() === false;
-  const candidates = state.bots.filter((bot) => !bot.hidden && (managing || !moving || (bot.section?.trim() ?? "") !== section) && (!lead || !managing || bot.yourAccess === "edit"));
+  const candidates = state.bots.filter((bot) => !bot.hidden && !bot.defaultBot?.person && (managing || !moving || (bot.section?.trim() ?? "") !== section) && (!lead || !managing || bot.yourAccess === "edit"));
   const addBotIds = [...picked].filter(id => !initialMembers.current.has(id));
   const removeBotIds = [...initialMembers.current].filter(id => !picked.has(id));
   const unchanged = managing ? !addBotIds.length && !removeBotIds.length : moving && !picked.size;
-  const save = async () => {
+  /** Saves the dialog's changes and closes it; `then` runs once they are saved. */
+  const save = async (then?: () => void) => {
     if (saving || (!moving && !name.trim()) || unchanged) return;
     if (section === undefined && [...(state.sections ?? []), ...state.bots.map((bot) => bot.section), ...state.groups.map((group) => group.section)].includes(name.trim())) {
       setError(t("team.duplicate"));
@@ -60,24 +61,24 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
       for (const bot of result.bots ?? []) dispatch({ type: "botPatched", bot });
       if (rename && section !== undefined) onRenamed?.(section, name.trim());
       onCloseRef.current();
+      then?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       setSaving(false);
     }
   };
   const createBot = () => {
-    setError("");
-    dispatch({ type: "newBot", section, preserveSelection: true, onError: setError, onCreated: (bot) => {
-      initialMembers.current.add(bot.id);
-      setPicked(previous => new Set([...previous, bot.id]));
-    } });
+    const newBot = () => dispatch({ type: "newBot", section });
+    if (!unchanged) { void save(newBot); return; }
+    onCloseRef.current();
+    newBot();
   };
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onMouseDown={(event) => {
+    <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !saving) onClose();
     }}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="team-dialog-title"
-        className="max-h-[90vh] w-full max-w-[430px] overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 text-ink shadow-2xl"
+        className="ui-modal max-h-[90vh] w-full max-w-[430px] overflow-y-auto p-5 text-ink"
         onKeyDown={(event) => {
           if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
           if (event.key === "Escape" && !saving) { event.stopPropagation(); onClose(); }
@@ -100,7 +101,7 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
         </label>}
         {!rename && <>
           <p className="mb-3 text-[13px] leading-relaxed text-ink-secondary">
-            {managing ? t("team.manageIntro") : moving ? t("team.moveIntro") : t("team.createIntro")} {t("team.moveWarning")}
+            {managing ? t("team.manageIntroNoDepartment") : moving ? t("team.moveIntro") : t("team.createIntro")}
           </p>
           {managing && <button disabled={saving || state.botCreationPending} onClick={createBot}
             className="mb-3 flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] text-accent hover:bg-raised disabled:opacity-40">
@@ -117,9 +118,9 @@ export function TeamDialog({ section, rename = false, onClose, onRenamed }: {
         </>}
         {error && <p role="alert" className="mt-3 text-[13px] text-danger">{error}</p>}
         <div className="mt-4 flex justify-end gap-2">
-          <button disabled={saving} onClick={onClose} className="rounded-lg px-3 py-2 text-[13px] text-ink-secondary hover:bg-raised">{t("common.cancel")}</button>
+          <button disabled={saving} onClick={onClose} className="ui-button ui-button-md rounded-full px-4">{t("common.cancel")}</button>
           <button disabled={saving || (!moving && !name.trim()) || unchanged} onClick={() => void save()}
-            className="rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-white disabled:opacity-40">
+            className="ui-button ui-button-md ui-button-primary rounded-full px-4">
             {saving ? t("team.saving") : rename ? t("folder.saveName") : managing ? t("common.save") : moving ? picked.size ? t(picked.size === 1 ? "team.moveOne" : "team.moveMany", { count: picked.size }) : t("team.moveSelected") : t("team.create")}
           </button>
         </div>

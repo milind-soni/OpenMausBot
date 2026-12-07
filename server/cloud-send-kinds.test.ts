@@ -96,6 +96,19 @@ describe("My Cloud takes a routine", () => {
     expect(held.runs, "a run it has is never added twice").toHaveLength(1);
   });
 
+  it("with every bot it runs for, and only once they are all there", async () => {
+    const held = routinesHeld();
+    expect(moveItems(deps(HERE, { routines: () => routinesHeld([routine({ botIds: ["b1", "b2"] })]) }), new Set(["b1"])), "it waits for all its bots").toEqual([]);
+    const both = moveItems(deps(HERE, { routines: () => routinesHeld([routine({ botIds: ["b1", "b2"] })]) }), new Set(["b1", "b2"]))[0]!;
+    const one = moveItems(deps(HERE, { routines: () => routinesHeld([routine()]) }), new Set(["b1", "b2"]))[0]!;
+    expect(both.parts.def, "the bots are part of its definition").not.toBe(one.parts.def);
+    expect((await take(deps("/data", { routines: () => held }), itemKey.moved("routine", "r1"), routine({ botIds: ["b1", "gone"] }))).status).toBe(409);
+    const d = deps(mkdtempSync(join(tmpdir(), "omb-kinds-")), { routines: () => held });
+    (d.store as unknown as { bot: (id: string) => unknown }).bot = (id: string) => (["b1", "b2"].includes(id) ? { id } : undefined);
+    expect((await take(d, itemKey.moved("routine", "r1"), routine({ botIds: ["b1", "b2"] }))).status).toBe(200);
+    expect(held.routines[0]!.botIds).toEqual(["b1", "b2"]);
+  });
+
   it("only from its owner, only once its bot is there", async () => {
     const held = routinesHeld();
     expect((await take(deps("/data", { routines: () => held, owner: () => null }), itemKey.moved("routine", "r1"), routine())).status).toBe(403);

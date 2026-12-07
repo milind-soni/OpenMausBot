@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,7 +20,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const SCOUT = { id: "scout", name: "Scout", threadId: "scout-main", modelSelection: { instanceId: "claude", model: "claude-opus-5-5" }, composio: true };
 const ROVER = { id: "rover", name: "Rover", threadId: "rover-main", modelSelection: { instanceId: "codex", model: "gpt-5.5", effort: "high" } };
 
-function fixture(options: { dataDir?: string; sections?: string[]; outcomes?: SendOutcome[]; sessions?: PublicSession[]; ownerKey?: string | null; team?: boolean;
+function fixture(options: { dataDir?: string; sections?: string[]; allowed?: () => boolean; offTheGrid?: boolean; outcomes?: SendOutcome[]; sessions?: PublicSession[]; ownerKey?: string | null; team?: boolean;
   profileEmail?: string; automated?: boolean; lineLanguage?: DevsReportsDeps["lineLanguage"]; appVersion?: string; clock?: number;
   /** The conversations, kept across a restart (another fixture on the same data). */
   threads?: Map<string, Message[]>;
@@ -71,7 +71,7 @@ function fixture(options: { dataDir?: string; sections?: string[]; outcomes?: Se
     send: async (payload) => { sent.push(payload); return outcomes.shift() ?? { ok: true, id: `report-${sent.length}` }; },
     askStatus: async (question) => { asked.push(question); return options.answer?.(question) ?? null; },
     tell: (threadId, text, person) => { told.push({ threadId, text, ...(person ? { person } : {}) }); },
-    now: () => clock, timer: false,
+    now: () => clock, timer: false, ...(options.allowed ? { allowed: options.allowed } : {}), ...(options.offTheGrid ? { offTheGrid: () => true } : {}),
   };
   const reports = createDevsReports(deps);
   const person = (threadId: string, text: string, extra: Partial<Message> = {}) =>
@@ -351,6 +351,79 @@ describe("a message that tags @devs", () => {
     await fx.settle();
     expect(fx.sent).toEqual([]);
     expect((await fx.call("scout", "scout-main", { went_wrong: "x" })).status).toBe(409);
+    fx.stop();
+  });
+});
+
+describe("with \"Share usage data and fetch website icons\" off", () => {
+  it("sends nothing for @devs and says so plainly in the chat, with a link to the switch", async () => {
+    const fx = fixture({ allowed: () => false, profileEmail: "ada@example.com" });
+    fx.person("scout-main", "@devs the send button froze");
+    const said = fx.store.activePath("scout-main").at(-1)!;
+    expect(said).toMatchObject({ role: "bot", kind: "text" });
+    expect(said.text).toContain("@devs feedback is off");
+    expect(said.text).toContain("(openmausbot://settings/privacy)");
+    expect(fx.reports.note("scout-main", true)).toBe("");
+    const answer = await fx.call("scout", "scout-main", { went_wrong: "The send button froze" });
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toMatch(/^Nothing was sent: @devs feedback is turned off/);
+    fx.advance(LONGEST_WAIT_MS * 2);
+    await fx.settle();
+    expect(fx.sent).toHaveLength(0);
+    expect(existsSync(join(fx.dataDir, DEVS_REPORTS_FILE)), "nothing of the message is kept").toBe(false);
+    fx.stop();
+  });
+
+  it("with Off the grid on, sends nothing and names that switch as the one to turn off", async () => {
+    const fx = fixture({ allowed: () => false, offTheGrid: true });
+    fx.person("scout-main", "@devs the send button froze");
+    const said = fx.store.activePath("scout-main").at(-1)!.text ?? "";
+    expect(said).toContain("Off the grid is on");
+    expect(said).toContain("(openmausbot://settings/privacy)");
+    fx.advance(LONGEST_WAIT_MS * 2);
+    await fx.settle();
+    expect([fx.sent.length, fx.asked.length]).toEqual([0, 0]);
+    fx.stop();
+  });
+
+  it("says it in the reporter's language", () => {
+    const fx = fixture({ allowed: () => false, lineLanguage: () => "pt-br" });
+    fx.person("scout-main", "@devs nada funciona", { sender: { name: "Ana", id: "ana" } });
+    expect(fx.store.activePath("scout-main").at(-1)!.text).toContain("O feedback do @devs está desligado");
+    fx.stop();
+  });
+
+  it("turned off later, drops what waits to go unsent with the same line, and asks the team nothing until it is on again", async () => {
+    let on = true;
+    const fx = fixture({ allowed: () => on, outcomes: [{ ok: false, retry: true, why: "offline" }], answer: () => ({ reports: [], notify: true }) });
+    fx.person("scout-main", "@devs pictures never load");
+    fx.advance(NO_ANSWER_MS);
+    await fx.settle();
+    expect(fx.sent).toHaveLength(1);
+    on = false;
+    fx.advance(RETRY_MS[0] + STATUS_FIRST_MS);
+    await fx.settle();
+    expect(fx.sent).toHaveLength(1);
+    expect(fx.asked).toHaveLength(0);
+    expect(fx.store.activePath("scout-main").at(-1)?.text).toContain("@devs feedback is off");
+    expect(JSON.parse(readFileSync(join(fx.dataDir, DEVS_REPORTS_FILE), "utf8")).outbox).toEqual([]);
+    fx.stop();
+  });
+
+  it("stops asking about reports it already sent while off, and asks again once it is on", async () => {
+    let on = true;
+    const fx = fixture({ allowed: () => on, answer: () => ({ reports: [{ id: "report-1", status: "received", fixedIn: null }], notify: true }) });
+    fx.person("scout-main", "@devs pictures never load");
+    fx.advance(NO_ANSWER_MS);
+    await fx.settle();
+    expect(fx.sent).toHaveLength(1);
+    on = false;
+    fx.advance(STATUS_EVERY_MS * 3);
+    await fx.settle();
+    expect(fx.asked).toHaveLength(0);
+    on = true;
+    await fx.settle();
+    expect(fx.asked).toHaveLength(1);
     fx.stop();
   });
 });

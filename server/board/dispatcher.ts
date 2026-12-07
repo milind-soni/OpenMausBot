@@ -29,6 +29,8 @@ export interface BoardDispatchDeps {
   now?: () => number;
   /** The room's member bots, in the room's order; null for no such room. */
   roomBots(groupId: string): readonly string[] | null;
+  /** The department a bot is filed in, "" for none. */
+  departmentOf?(botId: string): string;
   /** The bot may start a room turn in this thread now: it exists, is not hidden, held, paused or busy anywhere. */
   botFree(botId: string, groupId: string, threadId: string): boolean;
   threadWorking(groupId: string, threadId: string): boolean;
@@ -129,12 +131,20 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
     return true;
   }
 
+  /** The bots of the room that may take the item: its own bot, a bot of its department, none for a person's piece. */
+  function takers(item: BoardItem): readonly string[] {
+    const members = deps.roomBots(item.groupId) ?? [];
+    if (item.forBotId) return members.filter((id) => id === item.forBotId);
+    if (item.forPerson) return [];
+    const department = item.forDepartment?.trim().toLowerCase();
+    return department ? members.filter((id) => deps.departmentOf?.(id).trim().toLowerCase() === department) : members;
+  }
+
   /** Each ready item, oldest first, to its own bot or the first free member bot holding no other item. */
   function dispatch(t: number): void {
     for (const item of deps.board.list({ state: "ready" })) {
       if (due(holdItem.get(item.threadId), t) || deps.threadWorking(item.groupId, item.threadId)) continue;
-      const members = deps.roomBots(item.groupId) ?? [];
-      const candidates = item.forBotId ? members.filter((id) => id === item.forBotId) : members;
+      const candidates = takers(item);
       for (const botId of candidates) {
         if (due(skipBot.get(botId), t)) continue;
         if (!deps.botFree(botId, item.groupId, item.threadId) || holdsActive(deps.board.list({ state: "working" }), botId)) continue;
@@ -170,7 +180,7 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
   function next(): number | null {
     if (!deps.on()) return null;
     const t = now();
-    const open = deps.board.list().filter((item) => item.state === "ready" || item.state === "working");
+    const open = deps.board.list().filter((item) => (item.state === "ready" && !item.forPerson) || item.state === "working");
     if (!open.length) return null;
     if (t < quietUntil) return quietUntil;
     let soonest = Infinity;

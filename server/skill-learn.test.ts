@@ -46,7 +46,12 @@ describe("expandLearnTurnText", () => {
         expect(expanded).toContain('source as the exact URL or folder');
         expect(expanded).toContain('action="update"');
         expect(expanded).toContain("explicitly asked to revise");
-        expect(expanded).toContain("exact SKILL.md path listed for that skill");
+        expect(expanded).toContain("exact SKILL.md path listed for it");
+        expect(expanded).toContain('action="patch" (one exact passage replaced)');
+        expect(expanded).toContain("If one of your own learned skills already covers this topic, change it rather than adding a second");
+        expect(expanded).toContain("leave an imported, library or shared skill alone unless the user explicitly asked to revise that named skill");
+        expect(expanded).toContain('saying when to use the skill: "Use when writing meeting recaps."');
+        expect(expanded).toContain("Rules the person stated stay in their own words: keep their list, their order and every required field exactly; never shorten, merge or paraphrase them.");
     });
 
     it("treats a bare /learn as 'what we just did'", () => {

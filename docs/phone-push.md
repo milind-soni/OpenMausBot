@@ -86,8 +86,8 @@ person.
    - is this one of the kinds a closed app is woken for: an **approval**, a
      **question**, a **sign-in** request, or a **finished reply** (`done`);
    - did this phone ask for this kind (its own Settings switches);
-   - does this phone hold a live event stream right now (then it gets the frame
-     the normal way, and no push);
+   - does this phone hold a live event stream right now, one it has not said
+     it is away from (then it gets the frame the normal way, and no push);
    - would this phone have been shown this frame at all (the same audience rule
      the event stream uses: bot visibility, rooms, admin-only frames, a Team
      Cloud's per-person frames);
@@ -330,13 +330,17 @@ in order (all done; kept as the record and for a new environment):
 ## Always-on and the grace period
 
 - **iPhone.** For about 25 seconds after the app leaves the screen it keeps
-  its stream open and posts local notifications itself. When the stream
-  closes, the server sees no live stream and pushes from then on.
+  its stream open, but first says it is away
+  (`PUT /api/push/presence {"away": true}`), so the server pushes from then on:
+  a suspended app reads nothing from its stream. A local notification for the
+  same frame carries the push's identifier. Back on screen it says
+  `{"away": false}`; a new stream always starts as not away.
 - **Android, Always-on off.** The same, with the 25-second linger.
 - **Android, Always-on on.** The stream stays open, so the server never pushes;
   local notifications work as today. Push is the fallback when the system or
   the phone maker kills the service.
-- "Live stream" means an open `/api/events` connection from that phone. A
+- "Live stream" means an open `/api/events` connection from that phone that
+  it has not said it is away from. A
   stream a network box holds open after the phone went to sleep delays pushes
   until the server notices it is gone (the heartbeat, every 15 seconds,
   eventually fails).

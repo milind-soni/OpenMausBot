@@ -46,6 +46,8 @@ export const GrokDriver: ProviderDriver<GrokConfig> = {
       apiKey,
       apiUrl: config.url,
       tools: config.tools,
+      computerUse: true,
+      imageInput: (model) => model.startsWith("grok-4"),
       models: () => MODELS,
       requestBody: (model, messages, stream) => ({ model, messages, stream }),
       httpErrorLabel: "xAI",

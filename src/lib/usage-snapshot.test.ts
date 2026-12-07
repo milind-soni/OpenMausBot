@@ -183,6 +183,8 @@ async function freshModules() {
   vi.doMock("posthog-js", () => ph.module());
   const analytics = await import("./analytics");
   const snapshot = await import("./usage-snapshot");
+  analytics.serverPrivacyArrived(undefined);
+  analytics.analyticsOnboardingPassed();
   await analytics.initAnalytics();
   return { analytics, snapshot };
 }

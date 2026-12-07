@@ -19,6 +19,8 @@ export interface RoutineRunCardData {
   /** Exact terminal team-goal outcome when this run targeted a room. */
   goalStatus?: "completed" | "needs-input" | "blocked" | "limit-reached" | "paused" | "stopped" | "failed";
   executionThreadId?: string;
+  /** This run may use the computer the person lends the server. */
+  useLentComputer?: true;
   summary?: string;
   error?: string;
 }

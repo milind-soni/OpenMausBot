@@ -9,6 +9,8 @@ import { createDecider, deciderAccount, deciderReady, deciderSavePatch, describe
 import { inboxTriageRequest } from "./inbox-triage.ts";
 import { jevRequestBody, RELAY_SEAM_HEADER } from "./jev.ts";
 import { relayAccepts } from "./relay.ts";
+import { decideRoomResponder } from "./room-routing.ts";
+import { decideTurnEffort } from "./turn-effort.ts";
 import type { DeciderQuestion, DeciderSeam } from "./types.ts";
 import { clefRequestBody, workersAiEndpoint } from "./workers-ai.ts";
 
@@ -100,13 +102,71 @@ describe("the order: own Jev, own Workers AI, Cloud's included relay, OpenRouter
 
   it("Settings is told which provider is in use, never a key", () => {
     const status = describeDecider(without("key"));
-    expect(status).toEqual({ provider: "workersai", configured: true, enabled: true, jobs: { roomRouting: true } });
+    expect(status).toEqual({ provider: "workersai", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 5_000, turnEffortMs: 5_000 } });
     expect(JSON.stringify(status)).not.toContain(CF_TOKEN);
   });
 });
 
 describe("Clef on Workers AI", () => {
   const config: AppConfig = { decider: { enabled: true, workersAiToken: CF_TOKEN, workersAiAccountId: ACCOUNT } };
+
+  async function expectSlowChoices(
+    settings: AppConfig["decider"],
+    { routeTimeout, roomAbortedAt, effortAbortedAt }: { routeTimeout?: number; roomAbortedAt?: number; effortAbortedAt?: number } = {},
+  ) {
+    vi.useFakeTimers();
+    try {
+      const started = Date.now();
+      const abortTimes = new Map<string, number>();
+      const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+        const { questions } = JSON.parse(String(init?.body));
+        const choice = "technical" in questions.answer.criteria ? "technical" : "high";
+        init?.signal?.addEventListener("abort", () => abortTimes.set(choice, Date.now() - started), { once: true });
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        const answers = { answer: { type: "choice", choice, probabilities: { [choice]: 0.95 } } };
+        return json(String(url).startsWith(CF_RUN) ? {
+          ...clefWire.response,
+          result: {
+            ...clefWire.response.result,
+            answers,
+          },
+        } : { answers });
+      });
+      const model = decider({ decider: { ...config.decider, ...settings, jobs: { roomRouting: true, turnEffort: true } } }, fetchImpl);
+      const route = decideRoomResponder(model, {
+        room: "Support",
+        humans: ["Sam"],
+        members: [{ id: "billing", name: "Billing" }, { id: "technical", name: "Technical" }],
+        recent: [],
+        message: { from: "Sam", text: "Checkout is down" },
+      }, routeTimeout === undefined ? undefined : { timeoutMs: routeTimeout });
+      const reasoningEffort = decideTurnEffort(model, { text: "Debug the checkout outage", attachments: 0, priorTurnUsedTools: false }, ["low", "high"]);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await Promise.all([route, reasoningEffort])).toEqual([
+        roomAbortedAt === undefined ? { kind: "member", botId: "technical", provider: "workersai", probability: 0.95 } : { kind: "fallback", reason: "timeout" },
+        effortAbortedAt === undefined ? "high" : undefined,
+      ]);
+      expect([abortTimes.get("technical"), abortTimes.get("high")]).toEqual([roomAbortedAt, effortAbortedAt]);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("Workers AI finishes room routing and Auto effort after 1500 ms", async () => {
+    await expectSlowChoices({});
+  });
+
+  it("applies the saved budgets independently", async () => {
+    await expectSlowChoices({ timeouts: { roomRoutingMs: 2_500, turnEffortMs: 1_000 } }, { effortAbortedAt: 1_000 });
+  });
+
+  it("still times out both Jev jobs at 1500 ms", async () => {
+    await expectSlowChoices({ key: JEV_KEY }, { roomAbortedAt: 1_500, effortAbortedAt: 1_500 });
+  });
+
+  it("uses an explicit routing budget ahead of the saved Workers AI budget", async () => {
+    await expectSlowChoices({ timeouts: { roomRoutingMs: 2_500 } }, { routeTimeout: 1_000, roomAbortedAt: 1_000 });
+  });
 
   it("sends the documented request and reads the documented answer out of the REST envelope", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => json(clefWire.response));

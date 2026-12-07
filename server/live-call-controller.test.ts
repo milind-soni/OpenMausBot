@@ -698,6 +698,99 @@ describe("LiveCallController lifecycle", () => {
       const { commands } = await t.relay().poll(0);
       expect(commands).toContainEqual({ type: "append", kind: "commentary", content: "Bo found a flight at nine.", delegationId: null });
     });
+
+    describe("verbatim", () => {
+      const verbatim = async (overrides: Partial<LiveCallDeps> = {}) => {
+        const t = gemini(overrides);
+        t.settings.verbatim = true;
+        await t.controller.start({ auth: owner, ...BOT, client: "desktop", verbatim: true });
+        t.relay().receive([{ type: "connected" }]);
+        return t;
+      };
+      const said = async (t: Awaited<ReturnType<typeof verbatim>>, text: string, at: number, id: string) => {
+        t.relay().receive([{ type: "heard", text, startMs: at, endMs: at + 400 }, { type: "delegate", id, atMs: at + 450 }]);
+        await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + 1);
+      };
+
+      it("is a hearing-only session only when the client asks and the settings allow it", async () => {
+        const asked = gemini();
+        asked.settings.verbatim = true;
+        await asked.controller.start({ auth: owner, ...BOT, client: "web", verbatim: true });
+        expect(asked.deps.createSession).toHaveBeenCalledWith(expect.objectContaining({ verbatim: true }));
+        const notAsked = gemini();
+        notAsked.settings.verbatim = true;
+        await notAsked.controller.start({ auth: owner, ...BOT, client: "web" });
+        expect(vi.mocked(notAsked.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+        const freeTalk = gemini();
+        freeTalk.settings.verbatim = false;
+        await freeTalk.controller.start({ auth: owner, ...BOT, client: "web", verbatim: true });
+        expect(vi.mocked(freeTalk.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+        const phone = gemini();
+        phone.settings.verbatim = true;
+        await phone.controller.start({ auth: owner, ...BOT, client: "ios", relays: ["gemini"], verbatim: true });
+        expect(vi.mocked(phone.deps.createSession).mock.calls[0]![0]).not.toHaveProperty("verbatim");
+      });
+
+      it("sends every utterance to the bot as said, and leaves the bot's reply to the client", async () => {
+        const t = await verbatim();
+        const callId = t.controller.current()!.callId;
+        await said(t, "what's on my calendar", 100, "v1");
+        expect(t.deps.send).toHaveBeenCalledWith({ auth: owner, botId: "bot1", threadId: "t1", text: "what's on my calendar", callId });
+        t.setActivity("working");
+        t.message({ id: "a1", kind: "activity", tool: { name: "calendar", spoken: "Reading your calendar" } });
+        t.message({ id: "b1", text: "Two meetings today.", requestMessageId: "m1" });
+        t.patch({ id: "b1", text: "Two meetings today.", requestMessageId: "m1", turnTerminal: true });
+        t.setActivity("idle");
+        await vi.advanceTimersByTimeAsync(31_000 + IDLE_CHECK_MS);
+        await said(t, "and tomorrow", 40_000, "v2");
+        expect(t.deps.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "and tomorrow" }));
+        t.patch({ id: "b2", text: "One meeting.", requestMessageId: "m2", turnTerminal: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+        await t.controller.shutdown();
+        expect(t.logs.at(-1)).toContain("replies=2");
+      });
+
+      it("reads the bot's update itself, so the harness sends nothing for it", async () => {
+        const t = await verbatim();
+        await said(t, "ask Bo for the report", 100, "v1");
+        t.patch({ id: "b1", text: "I asked Bo.", requestMessageId: "m1", turnTerminal: true });
+        t.message({ id: "r1", kind: "activity", roomRequest: { id: "h1", phase: "result" }, tool: { name: "Bo replied", ok: true } });
+        t.patch({ id: "b2", text: "Bo sent the report.", requestMessageId: "m1", turnTerminal: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+      });
+
+      it("says its own lines exactly as written, never as instructions to a model", async () => {
+        const t = await verbatim();
+        t.message({ id: "c1", kind: "options", card: { title: "Approval needed", subtitle: "rm -rf build", options: ["Allow", "Deny"], requestId: "r1", tool: "Bash" } });
+        await vi.advanceTimersByTimeAsync(0);
+        await said(t, "maybe", 1_000, "v1");
+        await said(t, "yes", 3_000, "v2");
+        expect(t.deps.respond).toHaveBeenCalledWith(expect.objectContaining({ requestId: "r1", behavior: "allow" }));
+        t.message({ id: "k1", kind: "connector", connector: { slug: "gmail", label: "Gmail", description: "Read mail", status: "required", resumeKey: "k1" } });
+        await vi.advanceTimersByTimeAsync(0);
+        const { commands } = await t.relay().poll(0);
+        expect(commands).toEqual([
+          { type: "append", kind: "speech", content: "I want to run a command. rm -rf build. May I? Please say yes or no.", delegationId: null },
+          { type: "append", kind: "speech", content: "Sorry, was that a yes or a no?", delegationId: "v1" },
+          { type: "append", kind: "speech", content: LIVE_COPY.granted, delegationId: "v2" },
+          { type: "append", kind: "speech", content: "Please connect Gmail in the chat, then I can go on.", delegationId: null },
+        ]);
+      });
+
+      it("says nothing for an utterance with no words, and a plain goodbye on hang-up", async () => {
+        const t = await verbatim();
+        t.relay().receive([{ type: "delegate", id: "v1", atMs: 500 }]);
+        await vi.advanceTimersByTimeAsync(DELEGATION_SETTLE_MS + 1);
+        expect(t.deps.send).not.toHaveBeenCalled();
+        expect((await t.relay().poll(0)).commands).toEqual([]);
+        await said(t, "hang up", 1_000, "v2");
+        expect((await t.relay().poll(0)).commands).toEqual([{ type: "append", kind: "speech", content: "Goodbye.", delegationId: "v2" }]);
+        await vi.advanceTimersByTimeAsync(GOODBYE_MS + 1);
+        expect(t.frames.at(-1)?.status).not.toBe("live");
+      });
+    });
   });
 
   describe("with ElevenLabs chosen", () => {

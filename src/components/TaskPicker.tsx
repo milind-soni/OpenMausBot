@@ -70,7 +70,7 @@ function TaskUsage({ usage }: { usage: Task["usage"] }) {
 
 type PickerTask = Pick<Task, "threadId" | "title" | "createdAt" | "updatedAt" | "pinned" | "busy" | "activity" | "unread" | "projectId" | "openedBy" | "closedBy" | "archivedAt" | "snoozedUntil" | "waitingForTeammates"> & { usage?: Task["usage"] };
 
-export function groupThreadTasks(tasks: PickerTask[], projects: BotProject[], query: string) {
+export function groupThreadTasks<T extends Pick<PickerTask, "title" | "projectId">>(tasks: readonly T[], projects: readonly BotProject[], query: string) {
   const needle = query.trim().toLowerCase();
   return [...projects, { id: "", name: t("folder.none") } as BotProject].map((project) => {
     const members = tasks.filter((task) => project.id ? task.projectId === project.id : !projects.some((item) => item.id === task.projectId));

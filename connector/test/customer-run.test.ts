@@ -9,7 +9,7 @@ import { AuditLog, type AuditEvent, type AuditLine } from "../src/audit.ts";
 import { serveCustomerRunRequest } from "../src/customer-run-requests.ts";
 import {
   CUSTOMER_RUN_JOBS, CUSTOMER_RUN_LOCAL_JOBS, CUSTOMER_RUN_REQUESTS, HOME_READS, LICENCE_PROOF_HEADER, checkCustomerRunJob, checkLicence, customerRunRefusal, homeReadsCommand,
-  LICENCE_PASTE_MINUTES, licenceCommand, licenceFingerprint, licenceProof, licenceReport, olderVersionRefusal, parseHomeReads, reducedHeartbeat, reducedReply,
+  LICENCE_PASTE_MINUTES, licenceCommand, licenceFingerprint, licenceProof, licenceReport, olderVersionRefusal, parseHomeReads, reducedHeartbeat, reducedReply, SERVER_VERSION_FLOOR,
 } from "../src/customer-run.ts";
 import { LicenceDelivery } from "../src/licence.ts";
 import { enroll } from "../src/enroll.ts";
@@ -23,7 +23,7 @@ import { FakeDocker } from "./fake-docker.ts";
 const digest = (letter: string) => `ghcr.io/milind-soni/openmausbot@sha256:${letter.repeat(64)}`;
 const CLOUD_HOME = `ghcr.io/milind-soni/openmausbot-cloud-home@sha256:${"c".repeat(64)}`;
 const CONNECTOR = `ghcr.io/milind-soni/mausbot-connector@sha256:${"1".repeat(64)}`;
-const RUNNING = "ghcr.io/milind-soni/openmausbot:v0.1.151";
+const RUNNING = "ghcr.io/milind-soni/openmausbot:v0.1.251";
 const NEXT = digest("b");
 const OLDER = digest("a");
 const UNNAMED = digest("d");
@@ -71,7 +71,7 @@ async function server(options: { image?: string; seats?: number | null } = {}) {
   let clock = 1_800_000_000_000;
   docker.now = () => clock;
   const image = options.image ?? RUNNING;
-  for (const [ref, version] of [[image, "v0.1.151"], [NEXT, "v0.1.152"], [OLDER, "v0.1.150"], [UNNAMED, null], ["caddy:2", null]] as const) docker.publish(ref, version);
+  for (const [ref, version] of [[image, "v0.1.251"], [NEXT, "v0.1.252"], [OLDER, "v0.1.250"], [UNNAMED, null], ["caddy:2", null]] as const) docker.publish(ref, version);
   for (const ref of [image, "caddy:2"]) await docker.pull(ref);
   const compose = (service: string) => ({ "com.docker.compose.project": "openmausbot", "com.docker.compose.service": service });
   const home = {
@@ -104,7 +104,7 @@ async function server(options: { image?: string; seats?: number | null } = {}) {
       code: 0,
       output: [
         JSON.stringify({ app: "openmausbot", pid: 41, owner: EMAIL, box: "on" }),
-        JSON.stringify({ environmentId: ENV_ID, label: SERVER_NAME, version: "0.1.151", admin: EMAIL }),
+        JSON.stringify({ environmentId: ENV_ID, label: SERVER_NAME, version: "0.1.251", admin: EMAIL }),
         home.seats === null ? JSON.stringify({ error: "Not found" }) : JSON.stringify({ seats: home.seats, people: [EMAIL] }),
         home.licence && (home.proofs.size === 0 || home.proofs.has(proof)) ? JSON.stringify(home.licence) : JSON.stringify({ error: "Only the owner or an admin sees this server's licence." }),
       ].map((answer) => `${answer}\n\u001e\n`).join(""),
@@ -278,7 +278,7 @@ describe("a customer-run server: what leaves it", () => {
     const fixture = await server();
     expect(HOME_READS).toEqual(["/api/health", "/.well-known/openmausbot/environment", "/api/seats", "/api/license"]);
     const facts = parseHomeReads(fixture.docker.onExec!({} as never, []).output);
-    expect(facts).toEqual({ answers: true, version: "0.1.151", seats: 7, box: "on", environmentId: ENV_ID, licence: STATE });
+    expect(facts).toEqual({ answers: true, version: "0.1.251", seats: 7, box: "on", environmentId: ENV_ID, licence: STATE });
     expect(parseHomeReads("not json\n\u001e\n{\"version\":\"<script>\",\"environmentId\":\"env-1\"}\n\u001e\n{\"seats\":\"seven\"}\n\u001e\n{\"error\":\"no\"}\n\u001e\n")).toEqual(NOTHING);
     expect(parseHomeReads("")).toEqual(NOTHING);
     // On or off, nothing else: a server without the field, or with anything else in it, says nothing about its box.
@@ -297,7 +297,7 @@ describe("a customer-run server: what leaves it", () => {
     for (const secret of [EMAIL, "@customer", "lovelace", SERVER_NAME, "Lovelace", WRITTEN, "said so", "budgets", "omb1"]) expect(sent, secret).not.toContain(secret);
     expect(beat.heartbeat).toEqual({
       host: { ...host, diskTotalGb: 200, memAvailableMb: 9000, load1: 0.1, uptimeS: 50, clockSkewS: 0, checks: [{ id: "disk", ok: true, warning: true }, { id: "clock", ok: true }] },
-      home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.151", image: RUNNING, box: { box: "on", checks: null, failed: [] }, at: 1_800_000_000_000 } },
+      home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.251", image: RUNNING, box: { box: "on", checks: null, failed: [] }, at: 1_800_000_000_000 } },
       connector: identity, mode: "customer-run", paused: false, seats: 7, environmentId: ENV_ID, licence: STATE,
     });
     for (const text of strings(beat).filter((text) => text !== ENV_ID && text !== "2026-12-31" && text !== "business-server")) expect(text, text).toMatch(TOLD);
@@ -638,7 +638,7 @@ describe("a customer-run server: the home its owner installed", () => {
     expect(await fixture.adopted.stop()).toEqual({ home: { state: "stopped", image: RUNNING, health: null } });
     expect(fixture.docker.calls).toEqual(["stop openmausbot-caddy-1", "stop openmausbot-omb-1"]);
     fixture.docker.calls.length = 0;
-    expect(await fixture.adopted.start()).toMatchObject({ home: { state: "running", health: { ok: true, version: "0.1.151" } } });
+    expect(await fixture.adopted.start()).toMatchObject({ home: { state: "running", health: { ok: true, version: "0.1.251" } } });
     expect(fixture.docker.calls).toEqual(["start openmausbot-omb-1", "exec openmausbot-omb-1", "start openmausbot-caddy-1"]);
     fixture.docker.calls.length = 0;
     await fixture.adopted.restart();
@@ -706,13 +706,13 @@ describe("a customer-run server: replacing the connector", () => {
   it("is refused, even for the server's own root, when the new image is older than the one running or names no version", async () => {
     const fixture = await server();
     const [now, newer, old, unnamed] = ["1", "2", "3", "4"].map((letter) => `ghcr.io/milind-soni/mausbot-connector@sha256:${letter.repeat(64)}`);
-    for (const [ref, version] of [[now, "v0.1.152"], [newer, "v0.1.153"], [old, "v0.1.140"], [unnamed, null]] as const) {
+    for (const [ref, version] of [[now, "v0.1.252"], [newer, "v0.1.253"], [old, "v0.1.240"], [unnamed, null]] as const) {
       fixture.docker.publish(ref!, version);
       await fixture.docker.pull(ref!);
     }
     const check = neverOlder(fixture.docker);
     await expect(check(newer!, { kind: "connector", current: now! })).resolves.toBeUndefined();
-    await expect(check(old!, { kind: "connector", current: now! })).rejects.toThrow("Version 0.1.140 is older than 0.1.152, which runs here.");
+    await expect(check(old!, { kind: "connector", current: now! })).rejects.toThrow("Version 0.1.240 is older than 0.1.252, which runs here.");
     await expect(check(unnamed!, { kind: "connector", current: now! })).rejects.toThrow("The image does not say which version it is.");
   });
 });
@@ -748,14 +748,15 @@ describe("a customer-run server: updates go to the server's own updater", () => 
   });
 
   it("never moves the server to an older version, or to an image that names none, and asks nothing of the updater then", async () => {
-    expect(olderVersionRefusal("v0.1.152", "v0.1.151")).toBeNull();
-    expect(olderVersionRefusal("0.1.151", "v0.1.151")).toBeNull();
-    expect(olderVersionRefusal("v0.1.150", "v0.1.151")).toBe("Version 0.1.150 is older than 0.1.151, which runs here.");
+    expect(olderVersionRefusal("v0.1.252", "v0.1.251")).toBeNull();
+    expect(olderVersionRefusal("0.1.251", "v0.1.251")).toBeNull();
+    expect(olderVersionRefusal("v0.1.250", "v0.1.251")).toBe("Version 0.1.250 is older than 0.1.251, which runs here.");
     expect(olderVersionRefusal("v0.2.0", "v0.10.0")).toBe("Version 0.2.0 is older than 0.10.0, which runs here.");
-    expect(olderVersionRefusal("v0.1.152", "v0.1.151", "0.1.160")).toBe("Version 0.1.152 is older than 0.1.160, the oldest this server accepts.");
-    expect(olderVersionRefusal(undefined, "v0.1.151")).toBe("The image does not say which version it is.");
+    expect(olderVersionRefusal("v0.1.252", "v0.1.251", "0.1.260")).toBe("Version 0.1.252 is older than 0.1.260, the oldest this server accepts.");
+    expect(olderVersionRefusal(undefined, "v0.1.251")).toBe("The image does not say which version it is.");
     expect(olderVersionRefusal("latest", null)).toBe("The image does not say which version it is.");
-    expect(olderVersionRefusal("v0.1.152", undefined)).toBeNull();
+    expect(olderVersionRefusal("v0.1.252", undefined)).toBeNull();
+    expect(olderVersionRefusal("v0.0.1", null)).toBe(`Version 0.0.1 is older than ${SERVER_VERSION_FLOOR}, the oldest this server accepts.`);
     const fixture = await server();
     await fixture.install();
     const seen = updater(fixture, 0);
@@ -814,7 +815,7 @@ describe("a customer-run server: MausBot's requests", () => {
       },
       stream: (stream, accept) => serveCustomerRunRequest(stream, accept, {
         paused: options.paused ?? (() => false), record: (event) => audits.push(event),
-        facts: async () => ({ home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.151", image: RUNNING, box: null, at: 1 } }, connector: identity, seats: 7, previousImage: null }),
+        facts: async () => ({ home: { state: "running", image: RUNNING, health: { ok: true, version: "0.1.251", image: RUNNING, box: null, at: 1 } }, connector: identity, seats: 7, previousImage: null }),
       }),
       refused: (refusal) => refusals.push(refusal),
     });
@@ -874,7 +875,7 @@ describe("a customer-run server: MausBot's requests", () => {
     const { admin, audits } = await connected();
     expect(Object.keys(CUSTOMER_RUN_REQUESTS)).toEqual(["GET /v1/health", "GET /v1/version", "GET /v1/seats", "GET /v1/update"]);
     expect(bodyOf(await admin.fetch("/v1/health"))).toEqual({ state: "running", ok: true });
-    expect(bodyOf(await admin.fetch("/v1/version"))).toEqual({ home: "0.1.151", connector: "1.0.0" });
+    expect(bodyOf(await admin.fetch("/v1/version"))).toEqual({ home: "0.1.251", connector: "1.0.0" });
     expect(bodyOf(await admin.fetch("/v1/seats"))).toEqual({ seats: 7 });
     expect(bodyOf(await admin.fetch("/v1/update"))).toEqual({ state: "running", image: RUNNING, previousImage: null });
     expect(audits).toEqual(["/v1/health", "/v1/version", "/v1/seats", "/v1/update"].map((path) => ({ event: "request", by: "admin", method: "GET", path, status: 200 })));

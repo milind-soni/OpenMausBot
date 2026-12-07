@@ -7,6 +7,7 @@ import type { Bot, BotSettingsSection } from "@/state/store";
 import { ChatShareMenu } from "@/components/ChatMoreMenu";
 import { useCaptionChrome } from "../DesktopCapabilities";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
+import { AllBotsButton } from "./AllBotsLibrary";
 import { AvatarEditorCard } from "./AvatarEditorCard";
 import { ComputerTab } from "./ComputerTab";
 import { DetailsTab } from "./DetailsTab";
@@ -158,7 +159,7 @@ export function BotPanel({ bot, derived, linkedSection, onClose }: {
             </div>
             <div role="tabpanel">
               {tab === "details" && <DetailsTab bot={bot} derived={derived} onOpen={openPage} />}
-              {tab === "library" && <LibraryTab bot={bot} />}
+              {tab === "library" && <><AllBotsButton /><LibraryTab bot={bot} /></>}
               {tab === "computer" && <ComputerTab bot={bot} derived={derived} onOpen={openPage} />}
             </div>
           </>

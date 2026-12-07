@@ -43,7 +43,7 @@ describe("warm summary shape", () => {
 });
 
 describe("the driver's forks", () => {
-  const contract: KeepWarmContract = { args: ["-p"], env: {}, cwd: "/w", system: null, mcpServers: null, settings: null };
+  const contract: KeepWarmContract = { executable: "claude", options: { env: {} }, cwd: "/w", system: null, mcpServers: null, settings: null, toolScope: undefined, hookTokenDir: null };
   const ok = (session: string, before: string): WarmSummaryRun =>
     ({ ok: true, session, sessionBefore: before, input: 1, cacheRead: 2, cacheWrite: 3, output: 4, costUsd: 0.1, model: "m", costTotal: 0.1 });
 
@@ -167,12 +167,13 @@ describe("ClaudeDriver warm summary (fake CLI)", () => {
     const dump = JSON.parse(readFileSync(join(scratch, "compact.json"), "utf8"));
     expect(dump.prompt).toBe("/compact Keep the open questions.");
     const argv: string[] = dump.argv;
-    expect(argv.slice(argv.indexOf("--resume"), argv.indexOf("--resume") + 3)).toEqual(["--resume", sessionId, "--fork-session"]);
+    expect(argv[argv.indexOf("--resume") + 1]).toBe(sessionId);
+    expect(argv).toContain("--fork-session");
     expect(argv).not.toContain("--no-session-persistence");
-    expect(argv[argv.indexOf("--output-format") + 1]).toBe("json");
     expect(argv[argv.indexOf("--model") + 1]).toBe("claude-sonnet-5");
     expect(dump.systemPrompt).toBe("You are Editor.");
-    expect(dump.mcpConfig.mcpServers.ogb.args.at(-1)).toMatch(/no-broker\.sock$/);
+    // The question tool is served in-process, and a summary's asks are refused.
+    expect(dump.mcpConfig?.mcpServers?.ogb).toBeUndefined();
     expect(dump.settings.hooks).toEqual({ PreToolUse: [expect.objectContaining({ matcher: "*" })] });
     expect(dump.hookEnv).toEqual([]);
 

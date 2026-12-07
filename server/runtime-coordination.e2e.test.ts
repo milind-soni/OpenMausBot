@@ -256,13 +256,17 @@ it("S2b resumes the Chief once with a parked question, keeps one question chip a
   const check = (await f.api("POST", `/api/bots/${f.clive.id}/tasks`, { title: "Check on Mira" })).body.task.threadId as string;
   f.script(f.clive.id, { key: "C1", match: ["S2B-CHECK"], reply: "C1: checked.", steps: [
     { tool: "list_threads", arguments: {} },
-    { tool: "close_thread", arguments: { thread_id: work }, expectError: true },
+    { tool: "close_thread", arguments: { thread_id: work } },
   ] });
   await f.say(f.clive.id, check, "S2B-CHECK: how is Mira's tagging going?");
   await expect.poll(() => f.turn("C1")?.evidence?.length ?? 0, { timeout: 30_000 }).toBeGreaterThanOrEqual(4);
-  const [listed, refused] = f.turn("C1").evidence.slice(-2).map((entry: any) => entry.response.result.content[0].text as string);
+  const [listedResult, closeResult] = f.turn("C1").evidence.slice(-2).map((entry: any) => entry.response.result);
+  const listed = listedResult.content[0].text as string;
+  const closed = closeResult.content[0].text as string;
+  expect(closeResult.isError).toBeFalsy();
   expect(listed).toMatch(new RegExp(`\\(on @Mira, waiting on the person\\) \\[thread id: ${work}\\]`));
-  expect(refused).toContain("waiting on the person's answer");
+  expect(closed).not.toContain("waiting on the person's answer");
+  await expect.poll(() => f.children()[0]?.status, { timeout: 15_000 }).toBe("cancelled");
 }), hostTimeout(90_000));
 
 it("S3 runs a cut teammate turn again once after a restart and resumes the Chief with the report", () => scenario(async (f) => {

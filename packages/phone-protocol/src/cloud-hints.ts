@@ -10,7 +10,7 @@ export const TEAM_LEFT_REFUSAL = "unauthorized: you are no longer in this team";
  * whether they saw the Teams What's new, What's new and the sponsor's card (src/lib/notices.ts TEAMS_NOTICE, WHATS_NEW_NOTICE,
  * MODELGO_CARD_NOTICE). */
 export const TEAM_PERSONAL_HINTS: ReadonlySet<string> = new Set(["cloud-welcome-shown", CLOUD_WELCOME_DONE, "cloud-setup-hidden", "teams-2026-11b", "whats-new-2026-11b", "whats-new-2026-11c",
-  "modelgo-offer-2026-12"]);
+  "whats-new-2026-12", "modelgo-offer-2026-12", "team-news-2026-12"]);
 
 /** When the person last opened Announcements, in epoch milliseconds: `announcements-read-<ms>`. A record keeps one, the
  * newest; on a Team Cloud it is each person's. */

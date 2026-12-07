@@ -6,6 +6,7 @@ import path from "node:path";
 export const CREDENTIAL_ENV_NAMES = [
   "XAI_API_KEY",
   "MISTRAL_API_KEY",
+  "OMB_MINIMAX_API_KEY",
   "CEREBRAS_API_KEY",
   "OMB_GROQ_API_KEY",
   "OMB_GREENFERENCE_API_KEY",

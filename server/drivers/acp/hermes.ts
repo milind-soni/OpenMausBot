@@ -37,31 +37,28 @@ function quoteYaml(value: string): string {
 }
 
 function upsertHermesProvider(text: string, hostId: string, baseUrl: string, apiKey: string): string {
-  const block = [`  ${hostId}:`, `    base_url: ${quoteYaml(baseUrl)}`, `    api_key: ${quoteYaml(apiKey)}`, ""].join(
-    "\n",
-  );
-  if (/^providers:\s*$/m.test(text)) {
-    const replaced = replaceHermesHostBlock(text, hostId, block);
-    if (replaced !== null) return replaced;
-    return text.replace(/^providers:\s*$/m, `providers:\n${block.trimEnd()}`);
-  }
-  const prefix = text && !text.endsWith("\n") ? `${text}\n` : text;
-  return `${prefix}\nproviders:\n${block}`;
-}
-
-/** Replace `  hostId:` through the next sibling 2-space key or a top-level key. */
-function replaceHermesHostBlock(text: string, hostId: string, block: string): string | null {
+  const block = [`  ${hostId}:`, `    base_url: ${quoteYaml(baseUrl)}`, `    api_key: ${quoteYaml(apiKey)}`];
   const lines = text.split("\n");
-  const start = lines.findIndex((line) => line === `  ${hostId}:`);
-  if (start < 0) return null;
-  let end = start + 1;
-  while (end < lines.length) {
-    const line = lines[end]!;
-    if (/^  \S/.test(line) || /^\S/.test(line)) break;
-    end++;
+  const header = lines.findIndex((line) => /^providers:[ \t\r]*$/.test(line));
+  if (header < 0) {
+    const prefix = text && !text.endsWith("\n") ? `${text}\n` : text;
+    return `${prefix}\nproviders:\n${block.join("\n")}\n`;
   }
-  while (end > start + 1 && lines[end - 1] === "") end--;
-  return [...lines.slice(0, start), ...block.replace(/\n$/, "").split("\n"), ...lines.slice(end)].join("\n");
+
+  let providersEnd = header + 1;
+  while (providersEnd < lines.length && !/^[^\s#]/.test(lines[providersEnd]!)) providersEnd++;
+  const providers = lines.slice(header + 1, providersEnd);
+  const host = providers.findIndex((line) => line.trimEnd() === block[0]);
+  const providerBlock = lines[header]!.endsWith("\r") ? block.map((line) => `${line}\r`) : block;
+  if (host < 0) {
+    lines.splice(header + 1, 0, ...providerBlock);
+  } else {
+    let end = host + 1;
+    while (end < providers.length && !/^ {2}[^\s#]/.test(providers[end]!)) end++;
+    while (end > host + 1 && /^\s*(?:#|$)/.test(providers[end - 1]!)) end--;
+    lines.splice(header + 1 + host, end - host, ...providerBlock);
+  }
+  return lines.join("\n");
 }
 
 export function ensureHermesInjectProvider(

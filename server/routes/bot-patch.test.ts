@@ -106,6 +106,82 @@ describe("PATCH /api/bots/:id memory model", () => {
   });
 });
 
+describe("PATCH /api/bots/:id image model", () => {
+  const chosen = (raw: unknown): { ok: true; selection: ModelSelection } => {
+    const row = raw as ModelSelection;
+    return { ok: true, selection: { instanceId: row.instanceId, model: row.model } };
+  };
+
+  it("saves an image-capable model and clears it with null", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const codex = { instanceId: "codex", driverKind: "codex", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "codex" ? codex : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    const saved = await patch(bot.id, { imageModelSelection: { instanceId: "codex", model: "gpt-6" } });
+    expect(saved.status).toBe(200);
+    expect(store.bot(bot.id)?.imageModelSelection).toEqual({ instanceId: "codex", model: "gpt-6" });
+
+    expect((await patch(bot.id, { imageModelSelection: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
+  });
+
+  it("refuses an engine that never receives images", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const textOnly = { instanceId: "text", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "text" ? textOnly : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    expect(await patch(bot.id, { imageModelSelection: { instanceId: "text", model: "claude-sonnet-5" } }))
+      .toEqual({ status: 400, body: { error: "This AI cannot receive images." } });
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
+  });
+
+  it("reuses the backup compatibility rule for workspace and tools", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true, composioMcp: true } } } as unknown as ProviderInstance;
+    const openai = { instanceId: "openai", driverKind: "openai-compat", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const { bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    expect(await patch(bot.id, { imageModelSelection: { instanceId: "openai", model: "gpt-5" } }))
+      .toEqual({ status: 400, body: { error: "This backup can't continue work in the same project folder (chat-only model)." } });
+  });
+
+  it("refuses an image engine that cannot hold the bot's approval level", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const codex = { instanceId: "codex", driverKind: "codex", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const { bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "codex" ? codex : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => false,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    expect(await patch(bot.id, { imageModelSelection: { instanceId: "codex", model: "gpt-6" } }))
+      .toEqual({ status: 400, body: { error: "This image AI does not support this bot's approval level." } });
+  });
+
+  it("stores nothing when the image model is the main one", async () => {
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { images: true, nativeImageInput: true } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: () => claude },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+
+    expect((await patch(bot.id, { imageModelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).status).toBe(200);
+    expect(store.bot(bot.id)?.imageModelSelection).toBeUndefined();
+  });
+});
+
 describe("PATCH /api/bots/:id vpsAlias relocation guard", () => {
   it("skips the guard when pinning a bot to the host it already uses", async () => {
     const { bot, patch } = fixture();
@@ -536,6 +612,21 @@ describe("PATCH /api/bots/:id while the bot works", () => {
   });
 });
 
+describe("PATCH /api/bots/:id MCP servers", () => {
+  const owner = { headers: { origin: "http://localhost:5173" } };
+  const names = (count: number) => Array.from({ length: count }, (_, i) => `server${i}`);
+
+  it("saves more than 20 servers, up to as many as the install holds", async () => {
+    const { store, bot, patch } = fixture();
+
+    expect((await patch(bot.id, { mcpServers: names(30) }, owner)).status).toBe(200);
+    expect(store.bot(bot.id)?.mcpServers).toHaveLength(30);
+    expect((await patch(bot.id, { mcpServers: names(100) }, owner)).status).toBe(200);
+    expect(await patch(bot.id, { mcpServers: names(101) }, owner)).toEqual({ status: 400, body: { error: "Select at most 100 MCP servers." } });
+    expect(store.bot(bot.id)?.mcpServers).toHaveLength(100);
+  });
+});
+
 describe("PATCH /api/bots/:id connectorScopes", () => {
   it("refuses a local-API widening while another bot works in a room, and still allows narrowing", async () => {
     let roomBotId = "";
@@ -714,10 +805,26 @@ describe("PATCH /api/bots/:id fallback", () => {
     const { store, bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "openai" ? openai : null } } as unknown as Partial<BotPatchRouteDeps>);
 
     const refused = await patch(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }] });
-    expect(refused).toEqual({ status: 400, body: { error: "The backup cannot use the same workspace." } });
+    expect(refused).toEqual({ status: 400, body: { error: "This backup can't continue work in the same project folder (chat-only model)." } });
     expect(store.bot(bot.id)?.fallback).toBeUndefined();
 
     expect((await patch(bot.id, { fallback: [{ instanceId: "claude", model: "claude-haiku-5" }] })).status).toBe(200);
+  });
+
+  it("names the chat-only primary when refusing a workspace-capable backup", async () => {
+    const openai = { instanceId: "openai", driverKind: "openai-compat", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
+    const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: {} } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "openai" ? openai : id === "claude" ? claude : null },
+      checkedModelSelection: (selection: { instanceId: string; model: string }) => ({ ok: true as const, selection }),
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { modelSelection: { instanceId: "openai", model: "gpt-5" } });
+
+    const refused = await patch(bot.id, { fallback: [{ instanceId: "claude", model: "claude-haiku-5" }] });
+    expect(refused).toEqual({
+      status: 400,
+      body: { error: "This AI can't keep a project folder (chat-only model), so a backup that works in files can't take over." },
+    });
   });
 
   it("refuses a new backup that drops a tool the primary uses", async () => {
@@ -726,7 +833,7 @@ describe("PATCH /api/bots/:id fallback", () => {
     const { bot, patch } = fixture({ registry: { get: (id: string) => id === "claude" ? claude : id === "other-claude" ? bare : null } } as unknown as Partial<BotPatchRouteDeps>);
 
     const refused = await patch(bot.id, { fallback: [{ instanceId: "other-claude", model: "claude-haiku-5" }] });
-    expect(refused).toEqual({ status: 400, body: { error: "The backup does not support all of this AI's tools and attachments." } });
+    expect(refused).toEqual({ status: 400, body: { error: "This backup can't continue work: it lacks this AI's tools or attachments." } });
   });
 
   it("keeps an already-saved incompatible backup editable", async () => {
@@ -738,5 +845,76 @@ describe("PATCH /api/bots/:id fallback", () => {
     const saved = await patch(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }, { instanceId: "claude", model: "claude-haiku-5" }] });
     expect(saved.status).toBe(200);
     expect(store.bot(bot.id)?.fallback).toEqual([{ instanceId: "openai", model: "gpt-5" }, { instanceId: "claude", model: "claude-haiku-5" }]);
+  });
+});
+
+describe("PATCH /api/bots/:id This computer vs AI that needs Full access", () => {
+  const claude = {
+    instanceId: "claude", driverKind: "claudeAgent", enabled: true,
+    adapter: { capabilities: { localComputerMcp: true } },
+  } as unknown as ProviderInstance;
+  const grok = {
+    instanceId: "grok-build", driverKind: "grok-build", enabled: true,
+    adapter: { capabilities: { localComputerMcp: "full-access" } },
+  } as unknown as ProviderInstance;
+  const engines = { get: (id: string) => id === "claude" ? claude : id === "grok-build" ? grok : null };
+  const chosen = (raw: unknown): { ok: true; selection: ModelSelection } => {
+    const row = raw as ModelSelection;
+    return { ok: true, selection: { instanceId: row.instanceId, model: row.model } };
+  };
+
+  it("clears a sticky This computer when switching to Grok Build under Ask", async () => {
+    const { store, bot, patch } = fixture({
+      registry: engines,
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { computer: "local", approvalMode: "ask", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+
+    const result = await patch(bot.id, { modelSelection: { instanceId: "grok-build", model: "grok-code" } });
+    expect(result.status).toBe(200);
+    expect(store.bot(bot.id)?.computer).toBeUndefined();
+    expect(store.bot(bot.id)?.modelSelection).toEqual({ instanceId: "grok-build", model: "grok-code" });
+  });
+
+  it("keeps This computer when Grok Build is on Full access", async () => {
+    const { store, bot, patch } = fixture({
+      registry: engines,
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { computer: "local", approvalMode: "full", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+
+    const result = await patch(bot.id, { modelSelection: { instanceId: "grok-build", model: "grok-code" } });
+    expect(result.status).toBe(200);
+    expect(store.bot(bot.id)?.computer).toBe("local");
+  });
+
+  it("clears This computer when leaving Full access on a Full-access-only AI", async () => {
+    const { store, bot, patch } = fixture({
+      registry: engines,
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { computer: "local", approvalMode: "full", modelSelection: { instanceId: "grok-build", model: "grok-code" } });
+
+    const result = await patch(bot.id, { approvalMode: "ask" });
+    expect(result.status).toBe(200);
+    expect(store.bot(bot.id)?.computer).toBeUndefined();
+    expect(store.bot(bot.id)?.approvalMode).toBe("ask");
+  });
+
+  it("refuses an explicit This computer pick for Grok Build under Ask", async () => {
+    const { store, bot, patch } = fixture({
+      registry: engines,
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { approvalMode: "ask", modelSelection: { instanceId: "grok-build", model: "grok-code" } });
+
+    const result = await patch(bot.id, { computer: "local" });
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({ error: expect.stringMatching(/can't use this computer/i) });
+    expect(store.bot(bot.id)?.computer).toBeUndefined();
   });
 });

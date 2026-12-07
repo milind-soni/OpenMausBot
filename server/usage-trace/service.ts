@@ -67,7 +67,14 @@ export function createTraceService(deps: TraceServiceDeps) {
     const at = now();
     const center = around ?? at;
     const found = await roots(center - LINK_SLACK_MS, Math.min(at, center + DAY_MS), visible);
-    const key = id.startsWith("row~") ? `row:${decodeURIComponent(id.slice(4))}` : id.split("~").map(decodeURIComponent).join(":");
+    // The id is minted with encodeURIComponent (build.ts), so it is decoded here into the raw `thread:turn` key the tree
+    // was built with. A malformed escape names no root, which is the same answer as an id that matches nothing.
+    let key: string;
+    try {
+      key = id.startsWith("row~") ? `row:${decodeURIComponent(id.slice(4))}` : id.split("~").map(decodeURIComponent).join(":");
+    } catch {
+      return null;
+    }
     const root = found.find((candidate) => subtree(candidate).some((node) => node.key === key));
     if (!root) return null;
     const nodes = subtree(root);

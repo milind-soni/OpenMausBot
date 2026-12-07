@@ -20,6 +20,8 @@ export const SIGN_IN_OUTCOMES = [
   "not_installed",
   /** The engine showed no link or code in time, or did not finish after the code was entered. */
   "timed_out",
+  /** Signed in, to an account whose plan cannot run this engine here. */
+  "plan_required",
   /** Anything else. */
   "failed",
 ] as const;

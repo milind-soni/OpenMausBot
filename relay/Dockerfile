@@ -15,4 +15,5 @@ COPY src ./src
 USER 65532:65532
 ENV NODE_ENV=production
 EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --retries=3 CMD ["/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:' + (process.env.RELAY_PORT || '8080') + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["--disable-warning=ExperimentalWarning", "src/main.ts"]

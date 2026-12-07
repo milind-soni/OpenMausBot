@@ -122,7 +122,7 @@ Decided: the server installer brings MausBot; the connector attaches to that ins
   refused by the connector after it pulls the image and again by `mausbot-update-runner` on the host, which is the
   check that cannot be bypassed from the connector's container. Going back is the owner's, with `update.sh` by hand.
   `SERVER_VERSION_FLOOR` (and `FLOOR` in the runner; a test holds them equal) is a second floor, to be set to the
-  first release with the hardened profile; it is `0.0.0` until such a release exists.
+  first release with the hardened profile; it is 0.1.193 on main (#8383).
 - **`restore` is the owner's**, and a backup the owner made is never removed to make room for ours: each sender keeps
   its own three.
 - **Requests never reach the home.** The connector answers the four listed requests itself from the facts it already
@@ -164,7 +164,8 @@ config); and sign people in by sending them to the server's own address, never b
 
 ## Status against the code
 
-Read at the commit that adds the customer-run mode. "Built" means the code is in this repository; it does not mean a customer can buy it.
+Read again on 2026-12-03, at release 0.1.193. "Built" means the code is in this repository; selling it also needs the
+Admin's side (In review, below).
 
 ### Built
 
@@ -183,13 +184,31 @@ Read at the commit that adds the customer-run mode. "Built" means the code is in
   version does not report healthy (`home.ts`).
 - The connector's own installer with a preflight, `connector/install.sh`, which the Admin is to serve with its address
   and the connector's image digest filled in.
-- The offline licence check for paid features (`enterprise/server/license.ts`).
+- The offline licence check for paid features (`enterprise/server/license.ts`), with the optional claims `seats`, `plan`,
+  `sub`, `server` and `iat`.
+- Licence files on a server install: `license.key` in the data folder, `OMB_LICENSE_KEY` and the kept copy of the last
+  licence accepted; the newest issued wins, the file is checked every minute and read every hour, and a new licence
+  takes effect without a restart. 14 days of grace after expiry, then licensed features stop and the server keeps
+  running (`server/license-source.ts`, `server/enterprise.ts`, `GET /api/license`).
+- The connector saves the licence the Admin puts in its signed config to `license.key`, and reports the server's own
+  licence state and id (`customer-run.ts`, section 5).
+- Soft seats: over the licence's seats, new invites are refused and admins see a banner; nobody is locked out
+  (`server/license-seats.ts`). The licence card in Settings on the server's own page.
+- The server installer (`deploy/install.sh`): the preflight, the install under `/opt/openmausbot`, `update.sh` and the
+  host runner behind **Update server** placed beside it, and with a one-time code it connects the server
+  (`--customer-run`).
+- The one-command update with a backup and rollback (`deploy/update.sh`), and the `stable` channel it follows.
+- The bots' sandbox on by default on a self-hosted server, with the installer's host preparation and its checks
+  (#7762, release 0.1.193).
+- The production signing key: `LICENSE_PUBLIC_KEYS` holds the Admin's public half beside the hand-issued key (#8374,
+  release 0.1.193). A server older than 0.1.193 refuses a licence the Admin signs.
 
 ### Different from this document
 
 - **Updates on a connected server need `update.sh` in place.** The connector hands an update to
-  `/opt/openmausbot/update.sh`. The installer places that file only once it and the update command have merged (see
-  In review), so until then the `update` job is refused with `update_unavailable` and nothing changes.
+  `/opt/openmausbot/update.sh`, which the installer places. A server set up another way gets `update_unavailable`
+  and nothing changes.
+- **No `stable` image is published yet.** Until one is, `update.sh` takes the newest release.
 - **Backups stay on the server.** `backup` copies the data to a Docker volume on the same server. A bucket the
   customer configures is phase 2.
 - **Pausing is a command.** `mausbot-connector pause`; a switch in Settings is planned. The heartbeat keeps going
@@ -204,8 +223,8 @@ Read at the commit that adds the customer-run mode. "Built" means the code is in
   with an older one, but what they install is trusted by its digest and our registry alone. Planned: a signing key's
   public half built into the connector, the signature of the new image's digest checked in `images.ts` before it
   runs (the `ImageCheck` hook is where it plugs in), and the same check in `connector/install.sh`.
-- **The hardened floor is not set.** The mechanism is built and tested; the number waits for the first release with
-  the hardened profile.
+- **The hardened floor is 0.1.193** (`SERVER_VERSION_FLOOR` and the runner's `FLOOR`, #8383), the first release with
+  the sandbox default. It is on main and ships in the next release; until then a released connector's floor is `0.0.0`.
 - **A connector is updated by hand.** Since we cannot send `self-update`, a fix to the connector reaches a
   customer-run server only when its owner runs it. The Admin should show which servers run an old connector.
 - **The WebSocket close reason is empty** from a customer-run server; the code says why.
@@ -214,7 +233,8 @@ Read at the commit that adds the customer-run mode. "Built" means the code is in
 - **The seat count is a lower bound for a domain entry.** `@example.com` on the sign-in list counts each person from
   it once they have signed in.
 - **The update window.** The connector receives and keeps the window the Admin signs, and runs an update when the
-  Admin sends the job. Choosing the window is the Admin's.
+  Admin sends the job. The Admin sends no window yet and has no place for the customer to choose one; today the
+  customer holds updates with `"updates": "hold"` in the policy file, or pauses.
 - **Not run on a real server yet.** The customer-run path is covered by unit tests and a run against a local Docker
   with a stand-in server; the connector's end-to-end run (`connector/e2e/run.sh`) still covers only the operated mode.
 
@@ -222,17 +242,13 @@ Read at the commit that adds the customer-run mode. "Built" means the code is in
 
 Written and under review, not merged:
 
-- **The installer** (`deploy/install.sh`, #5158): the preflight, the install under `/opt/openmausbot`, and for a
-  version with the hardened profile the host's preparation for the bots' sandbox and the server's own self-check of
-  it. It places `update.sh` and keeps the version that pins.
-- **The `stable` channel and the one-command update with rollback** for standalone servers (`deploy/update.sh`,
-  #5171). No `stable` image tag is published yet.
-- **The hardened default** for shared servers and the server image (#5180).
-
-They can merge in any order. The installer turns the sandbox on and places `update.sh` only once the other two are on
-`main` and a release carries the hardened profile; before that it says what is not there yet.
+- **In the Admin** (private repository): the Server plan's purchase records are on its main branch, and so is
+  **Your server** with its one-time install command and the Owner's accept, behind a switch for testers. Still in
+  review: Your server for buyers, issuing and delivering the licence (claims `admin`, `billing`, `budgets`,
+  `whitelabel`, the seats, `plan: "business-server"`, the subscription and the server's id), reissuing it on renewal
+  and seat changes, the plan's state on Your server, and the **Download licence** button.
 
 ### Planned
 
-Entitlements from the Admin with seats, Add your own server in the dashboard, the schema marker in the data
-directory, the 90-day skew banner, and everything in phases 2 and 3.
+Choosing the update window and approve-first updates from Your server, the schema marker in the data directory, the
+90-day skew banner, checking a licence's `server` against the server's own id, and everything in phases 2 and 3.

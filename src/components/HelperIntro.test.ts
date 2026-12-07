@@ -257,6 +257,30 @@ describe("as a first run lands in the chat", () => {
     expect(f.followups, "never asked twice").toHaveLength(1);
   });
 
+  it("keeps lines the person could already see when the first run lands, and still saves its follow-up once", async () => {
+    vi.useFakeTimers();
+    await show();
+    expect(lines()).toHaveLength(4);
+    stageIntro("maus");
+    await show();
+    expect(lines(), "nothing vanishes to arrive again").toHaveLength(4);
+    expect(f.followups).toEqual([{ threadId: "t", ai: "own", apps: [] }]);
+  });
+
+  it("still arrives part by part when it was drawn only behind the welcome's cover", async () => {
+    vi.useFakeTimers();
+    const cover = document.createElement("div");
+    cover.dataset.welcome = "waiting";
+    document.body.append(cover);
+    await show();
+    cover.remove();
+    stageIntro("maus");
+    await show();
+    expect(lines()).toEqual([]);
+    await tick(INTRO_TIMING.first);
+    expect(lines()).toHaveLength(1);
+  });
+
   it("with no AI shows no typing row, and follows up soon after the last line", async () => {
     vi.useFakeTimers();
     f.state = { ...f.state, instances: [claude(false)] };

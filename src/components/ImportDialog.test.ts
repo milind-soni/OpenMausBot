@@ -126,15 +126,18 @@ describe("a department's Share", () => {
     counts: { bots: 2, skills: 1, routines: 1, apps: 0 }, redacted: 0, skipped: [], status: "draft",
   };
 
-  it("makes the template at once and publishes it to the community, then shows the link and the pull request", async () => {
+  it("makes the template at once and publishes it to the community as a second step, then shows the link and the pull request", async () => {
     api.mockImplementation(async (path: string) => path === "/api/share/export" ? card
       : { ...card, status: "published", link: LINK, prUrl: "https://github.com/milind-soni/openmausbot-teams/pull/9" });
     const view = mount(createElement(ShareTemplateDialog, { target: { department: "Sales desk" }, onClose: vi.fn() }));
     try {
       await vi.waitFor(() => expect(document.body.textContent).toContain("2 bots · 1 skill · 1 routine (paused)"));
       expect(api).toHaveBeenCalledWith("/api/share/export", { method: "POST", body: JSON.stringify({ department: "Sales desk" }) });
-      expect(document.body.textContent).toContain("Publishing makes it public on GitHub.");
       expect(document.querySelector("input[type=checkbox]")).toBeNull();
+      expect(document.body.textContent).not.toContain("Publishing makes it public on GitHub.");
+      button("Publish to community…")!.click();
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Publishing makes it public on GitHub."));
+      expect(api).toHaveBeenCalledTimes(1);
       button("Publish to community")!.click();
       await vi.waitFor(() => expect(document.body.textContent).toContain("View pull request"));
       expect(document.body.textContent).toContain("Copy link");
@@ -209,7 +212,8 @@ describe("a department's Share", () => {
     api.mockResolvedValue(card);
     const view = mount(createElement(ShareTemplateDialog, { target: { department: "Sales desk" }, onClose: vi.fn() }));
     try {
-      await vi.waitFor(() => expect(button("Publish to community")).toBeTruthy());
+      await vi.waitFor(() => expect(button("Publish to community…")).toBeTruthy());
+      expect(button("Save folder…")).toBeTruthy();
       expect(button("Your GitHub repo…")).toBeUndefined();
       expect(button("Add to Acme's templates")).toBeUndefined();
     } finally { view.unmount(); }

@@ -44,3 +44,23 @@ it("still gives the draft back when the server refuses the send", async () => {
   expect(requests.mock.calls.filter(([path]) => path === SEND)).toHaveLength(1);
   expect(onError).toHaveBeenCalledOnce();
 });
+
+it("keeps asking a send that failed across a network switch until the network is back", async () => {
+  const bodies: string[] = [];
+  const requests = vi.fn<typeof fetch>(async (path, init) => {
+    if (path !== SEND) return response({});
+    bodies.push(String(init?.body));
+    if (bodies.length < 3) throw new TypeError("Failed to fetch");
+    return response({ threadId: "thread", message: { id: "m1", role: "user", kind: "text", text: "say ok6", at: 1, sendId: "send-0123456789abcdef" } }, 202);
+  });
+  const onError = vi.fn();
+  mount(requests)(onError);
+  await flush();
+  // Attempt 1 (initial) fails, retry at 1 s fails, retry at 3 s after that — past the old 2-retry window —
+  // succeeds once the network is back. The sendId stays the same so the server cannot deliver twice.
+  await vi.advanceTimersByTimeAsync(4_000);
+  await flush();
+  expect(bodies).toHaveLength(3);
+  expect(JSON.parse(bodies[2]!).sendId).toBe(JSON.parse(bodies[0]!).sendId);
+  expect(onError).not.toHaveBeenCalled();
+});

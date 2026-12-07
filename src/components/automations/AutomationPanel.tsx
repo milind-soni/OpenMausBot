@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Copy, Pause, Pencil, Play, RotateCw, Trash2, X } from "lucide-react";
+import { Check, Copy, Laptop, Pause, Pencil, Play, RotateCw, Trash2, X } from "lucide-react";
 
 import { automationStatus, automationSubtitle, capital, lastReceived, lastWhen, runLine, STATUS_WORD, webhookCalls, type Automation } from "@/lib/automations";
 import { cn } from "@/lib/cn";
@@ -73,6 +73,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
           {reason && <span className="min-w-0 text-ink-secondary">{reason}</span>}
           <FixButton automation={automation} status={status} actions={actions} onEdit={onEdit} />
         </div>
+        {automation.useLentComputer && <p className="flex items-center gap-1.5 text-[12px] text-ink-secondary" data-automation-lent=""><Laptop size={12} aria-hidden="true" />{t("routines.lentComputer.card")}</p>}
 
         {webhook && (
           <section className="rounded-xl border border-hairline/45 bg-inset/50 p-3.5">
@@ -138,7 +139,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
                   <button type="button" disabled={!run.threadId} onClick={() => actions.openRun(automation, run)} title={run.threadId ? t("automations.panel.open") : undefined}
                     className="flex w-full items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] hover:bg-raised disabled:hover:bg-transparent">
                     <span className="shrink-0 text-ink-secondary">{line.when}</span>
-                    <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>
+                    <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>{run.useLentComputer && <span role="img" aria-label={t("routines.lentComputer.run")} title={t("routines.lentComputer.run")} className="flex shrink-0"><Laptop size={12} className="text-ink-secondary" aria-hidden="true" /></span>}
                     <span className="min-w-0 truncate text-ink">{line.text}</span>
                   </button>
                 </li>

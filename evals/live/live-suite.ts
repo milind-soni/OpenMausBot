@@ -96,10 +96,16 @@ export function evaluateLiveChecks(live: LiveScenario, snapshot: WorldSnapshot):
         return { kind: "botReplied", pass: false, detail: "no " + invariant.thread + " thread found for " + invariant.bot };
       }
       const messages = snapshot.threads[threadId] ?? [];
-      const replied = messages.some((message) => message.role === "bot" && (message.text ?? "").trim() !== "");
-      return replied
+      const from = invariant.afterLastSend ? messages.findLastIndex((message) => message.role === "user") + 1 : 0;
+      const replies = messages.slice(from)
+        .filter((message) => message.role === "bot" && (message.kind ?? "text") === "text" && (message.text ?? "").trim() !== "")
+        .map((message) => message.text!.trim());
+      if (!replies.length) return { kind: "botReplied", pass: false, detail: "no bot text reply in the " + invariant.thread + " thread" };
+      const stray = replies.find((text) => (invariant.startsWith && !invariant.startsWith.some((start) => text.startsWith(start)))
+        || invariant.omits?.some((omit) => text.includes(omit)));
+      return stray === undefined
         ? { kind: "botReplied", pass: true, detail: "bot text reply present in the " + invariant.thread + " thread" }
-        : { kind: "botReplied", pass: false, detail: "no bot text reply in the " + invariant.thread + " thread" };
+        : { kind: "botReplied", pass: false, detail: "unexpected bot reply: " + stray };
     });
   return [...invariantChecks, ...replyChecks];
 }

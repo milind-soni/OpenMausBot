@@ -8,7 +8,8 @@ import { READY_BOT_CATEGORIES, READY_BOTS, matchesReadyBot, readyBot, readyBotCo
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { useStore, type Bot } from "@/state/store";
+import type { Bot } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
 
 const APP_LABELS: Record<string, string> = {
   gmail: "Gmail", github: "GitHub", discord: "Discord", slack: "Slack", googlecalendar: "Google Calendar",
@@ -27,12 +28,12 @@ export function ReadyBotGallery({ search, onDialog, onAdded }: {
   onAdded: (bot: Bot) => void;
 }) {
   const [category, setCategory] = useState<ReadyBotCategory | null>(null);
-  const { state, dispatch } = useStore();
+  const store = useStoreRef();
   const [adding, setAdding] = useState<string | null>(null);
   const open = (id: string | null) => {
-    if (id !== null && stoppedAtBotLimit(state)) return;
+    if (id !== null && stoppedAtBotLimit(store.state())) return;
     // A paired device may not read the host's New bot defaults that the review is filled from.
-    if (id !== null && window.ogb?.remoteClient?.active) { dispatch({ type: "newBot", onCreated: onAdded }); return; }
+    if (id !== null && window.ogb?.remoteClient?.active) { store.dispatch({ type: "newBot", onCreated: onAdded }); return; }
     setAdding(id); onDialog(id !== null);
   };
   const visible = READY_BOTS.filter((bot) => (!category || bot.category === category) && matchesReadyBot(bot, search));

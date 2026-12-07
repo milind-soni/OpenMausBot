@@ -155,12 +155,41 @@ describe("codexBackgroundProviderArgs", () => {
 
   it("reads inline and dotted provider tables, and a profile file's", () => {
     expect(argsFor('[model_providers]\nmygw = { name = "GW", base_url = "https://gw.example/v1" }\n').overrides)
-      .toEqual(['model_providers.mygw={ name = "GW", base_url = "https://gw.example/v1" }']);
+      .toEqual(['model_providers.mygw.name="GW"', 'model_providers.mygw.base_url="https://gw.example/v1"']);
+    expect(argsFor('model_providers = { mygw = { base_url = "https://gw.example/v1" } }\n').overrides)
+      .toEqual(['model_providers.mygw.base_url="https://gw.example/v1"']);
     expect(argsFor('model_providers.mygw.base_url = "https://gw.example/v1"\nmodel_providers.mygw.env_key = "GW_KEY"\n').overrides)
       .toEqual(['model_providers.mygw.base_url="https://gw.example/v1"', 'model_providers.mygw.env_key="GW_KEY"']);
     writeFileSync(join(home, "config.toml"), 'model_provider = "mygw"\n');
     expect(argsFor('[model_providers.mygw]\nbase_url = "https://work.example/v1"\n', "mygw::glm-5", "work.config.toml").overrides)
       .toEqual(['model_providers.mygw.base_url="https://work.example/v1"']);
+  });
+
+  it("keeps a token or header written in an inline table out of argv", () => {
+    const headers = argsFor([
+      "[model_providers.mygw]", 'base_url = "https://gw.example/v1"',
+      'http_headers = { Authorization = "Bearer sk-inline-secret", "X-Team" = \'team, {secret}\' }',
+    ].join("\n"));
+    expect(headers.overrides).toEqual([
+      'model_providers.mygw.base_url="https://gw.example/v1"',
+      'model_providers.mygw.env_http_headers.Authorization="OPENMAUSBOT_CODEX_MYGW_HEADER_1"',
+      'model_providers.mygw.env_http_headers.X-Team="OPENMAUSBOT_CODEX_MYGW_HEADER_2"',
+    ]);
+    expect(headers.args.join(" ")).not.toContain("secret");
+    expect(headers.env.OPENMAUSBOT_CODEX_MYGW_HEADER_1).toBe("Bearer sk-inline-secret");
+    expect(headers.env.OPENMAUSBOT_CODEX_MYGW_HEADER_2).toBe("team, {secret}");
+
+    const provider = argsFor('[model_providers]\nmygw = { base_url = "https://gw.example/v1", experimental_bearer_token = "sk-inline-token" }\n');
+    expect(provider.overrides).toEqual(['model_providers.mygw.base_url="https://gw.example/v1"', 'model_providers.mygw.env_key="OPENMAUSBOT_CODEX_MYGW_TOKEN"']);
+    expect(provider.args.join(" ")).not.toContain("sk-inline-token");
+    expect(provider.env.OPENMAUSBOT_CODEX_MYGW_TOKEN).toBe("sk-inline-token");
+  });
+
+  it("leaves out a header it cannot read as a string, and an inline table it cannot parse, rather than copy either into argv", () => {
+    const odd = argsFor('[model_providers.mygw]\nbase_url = "https://gw.example/v1"\nhttp_headers = { Authorization = ["sk-odd-secret"] }\n');
+    expect(odd.overrides).toEqual(['model_providers.mygw.base_url="https://gw.example/v1"']);
+    const broken = argsFor('[model_providers]\nmygw = { base_url = "https://gw.example/v1", experimental_bearer_token "sk-broken-secret" }\n');
+    expect(broken.args.join(" ")).not.toContain("sk-broken-secret");
   });
 
   it("adds nothing for OpenAI, Codex's own providers or a provider config.toml does not declare", () => {

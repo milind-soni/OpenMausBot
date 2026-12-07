@@ -101,6 +101,16 @@ async function open({ botId = "bot-a", session = "profile-a", owner = "admin-a",
   return { res, socket: SocketFixture.instances.at(-1)!, action: (body: unknown) => live.action({ viewerId: res.id, botId, owner, body }) };
 }
 
+async function onLinux<T>(run: () => Promise<T>): Promise<T> {
+  const platform = process.platform;
+  try {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    return await run();
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+  }
+}
+
 describe("restarting a browser bots are using", () => {
   it("is refused while a busy bot still works in it, and allowed when it waits on the person there or the browser no longer answers", () => {
     expect(browserRestartRefusal(false, [])).toBeNull();
@@ -266,6 +276,36 @@ describe("authenticated browser viewer relay", () => {
     const refused = action({ type: "navigate", url: "https://example.com/" });
     await expect(refused).rejects.not.toHaveProperty("settled");
     await expect(refused).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("sends the AppArmor steps to the panel when Chrome cannot start its sandbox", async () => {
+    await onLinux(async () => {
+      const res = new ResponseFixture();
+      execute.mockRejectedValueOnce(Object.assign(new Error("Command failed"), {
+        stderr: "Chrome exited early (exit code: 1) without writing DevToolsActivePort\nChrome stderr:\n  [0101/000000.000:FATAL:zygote_host_impl_linux.cc:130] No usable sandbox! If you are running on Ubuntu 23.10+ ...",
+      }));
+      await live.open({ botId: "a", session: "s", owner: "a", isCurrent: () => true,
+        res: res as unknown as ServerResponse, spec: { command: "/engine", env: { AGENT_BROWSER_SESSION: "s" } } });
+      const errors = res.events("error");
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ retryable: false });
+      expect(errors[0].message).toContain("blocks the sandbox the browser runs in");
+      expect(errors[0].message).toContain("docs/deploy-vps.md#ubuntu-2404-browser-sandbox");
+      expect(errors[0].message).not.toContain("Reconnect to retry");
+      expect(errors[0].message).not.toMatch(/FATAL|zygote|Chrome stderr/);
+      expect(nativeClose).toHaveBeenCalledTimes(1);
+      expect(res.writableEnded).toBe(true);
+    });
+  });
+
+  it("keeps sandbox output without a failed launch from becoming host advice", async () => {
+    await onLinux(async () => {
+      execute.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { stderr: "[0101/000000.000:FATAL:zygote_host_impl_linux.cc] No usable sandbox! ..." }));
+      const refused = (await live.open({ botId: "a", session: "s", owner: "a", isCurrent: () => true,
+        res: new ResponseFixture() as unknown as ServerResponse, spec: { command: "/engine", env: { AGENT_BROWSER_SESSION: "s" } } }).catch((error: unknown) => error)) as Error;
+      expect(refused.message).toContain("could not complete this action");
+      expect(refused.message).not.toContain("blocks the sandbox");
+    });
   });
 
   it("resets a daemon stuck on a failed launch so reconnecting starts a fresh session (#1383)", async () => {

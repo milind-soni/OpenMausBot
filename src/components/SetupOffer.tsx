@@ -2,7 +2,8 @@
 // answers, then Something else. A pick sends its words, which the server runs as setup at once; Something else is
 // answered by the bot's own line, and the next thing the person types is what the bot sets itself up for. While it
 // waits, a chip above the message box says so and its x stops it. Once answered, the card stays, quiet, with the answer.
-// While its answers are written, at first or after the bot is renamed, it takes no pick.
+// While its answers are written, at first or after the bot is renamed, it takes no pick. A team's bot, shared or filed in
+// a department, is its people's rather than one person's: it gets one line and a few questions about its department.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Sparkles, X } from "lucide-react";
 
@@ -12,7 +13,9 @@ import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { api, type Bot, type Message } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { teamsBot } from "@/state/team-side";
 import { moveChoiceFocus, returnFocusToComposer } from "./AskCard";
+import { TeamBotStarter } from "./TeamBotStarter";
 
 const blank = (bot: Pick<Bot, "soul" | "description">): boolean => !bot.soul?.trim() && !bot.description?.trim();
 const LETTERS = "ABCDEFGH";
@@ -32,6 +35,7 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
   const state = useStoreSelector((s) => ({
     bot: s.bots.find((candidate) => candidate.id === botId),
     instances: s.instances,
+    team: s.config?.team?.name,
   }), sameFields);
   const dispatch = useStoreDispatch();
   const [busy, setBusy] = useState(false);
@@ -60,6 +64,7 @@ export function SetupOffer({ botId, threadId, message, transcript }: { botId: st
   }, [rewriting, stamp]);
   const bot = state.bot;
   if (closed || message.setupOffer !== true || !bot) return null;
+  if (state.team && teamsBot(bot)) return <TeamBotStarter bot={bot} team={state.team} threadId={threadId} transcript={transcript} />;
   const selection = bot.tasks?.find((task) => task.threadId === threadId)?.modelSelection ?? bot.modelSelection;
   const capable = state.instances.find((instance) => instance.instanceId === selection?.instanceId)?.capabilities?.agentsMcp === true;
   // The first line written here settles the card; it is the card's answer when it set the bot up.

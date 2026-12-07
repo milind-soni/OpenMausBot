@@ -6,12 +6,12 @@ import { redactSecretsInText } from "../redact.ts";
 import { visibleCoordinatorText } from "../group-goal-run.ts";
 
 /** A finished reply as its saved message holds it. */
-export function savedReplyText(text: string): string {
-  return redactSecretsInText(text.includes("openmaus-goal>") ? visibleCoordinatorText(text) : text);
+export function savedReplyText(text: string, botId?: string): string {
+  return redactSecretsInText(text.includes("openmaus-goal>") ? visibleCoordinatorText(text) : text, botId);
 }
 
-export function publicReplyEvent(event: RuntimeEvent, speakerId?: string): RuntimeEvent {
-  if (event.type === "item.completed" && event.itemType === "assistant_text") return { ...event, text: savedReplyText(event.text) };
+export function publicReplyEvent(event: RuntimeEvent, speakerId?: string, botId?: string): RuntimeEvent {
+  if (event.type === "item.completed" && event.itemType === "assistant_text") return { ...event, text: savedReplyText(event.text, botId) };
   if (event.type === "content.delta" && event.streamKind === "assistant_text" && speakerId) return { ...event, botId: speakerId };
   return event;
 }

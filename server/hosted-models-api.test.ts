@@ -196,8 +196,10 @@ describe("hosted model policy in the full runtime", () => {
     const current = await bots();
     const stale = current.find((bot) => bot.id === primary.id)!;
     expect(stale.modelSelection).toEqual({ instanceId: "claude", model: INITIAL.anthropic[0] });
+    // The bot's main thread shows as Main on the wire until a person names it.
+    const main = (stale as { mainThreadId?: string }).mainThreadId;
     expect(stale.tasks.map((task) => ({ threadId: task.threadId, title: task.title })))
-      .toEqual(beforeTasks.map((task) => ({ threadId: task.threadId, title: task.title })));
+      .toEqual(beforeTasks.map((task) => ({ threadId: task.threadId, title: task.threadId === main ? "Main" : task.title })));
     expect(stale.tasks.find((task) => task.threadId === primary.threadId)!.modelSelection)
       .toEqual({ instanceId: "claude", model: INITIAL.anthropic[1] });
     expect(stale.tasks.find((task) => task.title === "Revoked OpenAI task")!.modelSelection)

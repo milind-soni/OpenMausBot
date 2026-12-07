@@ -54,9 +54,11 @@ export function sharedProjectFolder(cwd: string | null | undefined, dataDir: str
 }
 
 /** coordinate_bots' in_my_folder: the sender's project folder for the teammate threads it opens outside a room. On unless
- * false; with no folder to share, or in a room (whose folder governs there), the hand-off goes ahead without one. */
-export function inMyFolderCwd(wanted: boolean | undefined, outsideRoom: boolean, senderCwd: string | null | undefined, dataDir: string): { cwd?: string } {
-  if (wanted === false || !outsideRoom) return {};
+ * false; with no folder to share, or in a room (whose folder governs there), the hand-off goes ahead without one. Security
+ * invariant: a teammate reached across audiences by the department bridge alone works in its own folder (`ownFolder`). */
+export function inMyFolderCwd(wanted: boolean | undefined, to: { outsideRoom: boolean; bridged: boolean }, senderCwd: string | null | undefined, dataDir: string): { cwd?: string; ownFolder?: true } {
+  if (wanted === false || !to.outsideRoom) return {};
   const cwd = sharedProjectFolder(senderCwd, dataDir);
+  if (cwd && to.bridged) return { ownFolder: true };
   return cwd ? { cwd } : {};
 }

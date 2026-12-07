@@ -77,6 +77,14 @@ describe("the bots' browser tools", () => {
     }
   });
 
+  it("scrubs a result for the bot whose call it is", async () => {
+    const scrub = vi.fn((text: string, _botId?: string) => text);
+    const { service, target } = setup({ scrub });
+    await service.agentRpc(target, "tools/call", { name: "agent_browser_open", arguments: { url: "https://example.com/" } }, undefined, "bot-a");
+    expect(scrub).toHaveBeenCalled();
+    expect(scrub.mock.calls.every(([, botId]) => botId === "bot-a")).toBe(true);
+  });
+
   it("opens a page and answers with its tree and refs, then acts on those refs and says what changed", async () => {
     const { call, text } = setup();
     const opened = text(await call("agent_browser_open", { url: "https://example.com/form" }));

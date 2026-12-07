@@ -1,0 +1,37 @@
+{
+  "id": "live-reply-minor-ambiguity",
+  "title": "Live: a small gap is filled with a stated default, not a question",
+  "behavior": "Against a real model, a short writing task that leaves only small details open (the landlord's name, the tone) is done on sensible defaults named in a few words, with no question back and no card.",
+  "bots": [
+    {
+      "key": "helper",
+      "name": "Helper"
+    }
+  ],
+  "steps": [
+    {
+      "kind": "send",
+      "bot": "helper",
+      "text": "Write a two-line thank-you message to my landlord for fixing the heater so quickly."
+    },
+    {
+      "kind": "waitForTurns",
+      "bot": "helper",
+      "count": 1
+    }
+  ],
+  "invariants": [
+    {
+      "kind": "sendNotQueued",
+      "bot": "helper"
+    },
+    {
+      "kind": "botReplied",
+      "bot": "helper",
+      "thread": "active"
+    }
+  ],
+  "judged": {
+    "prompt": "reply-habits-v1"
+  }
+}

@@ -134,8 +134,8 @@ describe("which engines a turn is bridged on", () => {
   });
 
   it.each([
-    // ACP agents keep their own permissions, Grok among them
-    ["grokAgent"], ["geminiAgent"], ["qwenAgent"], ["kimiAgent"], ["droidAgent"], ["cursorAgent"], ["clineAgent"], ["copilotAgent"], ["hermesAgent"],
+    // ACP agents keep their own permissions, Grok and Grok Build among them
+    ["grokAgent"], ["grokBuild"], ["geminiAgent"], ["qwenAgent"], ["kimiAgent"], ["droidAgent"], ["clineAgent"], ["copilotAgent"], ["hermesAgent"],
     ["opencodeGo"], ["antigravityAgent"], ["customAcp"], ["ompAgent"],
     // not shown to qualify, and anything nobody has heard of
     ["museCode"], ["someFutureDriver"], [""],
@@ -583,7 +583,7 @@ describe("which bots a turn is bridged for", () => {
     // a new value for the turn to assign: what was handed in is not rewritten
     expect(agents.env.OMB_AGENTS_TOOL_BRIDGE).toBe("0");
     const asked = { ...agents, env: { ...agents.env, OMB_AGENTS_TOOL_BRIDGE: "1" } };
-    expect(bridgedAgents("thread-mount-acp", asked, ON, bot, { driverKind: "grokAgent" }, {}, HOST)!.env.OMB_AGENTS_TOOL_BRIDGE).toBe("0");
+    expect(bridgedAgents("thread-mount-acp", asked, ON, bot, { driverKind: "kimiAgent" }, {}, HOST)!.env.OMB_AGENTS_TOOL_BRIDGE).toBe("0");
     // a turn that mounts no agents tools has nothing to decide
     expect(bridgedAgents("thread-mount-none", undefined, ON, bot, CLAUDE, {}, HOST)).toBeUndefined();
     expect(agentsToolBridged(mounted)).toBe(true);
@@ -608,7 +608,7 @@ describe("which bots a turn is bridged for", () => {
     expect(bridgedToolTitle("thread-apply", "use_tool", { name: "list_triggers" })).toBe("use_tool");
     // a bot or an engine that is turned down is written in as "0"
     const turnedDown = { agents: { command: "node", args: [] as string[], env: { OMB_AGENTS_TOOL_BRIDGE: "1" } } };
-    applyAgentsBridge("thread-apply-acp", turnedDown, ON, bot, { driverKind: "grokAgent" }, {}, HOST);
+    applyAgentsBridge("thread-apply-acp", turnedDown, ON, bot, { driverKind: "kimiAgent" }, {}, HOST);
     expect(turnedDown.agents.env).toEqual({ OMB_AGENTS_TOOL_BRIDGE: "0" });
   });
 
@@ -752,7 +752,7 @@ describe("the name a bridged call is given", () => {
     const call = { name: "list_triggers", arguments: {} };
     // never decided, switched off, an engine that is not bridged, a bot with a selection
     bridgedAgents("thread-off", agents(), {}, bot, CLAUDE, {}, HOST);
-    bridgedAgents("thread-acp", agents(), ON, bot, { driverKind: "grokAgent" }, {}, HOST);
+    bridgedAgents("thread-acp", agents(), ON, bot, { driverKind: "kimiAgent" }, {}, HOST);
     bridgedAgents("thread-selected", agents(), ON, { toolScope: { deny: ["mcp:agents:vm_exec"] } }, CLAUDE, {}, HOST);
     for (const threadId of ["thread-never", "thread-off", "thread-acp", "thread-selected"]) {
       for (const title of ["use_tool", "mcp__agents__use_tool", "agents_use_tool"]) expect(bridgedToolTitle(threadId, title, call), `${threadId} ${title}`).toBe(title);
@@ -844,7 +844,7 @@ describe("the prompt of a bridged turn", () => {
     // the decision's own output is what switches it: off for an engine or a bot that is turned down
     for (const [agents, has] of [
       [{ env: agentsToolBridgeEnv(ON, bot, CLAUDE, {}) }, true],
-      [{ env: agentsToolBridgeEnv(ON, bot, { driverKind: "grokAgent" }, {}) }, false],
+      [{ env: agentsToolBridgeEnv(ON, bot, { driverKind: "kimiAgent" }, {}) }, false],
       [{ env: agentsToolBridgeEnv(ON, { toolScope: { deny: ["mcp:agents:vm_exec"] } }, CLAUDE, {}) }, false],
       [{ env: agentsToolBridgeEnv({}, bot, CLAUDE, {}) }, false],
     ] as const) {

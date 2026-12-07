@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveFishRelayCommand, LiveFishTransport } from "../../shared/wire";
-import { DELEGATE_ANSWER_MS, FishCall, FISH_DELEGATE_TOOL, type FishSessionOptions } from "./live-call-fish";
+import { DELEGATE_ANSWER_MS, FishCall, FISH_DELEGATE_TOOL, HOLD_WHILE_HEARD_MS, type FishSessionOptions } from "./live-call-fish";
 import { configureLiveMedia, hangUpLiveCall, liveMedia, onServerCall, resetLiveMedia, setLiveMuted, startLiveCall, takeLiveCallAction } from "./live-call-media";
 
 const transport: LiveFishTransport = {
@@ -100,6 +100,31 @@ describe("a Fish Audio call's relay", () => {
     await vi.waitFor(() => expect(session.sendUserMessage).toHaveBeenCalledTimes(2));
     expect(session.sendUserMessage).toHaveBeenNthCalledWith(1, "[OpenMausBot] The confirmation email arrived.", { audio: true });
     expect(session.sendUserMessage).toHaveBeenNthCalledWith(2, "[OpenMausBot] Looking at the calendar", { audio: false });
+  });
+
+  it("holds the bot's update while the person is mid-sentence, and gives it to the agent once they finish", async () => {
+    const { session, relay } = await joined();
+    session.on.onUserTranscript({ segmentId: "u1", text: "and one", final: false });
+    relay.answer([
+      { type: "append", kind: "commentary", content: "Bo sent the report.", delegationId: null },
+      { type: "append", kind: "thinking", content: "Still working", delegationId: null },
+    ]);
+    await vi.waitFor(() => expect(session.sendUserMessage).toHaveBeenCalledTimes(1));
+    expect(session.sendUserMessage).toHaveBeenCalledWith("[OpenMausBot] Still working", { audio: false });
+    session.on.onUserTranscript({ segmentId: "u1", text: "and one more thing", final: true });
+    expect(session.sendUserMessage).toHaveBeenLastCalledWith("[OpenMausBot] Bo sent the report.", { audio: true });
+    expect(session.sendUserMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives a held update to the agent after a while if the person's sentence never ends", async () => {
+    vi.useFakeTimers();
+    const { session, relay } = await joined();
+    session.on.onUserTranscript({ segmentId: "u1", text: "umm", final: false });
+    relay.answer([{ type: "append", kind: "commentary", content: "Done.", delegationId: null }]);
+    await vi.advanceTimersByTimeAsync(HOLD_WHILE_HEARD_MS - 100);
+    expect(session.sendUserMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(session.sendUserMessage).toHaveBeenCalledWith("[OpenMausBot] Done.", { audio: true });
   });
 
   it("keeps the delegation id to the relay's alphabet and never forwards the agent's arguments", async () => {
@@ -217,6 +242,83 @@ describe("a Fish Audio call's relay", () => {
     expect(session.end).toHaveBeenCalledTimes(1);
     expect(hooks.ended).toHaveBeenCalledWith("relay_unavailable");
     expect(relay.posted.filter((body) => body.wait)).toHaveLength(5);
+  });
+});
+
+describe("a verbatim call's relay", () => {
+  async function verbatim(clock = { now: 1_000 }) {
+    const relay = fakeRelay();
+    let session: FakeSession | null = null;
+    const hooks = { request: relay.request as never, connected: vi.fn(), heard: vi.fn(), said: vi.fn(), ended: vi.fn(), speak: vi.fn(), hearing: vi.fn(), now: () => clock.now };
+    const call = new FishCall({ ...transport, verbatim: true }, hooks, async (options) => (session = new FakeSession(options)));
+    await call.start();
+    return { call, session: session!, hooks, relay, clock };
+  }
+
+  it("opens a session that only hears", async () => {
+    const { session } = await verbatim();
+    expect(session.options.earsOnly).toBe(true);
+    const plain = await joined();
+    expect(plain.session.options).not.toHaveProperty("earsOnly");
+  });
+
+  it("sends every finished utterance to the bot, and says when the person starts and stops talking", async () => {
+    const { session, relay, hooks, clock } = await verbatim();
+    session.on.onConnect({ sessionId: "sess_1" });
+    clock.now = 1_200;
+    session.on.onUserTranscript({ segmentId: "s0", text: "what's on", final: false });
+    expect(hooks.hearing).toHaveBeenLastCalledWith(true);
+    clock.now = 2_000;
+    session.on.onUserTranscript({ segmentId: "s0", text: "what's on my calendar", final: true });
+    expect(hooks.hearing).toHaveBeenLastCalledWith(false);
+    session.on.onUserTranscript({ segmentId: "s1", text: "   ", final: true });
+    clock.now = 3_000;
+    session.on.onUserTranscript({ segmentId: "s2", text: "and tomorrow", final: true });
+    await flush();
+    expect(relay.events()).toEqual([
+      { type: "connected" },
+      { type: "heard", text: "what's on my calendar", startMs: 200, endMs: 1_000 },
+      { type: "delegate", id: "utterance-1", atMs: 1_000 },
+      { type: "heard", text: "and tomorrow", startMs: 2_000, endMs: 2_000 },
+      { type: "delegate", id: "utterance-2", atMs: 2_000 },
+    ]);
+  });
+
+  it("speaks the harness's words itself, exactly as sent, and never hands Gemini anything to say", async () => {
+    const { session, relay, hooks } = await verbatim();
+    relay.answer([
+      { type: "append", kind: "speech", content: "I want to run a command. May I? Please say yes or no.", delegationId: null },
+      { type: "append", kind: "commentary", content: "Two meetings.", delegationId: "utterance-1" },
+      { type: "append", kind: "thinking", content: "Looking at the calendar", delegationId: null },
+    ]);
+    await vi.waitFor(() => expect(hooks.speak).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(hooks.speak).toHaveBeenCalledWith("I want to run a command. May I? Please say yes or no.");
+    expect(session.sendUserMessage).not.toHaveBeenCalled();
+  });
+
+  it("closes the read-aloud voice's turn before the words that talked over it begin, on a clock that ticks each read", async () => {
+    const clock = { now: 1_000 };
+    const ticking = { get now() { clock.now += 1; return clock.now; }, set now(value: number) { clock.now = value; } };
+    const { call, session, relay, hooks } = await verbatim(ticking);
+    call.voiceSpeaking(true);
+    hooks.hearing.mockImplementation((on: boolean) => { if (on) call.voiceSpeaking(false); });
+    session.on.onUserTranscript({ segmentId: "s0", text: "yes", final: false });
+    session.on.onUserTranscript({ segmentId: "s0", text: "yes", final: true });
+    await flush();
+    const spoke = relay.events().find((event) => event.type === "spoke")!;
+    const heard = relay.events().find((event) => event.type === "heard")!;
+    expect(Number(heard.startMs)).toBeGreaterThanOrEqual(Number(spoke.endMs));
+  });
+
+  it("reports the read-aloud voice's turns, so the harness keeps what it hears then apart", async () => {
+    const { call, relay, clock } = await verbatim();
+    clock.now = 1_500;
+    call.voiceSpeaking(true);
+    clock.now = 2_500;
+    call.voiceSpeaking(false);
+    await flush();
+    expect(relay.events()).toEqual([{ type: "spoke", startMs: 500, endMs: 1_500 }]);
   });
 });
 

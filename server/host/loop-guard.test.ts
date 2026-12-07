@@ -152,6 +152,19 @@ describe("loop guard, setting off", () => {
     ]);
   });
 
+  it("counts MCP calls by their input when the permission summary only names the tool", () => {
+    const title = "Run mcp_searxng_fetch_content";
+    for (const repeated of [false, true]) {
+      const r = rig({ settings: { enabled: false } });
+      times(10, (index) => {
+        r.ask("other", title);
+        r.play({ title, input: JSON.stringify({ url: `https://example.com/page/${repeated ? 0 : index}` }) });
+      });
+      expect(r.notices()).toEqual(repeated ? [5, 10].map((count) =>
+        `Same call repeated ${count}× — tool: ${title} — it may be stuck`) : []);
+    }
+  });
+
   it("does nothing about a command that keeps failing the same way, however often, even with a stop count set", () => {
     const r = rig({ settings: { enabled: false, stopAt: 10 } });
     r.loop(30);

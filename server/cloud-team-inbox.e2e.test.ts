@@ -143,8 +143,8 @@ async function askedOfBen(ask: (requestId: string) => Record<string, unknown>) {
   let socketPath: string | undefined;
   await until(() => {
     try {
-      const dump = JSON.parse(readFileSync(file("dump.json"), "utf8")) as { prompt?: unknown; mcpConfig?: { mcpServers?: { ogb?: { args?: string[] } } } };
-      if (JSON.stringify(dump.prompt).includes(text)) socketPath = dump.mcpConfig?.mcpServers?.ogb?.args?.[1];
+      const dump = JSON.parse(readFileSync(file("dump.json"), "utf8")) as { prompt?: unknown; askSocket?: string };
+      if (JSON.stringify(dump.prompt).includes(text)) socketPath = dump.askSocket;
     } catch { /* not written yet */ }
     return socketPath !== undefined;
   }, 20_000).catch(async (error: unknown) => { throw await withLogs("Reporter's turn with Cleo's message never started", error); });

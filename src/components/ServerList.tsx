@@ -12,6 +12,7 @@ import { OwnServerLink, RailSheet } from "./PlaceAddSheet";
 import { SettingsLinkRow, SettingsRows } from "./SettingsPrimitives";
 import { LendComputerSwitch } from "./LendComputerSwitch";
 import { PlaceBadge } from "./settings/SettingsNav";
+import { MakeHomeLine, useHomeOffers } from "./MakeHomeLine";
 
 type Saved = Awaited<ReturnType<NonNullable<NonNullable<Window["ogb"]>["environments"]>["state"]>>;
 type Entry = Saved["environments"][number];
@@ -72,6 +73,7 @@ export function ServerList({ saved, busy, sharingOffered, ownServers = [], appVe
   const [statuses, setStatuses] = useState<ServerStatus[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
   const [sheet, setSheet] = useState<Sheet>(null);
+  const homeOffers = useHomeOffers();
   useEffect(() => {
     if (!bridge?.status) return;
     let current = true;
@@ -115,6 +117,7 @@ export function ServerList({ saved, busy, sharingOffered, ownServers = [], appVe
           </div>
           {/* "Let its bots use this computer": the same switch as its card, the add form and its Screen panel. */}
           {byHand(entry) && <LendComputerSwitch id={entry.id} className="ms-11 mt-2" onChoose={() => onComputerAccess(entry.id)} />}
+          {homeOffers.includes(entry.id) && <MakeHomeLine id={entry.id} name={entry.name} />}
           {showUpdate && <div className="pl-11"><UpdateNote name={entry.name} status={status!} appVersion={appVersion!} onHide={() => setHidden((list) => [...list, `${entry.id}:${status!.version}`])} /></div>}
         </div>;
       })}

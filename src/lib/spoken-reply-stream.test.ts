@@ -4,6 +4,7 @@ import type { RuntimeEvent } from "../../shared/runtime-events";
 import type { LiveCallState, LiveCallStatus } from "../../shared/wire";
 import type { ReplySpeechSink, SpokenReplyOwner } from "./spoken-reply-stream";
 import { speechOwner, SpokenReplyStream } from "./spoken-reply-stream";
+import { callVoice } from "./live-call-voice";
 
 interface FakeHandle {
   opts: { botId?: string; voiceId?: string; messageId?: string; playbackRate?: number };
@@ -321,5 +322,69 @@ describe("SpokenReplyStream", () => {
     await settle();
     expect(handles).toHaveLength(2);
     expect(handles[1].pushes).toEqual([]);
+  });
+
+  describe("on a verbatim Live call this page holds", () => {
+    const callOwner: SpokenReplyOwner = { botId: "bot", voiceId: "vo", call: true };
+
+    it("speaks every reply in the call's chat, with speak-replies off and the call on, and nowhere else", () => {
+      const state = {
+        bots: [{ id: "bot", threadId: "t", voice: "vo", voicePlaybackRate: 1.5, speakReplies: false, tasks: [{ threadId: "t2" }] }],
+        liveCall: { callId: "c1", botId: "bot", threadId: "t", client: "desktop" as const, voice: "Puck", startedAt: 1, status: "live" as const },
+      };
+      expect(speechOwner(state, "t")).toBeNull();
+      callVoice.start({ botId: "bot", threadId: "t" });
+      try {
+        expect(speechOwner(state, "t", 1)).toEqual({ botId: "bot", voiceId: "vo", playbackRate: 1.5, call: true });
+        expect(speechOwner(state, "t2")).toBeNull();
+      } finally {
+        callVoice.stop();
+      }
+      expect(speechOwner(state, "t")).toBeNull();
+    });
+
+    it("queues through the call's voice, which the call itself never silences", async () => {
+      const plain = fakeSpeech();
+      const call = fakeSpeech();
+      const stream = new SpokenReplyStream(plain.sink, call.sink);
+      stream.onRuntimeEvent(delta("One. Two "), callOwner);
+      await settle();
+      expect(plain.handles).toHaveLength(0);
+      expect(call.handles[0]!.pushes).toEqual(["One."]);
+      stream.onLiveCall({ callId: "c1", botId: "bot", threadId: "t", client: "desktop", voice: "Puck", startedAt: 1, status: "live" });
+      expect(call.handles[0]!.cancels).toBe(0);
+    });
+
+    it("drops the rest of a message the person talked over, says the next one, and never repeats what was said", async () => {
+      const { sink, handles } = fakeSpeech();
+      const stream = new SpokenReplyStream(sink, sink);
+      stream.onRuntimeEvent(delta("One. Two. Three "), callOwner);
+      await settle();
+      expect(handles[0]!.pushes).toEqual(["One.", "Two."]);
+      stream.interrupt("t");
+      stream.onRuntimeEvent(delta("four. Five. "), callOwner);
+      await settle();
+      stream.completeBotText("t", "turn-1", "One. Two. Three four. Five.", callOwner, "m1");
+      await settle();
+      expect(handles[0]!.pushes).toEqual(["One.", "Two."]);
+      stream.onRuntimeEvent(delta("Okay, stopping. Anything "), callOwner);
+      await settle();
+      stream.completeBotText("t", "turn-1", "Okay, stopping. Anything else?", callOwner, "m2");
+      stream.onRuntimeEvent(turnDone(true), callOwner);
+      await settle();
+      expect(handles[0]!.pushes).toEqual(["One.", "Two.", "Okay, stopping.", "Anything else?"]);
+    });
+
+    it("mutes nothing when the person talks after a message was complete", async () => {
+      const { sink, handles } = fakeSpeech();
+      const stream = new SpokenReplyStream(sink, sink);
+      stream.onRuntimeEvent(delta("One. Two "), callOwner);
+      stream.completeBotText("t", "turn-1", "One. Two.", callOwner, "m1");
+      await settle();
+      stream.interrupt("t");
+      stream.onRuntimeEvent(delta("Three. Four "), callOwner);
+      await settle();
+      expect(handles[0]!.pushes).toEqual(["One.", "Two.", "Three."]);
+    });
   });
 });

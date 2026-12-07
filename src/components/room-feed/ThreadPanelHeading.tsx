@@ -6,12 +6,14 @@ import { copyTranscriptToClipboard, downloadMarkdownTranscript, formatTranscript
 import { t } from "@/lib/i18n";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { threadRowCloser } from "@/lib/room-thread-close";
+import { useThreadOwnerChoices } from "@/lib/room-thread-owner";
 import { WORK_INK, type WorkStatus } from "@/lib/room-work";
 import type { Group, GroupTask, Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { useTeamPeople } from "@/state/team-people";
 import { PRESET_TURN_LIMITS, useConversationTurnLimit } from "../ConversationTurnLimit";
 import { roomThreadRowActions } from "../SidebarGroupThreadList";
+import { RoomAudienceMark } from "../TeamPrivateChatsLine";
 import { THREAD_MENU_WIDTH, threadMenuAt, threadUpdatedLabel, useRelativeNow, useThreadRowMenu, type ThreadMenuAt } from "../SidebarThreadRow";
 import { ThreadRenameField } from "./ThreadRenameField";
 
@@ -20,7 +22,9 @@ const ITEM = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left te
 /** The title of a room thread open beside its feed, and its menu: what the feed row's menu offers, and what the room's
  * header and menu offered for its one thread before the feed: find, the export (its lines are loaded here) and its
  * time per turn. Under the title, where its piece of work stands when a bot split it off as one. */
-export function ThreadPanelHeading({ group, task, messages, working, work, onClose }: { group: Group; task: GroupTask; messages: readonly Message[]; working: boolean; work?: WorkStatus | null; onClose: () => void }) {
+export function ThreadPanelHeading({ group, task, messages, working, work, onClose, roomShown = true }: { group: Group; task: GroupTask; messages: readonly Message[]; working: boolean; work?: WorkStatus | null; onClose: () => void;
+  /** The room's own header, which says who reads it, is on screen beside the thread. */
+  roomShown?: boolean }) {
   const store = useStoreRef();
   const dispatch = store.dispatch;
   const [menu, setMenu] = useState<ThreadMenuAt | null>(null);
@@ -33,7 +37,8 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
   const now = useRelativeNow();
   const actions = useMemo(() => roomThreadRowActions(group.id, dispatch), [group.id, dispatch]);
   const teamPeople = useTeamPeople();
-  const ownerChoices = useMemo(() => teamPeople?.people ?? [], [teamPeople]);
+  const canOwn = useThreadOwnerChoices(group.id, task.threadId, menu !== null);
+  const ownerChoices = useMemo(() => (canOwn ? (teamPeople?.people ?? []).filter((person) => canOwn.has(person.email.toLowerCase())) : []), [teamPeople, canOwn]);
   const markdown = () => formatTranscriptMarkdown({ title: task.title, messages, isGroup: true });
   const limit = useConversationTurnLimit({ ...group, threadId: task.threadId });
   const limits: Array<{ key: string; minutes: number | null; label: string }> = [
@@ -91,7 +96,7 @@ export function ThreadPanelHeading({ group, task, messages, working, work, onClo
     <div className="min-w-0 flex-1">
       {renaming
         ? <ThreadRenameField title={task.title} className="block h-5 w-full px-1 py-0 text-[15px] font-semibold leading-5" onDone={(next) => { setRenaming(false); if (next) actions.onRename(task, next); }} />
-        : <h2 dir="auto" title={title} className="truncate text-[15px] font-semibold leading-5 text-ink">{title}</h2>}
+        : <div className="flex min-w-0 items-center gap-1.5"><h2 dir="auto" title={title} className="truncate text-[15px] font-semibold leading-5 text-ink">{title}</h2>{!roomShown && <RoomAudienceMark />}</div>}
       {closer
         ? <p data-thread-closed="" className="truncate text-[12px] leading-4 text-ink-tertiary">
           {t("room.thread.closedBy", { name: closer.name, when: threadUpdatedLabel(closer.at, now) })}

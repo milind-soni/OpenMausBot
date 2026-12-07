@@ -65,6 +65,10 @@ async function openSettings({ storage, sessionAnswer = ADMIN, config = CONFIG, s
   });
   const { StoreProvider, useStore } = await import("@/state/store");
   const { SettingsModal } = await import("../SettingsModal");
+  if (section === "storage") {
+    const { preloadSettingsPage } = await import("./pages/SettingsPageBody");
+    await preloadSettingsPage("storage");
+  }
   let dispatch!: (action: never) => void;
   function Probe() {
     const store = useStore();

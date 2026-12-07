@@ -488,7 +488,8 @@ it("on a Team Cloud, sends its admins to the invite box on the team's People pag
   expect(onTeam.some(node => node.type === CloudPlanOnCloud), "a team's people and plan are on its Overview, not Plan & billing").toBe(false);
   const html = renderToStaticMarkup(createElement(TeamPeopleCard, { team, admin: true }));
   all(html, ["People and plan", "Invite or remove people in Acme and change their roles on its People page on MausBot Cloud.",
-    'href="https://cloud.example.com/cloud/team/team-acme/people?do=invite"', "Invite people"]);
+    'href="https://cloud.example.com/cloud/team/team-acme/people?do=invite"', "Invite people",
+    'href="https://cloud.example.com/cloud/team/team-acme" target="_blank" rel="noreferrer" data-team-admin=""', "Open Team admin"]);
   none(html, ["managed in the MausBot app on your computer", "Plan page", "seats"]);
   const owner = renderToStaticMarkup(createElement(TeamPeopleCard, { team, admin: true, owner: true }));
   all(owner, ["Invite or remove people in Acme, add seats and change roles", 'href="https://cloud.example.com/cloud/team/team-acme/people?do=invite"',
@@ -496,7 +497,7 @@ it("on a Team Cloud, sends its admins to the invite box on the team's People pag
   expect(renderToStaticMarkup(createElement(TeamPeopleCard, { team: { id: "team-acme", name: "Acme" }, admin: true }))).not.toContain("href=");
   const member = renderToStaticMarkup(createElement(TeamPeopleCard, { team, admin: false }));
   all(member, ["Ask a team admin to invite people to Acme."]);
-  none(member, ["href=", "Invite people", "seats"]);
+  none(member, ["href=", "Invite people", "seats", "Open Team admin"]);
   // My Cloud's own page is unchanged.
   expect(render({ cloudHome: true }).nodes.some(node => node.type === CloudPlanOnCloud)).toBe(true);
 });

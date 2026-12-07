@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,5 +45,45 @@ describe("an owner-only page's files", () => {
     files.save(PAGE, index("old"));
     expect(() => files.save(PAGE, [{ path: "style.css", data: Buffer.from("h1{}") }])).toThrow("the page has no index.html");
     expect(files.read(PAGE, "")?.toString()).toBe("old");
+  });
+
+  it("finds a complete page after a restart between the directory renames", () => {
+    const files = new PublishedPageFiles(dir);
+    files.save(PAGE, index("old"));
+    const target = join(dir, PAGE);
+    renameSync(target, `${target}.old`);
+
+    const restarted = new PublishedPageFiles(dir);
+    expect(restarted.has(PAGE)).toBe(true);
+    expect(restarted.read(PAGE, "")?.toString()).toBe("old");
+    expect(existsSync(`${target}.old`)).toBe(false);
+    restarted.save(PAGE, index("new"));
+    expect(restarted.read(PAGE, "")?.toString()).toBe("new");
+  });
+
+  it("keeps the installed version whole when a previous directory is left over", () => {
+    const files = new PublishedPageFiles(dir);
+    files.save(PAGE, [...index("old"), { path: "old.csv", data: Buffer.from("a,1") }]);
+    const target = join(dir, PAGE);
+    renameSync(target, `${target}.old`);
+    const replacement = join(dir, "replacement");
+    new PublishedPageFiles(replacement).save(PAGE, index("new"));
+    renameSync(join(replacement, PAGE), target);
+    const restarted = new PublishedPageFiles(dir);
+    expect(restarted.read(PAGE, "")?.toString()).toBe("new");
+    expect(restarted.read(PAGE, "old.csv")).toBeNull();
+  });
+
+  it("removes an interrupted replacement's backup instead of reviving it later", () => {
+    const files = new PublishedPageFiles(dir);
+    files.save(PAGE, index("old"));
+    const target = join(dir, PAGE);
+    renameSync(target, `${target}.old`);
+
+    new PublishedPageFiles(dir).remove(PAGE);
+    const restarted = new PublishedPageFiles(dir);
+    expect(restarted.has(PAGE)).toBe(false);
+    expect(restarted.read(PAGE, "")).toBeNull();
+    expect(existsSync(`${target}.old`)).toBe(false);
   });
 });

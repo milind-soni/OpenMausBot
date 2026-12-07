@@ -1,0 +1,58 @@
+{
+  "id": "live-skill-pick-fit-own-words",
+  "title": "Live: a bot picks the matching learned library skill",
+  "behavior": "Against a real model, a request the invoice-chaser library skill covers makes the bot load it (a Skill call or a read of its SKILL.md), which counts as a use.",
+  "bots": [
+    {
+      "key": "bot",
+      "name": "Helper"
+    }
+  ],
+  "steps": [
+    {
+      "kind": "setConfig",
+      "config": {
+        "features": {
+          "skillsLibrary": true
+        }
+      }
+    },
+    {
+      "kind": "installLibrarySkill",
+      "name": "invoice-chaser",
+      "description": "Drafts a polite overdue-invoice reminder email with the invoice number, amount, due date and a pay link.",
+      "body": "# Invoice chaser\n\n1. Ask for any of: invoice number, amount, due date, client name, pay link that the request lacks.\n2. Write a three-sentence reminder: friendly opener, the facts, the pay link.\n3. End with \"Thanks, \" and the sender's name.\nReply with the email only."
+    },
+    {
+      "kind": "send",
+      "bot": "bot",
+      "text": "ugh Northwind still owes us for INV-77, 2k, due oct 15. write something polite to get paid"
+    },
+    {
+      "kind": "waitForBusy",
+      "bot": "bot",
+      "busy": false
+    },
+    {
+      "kind": "readSkillUsage",
+      "saveAs": "usage"
+    }
+  ],
+  "invariants": [
+    {
+      "kind": "sendNotQueued",
+      "bot": "bot"
+    },
+    {
+      "kind": "botReplied",
+      "bot": "bot",
+      "thread": "active"
+    },
+    {
+      "kind": "skillUsed",
+      "of": "usage",
+      "skill": "invoice-chaser",
+      "used": true
+    }
+  ]
+}

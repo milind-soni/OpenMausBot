@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import type { InstanceId, ProviderSnapshot } from "../contracts.ts";
+import { ENGINE_CLI_REASON_CODES, type EngineCliReason } from "../../shared/engine-cli-reason.ts";
 
 export interface EngineStatusRow {
   instanceId: InstanceId;
@@ -20,6 +21,26 @@ function strings<K extends string>(value: unknown, keys: readonly K[]): Record<K
   if (!value || typeof value !== "object") return undefined;
   const record = value as Record<string, unknown>;
   return keys.every((key) => text(record[key])) ? Object.fromEntries(keys.map((key) => [key, record[key]])) as Record<K, string> : undefined;
+}
+
+function finiteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function reasonCode(value: unknown): ProviderSnapshot["reasonCode"] {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  if (!text(record.code) || !(ENGINE_CLI_REASON_CODES as readonly string[]).includes(record.code)) return undefined;
+  const rawParams = record.params && typeof record.params === "object" ? record.params as Record<string, unknown> : {};
+  const params: EngineCliReason["params"] = {
+    ...(text(rawParams.cli) ? { cli: rawParams.cli } : {}),
+    ...(text(rawParams.engineName) ? { engineName: rawParams.engineName } : {}),
+    ...(finiteNumber(rawParams.seconds) ? { seconds: rawParams.seconds } : {}),
+    ...(finiteNumber(rawParams.kilobytes) ? { kilobytes: rawParams.kilobytes } : {}),
+    ...(text(rawParams.exitCode) ? { exitCode: rawParams.exitCode } : {}),
+    ...(text(rawParams.detail) ? { detail: rawParams.detail } : {}),
+  };
+  return { code: record.code as EngineCliReason["code"], params };
 }
 
 function account(value: unknown): ProviderSnapshot["account"] {
@@ -40,9 +61,11 @@ export function snapshotFrom(value: unknown): ProviderSnapshot | null {
   const skipServerInstall = (raw.update as { serverInstall?: unknown } | null | undefined)?.serverInstall === false;
   const warning = strings(raw.warning, ["title", "message"] as const);
   const signedInAs = account(raw.account);
+  const restoredReasonCode = reasonCode(raw.reasonCode);
   return {
     state: raw.state,
     ...(text(raw.reason) ? { reason: raw.reason } : {}),
+    ...(restoredReasonCode ? { reasonCode: restoredReasonCode } : {}),
     ...(flag(raw.authenticated) ? { authenticated: raw.authenticated } : {}),
     ...(flag(raw.chatgptPlan) ? { chatgptPlan: raw.chatgptPlan } : {}),
     // Until the start-up read reaches it, OpenCode on its free models alone still ranks and reads as the backup it is.
@@ -51,6 +74,7 @@ export function snapshotFrom(value: unknown): ProviderSnapshot | null {
     ...(raw.unverified === true && raw.state === "available" ? { unverified: true as const } : {}),
     ...(raw.busy === true && raw.state === "unavailable" ? { busy: true as const } : {}),
     ...(text(raw.authenticationUnavailableReason) ? { authenticationUnavailableReason: raw.authenticationUnavailableReason } : {}),
+    ...(raw.paidPlanRequired === "login" || raw.paidPlanRequired === "api-key" ? { paidPlanRequired: raw.paidPlanRequired } : {}),
     ...(signedInAs ? { account: signedInAs } : {}),
     ...(text(raw.version) || raw.version === null ? { version: raw.version } : {}),
     ...(update ? { update: { ...update, ...(skipServerInstall ? { serverInstall: false as const } : {}) } } : {}),

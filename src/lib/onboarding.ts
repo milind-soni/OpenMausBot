@@ -74,13 +74,15 @@ export function completionPatch(now: Date = new Date()): { onboarding: { complet
  * corner notices until a reply, no spotlights). */
 export const MET_CHIEF_HINT = "met-chief-v1";
 
-/** The first run's record: done, and marked as the one that met the Chief (MET_CHIEF_HINT). */
+/** The first run's record: done, marked as the one that met the Chief (MET_CHIEF_HINT), and holding `also`. */
 export function firstRunPatch(
   record: OnboardingStatus | undefined,
   now: Date = new Date(),
+  also: readonly string[] = [],
 ): { onboarding: { completedAt: string; version: number; hintsSeen?: string[] } } {
   const have = record?.hintsSeen ?? [];
-  return { onboarding: { ...completionPatch(now).onboarding, ...(have.includes(MET_CHIEF_HINT) ? {} : { hintsSeen: [...have, MET_CHIEF_HINT] }) } };
+  const added = [MET_CHIEF_HINT, ...also].filter((hint, index, all) => !have.includes(hint) && all.indexOf(hint) === index);
+  return { onboarding: { ...completionPatch(now).onboarding, ...(added.length ? { hintsSeen: [...have, ...added] } : {}) } };
 }
 
 export function hintSeen(record: OnboardingStatus | undefined, id: string): boolean {
@@ -93,23 +95,6 @@ export function hintSeenPatch(
 ): { onboarding: { hintsSeen: string[] } } | null {
   if (hintSeen(record, id)) return null;
   return { onboarding: { hintsSeen: [...(record?.hintsSeen ?? []), id] } };
-}
-
-
-export type BeatId = "meet" | "chief";
-
-/** Every screen the first run can show, in the order it shows them. */
-export const BEAT_ORDER: readonly BeatId[] = ["meet", "chief"];
-
-/** Two screens, then the chat: meeting the app (and connecting an AI when none works), then the Chief of Staff. A hosted
- * place's admin only meets the app: their team's bots and Chief are already set up. */
-export function beatsFor(options: { hosted?: boolean }): BeatId[] {
-  return options.hosted ? ["meet"] : ["meet", "chief"];
-}
-
-/** Where a reloaded first run opens: the saved screen while it is offered, else the first. */
-export function resumeBeat(beats: readonly BeatId[], saved: BeatId | undefined): BeatId {
-  return saved && beats.includes(saved) ? saved : beats[0] ?? "meet";
 }
 
 export function onboardingCloudOffered(record: OnboardingStatus | undefined): boolean {

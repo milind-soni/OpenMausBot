@@ -255,6 +255,19 @@ it("a downloaded update installs when the app quits, except a system package, wh
   }
 });
 
+it("a .deb tree on a computer with no apt-get is told why, instead of a sudo command that cannot run", async () => {
+  const path = process.env.PATH;
+  const { updater } = await load(() => false);
+  // Hand-off copies a command for the person to run. On Arch an unpacked .deb tree got `sudo apt-get install -y`, which
+  // cannot exist there; the notice names the AppImage that replaces itself on Restart instead.
+  process.env.PATH = join(tmpdir(), "omb-no-package-manager");
+  try {
+    await expect(updater.handOffDownloadedPackage("deb")(["/home/u/OpenMausBot.deb"])).rejects.toThrow(/has no apt-get/);
+  } finally {
+    process.env.PATH = path;
+  }
+});
+
 it("a downloaded update installs by itself at a quiet moment on macOS and Windows, and Linux installs stay the person's", async () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   const resourcesPath = process.resourcesPath;

@@ -2,7 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftRight, Check, Loader2, MessageSquarePlus, Network, Users, X } from "lucide-react";
 
-import { normalizeDepartmentLinks, type DepartmentCoordinationMode } from "../../shared/departments";
+import { DEPARTMENT_REACHES, normalizeDepartmentLinks, type DepartmentCoordination, type DepartmentReach } from "../../shared/departments";
+import { stricterReach } from "../../shared/department-reach";
+import type { LocaleKey } from "@/locales";
+
+export const REACH_LABEL: Record<DepartmentReach, LocaleKey> = { open: "team.coordination.reachOpen", chiefs: "team.coordination.reachChiefs", closed: "team.coordination.reachClosed" };
+const REACH_HINT: Record<DepartmentReach, LocaleKey> = { open: "team.coordination.reachOpenHint", chiefs: "team.coordination.reachChiefsHint", closed: "team.coordination.reachClosedHint" };
 import { cn } from "@/lib/cn";
 import { createCrossDepartmentRoom, ensureDefaultGroup, saveDepartmentCoordination } from "@/lib/department-api";
 import { t } from "@/lib/i18n";
@@ -15,6 +20,8 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
   const state = useStoreSelector((s) => ({ departmentMeta: s.departmentMeta, sections: s.sections, bots: s.bots }), sameFields);
   const isAdmin = useOwnerOrAdmin() !== false;
   const current = state.departmentMeta.coordination;
+  const floor = state.departmentMeta.ruleFloor;
+  const reach = stricterReach(current.reach, floor);
 
   const departments = useMemo(() => {
     const names = new Set<string>([
@@ -24,13 +31,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
     return [...names];
   }, [state.sections, state.bots]);
 
-  const [enabled, setEnabled] = useState(current.enabled);
-  const [mode, setMode] = useState<DepartmentCoordinationMode>(current.mode);
-  const [customLinks, setCustomLinks] = useState((current.links ?? []).length > 0);
-  const [links, setLinks] = useState<Array<[string, string]>>(current.links ?? []);
-  const [savingPolicy, setSavingPolicy] = useState(false);
-  const [policySaved, setPolicySaved] = useState(false);
-
+  const [saving, setSaving] = useState<string | null>(null);
   const [syncSections, setSyncSections] = useState<string[]>(() => departments.slice(0, 2));
   const [syncName, setSyncName] = useState("");
   const [creatingSync, setCreatingSync] = useState(false);
@@ -40,7 +41,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.current?.querySelector<HTMLElement>("[role=switch], input")?.focus();
+    dialog.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true], input")?.focus();
     return () => { if (opener?.isConnected) opener.focus(); };
   }, []);
 
@@ -54,41 +55,33 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
     return pairs;
   }, [departments]);
 
+  const links = current.links ?? [];
   const pairSelected = (a: string, b: string) =>
     links.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
 
+  const save = async (change: Partial<DepartmentCoordination>, busy: string) => {
+    if (saving || !isAdmin) return;
+    setSaving(busy);
+    setError("");
+    try {
+      const result = await saveDepartmentCoordination({ ...current, ...change });
+      dispatch({ type: "departmentMeta", departmentMeta: result.departmentMeta });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(null);
+    }
+  };
+
   const togglePair = (a: string, b: string) => {
-    setPolicySaved(false);
-    setLinks((prev) => {
-      if (prev.some(([x, y]) => (x === a && y === b) || (x === b && y === a))) {
-        return prev.filter(([x, y]) => !((x === a && y === b) || (x === b && y === a)));
-      }
-      return normalizeDepartmentLinks([...prev, [a, b]]);
-    });
+    const next = pairSelected(a, b)
+      ? links.filter(([x, y]) => !((x === a && y === b) || (x === b && y === a)))
+      : normalizeDepartmentLinks([...links, [a, b]]);
+    void save({ links: next }, `${a}:${b}`);
   };
 
   const toggleSyncDepartment = (name: string) => {
     setSyncSections((prev) => (prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]));
-  };
-
-  const savePolicy = async () => {
-    if (savingPolicy || !isAdmin) return;
-    setSavingPolicy(true);
-    setError("");
-    setPolicySaved(false);
-    try {
-      const result = await saveDepartmentCoordination({
-        enabled,
-        mode,
-        links: customLinks ? normalizeDepartmentLinks(links) : [],
-      });
-      dispatch({ type: "departmentMeta", departmentMeta: result.departmentMeta });
-      setPolicySaved(true);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setSavingPolicy(false);
-    }
   };
 
   const openTeamHub = async () => {
@@ -130,7 +123,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onMouseDown={(event) => { if (event.target === event.currentTarget && !savingPolicy && !creatingSync) onClose(); }}
+      onMouseDown={(event) => { if (event.target === event.currentTarget && saving === null && !creatingSync) onClose(); }}
     >
       <div
         ref={dialog}
@@ -140,7 +133,7 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
         className="max-h-[90vh] w-full max-w-[540px] overflow-y-auto rounded-2xl border border-hairline/50 bg-panel p-5 text-ink shadow-2xl"
         onKeyDown={(event) => {
           if (imeComposing(event.nativeEvent)) { event.stopPropagation(); return; }
-          if (event.key === "Escape" && !savingPolicy && !creatingSync) { event.stopPropagation(); onClose(); }
+          if (event.key === "Escape" && saving === null && !creatingSync) { event.stopPropagation(); onClose(); }
         }}
       >
         <div className="mb-3 flex items-center justify-between gap-3">
@@ -155,123 +148,84 @@ export function InterDepartmentDialog({ onClose }: { onClose: () => void }) {
 
         <p className="mb-4 text-[13px] leading-relaxed text-ink-secondary">{t("team.coordination.intro")}</p>
 
-        {/* Policy section */}
         <section className="mb-4 rounded-xl border border-hairline/50 bg-inset/50 p-3.5">
-          <label className="flex cursor-pointer items-start justify-between gap-3">
-            <div>
-              <div className="text-[13px] font-semibold text-ink">{t("team.coordination.enable")}</div>
-              <div className="mt-0.5 text-[12px] text-ink-secondary">{t("team.coordination.enableHint")}</div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={enabled}
-              disabled={!isAdmin || savingPolicy}
-              onClick={() => { setEnabled((v) => !v); setPolicySaved(false); }}
-              className={cn(
-                "relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50",
-                enabled ? "bg-accent" : "bg-control",
-              )}
-            >
-              <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-[left]", enabled ? "left-4.5" : "left-0.5")} />
-            </button>
-          </label>
-
-          {enabled && (
-            <div className="mt-3.5 space-y-3 border-t border-hairline/40 pt-3">
-              <div>
-                <div className="mb-1.5 text-[12px] font-medium text-ink-secondary">{t("team.coordination.modeLabel")}</div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {(["all", "chiefs"] as const).map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      disabled={!isAdmin || savingPolicy}
-                      onClick={() => { setMode(option); setPolicySaved(false); }}
-                      className={cn(
-                        "rounded-xl border p-2.5 text-left transition-colors disabled:opacity-50",
-                        mode === option ? "border-accent bg-accent/10" : "border-hairline/50 bg-panel hover:bg-raised/60",
-                      )}
-                    >
-                      <div className="text-[12px] font-semibold text-ink">
-                        {t(option === "all" ? "team.coordination.modeAll" : "team.coordination.modeChiefs")}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-ink-secondary">
-                        {t(option === "all" ? "team.coordination.modeAllHint" : "team.coordination.modeChiefsHint")}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {allPairs.length > 0 && (
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between text-[12px] font-medium text-ink-secondary">
-                    <span>{t("team.coordination.linksLabel")}</span>
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        disabled={!isAdmin || savingPolicy}
-                        onClick={() => { setCustomLinks(false); setPolicySaved(false); }}
-                        className={cn("rounded-md px-2 py-0.5 text-[11px]", !customLinks ? "bg-accent/15 font-medium text-accent" : "text-ink-tertiary hover:text-ink")}
-                      >
-                        All
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!isAdmin || savingPolicy}
-                        onClick={() => { setCustomLinks(true); setPolicySaved(false); }}
-                        className={cn("rounded-md px-2 py-0.5 text-[11px]", customLinks ? "bg-accent/15 font-medium text-accent" : "text-ink-tertiary hover:text-ink")}
-                      >
-                        Custom
-                      </button>
-                    </div>
-                  </div>
-                  {!customLinks ? (
-                    <div className="rounded-lg bg-panel/70 px-3 py-2 text-[12px] text-ink-secondary">
-                      {t("team.coordination.linksAll")}
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {allPairs.map(([a, b]) => {
-                        const active = pairSelected(a, b);
-                        return (
-                          <button
-                            key={`${a}:${b}`}
-                            type="button"
-                            disabled={!isAdmin || savingPolicy}
-                            onClick={() => togglePair(a, b)}
-                            className={cn(
-                              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors",
-                              active ? "border-accent bg-accent/15 font-medium text-accent" : "border-hairline/50 bg-panel text-ink-secondary hover:text-ink",
-                            )}
-                          >
-                            {active && <Check size={11} />}
-                            <span>{a}</span>
-                            <ArrowLeftRight size={11} />
-                            <span>{b}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+          <div id="inter-dept-reach" className="mb-2 text-[13px] font-semibold text-ink">{t("team.coordination.reachLabel")}</div>
+          <div role="radiogroup" aria-labelledby="inter-dept-reach" className="space-y-1.5">
+            {DEPARTMENT_REACHES.map((option) => {
+              const picked = reach === option, looser = stricterReach(option, floor) !== option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  role="radio"
+                  aria-checked={picked}
+                  data-department-reach={option}
+                  disabled={!isAdmin || saving !== null || looser}
+                  onClick={() => { if (!picked) void save({ reach: option }, option); }}
+                  className={cn(
+                    "flex w-full items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors disabled:cursor-default",
+                    looser && "opacity-50",
+                    picked ? "border-accent bg-accent/10" : "border-hairline/50 bg-panel hover:bg-raised/60",
                   )}
+                >
+                  <span className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border", picked ? "border-accent" : "border-hairline")}>
+                    {saving === option ? <Loader2 size={10} className="animate-spin" /> : picked && <span className="size-2 rounded-full bg-accent" />}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[13px] font-medium text-ink">{t(REACH_LABEL[option])}</span>
+                    <span className="mt-0.5 block text-[12px] text-ink-secondary">{t(REACH_HINT[option])}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {floor && <p data-department-floor className="mt-2.5 text-[12px] text-ink-secondary">{t("team.coordination.floorNote", { choice: t(REACH_LABEL[floor]) })}</p>}
+          <p className="mt-2.5 text-[12px] text-ink-tertiary">{t("team.coordination.reachNote")}</p>
+
+          {(
+            <div className="mt-3 border-t border-hairline/40 pt-3">
+              <label className={cn("flex items-start gap-2.5", reach === "closed" ? "opacity-50" : "cursor-pointer")}>
+                <input
+                  type="checkbox"
+                  data-department-bridge
+                  checked={current.enabled && reach !== "closed"}
+                  disabled={!isAdmin || saving !== null || reach === "closed"}
+                  onChange={(event) => void save({ enabled: event.target.checked }, "bridge")}
+                  className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
+                />
+                <span>
+                  <span className="block text-[13px] text-ink">{t("team.coordination.bridge")}</span>
+                  <span className="mt-0.5 block text-[12px] text-ink-secondary">{t("team.coordination.bridgeHint")}</span>
+                </span>
+              </label>
+              {current.enabled && reach !== "closed" && allPairs.length > 1 && (
+                <div className="mt-2.5 pl-6.5">
+                  <div className="mb-1.5 text-[12px] text-ink-secondary">{t(links.length > 0 ? "team.coordination.linksCustom" : "team.coordination.linksAll")}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {allPairs.map(([a, b]) => {
+                      const active = pairSelected(a, b);
+                      return (
+                        <button
+                          key={`${a}:${b}`}
+                          type="button"
+                          aria-pressed={active}
+                          disabled={!isAdmin || saving !== null}
+                          onClick={() => togglePair(a, b)}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition-colors",
+                            active ? "border-accent bg-accent/15 font-medium text-accent" : "border-hairline/50 bg-panel text-ink-secondary hover:text-ink",
+                          )}
+                        >
+                          {active && <Check size={11} />}
+                          <span>{a}</span>
+                          <ArrowLeftRight size={11} />
+                          <span>{b}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
-            </div>
-          )}
-
-          {isAdmin && (
-            <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-hairline/40 pt-3">
-              <span className="text-[12px] text-success">{policySaved ? t("team.coordination.saved") : ""}</span>
-              <button
-                type="button"
-                disabled={savingPolicy}
-                onClick={() => void savePolicy()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-white hover:brightness-110 disabled:opacity-40"
-              >
-                {savingPolicy && <Loader2 size={13} className="animate-spin" />}
-                {t("common.save")}
-              </button>
             </div>
           )}
         </section>

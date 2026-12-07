@@ -7,6 +7,7 @@
 // Each case is one real model turn on your account: never in CI, closed unless OMB_EVAL_LIVE=1. For the bridge, add
 // OMB_AGENTS_TOOL_BRIDGE=1 OMB_EVAL_LIVE_PASS_ENV=OMB_AGENTS_TOOL_BRIDGE. Everything else is a temporary data folder.
 // --context runs no model: it prints what a Claude turn sends of the agents tools up front, whole against deferred.
+// --cases names another case file; OMB_EVAL_COMPOSIO_KEY saves that Composio key (ak_ or uak_) in the temporary server first.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,7 @@ async function main(): Promise<void> {
   }
   const argument = (name: string) => { const at = process.argv.indexOf(name); return at === -1 ? undefined : process.argv[at + 1]; };
   const only = argument("--only")?.split(",");
-  const cases = (JSON.parse(readFileSync(join(HERE, "cases.json"), "utf8")) as ToolChoiceCase[]).filter((item) => !only || only.includes(item.id));
+  const cases = (JSON.parse(readFileSync(argument("--cases") ?? join(HERE, "cases.json"), "utf8")) as ToolChoiceCase[]).filter((item) => !only || only.includes(item.id));
   const instance = loadLiveInstance(process.env);
   const pass = (process.env.OMB_EVAL_LIVE_PASS_ENV ?? "").split(/[:,]/).map((name) => name.trim()).filter(Boolean);
   const session = await spawnLiveServer(process.env, instance, pass);
@@ -51,6 +52,7 @@ async function main(): Promise<void> {
   };
   const rows: Row[] = [];
   try {
+    if (process.env.OMB_EVAL_COMPOSIO_KEY) await call("PUT", "/api/config", { composio: { apiKey: process.env.OMB_EVAL_COMPOSIO_KEY } });
     const { bot } = await call("POST", "/api/bots", { name: "Helper", modelSelection: { instanceId: instance.instanceId, model: instance.model } });
     for (const item of cases) {
       const before = await spent();

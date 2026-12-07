@@ -1,5 +1,6 @@
 // A real self-hosted server, asked the way a browser on its own machine asks: refused until it signs in once, while
 // the CLI keeps working and a development server keeps trusting its local browser.
+import { randomBytes } from "node:crypto";
 import { request } from "node:http";
 import { describe, expect, it } from "vitest";
 
@@ -59,6 +60,28 @@ describe("a browser on a self-hosted server's own machine", () => {
       expect(JSON.parse(signedIn.body).bots).toHaveLength(1);
       // The cookie is for this page only: another page on this machine still gets nothing.
       expect((await raw(url, "/api/bots", { ...otherPage, cookie })).status).toBe(403);
+    } finally {
+      await fixture.close();
+    }
+  }, 60_000);
+
+  it("on a packaged desktop, is not given the keys saved in an MCP server's arguments without the desktop's token", async () => {
+    const owner = randomBytes(32).toString("base64url");
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (input, init = {}) => realFetch(input, { ...init, headers: { ...Object.fromEntries(new Headers(init.headers)), "x-openmausbot-desktop-owner": owner } });
+    const fixture = await launchVerificationServer({ OMB_TEST_DESKTOP_OWNER_TOKEN: owner }).finally(() => { globalThis.fetch = realFetch; });
+    const url = fixture.info.url;
+    const asDesktop = { "x-openmausbot-desktop-owner": owner, "content-type": "application/json" };
+    try {
+      const saved = await fetch(`${url}/api/mcp/servers`, { method: "POST", headers: asDesktop,
+        body: JSON.stringify({ name: "docs", command: "npx", args: ["-y", "docs-mcp", "--api-key", "sk-live-secret-0123456789"] }) });
+      expect(saved.status).toBe(201);
+      const tokenless = await fetch(`${url}/api/mcp/servers`);
+      expect(tokenless.status).toBe(403);
+      expect(await tokenless.text()).not.toContain("sk-live-secret");
+      const desktop = await fetch(`${url}/api/mcp/servers`, { headers: asDesktop });
+      expect(desktop.status).toBe(200);
+      expect(await desktop.text()).toContain("sk-live-secret-0123456789");
     } finally {
       await fixture.close();
     }

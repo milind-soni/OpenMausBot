@@ -57,6 +57,8 @@ interface Entry {
   threads(): readonly string[];
   /** The one conversation it certainly came from, when where it is kept says so. */
   home?: string;
+  /** The same app found through more than one bot's folders has the same key; the viewer is shown it once. */
+  key?: string;
   /** A page has only its conversations; a site in a bot's folder is the bot's where conversations share one audience. */
   needsThread: boolean;
   remove(auth: RequestAuth, threadId: string | undefined): Promise<PublishedAppDeleteRefusal | null>;
@@ -124,7 +126,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
     const deleted = await deleteNetlifySite(site.siteId, token, { env: deps.env, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
     if (!deleted.ok) return deleted.reason;
     await forgetSiteRecord(site, deps.folders(bot), deps.env);
-    scans.delete(bot.id);
+    scans.clear();
     return null;
   }
 
@@ -150,12 +152,15 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
 
   async function siteEntries(bots: readonly AppBot[]): Promise<Entry[]> {
     const found = await Promise.all(bots.map(async (bot) => ({ bot, sites: await sitesOf(bot) })));
-    return found.flatMap(({ bot, sites }) => sites.filter((site) => !site.hosting).map((site) => ({
+    const entries: Entry[] = found.flatMap(({ bot, sites }) => sites.filter((site) => !site.hosting).map((site) => ({
       app: { id: `netlify-${bot.id}-${site.siteId}`, source: "netlify" as const, title: site.title, url: site.url, bot: { id: bot.id, name: bot.name },
         publishedAt: site.publishedAt, access: site.access, ...(site.manageUrl ? { manageUrl: site.manageUrl } : {}) },
       ...recordThreads(bot, site, site.url),
+      key: `netlify-${site.siteId}`,
       remove: (auth: RequestAuth, threadId: string | undefined) => removeSite(bot, site, auth, threadId),
     })));
+    // A bot whose own conversation holds the record comes first, so the one card shown is under it.
+    return entries.sort((a, b) => Number(!a.home) - Number(!b.home));
   }
 
   function includedApp(hosted: HostedApp, bot: { id: string; name: string }, recorded?: NetlifySite): Entry["app"] {
@@ -205,7 +210,7 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
   async function shown(visible: VisibleSet, auth: RequestAuth): Promise<Shown[]> {
     const bots = deps.bots().filter((bot) => visible.bot(bot.id));
     const entries = [...pageEntries(), ...await siteEntries(bots), ...await includedEntries(bots, visible.everything)];
-    const out: Shown[] = [];
+    const out: Shown[] = [], listed = new Set<string>();
     for (const entry of entries) {
       const botId = entry.app.bot.id;
       let threadId: string | undefined;
@@ -217,6 +222,10 @@ export function createPublishedApps(deps: PublishedAppsDeps) {
         }
       } else {
         threadId = entry.home ?? (entry.needsThread ? entry.threads()[0] : undefined);
+      }
+      if (entry.key) {
+        if (listed.has(entry.key)) continue;
+        listed.add(entry.key);
       }
       out.push({ entry, app: { ...entry.app, ...(threadId ? { threadId } : {}), canDelete: mayDelete(visible, auth, botId, threadId) } });
     }

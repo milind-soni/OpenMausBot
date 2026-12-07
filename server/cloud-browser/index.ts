@@ -13,6 +13,7 @@ import { syncStore } from "./sync.ts";
 import { CarryFailed, SandboxCompanion, SignInsUnreadable, type CompanionDeps, type SignInStore } from "./companion.ts";
 import { createCloudBrowserRails, type CloudBrowserRails, type HomeReason } from "./rails.ts";
 import { BROWSER_SANDBOX_CHROMES, BROWSER_SANDBOX_OWNER, COMPUTER_DOOR_PORT, OldRelay, profileKey, StaysHome, wakeSandbox, type ComputerOps } from "./remote.ts";
+import { cloudBrowserRunnerLever, openRunner, RUNNER_PORT, type RunnerClient, type RunnerSkip } from "./runner.ts";
 
 /** A browser in the sandbox with no activity this long is closed; the sandbox sleeps once none is left. */
 export const CLOUD_BROWSER_IDLE_MS = 3 * 60_000;
@@ -96,6 +97,9 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
   const pendingSessions = new Map<string, Promise<Opened>>();
   const closing = new Set<string>();
   const companions = new Map<string, SandboxCompanion>();
+  /** Each session's runner beside its Chrome (runner.ts), decided once at its open and kept for the whole session: refs and
+   * tabs live in one agent-browser, so a session never moves between the runner and the door while it runs. */
+  const runners = new Map<string, RunnerClient>();
   /** When each session was last really used (opened, a bot's call, held by a turn, a person): the only activity that counts. */
   const lastUse = new Map<string, number>();
   /** What a closed session's companion still had to say (a last download retry), for that session's next call. */
@@ -286,6 +290,11 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
         return home(request, "no-route");
       }
       const target: DoorTarget = { url, secret: `${key}/${secret}` };
+      // The runner, checked while the companion starts: whatever it answers, the session opens.
+      const runnerSkip = (skip: RunnerSkip) => Promise.resolve({ skip });
+      const runner = !cloudBrowserRunnerLever(deps.env) ? runnerSkip("lever")
+        : answer.runner !== "ready" ? runnerSkip("not-ready")
+        : openRunner(ops.host(box.id, RUNNER_PORT), dialable, key, secret);
       // No separate probe of the path: the companion's own connection through the door, next, proves it (or fails the open).
       if (gaveUp()) { await quit(); return { home: "slow" }; }
       const cdpUrl = await doors.open(request.session, target);
@@ -305,6 +314,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
         rails.failed();
         return home(request, "unreachable");
       }
+      const usable = await runner;
       if (gaveUp()) {
         companion.close();
         doors.close(request.session);
@@ -312,12 +322,14 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
         return { home: "slow" };
       }
       rails.setCarryBad(key, null);
+      if ("client" in usable) runners.set(request.session, usable.client);
+      else if (usable.skip !== "lever") log(`browser ${request.session}: the sandbox's runner is not used (${usable.skip}); its actions go through the door`);
       companions.set(request.session, companion);
       sessions.set(request.session, request.botId);
       lastUse.set(request.session, now());
       rails.opened();
       startSweep();
-      log(`browser ${request.session}: opened in the Cloud's browser sandbox${box.started ? " (started for it)" : ""}`);
+      log(`browser ${request.session}: opened in the Cloud's browser sandbox${box.started ? " (started for it)" : ""}${runners.has(request.session) ? " with its runner" : ""}`);
       return { cdpUrl };
     } catch (error) {
       if (error instanceof StaysHome) return home(request, error.reason);
@@ -403,6 +415,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
       const notes = options.discard ? [] : [REOPENED_NOTE, ...companion?.takeNotes() ?? []];
       if (notes.length) leftNotes.set(session, notes); else leftNotes.delete(session);
       companions.delete(session);
+      runners.delete(session);
       lastUse.delete(session);
       await deps.closeEngine(session).catch(() => undefined);
       doors.close(session);
@@ -466,6 +479,8 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
     /** The engine's address for a session running in the sandbox, or null. */
     active: (session: string): string | null => doors.url(session),
     attached: (session: string): boolean => doors.url(session) !== null,
+    /** The session's runner beside its Chrome, when it opened with one (behind OMB_CLOUD_BROWSER_RUNNER=on); else null. */
+    runner: (session: string): RunnerClient | null => runners.get(session) ?? null,
     /** A bot's call (or a person's action) in the session's browser: real use, which keeps it open and the sandbox awake. */
     touch: (session: string): void => { if (lastUse.has(session)) lastUse.set(session, now()); },
     /** A browser is open or opening in the sandbox: its idle path must not stop it. */
@@ -502,6 +517,7 @@ export function createCloudBrowser(deps: CloudBrowserDeps) {
       sweep = null;
       for (const companion of companions.values()) companion.close();
       companions.clear();
+      runners.clear();
       doors.closeAll();
       lastUse.clear();
       sessions.clear();

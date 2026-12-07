@@ -107,6 +107,22 @@ describe("the react button on a bot's message", () => {
     expect(document.activeElement).toBe(button());
   });
 
+  it("sends a tapped reaction in Safari, where pressing a button doesn't focus it", async () => {
+    fixture.api.mockResolvedValue({ message: ASKED, delivery: "started" });
+    await render(createElement(ReactAction, { threadId: "t1", message: ASKED }));
+    await click(button());
+    const heart = choices()[2]!;
+    await act(async () => {
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      heart.dispatchEvent(press);
+      if (!press.defaultPrevented) (document.activeElement as HTMLElement | null)?.blur();
+    });
+    expect(toolbar()).not.toBeNull();
+    await click(heart);
+    expect(fixture.api).toHaveBeenCalledExactlyOnceWith("/api/threads/t1/messages/m1/reactions", { method: "POST", body: JSON.stringify({ emoji: "❤️", on: true }) });
+    expect(toolbar()).toBeNull();
+  });
+
   it("marks the person's own reaction, starts on it, and clears it on a second tap", async () => {
     fixture.api.mockResolvedValue({ message: ASKED, delivery: "none" });
     await render(createElement(ReactAction, { threadId: "t1", message: { ...ASKED, reactions: [{ emoji: "👎", by: "user" }, { emoji: "👍", by: "p_bob" }] } }));

@@ -18,7 +18,7 @@ const FIRES_SHOWN = 10;
 const timestamp = (value: number | undefined | null) =>
   value !== undefined && value !== null && Number.isFinite(value) ? new Date(value).toISOString() : null;
 
-function agentRun(run: RoutineRun) {
+function agentRun(run: RoutineRun, botId?: string) {
   return {
     id: run.id,
     status: run.status,
@@ -26,16 +26,16 @@ function agentRun(run: RoutineRun) {
     scheduledFor: timestamp(run.scheduledFor),
     startedAt: timestamp(run.startedAt),
     finishedAt: timestamp(run.finishedAt),
-    attention: run.attention ? redactSecretsInText(run.attention).slice(0, 500) : null,
-    output: run.output ? redactSecretsInText(run.output).slice(0, 1_000) : null,
-    error: run.error ? redactSecretsInText(run.error).slice(0, 500) : null,
+    attention: run.attention ? redactSecretsInText(run.attention, botId).slice(0, 500) : null,
+    output: run.output ? redactSecretsInText(run.output, botId).slice(0, 1_000) : null,
+    error: run.error ? redactSecretsInText(run.error, botId).slice(0, 500) : null,
     executionThreadId: run.threadId ?? null,
   };
 }
 
-function instructionsOf(text: string, full = false) {
+function instructionsOf(text: string, full = false, botId?: string) {
   // Instructions may hold a credential and the result goes back to the model: scrub the whole value before previewing.
-  const safe = redactSecretsInText(text);
+  const safe = redactSecretsInText(text, botId);
   return {
     instructions: full ? safe : safe.slice(0, INSTRUCTIONS_SHOWN),
     instructionsTruncated: !full && safe.length > INSTRUCTIONS_SHOWN,
@@ -62,12 +62,12 @@ function agentSchedule(schedule: Routine["schedule"]) {
   return { type: "weekly" as const, time: schedule.time, weekdays: schedule.weekdays.map((day) => WEEKDAY_NAMES[day]) };
 }
 
-export function agentRoutine(routine: Routine, latestRun?: RoutineRun) {
+export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: string) {
   return {
     id: routine.id,
     kind: "schedule" as const,
-    name: redactSecretsInText(routine.name),
-    ...instructionsOf(routine.prompt),
+    name: redactSecretsInText(routine.name, botId),
+    ...instructionsOf(routine.prompt, false, botId),
     continuity: routine.continuity === true,
     sameConversation: routine.sameConversation === true,
     overlap: routine.overlap ?? "skip",
@@ -81,16 +81,16 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun) {
     ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     schedule: agentSchedule(routine.schedule),
     nextRunAt: timestamp(routine.nextRunAt),
-    latestRun: latestRun ? agentRun(latestRun) : null,
+    latestRun: latestRun ? agentRun(latestRun, botId) : null,
   };
 }
 
-export function agentWebhook(webhook: WebhookTrigger, latestRun?: RoutineRun) {
+export function agentWebhook(webhook: WebhookTrigger, latestRun?: RoutineRun, botId?: string) {
   return {
     id: webhook.id,
     kind: "webhook" as const,
-    name: redactSecretsInText(webhook.name),
-    ...instructionsOf(webhook.prompt),
+    name: redactSecretsInText(webhook.name, botId),
+    ...instructionsOf(webhook.prompt, false, botId),
     when: "When another app sends something to its address. For the address to paste into that app's setup, call trigger_info with this trigger_id and include_address; the person also has Copy address on the Automations page.",
     enabled: webhook.enabled,
     runOn: webhook.runOn,
@@ -99,11 +99,11 @@ export function agentWebhook(webhook: WebhookTrigger, latestRun?: RoutineRun) {
     sameConversation: webhook.sameConversation === true,
     calls: webhook.deliveryCount,
     lastCalledAt: timestamp(webhook.lastReceivedAt),
-    latestRun: latestRun ? agentRun(latestRun) : null,
+    latestRun: latestRun ? agentRun(latestRun, botId) : null,
   };
 }
 
-export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun) {
+export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun, botId?: string) {
   const problem = trigger.problem?.kind === "reconnect"
     ? `${trigger.appName} needs to be reconnected; ask the person to reconnect it in Connected apps.`
     : trigger.problem?.text;
@@ -111,8 +111,8 @@ export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun) {
   return {
     id: trigger.id,
     kind: "app_event" as const,
-    name: redactSecretsInText(trigger.name),
-    ...instructionsOf(trigger.prompt),
+    name: redactSecretsInText(trigger.name, botId),
+    ...instructionsOf(trigger.prompt, false, botId),
     when: appWhenText(trigger),
     app: trigger.app,
     event: trigger.event,
@@ -127,7 +127,7 @@ export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun) {
     ...(trigger.lastEventAt ? {} : { waiting: trigger.delivery === "poll" ? "Waiting for the first event; it checks every 15 minutes." : "Waiting for the first event." }),
     ...(skipped ? { skippedToday: skipped } : {}),
     ...(problem ? { problem } : {}),
-    latestRun: latestRun ? agentRun(latestRun) : null,
+    latestRun: latestRun ? agentRun(latestRun, botId) : null,
   };
 }
 
@@ -166,17 +166,17 @@ export function listTriggers(input: {
     const webhook = webhooks.find((candidate) => candidate.id === input.triggerId);
     const app = apps.find((candidate) => candidate.id === input.triggerId);
     if (!routine && !webhook && !app) return { ...header, error: NO_SUCH_TRIGGER, missing: true };
-    const fires = input.runs.filter((run) => run.routineId === input.triggerId).slice(0, FIRES_SHOWN).map(agentRun);
-    const shown = routine ? agentRoutine(routine, latest.get(routine.id)) : webhook ? agentWebhook(webhook, latest.get(webhook.id)) : agentAppTrigger(app!, latest.get(app!.id));
+    const fires = input.runs.filter((run) => run.botId === input.botId && run.routineId === input.triggerId).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
+    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
     const prompt = (routine ?? webhook ?? app)!.prompt;
-    return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true), recentFires: fires } };
+    return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true, input.botId), recentFires: fires } };
   }
   return {
     ...header,
     triggers: [
-      ...routines.map((routine) => agentRoutine(routine, latest.get(routine.id))),
-      ...webhooks.map((webhook) => agentWebhook(webhook, latest.get(webhook.id))),
-      ...apps.map((trigger) => agentAppTrigger(trigger, latest.get(trigger.id))),
+      ...routines.map((routine) => agentRoutine(routine, latest.get(routine.id), input.botId)),
+      ...webhooks.map((webhook) => agentWebhook(webhook, latest.get(webhook.id), input.botId)),
+      ...apps.map((trigger) => agentAppTrigger(trigger, latest.get(trigger.id), input.botId)),
     ].slice(0, 100),
   };
 }

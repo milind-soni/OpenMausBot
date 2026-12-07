@@ -4,13 +4,14 @@ import { KeyRound } from "lucide-react";
 import { liveDisclosure, liveKeyCopy, liveKeyFormKey } from "@/lib/call-mode";
 import { dismissLiveNotice } from "@/lib/live-call-media";
 import { t } from "@/lib/i18n";
-import { useStore } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { openKeySettings } from "./keys/key-focus";
 import { LiveKeySetup } from "./LiveKeySetup";
 import { LiveProviderSettings } from "./LiveProviderSettings";
 
 export function LiveKeyNeeded({ override }: { override?: "openai" | "fish" } = {}) {
-  const { state, dispatch } = useStore();
+  const dispatch = useStoreDispatch();
+  const { live, cloudHome } = useStoreSelector((state) => ({ live: state.config?.live, cloudHome: state.config?.cloudHome === true }), sameFields);
   const titleId = useId();
   if (override) {
     const copy = liveKeyCopy(override);
@@ -19,7 +20,6 @@ export function LiveKeyNeeded({ override }: { override?: "openai" | "fish" } = {
       <button type="button" className="ui-button ui-button-primary self-start" onClick={() => { dismissLiveNotice(); dispatch(openKeySettings(override === "fish" ? "fishAudio" : "openai")); }}>{t("call.live.openApiKeys")}</button>
     </section>;
   }
-  const live = state.config?.live;
   const codex = live?.provider === "codex";
   const azure = live?.provider === "azure";
   const custom = live?.provider === "custom";
@@ -38,7 +38,7 @@ export function LiveKeyNeeded({ override }: { override?: "openai" | "fish" } = {
     <ProviderAndKey formKey={liveKeyFormKey(live)} keyForm={keyForm} />
     {(codex || azure || custom || fish || gemini || elevenlabs) && <DismissWhenReady ready={live?.configured === true} />}
     {!codex && !azure && !custom && !fish && !gemini && !elevenlabs && <button type="button" className="ui-button ui-button-primary self-start" onClick={() => { dismissLiveNotice(); dispatch(openKeySettings("openai", "liveCalls")); }}>{t("call.live.openApiKeys")}</button>}
-    {!codex && <p className="text-[12px] leading-[1.45] text-ink-tertiary">{!keyForm && `${liveDisclosure({ cloudHome: state.config?.cloudHome === true, azure, custom, fish, gemini, elevenlabs })} `}{t(copy.cost)}</p>}
+    {!codex && <p className="text-[12px] leading-[1.45] text-ink-tertiary">{!keyForm && `${liveDisclosure({ cloudHome, azure, custom, fish, gemini, elevenlabs })} `}{t(copy.cost)}</p>}
   </section>;
 }
 

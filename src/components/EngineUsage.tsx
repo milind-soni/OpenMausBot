@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { useComposerLayout } from "@/lib/composer-layout";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
 import {
   limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
   type EngineLimit, type UsageTone,
@@ -124,22 +125,31 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
   );
 }
 
-/** ChatGPT keeps the plan's usage across every app signed in with it on its own Usage page. */
-const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
-type UnavailableUsage = EngineLimit & { usageUnavailable: true };
+/** Accounts whose provider gives this app no remaining usage: each one's own usage page shows it. ChatGPT keeps the plan's
+ * usage across every app signed in with it on its Usage page; Cursor's dashboard shows a Grok Build account's. MausBot never
+ * reads the Grok CLI's own sign-in, so Grok (SuperGrok) has no usage here and no page to point to. */
+const USAGE_ELSEWHERE: Record<"chatgpt" | "grokBuild" | "superGrok", { why: LocaleKey; url?: string; link?: LocaleKey }> = {
+  chatgpt: { url: "https://chatgpt.com/#settings/Usage", why: "limits.chatGptPlanUnavailable", link: "limits.chatGptPlanUsageLink" },
+  grokBuild: { url: "https://cursor.com/dashboard", why: "limits.grokBuildUnavailable", link: "limits.grokBuildUsageLink" },
+  superGrok: { why: "limits.superGrokUnavailable" },
+};
+type UnavailableUsage = EngineLimit & { usageUnavailable: true; usageElsewhere: keyof typeof USAGE_ELSEWHERE };
 const isUnavailableUsage = (limit: EngineLimit): limit is UnavailableUsage => "usageUnavailable" in limit && limit.usageUnavailable === true;
 
-/** Direct ChatGPT OAuth has no supported quota endpoint. Show the signed-in account, never another account's numbers. */
-function unavailableChatGptPlans(instances: readonly InstanceInfo[], limits: readonly EngineLimit[]): UnavailableUsage[] {
+/** Direct ChatGPT OAuth has no supported quota endpoint, and MausBot does not read Grok Build's. Show the signed-in
+ * account, never another account's numbers. */
+function unavailableUsage(instances: readonly InstanceInfo[], limits: readonly EngineLimit[]): UnavailableUsage[] {
   const listed = new Set(limits.map((limit) => limit.engine));
-  return instances.flatMap((instance) =>
-    instance.driverKind === "codex" && instance.snapshot.state === "available" && instance.snapshot.authenticated === true && instance.snapshot.chatgptPlan === true && !listed.has(instance.instanceId)
-      ? [{
-          engine: instance.instanceId, name: instance.displayName, driver: "codex", window: null, usedPercent: null, resetsAt: null,
-          blocked: false, windows: [], usageUnavailable: true as const,
-        }]
-      : [],
-  );
+  return instances.flatMap((instance) => {
+    if (instance.snapshot.state !== "available" || instance.snapshot.authenticated !== true || listed.has(instance.instanceId)) return [];
+    const elsewhere = instance.driverKind === "codex" && instance.snapshot.chatgptPlan === true ? "chatgpt" as const
+      : instance.driverKind === "grokBuild" ? "grokBuild" as const
+      : instance.driverKind === "grokAgent" ? "superGrok" as const : null;
+    return elsewhere ? [{
+      engine: instance.instanceId, name: instance.displayName, driver: elsewhere === "chatgpt" ? "codex" as const : elsewhere === "superGrok" ? "grok" as const : "grokBuild" as const, window: null, usedPercent: null, resetsAt: null,
+      blocked: false, windows: [], usageUnavailable: true as const, usageElsewhere: elsewhere,
+    }] : [];
+  });
 }
 
 /** When the usage was last read, each window's share left with its reset and a track filled by use; at the limit, how it
@@ -158,10 +168,12 @@ export function UsageRows({ limit }: { limit: EngineLimit }) {
       </div>
       {unavailable ? (
         <p data-usage-unavailable-reason className="text-[12px] leading-4 text-ink-tertiary">
-          {t("limits.chatGptPlanUnavailable")}{" "}
-          <a href={CHATGPT_USAGE_URL} target="_blank" rel="noreferrer" data-usage-external className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary">
-            {t("limits.chatGptPlanUsageLink")}
-          </a>
+          {t(USAGE_ELSEWHERE[limit.usageElsewhere].why)}
+          {USAGE_ELSEWHERE[limit.usageElsewhere].url && USAGE_ELSEWHERE[limit.usageElsewhere].link && <>{" "}
+            <a href={USAGE_ELSEWHERE[limit.usageElsewhere].url} target="_blank" rel="noreferrer" data-usage-external className="font-medium text-ink underline underline-offset-2 hover:text-ink-secondary">
+              {t(USAGE_ELSEWHERE[limit.usageElsewhere].link!)}
+            </a>
+          </>}
         </p>
       ) : (
         <>
@@ -212,7 +224,7 @@ export function UsageRows({ limit }: { limit: EngineLimit }) {
 function UsageOverview({ engine }: { engine: string | undefined }) {
   const instances = useStoreSelector((state) => state.instances);
   const reported = useEngineLimits().filter(reportsUsage);
-  const unavailable = unavailableChatGptPlans(instances, reported);
+  const unavailable = unavailableUsage(instances, reported);
   const limits: EngineLimit[] = [...reported, ...unavailable];
   const [picked, setPicked] = useState<string>();
   const shown = limits.find((limit) => limit.engine === picked) ?? limits.find((limit) => limit.engine === engine);
@@ -305,7 +317,7 @@ export const USAGE_WARN_WIDENS = "@max-4xl/chathead:has-[[data-usage-warn]]:w-au
 export function UsageMenuRows({ engine }: { engine: string | undefined }) {
   const instances = useStoreSelector((state) => state.instances);
   const limits = useEngineLimits();
-  if (!limits.some(reportsUsage) && !unavailableChatGptPlans(instances, limits).length) return null;
+  if (!limits.some(reportsUsage) && !unavailableUsage(instances, limits).length) return null;
   return <div data-usage-menu className="shrink-0 border-b-[0.5px] border-ink/10 px-3.5 py-2.5"><UsageOverview engine={engine} /></div>;
 }
 

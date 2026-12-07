@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const FISH_TTS_MODELS = ["s2.1-pro", "s2.1-pro-free", "drama-3"] as const;
+export const FISH_TTS_MODELS = ["s2.1-pro", "s3-pro-free", "s2.1-pro-free", "drama-3"] as const;
 export type FishTtsModel = (typeof FISH_TTS_MODELS)[number];
 
 export const fishSynthesisSchema = z.object({

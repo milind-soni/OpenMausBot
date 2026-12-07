@@ -14,6 +14,8 @@ export interface SpawnLevelDeps {
   /** Whoever drives that conversation may set a level there: not work from outside, nor a guest or anyone but the owner on a
    * Cloud, nor a hosted workspace without its operator's policy. Lowering needs no one. */
   mayRaise(threadId: string): boolean;
+  /** `target` is reached from that bot across audiences by the department bridge alone (personal-reach.ts bridgeOnly). */
+  bridged(fromBotId: string, target: BotRecord): boolean;
 }
 
 /** The conversation a thread is opened from. A room's thread is never one: a room keeps no level of its own. */
@@ -34,6 +36,8 @@ export function createSpawnLevel(deps: SpawnLevelDeps) {
     // No level of its own, or none a person chose (a routine run's conversation copies its bot's), or one the desktop is still
     // confirming (never its Ask mask, never an unconfirmed Full), or the target's own bot-wide change pending, under which a
     // new thread follows its bot: as before.
+    // Security invariant: work handed across the department bridge starts at the receiving bot's own level.
+    if (from && deps.bridged(from.botId, target)) return ownCarries;
     if (!from || !task || !view || view.approvalGrant || task.routineRunId || (task.approvalMode === undefined && task.autoApprove === undefined) ||
       (target.approvalGrant && !target.approvalGrant.threadOnly)) return ownCarries;
     const chosen = approvalModeFor(view);

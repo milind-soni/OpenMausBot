@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Group } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
+import { setTeamPeople } from "@/state/team-people";
 
 const fixture = vi.hoisted(() => ({ dispatch: vi.fn() }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
@@ -39,7 +40,8 @@ const room: Group = {
   id: "room", threadId: "room-thread", name: "Launch", memberIds: [scout.id, analyst.id, chief.id],
   defaultResponder: { kind: "member", botId: scout.id }, bulletin: "", unread: false, createdAt: 1, setupCompletedAt: 1, messages: [],
 };
-const drafts = [`group:${room.id}:${room.threadId}`, `bot:${scout.id}:${scout.threadId}`];
+const quiet: Group = { ...room, id: "quiet", threadId: "quiet-thread" };
+const drafts = [`group:${room.id}:${room.threadId}`, `bot:${scout.id}:${scout.threadId}`, `group:${quiet.id}:${quiet.threadId}`];
 
 let root: Root;
 let container: HTMLDivElement;
@@ -118,5 +120,64 @@ describe("a one-to-one chat's @ list", () => {
     pick("Quill", "Analyst");
     send();
     expect(sent()).toEqual([expect.objectContaining({ type: "send", botId: scout.id, text: "ask @Quill", mentions: [analyst.id] })]);
+  });
+});
+
+describe("the @ list's shape", () => {
+  beforeEach(() => flushSync(() => root.render(createElement(Composer, { group: quiet, members: [scout, analyst, chief] }))));
+  const typeChange = (value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input(), value);
+    flushSync(() => input().dispatchEvent(new Event("input", { bubbles: true })));
+  };
+
+  it("groups its rows under Bots and Groups, calls nobody an Agent, says what @everyone does, and offers no bug report", () => {
+    type(drafts[2]!, "@");
+    expect([...container.querySelectorAll("[data-mention-section]")].map((heading) => heading.textContent)).toEqual(["Bots", "Groups"]);
+    expect(options().map((one) => one.textContent)).toEqual([
+      expect.stringContaining("Scout"), expect.stringContaining("Quill"), expect.stringContaining("Quill"), "everyoneNotify everyone in this room",
+    ]);
+    expect(container.textContent).not.toContain("Agent");
+    expect(container.textContent).not.toContain("devs");
+  });
+
+  it("puts teammates first, under People", () => {
+    const olive = { email: "olive@acme.test", name: "Olive", role: "admin", you: true as const };
+    const mira = { email: "mira@acme.test", name: "Mira", role: "member" };
+    flushSync(() => setTeamPeople({ people: [olive, mira], me: olive, admin: true, needsYou: [] }));
+    try {
+      type(drafts[2]!, "@");
+      expect([...container.querySelectorAll("[data-mention-section]")].map((heading) => heading.textContent)).toEqual(["People", "Bots", "Groups"]);
+      expect(options()[0]!.textContent).toContain("Mira");
+    } finally {
+      flushSync(() => setTeamPeople(null));
+    }
+  });
+
+  it("says in one line that no one has the name typed, and Enter still sends", () => {
+    type(drafts[2]!, "@Eng");
+    expect(options()).toEqual([]);
+    expect(container.querySelector("[data-mention-unmatched]")?.textContent).toBe("No one called “Eng” here");
+    type(drafts[2]!, "@Eng team");
+    expect(container.querySelector("[data-mention-unmatched]"), "a space ends the name").toBeNull();
+    type(drafts[2]!, "@dev");
+    expect(container.querySelector("[data-mention-unmatched]"), "@devs is typed, never offered, and is no one's name").toBeNull();
+    type(drafts[2]!, "@Eng");
+    send();
+    expect(sent()).toEqual([expect.objectContaining({ type: "sendGroup", groupId: quiet.id, text: "@Eng" })]);
+  });
+
+  it("leaves one space after a picked name, whether the person types another or one was already there", () => {
+    type(drafts[2]!, "@Sc");
+    pick("Scout", "Support agent");
+    expect(input().value).toBe("@Scout ");
+    typeChange("@Scout  ");
+    expect(input().value).toBe("@Scout ");
+    typeChange("@Scout c");
+    expect(input().value).toBe("@Scout c");
+    flushSync(() => restoreComposerDraft(drafts[2]!, { text: "@Sc can you", attachments: [] }));
+    input().setSelectionRange(3, 3);
+    flushSync(() => input().dispatchEvent(new KeyboardEvent("keyup", { key: "c", bubbles: true })));
+    pick("Scout", "Support agent");
+    expect(input().value).toBe("@Scout can you");
   });
 });

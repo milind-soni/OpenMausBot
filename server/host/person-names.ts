@@ -29,6 +29,20 @@ export interface PersonNames {
   lineNames(fallback: string): PersonName;
 }
 
+/** Seed the name a pairing's maker gave it when a device redeems it. The session's label stays the device's (an app sends
+ * "iPhone"), so the person is called by the label the admin chose. Never for an address (the person's own name), never for
+ * an admin (the profile names them), and never over a name already chosen. */
+export function seedFromPairing(names: PersonNames, session: Pick<SessionRecord, "id" | "email" | "scopes">, label: string): void {
+  if (session.email || session.scopes.includes("admin") || names.of(session)) return;
+  const name = cleanDisplayName(label);
+  if (!name) return;
+  try {
+    names.save(session, name);
+  } catch (error) {
+    console.warn("could not save the pairing label as the person's name", error);
+  }
+}
+
 export function createPersonNames(dataDir: string): PersonNames {
   const file = join(dataDir, "person-names.json");
   const names = new Map<string, string>();

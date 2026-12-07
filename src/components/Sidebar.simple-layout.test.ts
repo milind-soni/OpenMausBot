@@ -47,6 +47,7 @@ vi.mock("@/state/store", async (importOriginal) => {
 import { initialState, reducer } from "@/state/store";
 import { BOTS_SECTION_ID, CHANNELS_SECTION_ID, PINNED_SECTION_ID, UNREAD_SECTION_ID, userSectionId } from "@/lib/sidebar-layout";
 import { SIDEBAR_COLLAPSED_SECTIONS_KEY, SIDEBAR_DENSITY_KEY, SIDEBAR_SECTION_ORDER_KEY, SIDEBAR_WIDTH_KEY, SIMPLE_SIDEBAR_SECTION_ORDER_KEY, SIMPLE_SIDEBAR_WIDTH_KEY, setSidebarDensity } from "@/lib/sidebar-preferences";
+import { NewBotItems } from "./LivesOn";
 import { Sidebar, TeamMenuItems } from "./Sidebar";
 import type { BotRowDrag } from "./SidebarBotDrag";
 const drawSidebar = (Sidebar as unknown as { type: (props: import("react").ComponentProps<typeof Sidebar>) => import("react").ReactNode }).type;
@@ -373,7 +374,7 @@ describe("Simple-mode sidebar layout", () => {
     expect(item("Add department"), "Add department is offered in both modes").toBeDefined();
     expect(item("Import…")).toBeDefined();
     expect(item("New chat"), "a new conversation starts from the bot panel").toBeUndefined();
-    expect(item("New bot")).toBeDefined();
+    expect(nodes(top().props.children).some((node) => node.type === NewBotItems), "New bot is its own item").toBe(true);
     expect(item("New group chat")).toBeDefined();
     expect(item("Templates")).toBeDefined();
     edge(render().tree)!.onAvatars(false);
@@ -387,9 +388,11 @@ describe("Simple-mode sidebar layout", () => {
       const plus = () => render().tree.find((node) => node.type === "button" && node.props["aria-label"] === "New or share")!;
       (plus().props.onClick as () => void)();
       const tree = render().tree;
-      return (label: string) => tree.find((node) => node.type === "button" && nodes(node.props.children).concat(node).some((part) => Children.toArray(part.props.children).includes(label)));
+      // New bot (and New bot on…, with more than one place) is its own item.
+      return (label: string) => (label === "New bot" ? tree.find((node) => node.type === NewBotItems)
+        : tree.find((node) => node.type === "button" && nodes(node.props.children).concat(node).some((part) => Children.toArray(part.props.children).includes(label))));
     };
-    (openMenu()("New bot")!.props.onClick as () => void)();
+    (openMenu()("New bot")!.props.onNewBot as () => void)();
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "newBot" }]);
     fixture.dispatch.mockClear();
     fixture.values = [];
@@ -397,7 +400,7 @@ describe("Simple-mode sidebar layout", () => {
     const item = openMenu();
     expect(item("Add department")).toBeDefined();
     expect(item("Templates")).toBeDefined();
-    (item("New bot")!.props.onClick as () => void)();
+    (item("New bot")!.props.onNewBot as () => void)();
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "newBot" }]);
   });
 

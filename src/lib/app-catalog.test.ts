@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CATEGORY_SECTION_SIZE, catalogSections, inCategory, rankCategories } from "./app-catalog";
+import { CATEGORY_SECTION_SIZE, catalogSections, inCategory, listedConnection, rankCategories, withConnectedCards } from "./app-catalog";
 
 const card = (slug: string, ...categories: string[]) => ({ slug, categories });
 
@@ -49,5 +49,43 @@ describe("catalogSections", () => {
 
   it("keeps the catalog section even when empty, and skips empty ones", () => {
     expect(catalogSections([], connected, ["Design"])).toEqual([{ kind: "all", cards: [] }]);
+  });
+});
+
+describe("the connected apps the Apps screen counts and shows", () => {
+  const active = (id: string) => ({ id, status: "ACTIVE" });
+  const card = (slug: string) => ({ slug, categories: [] as string[] });
+  const shown = (cards: Array<{ slug: string }>, status: Record<string, { connected?: boolean; accounts?: Array<{ id: string; status: string }> }>) => {
+    const all = withConnectedCards(cards.map((one) => card(one.slug)), status, card);
+    const tiles = catalogSections(all, (slug) => listedConnection(status[slug]), []).find((section) => section.kind === "connected")?.cards ?? [];
+    const activeApps = Object.values(status).filter((state) => (state.accounts ?? []).some((account) => account.status === "ACTIVE")).length;
+    return { count: activeApps, tiles: tiles.map((one) => one.slug).sort() };
+  };
+
+  it("gives a tile to a connected app the catalog doesn't list, so the count and the tiles agree", () => {
+    const status = Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`app${n}`, { connected: true, accounts: [active(`ca_${n}`)] }]));
+    const catalog = Array.from({ length: 27 }, (_, n) => card(`app${n}`));
+    const { count, tiles } = shown(catalog, status);
+    expect(count).toBe(30);
+    expect(tiles).toHaveLength(30);
+    expect(tiles).toEqual(expect.arrayContaining(["app27", "app28", "app29"]));
+  });
+
+  it("shows an app with several accounts as one tile carrying every account, counted once", () => {
+    const status = {
+      gmail: { connected: true, accounts: [active("ca_1"), active("ca_2")] },
+      slack: { connected: true, accounts: [active("ca_3"), active("ca_4")] },
+      github: { connected: true, accounts: [active("ca_5")] },
+    };
+    expect(shown([card("gmail"), card("slack"), card("github")], status)).toEqual({ count: 3, tiles: ["github", "gmail", "slack"] });
+  });
+
+  it("shows a connection that needs attention as its own tile, outside the count of connected apps, and leaves out an app with none", () => {
+    const status = {
+      notion: { connected: false, accounts: [{ id: "ca_9", status: "EXPIRED" }] },
+      linear: { connected: false, accounts: [] },
+      gmail: { connected: true, accounts: [active("ca_1")] },
+    };
+    expect(shown([card("gmail")], status)).toEqual({ count: 1, tiles: ["gmail", "notion"] });
   });
 });

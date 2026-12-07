@@ -24,11 +24,7 @@ services:
     logging:
       driver: journald
       options: { tag: omb-relay }
-    healthcheck:
-      test: ["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:8080/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-      interval: 15s
-      timeout: 3s
-      retries: 3
+    # Health checks come from the image (relay/Dockerfile or relay/Dockerfile.rust), so RELAY_IMAGE may name either.
 
   caddy:
     image: caddy:2.10.2@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb

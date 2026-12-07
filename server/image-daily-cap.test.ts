@@ -8,11 +8,11 @@ import { createImageDailyCap, IMAGE_DAILY_CAP, IMAGE_DAY_FILE } from "./image-da
 const scratch = () => mkdtempSync(join(tmpdir(), "omb-image-cap-"));
 const at = (day: number, hour = 12) => () => new Date(2026, 10, day, hour, 0, 0);
 
-it("allows 50 images a day by default", () => {
+it("allows 100 images a day by default", () => {
   const cap = createImageDailyCap(scratch(), { now: at(5) });
   expect(cap.cap).toBe(IMAGE_DAILY_CAP);
-  expect(IMAGE_DAILY_CAP).toBe(50);
-  for (let made = 0; made < 50; made += 1) {
+  expect(IMAGE_DAILY_CAP).toBe(100);
+  for (let made = 0; made < 100; made += 1) {
     expect(cap.reserve()).toBe(true);
     cap.settle(true);
   }

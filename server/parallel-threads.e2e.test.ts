@@ -30,6 +30,7 @@ class Fixture {
   child: ChildProcess | null = null;
   chat: Server | null = null;
   chatInFlight: { thread: string; release: () => void }[] = [];
+  chatReleased = false;
   extraEnv: Record<string, string> = {};
   readonly role: Role;
   constructor(role: Role) {
@@ -86,7 +87,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ id: "c", object: "chat.completion", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "done" } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
         } };
-        this.chatInFlight.push(entry);
+        if (this.chatReleased) entry.release();
+        else this.chatInFlight.push(entry);
       });
     });
     await new Promise<void>((resolve) => this.chat!.listen(0, "127.0.0.1", resolve));
@@ -95,7 +97,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
       features: { smartSetupChoices: false },
       instances: {
         ...Object.fromEntries(["codex", "cursor", "githubCopilot", "qwen", "hermes", "pi"].map((id) => [id, { driver: "not-a-real-driver" }])),
-        claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: claude } },
+        // A team shares Claude through an API key: a subscription sign-in is each person's own.
+        claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: claude }, ...(this.role === "team" ? { environment: { ANTHROPIC_API_KEY: "sk-ant-fixture-team" } } : {}) },
         heldAcp: { driver: "customAcp", displayName: "Held ACP", config: { cli: acp } },
       },
       openaiCompat: { key: "synthetic-fixture-key", url: chatUrl, model: "fixture-model" },
@@ -133,6 +136,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
   }
   release() {
     writeFileSync(join(this.gates, "release"), "finish");
+    this.chatReleased = true;
     for (const held of this.chatInFlight.splice(0)) held.release();
     for (const name of this.claudeDumps()) writeFileSync(join(this.gates, `release-${name.slice("claude-".length, -".json".length)}`), "finish");
   }
@@ -168,10 +172,11 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
 
 const roles: Role[] = ["desktop", "home", "team"];
 const CLAUDE = { instanceId: "claude", model: "claude-sonnet-5" };
+// A model server on this machine takes one request at a time; its threads still all run, waiting their turn for it.
 const engines = [
-  { name: "the Claude CLI", selection: CLAUDE, running: (f: Fixture) => f.claudeTurnsStarted() },
-  { name: "an ACP agent", selection: { instanceId: "heldAcp", model: "fixture-fast" }, running: (f: Fixture) => f.acpPrompts().length },
-  { name: "an OpenAI-compatible model", selection: { instanceId: "openaiCompat", model: "fixture-model" }, running: (f: Fixture) => f.chatInFlight.length },
+  { name: "the Claude CLI", selection: CLAUDE, running: (f: Fixture) => f.claudeTurnsStarted(), atOnce: 3 },
+  { name: "an ACP agent", selection: { instanceId: "heldAcp", model: "fixture-fast" }, running: (f: Fixture) => f.acpPrompts().length, atOnce: 3 },
+  { name: "a local OpenAI-compatible model", selection: { instanceId: "openaiCompat", model: "fixture-model" }, running: (f: Fixture) => f.chatInFlight.length, atOnce: 1 },
 ];
 
 async function botWithThreads(f: Fixture, selection: { instanceId: string; model: string }, count: number, name = "Scout") {
@@ -204,13 +209,14 @@ describe.each(roles)("one bot's threads on a %s server", (role) => {
   let f: Fixture;
   afterEach(async () => { await f?.stop(); });
 
-  it.each(engines)("are all running at once on $name", async ({ selection, running }) => {
+  it.each(engines)("are all running at once on $name", async ({ selection, running, atOnce }) => {
     f = new Fixture(role);
     await f.start();
     const { botId, threads } = await botWithThreads(f, selection, 3);
     await Promise.all(threads.map((threadId, i) => send(f, botId, threadId, `Long job ${i}`)));
-    await expect.poll(() => running(f), { timeout: 20_000, interval: 50 }).toBe(3);
-    expect((await busyThreads(f, botId)).sort()).toEqual([...threads].sort());
+    await expect.poll(() => running(f), { timeout: 20_000, interval: 50 }).toBe(atOnce);
+    await expect.poll(async () => (await busyThreads(f, botId)).sort(), { timeout: 20_000, interval: 100 }).toEqual([...threads].sort());
+    expect(running(f)).toBe(atOnce);
     f.release();
     await expect.poll(async () => (await botRow(f, botId)).busy, { timeout: 20_000, interval: 100 }).toBe(false);
   }, 90_000);

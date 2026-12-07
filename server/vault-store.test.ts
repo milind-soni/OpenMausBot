@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { loginPlace } from "../shared/logins.ts";
-import { addHeldSecretScrubber, redactSecretsInText } from "../shared/redact.ts";
+import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecretsInText } from "../shared/redact.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import { HeldSecrets, LOGINS_FILE, LOGINS_KEY_FILE, MEMBER_SECRETS_FILE, TEAM_READER, VaultStore, secretForms } from "./vault-store.ts";
+import { redactBotAuthored } from "./message-redaction.ts";
 import { parseTotpKey } from "./totp.ts";
 import { VAULT_VALUE_MAX_BYTES } from "./vault/value-limits.ts";
 
@@ -453,6 +454,79 @@ describe("the held-secret scrubber", () => {
     held.remember("fake-vault-pass", "password");
     held.remember("abc", "password");
     expect(held.scrub("x fake-vault-pass y abc")).toBe("x •••••• y abc");
+  });
+
+  it("lists the values each bot may use, and keeps a value kept to one bot out of another's text", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.create({ ...at("example.com"), username: "alice", password: "fake-scoped-pass", source: "settings", bots: ["bot-a"] });
+    store.create({ ...at("example.org"), username: "alice", password: "fake-every-bot", source: "settings", bots: "all" });
+    store.saveSecret({ name: "Scoped custom", value: "fake-scoped-secret", source: "settings", bots: ["bot-a"] });
+    store.saveSecret({ name: "Shared custom", value: "fake-shared-secret", source: "settings", bots: "all" });
+
+    expect(store.secretValuesFor("bot-a")).toEqual(expect.arrayContaining(["fake-scoped-pass", "fake-every-bot", "fake-scoped-secret", "fake-shared-secret"]));
+    expect(store.secretValuesFor("bot-b")).not.toContain("fake-scoped-pass");
+    expect(store.secretValuesFor("bot-b")).not.toContain("fake-scoped-secret");
+    expect(store.secretValuesFor("bot-b")).toEqual(expect.arrayContaining(["fake-every-bot", "fake-shared-secret"]));
+    expect(store.secretValuesFor()).toEqual(expect.arrayContaining(["fake-scoped-pass", "fake-scoped-secret"]));
+
+    const held = new HeldSecrets(store);
+    expect(held.scrub("x fake-scoped-pass y", "bot-a")).toBe(`x ${HELD_SECRET_MASK} y`);
+    expect(held.scrub("x fake-scoped-pass y", "bot-b")).toBe("x fake-scoped-pass y");
+    expect(held.scrub("x fake-every-bot y", "bot-b")).toBe(`x ${HELD_SECRET_MASK} y`);
+    expect(held.scrub("x fake-scoped-secret y", "bot-a")).toBe(`x ${HELD_SECRET_MASK} y`);
+    expect(held.scrub("x fake-scoped-secret y", "bot-b")).toBe("x fake-scoped-secret y");
+    expect(held.scrub("x fake-scoped-pass y")).toBe(`x ${HELD_SECRET_MASK} y`);
+  });
+
+  it("reads a room or member memory layer as the bot that owns it", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.create({ ...at("example.com"), username: "alice", password: "fake-layered-pass", source: "settings", bots: ["bot-a"] });
+    expect(store.secretValuesFor("bot-a--room-r1")).toContain("fake-layered-pass");
+    expect(store.secretValuesFor("bot-b--member-p1")).not.toContain("fake-layered-pass");
+
+    const held = new HeldSecrets(store);
+    expect(held.scrub("x fake-layered-pass y", "bot-a--room-r1")).toBe(`x ${HELD_SECRET_MASK} y`);
+    expect(held.scrub("x fake-layered-pass y", "bot-b--member-p1")).toBe("x fake-layered-pass y");
+    held.remember("fake-filled-pass", "password", ["bot-a"]);
+    expect(held.scrub("x fake-filled-pass y", "bot-a--member-p1")).toBe(`x ${HELD_SECRET_MASK} y`);
+  });
+
+  it("remembers a filled password or code only for the bots its login is kept to, and a later broader fill widens it", () => {
+    const held = new HeldSecrets(new VaultStore({ dataDir: dir }));
+    held.remember("fake-filled-pass", "password", ["bot-a"]);
+    held.remember("492039", "code", ["bot-a"]);
+    expect(held.scrub("x fake-filled-pass y", "bot-a")).toBe(`x ${HELD_SECRET_MASK} y`);
+    expect(held.scrub("x fake-filled-pass y", "bot-b")).toBe("x fake-filled-pass y");
+    expect(held.scrub("Code 492039 accepted", "bot-a")).toBe(`Code ${HELD_SECRET_MASK} accepted`);
+    expect(held.scrub("Code 492039 accepted", "bot-b")).toBe("Code 492039 accepted");
+    expect(held.scrub("x fake-filled-pass y")).toBe(`x ${HELD_SECRET_MASK} y`);
+
+    held.remember("fake-filled-pass", "password", "all");
+    held.remember("492039", "code", "all");
+    expect(held.scrub("x fake-filled-pass y", "bot-b")).toBe(`x ${HELD_SECRET_MASK} y`);
+    expect(held.scrub("Code 492039 accepted", "bot-b")).toBe(`Code ${HELD_SECRET_MASK} accepted`);
+  });
+
+  it("drops an expired code's earlier bot scope when the code is remembered again", () => {
+    let now = 0;
+    const held = new HeldSecrets(new VaultStore({ dataDir: dir }), () => now);
+    held.remember("492039", "code", ["bot-a"]);
+    now = 6 * 60_000;
+    held.remember("492039", "code", ["bot-b"]);
+    expect(held.scrub("Code 492039 accepted", "bot-b")).toBe(`Code ${HELD_SECRET_MASK} accepted`);
+    expect(held.scrub("Code 492039 accepted", "bot-a")).toBe("Code 492039 accepted");
+  });
+
+  it("scrubs a bot-authored message for the bot whose text it is", () => {
+    const store = new VaultStore({ dataDir: dir });
+    store.create({ ...at("example.com"), username: "alice", password: "fake-scoped-pass", source: "settings", bots: ["bot-a"] });
+    const held = new HeldSecrets(store);
+    const remove = addHeldSecretScrubber((text, botId) => held.scrub(text, botId));
+    try {
+      expect(redactBotAuthored({ role: "bot", kind: "text", text: "The word is fake-scoped-pass." }, "bot-a").text).toBe(`The word is ${HELD_SECRET_MASK}.`);
+      expect(redactBotAuthored({ role: "bot", kind: "text", text: "The word is fake-scoped-pass." }, "bot-b").text).toBe("The word is fake-scoped-pass.");
+      expect(redactBotAuthored({ role: "bot", kind: "text", text: "The word is fake-scoped-pass." }).text).toBe(`The word is ${HELD_SECRET_MASK}.`);
+    } finally { remove(); }
   });
 
   it("runs inside every redaction once registered, short text included", () => {

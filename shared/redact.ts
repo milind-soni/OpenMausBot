@@ -129,25 +129,37 @@ const URL_USERINFO = /([a-z][a-z0-9+.-]{0,31}:\/\/[^\s/:@'"]+:)([^\s/@'"«»]+)(
 /** What a held secret becomes wherever it would have appeared. */
 export const HELD_SECRET_MASK = "••••••";
 
-const heldSecretScrubbers = new Set<(text: string) => string>();
+const heldSecretScrubbers = new Set<(text: string, botId?: string) => string>();
 
 /** Register a scrubber for held secret values; returns its removal. */
-export function addHeldSecretScrubber(scrub: (text: string) => string): () => void {
+export function addHeldSecretScrubber(scrub: (text: string, botId?: string) => string): () => void {
   heldSecretScrubbers.add(scrub);
   return () => { heldSecretScrubbers.delete(scrub); };
 }
 
-export function scrubHeldSecrets(text: string): string {
+let heldSecretMates: (botId: string) => readonly string[] = () => [];
+
+/** Bots that share a bot's browser read the pages each other filled or typed on, so a value held for any of them is
+ * masked in that bot's text too. Returns its removal. */
+export function setHeldSecretMates(mates: (botId: string) => readonly string[]): () => void {
+  heldSecretMates = mates;
+  return () => { if (heldSecretMates === mates) heldSecretMates = () => []; };
+}
+
+/** Held values in `text`. `botId` is whose text it is, so a value kept to other bots (and not to a bot sharing its
+ * browser) stays as it is; without one, every held value is masked. */
+export function scrubHeldSecrets(text: string, botId?: string): string {
   if (!text || heldSecretScrubbers.size === 0) return text;
+  const viewers: Array<string | undefined> = botId ? [...new Set([botId, ...heldSecretMates(botId)])] : [undefined];
   let out = text;
-  for (const scrub of heldSecretScrubbers) out = scrub(out);
+  for (const scrub of heldSecretScrubbers) for (const viewer of viewers) out = scrub(out, viewer);
   return out;
 }
 
-export function redactSecretsInText(text: string): string {
+export function redactSecretsInText(text: string, botId?: string): string {
   if (!text) return text;
   // Held values first: a short one-time code is still a secret.
-  const held = scrubHeldSecrets(text);
+  const held = scrubHeldSecrets(text, botId);
   if (held.length < 8) return held;
   let out = held;
   out = maskPemBlocks(out);
@@ -163,6 +175,6 @@ export function redactSecretsInText(text: string): string {
 }
 
 /** Security invariant: a sentence's params are scrubbed like the English they fill, so a secret survives in neither. */
-export function redactParams<T extends Record<string, string | number>>(params: T): T {
-  return Object.fromEntries(Object.entries(params).map(([name, value]) => [name, typeof value === "string" ? redactSecretsInText(value) : value])) as T;
+export function redactParams<T extends Record<string, string | number>>(params: T, botId?: string): T {
+  return Object.fromEntries(Object.entries(params).map(([name, value]) => [name, typeof value === "string" ? redactSecretsInText(value, botId) : value])) as T;
 }

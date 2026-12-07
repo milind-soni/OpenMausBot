@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setTeamChats } from "./team-chats";
 import { markedThread, openBotRow, openRoomThread } from "./thread-navigation";
+import type { Message } from "./store";
 
 type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; archivedAt?: number; createdAt?: number; updatedAt?: number };
 const chief = (tasks: Task[], threadId = "main", mainThreadId = "main") => ({ id: "cos", threadId, mainThreadId, tasks: [{ threadId: "main", createdAt: 1 }, ...tasks] });
@@ -40,6 +41,59 @@ describe("what a bot's row or tile is marked for", () => {
 
 describe("a click on a bot's row or tile", () => {
   const work = { threadId: "work", unread: true };
+
+  it("focuses the open handoff quoted by the waiting preview", () => {
+    const signIn = { url: "", site: "GitHub", place: "browser", instruction: "Sign in to GitHub." } as const;
+    const messages: Message[] = [
+      { id: "open-handoff", at: 1, role: "bot", kind: "signin", signIn },
+      { id: "completed-handoff", at: 2, role: "bot", kind: "signin", signIn: { ...signIn, done: true } },
+      { id: "later", at: 3, role: "bot", kind: "text", text: "I checked the other reports." },
+    ];
+    const bot = { ...chief([]), tasks: [{ threadId: "main", activity: "waiting-on-you" }], messages };
+    expect(opened(bot, false)).toEqual([
+      { type: "select", id: "cos" },
+      { type: "focusMessage", threadId: "main", messageId: "open-handoff" },
+    ]);
+  });
+
+  const question: Message = { id: "question", at: 1, role: "bot", kind: "options", card: { title: "Which report?", subtitle: "", options: ["Weekly"], requestId: "request" } };
+  const waiting = { ...chief([]), tasks: [{ threadId: "main", activity: "waiting-on-you" }] };
+
+  it("focuses the generic wait on the visible branch", () => {
+    const bot = { ...waiting, activeLeafId: "question", messages: [question, { ...question, id: "other-branch", at: 2 }] };
+    expect(opened(bot, false, true)).toEqual([
+      { type: "select", id: "cos" },
+      { type: "focusMessage", threadId: "main", messageId: "question" },
+    ]);
+  });
+
+  it("reloads the thread instead of focusing another branch's wait when the page lacks the selected branch", () => {
+    const bot = { ...waiting, hasMore: true, activeLeafId: "branch-question", messages: [{ ...question, id: "other-branch", at: 2 }] };
+    expect(opened(bot, false, true)).toEqual([
+      { type: "select", id: "cos" },
+      { type: "switchTask", botId: "cos", threadId: "main", focusWait: true },
+    ]);
+  });
+
+  it("does not jump to an answered question or one the person wrote past", () => {
+    const answered: Message = { ...question, id: "answered", card: { ...question.card!, answered: "Weekly" } };
+    const reply: Message = { id: "reply", at: 3, role: "user", kind: "text", text: "Send me the weekly report." };
+    const bot = { ...waiting, messages: [question, answered, reply] };
+    expect(opened(bot, false)).toEqual([{ type: "select", id: "cos" }]);
+  });
+
+  it("skips a question the person wrote past while the task is busy, but keeps its approval", () => {
+    const approval: Message = { ...question, id: "approval", card: { ...question.card!, requestId: "approve", tool: "Bash" } };
+    const reply: Message = { id: "reply", at: 3, role: "user", kind: "text", text: "Send me the weekly report." };
+    const busy = { ...waiting, tasks: [{ threadId: "main", activity: "waiting-on-you", busy: true }] };
+    const passed = { ...busy, messages: [{ ...question, at: 2 }, reply] };
+    const approving = { ...busy, messages: [approval, { ...question, at: 2 }, reply] };
+    expect(opened(passed, false)).toEqual([{ type: "select", id: "cos" }]);
+    expect(opened(approving, false)).toEqual([
+      { type: "select", id: "cos" },
+      { type: "focusMessage", threadId: "main", messageId: "approval" },
+    ]);
+  });
 
   it("lands on the thread the dot is about, by the switch alone so the thread left behind stays unread", () => {
     expect(opened(chief([work]), false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "work" }]);

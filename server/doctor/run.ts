@@ -12,6 +12,7 @@ import { engineRunsCheck } from "./checks/engine-runs.ts";
 import { foldersCheck } from "./checks/folders.ts";
 import { leaseCheck } from "./checks/lease.ts";
 import { messagesDbCheck } from "./checks/messages-db.ts";
+import { registryDbCheck } from "./checks/registry-db.ts";
 import { registryCheck } from "./checks/registry.ts";
 import { secretModesCheck } from "./checks/secret-modes.ts";
 import { settingsFileCheck } from "./checks/settings-file.ts";
@@ -21,7 +22,7 @@ import type { CheckResult, DoctorCheck, DoctorContext, DoctorReport, Finding } f
 
 /** In this order: the registry looks at temp files before they are moved aside, since one may be its only whole copy. */
 export function defaultChecks(): DoctorCheck[] {
-  return [dataFormatCheck(), leaseCheck(), foldersCheck(), registryCheck(), tempFilesCheck(), engineRunsCheck(), messagesDbCheck(), secretModesCheck(), settingsFileCheck()];
+  return [dataFormatCheck(), leaseCheck(), foldersCheck(), registryCheck(), tempFilesCheck(), engineRunsCheck(), messagesDbCheck(), registryDbCheck(), secretModesCheck(), settingsFileCheck()];
 }
 
 export interface RunDoctorOptions {
@@ -49,7 +50,7 @@ function look(check: DoctorCheck, ctx: DoctorContext): Finding & { failed?: bool
   }
 }
 
-function resultOf(check: DoctorCheck, finding: Finding & { failed?: boolean }): CheckResult {
+export function resultOf(check: DoctorCheck, finding: Finding & { failed?: boolean }): CheckResult {
   return {
     id: check.id, title: check.title, looksAt: check.looksAt,
     status: finding.failed ? "failed" : finding.status,
@@ -145,20 +146,15 @@ export function runDoctor(options: RunDoctorOptions): DoctorReport {
     }
   }
 
-  const problems = results.filter((result) => result.status === "problem" || result.status === "failed").length;
+  return { dataDir: options.dataDir, version: options.version, at: new Date(now()).toISOString(), fix, checks: results, backup: backup.path, counts: countsOf(results) };
+}
+
+export function countsOf(results: readonly CheckResult[]): DoctorReport["counts"] {
   return {
-    dataDir: options.dataDir,
-    version: options.version,
-    at: new Date(now()).toISOString(),
-    fix,
-    checks: results,
-    backup: backup.path,
-    counts: {
-      checked: results.length,
-      problems,
-      fixed: results.filter((result) => result.repaired).length,
-      blocking: results.filter((result) => result.blocking).length,
-    },
+    checked: results.length,
+    problems: results.filter((result) => result.status === "problem" || result.status === "failed").length,
+    fixed: results.filter((result) => result.repaired).length,
+    blocking: results.filter((result) => result.blocking).length,
   };
 }
 

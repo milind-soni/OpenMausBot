@@ -16,7 +16,8 @@ describe("local computer UI eligibility", () => {
   it("requires the selected instance to advertise approval-capable local MCP", () => {
     const bot = {
       modelSelection: { instanceId: "claude", model: "test" },
-    } satisfies Pick<Bot, "modelSelection">;
+      approvalMode: "ask" as const,
+    } satisfies Pick<Bot, "modelSelection" | "approvalMode">;
     const instances = [
       {
         instanceId: "claude",
@@ -34,6 +35,24 @@ describe("local computer UI eligibility", () => {
       instanceSupportsLocalComputer(
         [{ ...instances[0], capabilities: { computerMcp: true } }] as InstanceInfo[],
         bot,
+      ),
+    ).toBe(true);
+    expect(
+      instanceSupportsLocalComputer(
+        [{ ...instances[0], capabilities: { localComputerMcp: "full-access" } }] as InstanceInfo[],
+        bot,
+      ),
+    ).toBe(false);
+    expect(
+      instanceSupportsLocalComputer(
+        [{ ...instances[0], capabilities: { localComputerMcp: "full-access", computerMcp: true } }] as InstanceInfo[],
+        bot,
+      ),
+    ).toBe(false);
+    expect(
+      instanceSupportsLocalComputer(
+        [{ ...instances[0], capabilities: { localComputerMcp: "full-access" } }] as InstanceInfo[],
+        { ...bot, approvalMode: "full" },
       ),
     ).toBe(true);
   });

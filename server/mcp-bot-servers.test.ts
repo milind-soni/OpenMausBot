@@ -152,27 +152,28 @@ describe("a bot adding a server where bots are boxed", () => {
   });
 });
 
-describe("a bot adding its own server when another bot already has 20 of its own", () => {
+describe("a bot adding a server when another bot already has 20 of its own", () => {
   const paulsOwn = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`paul${i}`, { command: "npx", args: [`p${i}`], env: {}, enabled: false, bot: "paul" }]));
 
-  it("counts a server in this bot's own folder as its own, so it fits", () => {
+  it("fits, whether it is in this bot's own folder or one every bot would use, and never takes the owner from the request", () => {
     const data = dataDir();
     const script = file(join(data, "workspaces", "iris", "srv", "server.py"));
     const added = addBotMcpServer(paulsOwn, { name: "linear", ...python(script) }, "iris", data, true);
     if (!added.ok) throw new Error(added.error);
     expect(added.server).toMatchObject({ bot: "iris", enabled: false });
+    const notes = { name: "notes", command: "npx", args: ["-y", "@x/notes-mcp"] };
+    expect(addBotMcpServer(paulsOwn, notes, "iris", data, true)).toMatchObject({ ok: true });
+    const named = addBotMcpServer(paulsOwn, { ...notes, bot: "iris" }, "iris", data, true);
+    expect(named).toMatchObject({ ok: true });
+    expect(named.ok && named.server.bot).toBeUndefined();
   });
 
-  it("still refuses one every bot would use, and never takes the owner from the request", () => {
+  it("is refused once the install holds 100", () => {
     const data = dataDir();
-    const notes = { name: "notes", command: "npx", args: ["-y", "@x/notes-mcp"] };
-    expect(addBotMcpServer(paulsOwn, notes, "iris", data, true))
-      .toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/at most 20 MCP servers/) });
-    expect(addBotMcpServer(paulsOwn, { ...notes, bot: "iris" }, "iris", data, true))
-      .toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/at most 20 MCP servers/) });
+    const full = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`paul${i}`, { command: "npx", args: [`p${i}`], env: {}, enabled: false, bot: "paul" }]));
     const script = file(join(data, "workspaces", "iris", "srv", "server.py"));
-    expect(addBotMcpServer(paulsOwn, { name: "linear", ...python(script) }, "iris", data, false))
-      .toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/at most 20 MCP servers/) });
+    expect(addBotMcpServer(full, { name: "linear", ...python(script) }, "iris", data, true))
+      .toMatchObject({ ok: false, status: 400, error: "You can add at most 100 MCP servers in all." });
   });
 });
 

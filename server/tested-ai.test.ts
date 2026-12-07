@@ -127,7 +127,7 @@ describe("testing an AI with one tiny message before a new bot's default trusts 
   const chief = () => store.bot("chief")!;
 
   beforeEach(() => {
-    instances = [ready("grok", "grokAgent"), ready("claude", "claudeAgent")];
+    instances = [ready("grok", "grokBuild"), ready("claude", "claudeAgent")];
     answers = { claude: async () => "OK", grok: async () => "OK", opencodeGo: async () => "OK" };
     engines = new Map();
     saved = undefined;
@@ -365,7 +365,7 @@ describe("testing an AI with one tiny message before a new bot's default trusts 
   it("never moves anything on a status read alone, such as one that timed out", async () => {
     await boot();
     // Claude's status read fails once: the default for new bots reads Grok for that moment, nothing follows it.
-    instances = [ready("grok", "grokAgent"), { ...ready("claude", "claudeAgent"), snapshot: { state: "unavailable", reason: "timed out" } }];
+    instances = [ready("grok", "grokBuild"), { ...ready("claude", "claudeAgent"), snapshot: { state: "unavailable", reason: "timed out" } }];
     clock += 6 * MINUTE;
     refresh();
     await settled();
@@ -391,7 +391,7 @@ describe("testing an AI with one tiny message before a new bot's default trusts 
 
   it("tests the person's own AIs in the order the default picks them, and never an organization's or the trial credit", async () => {
     company = (instanceId) => instanceId === "company.claude";
-    instances = [ready("company.claude", "claudeAgent"), ready("grok", "grokAgent")];
+    instances = [ready("company.claude", "claudeAgent"), ready("grok", "grokBuild")];
     await boot();
     expect(sent("grok")).toBe(1);
     expect(sent("company.claude")).toBe(0);
@@ -405,12 +405,12 @@ describe("testing an AI with one tiny message before a new bot's default trusts 
   it("lets only the latest read of the engines settle anything", async () => {
     await boot();
     const older = tested.read();
-    instances = [ready("grok", "grokAgent")];
+    instances = [ready("grok", "grokBuild")];
     expect(refresh()).toEqual(on("grok"));
     await settled();
     const before = engines.size;
     // A slow read that started first finishes last, with an AI nobody has tested: it neither changes the pick nor tests it.
-    instances = [ready("claude-work", "claudeAgent"), ready("grok", "grokAgent"), ready("claude", "claudeAgent")];
+    instances = [ready("claude-work", "claudeAgent"), ready("grok", "grokBuild"), ready("claude", "claudeAgent")];
     expect(refresh(older)).toEqual(on("grok"));
     expect(tested.testing()).toBe(false);
     expect(engines.size).toBe(before);
@@ -470,7 +470,7 @@ describe("testing an AI with one tiny message before a new bot's default trusts 
     await boot();
     expect(chief().modelSelection).toEqual({ instanceId: "", model: "" });
     // The app gives the waiting bot the default once an AI turns up (refreshUnsetModelSelections).
-    instances = [ready("claude", "claudeAgent"), ready("grok", "grokAgent")];
+    instances = [ready("claude", "claudeAgent"), ready("grok", "grokBuild")];
     answers.claude = silent;
     refresh();
     store.choose("chief", pick);

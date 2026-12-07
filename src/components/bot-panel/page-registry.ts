@@ -16,10 +16,10 @@ export type PageId =
   | "memory" | "skills"
   | "browser" | "folder" | "android"
   | "voice" | "blurb" | "team" | "chiefteams" | "mcp" | "tools" | "webhooks" | "visibility" | "slack"
-  | "overview" | "prompt" | "history";
+  | "overview" | "prompt" | "history" | "vault";
 
 /** The pages Simple mode draws; a link to any other page lands where its section does. */
-export const SIMPLE_PAGES = ["settings", "apps", "routines", "visibility", "memory", "skills", "folder", "browser", "where"] as const satisfies readonly PageId[];
+export const SIMPLE_PAGES = ["settings", "apps", "routines", "visibility", "memory", "skills", "folder", "browser", "where", "vault"] as const satisfies readonly PageId[];
 export type SimplePageId = (typeof SIMPLE_PAGES)[number];
 
 export function isSimplePage(page: PageId): page is SimplePageId {
@@ -59,6 +59,7 @@ export const PAGES: Record<PageId, PageMeta> = {
   overview: { title: "botPanel.page.overview", home: "details" },
   prompt: { title: "botPanel.page.prompt", home: "details" },
   history: { title: "botPanel.page.history", home: "details" },
+  vault: { title: "botSettings.sections.vault", home: "details" },
 };
 
 export const PAGE_IDS = Object.keys(PAGES) as PageId[];
@@ -81,6 +82,7 @@ const SECTION_TARGET: Record<BotSettingsSection, PanelTarget> = {
   library: { tab: "library" },
   routines: { tab: "details", page: "routines" },
   access: { tab: "computer" },
+  vault: { tab: "details", page: "vault" },
   model: { tab: "details", anchor: "model" },
   permissions: { tab: "details", page: "settings", anchor: "approval" },
   voice: { tab: "details" },

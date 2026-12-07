@@ -183,7 +183,8 @@ test("signing out, another account or another Cloud ends the link on this comput
     const asked = h.cloudCalls.length;
     change(h.the);
     await h.link.look();
-    assert.deepEqual(h.localCalls.at(-1), { method: "PUT", body: { on: false } });
+    // My Cloud's link alone: links to servers of the person's own are not the account's.
+    assert.deepEqual(h.localCalls.at(-1), { method: "PUT", body: { on: false, peer: "cloud" } });
     assert.equal(h.cloudCalls.length, asked);
   }
   const h = harness({ on: true });

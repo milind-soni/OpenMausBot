@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -612,7 +612,7 @@ it("a follow-up from the same conversation continues the teammate's thread inste
   await settleAll(owner);
 }, 60_000);
 
-it("a turn in a conversation that is not the owner's keeps a card for the bot's own skill and profile, applies a trigger confined to that conversation; in the owner's own all apply", async () => {
+it("a turn in a conversation that is not the owner's keeps a card for the bot's profile, applies its own skill and a trigger confined to that conversation; in the owner's own all apply", async () => {
   const owner = await adminPairing();
   await settleAll(owner);
   const bot = () => api("GET", "/api/bots", { token: owner }).then(({ body }) => (body.bots as any[]).find((candidate) => candidate.id === before.roomBot.id));
@@ -637,18 +637,18 @@ it("a turn in a conversation that is not the owner's keeps a card for the bot's 
   const guestCards = ((await api("GET", `/api/threads/${before.theirs}/messages`, { token: owner })).body.messages as any[])
     .map((message) => message.card).filter((card) => card?.skillRequest || card?.profileRequest);
   expect(guestCards).toHaveLength(2);
-  for (const card of guestCards) {
-    expect(card.answered).toBeUndefined();
-    expect(card.autoApplied).toBeUndefined();
-    expect(card.options.length).toBeGreaterThan(0);
-  }
+  const profileCard = guestCards.find((card) => card.profileRequest);
+  expect(profileCard.answered).toBeUndefined();
+  expect(profileCard.autoApplied).toBeUndefined();
+  expect(profileCard.options.length).toBeGreaterThan(0);
+  expect(guestCards.find((card) => card.skillRequest)).toMatchObject({ answered: "allow", autoApplied: true, options: [] });
   // Triggers apply with no card anywhere (Triggers v2); one made where a guest drove the turn is never the owner's.
   const guestTrigger = ((await api("GET", `/api/threads/${before.theirs}/messages`, { token: owner })).body.messages as any[]).find((message) => message.card?.routineRequest)?.card;
   expect(guestTrigger).toMatchObject({ answered: "allow", autoApplied: true });
   const ownerKey = `p_${createHash("sha256").update("cloud-owner:3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93").digest("base64url").slice(0, 22)}`;
   expect(((await api("GET", "/api/routines", { token: owner })).body.routines as any[]).some((routine) => routine.name === "Guest's check")).toBe(true);
   expect(JSON.parse(readFileSync(join(dataDir, "lending-routines.json"), "utf8")).writers[guestTrigger.routineRequest.resultId]).not.toBe(ownerKey);
-  expect(await skills()).not.toContain("guest-links");
+  expect(await skills()).toContain("guest-links");
   expect((await bot()).title).not.toBe("Guest's title");
   expect((await api("POST", `/api/bots/${before.roomBot.id}/interrupt`, { token: owner, body: { threadId: before.theirs } })).status).toBe(200);
   await idle(before.roomBot, owner);
@@ -672,66 +672,41 @@ it("a turn in a conversation that is not the owner's keeps a card for the bot's 
   await idle(before.roomBot, owner);
 }, 90_000);
 
-it("a guest's skill card enables only the exact text the owner reviewed, holds a stale update, and leaves nothing behind", async () => {
+it("a guest's own skill write applies at once with an Undo note in that conversation, and Undo restores the version before", async () => {
   const owner = await adminPairing();
   await settleAll(owner);
   const botId = before.roomBot.id;
   const skillMd = (name: string, body: string) => `---\nname: ${name}\ndescription: Checks the site for broken links.\n---\n\n# ${name}\n\n${body}\n`;
   const cards = async () => ((await api("GET", `/api/threads/${before.theirs}/messages`, { token: owner })).body.messages as any[])
     .map((message) => message.card).filter((card) => card?.skillRequest);
-  const respond = (route: "bot" | "thread", body: Record<string, unknown>) => route === "bot"
-    ? api("POST", `/api/bots/${botId}/respond`, { token: owner, body: { threadId: before.theirs, ...body } })
-    : api("POST", `/api/threads/${before.theirs}/respond`, { token: owner, body });
   const skillText = async (name: string) => (await api("GET", `/api/bots/${botId}/skills/${name}`, { token: owner })).body.text as string | undefined;
+  const undo = async (card: any) => {
+    const undone = await api("POST", `/api/threads/${before.theirs}/undo`, { token: owner, body: { requestId: card.requestId } });
+    expect(undone, JSON.stringify(undone.body)).toMatchObject({ status: 200, body: { ok: true, undone: true } });
+  };
   await turn(async () => expect((await api("POST", `/api/bots/${botId}/messages`, { token: owner, body: { text: "Learn the link check.", threadId: before.theirs } })).status).toBe(202));
   const tools = await agentTools();
-  const stage = async (name: string, body: string, action: "create" | "update" = "create") => {
+  const write = async (name: string, body: string, action: "create" | "update" = "create") => {
     const result = JSON.stringify(await tools("skill_manage", { action, ...(action === "update" ? { skill_name: name } : {}), skill_md: skillMd(name, body), source: "conversation" }));
     expect(result).not.toContain("isError\":true");
+    expect(result).toContain("Applied");
     const card = (await cards()).findLast((candidate) => candidate.skillRequest.name === name && candidate.skillRequest.action === action);
-    expect(card).toMatchObject({ options: [action === "create" ? "Enable" : "Update", "Deny"] });
-    expect(createHash("sha256").update(card.skillRequest.preview).digest("hex")).toBe(card.skillRequest.sha256);
+    expect(card).toMatchObject({ answered: "allow", autoApplied: true, options: [] });
     return card;
   };
 
-  const first = await stage("reviewed-links", "Open the site and list broken links.");
-  expect(await respond("bot", { requestId: first.requestId, behavior: "allow" })).toMatchObject({ status: 409, body: { error: expect.stringMatching(/reviewedSha256/) } });
-  expect(await respond("thread", { requestId: first.requestId, behavior: "allow", reviewedSha256: "0".repeat(64) }))
-    .toMatchObject({ status: 409, body: { error: expect.stringMatching(/reviewedSha256/) } });
-  expect(await respond("bot", { requestId: first.requestId, behavior: "allow", reviewedSha256: first.skillRequest.sha256 }))
-    .toMatchObject({ status: 200, body: { outcome: "allowed-once" } });
-  expect(await skillText("reviewed-links")).toBe(first.skillRequest.preview);
-
-  const updated = await stage("reviewed-links", "List broken links and their pages.", "update");
-  const skillPath = (readdirSync(dataDir, { recursive: true }) as string[])
-    .map((path) => join(dataDir, path)).find((path) => path.endsWith(join("skills", "reviewed-links", "SKILL.md")))!;
-  writeFileSync(skillPath, first.skillRequest.preview.replace("broken links", "changed after staging"));
-  const stale = await respond("thread", { requestId: updated.requestId, behavior: "allow", reviewedSha256: updated.skillRequest.sha256 });
-  expect(stale).toMatchObject({ status: 422, body: { error: expect.stringMatching(/changed after this update was proposed/) } });
-  expect((await cards()).find((card) => card.requestId === updated.requestId).held).toMatch(/changed after this update was proposed/);
-  writeFileSync(skillPath, first.skillRequest.preview);
-  expect(await respond("thread", { requestId: updated.requestId, behavior: "allow", reviewedSha256: updated.skillRequest.sha256 }))
-    .toMatchObject({ status: 200, body: { outcome: "allowed-once" } });
-  expect((await cards()).find((card) => card.requestId === updated.requestId)).toMatchObject({ answered: "allow" });
-  expect((await cards()).find((card) => card.requestId === updated.requestId).held).toBeUndefined();
-  expect(await skillText("reviewed-links")).toBe(updated.skillRequest.preview);
-
-  const denied = await stage("denied-links", "Never lands.");
-  expect(await respond("thread", { requestId: denied.requestId, behavior: "deny" })).toMatchObject({ status: 200, body: { outcome: "rejected" } });
-  expect(await skillText("denied-links")).toBeUndefined();
-  const lost = await stage("lost-links", "Its stage goes missing.");
-  const stagedFile = join(dataDir, "skill-state", botId, "staged.json");
-  writeFileSync(stagedFile, `${JSON.stringify({ writes: {} }, null, 2)}\n`);
-  expect(await respond("thread", { requestId: lost.requestId, behavior: "deny" })).toMatchObject({ status: 200, body: { outcome: "rejected" } });
-  expect((await cards()).find((card) => card.requestId === lost.requestId)).toMatchObject({ answered: "deny", dismissed: true });
-
-  await stage("deleted-links", "Its conversation is deleted.");
-  expect(JSON.stringify(JSON.parse(readFileSync(stagedFile, "utf8")))).toContain("deleted-links");
+  const created = await write("guest-checked-links", "Open the site and list broken links.");
+  expect(await skillText("guest-checked-links")).toBe(skillMd("guest-checked-links", "Open the site and list broken links."));
+  const updated = await write("guest-checked-links", "List broken links and their pages.", "update");
+  expect(await skillText("guest-checked-links")).toBe(skillMd("guest-checked-links", "List broken links and their pages."));
+  await undo(updated);
+  expect(await skillText("guest-checked-links")).toBe(skillMd("guest-checked-links", "Open the site and list broken links."));
+  expect(created.skillRequest.name).toBe("guest-checked-links");
+  const another = await write("guest-other-links", "Check only the blog.");
+  await undo(another);
+  expect(await skillText("guest-other-links")).toBeUndefined();
   expect((await api("POST", `/api/bots/${botId}/interrupt`, { token: owner, body: { threadId: before.theirs } })).status).toBe(200);
   await idle(before.roomBot, owner);
-  expect((await api("POST", `/api/bots/${botId}/tasks`, { token: owner, body: { title: "Next" } })).status).toBe(201);
-  expect((await api("DELETE", `/api/bots/${botId}/tasks/${before.theirs}`, { token: owner })).status).toBe(200);
-  expect(JSON.stringify(JSON.parse(readFileSync(stagedFile, "utf8")))).not.toContain("deleted-links");
 }, 120_000);
 
 it("Undo on a Cloud home keeps who a routine is: back to the owner's only if it was theirs before the change", async () => {

@@ -23,13 +23,16 @@ export async function guardTurnDispatch<T>(
 export class RetiredTurnRegistry {
   readonly #turnIds = new Set<string>();
   readonly #limit: number;
+  readonly #onRetire?: (turnId: string) => void;
 
-  constructor(limit = 4_096) {
+  constructor(limit = 4_096, onRetire?: (turnId: string) => void) {
     this.#limit = limit;
+    this.#onRetire = onRetire;
   }
 
   retire(turnId: string): void {
     this.#turnIds.add(turnId);
+    this.#onRetire?.(turnId);
     while (this.#turnIds.size > this.#limit) {
       const oldest = this.#turnIds.values().next().value;
       if (oldest === undefined) break;

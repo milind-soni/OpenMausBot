@@ -118,6 +118,10 @@ export interface OpenAICompatConfig {
   /** The server serves a local model from an address that is not on this machine or network: a tunnel, a VPN
    * hostname or a reverse proxy in front of Ollama, LM Studio or llama.cpp. Local-model turn handling applies. */
   local?: boolean;
+  /** Requests the server serves at once: raises the local-server queue past its conservative single slot. For
+   * servers that batch concurrent requests themselves (oMLX's max_concurrent_requests, vLLM, …) — without it, turns
+   * to the same origin are serialized one at a time to spare llama.cpp's shared KV cache. */
+  localConcurrency?: number;
 }
 
 /** Whether a turn on this server gets local-model handling: text-form tool-call recovery, the repeat guard and
@@ -470,7 +474,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       unavailableReason: missingKey,
       timeoutMs: config.replyWaitMinutes ? config.replyWaitMinutes * 60_000 : idleTimeoutMs(),
       ...(config.customHeaders ? { customHeaders: config.customHeaders } : {}),
-      ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true } : {}),
+      ...(servesLocalModel(config) ? { livenessEveryMs: livenessEveryMs(), localModel: true, ...(config.localConcurrency ? { localConcurrency: config.localConcurrency } : {}) } : {}),
       reasoning: true,
       billing: "metered",
       includeUsageInCompleted: true,

@@ -34,8 +34,7 @@ function start() {
   void refreshPlaces();
 }
 
-/** The rail's places as main lists them for this page: none in a browser, on an older app, on a server's own page, or with
- * fewer than two places. */
+/** The rail's places as main lists them for this page: none in a browser, on an older app, or on a server's own page. */
 export function usePlaces(): RailState {
   const [state, setState] = useState<RailState>(current);
   useEffect(() => {
@@ -105,7 +104,7 @@ export async function makeHome(id: string): Promise<true | string> {
 }
 
 /** Whether a rail of places stands beside this page: the window's own (main says so: `beside`), or one drawn on it from a
- * list main gave it (two places or more). */
+ * list main gave it. */
 export const railShown = (state: RailState): boolean => state.beside === true || state.places.length > 0;
 
 /** This computer's circle: This computer, or a workspace of its own (a profile) under its own name. */

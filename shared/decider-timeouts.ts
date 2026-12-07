@@ -1,0 +1,2 @@
+export const MIN_DECIDER_TIMEOUT_MS = 50;
+export const MAX_DECIDER_TIMEOUT_MS = 30_000;

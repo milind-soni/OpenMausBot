@@ -5,12 +5,12 @@ import { Check, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { productName } from "@/lib/brand";
 import { t } from "@/lib/i18n";
-import { makeHome } from "@/lib/places";
 import { byHand, type SavedServer } from "@/lib/saved-servers";
 import { api } from "@/state/store";
 import type { LocaleKey } from "@/locales";
 import type { ServerStatus } from "../../electron/server-status.mjs";
 import type { CompanionState, PhoneSetupController } from "./PhoneSetupFlow";
+import { MakeHomeConfirm } from "./MakeHomeLine";
 import { companionRoutesOn } from "./PhoneDevicesSection";
 import { SettingRow, SettingsFoldRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimitives";
 
@@ -167,18 +167,10 @@ function useSavedServers(): { servers: SavedServer[]; status: ServerStatus[]; of
   return { servers, status, offers };
 }
 
-/** One computer added here: how it is doing, and one tap each for what it can do. Make … my home is the rail menu's own
- * one-tap move, with what it does said under it, shown only while main offers it for this server (`offered`). */
+/** One computer added here: how it is doing, and one tap each for what it can do. Make … my home asks first, as everywhere,
+ * with what it does said under it, shown only while main offers it for this server (`offered`). */
 function AddedComputer({ server, status, offered }: { server: SavedServer; status: ServerStatus | undefined; offered: boolean }) {
-  const [moving, setMoving] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
-  const move = () => {
-    setMoving(true); setSaid(null);
-    void makeHome(server.id).then((outcome) => {
-      setMoving(false);
-      if (outcome !== true) setSaid(outcome);
-    });
-  };
+  const [asking, setAsking] = useState(false);
   const health = !status || status.state === "checking" ? t("alwaysOn.added.checking")
     : status.state === "connected" ? t("alwaysOn.added.online") : t("alwaysOn.added.offline");
   return (
@@ -189,9 +181,9 @@ function AddedComputer({ server, status, offered }: { server: SavedServer; statu
           <div data-always-on-health={status?.state ?? "checking"} className="text-[12px] leading-4 text-ink-secondary">{health}</div>
         </div>
         <button type="button" className="ui-button" data-always-on-open="" onClick={() => void ogb()?.environments?.switch(server.id)}>{t("alwaysOn.added.open")}</button>
-        {offered && <button type="button" className="ui-button" data-always-on-move="" disabled={moving} aria-busy={moving || undefined} onClick={move}>{t("rail.makeHome", { name: server.name })}</button>}
+        {offered && <button type="button" className="ui-button" data-always-on-move="" disabled={asking} onClick={() => setAsking(true)}>{t("rail.makeHome", { name: server.name })}</button>}
       </div>
-      {said && <p role="alert" className="text-[12px] leading-4 text-danger">{said}</p>}
+      <MakeHomeConfirm id={server.id} name={server.name} open={asking} onCancel={() => setAsking(false)} onStarted={() => setAsking(false)} />
       <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] leading-4 text-ink-secondary">
         <li>{t("alwaysOn.added.sidebar", { name: server.name })}</li>
         {offered && <li>{t("alwaysOn.added.keepRunning", { name: server.name })} {t("rail.makeHomeDataStays", { name: server.name })}</li>}

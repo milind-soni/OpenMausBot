@@ -231,7 +231,7 @@ it("coordinates a lead and its specialist from ordinary chat, returns to Clive, 
   for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools).not.toContain(alias);
   const chiefTools = f.evidence()[0].evidence[0].result.tools;
   const selfThread = chiefTools.find((tool: any) => tool.name === "start_thread");
-  expect(selfThread.description).toContain("separate job on yourself");
+  expect(selfThread.description).toContain("Opens a job on yourself");
   expect(selfThread.inputSchema.properties.bot_id).toBeUndefined();
   expect(bots.find((bot: any) => bot.id === f.lead.id).tasks.find((task: any) => task.threadId === receipt.threadRef.threadId).openedBy)
     .toMatchObject({ botId: f.chief.id, name: "Clive" });
@@ -784,7 +784,7 @@ it("continues one recipient thread for every follow-up from the same conversatio
   expect(first.title).toBe("@Clive · work");
   expect(first.openedBy).toMatchObject({ botId: f.chief.id, name: "Clive", kind: "work", threadId: f.chief.activeTaskId });
   expect(first.closedBy).toMatchObject({ botId: f.chief.id });
-  expect(first).not.toHaveProperty("archivedAt");
+  expect(first.archivedAt).toBe(first.closedBy.at);
   await send("Now ask them to add the header row.");
   await send("Now ask them to document it.");
   const tasks = await leadTasks();

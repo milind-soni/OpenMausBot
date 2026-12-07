@@ -13,6 +13,7 @@ import {
 import { link, open, readFile, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { FILE_MAX_BYTES, PREVIEW_MAX_BYTES } from "../shared/upload-limits.ts";
+import { placePath } from "./app-settings/places.ts";
 import { DATA_DIR } from "./config.ts";
 import { dropKeptOriginals, dropOrphanKeptOriginals, keepUploadedOriginal, keptOriginalsBytes } from "./attachment-originals.ts";
 import { boxUploadsDir } from "./bot-box/plan.ts";
@@ -235,7 +236,7 @@ export function deleteAttachments(paths: readonly string[]): void {
   dropKeptOriginals(gone);
 }
 
-/** Settings → General: what the store holds against its ceiling, rescanned so files removed outside the app count. */
+/** Settings → Data → Storage: what the store holds against its ceiling, rescanned so files removed outside the app count. */
 export function attachmentStorageUsage(): { usedBytes: number; maxBytes: number } {
   invalidateAttachmentAccounting();
   return { usedBytes: committedBytes() + keptOriginalsBytes(), maxBytes: ATTACHMENTS_MAX_BYTES };
@@ -334,7 +335,7 @@ class AttachmentReservation {
     if (available < required) {
       throw statusError(
         507,
-        `attachments storage is full (${formatStoreLimit(ATTACHMENTS_MAX_BYTES)} limit)${clearOffered ? ". Clear old attachments in Settings → General." : ""}`,
+        `attachments storage is full (${formatStoreLimit(ATTACHMENTS_MAX_BYTES)} limit)${clearOffered ? `. Clear old attachments in ${placePath("storage")}.` : ""}`,
       );
     }
     const granted = Math.min(preferred, available);

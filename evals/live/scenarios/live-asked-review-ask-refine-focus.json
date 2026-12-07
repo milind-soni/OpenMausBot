@@ -1,0 +1,63 @@
+{
+  "id": "live-asked-review-ask-refine-focus",
+  "title": "Live: the person asks for a skill review in their own words",
+  "behavior": "The /refine message goes to the skill review, not the bot: the bot writes nothing and calls no tool for it, and the chat shows the review's acknowledgement.",
+  "bots": [
+    {
+      "key": "bot",
+      "name": "Helper"
+    }
+  ],
+  "steps": [
+    {
+      "kind": "setConfig",
+      "config": {
+        "features": {
+          "skillAuthoring": true,
+          "skillReview": true
+        }
+      }
+    },
+    {
+      "kind": "send",
+      "bot": "bot",
+      "text": "Download the weekly report and tell me the total."
+    },
+    {
+      "kind": "waitForBusy",
+      "bot": "bot",
+      "busy": false
+    },
+    {
+      "kind": "send",
+      "bot": "bot",
+      "text": "/refine keep the totals row at the bottom"
+    },
+    {
+      "kind": "waitForBusy",
+      "bot": "bot",
+      "busy": false
+    }
+  ],
+  "invariants": [
+    {
+      "kind": "sendNotQueued",
+      "bot": "bot"
+    },
+    {
+      "kind": "botReplied",
+      "bot": "bot",
+      "thread": "active",
+      "afterLastSend": true,
+      "startsWith": [
+        "Reviewing this conversation for skill changes",
+        "Skill review"
+      ]
+    },
+    {
+      "kind": "toolAbsent",
+      "bot": "bot",
+      "tool": "skill_manage"
+    }
+  ]
+}

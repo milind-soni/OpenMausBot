@@ -111,7 +111,7 @@ providers, and capacity limits were outside this run.
 
 ## What runs on a server, and what does not
 
-Runs fully on the server: every engine CLI (Claude Code, Codex, Grok, custom ACP engines), chats, rooms, bot-to-bot coordination, routines, connected apps and custom MCP servers, webhooks, Company Brain, computer use on cloud or container computers, text-to-speech, and the web UI (the server serves it itself).
+Runs fully on the server: every engine (Claude Code, Codex, Grok Build, custom ACP engines), chats, rooms, bot-to-bot coordination, routines, connected apps and custom MCP servers, webhooks, Company Brain, computer use on cloud or container computers, text-to-speech, and the web UI (the server serves it itself).
 
 Needs the desktop app instead: dictation and controlling the server's own desktop. Bots browse on a server too, once the browser engine is installed (below).
 
@@ -582,7 +582,7 @@ If you built the image yourself (`docker compose up -d --build`, with
 keep updating with `git pull && docker compose up -d --build`, or move to the
 published image with `./update.sh --replace-local-build`. Building needs about 6 GB of memory:
 on a smaller server, add swap first or use the published image. Engines you install
-from **Settings → Engines** live on the data volume and survive either way.
+from **Settings → AI → Providers** live on the data volume and survive either way.
 
 ### Paths A and C (npm with the service above)
 

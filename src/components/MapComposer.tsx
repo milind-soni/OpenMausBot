@@ -9,7 +9,7 @@ import { mapDelivery, mapMessageTargets, sentToSummary } from "@/lib/map-compose
 import { api } from "@/state/api";
 import { imeComposing, sendsMessage, useSendKey } from "@/lib/send-key";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { MentionMenu, type MentionChoice } from "./MentionMenu";
+import { inMentionSections, MentionMenu, type MentionChoice } from "./MentionMenu";
 import { MentionTextarea } from "./MentionTextarea";
 import { useMenuMotion } from "./MenuMotion";
 import { randomUuid } from "@/lib/random-uuid";
@@ -50,7 +50,7 @@ export function MapComposer({ bots, teams, onTagged, onSent }: {
       ...teams.filter((team) => team.count > 0).map((team) => ({ id: `team:${team.key}`, name: team.name, team: { count: team.count } })),
       ...visible.map((bot) => ({ id: bot.id, name: bot.name, bot })),
     ];
-    return mentionChoicesForQuery(pool, mention.query);
+    return inMentionSections(mentionChoicesForQuery(pool, mention.query));
   }, [mention, dismissedAt, visible, teams]);
   const pickerOpen = choices.length > 0;
   const motion = useMenuMotion(pickerOpen);
@@ -111,8 +111,7 @@ export function MapComposer({ bots, teams, onTagged, onSent }: {
           <button aria-label={t("common.close")} className="ml-auto rounded p-0.5 hover:bg-control" onClick={() => setSent(null)}><X size={12} /></button>
         </p>}
         <div className="relative flex items-end gap-2 rounded-2xl bg-composer px-3 py-2 shadow-lg ring-1 ring-composer-ring">
-          <MentionMenu listRef={listRef} motion={motion} choices={choices} highlight={highlight} everyoneCount={visible.length}
-            onPick={pick} onHighlight={setHighlight} />
+          <MentionMenu listRef={listRef} motion={motion} choices={choices} highlight={highlight} onPick={pick} onHighlight={setHighlight} />
           <MentionTextarea inputRef={inputRef} peers={[...visible, ...teams.map((team) => ({ name: team.name }))]} everyone
             aria-label={t("mapComposer.label")} placeholder={t("mapComposer.placeholder")} dir="auto" rows={1} value={text}
             className="block max-h-[9rem] min-h-6 w-full resize-none overflow-y-auto bg-transparent px-1 py-1 text-[15px] leading-6 placeholder:text-ink-secondary focus:outline-none"

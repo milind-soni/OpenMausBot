@@ -111,7 +111,7 @@ any chat model). Use **Test** to check it answers in time. Other chat models are
 one saved by hand with `openrouterApi: "chat"` still works. If OpenRouter's
 catalog cannot be loaded, Settings shows the curated list and says so. A model saved by id (`decider.openrouterModel`) is
 used even if the list does not carry it. **Test** shows how long the model took;
-above 1.5 seconds, rooms would fall back to the lead, so pick a faster one.
+above the effective room routing timeout, rooms fall back to the lead.
 
 ## What it decides today
 
@@ -133,7 +133,16 @@ message.
 
 @mentions, `@everyone`, team goals and the other responder modes never ask
 the decision model. The message is appended and the send returns straight away; the answer
-is awaited only when the room's turn starts, within 1.5 seconds.
+is awaited only when the room's turn starts, up to its room routing timeout.
+
+Settings has no timeout fields; the defaults fit each provider. To override
+one, set `decider.timeouts.roomRoutingMs` or `decider.timeouts.turnEffortMs`
+in `config.json`.
+Each takes whole milliseconds from 50 through 30,000. When omitted, each
+defaults to 5,000 ms on Workers AI and 1,500 ms on other providers. A longer
+timeout gives the model more time to decide but can delay the first reply.
+If Auto effort times out, the turn sends no effort. A Codex thread or live
+Grok session keeps the effort from the last turn that set one.
 
 A reply whose speaker the decision model picked shows a small line under it:
 *Picked by Jev · 94%*, *Picked by OpenRouter · 94%* or

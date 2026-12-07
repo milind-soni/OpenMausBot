@@ -32,7 +32,9 @@ function runInBox(request: Omit<BoxRequest, "command" | "args" | "cwd">, script:
 describe.skipIf(!available)(`engine homes in a real box (${available ? "bubblewrap works here" : `skipped: ${detection.reason}`})`, () => {
   const homed = homedSpawn({ HOME: serverHome, PATH: "/usr/bin:/bin" }, { dataDir, serverHome, home: owner });
   beforeAll(() => {
-    put(join(serverHome, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "tok-1" } }));
+    put(join(serverHome, ".codex", "auth.json"), JSON.stringify({ tokens: { access_token: "tok-1" } }));
+    put(join(serverHome, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "subscription-of-nobody-here" } }));
+    put(join(bob, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "bobs-own-subscription" } }));
     put(join(serverHome, ".claude", "projects", "legacy", "0a1b2c3d-0000-4222-8333-444455556666.jsonl"), "the shared home's lighthouse");
     put(join(owner, ".claude", "projects", "p", "owner-session.jsonl"), "the owner's own");
     put(join(bob, ".claude", "projects", "p", "bob-session.jsonl"), "bob's secret is sardine");
@@ -45,12 +47,13 @@ describe.skipIf(!available)(`engine homes in a real box (${available ? "bubblewr
     `cat "${join(bob, ".claude", "projects", "p", "bob-session.jsonl")}" 2>/dev/null || echo BOB-UNREADABLE`,
     `ls -a "${engineHomesRoot(dataDir)}"`,
     `grep -rl lighthouse "${serverHome}" 2>/dev/null || echo SHARED-HOME-UNREADABLE`,
-    'cat "$HOME/.claude/.credentials.json"; echo',
-    'printf x > "$HOME/.claude/.next" && mv "$HOME/.claude/.next" "$HOME/.claude/.credentials.json" 2>/dev/null || echo RENAME-REFUSED',
-    `printf '%s' '{"claudeAiOauth":{"accessToken":"tok-refreshed"}}' > "$HOME/.claude/.credentials.json" && echo WROTE-IN-PLACE`,
+    'cat "$HOME/.claude/.credentials.json" 2>/dev/null || echo NO-CLAUDE-SIGN-IN',
+    'cat "$HOME/.codex/auth.json"; echo',
+    'printf x > "$HOME/.codex/.next" && mv "$HOME/.codex/.next" "$HOME/.codex/auth.json" 2>/dev/null || echo RENAME-REFUSED',
+    `printf '%s' '{"tokens":{"access_token":"tok-refreshed"}}' > "$HOME/.codex/auth.json" && echo WROTE-IN-PLACE`,
   ].join("\n");
 
-  it("a shell in the Owner's turn sees the Owner's home and the team's sign-in, never Bob's transcripts or the server's HOME", () => {
+  it("a shell in the Owner's turn sees the Owner's home and the team's sign-in, never Bob's transcripts, Bob's own Claude sign-in or the server's HOME", () => {
     const output = runInBox({ env: homed.env, home: homed.home, shared: homed.shared }, script);
     expect(output).toContain("owner-session.jsonl");
     expect(output).not.toContain("sardine");
@@ -58,12 +61,15 @@ describe.skipIf(!available)(`engine homes in a real box (${available ? "bubblewr
     expect(output).not.toContain(bob.slice(engineHomesRoot(dataDir).length + 1));
     expect(output).not.toContain("lighthouse");
     expect(output).toContain("SHARED-HOME-UNREADABLE");
-    expect(output).toContain('"accessToken":"tok-1"');
-    // Claude Code 2.1.294 renames a temp file over its credentials and writes in place where that is refused (EBUSY on a
-    // bind), so a refresh made in the box lands in the team's file.
+    expect(output).toContain('"access_token":"tok-1"');
+    // A Claude subscription sign-in is each person's own: neither the server's HOME's nor Bob's reaches the Owner's box.
+    expect(output).toContain("NO-CLAUDE-SIGN-IN");
+    expect(output).not.toContain("subscription-of-nobody-here");
+    expect(output).not.toContain("bobs-own-subscription");
+    // The team's file is bound: a rename over it is refused (EBUSY on a bind) and a write in place lands in the team's file.
     expect(output).toContain("RENAME-REFUSED");
     expect(output).toContain("WROTE-IN-PLACE");
-    expect(JSON.parse(readFileSync(join(serverHome, ".claude", ".credentials.json"), "utf8")).claudeAiOauth.accessToken).toBe("tok-refreshed");
+    expect(JSON.parse(readFileSync(join(serverHome, ".codex", "auth.json"), "utf8")).tokens.access_token).toBe("tok-refreshed");
   }, 60_000);
 
   it("an engine that renames its refresh into its sign-in folder (kimi-code 2.5.2) writes the team's sign-in from the box", () => {

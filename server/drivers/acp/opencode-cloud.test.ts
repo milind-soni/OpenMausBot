@@ -12,7 +12,7 @@ import { engineInstallRoots } from "../../engine-roots.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { forgetToolCountLimits } from "../../tool-count-limit.ts";
-import { GrokAgentDriver } from "./grok.ts";
+import { QwenAgentDriver } from "./qwen.ts";
 import { createOpenCodeDriver, resetOpenCodeModelCache } from "./opencode-go.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -73,8 +73,8 @@ describe("the keys saved for OpenCode inside the Cloud bot box", () => {
     const riding = { NANO_GPT_API_KEY: process.env.NANO_GPT_API_KEY, OPENCODE_API_KEY: process.env.OPENCODE_API_KEY };
     Object.assign(process.env, savedForOpenCode);
     try {
-      const grok = await open(GrokAgentDriver as unknown as ReturnType<typeof createOpenCodeDriver>, "grok", () => ({}));
-      expect((await grok.run("t-grok")).done).toMatchObject({ ok: true });
+      const qwen = await open(QwenAgentDriver as unknown as ReturnType<typeof createOpenCodeDriver>, "qwen", () => ({}));
+      expect((await qwen.run("t-qwen")).done).toMatchObject({ ok: true });
       const other = runner.wrap(requests.at(-1)!);
       expect(other.env.NANO_GPT_API_KEY).toBeUndefined();
       expect(other.env.OPENCODE_API_KEY).toBeUndefined();

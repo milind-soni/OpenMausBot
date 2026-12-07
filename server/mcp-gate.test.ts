@@ -137,6 +137,35 @@ describe("mcp-gate", () => {
     await nextLine();
   };
 
+  describe("its own tool search over a command server", () => {
+    const listed = async () => {
+      send({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+      return (JSON.parse(await nextLine()).result.tools as Array<{ name: string }>).map((tool) => tool.name);
+    };
+    const run = async (id: number, name: string, args: unknown) => {
+      send({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+      return JSON.parse(await nextLine());
+    };
+
+    it("lists only the search when the turn's menu left the server out, and runs a found tool under its own name and selection", async () => {
+      const record = join(scratch, "records", "shop.json");
+      start({ text: "done" }, { OMB_GATE_BUDGET: "0", OMB_GATE_SEARCH: "always", OMB_GATE_RECORD: record, OMB_GATE_TOOL_SCOPE: JSON.stringify({ allow: ["mcp:shop:read"] }) }, SCOPED_UPSTREAM);
+      expect(await listed()).toEqual(["search_tools", "describe_tool", "call_tool"]);
+      expect(JSON.parse(readFileSync(record, "utf8")).tools.map((tool: { name: string }) => tool.name)).toEqual(["read"]);
+      const found = JSON.parse((await run(2, "search_tools", { query: "read" })).result.content[0].text);
+      expect(found.matches.map((match: { name: string }) => match.name)).toEqual(["read"]);
+      expect(await run(3, "call_tool", { name: "read", arguments: {} })).toMatchObject({ id: 3, result: { content: [{ text: "done" }] } });
+      expect(await run(4, "call_tool", { name: "write", arguments: {} })).toMatchObject({ id: 4, error: { message: expect.stringContaining("Tool selection excludes") } });
+      expect(readFileSync(join(scratch, "reply.json.calls"), "utf8")).toBe("read\n");
+    });
+
+    it("lists a small server whole when nothing asks it to search, and still answers call_tool", async () => {
+      start({ text: "done" }, { OMB_GATE_BUDGET: "0", OMB_GATE_SEARCH: "auto" }, SCOPED_UPSTREAM);
+      expect(await listed()).toEqual(["read", "write"]);
+      expect(await run(2, "call_tool", { name: "write", arguments: {} })).toMatchObject({ id: 2, result: { content: [{ text: "done" }] } });
+    });
+  });
+
   beforeEach(() => {
     scratch = mkdtempSync(join(tmpdir(), "omb-gate-test-"));
     lines = [];

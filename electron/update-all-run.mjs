@@ -3,10 +3,14 @@
 // descriptor reports the `latest` that server named itself.
 import { allowedServerOrigin } from "./server-address.mjs";
 
-/** `giveUpMs`: how long a server may stay unreachable, the two hours a server itself gives a run before calling it cut off. */
-export const UPDATE_ALL = Object.freeze({ pollMs: 4_000, timeoutMs: 15_000, giveUpMs: 2 * 60 * 60_000 });
+/** `giveUpMs`: how long a server may stay unreachable, the two hours a server itself gives a run before calling it cut off.
+ * `waitMs`: how long a machine may stay busy (a chat answering, an engine in use) before it is left as it is. */
+export const UPDATE_ALL = Object.freeze({ pollMs: 4_000, timeoutMs: 15_000, giveUpMs: 2 * 60 * 60_000, waitMs: 2 * 60 * 60_000 });
 
 const STATUS = "/api/updates/server";
+const ENGINES = "/api/updates/engines";
+const HOLD = "/api/updates/hold";
+const ENGINE_STATES = new Set(["current", "behind", "updating", "updated", "waiting", "failed"]);
 const DESCRIPTOR = "/.well-known/openmausbot/environment";
 const FAILED_RUNS = new Set(["rolled-back", "rollback-failed", "not-changed", "not-started"]);
 /** The desktop's clock and a server's may differ; a run asked for this long before a request with no answer is older. */
@@ -15,6 +19,8 @@ const WANTED_APP = new Set(["downloading", "preparing", "downloaded"]);
 
 const readJson = (response) => response.json().catch(() => null);
 const isCheck = (body) => typeof body?.current === "string" && typeof body?.available === "boolean";
+const isEngines = (body) => typeof body?.running === "boolean" && typeof body.activeTurns === "number" && Array.isArray(body.engines)
+  && body.engines.every((row) => typeof row?.name === "string" && typeof row.current === "string" && ENGINE_STATES.has(row.state));
 const isStatus = (body) => typeof body?.mode === "string" && typeof body?.current === "string";
 
 function serverClient(origin, fetchImpl, timeoutMs) {
@@ -37,6 +43,32 @@ function serverClient(origin, fetchImpl, timeoutMs) {
     async post() {
       const response = await send(STATUS, { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
       return { status: response.status, body: (await readJson(response)) ?? {} };
+    },
+    /** Update all's engine answer (`{ running, activeTurns, engines }`); null on a server without it, or with no answer. */
+    async engines({ fresh = false, press = false } = {}) {
+      try {
+        const response = await send(`${ENGINES}${fresh ? "?fresh=1" : ""}`, press ? { method: "POST", body: "{}", headers: { "content-type": "application/json" } } : {});
+        const body = response.ok ? await readJson(response) : null;
+        return isEngines(body) ? body : null;
+      } catch {
+        return null;
+      }
+    },
+    /** Takes (or renews) the server's restart hold for Update all, or lets it go with `release`: `{ held: true }`,
+     * `{ busy }` while work runs there, `{ heldBy }` while another updater holds it, `{ unsupported: true }` on a server
+     * older than the hold (it restarts as it always did), and null with no answer. */
+    async hold({ release = false } = {}) {
+      try {
+        const response = await send(HOLD, { method: release ? "DELETE" : "POST", body: JSON.stringify({ by: "update-all" }), headers: { "content-type": "application/json" } });
+        if (response.status === 404 || response.status === 405) return { unsupported: true };
+        const body = await readJson(response);
+        if (response.ok && typeof body?.held === "boolean") return { held: body.held };
+        if (response.status === 409 && typeof body?.busy === "number") return { busy: body.busy };
+        if (response.status === 409 && typeof body?.heldBy === "string") return { heldBy: body.heldBy };
+        return null;
+      } catch {
+        return null;
+      }
     },
     /** The version the server's public descriptor reports now: the read-back that confirms an update. */
     async version() {
@@ -62,13 +94,14 @@ export async function surveyServer(origin, fetchImpl, { fresh = false, timeoutMs
   try {
     const checked = await server.send(`/api/updates/check${fresh ? "?fresh=1" : ""}`);
     if (checked.status === 401 || checked.status === 403) return { reach: "signed-out" };
-    if (checked.status === 404) return { reach: "ok", check: null, status: null, adminOnly: false };
+    const engines = await server.engines({ fresh });
+    if (checked.status === 404) return { reach: "ok", check: null, status: null, adminOnly: false, engines };
     const check = checked.ok ? await readJson(checked) : null;
     if (!isCheck(check)) return { reach: "unreachable" };
     const answered = await server.send(STATUS);
     const body = await readJson(answered);
-    if (answered.status === 403 && body?.code === "admin_only") return { reach: "ok", check, status: null, adminOnly: true };
-    return { reach: "ok", check, status: answered.ok && isStatus(body) ? body : null, adminOnly: false };
+    if (answered.status === 403 && body?.code === "admin_only") return { reach: "ok", check, status: null, adminOnly: true, engines };
+    return { reach: "ok", check, status: answered.ok && isStatus(body) ? body : null, adminOnly: false, engines };
   } catch {
     return { reach: "unreachable" };
   }
@@ -96,6 +129,17 @@ export function serverPlan(survey, now = Date.now()) {
   return { updates: true, ...by, activeTurns: status.activeTurns ?? 0 };
 }
 
+/** The engines Update all updates on a machine: each one behind its newest, or that failed or waited last time. */
+export function enginesPlan(answer) {
+  return (answer?.engines ?? []).filter((row) => row.state !== "current" && row.state !== "updated" && row.latest)
+    .map(({ driverKind, name, current, latest }) => ({ driverKind, name, current, latest }));
+}
+
+/** One look at this computer's own server: only its engines, as the app itself updates through its own updater. */
+export async function surveyEngines(origin, fetchImpl, { fresh = false, timeoutMs = UPDATE_ALL.timeoutMs } = {}) {
+  return serverClient(origin, fetchImpl, timeoutMs).engines({ fresh });
+}
+
 /** Whether this app takes part: an update it is downloading or has downloaded. `handoff`: it finishes in a terminal. */
 export function appPlan(state) {
   if (!state || !WANTED_APP.has(state.status)) return null;
@@ -114,12 +158,16 @@ const deferred = () => {
  * updater (it took the request, or dropped the connection as it restarts). `onChange(view)` gets every new view.
  *
  * Row phases: `waiting` (this app, until the servers are handed off), `updating`, `restarting` (no answer while it
- * restarts), `done` (`version` read back), `handed-off` (this app's command is in a terminal), `failed` (`failure`).
+ * restarts), `done` (`version` read back), `handed-off` (this app's command is in a terminal), `failed` (`failure`),
+ * `turns` (a machine, while `turns` chats still answer there before it restarts), `engines-waiting` (a machine's engine is
+ * in use). Nothing restarts until its machine confirms no chat answers there; a machine that cannot is left as it is.
  */
-export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () => {}, now = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), pollMs = UPDATE_ALL.pollMs, giveUpMs = UPDATE_ALL.giveUpMs, timeoutMs = UPDATE_ALL.timeoutMs }) {
+export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () => {}, now = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), pollMs = UPDATE_ALL.pollMs, giveUpMs = UPDATE_ALL.giveUpMs, waitMs = UPDATE_ALL.waitMs, timeoutMs = UPDATE_ALL.timeoutMs }) {
   let rows = {};
   let running = null;
+  let local = null;
   const tasks = new Map();
+  const engineTasks = new Map();
 
   const view = () => ({ running: Boolean(running), rows: structuredClone(rows) });
   const set = (id, patch) => {
@@ -130,11 +178,15 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
     rows = { ...rows, [id]: next };
     onChange(view());
   };
+  const clear = (id) => {
+    rows = Object.fromEntries(Object.entries(rows).filter(([key]) => key !== id));
+    onChange(view());
+  };
   const finish = (id, version) => set(id, { phase: "done", version });
   const fail = (id, failure) => set(id, { phase: "failed", failure });
 
   async function updateServer({ id, origin, latest }, handOff) {
-    set(id, { phase: "updating", latest, version: undefined });
+    set(id, { phase: "updating", latest, version: undefined, turns: undefined });
     const server = serverClient(origin, fetchImpl, timeoutMs);
     const askedAt = now();
     let ours = null;
@@ -154,7 +206,7 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
       // No answer: the server may already be stopping for the update. It is followed as if it had said so.
     }
     const isOurs = (run) => Boolean(run) && (ours !== null ? run.at === ours : run.at >= askedAt - CLOCK_SLACK_MS);
-    let downSince = null;
+    let downSince = null, wentDown = false;
     for (;;) {
       await sleep(pollMs);
       const status = await server.status();
@@ -162,12 +214,14 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
         handOff();
         if (rows[id]?.phase !== "restarting") set(id, { phase: "restarting" });
         downSince ??= now();
+        wentDown = true;
         const version = await server.version();
         if (version === latest) return finish(id, version);
         if (now() - downSince >= giveUpMs) return fail(id, { why: "not-back" });
         continue;
       }
       downSince = null;
+      if (!wentDown) void server.hold();
       const run = isOurs(status.run) ? status.run : null;
       if (run?.outcome === "running") handOff();
       if (run && FAILED_RUNS.has(run.outcome)) return fail(id, { why: "run", status });
@@ -181,6 +235,80 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
     }
   }
 
+  /** True once a machine's engines are all current; `engines-waiting` while one is in use (pressed again once its chats
+   * end), and `failed` when one fails, the machine gives no answer, or it stays in use past `waitMs`. */
+  async function updateEngines(id, origin) {
+    const key = `engines:${id}`;
+    set(key, { phase: "updating" });
+    const server = serverClient(origin, fetchImpl, timeoutMs);
+    const until = now() + waitMs;
+    let answer = await server.engines({ press: true });
+    for (;;) {
+      if (!answer) {
+        fail(key, { why: "unreachable" });
+        return false;
+      }
+      if (!answer.running) {
+        const left = answer.engines.filter((row) => row.state !== "current" && row.state !== "updated");
+        const failed = left.find((row) => row.state === "failed");
+        if (failed) {
+          fail(key, { why: "engine", engine: failed.name, ...(failed.reason ? { reason: failed.reason.slice(0, 200) } : {}) });
+          return false;
+        }
+        if (!left.length) {
+          finish(key, undefined);
+          return true;
+        }
+        if (rows[key]?.phase !== "engines-waiting" || rows[key].turns !== answer.activeTurns) set(key, { phase: "engines-waiting", turns: answer.activeTurns });
+      }
+      if (now() >= until) {
+        fail(key, { why: "chats" });
+        return false;
+      }
+      await sleep(pollMs);
+      answer = await server.engines({ press: !answer.running && answer.activeTurns === 0 });
+    }
+  }
+
+  function enginesTask(id, origin) {
+    const done = updateEngines(id, origin).catch(() => {
+      fail(`engines:${id}`, { why: "failed" });
+      return false;
+    });
+    engineTasks.set(id, done);
+    return done;
+  }
+
+  /** The chats answering on a server now: its engine answer's count, else (a saved server older than that answer) its
+   * update status's; null with neither. */
+  async function activeTurnsAt(server, own) {
+    const answer = await server.engines();
+    if (answer || own) return answer?.activeTurns ?? null;
+    const status = await server.status();
+    return typeof status?.activeTurns === "number" ? status.activeTurns : null;
+  }
+
+  /** True only once `origin` confirms no chat answers there and holds its restart, so no new chat starts before it; false
+   * when it cannot say, or is still busy after `waitMs`. `"no-hold"`: a server older than the hold, which cannot keep a new
+   * chat from starting; with `anyway` (the person chose to go ahead) its count of zero is enough, as before the hold. */
+  async function chatsDone(id, origin, anyway = false) {
+    if (!origin) return false;
+    const server = serverClient(origin, fetchImpl, timeoutMs);
+    const until = now() + waitMs;
+    for (;;) {
+      let turns = await activeTurnsAt(server, id === "app");
+      if (turns === 0) {
+        const hold = await server.hold();
+        if (hold?.held) return true;
+        if (hold?.unsupported) return anyway ? true : "no-hold";
+        turns = hold?.busy ?? (hold?.heldBy ? 1 : null);
+      }
+      if (turns === null || now() >= until) return false;
+      if (rows[id]?.phase !== "turns" || rows[id].turns !== turns) set(id, { phase: "turns", turns });
+      await sleep(pollMs);
+    }
+  }
+
   async function confirmCurrent(id, origin) {
     const version = await serverClient(origin, fetchImpl, timeoutMs).version();
     const latest = rows[id]?.latest;
@@ -188,9 +316,24 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
     else fail(id, { why: version ? "mismatch" : "unreachable", ...(version ? { version } : {}) });
   }
 
+  /** Lets a machine's restart hold go once its update failed, so its chats start again before the hold runs out. */
+  const releaseIfFailed = (id, origin) => {
+    if (rows[id]?.phase === "failed" && origin) void serverClient(origin, fetchImpl, timeoutMs).hold({ release: true });
+  };
+
   function serverTask(server) {
     const gate = deferred();
-    const done = updateServer(server, gate.resolve).catch(() => fail(server.id, { why: "failed" })).finally(gate.resolve);
+    const engines = engineTasks.get(server.id);
+    clear(server.id);
+    const update = async () => {
+      if (engines && !(await engines)) return fail(server.id, { why: "engines" });
+      const done = await chatsDone(server.id, server.origin, server.anyway === true);
+      if (done === "no-hold") return fail(server.id, { why: "no-hold" });
+      if (!done) return fail(server.id, { why: "chats" });
+      await updateServer(server, gate.resolve);
+      void serverClient(server.origin, fetchImpl, timeoutMs).hold({ release: true });
+    };
+    const done = update().catch(() => fail(server.id, { why: "failed" })).finally(gate.resolve);
     tasks.set(server.id, { server, gate: gate.promise, done });
     return done;
   }
@@ -210,32 +353,39 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
   });
 
   async function updateApp() {
-    set("app", { phase: "updating" });
+    set("app", { phase: "updating", turns: undefined });
     if (!WANTED_APP.has(app.state()?.status)) await app.check();
     const ready = await appStateWhere((state) => state.status !== "downloading" && state.status !== "preparing" && state.status !== "checking");
     if (ready.status !== "downloaded") return fail("app", { why: "download" });
-    set("app", { phase: "restarting", latest: ready.version ?? undefined });
+    if ((await chatsDone("app", local)) !== true) return fail("app", { why: "chats" });
+    set("app", { phase: "restarting", latest: ready.version ?? undefined, turns: undefined });
     app.install();
     const after = await appStateWhere((state) => state.status === "error" || state.status === "handed-off" || state.status === "downloaded");
     if (after.status === "handed-off") return set("app", { phase: "handed-off" });
-    return fail("app", { why: "install" });
+    fail("app", { why: "install" });
+    releaseIfFailed("app", local);
   }
 
   async function appTask() {
     set("app", { phase: "waiting" });
     await Promise.all([...tasks.values()].map((task) => task.gate));
+    await engineTasks.get("here");
     await updateApp().catch(() => fail("app", { why: "install" }));
   }
 
   return {
     view,
-    /** `servers`: `{ id, origin, latest }` for each server its plan updates; `withApp`: this app too, last. A start
-     * while a run is going joins it. */
-    start({ servers, withApp }) {
+    /** `servers`: `{ id, origin, latest }` for each server its plan updates; `withApp`: this app too, last. `engines`:
+     * `{ id, origin }` for each machine whose engines update first (`id` "here" for this computer, whose `origin` is also
+     * where this app reads its running chats). A start while a run is going joins it. */
+    start({ servers, withApp, engines = [], here = null }) {
       if (running) return view();
       rows = {};
       tasks.clear();
-      const jobs = servers.map(serverTask);
+      engineTasks.clear();
+      local = here;
+      const jobs = engines.map(({ id, origin }) => enginesTask(id, origin));
+      jobs.push(...servers.map(serverTask));
       if (withApp && app) jobs.push(appTask());
       running = Promise.allSettled(jobs).then(() => { running = null; onChange(view()); });
       onChange(view());
@@ -243,7 +393,7 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
     },
     /** Tries one failed row again: this app with `id` "app", or a server with `next` from a fresh look: its new
      * `{ origin, latest }`; `{ origin, current: true }` when it says it is up to date, settled by reading its version back;
-     * or the `{ failure }` it gives when it no longer updates. */
+     * or the `{ failure }` it gives when it no longer updates. A machine's engines (`engines:<id>`) take `{ origin }`. */
     retry(id, next) {
       if (rows[id]?.phase !== "failed") return view();
       if (next?.failure) {
@@ -251,8 +401,9 @@ export function createUpdateAll({ fetch: fetchImpl, app = null, onChange = () =>
         return view();
       }
       const job = id === "app" ? (app ? updateApp().catch(() => fail("app", { why: "install" })) : null)
+        : id.startsWith("engines:") ? (next?.origin ? enginesTask(id.slice("engines:".length), next.origin) : null)
         : next?.origin && next.current ? confirmCurrent(id, next.origin).catch(() => fail(id, { why: "failed" }))
-        : next?.origin && next.latest ? serverTask({ id, origin: next.origin, latest: next.latest }) : null;
+        : next?.origin && next.latest ? serverTask({ id, origin: next.origin, latest: next.latest, anyway: rows[id]?.failure?.why === "no-hold" }) : null;
       if (!job) return view();
       const all = running ?? Promise.resolve();
       running = Promise.allSettled([all, job]).then(() => { running = null; onChange(view()); });

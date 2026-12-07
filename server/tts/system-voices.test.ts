@@ -55,6 +55,10 @@ describe("Windows' own voices", () => {
     expect(Buffer.from(encoded, "base64").toString("utf16le")).toContain("GetInstalledVoices()");
   });
 
+  it("list nothing when PowerShell fails", async () => {
+    expect(await listSystemVoices(async () => { throw new Error("blocked"); }, "win32")).toEqual([]);
+  });
+
   it("speak text that looks like code as words: the text and voice reach PowerShell in a file, never on its command line", async () => {
     const text = `'; Remove-Item C:\\ -Recurse; "$(whoami)" ‘quoted’ — olá`;
     let request: { text: string; voice: string; out: string } | undefined;

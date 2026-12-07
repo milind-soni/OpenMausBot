@@ -167,10 +167,22 @@ export function keyedStable(turn: Pick<SendTurnInput, "systemStable" | "systemRo
   return stable !== undefined && roster ? stable.replace(roster, "") : stable;
 }
 
+export const ROSTER_CONTEXT_NOTE_PREFIX =
+  "The team roster changed since this session started. It replaces the roster in your instructions:";
+
+export const ROSTER_CONTEXT_CLEARED_NOTE =
+  "The team roster in your instructions is out of date: it has no members now.";
+
+export function rosterContextNote(roster: string, hadRoster: boolean): string {
+  const text = roster.trim();
+  if (text) return `${ROSTER_CONTEXT_NOTE_PREFIX}\n\n${text}`;
+  return hadRoster ? ROSTER_CONTEXT_CLEARED_NOTE : "";
+}
+
 /** The team roster as it is now, before `text`, when it differs from what the process last had (`had`). */
 export function withRosterNote(text: string, roster: string, had: string): string {
   if (roster === had) return text;
-  const note = `<system-reminder>\n${roster.trim() ? `The team roster changed since this session started. It replaces the roster in your instructions:\n\n${roster.trim()}` : "The team roster in your instructions is out of date: it has no members now."}\n</system-reminder>`;
+  const note = `<system-reminder>\n${roster.trim() ? `${ROSTER_CONTEXT_NOTE_PREFIX}\n\n${roster.trim()}` : ROSTER_CONTEXT_CLEARED_NOTE}\n</system-reminder>`;
   return text ? `${note}\n\n${text}` : note;
 }
 

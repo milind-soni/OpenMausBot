@@ -43,6 +43,20 @@ describe("buildSrcdoc", () => {
     expect(buildSrcdoc({ html: "<p>x</p>", csp: CSP })).not.toContain("mausbot");
   });
 
+  it.each([
+    ["bot page", (html: string) => buildSrcdoc({ html, csp: CSP, botHelper: true })],
+    ["published page", (html: string) => publishedBotHtml(html)],
+  ])("a %s gets a sans, smoothed base ahead of its own CSS, at zero specificity", (_name, build) => {
+    const doc = build("<style>body{font-family:Georgia}</style><p>x</p>");
+    const base = doc.indexOf(":where(body){font-family:var(--font-sans);line-height:1.385");
+    expect(base).toBeGreaterThan(-1);
+    expect(doc.indexOf("-webkit-font-smoothing:antialiased")).toBeGreaterThan(-1);
+    expect(base).toBeLessThan(doc.indexOf("body{font-family:Georgia}"));
+    const rules = APP_THEME_STYLE.replace(/:root\{[^}]*\}/, "").match(/[^{}]+(?=\{)/g) ?? [];
+    expect(rules.length).toBeGreaterThan(0);
+    for (const selector of rules) expect(selector).toMatch(/^:where\([a-z]+\)$/);
+  });
+
   it("keeps the helper free of anything that would end its script element", () => {
     expect(APP_HELPER_SOURCE).not.toMatch(/<\/script/i);
     expect(APP_ROOM_HELPER_SOURCE).not.toMatch(/<\/script/i);

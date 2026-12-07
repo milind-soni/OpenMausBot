@@ -1,0 +1,13 @@
+# syntax=docker/dockerfile:1
+# Built from connector/ alone: docker build -f connector/Dockerfile.rust -t omb-connector-rust connector/
+FROM rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86 AS build
+WORKDIR /app/rust
+COPY rust/Cargo.toml rust/Cargo.lock ./
+COPY rust/src ./src
+RUN cargo build --release --locked
+
+# No shell, no package manager, no Node runtime. Root-owned binary in distroless nonroot.
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+COPY --from=build /app/rust/target/release/omb-connector /usr/local/bin/omb-connector
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/omb-connector"]

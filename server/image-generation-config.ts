@@ -28,11 +28,15 @@ export const imageGenConfigSchema = z.object({
   customModel: imageModelIdSchema.optional(),
 });
 /** A patch from an older client names one `provider`; it becomes the base, so only `primary` decides it. */
-export const imageGenPatchSchema = imageGenConfigSchema.extend({ primary: savedImageSlotSchema.optional(), fallback: savedImageSlotSchema.nullable().optional(), customModel: savedModelIdSchema.optional() })
+/** `primary: null` (with `provider: null`) clears the person's base: Settings show Automatic again. */
+export const imageGenPatchSchema = imageGenConfigSchema.extend({
+  primary: savedImageSlotSchema.nullable().optional(), fallback: savedImageSlotSchema.nullable().optional(), customModel: savedModelIdSchema.optional(),
+  provider: imageGenConfigSchema.shape.provider.unwrap().nullable().optional(),
+})
   .transform(({ provider, customModel, ...patch }) => {
     const typed = [patch.primary, patch.fallback].find((slot) => slot?.provider === "custom" && slot.model)?.model;
     const remembered = typed ?? (provider && provider !== "custom" ? undefined : customModel);
-    const next = remembered === undefined ? patch : { ...patch, customModel: remembered };
+    const next = { ...remembered === undefined ? patch : { ...patch, customModel: remembered }, ...(provider === null ? { provider: null } : {}) };
     return !provider || patch.primary ? next : { ...next, primary: { provider } };
   });
 
@@ -44,7 +48,9 @@ const imageKeysOnly = z.object({ key: z.string().optional(), geminiKey: z.string
 /** Every key `imageProviderKey` reads (importing it here would loop back through config.ts). */
 function storedImageKeys(disk: Record<string, unknown>): string[] {
   const image = imageKeysOnly.parse(disk.imageGen ?? {});
-  return [image.key, image.geminiKey, image.customApiKey, keyed.parse(disk.xai ?? {}).key, keyed.parse(disk.openrouter ?? {}).key]
+  const connections = ["xai", "openrouter", "openai", "modelgo"].map((section) => keyed.parse(disk[section] ?? {}).key);
+  const speech = z.object({ geminiKey: z.string().optional() }).catch({}).parse(disk.tts ?? {}).geminiKey;
+  return [image.key, image.geminiKey, image.customApiKey, speech, ...connections]
     .map((key) => key?.trim() ?? "").filter(Boolean);
 }
 
@@ -71,4 +77,13 @@ export function keepKeysOutOfImageModels(disk: Record<string, unknown>, patch: z
     if (isKey(next.customModel)) delete next.customModel;
     disk.imageGen = next;
   };
+}
+
+/** The saved image settings with the keys the environment sets laid over them. */
+export function imageGenWithEnv(saved: ImageGenerationConfig | undefined, env: NodeJS.ProcessEnv = process.env): ImageGenerationConfig {
+  const cfg: ImageGenerationConfig = { ...saved };
+  if (env.OMB_OPENAI_IMAGE_KEY !== undefined) cfg.key = env.OMB_OPENAI_IMAGE_KEY;
+  if (env.OMB_CUSTOM_IMAGE_KEY !== undefined) cfg.customApiKey = env.OMB_CUSTOM_IMAGE_KEY;
+  if (env.OMB_GEMINI_IMAGE_KEY !== undefined) cfg.geminiKey = env.OMB_GEMINI_IMAGE_KEY;
+  return cfg;
 }

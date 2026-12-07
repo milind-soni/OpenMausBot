@@ -243,7 +243,7 @@ export function writeMemoryDoc(
   ensureWorkspace(botId);
   if (ref.kind === "log" || ref.kind === "thread") mkdirSync(join(workspaceDir(botId), ...relativeSegments(ref).slice(0, -1)), { recursive: true, mode: 0o700 });
   const absolute = resolveMemoryPath(botId, path);
-  const after = redactSecretsInText(text);
+  const after = redactSecretsInText(text, botId);
   const bytes = Buffer.byteLength(after, "utf8");
   if (bytes > MEMORY_FILE_MAX_BYTES) {
     throw new MemoryStoreError(

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "@/lib/activity-runs";
 import type { Message } from "@/state/store";
-import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, SIMPLE_BOT_BUBBLE, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
+import { BOT_BUBBLE_FINISH, joinedCorners, plainBotBubble, SIMPLE_BOT_BUBBLE, SIMPLE_BUBBLE_MAX, SIMPLE_STACKED, SIMPLE_USER_BUBBLE, simpleRowLayout } from "./chat-bubble";
 
 describe("simple row layout around routine messages", () => {
   it("never tucks an automation row under the bot message or card above it and keeps bubble joins broken", () => {
@@ -47,5 +47,9 @@ describe("a bot's bubble finish", () => {
     expect(plainBotBubble(true).split(" ")).toContain(BOT_BUBBLE_FINISH);
     expect(plainBotBubble(false).split(" ")).toEqual(expect.arrayContaining(["bg-card", BOT_BUBBLE_FINISH]));
     expect(SIMPLE_USER_BUBBLE.split(" ")).not.toContain(BOT_BUBBLE_FINISH);
+  });
+
+  it("caps Simple bubbles through the --chat-bubble-inset token so phone widths can tighten the end gutter", () => {
+    expect(SIMPLE_BUBBLE_MAX).toBe("max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct),calc(100%-var(--chat-bubble-inset,82px)))]");
   });
 });

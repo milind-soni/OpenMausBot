@@ -40,7 +40,7 @@ export interface SpeedReport {
   /** People's messages since this boot by how long they waited from being stored to their engine's turn starting, in
    * TURN_START_BUCKETS_MS order. */
   turnStarts: number[];
-  /** Event-loop stalls of a second or more since this process started, and the worst delay of the last 15 minutes, ms
+  /** Event-loop stalls of a second or more since this process started (those while it started apart), and the worst delay of the last 15 minutes, ms
    * (perf/loop-stalls.ts); null where no recorder runs. Read from the recorder's own minutes: nothing is measured here. */
   loop: LoopStallCounts | null;
 }

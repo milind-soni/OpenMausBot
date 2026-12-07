@@ -105,7 +105,7 @@ function writeRemoved(botId: string, removed: readonly string[]): void {
 
 /** Whether the folder a skill was brought in from no longer holds a SKILL.md: the copy here is all that is left. The
  * source is only asked whether its SKILL.md is a file; it is never read. */
-function sourceFolderGone(entry: ImportedSkillEntry): boolean {
+export function sourceFolderGone(entry: ImportedSkillEntry): boolean {
   if (!entry.origin) return true;
   // A workspace moved to another computer (a Cloud) never had the folder it was read from: that proves nothing gone.
   try {

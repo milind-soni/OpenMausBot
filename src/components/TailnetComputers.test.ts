@@ -24,7 +24,7 @@ const row = (state: Partial<CompanionState>, blocked: string | null = null) => r
 })).replaceAll("&#x27;", "'");
 const shared = { on: true, origin: "http://macmini.tail1234.ts.net:8799", https: false, problem: null };
 
-describe("the line under Your other computers", () => {
+describe("the line under Let my other computers connect", () => {
   it("says nothing while the share is off", () => {
     expect(tailnetShareLine(undefined)).toBeNull();
     expect(tailnetShareLine({ on: false, origin: null, https: false, problem: null })).toBeNull();
@@ -44,11 +44,11 @@ describe("the line under Your other computers", () => {
   });
 });
 
-describe("the Your other computers row", () => {
+describe("the Let my other computers connect row", () => {
   it("is there with Tailscale off: a switch that is off, and what it is for in plain words", () => {
     const off = row({ routes: { tailscale: tailscale(false) } as CompanionState["routes"] });
     expect(off).toContain('data-settings-block="computers"');
-    expect(off).toContain("Your other computers");
+    expect(off).toContain("Let my other computers connect");
     expect(off).toContain("Open this computer's bots from another computer signed in to the same Tailscale account. Needs Tailscale on both.");
     expect(off).not.toContain("tailnet");
     expect(off).toMatch(/role="switch"[^>]*aria-checked="false"/);

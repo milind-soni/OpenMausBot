@@ -96,16 +96,23 @@ describe("inMyFolderCwd", () => {
   const privateFolder = join(data, "task-workspaces", "bot", "thread");
 
   it("shares the sender's project folder outside a room unless asked not to", () => {
-    expect(inMyFolderCwd(undefined, true, project, data)).toEqual({ cwd: project });
-    expect(inMyFolderCwd(true, true, project, data)).toEqual({ cwd: project });
-    expect(inMyFolderCwd(false, true, project, data)).toEqual({});
+    expect(inMyFolderCwd(undefined, { outsideRoom: true, bridged: false }, project, data)).toEqual({ cwd: project });
+    expect(inMyFolderCwd(true, { outsideRoom: true, bridged: false }, project, data)).toEqual({ cwd: project });
+    expect(inMyFolderCwd(false, { outsideRoom: true, bridged: false }, project, data)).toEqual({});
   });
 
   it("hands off without a folder where there is nothing to share, even when asked for one", () => {
-    expect(inMyFolderCwd(undefined, false, project, data)).toEqual({});
-    expect(inMyFolderCwd(undefined, true, privateFolder, data)).toEqual({});
-    expect(inMyFolderCwd(true, false, project, data)).toEqual({});
-    expect(inMyFolderCwd(true, true, privateFolder, data)).toEqual({});
+    expect(inMyFolderCwd(undefined, { outsideRoom: false, bridged: false }, project, data)).toEqual({});
+    expect(inMyFolderCwd(undefined, { outsideRoom: true, bridged: false }, privateFolder, data)).toEqual({});
+    expect(inMyFolderCwd(true, { outsideRoom: false, bridged: false }, project, data)).toEqual({});
+    expect(inMyFolderCwd(true, { outsideRoom: true, bridged: false }, privateFolder, data)).toEqual({});
+  });
+
+  it("never shares the sender's folder with a teammate reached only across the department bridge", () => {
+    expect(inMyFolderCwd(undefined, { outsideRoom: true, bridged: true }, project, data)).toEqual({ ownFolder: true });
+    expect(inMyFolderCwd(true, { outsideRoom: true, bridged: true }, project, data)).toEqual({ ownFolder: true });
+    expect(inMyFolderCwd(false, { outsideRoom: true, bridged: true }, project, data)).toEqual({});
+    expect(inMyFolderCwd(true, { outsideRoom: true, bridged: true }, privateFolder, data)).toEqual({});
   });
 });
 

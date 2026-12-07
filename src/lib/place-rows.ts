@@ -18,11 +18,13 @@ import { t } from "./i18n";
 import { localizedTaskTitle } from "./task-title";
 import { plainPreviewText } from "../../shared/plain-preview";
 import { MAUS_COLOR_NAMES, type MausColor } from "./mascot";
-import { openOtherPlaceBot, usePlacesTogetherPart, type BotHome, type PlaceBotRow, type PlacesTogetherState } from "./places-together";
+import { openOtherPlaceBot, usePlacesTogetherPart, type BotHome, type OwnPlaceRow, type OwnPlaceState, type PlaceBotRow, type PlacesTogetherState } from "./places-together";
+import { isPlaceKey } from "../../shared/place-ids";
 import { openPlaceBot } from "./place-chat";
+import { listedPlaces, placeName, placesListed } from "./place-list";
 
 /** How a place is doing, as main last said. Asleep and waking are normal for a Cloud, never an error. */
-export type PlaceHealth = NonNullable<PlacesTogetherState["other"]>["state"];
+export type PlaceHealth = NonNullable<PlacesTogetherState["other"]>["state"] | OwnPlaceState;
 
 /** What kind of machine a place is: its icon, and its words where it has words of its own. */
 export type PlaceKind = "this-computer" | "my-cloud" | "own-server" | "home-computer";
@@ -50,6 +52,8 @@ export interface PlacedFrom {
   health: PlaceHealth;
   preview?: string;
   chat?: string;
+  /** Its place's own MausBot: first in its place's group. */
+  chief?: true;
 }
 
 export type PlacedBot = Bot & { placedFrom: PlacedFrom; lastAt?: number };
@@ -62,7 +66,7 @@ const known = <T extends string>(list: readonly string[], value: string | undefi
 
 /** A row of the other place as a bot of this list. It carries only what the row does: a name, a look, a state, a time
  * and its preview line; never a whole message, an engine or a setting of the other place. */
-export function placedBot(row: PlaceBotRow, health: PlaceHealth, place: Place = placeOfHome(row.home)): PlacedBot {
+export function placedBot(row: PlaceBotRow | OwnPlaceRow, health: PlaceHealth, place: Place = placeOfHome(row.home === "cloud" ? "cloud" : "computer")): PlacedBot {
   return {
     id: placeKeyed(place, row.id), threadId: placeKeyed(place, row.threadId),
     name: row.name, title: row.title ?? "", description: "", notifications: false,
@@ -80,19 +84,20 @@ export function placedBot(row: PlaceBotRow, health: PlaceHealth, place: Place = 
     messages: [],
     // Its department there: the one list draws a bot of the home place in it on the other page too.
     ...(row.section ? { section: row.section } : {}),
-    placedFrom: { place, id: row.id, health, ...(row.preview ? { preview: row.preview } : {}), ...(row.chat ? { chat: row.chat } : {}) },
+    placedFrom: { place, id: row.id, health, ...(row.preview ? { preview: row.preview } : {}), ...(row.chat ? { chat: row.chat } : {}), ...(row.chief ? { chief: true as const } : {}) },
     ...(row.lastAt !== undefined ? { lastAt: row.lastAt } : {}),
   };
 }
 
-const sameRow = (a: PlaceBotRow, b: PlaceBotRow): boolean => {
-  const keys = Object.keys(a) as Array<keyof PlaceBotRow>;
+type Row = PlaceBotRow | OwnPlaceRow;
+const sameRow = (a: Row, b: Row): boolean => {
+  const keys = Object.keys(a) as Array<keyof Row>;
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 };
 
 /** Each row's bot is kept while its row and its place's state stay the same, so a row that did not change keeps its
  * value and is not drawn again (BotListItem is memoized on its props). */
-let adapted = new Map<string, { row: PlaceBotRow; health: PlaceHealth; bot: PlacedBot }>();
+let adapted = new Map<string, { row: Row; health: PlaceHealth; label: string; bot: PlacedBot }>();
 const NONE: readonly PlacedBot[] = Object.freeze([]);
 let lastState: PlacesTogetherState | null | undefined;
 let lastList: readonly PlacedBot[] = NONE;
@@ -105,17 +110,32 @@ let lastRows: { home: BotHome; rows: PlaceBotRow[] } | null = null;
  * only, as it did before. */
 export const oneListOn = (state: PlacesTogetherState | null): boolean => state?.on === true && state.other !== null && (state.here === "computer" || state.home !== undefined);
 
+/** Every place's rows but this page's own, while the sidebar groups by place (src/lib/place-list.ts): main keeps what
+ * each place gave last, so nothing is held here. */
+function placeRows(state: PlacesTogetherState | null): Array<{ row: Row; health: PlaceHealth; place: Place }> | null {
+  if (!placesListed(state)) return null;
+  return listedPlaces(state).filter((place) => !place.here).flatMap((own) => {
+    const place: Place = { key: own.key, kind: own.kind, label: placeName(own) };
+    return own.bots.map((row) => ({ row, health: own.state, place }));
+  });
+}
+
 function placedList(state: PlacesTogetherState | null): readonly PlacedBot[] {
   if (state === lastState) return lastList;
   lastState = state;
-  const other = oneListOn(state) ? state!.other : null;
-  const held = other && !other.bots.length && other.state !== "ready" && other.state !== "signin" && lastRows?.home === other.home ? lastRows.rows : null;
-  const rows = held ?? other?.bots ?? [];
-  lastRows = other ? { home: other.home, rows } : null;
-  const kept = new Map<string, { row: PlaceBotRow; health: PlaceHealth; bot: PlacedBot }>();
-  const next = rows.map((row) => {
-    const key = placeKeyed(placeOfHome(row.home), row.id), had = adapted.get(key);
-    const entry = had && had.health === other!.state && sameRow(had.row, row) ? had : { row, health: other!.state, bot: placedBot(row, other!.state) };
+  let rows = placeRows(state);
+  if (rows) lastRows = null;
+  else {
+    const other = oneListOn(state) ? state!.other : null;
+    const held = other && !other.bots.length && other.state !== "ready" && other.state !== "signin" && lastRows?.home === other.home ? lastRows.rows : null;
+    const given = held ?? other?.bots ?? [];
+    lastRows = other ? { home: other.home, rows: given } : null;
+    rows = given.map((row) => ({ row, health: other!.state, place: placeOfHome(row.home) }));
+  }
+  const kept = new Map<string, { row: Row; health: PlaceHealth; label: string; bot: PlacedBot }>();
+  const next = rows.map(({ row, health, place }) => {
+    const key = placeKeyed(place, row.id), had = adapted.get(key);
+    const entry = had && had.health === health && had.label === place.label && sameRow(had.row, row) ? had : { row, health, label: place.label, bot: placedBot(row, health, place) };
     kept.set(key, entry);
     return entry.bot;
   });
@@ -141,7 +161,7 @@ let lastSearch: { all: readonly PlacedBot[]; query: string; found: readonly Plac
 const openers = new Map<string, { store: Dispatch<Action> | undefined; opener: Dispatch<Action> }>();
 
 /** What a row of the other place does with what its row would send this place's store: choosing it opens its bot, once
- * per click or key. A My Cloud bot on this computer's page opens right here, in this window (src/lib/place-chat.ts:
+ * per click or key. A bot of My Cloud, or of a server of the person's own, on this computer's page opens right here, in this window (src/lib/place-chat.ts:
  * `store` is this page's store); anywhere else, or when that can't be done, main switches the window to the place it
  * lives in, as before. Renaming, a folder or anything else is not for this place and is dropped. */
 export function otherPlaceDispatch(bot: PlacedBot, store?: Dispatch<Action>): Dispatch<Action> {
@@ -154,7 +174,9 @@ export function otherPlaceDispatch(bot: PlacedBot, store?: Dispatch<Action>): Di
     opening = true;
     queueMicrotask(() => { opening = false; });
     if (store && place.kind === "my-cloud") void openPlaceBot(id, store);
-    else openOtherPlaceBot(id);
+    // A bot on a server of the person's own opens here too; what can't opens that server's own page at it.
+    else if (store && isPlaceKey(place.key)) void openPlaceBot(id, store, place.key);
+    else openOtherPlaceBot(id, place.key);
   };
   openers.set(bot.id, { store, opener });
   return opener;
@@ -207,8 +229,9 @@ export function placeMark(place: Place, health: PlaceHealth, working: boolean, n
   return mark(device.icon, kind === "my-cloud" ? t("together.mark.livesCloud") : kind === "this-computer" ? t("together.mark.livesComputer") : t("together.mark.livesOn", { place: place.label }), "hover");
 }
 
-/** This page's place while the one list is on; null while it is off, in a browser, and on any other place's page. */
-const hereOf = (state: PlacesTogetherState | null): BotHome | null => (oneListOn(state) ? state!.here : null);
+/** This page's place while the one list is on; null while it is off, in a browser, on any other place's page, and while
+ * the list is grouped by place, where each group's header says the place. */
+const hereOf = (state: PlacesTogetherState | null): BotHome | null => (oneListOn(state) && !placesListed(state) ? state!.here : null);
 
 /** The mark a row draws, given this page's place while the one list is on (`here`, from useOneListHere once for the
  * whole list); none with it off. A row of this place lives here, and here is awake. */

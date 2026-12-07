@@ -1,6 +1,6 @@
 // The always-on home's switch with the real login item (open-at-login.mjs) and lending's own use of it, against fakes of
 // each system's login items: macOS keeps one item with no arguments, Windows one Run entry per name (read as on only for
-// the arguments asked about), Linux one autostart file.
+// the app's own default entry with the arguments asked about), Linux one autostart file.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +22,7 @@ function world(t, platform) {
     ? {
       isPackaged: true,
       getLoginItemSettings: (asked = {}) => ({
-        openAtLogin: [...items.values()].some(item => JSON.stringify(item.args) === JSON.stringify(asked.args ?? [])),
+        openAtLogin: items.has("app") && JSON.stringify(items.get("app").args) === JSON.stringify(asked.args ?? []),
         launchItems: [...items].map(([name, item]) => ({ name, args: item.args, enabled: true })),
       }),
       setLoginItemSettings: ({ openAtLogin, args = [], name = "app" }) => { if (openAtLogin) items.set(name, { args }); else items.delete(name); },

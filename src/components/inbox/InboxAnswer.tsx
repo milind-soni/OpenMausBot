@@ -84,10 +84,13 @@ function ReplyAnswer(props: AnswerProps) {
       setSending(false);
     }
   };
+  const prompt = row.replyIn ? t("inbox.reply.inThread", { thread: row.replyIn })
+    : row.replyPrivate ? t("inbox.reply.privately", { name: row.from.name }) : t("inbox.reply.placeholder");
   return (
     <div className="space-y-2">
-      <AskReply label={t("inbox.reply.placeholder")} placeholder={t("inbox.reply.placeholder")} color={asker?.color} value={reply} onChange={setReply}
+      <AskReply label={prompt} placeholder={prompt} color={asker?.color} value={reply} onChange={setReply}
         onSend={(text) => void send(text)} sending={sending} multiline />
+      {row.replyPrivate && <p data-inbox-reply-private className="text-[12px] leading-4 text-ink-secondary">{t("inbox.reply.cantPost", { name: row.from.name })}</p>}
       <DoneButton {...props} />
     </div>
   );

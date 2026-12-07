@@ -51,7 +51,7 @@ describe("checking a just-connected engine with one tiny real message", () => {
         signal = options?.signal;
         return new Promise<string>(() => {});
       });
-      const hanging = { instanceId: "hanging", displayName: "Grok", driverKind: "grokAgent", generateText };
+      const hanging = { instanceId: "hanging", displayName: "Grok", driverKind: "grokBuild", generateText };
       const pending = checkEngine(hanging, { timeoutMs: 5_000 });
       await vi.advanceTimersByTimeAsync(5_000);
       expect(await pending).toEqual({ ok: false, reason: "timeout", error: "Grok didn't answer within 5 seconds.", errorKey: "serverError.engineCheck.timeout", errorParams: { name: "Grok", seconds: "5" } });

@@ -14,3 +14,6 @@ export function codexToolSurfaceArgs(): string[] {
     // Native web search needs no desktop browser connection; keep the user's/provider's mode.
   ];
 }
+
+/** Codex leaves its own task list tool out unless asked (codex-cli 0.172.0); a chat turn shows its updates as steps. */
+export const CODEX_PLAN_TOOL_ARGS = ["-c", "tools.update_plan.enabled=true"] as const;

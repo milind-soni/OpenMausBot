@@ -4,6 +4,8 @@
 // &skin=midnight&staging=1&reduced=1&plan=starter&lang=de
 // &current=pro (a subscriber's own plan says Your plan; current=personal shows a Personal subscriber's own card)
 // &bots=1 (this computer has bots of its own: the offer says a bot lives in one place)
+// New in Team mode: &teamNews=member|admin&slide=1..4 (opens that slide)
+// What's new: &server=0 (a page without Add your own server, as a browser's) &modelgo=1 (the sponsor's slide too)
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Cloud, FolderOpen, MessageSquare, Repeat } from "lucide-react";
@@ -11,6 +13,8 @@ import type { CloudAccountState } from "../electron/cloud-account.mjs";
 import type { CloudOffer } from "../electron/cloud-home.mjs";
 import { CloudAddPanel, CloudAddSheet, type CloudAddActions, type CloudAddUi } from "@/components/CloudAddDialog";
 import { WhatsNewPopup } from "@/components/whats-new/WhatsNewPopup";
+import { TeamNewsPopup } from "@/components/whats-new/TeamNewsPopup";
+import { teamNewsSlides } from "@/lib/team-news";
 import { ChooseScreen } from "@/components/cloud-buy/ChooseScreen";
 import type { CloudAddView } from "@/lib/cloud-plan";
 import { loadLocale } from "@/lib/i18n";
@@ -81,16 +85,24 @@ function Preview() {
   const skin = (SKIN_IDS as readonly string[]).includes(params.get("skin") ?? "") ? params.get("skin") as SkinId : "midnight";
   document.documentElement.dataset.skin = skin;
   if (params.get("reduced") === "1") document.documentElement.dataset.reducedMotion = "true";
+  const teamNews = params.get("teamNews");
+  if (teamNews) {
+    const slide = Number(params.get("slide") ?? 1);
+    if (slide > 1) setTimeout(() => document.querySelector<HTMLButtonElement>(`[data-team-news] button[aria-label$=" of ${teamNewsSlides(teamNews === "admin").length}"]:nth-of-type(${slide})`)?.click(), 300);
+    return <div className="relative h-screen overflow-hidden">
+      <MockApp />
+      <TeamNewsPopup slides={teamNewsSlides(teamNews === "admin")} onDone={noop} />
+    </div>;
+  }
   const state = params.get("state") ?? "choose";
   const asked = POPUPS[state];
   const plans = asked?.account ? whatsNewView(asked.account, asked.offer) : "none";
-  const popup = asked ? whatsNewCarousel({ plans, cloud: !asked.account || (typeof plans === "object" && plans.audience === "own"),
-    apps: { place: asked.account ? "computer" : "cloud", install: Boolean(asked.account) },
+  const popup = asked ? whatsNewCarousel({ plans, server: params.get("server") !== "0", modelgo: params.get("modelgo") === "1", addKey: true,
     team: asked.account ? { kind: "start", inApp: typeof plans === "object" && plans.audience === "own", url: "" } : INVITE }) : null;
   if (popup && typeof popup === "object") {
     return <div className="relative h-screen overflow-hidden">
       <MockApp />
-      <WhatsNewPopup view={popup} report={noop} onBuy={noop} onOpenApps={noop} onDone={noop} />
+      <WhatsNewPopup view={popup} report={noop} onBuy={noop} onSetUpServer={noop} onAddKey={noop} onDone={noop} />
     </div>;
   }
   const view = VIEWS[state] ?? VIEWS.choose!;

@@ -101,7 +101,8 @@ describe("the phone composer", () => {
     expect([...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"))).not.toContain("place");
   });
 
-  it("keeps plain canvas behind the whole row in Simple mode, the + as well as the pill", () => {
+  it.each([false, true])("keeps plain canvas behind the whole row in both modes (advanced: %s), the + as well as the pill", (advanced) => {
+    fixture.advanced = advanced;
     render({ bot });
     const backdrop = container.querySelector("[data-composer-backdrop]")!.className.split(" ");
     expect(backdrop).toEqual(expect.arrayContaining(["bg-app", "top-0", "-bottom-3"]));

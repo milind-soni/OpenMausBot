@@ -118,6 +118,18 @@ describe("ACP session model controls", () => {
     await expect(controlsFor("one").select(async () => ({}), "s", 100)).rejects.toThrow("did not switch to one (still unknown)");
   });
 
+  it("a driver that sets its own model confirms it from session/set_model, even when the CLI lists no models", () => {
+    let state: any = {};
+    const controls = new SessionModelControls({
+      variants: true, displayName: "Droid", model: () => "claude-opus-5", reportedModel: () => "claude-opus-5",
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    expect(controls.confirms("claude-opus-5")).toBe(false);
+    state = { models: { currentModelId: "claude-opus-5" } };
+    expect(controls.confirms("claude-opus-5")).toBe(true);
+    expect(controls.confirms("gpt-5")).toBe(false);
+  });
+
   it("clears the previous native session's settings when a new session has none", () => {
     const { controls, state } = fixture();
     controls.receive(modern("two"), true);

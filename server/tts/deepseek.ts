@@ -60,7 +60,10 @@ async function request(path: string, init: RequestInit, action: "speech" | "tran
 }
 
 async function readBounded(response: Response, max: number, action: "speech" | "transcription"): Promise<Uint8Array> {
-  const declared = Number(response.headers.get("content-length") ?? 0);
+  // Fetch decodes content encodings but keeps the wire Content-Length header.
+  // Only an unencoded response's length describes the bytes read below.
+  const encoding = response.headers.get("content-encoding")?.trim().toLowerCase();
+  const declared = !encoding || encoding === "identity" ? Number(response.headers.get("content-length") ?? 0) : 0;
   if (declared > max) {
     await response.body?.cancel().catch(() => {});
     throw new DeepSeekSpeechError(`DeepSeek returned too large a ${action} response.`);

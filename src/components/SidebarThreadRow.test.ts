@@ -2,7 +2,7 @@ import { createElement, type ComponentProps, type MemoExoticComponent, type Reac
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
-import { formatUpdatedAt, mainThreadFirst, nextSnoozeExpiry, orderedSidebarThreads, orderedThreadList, partitionHelperThreads, SidebarThreadRow, stampClock, threadRowActions, threadByline, threadOpenerLabel, threadUpdatedLabel, visibleSidebarThreads } from "./SidebarThreadRow";
+import { archivedAside, formatUpdatedAt, mainThreadFirst, nextSnoozeExpiry, orderedSidebarThreads, orderedThreadList, partitionHelperThreads, SidebarThreadRow, sidebarArchivedThreads, stampClock, threadRowActions, threadByline, threadOpenerLabel, threadUpdatedLabel, visibleSidebarThreads } from "./SidebarThreadRow";
 
 type ThreadRowProps = ComponentProps<typeof SidebarThreadRow>;
 
@@ -48,6 +48,25 @@ beforeEach(() => {
   interfaceMode.advanced = true;
 });
 afterEach(() => setLocale("en"));
+
+describe("archived chats leave the open list", () => {
+  it("keeps the chat on screen, the bot's main chat, and a pinned chat in place", () => {
+    const rows = [
+      { threadId: "open", title: "Open" },
+      { threadId: "main", title: "Main", archivedAt: 1 },
+      { threadId: "pin", title: "Pin", archivedAt: 2, pinned: true },
+      { threadId: "old", title: "Old", archivedAt: 3 },
+      { threadId: "live", title: "Live" },
+    ];
+    expect(sidebarArchivedThreads(rows, "open", "main").map((task) => task.threadId)).toEqual(["old"]);
+    expect(sidebarArchivedThreads(rows, "old", "main").map((task) => task.threadId)).toEqual([]);
+    const aside = archivedAside(rows, "open", "main", "", false);
+    expect(aside.archived.map((task) => task.threadId)).toEqual(["old"]);
+    expect(rows.filter((task) => !aside.away(task)).map((task) => task.threadId)).not.toContain("old");
+    expect(archivedAside(rows, "open", "main", "old", false).archived).toEqual([]);
+    expect(archivedAside(rows, "open", "main", "", true).archived).toEqual([]);
+  });
+});
 
 describe("sidebar thread visibility", () => {
   const tasks = Array.from({ length: 10 }, (_, index) => ({ threadId: String(index), title: `Thread ${index}`, ...(index > 7 ? { projectId: "research" } : {}) }));

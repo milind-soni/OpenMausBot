@@ -3,7 +3,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@/state/api", () => ({ api: fixture.api }));
 
-import { openExternalLink } from "./app-links";
+import { openExternalLink, safeHttpUrl } from "./app-links";
+
+describe("safeHttpUrl", () => {
+  it("answers only a web address, so a server cannot hand the page a javascript: link", () => {
+    expect(safeHttpUrl("https://example.com/key")).toBe("https://example.com/key");
+    expect(safeHttpUrl("http://127.0.0.1:4100/api/published-pages/x/")).toBe("http://127.0.0.1:4100/api/published-pages/x/");
+    for (const refused of ["javascript:alert(1)", "data:text/html,<script></script>", "mailto:a@b.c", "//evil.example", "not a url", ""]) {
+      expect(safeHttpUrl(refused)).toBeNull();
+    }
+  });
+});
 
 const PAGE = "abcdefghijklmnopqrstuvwxyz";
 const LINK = `http://127.0.0.1:4100/api/published-pages/${PAGE}/`;

@@ -17,6 +17,8 @@ const itemSchema = z.looseObject({
   needs: z.array(id).max(BOARD_LIMITS.needsMax),
   labels: z.record(z.string(), z.string()),
   forBotId: id.optional(),
+  forPerson: z.object({ key: id, name: z.string().max(200) }).optional(),
+  forDepartment: z.string().max(200).optional(),
   holder: z.object({ botId: id, since: z.number() }).optional(),
   attempts: z.number().int().min(0),
   question: z.object({ text: z.string(), askedAt: z.number(), person: z.string().optional(), name: z.string().optional() }).optional(),

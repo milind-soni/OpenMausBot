@@ -10,8 +10,9 @@ product decisions.
 
 OpenMausBot runs AI agents, called **bots**, on a person's own computer or
 server. A bot is a conversation plus settings that drives an **engine**: a
-real agent CLI (Claude Code, Codex, Grok, Gemini, Cursor, OpenCode, ACP
-agents) or an API-key chat-completions provider. Engines run as child
+real agent CLI (Claude Code, Codex, Gemini, OpenCode, ACP agents), Grok Build
+(the official `@cursor/sdk`, run in an engine process of its own that the
+server drives over ACP), or an API-key chat-completions provider. Engines run as child
 processes with the person's own OS privileges.
 
 The same TypeScript **harness server** (`server/`) runs in four places:

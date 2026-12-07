@@ -14,7 +14,7 @@ const payroll: RosterMember = { id: "payroll", name: "Payroll", visibility: { pe
 const gone: RosterMember = { id: "gone", name: "Gone", hidden: true };
 const bots = [mausbot, bensMausbot, sales, archive, payroll, gone];
 const levels: Record<string, BotAccessLevel> = { sales: "chat", archive: "view", payroll: "none", gone: "chat", "ben-maus": "edit" };
-const privateTo: Record<string, string | null> = { mine: key(MIRA), bens: key("ben@acme.test"), shared: null };
+const privateTo: Record<string, string | null> = { mine: key(MIRA), bens: key("ben@acme.test"), shared: null, anas: key("ana@acme.test") };
 
 function world(acting: string | null = key(MIRA), behind = true) {
   return createPersonalReach({
@@ -82,5 +82,52 @@ describe("a person's own MausBot reaching the team's bots", () => {
     expect(world().mayAnswerIn("mine", "mine")).toBe(true);
     expect(world().mayAnswerIn("mine", "bens")).toBe(false);
     expect(world().mayAnswerIn("shared", "shared")).toBe(false);
+  });
+});
+
+describe("the department bridge", () => {
+  const NOBODY = key("nobody");
+  const ops: RosterMember = { id: "ops", name: "Ops", section: "Ops", visibility: { people: ["ana@acme.test"] } };
+  const finance: RosterMember = { id: "finance", name: "Finance", section: "Finance", visibility: { people: ["ben@acme.test"] } };
+  const sameSide: RosterMember = { id: "same-side", name: "Planner", section: "Finance", visibility: { people: ["ana@acme.test"] } };
+  const bridge = (nobody: string | null = NOBODY) => createPersonalReach({
+    privateTo: (threadId) => privateTo[threadId] ?? null,
+    personKey: key,
+    level: () => "none",
+    personBehind: () => true,
+    actingFor: () => key("ana@acme.test"),
+    crossDepartment: (from, target) => from.section !== target.section && !from.defaultBot && !target.defaultBot,
+    ...(nobody === null ? {} : { nobody }),
+  });
+
+  it("is only a hand-off across audiences that the bridge alone allows", () => {
+    expect(bridge().bridgeOnly(ops, finance)).toBe(true);
+    expect(bridge().bridgeOnly(ops, sameSide), "same audience").toBe(false);
+    expect(bridge().bridgeOnly(mausbot, sales), "a person's own MausBot").toBe(false);
+  });
+
+  it("opens the receiving bot's thread for nobody, never for the person whose chat sent it", () => {
+    const ana = key("ana@acme.test");
+    expect(bridge().opener(ops, finance, ana)).toBe(NOBODY);
+    expect(bridge().opener(ops, sameSide, ana)).toBe(ana);
+    expect(bridge(null).opener(ops, finance, ana), "off a Team Cloud").toBe(ana);
+    expect(() => bridge().checkHandOn(ops, finance, "shared", ana)).toThrow(/its own team chat/);
+    expect(() => bridge().checkHandOn(ops, finance, "shared", NOBODY)).not.toThrow();
+    expect(() => bridge().checkHandOn(ops, sameSide, "anas", ana)).not.toThrow();
+  });
+
+  it("refuses to hand work across from a private chat, whose words the other department's people would read", () => {
+    expect(bridge().handOnProblem(ops, finance, "anas", "g1")).toMatch(/^This is a private chat, and work handed to Finance across departments/);
+    expect(() => bridge().checkHandOn(ops, finance, "anas", NOBODY)).toThrow(/This is a private chat/);
+    expect(bridge().handOnProblem(ops, finance, "shared", "g1")).toBeUndefined();
+    expect(bridge().handOnProblem(ops, sameSide, "anas", "g1"), "same audience").toBeUndefined();
+  });
+
+  it("never carries placed work into a thread private to a person", () => {
+    const placed = (threadId: string) => ({ id: "as_1", threadId, origin: { kind: "user", request: "pull Q3" } as const });
+    expect(bridge().carries(ops, finance, "anas", placed("anas"))).toBe(false);
+    expect(bridge().carries(ops, finance, "anas", placed("bens"))).toBe(false);
+    expect(bridge().carries(ops, finance, "anas", placed("shared"))).toBe(true);
+    expect(bridge().carries(ops, finance, "anas", { threadId: "anas" }), "not placed yet").toBe(true);
   });
 });

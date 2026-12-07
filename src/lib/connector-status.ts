@@ -5,6 +5,8 @@ export interface ConnectorStatus {
   pending?: boolean;
   status?: string;
   accounts?: ConnectorAccount[];
+  /** On a Team Cloud: the signed-in person's own connection, used only in their private chats. */
+  own?: boolean;
 }
 
 export interface ConnectorAccount {

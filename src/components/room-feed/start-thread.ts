@@ -1,5 +1,6 @@
 import { t } from "@/lib/i18n";
 import { openFeedThread } from "@/lib/room-feed";
+import { ApiError } from "@/state/api";
 import { api, type Action, type Group } from "@/state/store";
 
 type SendGroup = Extract<Action, { type: "sendGroup" }>;
@@ -22,9 +23,10 @@ export async function startFeedThread(send: SendGroup, dispatch: (action: Action
       if (made.group) dispatch({ type: "groupPatched", group: made.group });
       threadId = made.task.threadId;
       if (send.sendId) started.set(send.sendId, threadId);
-    } catch {
+    } catch (error) {
       send.onError?.();
-      dispatch({ type: "error", message: t("room.feed.startFailed") });
+      const restarting = error instanceof ApiError && error.body?.code === "restarting";
+      dispatch({ type: "error", message: restarting ? error.message : t("room.feed.startFailed") });
       return null;
     }
   }

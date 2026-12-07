@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { t } from "@/lib/i18n";
+import { CHAT_TEXT_SIZE_IDS, applyChatTextSize, readChatTextSize, type ChatTextSizeId } from "@/lib/chat-text-size";
 import { CHAT_WIDTH_IDS, applyChatWidth, readChatWidth, type ChatWidthId } from "@/lib/chat-width";
 import { FONT_IDS, applyFont, readFont, type FontId } from "@/lib/fonts";
 import { setUsageIndicator, useComposerLayout } from "@/lib/composer-layout";
@@ -46,6 +47,28 @@ export function ChatWidthRow() {
       >
         {CHAT_WIDTH_IDS.map((id) => (
           <option key={id} value={id}>{t(`settings.chatWidth.${id}`)}</option>
+        ))}
+      </Select>
+    </SettingRow>
+  );
+}
+
+export function ChatTextSizeRow() {
+  const [current, setCurrent] = useState<ChatTextSizeId>(readChatTextSize);
+  return (
+    <SettingRow title={t("settings.chatTextSize.title")} subtitle={t("settings.chatTextSize.line")}>
+      <Select size="sm" className="w-full max-w-[240px]"
+        value={current}
+        aria-label={t("settings.chatTextSize.aria")}
+        onChange={(event) => {
+          const id = CHAT_TEXT_SIZE_IDS.find((size) => size === event.target.value);
+          if (!id) return;
+          applyChatTextSize(id);
+          setCurrent(id);
+        }}
+      >
+        {CHAT_TEXT_SIZE_IDS.map((id) => (
+          <option key={id} value={id}>{t(`settings.chatTextSize.${id}`)}</option>
         ))}
       </Select>
     </SettingRow>

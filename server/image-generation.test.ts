@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { IMAGE_DEFAULT_MODELS } from "../shared/image-generation.ts";
-import { generateImage, imageGenerationReady, imageSlots, markupProblem } from "./image-generation.ts";
+import { keepKeysOutOfImageModels } from "./image-generation-config.ts";
+import { generateImage, imageGenerationReady, imageProviderKey, imageSlots, markupProblem } from "./image-generation.ts";
+import { fakeModelgo } from "./testing/fake-modelgo.ts";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const BOTH = {
@@ -11,6 +13,10 @@ const BOTH = {
 
 function imageResponse(): Response {
   return new Response(JSON.stringify({ data: [{ b64_json: PNG.toString("base64") }] }), { status: 200 });
+}
+
+function geminiResponse(): Response {
+  return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: PNG.toString("base64") } }] } }] }), { status: 200 });
 }
 
 function hostOf(call: Parameters<typeof fetch>): string {
@@ -34,6 +40,67 @@ describe("image slots", () => {
 
   it("ignores a backup identical to the base", () => {
     expect(imageSlots({ imageGen: { primary: { provider: "xai" }, fallback: { provider: "xai" } } }).fallback).toBeNull();
+  });
+});
+
+describe("one connection per provider", () => {
+  const sentKey = async (cfg: Parameters<typeof generateImage>[0]) => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    await generateImage(cfg, { prompt: "owl" }, { fetchImpl: fetchMock });
+    return `${hostOf(fetchMock.mock.calls[0]!)} ${new Headers(fetchMock.mock.calls[0]![1]?.headers).get("authorization")}`;
+  };
+
+  it("makes OpenAI images with the OpenAI connection's key, and with a key saved for images when there is one", async () => {
+    expect(await sentKey({ openai: { key: "sk-chat" } })).toBe("api.openai.com Bearer sk-chat");
+    expect(await sentKey({ openai: { key: "sk-chat" }, imageGen: { key: "sk-image" } })).toBe("api.openai.com Bearer sk-image");
+  });
+
+  it("makes Gemini images with the Gemini key saved for voices, and with the one saved for images when there is one", async () => {
+    const sentGeminiKey = async (cfg: Parameters<typeof generateImage>[0]) => {
+      const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
+      await generateImage(cfg, { prompt: "owl" }, { fetchImpl: fetchMock });
+      return `${hostOf(fetchMock.mock.calls[0]!)} ${new Headers(fetchMock.mock.calls[0]![1]?.headers).get("x-goog-api-key")}`;
+    };
+    expect(await sentGeminiKey({ tts: { geminiKey: "voice-key" } })).toBe("generativelanguage.googleapis.com voice-key");
+    expect(await sentGeminiKey({ tts: { geminiKey: "voice-key" }, imageGen: { geminiKey: "image-key" } })).toBe("generativelanguage.googleapis.com image-key");
+  });
+
+  it("keeps xAI and OpenRouter on their connection, and Custom on its own key only", () => {
+    const cfg = { openai: { key: "sk-chat" }, xai: { key: "x" }, openrouter: { key: "or" }, imageGen: { customApiKey: "gateway" } };
+    expect((["xai", "openrouter", "custom", "higgsfield"] as const).map((provider) => imageProviderKey(cfg, provider))).toEqual(["x", "or", "gateway", ""]);
+    expect(imageProviderKey({ openai: { key: "sk-chat" } }, "custom")).toBe("");
+  });
+
+  it("picks the first connected provider as the base when the person never chose one: OpenAI, Gemini, OpenRouter, xAI, then ModelGo", () => {
+    const [openai, gemini, openrouter, xai, modelgo] = [{ openai: { key: "sk" } }, { tts: { geminiKey: "g" } }, { openrouter: { key: "or" } }, { xai: { key: "x" } }, { modelgo: { key: "mg" } }];
+    const base = (cfg: Parameters<typeof imageSlots>[0]) => imageSlots(cfg).primary.provider;
+    expect(base({ ...openai, ...gemini, ...openrouter, ...xai, ...modelgo })).toBe("openai");
+    expect(base({ ...gemini, ...openrouter, ...xai })).toBe("gemini");
+    expect(base({ ...openrouter, ...xai })).toBe("openrouter");
+    expect(base({ ...xai, ...modelgo })).toBe("xai");
+    expect(imageSlots(xai).primary).toEqual({ provider: "xai", model: "grok-imagine-image-2.0" });
+    expect(imageSlots(modelgo).primary).toEqual({ provider: "modelgo", model: "gpt-image-2" });
+    for (const cfg of [openai, gemini, openrouter, xai, modelgo]) expect(imageGenerationReady(cfg)).toBe(true);
+    expect(imageGenerationReady({})).toBe(false);
+  });
+
+  it("keeps the person's own base whatever else is connected", () => {
+    const connected = { openai: { key: "sk" }, xai: { key: "x" } };
+    expect(imageSlots({ ...connected, imageGen: { primary: { provider: "xai" } } }).primary.provider).toBe("xai");
+    expect(imageSlots({ ...connected, imageGen: { provider: "custom", customModel: "local/image" } }).primary.provider).toBe("custom");
+    expect(imageGenerationReady({ xai: { key: "x" }, imageGen: { primary: { provider: "gemini" } } })).toBe(false);
+  });
+
+  it("refuses to save a connection's key as a model", () => {
+    const disk = { openai: { key: "chat-key" }, tts: { geminiKey: "voice-key" }, imageGen: {} };
+    for (const model of ["chat-key", "voice-key"]) {
+      expect(() => keepKeysOutOfImageModels(disk, { primary: { provider: "openai", model } })()).toThrow("This is an API key, not a model ID");
+    }
+    expect(() => keepKeysOutOfImageModels(disk, { primary: { provider: "openai", model: "gpt-image-2" } })()).not.toThrow();
+  });
+
+  it("never uses a connection's key that was saved as a model", () => {
+    expect(imageSlots({ openai: { key: "chat-key-saved-as-model" }, imageGen: { primary: { provider: "openai", model: "chat-key-saved-as-model" } } }).primary.model).toBe(IMAGE_DEFAULT_MODELS.openai);
   });
 });
 
@@ -119,16 +186,105 @@ describe("image edits", () => {
   });
 });
 
-describe("provider requests", () => {
-  it("sends a Gemini key only to Google's OpenAI-compatible image route", async () => {
+describe("reference images", () => {
+  const orb = { bytes: Buffer.from("orb"), mime: "image/png" };
+  const arena = { bytes: Buffer.from("arena"), mime: "image/jpeg" };
+  const references = [orb, arena];
+  const dataUrl = (image: typeof orb) => `data:${image.mime};base64,${image.bytes.toString("base64")}`;
+  const sent = async (cfg: Parameters<typeof generateImage>[0], answer = imageResponse()) => {
+    const fetchMock = vi.fn<typeof fetch>(async () => answer);
+    const made = await generateImage(cfg, { prompt: "orb gladiators in the colosseum", aspect: "16:9", references }, { fetchImpl: fetchMock });
+    const [url, init] = fetchMock.mock.calls[0]!;
+    return { made, url, init: init!, fetchMock };
+  };
+
+  it("sends OpenAI each reference as an image[] part at /images/edits, keeping the size", async () => {
+    const { url, init } = await sent({ imageGen: { key: "openai-secret", primary: { provider: "openai", model: "gpt-image-2" } } });
+    const form = init.body as FormData;
+    expect(url).toBe("https://api.openai.com/v1/images/edits");
+    expect(init.headers).toEqual({ authorization: "Bearer openai-secret" });
+    expect(form.get("model")).toBe("gpt-image-2");
+    expect(form.get("size")).toBe("1536x1024");
+    const parts = form.getAll("image[]") as Blob[];
+    expect(await Promise.all(parts.map(async (part) => [part.type, Buffer.from(await part.arrayBuffer()).toString()]))).toEqual([["image/png", "orb"], ["image/jpeg", "arena"]]);
+  });
+
+  it("sends xAI the references as images at /images/edits", async () => {
+    const { url, init } = await sent({ xai: { key: "xai-secret" }, imageGen: { primary: { provider: "xai" } } });
+    expect(url).toBe("https://api.x.ai/v1/images/edits");
+    expect(init.headers).toMatchObject({ authorization: "Bearer xai-secret" });
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: "grok-imagine-image-2.0", prompt: "orb gladiators in the colosseum", response_format: "b64_json", aspect_ratio: "16:9",
+      images: references.map((image) => ({ type: "image_url", url: dataUrl(image) })),
+    });
+  });
+
+  it("sends OpenRouter the references as input_references on its image endpoint", async () => {
+    const { url, init } = await sent({ openrouter: { key: "or-secret" }, imageGen: { primary: { provider: "openrouter" } } });
+    expect(url).toBe("https://openrouter.ai/api/v1/images");
+    expect(JSON.parse(String(init.body))).toEqual({
+      model: "google/gemini-2.5-flash-image", prompt: "orb gladiators in the colosseum", aspect_ratio: "16:9",
+      input_references: references.map((image) => ({ type: "image_url", image_url: { url: dataUrl(image) } })),
+    });
+  });
+
+  it("sends Gemini the references as inline parts to the native generateContent, and reads the final image from its answer", async () => {
+    const draft = { thought: true, inlineData: { mimeType: "image/png", data: Buffer.from("draft").toString("base64") } };
+    const answer = new Response(JSON.stringify({ candidates: [{ content: { parts: [draft, { text: "Here they are." }, { inlineData: { mimeType: "image/png", data: PNG.toString("base64") } }] } }] }));
+    const { made, url, init } = await sent({ imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" } } }, answer);
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent");
+    expect(init.headers).toEqual({ "content-type": "application/json", "x-goog-api-key": "gemini-secret" });
+    expect(JSON.parse(String(init.body))).toEqual({
+      contents: [{ parts: [
+        { text: "orb gladiators in the colosseum" },
+        ...references.map((image) => ({ inlineData: { mimeType: image.mime, data: image.bytes.toString("base64") } })),
+      ] }],
+      generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "16:9" } },
+    });
+    expect(made).toMatchObject({ provider: "gemini", bytes: PNG, mime: "image/png" });
+  });
+
+  it("says so when Gemini answers without an image", async () => {
+    const answer = new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "I can't make that." }] } }] }));
+    await expect(sent({ imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" } } }, answer)).rejects.toThrow("Gemini returned no generated image");
+  });
+
+  it("moves past a base that cannot take references to a backup that can, without calling the base, and says why", async () => {
+    const cfg = { xai: { key: "xai-secret" }, imageGen: { customUrl: "http://127.0.0.1:4711/v1", customModel: "local", primary: { provider: "custom" as const }, fallback: { provider: "xai" as const } } };
+    const { made, fetchMock } = await sent(cfg);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(hostOf(fetchMock.mock.calls[0]!)).toBe("api.x.ai");
+    expect(made).toMatchObject({ provider: "xai", usedFallback: true, baseError: "Custom cannot make an image from reference images; OpenAI, xAI, Gemini, OpenRouter, and ModelGo can" });
+  });
+
+  it("refuses before any request when neither the base nor the backup can take references", async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const cfg = { imageGen: { customUrl: "http://127.0.0.1:4711/v1", customModel: "local", primary: { provider: "custom" as const } } };
+    await expect(generateImage(cfg, { prompt: "orb", references }, { fetchImpl: fetchMock })).rejects.toMatchObject({
+      status: 409, message: "Custom cannot make an image from reference images; OpenAI, xAI, Gemini, OpenRouter, and ModelGo can",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("provider requests", () => {
+  it("makes a Gemini image model's images on Google's native generateContent, references or not, with the Gemini key alone", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
     const cfg = { ...BOTH, imageGen: { ...BOTH.imageGen, geminiKey: "gemini-secret", primary: { provider: "gemini" as const } } };
     await expect(generateImage(cfg, { prompt: "owl" }, { fetchImpl: fetchMock })).resolves.toMatchObject({ provider: "gemini", model: "gemini-2.5-flash-image" });
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/openai/images/generations");
-    expect(init?.headers).toMatchObject({ authorization: "Bearer gemini-secret" });
-    expect(JSON.stringify(init)).not.toMatch(/openai-secret|xai-secret/);
-    expect(JSON.parse(String(init?.body))).toEqual({ model: "gemini-2.5-flash-image", prompt: "owl", response_format: "b64_json", size: "1024x1024", n: 1 });
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent");
+    expect(init?.headers).toMatchObject({ "x-goog-api-key": "gemini-secret" });
+    expect(JSON.stringify(init)).not.toMatch(/openai-secret|xai-secret|authorization/i);
+    expect(JSON.parse(String(init?.body))).toEqual({ contents: [{ parts: [{ text: "owl" }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "1:1" } } });
+  });
+
+  it("keeps Google's OpenAI-compatible image route for a model typed for Gemini that is not one of its image models", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+    const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const, model: "imagen-4.0-generate-001" } } };
+    await generateImage(cfg, { prompt: "owl" }, { fetchImpl: fetchMock });
+    expect(fetchMock.mock.calls[0]![0]).toBe("https://generativelanguage.googleapis.com/v1beta/openai/images/generations");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ model: "imagen-4.0-generate-001", size: "1024x1024" });
   });
 
   it("reuses the OpenRouter key at OpenRouter's image endpoint with the chosen model and shape", async () => {
@@ -244,11 +400,23 @@ describe("generateImage with a backup", () => {
 });
 
 describe("what the person learns when a provider fails", () => {
-  it("passes a wide Gemini request on as Google's landscape size", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => imageResponse());
+  it("passes a wide Gemini request on as Google's landscape aspect", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => geminiResponse());
     const cfg = { imageGen: { geminiKey: "gemini-secret", primary: { provider: "gemini" as const } } };
     await generateImage(cfg, { prompt: "owl", aspect: "16:9" }, { fetchImpl: fetchMock });
-    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ size: "1536x1024" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ generationConfig: { imageConfig: { aspectRatio: "16:9" } } });
+  });
+
+  it("uses the backup when the base has no such model, and never when the base refused the prompt", async () => {
+    const answer = (status: number, body: unknown) => vi.fn<typeof fetch>(async (url) => String(url).includes("api.x.ai") ? imageResponse() : new Response(JSON.stringify(body), { status }));
+    for (const [status, body] of [[404, {}], [400, { error: { code: "model_not_found" } }], [400, { error: { message: "The model gpt-image-9 does not exist or is not supported." } }]] as const) {
+      await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: answer(status, body) })).resolves.toMatchObject({ provider: "xai", usedFallback: true });
+    }
+    for (const body of [{ error: { code: "moderation_blocked", message: "Your request was rejected by the safety system." } }, { error: { message: "This prompt may violate our content policy." } }]) {
+      const fetchMock = answer(400, body);
+      await expect(generateImage(BOTH, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow("OpenAI image generation failed (HTTP 400");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("names the model a provider refused, so a wrong model ID is visible", async () => {
@@ -341,5 +509,99 @@ describe("a Custom gateway that accepts only size auto", () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}", { status: 502 }));
     await expect(generateImage({ imageGen: { key: "openai-secret" } }, { prompt: "owl" }, { fetchImpl: fetchMock })).rejects.toThrow("HTTP 502");
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe("images on a ModelGo key", () => {
+  const MODELGO = { modelgo: { key: "modelgo-secret" } };
+  const on = (model: string) => ({ ...MODELGO, imageGen: { primary: { provider: "modelgo" as const, model } } });
+  const orb = { bytes: Buffer.from("orb"), mime: "image/png" };
+  const make = async (cfg: Parameters<typeof generateImage>[0], request: Parameters<typeof generateImage>[1] = { prompt: "owl" }) => {
+    const fake = fakeModelgo();
+    const outcome = await generateImage(cfg, request, { fetchImpl: fake.fetch }).catch((error: unknown) => error as Error);
+    const sent = fake.requests.filter((each) => each.host === "api.modelgo.ai");
+    return { fake, outcome, sent };
+  };
+
+  it("makes GPT Image 2 on ModelGo's OpenAI Images API, the protocol the catalog lists for it, without WebP or input_fidelity", async () => {
+    const { fake, outcome, sent } = await make(MODELGO, { prompt: "orb gladiators", aspect: "16:9" });
+    expect(outcome).toMatchObject({ provider: "modelgo", model: "gpt-image-2", mime: "image/png", bytes: PNG });
+    expect(sent).toEqual([{ method: "POST", host: "api.modelgo.ai", path: "/v1/images/generations", keyed: true, body: {
+      model: "gpt-image-2", prompt: "orb gladiators", response_format: "b64_json", size: "1536x1024", quality: "auto", n: 1,
+    } }]);
+    expect(fake.requests.filter((each) => each.host !== "api.modelgo.ai").every((each) => each.host === "modelgo-web-api.modelgo.ai" && !each.keyed)).toBe(true);
+    expect(imageProviderKey(MODELGO, "modelgo")).toBe("modelgo-secret");
+  });
+
+  it("sends references to its image edits as multipart image[] parts, and refuses them for a model without edits before sending", async () => {
+    const { outcome, sent } = await make(MODELGO, { prompt: "orb gladiators", references: [orb, orb] });
+    expect(outcome).toMatchObject({ provider: "modelgo", bytes: PNG });
+    expect(sent).toEqual([{ method: "POST", host: "api.modelgo.ai", path: "/v1/images/edits", keyed: true, form: [
+      ["model", "gpt-image-2"], ["prompt", "orb gladiators"], ["response_format", "b64_json"], ["quality", "auto"], ["n", "1"], ["size", "1024x1024"],
+      ["image[]", "image/png 3"], ["image[]", "image/png 3"],
+    ] }]);
+    const seedream = await make(on("doubao-seedream-5.0-pro"), { prompt: "owl", references: [orb] });
+    expect((seedream.outcome as Error).message).toBe("ModelGo does not offer doubao-seedream-5.0-pro on its image edits API, so it cannot make an image from reference images. Leave the references out, or pick another model.");
+    expect(seedream.sent).toEqual([]);
+  });
+
+  it("makes Nano Banana 2 on ModelGo's Gemini generateContent with a bearer key and the reference inline, as Gemini's own wire", async () => {
+    const { outcome, sent } = await make(on("gemini-3.1-flash-image"), { prompt: "orb gladiators", aspect: "16:9", references: [orb] });
+    expect(outcome).toMatchObject({ provider: "modelgo", model: "gemini-3.1-flash-image", mime: "image/png", bytes: PNG });
+    expect(sent).toEqual([{ method: "POST", host: "api.modelgo.ai", path: "/v1beta/models/gemini-3.1-flash-image:generateContent", keyed: true, body: {
+      contents: [{ parts: [{ text: "orb gladiators" }, { inlineData: { mimeType: "image/png", data: orb.bytes.toString("base64") } }] }],
+      generationConfig: { responseModalities: ["TEXT", "IMAGE"], imageConfig: { aspectRatio: "16:9" } },
+    } }]);
+    const big = await make(on("gemini-3.1-flash-image"), { prompt: "owl", references: [{ bytes: Buffer.alloc(8 * 2 ** 20), mime: "image/png" }] });
+    expect((big.outcome as Error).message).toContain("ModelGo takes reference images up to 10 MiB in all");
+    expect(big.sent).toEqual([]);
+  });
+
+  it("refuses a model on none of the APIs images are made with, and tries the OpenAI Images API while the catalog cannot be read", async () => {
+    const none = await make(on("wan3.0-video"));
+    expect((none.outcome as Error).message).toBe("ModelGo does not offer wan3.0-video on an API images can be made with here (it needs ModelGo's OpenAI Images or Gemini API). Pick another ModelGo model in Settings → AI → Images.");
+    expect(none.sent).toEqual([]);
+    const fake = fakeModelgo();
+    fake.script.catalogStatus = 503;
+    await generateImage(on("gemini-3-pro-image"), { prompt: "owl" }, { fetchImpl: fake.fetch }).catch(() => undefined);
+    expect(fake.requests.filter((each) => each.method === "POST").map((each) => each.path)).toEqual(["/v1/images/generations"]);
+  });
+
+  it("makes a model on the unified image API there, with references inline", async () => {
+    const { outcome, sent } = await make(on("unified-image-1"), { prompt: "orb gladiators", aspect: "16:9", references: [orb] });
+    expect(outcome).toMatchObject({ provider: "modelgo", model: "unified-image-1", bytes: PNG });
+    expect(sent).toEqual([{ method: "POST", host: "api.modelgo.ai", path: "/v1/modelgo/images", keyed: true, body: {
+      model: "unified-image-1", prompt: "orb gladiators", response_format: "b64_json", size: "1536x1024", n: 1,
+      input_references: [{ type: "image_url", image_url: { url: `data:image/png;base64,${orb.bytes.toString("base64")}` } }],
+    } }]);
+  });
+
+  it("refuses references over the 10 MiB a request may carry before anything is sent, on either API", async () => {
+    const big = { bytes: Buffer.alloc(8 * 2 ** 20), mime: "image/png" };
+    const unified = await make(on("unified-image-1"), { prompt: "owl", references: [big] });
+    expect((unified.outcome as Error).message).toBe("ModelGo takes reference images up to 10 MiB in all, sent inside the request; these come to 10.7 MiB. Use fewer or smaller images.");
+    const edits = await make(MODELGO, { prompt: "owl", references: [big, { bytes: Buffer.alloc(3 * 2 ** 20), mime: "image/png" }] });
+    expect((edits.outcome as Error).message).toBe("ModelGo takes reference images up to 10 MiB in all, sent inside the request; these come to 11.0 MiB. Use fewer or smaller images.");
+    expect([...unified.sent, ...edits.sent]).toEqual([]);
+  });
+
+  it("says why ModelGo refused, from the refusals it documents, and moves on to a backup", async () => {
+    const answers: Array<[number, unknown, string]> = [
+      [400, { error: { code: "model_protocol_not_offered", message: "not offered" } }, "ModelGo does not offer gpt-image-2 on an API images can be made with here (it needs ModelGo's OpenAI Images or Gemini API). Pick another ModelGo model in Settings → AI → Images."],
+      [400, { error: { details: [{ param: "size", code: "unsupported_value", reason: "value is outside the guaranteed enum", allowed: ["1024x1024", "1536x1024"] }] } }, "ModelGo did not take this request for gpt-image-2: size must be one of 1024x1024, 1536x1024."],
+      [402, { error: { message: "billing_insufficient" } }, "Your ModelGo balance has run out, so billing stopped this request. Top up in the ModelGo console, then run it again."],
+      [500, { error: { message: "Bearer leaked" } }, "ModelGo image generation failed (HTTP 500, model gpt-image-2)"],
+    ];
+    for (const [status, body, sentence] of answers) {
+      const fake = fakeModelgo();
+      fake.script.create = { status, body };
+      await expect(generateImage(MODELGO, { prompt: "owl" }, { fetchImpl: fake.fetch })).rejects.toThrow(sentence);
+    }
+    const fake = fakeModelgo();
+    fake.script.create = { status: 400, body: { error: { code: "model_protocol_not_offered" } } };
+    const both = { ...MODELGO, xai: { key: "xai-secret" }, imageGen: { primary: { provider: "modelgo" as const }, fallback: { provider: "xai" as const } } };
+    const xai = vi.fn<typeof fetch>(async () => imageResponse());
+    const made = await generateImage(both, { prompt: "owl" }, { fetchImpl: async (input, init) => new URL(String(input)).host === "api.x.ai" ? xai(input, init) : fake.fetch(input, init) });
+    expect(made).toMatchObject({ provider: "xai", usedFallback: true, baseError: expect.stringContaining("ModelGo does not offer gpt-image-2") });
   });
 });

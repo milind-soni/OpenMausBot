@@ -200,7 +200,8 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if ("error" in saved) return json(res, saved.taken ? 409 : 422, { error: saved.error });
       return json(res, 201, { skill: saved });
     }
-    const name = decodeURIComponent(path.slice(SKILL_BURGERS_PATH.length + 1));
+    let name: string;
+    try { name = decodeURIComponent(path.slice(SKILL_BURGERS_PATH.length + 1)); } catch { return json(res, 404, { error: "No such skill." }); }
     const stale = () => json(res, 409, { error: "This Skill Burger changed since. Reload and try again." });
     if (method === "POST" && name.endsWith("/fix")) {
       const body = fixBody.safeParse(await readBody(req));

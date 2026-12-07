@@ -29,6 +29,13 @@ describe("server update check", () => {
     expect(installKind({ desktopManaged: false, managed: false, serverRoot: root, exists: none })).toBe("unknown");
   });
 
+  it("knows a server the desktop app set up over ssh by its unit's mark, and names no command: that app updates it", () => {
+    const npm = ["", "home", "maus", ".openmausbot-server", "current", "node_modules", "openmausbot", "dist-server"].join(sep);
+    expect(installKind({ desktopManaged: false, managed: false, serverRoot: npm, exists: () => false, env: { OMB_INSTALLED_BY: "desktop-ssh" } })).toBe("desktop-ssh");
+    expect(installKind({ desktopManaged: false, managed: false, serverRoot: npm, exists: () => false, env: {} })).toBe("npm");
+    expect(updateCommand("desktop-ssh", { version: "0.1.194", stable: true })).toBeUndefined();
+  });
+
   it("knows the rootless Podman service by its unit's mark, and gives its own update.sh, not the Compose recipe", () => {
     const root = ["", "app", "dist-server"].join(sep);
     const env = { OMB_PODMAN_SERVICE: "~/.local/share/openmausbot" };

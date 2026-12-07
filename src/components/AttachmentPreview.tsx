@@ -1,6 +1,6 @@
 // Security: model text never turns an arbitrary local path into a browser request; transcript paths resolve through
 // attachmentImageUrl.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   Download,
@@ -177,6 +177,20 @@ export function isExternalImageSource(src: string): boolean {
   // Chromium canonicalizes special-scheme variants (`https:host/x`, `https:/host/x`, backslashes) into network
   // requests.
   return networkSpelling.startsWith("//") || /^https?:/i.test(networkSpelling);
+}
+
+/** The host a blocked image would come from, with no path or query: those can carry a token, and the host is what the
+ * person needs to decide whether to load it. */
+export function externalImageHost(src: string): string | null {
+  if (!isExternalImageSource(src)) return null;
+  try {
+    // A network-path reference inherits the scheme, and only its host is wanted here; giving it one keeps this working
+    // where there is no document to resolve against.
+    const value = src.trim();
+    return new URL(value.startsWith("//") ? `http:${value}` : value).host || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -617,6 +631,7 @@ export function MarkdownImagePreview({
 
   const shouldLoadLocalImage = localMessageImage && (visibleLocalImageKey === localImageKey || open);
   const externalAllowed = !external || approvedExternalSource === src;
+  const externalHost = external && !externalAllowed ? externalImageHost(src) : null;
   const visibleSource = externalAllowed
     ? localMessageImage
       ? shouldLoadLocalImage && filePath && threadId && messageId && localSourceOffset !== null
@@ -640,6 +655,7 @@ export function MarkdownImagePreview({
           <span className="flex aspect-[4/3] max-h-96 flex-col items-center justify-center gap-2 rounded-xl border border-hairline/40 bg-inset px-4 text-center text-[12px] text-ink-secondary">
             <ImageOff size={20} />
             <span>{t("attach.externalHidden")}</span>
+            {externalHost && <span className="max-w-full break-all text-ink-tertiary">{externalHost}</span>}
             <button type="button" className="rounded-md border border-hairline/50 bg-panel px-2.5 py-1 text-ink hover:bg-raised" onClick={(event) => { event.preventDefault(); event.stopPropagation(); setApprovedExternalSource(src); }}>{t("attach.loadImage")}</button>
           </span>
         ) : filePath && (!threadId || !messageId || localSourceOffset === null) ? (
@@ -662,12 +678,13 @@ export function MarkdownImagePreview({
   );
 }
 
-export function AttachedFileChip({ file, message, linked = false, compact = false, className, note }: {
+export function AttachedFileChip({ file, message, linked = false, compact = false, className, note, icon }: {
   file: TranscriptFileAttachment & { shownPath?: string };
   message?: MessageAttachmentContext;
   linked?: boolean;
   compact?: boolean;
   className?: string; note?: string; // note: a quiet word after the name, such as the conversation it came from
+  icon?: ReactNode; // in place of the file-type icon, such as a picture's thumbnail
 }) {
   const save = useLocalFileSave(file.path, file.name, message);
   const preview = useHtmlPreview(file.path, file.name, message, file.shownPath);
@@ -693,7 +710,7 @@ export function AttachedFileChip({ file, message, linked = false, compact = fals
           {...chipNameAction(preview, save, file.name, save.retryable)}
           className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-raised/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-wait disabled:hover:bg-transparent"
         >
-          <FileTypeIcon name={file.name} size={14} />
+          {icon ?? <FileTypeIcon name={file.name} size={14} />}
           <span className="min-w-0 flex-1 truncate text-ink">{file.name}</span>{note && <span className="min-w-0 max-w-[45%] shrink truncate text-[11px] text-ink-tertiary">{note}</span>}
           {preview.opens ? <Eye size={13} className="shrink-0" /> : save.state === "saving" ? (
             <LoaderCircle size={13} className="shrink-0 animate-spin" />

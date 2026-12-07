@@ -114,6 +114,8 @@ export class RelayPorts {
 
   /** After a relay timeout: no more relay work for this session until a probe answers. */
   trip(session: string): void { this.tripped.add(session); }
+  /** A probe answered (one of a remote engine's, made outside probe()). */
+  untrip(session: string): void { this.tripped.delete(session); }
 
   /** Null when there is nothing to read: no daemon, no answer in the probe budget, or a tripped session whose probe still fails. */
   async probe(target: RelayTarget): Promise<{ port: number; connected: boolean } | null> {

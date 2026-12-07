@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AppWindow, AudioLines, Bell, ChevronRight, ExternalLink, Eye, FileText, MessageSquareText, ShieldCheck, Slack, Tag } from "lucide-react";
+import { AppWindow, AudioLines, Bell, ChevronRight, ExternalLink, Eye, FileText, LockKeyhole, MessageSquareText, ShieldCheck, Slack, Tag } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { simpleApprovalName } from "@/lib/approval-mode-options";
@@ -22,6 +22,7 @@ import { BotApiCard } from "../bot-settings/BotApiCard";
 import { PackageProvenance } from "../bot-settings/PackageProvenance";
 import { REPLY_STYLE_LABELS } from "../bot-settings/ReplyStyleField";
 import { useChoosesVisibility, visibilityLabel } from "../bot-settings/VisibilitySection";
+import { useShowsBotVault } from "../VaultSettings";
 import { useBotApps } from "../bot-settings/useBotApps";
 import { useSlackManagementUrl } from "../bot-settings/useSlackManagement";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
@@ -51,6 +52,7 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
   const storedCallMode = useCallMode();
   const slackUrl = useSlackManagementUrl(bot.id);
   const choosesVisibility = useChoosesVisibility();
+  const showsVault = useShowsBotVault();
   const [jobDraft, setJobDraft] = useState<string | null>(null);
   const { patch, approvalMode, engine } = derived;
   const name = bot.name;
@@ -264,6 +266,14 @@ export function SettingsPage({ bot, derived, onOpen, editingInstructions = false
             <RowText title={t("botPanel.page.slack")} hint={t("botSlack.manage")} />
             <ExternalLink size={14} className="shrink-0 text-ink-tertiary" aria-hidden="true" />
           </a>
+        )}
+        {showsVault && (
+          <NavRow
+            data-panel-page="vault"
+            icon={LockKeyhole}
+            title={t("botSettings.sections.vault")}
+            onClick={() => onOpen?.("vault")}
+          />
         )}
         {choosesVisibility && (
           <NavRow

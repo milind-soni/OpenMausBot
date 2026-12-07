@@ -6,6 +6,9 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 
+import { AGENT_BROWSER_VERSION } from "../../browser-engine-release.ts";
+import { RUNNER_PROTOCOL } from "../runner.ts";
+
 export const RELAY_KEY = "box_omb_relay-test-key";
 export const RELAY_TOKEN = "relay-token-123";
 
@@ -57,6 +60,14 @@ export interface FakeComputer {
   jsonFiles: boolean;
   /** Whether the launch could write the Chrome policy (sudo in the sandbox). */
   policy: boolean;
+  /** What the launch says of the runner beside the door; null plays an Admin from before it (no field). */
+  runner: "ready" | "installing" | null;
+  /** The runner's hello: its answer, or a status it answers with instead. */
+  runnerHello: Record<string, unknown> | number;
+  /** Every plan the runner got: its profile key, steps and deadline. */
+  plans: Array<{ key: string; steps: Array<Record<string, unknown>>; deadlineMs: unknown }>;
+  /** The runner's answer to a plan: its results, or a status with its error. By default every step answers ok with its own body. */
+  planAnswer: ((steps: Array<Record<string, unknown>>) => unknown[] | { status: number; error: string }) | null;
   requests: Request[];
   upgrades: Array<{ path: string; host: string | undefined; origin: string | undefined; query?: string }>;
   frames: string[];
@@ -91,7 +102,7 @@ export async function startFakeComputer(): Promise<FakeComputer> {
   let retired = true;
   const fake = {
     base: "", state: "ready", exists: true, startStatus: 200, startBody: { ok: true }, oldRelay: false, available: true, unavailableReason: "fleet_starts",
-    unavailableUntil: null, hostRoute: true, unprotected: false, chromeStarts: true, policy: true, takeBackFails: false, resumeGone: false, inbound: "open", relayJsonMax: null, jsonFiles: true, chromes: 2, caps: null, patchStatus: 200, oldRelayAnswer: 404, cookieCap: null, stall: new Map(), erased: [], requests: [], upgrades: [], frames: [], boxId: "bx_23456789",
+    unavailableUntil: null, hostRoute: true, unprotected: false, chromeStarts: true, policy: true, runner: null, runnerHello: { protocol: RUNNER_PROTOCOL, agentBrowser: AGENT_BROWSER_VERSION }, plans: [], planAnswer: null, takeBackFails: false, resumeGone: false, inbound: "open", relayJsonMax: null, jsonFiles: true, chromes: 2, caps: null, patchStatus: 200, oldRelayAnswer: 404, cookieCap: null, stall: new Map(), erased: [], requests: [], upgrades: [], frames: [], boxId: "bx_23456789",
     files: new Map(), cookies: new Map(), commands: [], failing: new Set(),
   } as unknown as FakeComputer;
   const watchers = new Map<string, Set<import("ws").WebSocket>>();
@@ -120,6 +131,19 @@ export async function startFakeComputer(): Promise<FakeComputer> {
         res.writeHead(200, { connection: "close" });
         res.end();
         return;
+      }
+      // The runner behind the relay URL of its port: the relay's token as the `_port_auth` cookie, and the door's secret.
+      const runnerPath = /^\/([a-f0-9]{16})\/([a-f0-9]{48})\/(hello|plan)$/.exec(url.pathname);
+      if (runnerPath) {
+        const answer = (status: number, payload: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(payload)); };
+        const cookie = /(?:^|;\s*)_port_auth=([^;]+)/.exec(String(req.headers.cookie ?? ""))?.[1];
+        const [, key = "", secret = "", route] = runnerPath;
+        if (cookie !== RELAY_TOKEN || url.search || secrets.get(key) !== secret || fake.runner !== "ready") return answer(404, { error: "not found" });
+        if (route === "hello") return typeof fake.runnerHello === "number" ? answer(fake.runnerHello, { error: "no" }) : answer(200, fake.runnerHello);
+        const plan = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { steps: Array<Record<string, unknown>>; deadlineMs: unknown };
+        fake.plans.push({ key, steps: plan.steps, deadlineMs: plan.deadlineMs });
+        const given = fake.planAnswer?.(plan.steps) ?? plan.steps.map((step, i) => ({ ok: true, at: i, ms: 1, value: step.kind === "command" ? { success: true, data: step.body } : { content: [{ type: "text", text: String(step.name) }] } }));
+        return Array.isArray(given) ? answer(200, { results: given }) : answer(given.status, { error: given.error });
       }
       const raw = Buffer.concat(chunks).toString("utf8");
       if (fake.relayJsonMax !== null && chunks.reduce((sum, chunk) => sum + chunk.length, 0) > fake.relayJsonMax) {
@@ -171,7 +195,7 @@ export async function startFakeComputer(): Promise<FakeComputer> {
       if (rest === `/sandboxes/${boxId}/browser`) {
         if (body.action === "launch" && typeof body.key === "string" && typeof body.secret === "string") {
           secrets.set(body.key, body.secret);
-          return send(200, { ok: true, chrome: fake.chromeStarts, policy: fake.policy, home: HOME });
+          return send(200, { ok: true, chrome: fake.chromeStarts, policy: fake.policy, home: HOME, ...(fake.runner ? { runner: fake.runner } : {}) });
         }
         if (body.action === "erase" && typeof body.key === "string") { fake.erased.push(body.key); fake.cookies.delete(body.key); return send(200, { ok: true }); }
         if (body.action === "remove-download") fake.files.delete(`${HOME}/.omb-browser/.downloads/${String(body.key)}/${String(body.name)}`);

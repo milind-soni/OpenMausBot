@@ -41,9 +41,12 @@ export function createHarnessClient(baseUrl: string, token: string): HarnessClie
       ...init,
       headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...init.headers },
     });
-    let body: Json = {};
-    try { body = JSON.parse(text) as Json; } catch {}
-    return { ok: status >= 200 && status < 300, status, body };
+    const ok = status >= 200 && status < 300;
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch {}
+    const body = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Json : undefined;
+    if (!body && ok) throw new Error(`Harness returned an invalid JSON object (HTTP ${status}).`);
+    return { ok, status, body: body ?? {} };
   }
 
   return { api, apiResponse };

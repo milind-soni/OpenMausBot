@@ -101,4 +101,32 @@ describe("skills library routes through an isolated HTTP fixture", () => {
     expect(afterRemove.body.library.map((entry: { name: string }) => entry.name)).toEqual(["order-audit"]);
     expect(afterRemove.body.assignedSkills).toEqual([]);
   });
+
+  it("gives a department's skill to its bots and validates the department list", async () => {
+    const member = (await api("POST", "/api/bots", { name: "Sales fixture", section: "Sales" })).body.bot.id;
+    expect((await api("PATCH", "/api/skills-library/order-audit", { departments: ["Sales"], everyBot: true })).status).toBe(400);
+    expect((await api("PATCH", "/api/skills-library/order-audit", { departments: ["Nowhere"] })).status).toBe(422);
+    expect((await api("PATCH", "/api/skills-library/no-such-skill", { departments: ["Sales"] })).status).toBe(404);
+    expect(await api("PATCH", "/api/skills-library/order-audit", { departments: ["Sales"] })).toMatchObject({ status: 200, body: { departments: ["Sales"] } });
+
+    const listed = (await api("GET", "/api/skills-library")).body.skills.find((skill: { name: string }) => skill.name === "order-audit");
+    expect(listed.departments).toEqual(["Sales"]);
+    expect(listed.assignedBots).toEqual([{ id: member, name: "Sales fixture" }]);
+    const skills = (await api("GET", `/api/bots/${member}/skills`)).body;
+    expect(skills.skills).toEqual([expect.objectContaining({ name: "order-audit", origin: "library", via: "department" })]);
+    expect(skills.assignedSkills ?? []).toEqual([]);
+
+    const teammate = (await api("POST", "/api/bots", { name: "Sales teammate", section: "Sales" })).body.bot.id;
+    expect((await api("DELETE", `/api/bots/${member}/skills-library/order-audit`)).status).toBe(200);
+    const afterOptOut = (await api("GET", "/api/skills-library")).body.skills.find((skill: { name: string }) => skill.name === "order-audit");
+    expect(afterOptOut.assignedBots).toEqual([{ id: teammate, name: "Sales teammate" }]);
+    expect((await api("GET", `/api/bots/${member}/skills`)).body.skills).toEqual([]);
+    expect((await api("DELETE", `/api/bots/${member}/skills-library/order-audit`)).status).toBe(404);
+
+    expect((await api("GET", `/api/bots/${teammate}/skills`)).body.skills).toEqual([expect.objectContaining({ name: "order-audit", via: "department" })]);
+    expect(await api("PATCH", "/api/skills-library/order-audit", { departments: [] })).toMatchObject({ status: 200, body: { departments: [] } });
+    expect((await api("GET", `/api/bots/${teammate}/skills`)).body.skills).toEqual([]);
+    const cleared = (await api("GET", "/api/skills-library")).body.skills.find((skill: { name: string }) => skill.name === "order-audit");
+    expect(cleared).toMatchObject({ departments: [], assignedBots: [] });
+  });
 });

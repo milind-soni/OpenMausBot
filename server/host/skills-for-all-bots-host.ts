@@ -120,11 +120,10 @@ export function createSkillsForAllBotsHost(deps: SkillsForAllBotsHostDeps) {
     const title = serverLine(language, LINES[args.action].title, { name: args.name });
     const done = serverLine(language, LINES[args.action].done, { name: args.name });
     const body = serverLine(language, args.action === "delete" ? "server.allBotsSkill.deleteBody" : "server.allBotsSkill.body");
-    const warnings = args.warnings.length ? `\n\nWarnings:\n- ${args.warnings.join("\n- ")}` : "";
     store.appendMessage(args.threadId, {
       role: "bot", kind: "options", from: { botId: args.bot.id, name: args.bot.name, color: args.bot.color },
       card: {
-        title, subtitle: `${args.gist ? `${args.gist}\n\n` : ""}${body}${warnings}`, options: args.applied ? [] : [OPTION[args.action], "Deny"],
+        title, subtitle: `${args.gist ? `${args.gist}\n\n` : ""}${body}`, options: args.applied ? [] : [OPTION[args.action], "Deny"],
         ...(args.applied ? { answered: "allow" as const, autoApplied: true, title: done } : {}),
         requestId: args.requestId, tool: "stage_skill", skillRequest: payload,
       },
@@ -204,7 +203,7 @@ export function createSkillsForAllBotsHost(deps: SkillsForAllBotsHostDeps) {
       const change = proposed(body, claim.action, claim.name, claim.action === "update" ? sharedCopy(scope, claim.name) : null);
       if ("error" in change) return { status: 422, body: { error: change.error } };
       const current = sharedCopy(scope, change.name);
-      if (claim.action === "create" && current) return { status: 422, body: { error: `"${change.name}" is already on all your bots; update it instead (action "update")` } };
+      if (claim.action === "create" && current) return { status: 422, body: { error: `"${change.name}" is already on all your bots; change it with action "patch" or "update" instead` } };
       if (claim.action === "update" && !current) return { status: 422, body: { error: `no skill named "${claim.name}" is on all your bots; to put one on all of them, call create with all_bots and its full SKILL.md` } };
       record = { scope, action: claim.action, name: change.name, digest: current ? copyDigest(current) : "", copy: stored(change.copy) };
       ({ gist, warnings } = change); preview = change.copy.skillMd; source = change.copy.source;

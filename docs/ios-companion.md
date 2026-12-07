@@ -13,8 +13,8 @@ it keeps working while the computer is off.
 
 1. Install MausBot on your phone from the App Store or Google Play.
 2. In the desktop app, open the menu under your name and choose **Connect
-   your phone · to your Cloud (always on)**. (**Settings → MausBot Cloud → Use
-   My Cloud on your phone** does the same.) The app opens your Cloud in its
+   your phone · to your Cloud (always on)**. (**Settings → Devices → Pair with
+   My Cloud** does the same.) The app opens your Cloud in its
    window, at the Cloud's phone pairing.
 3. Choose **Create pairing code** and scan the QR code with the phone app.
 

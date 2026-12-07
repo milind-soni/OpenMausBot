@@ -65,7 +65,7 @@ beforeEach(() => {
   setLocale("en");
   f.check = () => Promise.resolve({ ok: true });
   f.checks = [];
-  f.instances = [engine("grok", "grokAgent", "Grok", false), engine("claude", "claudeAgent", "Claude", false), engine("codex", "codex", "Codex", false)];
+  f.instances = [engine("grokBuild", "grokBuild", "Grok Build", false), engine("claude", "claudeAgent", "Claude", false), engine("codex", "codex", "Codex", false)];
   f.dispatch.mockReset(); f.config = {}; f.brand = "default"; f.opened = [];
   vi.mocked(track).mockClear();
   f.row = null;
@@ -106,7 +106,7 @@ describe("connecting an AI on the first screen", () => {
     expect([...host.querySelectorAll("[data-engine-setup]")].map((node) => node.getAttribute("data-engine-setup"))).toEqual(["claude", "codex", "opencodeGo"]);
     expect([...host.querySelectorAll("[data-ai-recommended]")].map((node) => node.getAttribute("data-ai-recommended"))).toEqual(["claude", "codex", "opencodeGo"]);
     const rows = [...host.querySelectorAll("button[aria-expanded]")].map((node) => node.textContent);
-    expect(rows).toEqual(["Grok"]);
+    expect(rows).toEqual(["Grok Build"]);
     expect(text()).not.toContain("Other ways");
     for (const word of [/\bengines?\b/i, /\bReady\b/, /Needs setup/i, /to set up/i, /provider/i]) expect(text()).not.toMatch(word);
   });
@@ -116,7 +116,7 @@ describe("connecting an AI on the first screen", () => {
       ({ ...instance, snapshot: { state: "available", authenticated: false }, ...(method ? { authentication: { method } } : {}) });
     f.instances = [
       signsIn(engine("claude", "claudeAgent", "Claude", false), "paste-code"),
-      signsIn(engine("grok", "grokAgent", "Grok", false), "device-code"),
+      signsIn(engine("grokBuild", "grokBuild", "Grok Build", false), "device-code"),
       signsIn(engine("kimi", "kimiAgent", "Kimi", false)),
       engine("codex", "codex", "Codex", false),
       { ...engine("droid", "droidAgent", "Droid", false), install: { docsUrl: "https://example.test", server: { package: "droid" } } },
@@ -135,7 +135,7 @@ describe("connecting an AI on the first screen", () => {
       await act(async () => { row.click(); });
     };
     await openRow("Grok");
-    expect(setup("grok")?.getAttribute("data-description")).toBe(plain("Grok"));
+    expect(setup("grokBuild")?.getAttribute("data-description")).toBe(plain("Grok Build"));
     await openRow("Droid");
     expect(setup("droid")?.getAttribute("data-description"), "the app installs it, then the sign-in follows").toBe(plain("Droid"));
     await openRow("Kimi");
@@ -156,7 +156,7 @@ describe("connecting an AI on the first screen", () => {
   it("says Connected only after the AI answered a test message, and plainly while it checks", async () => {
     let answer!: (value: object) => void;
     f.check = () => new Promise((resolve) => { answer = resolve; });
-    f.instances = [engine("grok", "grokAgent", "Grok", true), engine("claude", "claudeAgent", "Claude", true)];
+    f.instances = [engine("grokBuild", "grokBuild", "Grok Build", true), engine("claude", "claudeAgent", "Claude", true)];
     await show();
     expect(f.checks).toEqual(["/api/instances/claude/check"]);
     expect(host.querySelector("[data-ai-connected]")).toBeNull();
@@ -177,11 +177,11 @@ describe("connecting an AI on the first screen", () => {
     await otherWays();
     expect(text()).toContain("Kimi");
     // The next ready AI gets its own test.
-    f.instances = [...f.instances, engine("grok", "grokAgent", "Grok", true)];
+    f.instances = [...f.instances, engine("grokBuild", "grokBuild", "Grok Build", true)];
     f.check = () => Promise.resolve({ ok: true });
     await show();
-    expect(f.checks).toEqual(["/api/instances/claude/check", "/api/instances/grok/check"]);
-    expect(host.querySelector("[data-ai-connected]")?.textContent).toBe("Connected · Grok");
+    expect(f.checks).toEqual(["/api/instances/claude/check", "/api/instances/grokBuild/check"]);
+    expect(host.querySelector("[data-ai-connected]")?.textContent).toBe("Connected · Grok Build");
   });
 
   it("says the plain reason a check gave, and Check again sends a new test message", async () => {

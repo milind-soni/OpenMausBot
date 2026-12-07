@@ -85,7 +85,7 @@ export type ThreadNotesResult = (MemoryUpdateResult & { ok: true; scope: "thread
 export function updateThreadNotes(botId: string, threadId: string, update: MemoryUpdate, opts: MemoryUpdateOptions = {}): ThreadNotesResult {
   const path = threadNotesPath(threadId);
   const current = readMemoryDoc(botId, path).text;
-  const edit = editMemoryText(current, update, opts);
+  const edit = editMemoryText(current, update, opts, botId);
   if (!edit.ok) {
     return edit.code === "conflict" && update.action !== "supersede"
       ? { ...edit, error: "old_text must match exactly once in this conversation's notes. Re-read them and retry with a current, unique passage." }

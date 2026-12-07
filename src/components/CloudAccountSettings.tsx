@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CloudAccountState, CloudPlanBridge, CloudPlanSnapshot } from "../../electron/cloud-account.mjs";
 import type { CloudCredit, CloudMachine, CloudTrial } from "../../electron/cloud-home.mjs";
 import { planTeam, teamPlan } from "../../electron/cloud-team-plan.mjs";
-import { teamPeoplePage } from "@/lib/app-links";
+import { teamAdminPage, teamPeoplePage } from "@/lib/app-links";
 import { cloudFilesBridge } from "@/lib/cloud-files";
 import { moveLine } from "@/lib/cloud-send";
 import { activeLocale, t } from "@/lib/i18n";
@@ -169,6 +169,7 @@ export function CloudPlanOnCloud({ bridge, usage = null, upgrade, extra }: { bri
  * with their own email. Its admins invite; only its Owner, who pays, adds seats; anyone else is told to ask an admin. */
 export function TeamPeopleCard({ team, admin, owner = false }: { team: { id: string; name: string; cloudPage?: string }; admin: boolean; owner?: boolean }) {
   const invite = admin || owner ? teamPeoplePage(team, "invite") : null, seats = owner ? teamPeoplePage(team, "seats") : null;
+  const adminPage = admin || owner ? teamAdminPage(team) : null;
   const body = owner ? "cloudAccount.teamPeopleOwner" : admin ? "cloudAccount.teamPeopleAdmin" : "cloudAccount.teamPeopleAsk";
   return <Card title={t("cloudAccount.teamPeopleTitle")}>
     <div data-cloud-plan="team" className="flex flex-col items-start gap-3">
@@ -176,6 +177,7 @@ export function TeamPeopleCard({ team, admin, owner = false }: { team: { id: str
       {invite && <div className="flex flex-wrap gap-2">
         <a className="ui-button" href={invite} target="_blank" rel="noreferrer" data-team-invite="">{t("cloudAccount.teamPeopleInvite")}</a>
         {seats && <a className="ui-button" href={seats} target="_blank" rel="noreferrer" data-team-seats="">{t("cloudAccount.teamPeopleSeats")}</a>}
+        {adminPage && <a className="ui-button" href={adminPage} target="_blank" rel="noreferrer" data-team-admin="">{t("cloudAccount.teamAdminOpen")}</a>}
       </div>}
     </div>
   </Card>;

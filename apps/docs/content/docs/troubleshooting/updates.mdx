@@ -35,7 +35,7 @@ The installed version runs the updater, not the version being downloaded. If you
 
 ## Report an update failure
 
-Open **App settings → General → Diagnostics → Export Diagnostics…**. Include your operating system, the currently installed version, the target version, and whether the failure happened during download, preparation, or restart. Newer builds include a bounded, redacted updater log alongside the server and desktop logs. Review the exported file before sharing it privately with support.
+Open **Settings → This app → Help → Logs and diagnostics → Export diagnostics…**. Include your operating system, the currently installed version, the target version, and whether the failure happened during download, preparation, or restart. Newer builds include a bounded, redacted updater log alongside the server and desktop logs. Review the exported file before sharing it privately with support.
 
 ## No terminal opened
 
@@ -49,7 +49,7 @@ Use `apt-get`, not `dpkg -i` — only `apt-get` resolves dependencies, and on Ub
 
 ## Verify the installed version
 
-Open **App settings** and check the displayed version. A commit merged to `main` is not in the desktop app until a release workflow publishes a new version.
+Open **Settings → This app** and check the version under **Updates**. A commit merged to `main` is not in the desktop app until a release workflow publishes a new version.
 
 <Callout type="warn" title="Use official artifacts">
   Do not install update files forwarded through chat or uploaded to an unrelated repository. Use the OpenMausBot releases repository and its checksums.

@@ -13,8 +13,9 @@ function list(names: readonly string[]): string {
   return shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}` : shown[0] ?? "";
 }
 
-/** `failed`: the calls whose result was a failure, in order, refused ones included; `refused`: the ones not allowed. */
-export function toolFailureMessage(failed: readonly string[], refused: readonly string[]): string {
+/** `failed`: the calls whose result was a failure, in order, refused ones included; `refused`: the ones not allowed.
+ *  `replyFirst`: the bot had already replied when they failed, so the reply stands and the run is partly done. */
+export function toolFailureMessage(failed: readonly string[], refused: readonly string[], replyFirst = false): string {
   const notAllowed = [...new Set(refused)];
   const broke = [...new Set(failed)].filter((name) => !notAllowed.includes(name));
   const calls = (names: readonly string[]) => `${names.length === 1 ? "the tool call" : "the tool calls"} ${list(names)}`;
@@ -24,5 +25,6 @@ export function toolFailureMessage(failed: readonly string[], refused: readonly 
     : notAllowed.length ? `${calls(notAllowed)} ${wasnt}`
     : "a tool call failed";
   const after = broke.length || !notAllowed.length ? "the failed step shows the error" : "that step didn't run";
-  return `Stopped because ${why}. The bot's reply isn't proof the work was done; ${after}.`;
+  const reply = replyFirst ? "The reply was already delivered" : "The bot's reply isn't proof the work was done";
+  return `Stopped because ${why}. ${reply}; ${after}.`;
 }

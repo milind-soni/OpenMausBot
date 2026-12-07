@@ -107,7 +107,7 @@ export function liveSessionWiring(input: LiveSessionWiringInput): {
       fishRefusal: (auth) => fishLiveCallRefusal(auth, { othersOnLoopback: input.othersOnLoopback() }),
       geminiRefusal: (auth) => geminiLiveCallRefusal(auth, { othersOnLoopback: input.othersOnLoopback() }),
       elevenlabsRefusal: (auth) => elevenLabsLiveCallRefusal(auth, { othersOnLoopback: input.othersOnLoopback() }),
-      createSession: async ({ key, endpoint, sdp, botId, threadId, voice, standby, standbyIdleSeconds }) => {
+      createSession: async ({ key, endpoint, sdp, botId, threadId, voice, standby, standbyIdleSeconds, verbatim }) => {
         const historyLimits = input.historyLimits?.();
         if (endpoint.provider === "codex") {
           const config = input.codex?.();
@@ -115,10 +115,10 @@ export function liveSessionWiring(input: LiveSessionWiringInput): {
           return createCodexLiveSession({ ...config, sdp, voice });
         }
         if (endpoint.provider === "gemini") {
-          const session = await createGeminiLiveSession({ key, endpoint, voice, bot: input.bot(botId), history: input.history(threadId), cloudHome: input.cloudHome, historyLimits, fetchImpl });
+          const session = await createGeminiLiveSession({ key, endpoint, voice, bot: input.bot(botId), history: verbatim ? [] : input.history(threadId), cloudHome: input.cloudHome, historyLimits, verbatim, fetchImpl });
           // Gemini has nothing to end: the session ends when the client closes it, and the token is single use.
           const { token } = relays.open(session.session_id, async () => undefined);
-          return { sessionId: session.session_id, gemini: { type: "gemini", session, relayToken: token } };
+          return { sessionId: session.session_id, gemini: { type: "gemini", session, relayToken: token, ...(verbatim ? { verbatim: true as const } : {}) } };
         }
         if (endpoint.provider === "elevenlabs") {
           const session = await startElevenLabs(key, endpoint, botId, threadId);

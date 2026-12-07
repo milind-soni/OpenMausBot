@@ -1090,7 +1090,7 @@ describe("goal-driven channel runs", () => {
     const queuedBody = { text: "second request", sendId: secondSendId };
     const queued = await api("POST", `/api/groups/${room.id}/messages`, queuedBody);
     expect(queued.status).toBe(202);
-    expect(queued.body).toMatchObject({ queued: true, threadId: room.threadId });
+    expect(queued.body).toMatchObject({ queued: true, threadId: room.threadId, at: expect.any(Number) });
     expect(queued.body.queueId).toEqual(expect.any(String));
     expect(queued.body.message).toBeUndefined();
 

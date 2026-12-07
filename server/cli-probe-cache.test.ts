@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -80,8 +80,15 @@ describe("engine probe answers kept between desktop starts", () => {
     const cache = createCliProbeCache({ file, appVersion: "0.1.180", run: counted.run });
     await ask(cache.exec, cliFor(bin, "engine"), ["--version"], bin);
     // Same size and modification time npm gives every file, but a new file: still asked again.
+    const before = statSync(path, { bigint: true }).ctimeNs;
     rmSync(path);
     utimesSync(program(bin, "engine"), npmTime, npmTime);
+    // Linux stamps change times from a clock that moves in ticks of a few ms, and ext4 hands the freed inode straight
+    // back: a file made again within the same tick is the same file to stat (it was, on a Boat VM). Wait out the tick.
+    while (statSync(path, { bigint: true }).ctimeNs === before) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      utimesSync(path, npmTime, npmTime);
+    }
     await ask(cache.exec, cliFor(bin, "engine"), ["--version"], bin);
     expect(counted.calls).toHaveLength(2);
     program(bin, "engine", "#!/usr/bin/env node\nconsole.log('2.0.0');\n");

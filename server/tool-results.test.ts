@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { addHeldSecretScrubber, HELD_SECRET_MASK } from "../shared/redact.ts";
 import { ToolResults, TOOL_RESULT_MAX_CHARS, TOOL_RESULT_PREVIEW_CHARS, TOOL_RESULT_TTL_MS } from "./tool-results.ts";
 
 const owner = { botId: "a", threadId: "chat" };
@@ -22,6 +23,17 @@ describe("temporary agent tool results", () => {
     expect(reconstructed).toBe(text.replace(secret, `«redacted ${secret.length} chars»`));
     expect(results.read(owner, saved.id, 16_000)?.offset).toBe(15_999);
     expect(results.read(owner, saved.id, saved.length)?.text).toBe("");
+  });
+
+  it("scrubs a saved result for its own bot only", () => {
+    const results = new ToolResults();
+    const remove = addHeldSecretScrubber((text, botId) => botId === owner.botId ? text.replaceAll("plum", HELD_SECRET_MASK) : text);
+    try {
+      const own = results.save(owner, "The word is plum.");
+      expect(results.read(owner, own.id, 0)?.text).toContain(HELD_SECRET_MASK);
+      const other = results.save({ ...owner, botId: "b" }, "The word is plum.");
+      expect(results.read({ ...owner, botId: "b" }, other.id, 0)?.text).toContain("The word is plum.");
+    } finally { remove(); }
   });
 
   it("scopes reads to both the bot and conversation, including room speakers", () => {

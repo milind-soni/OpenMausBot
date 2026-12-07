@@ -122,14 +122,16 @@ describe("a teammate's hand-off line", () => {
   });
 
   it("shows the two bots' lines as plain bubbles, adds lines as they come in, and has no message box", async () => {
-    await openLoaded();
-    expect(rows()).toEqual(["asker: MaestroPlease check the build", "helper: FerramenteiroBuild is green"]);
+    await openLoaded([ask, answer, { id: "p1", role: "user", kind: "text", text: "Check staging too", at: 2_500, parentId: "m2" }]);
+    expect(rows()).toEqual(["asker: MaestroPlease check the build", "helper: FerramenteiroBuild is green", "person: Check staging too"]);
+    const looks = Array.from(exchange()!.querySelectorAll("[data-chat-bubble]")).map((el) => el.getAttribute("data-look"));
+    expect(looks).toEqual(["bot-bubble", "bot-bubble", "user-bubble"]);
     expect(exchange()!.querySelector("textarea")).toBeNull();
     expect(exchange()!.textContent).not.toMatch(/Read-only|Talk to|Open full thread|messages/);
 
     send({ kind: "message", threadId: "other", message: { id: "x", role: "bot", kind: "text", text: "Elsewhere", at: 3_000 } } as ServerFrame);
-    send({ kind: "message", threadId: "help-1", message: { id: "m3", role: "bot", kind: "text", text: "Lint passes too", at: 3_000, parentId: "m2" } } as ServerFrame);
-    expect(rows()).toEqual(["asker: MaestroPlease check the build", "helper: FerramenteiroBuild is green", "helper: Lint passes too"]);
+    send({ kind: "message", threadId: "help-1", message: { id: "m3", role: "bot", kind: "text", text: "Lint passes too", at: 3_000, parentId: "p1" } } as ServerFrame);
+    expect(rows()).toEqual(["asker: MaestroPlease check the build", "helper: FerramenteiroBuild is green", "person: Check staging too", "helper: FerramenteiroLint passes too"]);
     expect(exchange()!.textContent).not.toContain("Elsewhere");
   });
 

@@ -58,7 +58,7 @@ export function SavedKeyLine({ id }: { id: KeyId }) {
   return (
     <div data-key-summary={id} className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-ink-secondary">
       <Check size={13} aria-hidden="true" className="shrink-0 text-success" />
-      <span className="shrink-0">{entry.target?.test || entry.target?.verifiedOnSave ? t("keys.connected") : t("common.saved")}</span>
+      <span className="shrink-0">{!saved.idle && (entry.target?.test || entry.target?.verifiedOnSave) ? t("keys.connected") : t("common.saved")}</span>
       <span aria-hidden="true" className="truncate font-mono">{MASK}{saved.last4 ?? ""}</span>
       <span className="sr-only">{saved.last4 ? t("keys.row.endsIn", { label, last4: saved.last4 }) : t("keys.row.savedKey", { label })}</span>
     </div>
@@ -156,7 +156,7 @@ export function KeyRow({
   const engineRejected = (state.instances ?? []).some((instance) => instance.access === "api" && keyForInstance(instance.instanceId) === entry.id
     && instance.snapshot.state === "available" && instance.snapshot.authenticated === false);
   // A key engine with its own CLI (DeepSeek Harness) can't use a saved key until that CLI runs here.
-  // The Grok CLI signs in with a grok.com account and drops XAI_API_KEY, so installing it never puts the xAI key to use.
+  // A saved instance of the retired Grok CLI keeps the `grok` id but never read the xAI key.
   const keyEngines = saved.configured
     ? (state.instances ?? []).filter((instance) => instance.driverKind !== "grokAgent" && keyForInstance(instance.instanceId) === entry.id)
     : [];
@@ -176,7 +176,7 @@ export function KeyRow({
     : busy === "removing" ? { tone: "busy", text: t("keys.row.removing") }
       : busy === "checking" ? { tone: "busy", text: t("common.checking") }
         : failure && (saved.configured || !fieldShown) ? { tone: "bad", text: t("keys.row.didntWork") }
-          : saved.configured ? { tone: "ok", text: target.test || target.verifiedOnSave || works ? t("keys.connected") : t("common.saved") }
+          : saved.configured ? { tone: "ok", text: !saved.idle && (target.test || target.verifiedOnSave || works) ? t("keys.connected") : t("common.saved") }
             : boatSignIn?.state === "connected" ? { tone: "ok", text: t("keys.connected") }
             : saved.included ? { tone: "ok", text: t("keys.includedWithCloudPro") }
               : null;

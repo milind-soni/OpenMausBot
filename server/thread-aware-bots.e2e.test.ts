@@ -197,16 +197,19 @@ beforeAll(async () => {
         config: { cli: gated },
       },
       plain: {
-        driver: "cursorAgent",
+        driver: "customAcp",
         displayName: "Plain fixture",
-        // Answered the way cursor-agent answers: any other --version is another program behind the path, so the engine is unavailable.
-        environment: { FAKE_ACP_VERSION: "2026.10.22-27dcf5f" },
         config: { cli: FAKE_ACP, fullAuto: true },
       },
       curious: {
-        driver: "grokAgent",
+        driver: "customAcp",
         displayName: "Curious fixture",
-        environment: { FAKE_ACP_MODE: "question" },
+        environment: { FAKE_ACP_MODELS: "fake-model", FAKE_ACP_MODE: "question" },
+        config: { cli: FAKE_ACP, fullAuto: true },
+      },
+      lapsed: {
+        driver: "kimiAgent",
+        displayName: "Lapsed fixture",
         config: { cli: FAKE_ACP, fullAuto: true },
       },
     },
@@ -449,24 +452,24 @@ describe("start_thread on another model, reporting back", () => {
       const token = await heldTurn(pm, "Ask a different engine.");
       const listed = (await api("GET", "/api/internal/models", undefined, token)).body;
       const row = (instanceId: string) => listed.engines.find((engine: any) => engine.instanceId === instanceId);
-      expect(row("curious")).toEqual({ instanceId: "curious", name: "Curious fixture", unusable: expect.stringContaining("can't run now: it is signed out"),
+      expect(row("lapsed")).toEqual({ instanceId: "lapsed", name: "Lapsed fixture", unusable: expect.stringContaining("can't run now: it is signed out"),
         connect: expect.stringContaining("Settings → AI → Providers") });
       const { instances } = (await api("GET", "/api/instances")).body;
       const pick = (instanceId: string) => {
         const engine = instances.find((instance: any) => instance.instanceId === instanceId);
         return { instanceId, model: engine.models.default || engine.models.options[0].id };
       };
-      const signedOut = await api("POST", "/api/internal/threads", { title: "Review: Grok", message: "Review the diff.", modelSelection: pick("curious"), reportBack: true }, token);
+      const signedOut = await api("POST", "/api/internal/threads", { title: "Review: Kimi", message: "Review the diff.", modelSelection: pick("lapsed"), reportBack: true }, token);
       // One check behind both: the list's reason is the refusal, word for word.
-      expect([signedOut.status, signedOut.body.error]).toEqual([400, row("curious").unusable]);
+      expect([signedOut.status, signedOut.body.error]).toEqual([400, row("lapsed").unusable]);
       expect((await botState(pm.id)).tasks).toHaveLength(1);
       const first = row("plain").models[0], selection = { instanceId: "plain", model: first.id ?? first };
-      const opened = await api("POST", "/api/internal/threads", { title: "Review: Cursor", message: "Review the diff.", modelSelection: selection, reportBack: true }, token);
+      const opened = await api("POST", "/api/internal/threads", { title: "Review: Plain", message: "Review the diff.", modelSelection: selection, reportBack: true }, token);
       expect(opened.status, JSON.stringify(opened.body)).toBe(201);
       expect(await taskOf(pm.id, opened.body.threadId)).toMatchObject({ modelSelection: selection });
       release(pm.threadId);
       await expect.poll(() => handoffs().find((node) => node.id === opened.body.requestId)?.status, { timeout: 15_000 }).toBe("completed");
-      await expect.poll(async () => (await messages(pm.threadId)).some((message) => message.tool?.name === "#Review: Cursor replied"), { timeout: 15_000 }).toBe(true);
+      await expect.poll(async () => (await messages(pm.threadId)).some((message) => message.tool?.name === "#Review: Plain replied"), { timeout: 15_000 }).toBe(true);
       expect((await messages(opened.body.threadId)).filter((message) => message.tool?.name?.startsWith("notice: This thread's model"))).toEqual([]);
       expect(await taskOf(pm.id, opened.body.threadId)).toMatchObject({ modelSelection: selection });
       await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
@@ -586,8 +589,8 @@ describe("start_thread on another model, reporting back", () => {
       expect(handoffs().find((node) => node.id === requestId)?.status).toBe("queued");
 
       const { instances } = (await api("GET", "/api/instances")).body;
-      const curious = instances.find((instance: any) => instance.instanceId === "curious");
-      const signedOut = { instanceId: "curious", model: curious.models.default || curious.models.options[0].id };
+      const lapsed = instances.find((instance: any) => instance.instanceId === "lapsed");
+      const signedOut = { instanceId: "lapsed", model: lapsed.models.default || lapsed.models.options[0].id };
       const moved = await api("PATCH", `/api/bots/${pm.id}/tasks/${threadId}`, { modelSelection: signedOut });
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
       release(busy.threadId);

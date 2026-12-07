@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
+import { pickOption, selectBehind } from "@/testing/select";
 
 const fixture = vi.hoisted(() => ({
   advanced: true,
@@ -37,7 +38,7 @@ vi.mock("./ThreadConcurrencySettings", () => ({ ThreadConcurrencySettings: none 
 vi.mock("./CacheKeepWarmSettings", () => ({ CacheKeepWarmSettings: none }));
 vi.mock("./SkillsSection", () => ({ SkillsSection: none }));
 vi.mock("./AppSettingsRows", async (original) => ({ ...(await original<object>()), NewBotEffortRow: none, ExperimentalFeaturesRow: none }));
-const { BotsPage } = await import("./settings/pages/PlacePages");
+const { BotsPage } = await import("./settings/pages/BotsPage");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root | null = null;
@@ -45,7 +46,7 @@ const mount = async () => {
   root = createRoot(host);
   await act(async () => { root!.render(createElement(BotsPage)); });
 };
-const select = () => host.querySelector<HTMLSelectElement>("#teammate-skills");
+const select = () => selectBehind(host.querySelector("#teammate-skills"));
 
 beforeEach(() => {
   setLocale("en");
@@ -88,10 +89,7 @@ it("saves the choice to config.json through PUT /api/config", async () => {
   const saved = { ...fixture.config, features: { skillAuthoring: true }, teammateSkills: "ask" };
   fixture.api.mockResolvedValue(saved);
   await mount();
-  await act(async () => {
-    select()!.value = "ask";
-    select()!.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await pickOption("#teammate-skills", "ask", host);
   expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ teammateSkills: "ask" }) });
   expect(fixture.dispatch).toHaveBeenCalledWith({ type: "configStatus", config: saved });
 });

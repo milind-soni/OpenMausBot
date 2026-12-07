@@ -17,7 +17,7 @@ vi.mock("../ModelPicker", () => ({
   EffortRow: () => null,
 }));
 
-const { FallbackChain, ModelSection } = await import("./ModelSection");
+const { FallbackChain, ImageModelRow, ModelSection } = await import("./ModelSection");
 const { BotEditorContext } = await import("./BotEditorContext");
 
 const engine = (instanceId: string, displayName: string, options: string[], authenticated = true) => ({
@@ -120,6 +120,23 @@ describe("a bot's backup models", () => {
   it("keeps showing a saved model the engine no longer lists", () => {
     const markup = renderToStaticMarkup(createElement(FallbackChain, { bot: bot([{ instanceId: "codex", model: "gpt-old" }]), onChange: vi.fn() }));
     expect(markup).toMatch(/aria-label="Model for Codex"[^>]*>.*<option value="gpt-old" selected="">gpt-old<\/option>/);
+  });
+});
+
+describe("a bot's image model", () => {
+  it("offers only engines that receive images, and keeps a saved route visible", () => {
+    const original = [...instances];
+    const vision = { ...engine("vision", "Vision", ["v1", "v2"]), capabilities: { images: true, nativeImageInput: true } } as InstanceInfo;
+    const textOnly = { ...engine("text", "Text", ["t1"]), capabilities: { images: true } } as InstanceInfo;
+    instances.splice(0, instances.length, engine("primary", "Primary", ["p"]), textOnly, vision);
+    const markup = renderToStaticMarkup(createElement(ImageModelRow, {
+      bot: { id: "bot-1", modelSelection: { instanceId: "primary", model: "p" }, imageModelSelection: { instanceId: "vision", model: "v1" } } as unknown as Bot,
+    }));
+    expect(markup).toContain("Same as the default model");
+    expect(markup).toContain('<optgroup label="Vision">');
+    expect(markup).toContain("V1");
+    expect(markup).not.toContain("T1");
+    instances.splice(0, instances.length, ...original);
   });
 });
 

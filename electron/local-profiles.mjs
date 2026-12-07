@@ -3,13 +3,14 @@
 // stops the one that runs once the work under way in it has finished (as the move waits for it, server/move-waits.ts),
 // or at once on a second click on the place that waits, when its server notes each turn cut short as a quit does.
 //
-// Who sees them: once My Cloud is home, every one, This Mac (`default`) first; before any home, This computer is the data
-// folder as ever and the named ones sit beside it, so This Mac's profile is never offered there. A server of the person's
-// own as home offers none yet.
+// Who sees them: once My Cloud is home, or a server of the person's own is, every one, This Mac (`default`) first. Before
+// any home, This computer is the data folder as ever and the named ones sit beside it, so This Mac's profile is never
+// offered there. While a move is under way, or this computer is frozen with no home of its own, none are offered.
 //
 // Removing one moves its folder to the computer's Trash (the same keep-it-recoverable step the app takes before it replaces
 // a file it downloaded), never deleting it outright, and never while its server runs: the window goes to another place
-// and the server back to this computer's own copy first.
+// first. For My Cloud, and when this computer is the only home, the server then runs this computer's own copy. For a
+// server of the person's own, that copy starts only in the background and the window goes back to the server.
 import { randomBytes } from "node:crypto";
 import nodeFs from "node:fs";
 import path from "node:path";
@@ -115,9 +116,10 @@ export function createProfileRegistry({ dataDir, fs = nodeFs, now = Date.now, ra
  *   registry: ReturnType<typeof createProfileRegistry>,
  *   clean: import("./clean-workspace.mjs").CleanWorkspace,
  *   dataDir(): string,
- *   home(): "cloud" | "local" | null,
+ *   home(): "cloud" | "server" | "local" | null,
  *   window: { openProfile(id: string): Promise<boolean>, profile(): string | null, showCloud(): Promise<unknown> },
  *   showLocal(): unknown,
+ *   showServer?(): unknown,
  *   onLocal(): boolean,
  *   busy(): Promise<{ name: string, what?: string } | null>,
  *   trash(dir: string): Promise<void>,
@@ -129,21 +131,23 @@ export function createProfileRegistry({ dataDir, fs = nodeFs, now = Date.now, ra
  *   fs?: typeof nodeFs,
  *   sleep?(ms: number): Promise<void>,
  *   now?(): number,
- * }} deps `home()`: My Cloud is home ("cloud"), no home but this computer ("local"), or another home (null). `window`: the
- * home window's profile on screen (home-window.mjs), and My Cloud shown again. `showLocal()`: the window onto this
- * computer's page, LOCAL_ID active. `onLocal()`: this computer's page is on screen. `busy()`: what the server that runs now
+ * }} deps `home()`: My Cloud is home ("cloud"), a server of the person's own is ("server"), no home but this computer
+ * ("local"), or a move under way or a freeze with no such home (null). `window`: the home window's profile on screen
+ * (home-window.mjs), and My Cloud shown again. `showLocal()`: the window onto this computer's page, LOCAL_ID active.
+ * `showServer()`: the window back onto the server that is home, once a workspace of this computer's own stops. `onLocal()`:
+ * this computer's page is on screen. `busy()`: what the server that runs now
  * still does (GET /api/move/freeze), null when nothing. `trash(dir)`: moves a folder to the computer's Trash. `reserved()`:
  * what This Mac is called here (This Mac or This PC). `remember(place)`: the place the next launch opens:
  * the workspace that opened, or null once This computer's own copy is back.
  */
-export function createLocalProfiles({ registry, clean, dataDir, home, window: shown, showLocal, onLocal, busy, trash, reserved = () => null, allowed = () => true,
+export function createLocalProfiles({ registry, clean, dataDir, home, window: shown, showLocal, showServer = () => {}, onLocal, busy, trash, reserved = () => null, allowed = () => true,
   remember = () => {}, changed = () => {}, log = () => {}, fs = nodeFs, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now }) {
   /** Each switch asked for; a newer one (another tile, My Cloud) ends the wait of the one before. */
   let turn = 0;
   /** The workspace a switch waits to open (null: This computer's own copy), and for whom. */
   let settling = null;
   const listed = (id) => registry.list().find((entry) => entry.id === id && offered(entry.id)) ?? null;
-  const offered = (id) => (home() === "cloud" ? true : home() === "local" ? id !== DEFAULT_PROFILE : false);
+  const offered = (id) => { const mode = home(); return mode === "cloud" || mode === "server" ? true : mode === "local" ? id !== DEFAULT_PROFILE : false; };
   const running = () => clean.profile();
   const tell = () => { try { changed(); } catch {} };
 
@@ -179,7 +183,14 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
     if (!allowed() || !listed(id)) return false;
     const stops = running() !== id && (home() === "local" || running() !== null);
     if (!(again ? hurry() : await settle(mine, id, stops))) return null;
-    const opened = home() === "cloud" ? await shown.openProfile(id) : running() === id ? (await showLocal(), true) : await clean.open(id);
+    const mode = home();
+    let opened;
+    if (mode === "cloud") opened = await shown.openProfile(id);
+    else if (mode === "server") {
+      const started = running() === id ? true : await clean.open(id);
+      if (started && mine === turn) { await showLocal(); opened = true; }
+      else opened = mine === turn ? started : null;
+    } else opened = running() === id ? (await showLocal(), true) : await clean.open(id);
     if (opened) remember({ profile: id });
     return opened || mine === turn ? opened : null;
   }
@@ -193,6 +204,8 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
       return registry.list().filter((entry) => offered(entry.id)).map((entry) => ({ id: entry.id, name: entry.name, color: swatchColor(entry.color), swatch: entry.color,
         ...(entry.id === onScreen ? { active: true } : {}), ...(settling?.id === entry.id ? { settling: settling.name } : {}) }));
     },
+    /** `home()` as it stands: `"cloud"`, `"server"`, `"local"`, or `null`. */
+    mode: () => home(),
     /** The workspace a switch waits to open (`id` null: This computer), and the name of what it waits for. */
     settling: () => settling,
     /** A new workspace may be added from ＋ here. */
@@ -231,13 +244,21 @@ export function createLocalProfiles({ registry, clean, dataDir, home, window: sh
       return { outcome: done.ok ? "saved" : done.error };
     },
     /** Removes workspace `id` from this computer: its server stopped first (the window on another place), then its folder
-     * to the Trash, then its entry. */
+     * to the Trash, then its entry. Under a server of the person's own, the window must go back to it first. */
     async remove(id) {
       if (!listed(id)) return { outcome: "gone" };
       turn++;
       if (running() === id) {
-        if (!(await clean.leave()) || running() === id) return { outcome: "failed" };
-        if (home() === "cloud") await shown.showCloud();
+        if (home() === "server") {
+          // The server that is home must have the window before this one stops: a failed hand-back keeps the workspace running.
+          let back;
+          try { back = await showServer(); } catch (error) { log(`local profiles: the server that is home did not open (${error?.message ?? error})`); return { outcome: "failed" }; }
+          if (back === false) { log("local profiles: the window did not go back to the server that is home"); return { outcome: "failed" }; }
+          if (!(await clean.leave({ background: true })) || running() === id) return { outcome: "failed" };
+        } else {
+          if (!(await clean.leave()) || running() === id) return { outcome: "failed" };
+          if (home() === "cloud") await shown.showCloud();
+        }
       }
       const dir = profileDir(dataDir(), id);
       try {

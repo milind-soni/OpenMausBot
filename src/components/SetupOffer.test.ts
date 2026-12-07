@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Message } from "@/state/store";
 import { SetupOffer, SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
 
-const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, api: vi.fn(), focus: vi.fn(), dispatch: vi.fn(), bots: [] as unknown[], instances: [] as unknown[], reactor: "user" }));
+const fixture = vi.hoisted(() => ({ values: [] as unknown[], index: 0, api: vi.fn(), focus: vi.fn(), dispatch: vi.fn(), bots: [] as unknown[], instances: [] as unknown[], reactor: "user", config: null as unknown, drafts: vi.fn() }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => {
@@ -13,7 +13,8 @@ vi.mock("react", async (original) => ({
     return [fixture.values[index], (next: unknown) => { fixture.values[index] = next; }];
   },
 }));
-vi.mock("@/state/store", () => ({ api: fixture.api, useStore: () => ({ state: { bots: fixture.bots, instances: fixture.instances }, dispatch: fixture.dispatch }) }));
+vi.mock("@/state/store", () => ({ api: fixture.api, useStore: () => ({ state: { bots: fixture.bots, instances: fixture.instances, config: fixture.config }, dispatch: fixture.dispatch }) }));
+vi.mock("@/lib/drafts", () => ({ appendComposerDraft: fixture.drafts }));
 vi.mock("@/lib/cloud-guest", () => ({ useReactor: () => fixture.reactor, currentReactor: () => fixture.reactor }));
 vi.mock("./AskCard", async (original) => ({ ...await original<typeof import("./AskCard")>(), returnFocusToComposer: fixture.focus }));
 
@@ -62,6 +63,8 @@ beforeEach(() => {
   fixture.bots = [bot()];
   fixture.instances = [{ instanceId: "claude", capabilities: { agentsMcp: true } }];
   fixture.reactor = "user";
+  fixture.config = null;
+  fixture.drafts.mockReset();
 });
 
 describe("the setup card under a new bot's greeting", () => {
@@ -187,5 +190,48 @@ describe("while the bot waits for what to set itself up for", () => {
     expect(setupRequestPlaceholder(bot(), "t1")).toBeUndefined();
     expect(setupRequestPlaceholder(waiting, "t2")).toBeUndefined();
     expect(setupRequestPlaceholder(undefined, "t1")).toBeUndefined();
+  });
+});
+
+describe("a team bot's first open", () => {
+  const offered = { ...greeting, setupChoices: ["Plan my trips", "Watch the news"] } as Message;
+  const starter = (message: Message = offered, transcript: Message[] = [message]) => {
+    let tree: ReactNode = null;
+    function Capture() { fixture.index = 0; tree = SetupOffer({ botId: "b1", threadId: "t1", message, transcript }); return tree; }
+    const html = renderToStaticMarkup(createElement(Capture));
+    const element = tree as ReactElement<Record<string, unknown>> | null;
+    const inner = element && typeof element.type === "function" ? (element.type as (props: unknown) => ReactNode)(element.props) : null;
+    return { html, suggestions: nodes(inner).filter((node) => node.props["data-team-starter-suggestion"] !== undefined) };
+  };
+  beforeEach(() => { fixture.config = { team: { id: "acme", name: "Acme" } }; });
+
+  it("says one line and asks about its department instead of offering one person's errands", async () => {
+    fixture.bots = [bot({ name: "Echo", section: "Marketing", access: { everyone: "none", people: {} }, yourAccess: "edit" })];
+    const view = starter();
+    expect(view.html).toContain("Ask Echo anything");
+    expect(view.html).not.toContain("Pick a starting point");
+    expect(view.html).not.toContain("Plan my trips");
+    expect(view.suggestions.map((node) => nodes(node.props.children as ReactNode)[0]!.props.children)).toEqual([
+      "What can you help Marketing with?", "Draft this week's plan for Marketing", "Turn my notes into a short update for Marketing",
+    ]);
+    (view.suggestions[1]!.props.onClick as () => void)();
+    expect(fixture.drafts, "a pick only fills the message box").toHaveBeenCalledWith("bot:b1:t1", "Draft this week's plan for Marketing");
+    expect(fixture.api).not.toHaveBeenCalled();
+    expect(fixture.focus).toHaveBeenCalledOnce();
+  });
+
+  it("names the team for a bot shared with everyone, and says nothing once it has instructions or a first message", () => {
+    fixture.bots = [bot({ name: "Seedling", access: { everyone: "chat", people: {} }, yourAccess: "edit" })];
+    expect(starter().html).toContain("What can you help Acme with?");
+    fixture.bots = [bot({ name: "Seedling", soul: "Plan launches.", access: { everyone: "chat", people: {} }, yourAccess: "edit" })];
+    expect(starter().html).toBe("");
+    fixture.bots = [bot({ name: "Seedling", access: { everyone: "chat", people: {} }, yourAccess: "edit" })];
+    const asked = { id: "u1", role: "user", kind: "text", at: 3, text: "Hello" } as Message;
+    expect(starter(offered, [offered, asked]).html).toBe("");
+  });
+
+  it("keeps the starting-point card for a person's own bot on the team", () => {
+    fixture.bots = [bot({ createdBy: "olive@acme.test", access: { everyone: "none", people: {} }, yourAccess: "edit" })];
+    expect(starter().html).toContain("Pick a starting point");
   });
 });

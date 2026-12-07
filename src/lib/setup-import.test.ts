@@ -115,6 +115,14 @@ describe("what the step says", () => {
     });
   });
 
+  it("says how to bring a skill in again when the copy holding its name lost its source folder", () => {
+    expect(importOutcome({ skills: { added: [], present: [], skipped: [{ name: "review", reason: "conflict-stale" }], filesLeftOut: 0, review: [] } })).toEqual({
+      line: "Nothing new was added.",
+      done: false,
+      notes: ["Skipped review: an older copy with that name is still here, but the skill is no longer where it came from. Remove that copy in a bot's Skills settings, then bring the skill in again."],
+    });
+  });
+
   it("never calls it a success when nothing came in because everything failed or was left out", () => {
     expect(importOutcome({
       skills: { added: [], present: [], skipped: [{ name: "pdf", reason: "failed" }], filesLeftOut: 0, review: [] },

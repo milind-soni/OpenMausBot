@@ -274,6 +274,32 @@ describe("the model menu's usage rings", () => {
     expect(menu.querySelector<HTMLAnchorElement>("[data-usage-external]")?.href).toBe("https://chatgpt.com/#settings/Usage");
   });
 
+  it("shows a signed-in Grok Build account as unavailable, with a link to Cursor's dashboard", async () => {
+    const grok: InstanceInfo = { ...claude, instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build" };
+    fixture.instances = [claude, grok];
+    remember([usage(38)]);
+    const menu = await openMenu();
+    const unavailable = menu.querySelector<HTMLButtonElement>('[data-usage-engine="grokBuild"]')!;
+    expect(unavailable.hasAttribute("data-usage-unavailable")).toBe(true);
+    flushSync(() => unavailable.click());
+    expect(shownRows(menu)).toEqual([]);
+    expect(menu.querySelector("[data-usage-unavailable-reason]")?.textContent).toContain("Grok Build doesn't provide remaining usage");
+    expect(menu.querySelector<HTMLAnchorElement>("[data-usage-external]")?.href).toBe("https://cursor.com/dashboard");
+  });
+
+  it("shows a signed-in Grok (SuperGrok) account as unavailable, with no page to open", async () => {
+    const superGrok: InstanceInfo = { ...claude, instanceId: "grok", driverKind: "grokAgent", displayName: "Grok (SuperGrok)" };
+    fixture.instances = [claude, superGrok];
+    remember([usage(38)]);
+    const menu = await openMenu();
+    const unavailable = menu.querySelector<HTMLButtonElement>('[data-usage-engine="grok"]')!;
+    expect(unavailable.hasAttribute("data-usage-unavailable")).toBe(true);
+    flushSync(() => unavailable.click());
+    expect(shownRows(menu)).toEqual([]);
+    expect(menu.querySelector("[data-usage-unavailable-reason]")?.textContent).toContain("Grok (SuperGrok) doesn't provide remaining usage");
+    expect(menu.querySelector("[data-usage-external]")).toBeNull();
+  });
+
   it("keeps the usage section when the bot's own direct ChatGPT plan is the only account", async () => {
     fixture.instances = [student];
     remember([]);

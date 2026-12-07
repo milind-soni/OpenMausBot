@@ -23,7 +23,9 @@ const TIERS: Readonly<Record<string, number>> = {
   codex: 1,
   geminiAgent: 2,
   antigravityAgent: 2,
-  grokAgent: 3,
+  grokBuild: 3,
+  // Grok (SuperGrok), the Grok CLI: after Grok Build, which stays the default where both are ready.
+  grokAgent: 3.5,
   grok: 3,
 };
 const OTHER = 4;

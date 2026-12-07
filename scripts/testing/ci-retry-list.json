@@ -63,6 +63,27 @@
       "owner": "milind-soni",
       "reason": "Failed 11 times since Oct 26 in browser driver S4 (ubuntu-latest), on the host and in the container; five of the six logged failures are one stall of about 50 s in which navigate through tab-new get no picture. Not reproduced in 72 runs on ubuntu-latest on Oct 29. Each attempt starts its own Chrome.",
       "since": "2026-10-29"
+    },
+    {
+      "file": "server/thread-capacity-api.test.ts",
+      "test": "per-bot thread capacity through an isolated HTTP fixture > keeps a saved limit, runs ten real turns after raising the limit, and safely queues and cancels overflow",
+      "owner": "milind-soni",
+      "reason": "Hook timed out (30 s) on Windows in the 0.1.195 release CI lane, failing its one retry; passes locally.",
+      "since": "2026-12-04"
+    },
+    {
+      "file": "server/host-lazy-claim.e2e.test.ts",
+      "test": "lazy host claim and pin on use (issue #1650) > holds no computer:host claim and records no pin until a screen tool runs",
+      "owner": "milind-soni",
+      "reason": "The server was not yet healthy when the boot wait ended, on Linux (main CI) and Windows (0.1.195 release lane); passes locally.",
+      "since": "2026-12-04"
+    },
+    {
+      "file": "server/room-coordination.e2e.test.ts",
+      "test": "keeps genuinely different room briefs separate",
+      "owner": "milind-soni",
+      "reason": "Failed under parallel load locally (Dec 4, 1 of 7 runs) and earlier under 5 workers; passes alone.",
+      "since": "2026-12-04"
     }
   ]
 }

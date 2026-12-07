@@ -6,6 +6,7 @@ import type { EngineCompactCheck, EngineCompactOutcome } from "./warm-summary-ho
 import type { ContextMessage } from "../delta-context.ts";
 import { sinceFreshStart } from "../fresh-start.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
+import { conversationLanguage, serverLine } from "../server-lines.ts";
 
 const positive = (n: number | null | undefined): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
 const set = (value: string | undefined) => Boolean(value && !/^(0|false|no|off)$/i.test(value.trim()));
@@ -34,6 +35,14 @@ export function foldDue(input: {
   }
   return shouldCompact({ contextTokens: input.contextTokens, estimatedBytes: input.estimatedBytes,
     budget: compactBudget(window, input.configuredCompactAt, nativeCompactAt) * (input.idleFraction ?? 1), floor: input.floor, window, nativeCompactAt });
+}
+
+/** A harness fold keeps only the last two exchanges and summarizes the rest, so a reading taken after it should sit far
+ * below what the fold measured. A reading back this close to the fold's own `tokensBefore` means the context refills
+ * every turn — something in it (a file that was read, a tool's output) is too large to fold away — and folding again
+ * only thrashes: fold, refill, fold, within a few turns each time. */
+export function foldThrashing(tokensBefore: number | undefined, tokensNow: number | undefined): boolean {
+  return positive(tokensBefore) && positive(tokensNow) && tokensNow >= tokensBefore * 0.9;
 }
 
 interface CompactionInstance {
@@ -81,7 +90,7 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
     if (!task || (!manual && settings?.autoCompact === false)) return;
     const messages = sinceFreshStart(store.activePath(threadId));
     const context = deps.directContext(bot, threadId, messages);
-    const record = deps.latestCompaction(messages) as ({ id: string; firstKeptId?: string; summary: string; foldedThroughId?: string } | undefined);
+    const record = deps.latestCompaction(messages) as ({ id: string; firstKeptId?: string; summary: string; foldedThroughId?: string; by?: string; tokensBefore?: number } | undefined);
     // A retry must apply the existing record before considering another fold.
     if (!manual && record && record.id !== task.appliedCompactionId) return;
     if (manual && record?.id === messages.at(-1)?.id && !record?.firstKeptId) return;
@@ -104,6 +113,15 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
     const engineCompacts = instance.adapter.capabilities.nativeCompaction === true && deps.engineCompactionOn(instance);
     if (!manual && !foldDue({ engineCompacts, configuredCompactAt: settings?.compactAt, contextTokens: measurement?.tokens, estimatedBytes: bytes,
       window, nativeCompactAt: deps.nativeCompactTokens(instance, model), floor, idleFraction: idle ? deps.idleFraction : 1 })) return;
+    // A fold that did not shrink the context refills within a few turns and would fold again each time. Say what is
+    // happening once, and leave the conversation for the person instead of thrashing. Compact now still folds.
+    if (!manual && record?.by === "harness" && foldThrashing(record.tokensBefore, measurement?.tokens)) {
+      const note = serverLine(conversationLanguage(threadId), "server.compaction.thrashing");
+      if (!messages.some((m) => m.kind === "activity" && m.tool?.name === note)) {
+        store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: note, ok: false } });
+      }
+      return;
+    }
     const fold = manual ? { folded: history, firstKeptId: "" } : foldPoint(history);
     if (!fold) return;
     const foldedThroughId = manual

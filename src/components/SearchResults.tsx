@@ -7,6 +7,7 @@ import { BotAvatar } from "./Avatar";
 import { cn } from "@/lib/cn";
 import { MIN_QUERY, type SearchHit } from "@/lib/search-hit";
 import { landOnSearchHit } from "@/lib/focus-message";
+import { readAheadIntent } from "@/state/use-thread-prefetch";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { t } from "@/lib/i18n";
 
@@ -66,7 +67,7 @@ export function SearchResults({ query, onLanded }: { query: string; onLanded: ()
         return (
           <button
             key={`${hit.threadId}:${hit.messageId}`}
-            onClick={() => void land(hit)}
+            onClick={() => void land(hit)} {...(hit.botId && !showThreads ? readAheadIntent(hit.botId, hit.threadId) : {})}
             className="flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left hover:bg-raised/60"
           >
             {bot ? (

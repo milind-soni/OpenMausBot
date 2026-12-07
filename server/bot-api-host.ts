@@ -8,9 +8,12 @@
 // holds still apply. That holds only while the key still acts as the owner and the server still allows it: otherwise the
 // thread is fenced like any other API thread, and the key can't go on in it.
 import { z } from "zod";
+import { dirname, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { pathToFileURL } from "node:url";
 
 import { redactSecretsInText } from "../shared/redact.ts";
-import { BOT_API_UPGRADE, botApiEndpoint, type BotApiReply } from "../shared/bot-api.ts";
+import { BOT_API_UPGRADE, botApiEndpoint, type BotApiAttachment, type BotApiReply } from "../shared/bot-api.ts";
 import type { AdminActionRow } from "./admin-activity.ts";
 import { BOT_API_MAX_MESSAGE_CHARS, BOT_API_MAX_PENDING, BotApiManager, botApiOwnerPrompt, botApiPrompt, withoutAttachmentTags, type BotApiAttempt, type BotApiStatus } from "./bot-api.ts";
 import { personKey } from "./person-key.ts";
@@ -19,17 +22,25 @@ import { PASS, type RouteHandler } from "./routes/table.ts";
 import { parseJson, schemaIssue } from "./schema.ts";
 import type { Message, Store } from "./store.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./webhook-ingress.ts";
+import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
+import { sniffRaster } from "./generated-image.ts";
+import { MESSAGE_FILE_DOWNLOAD_MAX_BYTES, openMessageFile } from "./message-file.ts";
 
 /** How long a call waits by default before answering "working" with its thread id. Under the 60 s that Fly's proxy is reported
  * (community.fly.io, staff replies, 2022-2024) to allow a connection with no bytes: a dropped answer would lose the thread id. */
 export const BOT_API_DEFAULT_WAIT_MS = 50_000;
 const BOT_API_MAX_WAIT_MS = 5 * 60_000;
 const POLL_MS = 250;
+const BOT_API_IMAGE_LIMIT = 5 * 1024 * 1024;
 const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/messages$/;
 const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-owner))?$/;
 
 const callSchema = z.object({
   message: z.string().min(1).max(BOT_API_MAX_MESSAGE_CHARS),
+  image: z.object({
+    mime: z.enum(["image/jpeg", "image/png"]),
+    base64: z.string().max(Math.ceil(BOT_API_IMAGE_LIMIT / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  }).strict().optional(),
   thread: z.string().regex(/^[\w-]{1,128}$/).optional(),
   /** Seconds to wait for the reply, for a caller that knows nothing in its path drops a quiet connection. */
   wait: z.number().min(0).max(BOT_API_MAX_WAIT_MS / 1000).optional(),
@@ -120,6 +131,35 @@ function replyText(lines: readonly Message[]): string {
     .map((line) => line.text!.trim()).join("\n\n"));
 }
 
+function replyAttachments(lines: readonly Message[]): BotApiAttachment[] {
+  return lines.flatMap(line => line.role !== "bot" ? [] : (line.attachments ?? []).flatMap((a, index) =>
+    (a.kind === "image" && !a.fromTool) || a.kind === "file"
+      ? [{ message: line.id, index, kind: a.kind, mime: a.mime, ...(a.name ? { name: a.name } : {}) }]
+      : [])).slice(0, 8);
+}
+
+/** The image a caller sent with a line, read from the line's own attachment record and only from the uploads folder:
+ * the words around it are the caller's, so a tag typed there is never taken for one. */
+function callerImage(line: Message): { kind: "image"; path: string; mime: string } | null {
+  if (line.via !== "api" || line.role !== "user") return null;
+  const image = line.attachments?.find((attachment) => attachment.kind === "image");
+  return image && resolve(dirname(image.path)) === resolve(ATTACHMENTS_DIR) ? { kind: "image", path: image.path, mime: image.mime } : null;
+}
+
+/** The engine's image tag for an upload; also shown under the caller's words in the app. */
+const imageTag = (path: string) => `\n\n<attached-image path="${path.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}" />`;
+
+function finishedReply(lines: readonly Message[], thread: string): Extract<BotApiReply, { reply: string }> {
+  const attachments = replyAttachments(lines);
+  return { reply: replyText(lines), thread, ...(attachments.length ? { attachments } : {}) };
+}
+
+function replySegment(lines: readonly Message[], afterId: string): Message[] {
+  const rest = lines.slice(lines.findIndex((line) => line.id === afterId) + 1);
+  const next = rest.findIndex((line) => line.role === "user");
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
 export function createBotApiHost(deps: BotApiHostDeps) {
   const manager = deps.manager ?? new BotApiManager();
   const waitMs = deps.waitMs ?? BOT_API_DEFAULT_WAIT_MS;
@@ -143,15 +183,17 @@ export function createBotApiHost(deps: BotApiHostDeps) {
 
   /** The thread as the caller sees it now: only what answers the caller's own last message, up to the next thing anyone
    * else typed there. A person's words and the bot's answers to them stay in the app. */
-  function threadState(botId: string, threadId: string): BotApiReply {
+  function latestApiReply(threadId: string): Message[] {
     const lines = deps.store.messagesFor(threadId);
     const last = lines.findLastIndex((line) => line.role === "user" && line.via === "api");
-    const rest = lines.slice(last + 1);
-    const next = rest.findIndex((line) => line.role === "user");
-    const after = next === -1 ? rest : rest.slice(0, next);
+    return last < 0 ? [] : replySegment(lines, lines[last]!.id);
+  }
+
+  function threadState(botId: string, threadId: string): BotApiReply {
+    const after = latestApiReply(threadId);
     if (pendingCard(after)) return { thread: threadId, status: "needs_approval" };
     if (deps.threadBusy(botId, threadId)) return { thread: threadId, status: "working" };
-    return { reply: replyText(after), thread: threadId };
+    return finishedReply(after, threadId);
   }
 
   async function runCall(botId: string, call: z.output<typeof callSchema>, turnStarted: () => void, keyAsOwner: boolean): Promise<{ status: number; body: BotApiReply }> {
@@ -169,31 +211,53 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
     if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
     const message = withoutAttachmentTags(call.message);
+    let imageLine = "";
+    let imagePath: string | undefined;
+    let recordedImagePath: string | undefined;
     let opened = false;
-    if (threadId === undefined) {
-      // Asks from the start, with none of the bot's saved allowances: nothing may answer an approval for an outside caller.
-      // A key acting as the owner opens it at the bot's own level with its saved allowances instead, as the owner's work.
-      const task = store.createTask(botId, message.slice(0, 80), false, undefined, undefined, owned ? undefined : "ask", undefined, undefined, (created) => deps.opened?.(created.threadId));
-      if (!task) fail(404, "no such bot");
-      threadId = task.threadId;
-      opened = true;
-      store.patchTask(botId, threadId, owned ? { botApi: true, botApiAsOwner: true } : { botApi: true, outside: true });
+    let userMessage: Message;
+    try {
+      if (call.image) {
+        const bytes = Buffer.from(call.image.base64, "base64");
+        if (!bytes.length || bytes.length > BOT_API_IMAGE_LIMIT || sniffRaster(bytes) !== call.image.mime) {
+          fail(400, "Invalid image");
+        }
+        const stored = await saveImageUpload(bytes, call.image.mime);
+        imagePath = stored.path;
+        imageLine = imageTag(stored.path);
+        if (threadId !== undefined && deps.threadBusy(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
+        if (!deps.canStart(botId, threadId ?? "")) fail(409, BUSY, "The bot already had as many conversations going as it may");
+        if (pendingFor(botId) >= BOT_API_MAX_PENDING) fail(409, BUSY, `The bot is busy: ${BOT_API_MAX_PENDING} calls are still being answered`);
+      }
+      if (threadId === undefined) {
+        // Asks from the start, with none of the bot's saved allowances: nothing may answer an approval for an outside caller.
+        // A key acting as the owner opens it at the bot's own level with its saved allowances instead, as the owner's work.
+        const task = store.createTask(botId, message.slice(0, 80), false, undefined, undefined, owned ? undefined : "ask", undefined, undefined, (created) => deps.opened?.(created.threadId));
+        if (!task) fail(404, "no such bot");
+        threadId = task.threadId;
+        opened = true;
+        store.patchTask(botId, threadId, owned ? { botApi: true, botApiAsOwner: true } : { botApi: true, outside: true });
+      }
+      userMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: message + imageLine, via: "api", ...(imagePath && call.image ? { attachments: [{ kind: "image" as const, path: imagePath, mime: call.image.mime }] } : {}), ...(owned ? { apiAsOwner: true as const } : {}) });
+      recordedImagePath = imagePath;
+      imagePath = undefined;
+    } finally {
+      if (imagePath) deleteAttachment(imagePath);
     }
     const receivedAt = Date.now();
-    const userMessage = store.appendMessage(threadId, { role: "user", kind: "text", text: message, via: "api", ...(owned ? { apiAsOwner: true as const } : {}) });
-    const after = () => { const all = store.messagesFor(threadId!); return all.slice(all.findIndex((line) => line.id === userMessage.id) + 1); };
+    const after = () => replySegment(store.messagesFor(threadId!), userMessage.id);
     let settled: TurnOutcome | undefined;
     let dispatchError: string | undefined;
     markRunning(botId, threadId, true);
     try {
-      await deps.startTurn(botId, owned ? botApiOwnerPrompt(message) : botApiPrompt(message, receivedAt), {
+      await deps.startTurn(botId, (owned ? botApiOwnerPrompt(message) : botApiPrompt(message, receivedAt)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
         onSettled: (outcome) => { settled = outcome; markRunning(botId, threadId!, false); },
         onDispatchError: (message) => { dispatchError = message; markRunning(botId, threadId!, false); },
       });
     } catch (error) {
       markRunning(botId, threadId, false);
-      if (opened) deps.discard?.(botId, threadId);
+      if (opened && deps.discard) { deps.discard(botId, threadId); if (recordedImagePath) deleteAttachment(recordedImagePath); }
       const capped = z.object({ code: z.literal("spend_cap"), message: z.string(), resetsAt: z.number().optional() }).safeParse(error);
       if (capped.success) throw Object.assign(new Error(capped.data.resetsAt === undefined ? CAPPED : `${CAPPED} Try again after ${new Date(capped.data.resetsAt).toISOString()}.`), { status: 429, forCaller: true, detail: capped.data.message, retryAt: capped.data.resetsAt });
       const busy = z.object({ code: z.enum(["thread_busy", "thread_limit"]) }).safeParse(error).success;
@@ -210,7 +274,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
     if (pendingCard(after())) return { status: 202, body: { thread: threadId, status: "needs_approval" } };
     if (!settled.ok) fail(502, COULD_NOT_ANSWER, settled.text);
-    return { status: 200, body: { reply: replyText(after()), thread: threadId } };
+    return { status: 200, body: finishedReply(after(), threadId) };
   }
 
   /** Retry, pressed in the app, on a line a caller sent: the same words go again as the caller's, framed, fenced and counted
@@ -223,13 +287,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     // Never upgraded: a thread opened as the owner's work runs as theirs only while the key still acts as the owner.
     const owned = task.botApiAsOwner === true && asOwner(botId);
     const message = source.text.trim();
+    // Security: the image comes from the line's attachment record, never from its text, which holds the caller's words.
+    const image = callerImage(source), imageLine = image ? imageTag(image.path) : "";
+    const shown = imageLine.trim(), words = shown && message.endsWith(shown) ? message.slice(0, -shown.length).trimEnd() : message;
     const leafBefore = store.activeLeaf(threadId), rewoundBefore = task.rewound;
-    const userMessage = store.branchMessage(threadId, source.id, message, sendId, undefined, undefined, { via: "api", ...(owned ? { apiAsOwner: true as const } : {}) });
+    const userMessage = store.branchMessage(threadId, source.id, message, sendId, undefined, undefined, { via: "api", ...(image ? { attachments: [image] } : {}), ...(owned ? { apiAsOwner: true as const } : {}) });
     if (!userMessage) return null;
     store.patchTask(botId, threadId, { rewound: true });
     markRunning(botId, threadId, true);
     try {
-      await deps.startTurn(botId, owned ? botApiOwnerPrompt(message) : botApiPrompt(message, source.at), {
+      await deps.startTurn(botId, (owned ? botApiOwnerPrompt(words) : botApiPrompt(words, source.at)) + imageLine, {
         threadId, automationSource: "api", unattended: true, userMessage,
         onSettled: () => markRunning(botId, threadId, false),
         onDispatchError: () => markRunning(botId, threadId, false),
@@ -287,13 +354,36 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         const threadId = url.searchParams.get("thread") ?? "";
         const task = /^[\w-]{1,128}$/.test(threadId) ? deps.store.taskByThread(botId, threadId) : undefined;
         if (!task || task.botApi !== true) { json(res, 404, { error: "no such thread" }); return true; }
+        if (task.botApiAsOwner === true && !keyAsOwner) { json(res, 403, { error: NO_LONGER_OWNER }); return true; }
+        if (url.searchParams.has("message_id") || url.searchParams.has("attachment_index")) {
+          const message = url.searchParams.get("message_id");
+          const rawIndex = url.searchParams.get("attachment_index");
+          const index = rawIndex !== null && /^\d{1,3}$/.test(rawIndex) ? Number(rawIndex) : -1;
+          const lines = latestApiReply(threadId);
+          const grant = replyAttachments(lines).find(a => a.message === message && a.index === index);
+          const attachment = lines.find(line => line.id === message)?.attachments?.[index];
+          if (!grant || !attachment || deps.threadBusy(botId, threadId) || pendingCard(lines)) {
+            json(res, 404, { error: "no such reply attachment" }); return true;
+          }
+          try {
+            const file = await openMessageFile(pathToFileURL(attachment.path).href, [ATTACHMENTS_DIR], MESSAGE_FILE_DOWNLOAD_MAX_BYTES);
+            try {
+              res.writeHead(200, { "content-type": "application/octet-stream", "content-length": file.bytes, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+              await pipeline(file.handle.createReadStream({ autoClose: false }), res);
+            } finally { await file.handle.close(); }
+          } catch {
+            if (!res.headersSent) json(res, 404, { error: "no such reply attachment" });
+            else res.destroy();
+          }
+          return true;
+        }
         const state = threadState(botId, threadId);
         json(res, "reply" in state ? 200 : 202, state);
         return true;
       }
       let call: z.output<typeof callSchema>;
       try {
-        const raw = await readRawBody(req);
+        const raw = await readRawBody(req, Math.ceil(BOT_API_IMAGE_LIMIT / 3) * 4 + 128 * 1024);
         const contentType = header(req, "content-type")?.toLowerCase() ?? "";
         if (!contentType.includes("json")) fail(415, "Send JSON: Content-Type: application/json");
         const parsed = callSchema.safeParse(parseJson(raw));

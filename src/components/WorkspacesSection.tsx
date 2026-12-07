@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Plus, RefreshCw } from "lucide-react";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, type ConfigStatus } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { formatUsd, hasFiniteCost } from "@/lib/usage";
@@ -175,7 +176,7 @@ function UsersForm({ slug, onDone }: { slug: string; onDone: (log: string[]) => 
 }
 
 export function WorkspacesSection({ load = fetchFleet }: { load?: () => Promise<FleetView> }) {
-  const { state } = useStore();
+  const available = useStoreSelector((s) => workspacesAvailable(s.config));
   const [fleet, setFleet] = useState<FleetView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -242,7 +243,7 @@ export function WorkspacesSection({ load = fetchFleet }: { load?: () => Promise<
     }
   };
 
-  if (!workspacesAvailable(state.config)) return null;
+  if (!available) return null;
   return (
     <div className="flex flex-col gap-5">
       <Card title={t("workspaces.title")} subtitle={t("workspaces.subtitle")}>

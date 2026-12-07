@@ -58,7 +58,7 @@ export function launchAfter(record, { version, now = Date.now }) {
  * @param {{
  *   updater: { installable(): { version: string } | null, install(): void },
  *   signals: { locked(): boolean, idleMs(): number, typedAt(): number, shown(): boolean, busy(): string | null,
- *     work(): Promise<string | null> },
+ *     work(): Promise<string | null>, hold?(): Promise<boolean>, release?(): Promise<unknown> },
  *   record: { read(): unknown, write(value: unknown): void },
  *   version: string,
  *   now?(): number,
@@ -66,10 +66,11 @@ export function launchAfter(record, { version, now = Date.now }) {
  * }} deps `signals`: the screen locked, how long since anyone touched this computer, when someone last typed in the
  * app, whether its window is open, work under way in the app itself (a move, a lending job, a talk-shortcut ask, a
  * backup), and work under way on the servers this app talks to (a bot's turn, a routine run, a sign-in, a Live call),
- * each a name or null.
+ * each a name or null. `hold`: this computer's server holds its restart, so no new turn starts before the install;
+ * `release` lets it go again when the install does not start.
  */
 export function createQuietInstall({ updater, signals, record, version, now = Date.now, log = () => {} }) {
-  let outOfSightSince = null, looking = null;
+  let outOfSightSince = null, looking = null, holding = false;
   const tries = (target) => {
     const was = parseRecord(record.read());
     return was?.to === target ? was.tries : 0;
@@ -102,9 +103,17 @@ export function createQuietInstall({ updater, signals, record, version, now = Da
       if (work) return false;
       const again = updater.installable();
       if (again?.version !== target.version || holds(again)) return false;
-      record.write({ v: 1, from: version, to: target.version, tries: tries(target.version) + 1, at: now(), window: signals.shown() });
-      log(`installing ${target.version} by itself at a quiet moment`);
-      updater.install();
+      if (signals.hold && !(await signals.hold().catch(() => false))) return false;
+      holding = Boolean(signals.hold);
+      try {
+        record.write({ v: 1, from: version, to: target.version, tries: tries(target.version) + 1, at: now(), window: signals.shown() });
+        log(`installing ${target.version} by itself at a quiet moment`);
+        updater.install();
+      } catch (error) {
+        holding = false;
+        await signals.release?.().catch(() => {});
+        throw error;
+      }
       return true;
     })().catch((error) => {
       log(`a quiet install did not start (${error?.message ?? error})`);
@@ -115,6 +124,12 @@ export function createQuietInstall({ updater, signals, record, version, now = Da
 
   return {
     look,
+    /** The updater reported that the install it started failed: this computer's server takes chats again at once. */
+    failed() {
+      if (!holding) return;
+      holding = false;
+      void signals.release?.().catch(() => {});
+    },
     /** This version still installs by itself at a quiet moment. */
     promises: (target) => typeof target === "string" && tries(target) < QUIET_TRIES,
   };

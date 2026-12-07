@@ -42,7 +42,7 @@ vi.mock("./SidebarPopoverMenu", async (importOriginal) => ({
     return props.renderTrigger({ open: false });
   },
 }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => fixture.canWrite, useReactor: () => "user" }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => fixture.canWrite, useReactor: () => "user", useSpeakerViewer: () => null }));
 vi.mock("./CitationUI", async (importOriginal) => ({
   ...await importOriginal<typeof import("./CitationUI")>(),
   CitationSelectionToolbar: () => createElement("span", { "data-testid": "citation-toolbar" }),
@@ -324,6 +324,7 @@ describe("glass header", () => {
     // Advanced keeps its band: no floating header, no mask on the transcript.
     expect(bar(advanced)).not.toContain("data-chathead-float");
     expect(advanced).not.toContain("data-top-fade");
+    expect(advanced).toMatch(/class="glass-scroller [^"]*" data-composer-cut="" style="--composer-top:\d+px;scroll-padding-bottom:calc\(/);
     fixture.advanced = false;
     try {
       const markup = renderToStaticMarkup(createElement(ChatView, { bot }));
@@ -331,7 +332,7 @@ describe("glass header", () => {
       expect(bar(markup)).not.toContain("before:hidden");
       // Simple has no band: its controls float, and the transcript runs to the top edge under them and fades in.
       expect(bar(markup)).toContain('data-chathead-float=""');
-      expect(markup).toMatch(/class="glass-scroller [^"]*" data-top-fade="" style="scroll-padding-bottom:calc\(/);
+      expect(markup).toMatch(/class="glass-scroller [^"]*" data-top-fade="" data-composer-cut="" style="--composer-top:\d+px;scroll-padding-bottom:calc\(/);
     } finally {
       fixture.advanced = true;
     }
@@ -491,7 +492,7 @@ describe("thread control placement", () => {
     } as InstanceInfo;
     const markup = renderToStaticMarkup(createElement(FailedTurnRow, { tool: { name: "error: Not logged in · Please run /login", ok: false, setup: true }, engine: claude, onRetry: () => {} }));
     expect(markup).toContain(">Claude isn&#x27;t signed in yet. Sign in below, then send your message again.</span>");
-    expect(markup).toContain("Sign in to Claude</button>");
+    expect(markup).toContain("Open Claude sign-in</button>");
     expect(markup).toMatch(/<summary[^>]*>Details<\/summary><p[^>]*>Not logged in · Please run \/login<\/p>/);
     expect(markup).not.toContain(">Retry<");
     const update = { name: "error: Claude Code 2.1.268 does not support this model", ok: false, setup: true, claudeUpdate: true };

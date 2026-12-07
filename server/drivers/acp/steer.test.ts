@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { acpPromptSteering, acpRequestSteering, acpTurnSteering, advertisedCommands, type AcpCommandSteer as AcpSteerSupport } from "./steer.ts";
+import { acpPromptSteering, acpRequestSteering, acpTurnSteering, advertisedCommands, turnSteering, type AcpCommandSteer as AcpSteerSupport, type AcpSteerIo } from "./steer.ts";
 
 const support: AcpSteerSupport = {
   command: "steer",
@@ -157,5 +157,22 @@ describe("acpPromptSteering", () => {
     expect(failing.failure).toBeInstanceOf(Error);
     expect(await failing.steer("late")).toBe("refused");
     expect(await acpPromptSteering(() => false, async () => ({})).steer("x")).toBe("refused");
+  });
+});
+
+describe("a prompt steer gated by the release initialize reports", () => {
+  const io = (initializeResult: unknown, env: Record<string, string> = {}): AcpSteerIo & { sent: string[] } => {
+    const sent: string[] = [];
+    return { sent, open: () => true, commands: () => undefined, initializeResult: () => initializeResult, env, prompt: async (text) => { sent.push(text); return {}; }, extension: async () => ({}) };
+  };
+  const supported = (initializeResult: unknown) => (initializeResult as { agentInfo?: { version?: string } }).agentInfo?.version === "1.5.0";
+
+  it("steers when `supported` says so, before `enabled` or the capability are asked", async () => {
+    const steering = io({ agentInfo: { version: "1.5.0" } }, { OPT_IN: "0" });
+    expect(await turnSteering({ kind: "prompt", supported, enabled: (env) => env.OPT_IN === "1" }, steering).steer("more")).toBe("steered");
+    expect(steering.sent).toEqual(["more"]);
+    const older = io({ agentInfo: { version: "1.4.9" }, agentCapabilities: { _meta: { midTurn: true } } }, { OPT_IN: "1" });
+    expect(await turnSteering({ kind: "prompt", supported, capability: "midTurn", enabled: () => true }, older).steer("more")).toBe("refused");
+    expect(older.sent).toEqual([]);
   });
 });

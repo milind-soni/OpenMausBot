@@ -1,3 +1,4 @@
+import type { MascotMaterial } from "../shared/bot-avatar.ts";
 import { DEFAULT_MASCOT_BODY, type MascotBodyId } from "../shared/mascot-bodies.ts";
 import { MAUS_COLOR_NAMES, type MausColor } from "../shared/wire.ts";
 
@@ -16,3 +17,6 @@ export function freshLook(
   const pool = unworn.length ? unworn : STARTER_COLORS;
   return { color: pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!, mascotBody: DEFAULT_MASCOT_BODY };
 }
+
+/** The finish a new bot wears when neither its template nor its request names one. */
+export const NEW_BOT_FINISH: MascotMaterial = "matte";

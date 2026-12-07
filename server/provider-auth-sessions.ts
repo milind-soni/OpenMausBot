@@ -34,6 +34,15 @@ function outcomeOf(status: Pick<ProviderAuthenticationStatus, "phase" | "reason"
   return signInOutcome(status.reason) ?? (status.phase === "expired" ? "expired" : status.phase === "cancelled" ? "cancelled" : "failed");
 }
 
+/** A finishing request's body handed to the engine: `code` for a pasted sign-in code (Claude), `callbackUrl` for a browser
+ * callback. Null when it names no flow or neither. Not async on purpose: no waiting frame keeps the body or the code. */
+export function completeFromBody(sessions: Pick<ProviderAuthSessions, "complete">, instanceId: string, owner: string, body: unknown): Promise<void> | null {
+  const fields = body && typeof body === "object" ? body as { flowId?: unknown; code?: unknown; callbackUrl?: unknown } : {};
+  const flowId = typeof fields.flowId === "string" ? fields.flowId : "";
+  const handed = typeof fields.callbackUrl === "string" ? fields.callbackUrl : typeof fields.code === "string" ? fields.code : "";
+  return flowId && handed ? sessions.complete(instanceId, owner, flowId, handed) : null;
+}
+
 export class ProviderAuthSessions {
   private readonly flows = new Map<string, Flow>();
   /** A sign-in to this AI finished: whatever waited on it being signed out may use it again. */
@@ -154,13 +163,29 @@ export class ProviderAuthSessions {
     return status;
   }
 
-  async complete(instanceId: string, owner: string, flowId: string, callbackUrl: string) {
-    const flow = this.owned(instanceId, owner, flowId);
-    if (!flow.instance.completeAuthentication) throw failure("This provider does not use a callback URL.", 400);
-    flow.busy = true;
+  /** Not async on purpose: a pasted code lives only in this call's frame, which ends once it is handed to the engine. */
+  complete(instanceId: string, owner: string, flowId: string, callbackUrl: string): Promise<void> {
+    let flow: Flow;
+    let handed: Promise<void>;
+    try {
+      flow = this.owned(instanceId, owner, flowId);
+      if (!flow.instance.completeAuthentication) throw failure("This provider does not use a callback URL.", 400);
+      flow.busy = true;
+      try {
+        handed = flow.instance.completeAuthentication(flowId, callbackUrl);
+      } catch (error) {
+        handed = Promise.reject(error);
+      }
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.completed(instanceId, flow, flowId, handed);
+  }
+
+  private async completed(instanceId: string, flow: Flow, flowId: string, handed: Promise<void>): Promise<void> {
     try {
       try {
-        await flow.instance.completeAuthentication(flowId, callbackUrl);
+        await handed;
       } catch (error) {
         if (this.trace && !flow.revoked && this.flows.get(instanceId) === flow) await this.afterRefusedCode(flow, flowId, error);
         throw error;

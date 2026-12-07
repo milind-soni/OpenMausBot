@@ -1,6 +1,7 @@
 import { SKIN_IDS } from "../../shared/app-settings-ids";
 import { paintAuroraField } from "./aurora-field";
 import { syncBrowserChrome } from "./browser-chrome";
+import { landLookAtOnce } from "./look-change";
 import { hasPriorRun } from "./prior-run";
 import { windowPrefChanged } from "./window-pref-changes";
 
@@ -94,8 +95,14 @@ export function subscribeSkin(listener: () => void): () => void {
   };
 }
 
-function paintSkin(id: SkinId): void {
+function changeSkin(id: SkinId): void {
+  if (document.documentElement.dataset.skin === id) return;
+  landLookAtOnce();
   document.documentElement.dataset.skin = id;
+}
+
+function paintSkin(id: SkinId): void {
+  changeSkin(id);
   if (id === "aurora") paintAuroraField();
   syncBrowserChrome();
   for (const listener of listeners) listener();
@@ -125,7 +132,7 @@ function followSystem(follow: boolean): void {
  * wearing the skin of the page beside it). */
 export function wearSkin(value: unknown): void {
   if (!isSkinId(value)) return;
-  document.documentElement.dataset.skin = value;
+  changeSkin(value);
   syncBrowserChrome();
   for (const listener of listeners) listener();
 }

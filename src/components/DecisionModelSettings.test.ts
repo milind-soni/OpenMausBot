@@ -7,7 +7,7 @@ import { DecisionModelSettings, deciderFailureText, helpersStatusLine } from "./
 import { Switch } from "./SettingsPrimitives";
 
 const fixture = vi.hoisted(() => ({
-  values: [] as unknown[], index: 0, effects: [] as Array<() => unknown>,
+  values: [] as unknown[], index: 0, effects: [] as Array<() => unknown>, own: 0,
   config: null as ConfigStatus | null,
   api: vi.fn(), dispatch: vi.fn(),
 }));
@@ -36,7 +36,7 @@ function nodes(value: ReactNode): Node[] {
 }
 function render() {
   let tree: ReactNode = null;
-  function Capture() { fixture.index = 0; fixture.effects = []; tree = DecisionModelSettings(); return tree; }
+  function Capture() { fixture.index = 0; fixture.effects = []; tree = DecisionModelSettings(); fixture.own = fixture.effects.length; return tree; }
   const html = renderToStaticMarkup(createElement(Capture));
   const all = nodes(tree);
   const byTestId = (id: string) => all.filter((node) => node.props["data-testid"] === id);
@@ -109,7 +109,7 @@ describe("DecisionModelSettings", () => {
     expect(optionsOf(view.provider!)).toEqual(["jev", "openrouter", "custom"]);
     expect(view.html).toContain("TypeSafe Jev");
     expect(view.model).toBeUndefined();
-    expect(fixture.effects).toHaveLength(1);
+    expect(fixture.own, "its own effects, not its dropdowns'").toBe(1);
     runEffects();
     expect(fixture.api).not.toHaveBeenCalled();
   });
@@ -402,20 +402,20 @@ describe("DecisionModelSettings", () => {
     });
 
     it("Test names OpenRouter, and warns when the answer is slower than a room may wait", async () => {
-      fixture.config = openrouter({ configured: true, enabled: true });
-      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 342 });
+      fixture.config = openrouter({ configured: true, enabled: true, timeouts: { roomRoutingMs: 2_500, turnEffortMs: 1_000 } });
+      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2_500 });
       click(render().test);
       await flush();
       expect(fixture.api).toHaveBeenCalledWith("/api/decider/test", { method: "POST", body: "{}" });
       let html = render().html;
-      expect(html).toContain("OpenRouter answered in 342 ms.");
+      expect(html).toContain("OpenRouter answered in 2500 ms.");
       expect(html).not.toContain("slower than");
-      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2100 });
+      fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 2_501 });
       click(render().test);
       await flush();
       html = render().html;
-      expect(html).toContain("OpenRouter answered in 2100 ms.");
-      expect(html).toContain("slower than the 1.5 s a room decision may take");
+      expect(html).toContain("OpenRouter answered in 2501 ms.");
+      expect(html).toContain("slower than the 2500 ms room routing timeout");
       fixture.api.mockResolvedValueOnce({ ok: false, reason: "rejected", status: 401 });
       type(render().input, "sk-or-draft");
       click(render().test);

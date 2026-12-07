@@ -1,7 +1,9 @@
 // Company-wide or per-person connections on a Team Cloud. Every app (a Composio toolkit) and MCP server has a scope:
-// `team`, the default, is one connection an admin makes and every turn uses; `person` is one connection per member, used
-// only in that member's own turns in their private chat.
-//   - team-connection-scopes.json: which apps and servers are `person` (no secret; backups carry it);
+// `team` is one connection an admin makes and every turn uses; `person` is one connection per member, used only in that
+// member's own turns in their private chat. An app or server nobody connected for the team yet becomes `person` when it
+// is first asked for or added, unless an admin chose `team` for it.
+//   - team-connection-scopes.json: which apps and servers are `person`, and which an admin chose to be `team` (no
+//     secret; backups carry it);
 //   - people-connections/: each member's own installation on the connected-apps service (their own Composio user), their
 //     own MCP keys and their own MCP sign-ins. While the team has its own Composio project key, a member's apps are
 //     their own Composio user in that project instead (project-apps.json: a user id and a Session id, no secret), and
@@ -36,6 +38,11 @@ const scopesSchema = z.object({
   v: z.literal(1),
   apps: z.record(z.string(), z.literal("person")).default({}),
   mcp: z.record(z.string(), z.literal("person")).default({}),
+  /** The apps and servers an admin chose to be the team's: never made `person` unasked. */
+  team: z.object({
+    apps: z.record(z.string(), z.literal("team")).default({}),
+    mcp: z.record(z.string(), z.literal("team")).default({}),
+  }).default({ apps: {}, mcp: {} }),
 });
 type ScopesFile = z.infer<typeof scopesSchema>;
 
@@ -43,11 +50,29 @@ type ScopesFile = z.infer<typeof scopesSchema>;
 export class ConnectionScopes {
   private data: ScopesFile;
   private readonly file: string;
+  private listsTeamChoices = false;
   constructor(file: string) {
     this.file = file;
     let parsed: ScopesFile | null = null;
-    try { parsed = scopesSchema.parse(JSON.parse(readFileSync(file, "utf8"))); } catch { parsed = null; }
-    this.data = parsed ?? { v: 1, apps: {}, mcp: {} };
+    try {
+      const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+      parsed = scopesSchema.parse(raw);
+      this.listsTeamChoices = typeof raw === "object" && raw !== null && "team" in raw;
+    } catch { parsed = null; }
+    this.data = parsed ?? { v: 1, apps: {}, mcp: {}, team: { apps: {}, mcp: {} } };
+  }
+  /** Once, where the file lists no `team` choices yet: the servers already there stay the team's. */
+  keepExistingServers(names: readonly string[]): void {
+    if (this.listsTeamChoices) return;
+    const mcp = { ...this.data.team.mcp };
+    for (const name of names) if (MCP_NAME.test(name) && !this.recorded("mcp", name)) mcp[name] = "team";
+    this.data = { ...this.data, team: { ...this.data.team, mcp } };
+    this.listsTeamChoices = true;
+    try {
+      this.save(this.data);
+    } catch (error) {
+      console.warn(`[team connections] couldn't save which servers are the team's: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   /** The `person` apps (slugs) and servers (names), sorted. */
   person(kind: ConnectionKind): string[] {
@@ -56,10 +81,39 @@ export class ConnectionScopes {
   scope(kind: ConnectionKind, id: string): ConnectionScope {
     return Object.hasOwn(kind === "app" ? this.data.apps : this.data.mcp, id) ? "person" : "team";
   }
+  /** Whether its scope was ever recorded: made `person`, or chosen to be the team's by an admin. */
+  recorded(kind: ConnectionKind, id: string): boolean {
+    return this.scope(kind, id) === "person" || Object.hasOwn(kind === "app" ? this.data.team.apps : this.data.team.mcp, id);
+  }
+  /** An admin's choice. */
   set(kind: ConnectionKind, id: string, scope: ConnectionScope): void {
-    const next: ScopesFile = { v: 1, apps: { ...this.data.apps }, mcp: { ...this.data.mcp } };
-    const map = kind === "app" ? next.apps : next.mcp;
-    if (scope === "person") map[id] = "person"; else delete map[id];
+    this.write(kind, id, scope);
+  }
+  /** Something nobody connected for the team is `person` from its first connection; false when its scope is recorded. */
+  claimNew(kind: ConnectionKind, id: string): boolean {
+    if (this.recorded(kind, id)) return false;
+    try {
+      this.write(kind, id, "person");
+      return true;
+    } catch (error) {
+      console.warn(`[team connections] couldn't save ${id} as each person's own: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  }
+  /** It is gone: if it comes back it is new. */
+  forget(kind: ConnectionKind, id: string): void {
+    if (this.recorded(kind, id)) this.write(kind, id, null);
+  }
+  private write(kind: ConnectionKind, id: string, scope: ConnectionScope | null): void {
+    const next: ScopesFile = { v: 1, apps: { ...this.data.apps }, mcp: { ...this.data.mcp }, team: { apps: { ...this.data.team.apps }, mcp: { ...this.data.team.mcp } } };
+    const person = kind === "app" ? next.apps : next.mcp, chosenTeam = kind === "app" ? next.team.apps : next.team.mcp;
+    delete person[id];
+    delete chosenTeam[id];
+    if (scope === "person") person[id] = "person";
+    if (scope === "team") chosenTeam[id] = "team";
+    this.save(next);
+  }
+  private save(next: ScopesFile): void {
     writeFileAtomic(this.file, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
     this.data = next;
   }

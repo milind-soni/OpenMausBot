@@ -1,6 +1,7 @@
 import type { Assertion } from "../types.ts";
 import type { WorldSnapshot } from "./snapshot.ts";
 import { TURN_CLOCK_LEAD } from "../../server/turn-clock.ts";
+import { scoreLearnedSkill } from "./learned-skill.ts";
 
 /** Pure scorers: each assertion is evaluated against the world snapshot
  * the runner collected after the scenario steps finished. The snapshot is
@@ -188,12 +189,25 @@ function score(assertion: Assertion, world: WorldSnapshot): { pass: boolean; det
         ? { pass: true, detail: "activity with prefix \"" + assertion.namePrefix + "\" was recorded" }
         : { pass: false, detail: "no activity with prefix \"" + assertion.namePrefix + "\"" };
     }
+    case "skillUsed": {
+      const usage = world.observations[assertion.of] as { skills?: Record<string, { uses?: number }> } | undefined;
+      const uses = usage?.skills?.[assertion.skill]?.uses ?? 0;
+      return (uses > 0) === assertion.used
+        ? { pass: true, detail: assertion.skill + " used " + uses + " time(s)" }
+        : { pass: false, detail: "expected " + assertion.skill + (assertion.used ? " to be used" : " to stay unused") + ", counted " + uses };
+    }
     case "noActivityPrefix": {
       const offenders = world.activities(assertion.bot).filter((name) => name.startsWith(assertion.prefix));
       return offenders.length === 0
         ? { pass: true, detail: "no activity with prefix \"" + assertion.prefix + "\"" }
         : { pass: false, detail: "unexpected activities: " + offenders.join(", ") };
     }
+    case "toolCallIncludes":
+    case "toolAbsent":
+    case "toolListed":
+    case "stateIncludes":
+    case "replyFormat":
+      return scoreLearnedSkill(assertion, world);
     case "activityCount": {
       const matches = world.activities(assertion.bot).filter((name) => name.startsWith(assertion.prefix));
       return matches.length === assertion.count

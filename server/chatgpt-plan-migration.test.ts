@@ -12,7 +12,7 @@ beforeEach(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
 // What a provider-settings save wrote before the fix: the built-in ChatGPT plan without its sign-in mode.
 const stripped = { driver: "codex" as const, displayName: "ChatGPT plan" };
 const plan = { instanceId: "chatgpt", model: "gpt-fixture" }, onCodex = { instanceId: "codex", model: "gpt-fixture" };
-const savedFleet = (instances: InstanceConfigMap, extra: Partial<AppConfig> = {}) => saveConfig({ instances, ...extra }, { replaceInstances: true });
+const savedFleet = (instances: InstanceConfigMap, extra: Partial<Pick<AppConfig, "defaultModelSelection" | "automaticRecovery">> = {}) => saveConfig({ instances, ...extra }, { replaceInstances: true });
 const boot = (store: Store) => {
   const cfg = loadConfig(), lines: string[] = [];
   const result = restoreChatGptPlanSignIn({ cfg, rename: (ids) => store.renameInstances(ids), save: (patch) => saveConfig(patch), log: (line) => lines.push(line) });
