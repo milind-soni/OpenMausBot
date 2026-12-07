@@ -155,7 +155,6 @@
     "vega-embed": "7.3.0",
     "vega-interpreter": "2.3.2",
     "vega-lite": "6.5.0",
-    "vega-themes": "3.0.0",
     "ws": "8.23.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yaml": "^2.9.0",
