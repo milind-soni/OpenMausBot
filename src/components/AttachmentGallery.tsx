@@ -1,6 +1,6 @@
 // Security: local files and videos load only after an explicit action, through the server's exact-message file
 // authorization.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { ChevronDown, ChevronUp, Download, Film, LoaderCircle, Maximize2, Music, PanelRight, Play, X } from "lucide-react";
 import { attachmentBasename, PREVIEW_MAX_BYTES, type TranscriptFileAttachment, type TranscriptImageAttachment } from "@/lib/composer-attachments";
@@ -21,8 +21,9 @@ import {
 import { useRevealOriginalMenu } from "./RevealOriginalMenu";
 import { WhatChangedButton } from "./WhatChangedButton";
 import { useEditSources } from "@/lib/use-edit-sources";
-import { claimPlayer, readPlayback, rememberPlayback, videoKey } from "./media-pane/media-item";
-import { useMediaBesideChat } from "./media-pane/open-media";
+import { ensureVideo, hostVideo, pauseOtherMedia, lastStill, requestPlay, useVideoEntry, videoEntry } from "./media-pane/media-element";
+import { videoKey } from "./media-pane/media-item";
+import { useBesideFits, useMediaBesideChat } from "./media-pane/open-media";
 
 export interface GalleryFile extends TranscriptFileAttachment {
   linked?: boolean;
@@ -259,142 +260,140 @@ export function previewTooLarge(bytes: number): Error {
   return Object.assign(new Error(message), { code: "file_too_large" });
 }
 
+/**
+ * A clip in a message. Nothing loads until the person asks (security: see the top of this file). Clicking the card opens
+ * the clip beside the chat (or in full view where it cannot go beside), playing; the small play button plays it here
+ * instead. Wherever it plays it is the same <video> (media-element.ts), so moving it between the card, the pane and the
+ * full view never reloads it, never shows a black frame and never drops its sound; the card shows the frame it left on.
+ * A paused clip scrolled well out of view gives back its decoder and memory, keeping its place for the next play.
+ */
 export function VideoAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
-  const [preview, setPreview] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [tooLarge, setTooLarge] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  const playButton = useRef<HTMLButtonElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const besideChat = useMediaBesideChat();
   const key = videoKey(message, file.path);
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => {
-    if (preview) videoRef.current?.focus({ preventScroll: true });
-    return () => { if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview); };
-  }, [preview]);
-  // While this copy hands over to the pane, its own pause (ours, or the pane's play pausing it) must not record "not
-  // playing": the pause event arrives after the pane has started reading where to carry on.
-  const handingOver = useRef(false);
-  // The same clip in the pane pauses this one, and this one remembers where it was for the pane to carry on.
-  useEffect(() => {
-    const element = videoRef.current;
-    if (!element || !preview) return;
-    const release = claimPlayer(key, element);
-    const save = () => { if (!handingOver.current) rememberPlayback(key, { time: element.currentTime, playing: !element.paused && !element.ended }); };
-    const resumeHere = () => { handingOver.current = false; };
-    element.addEventListener("pause", save);
-    element.addEventListener("seeked", save);
-    element.addEventListener("play", resumeHere);
-    return () => { element.removeEventListener("pause", save); element.removeEventListener("seeked", save); element.removeEventListener("play", resumeHere); release(); };
-  }, [key, preview]);
-  const openElsewhere = (opener: HTMLElement, full: boolean) => {
-    const element = videoRef.current;
-    if (element) rememberPlayback(key, { time: element.currentTime, playing: !element.paused && !element.ended });
-    if (besideChat({ kind: "video", file, message }, opener, full)) {
-      if (element) { handingOver.current = true; element.pause(); }
-      return;
-    }
-    if (!preview) void load();
-  };
-  const resumeInline = () => {
-    const element = videoRef.current;
-    const at = readPlayback(key);
-    if (element && at && at.time > 0) element.currentTime = at.time;
-  };
+  const entry = useVideoEntry(key);
+  const [inline, setInline] = useState(false);
+  const focusVideo = useRef(false);
+  const card = useRef<HTMLDivElement>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
+  const besideChat = useMediaBesideChat();
+  const besideFits = useBesideFits(card);
+  const hostedHere = Boolean(entry && slot.current && entry.hosts.at(-1) === slot.current);
+  const elsewhere = Boolean(entry && entry.hosts.length > 0 && !hostedHere);
 
-  const load = async () => {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setLoading(true);
-    setError("");
-    setPreview(null);
-    try {
-      const source = await loadMessageVideo(file, message, controller.signal);
-      if (!controller.signal.aborted) setPreview(typeof source === "string" ? source : URL.createObjectURL(source));
-    } catch (reason) {
-      if (!controller.signal.aborted) {
-        setError(reason instanceof Error ? reason.message : t("attach.videoUnavailable"));
-        setTooLarge((reason as { code?: unknown } | null)?.code === "file_too_large");
-      }
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-      if (request.current === controller) request.current = null;
-    }
+  useLayoutEffect(() => {
+    if (!inline || !slot.current || !videoEntry(key)) return;
+    const unhost = hostVideo(key, slot.current);
+    if (focusVideo.current) { focusVideo.current = false; videoEntry(key)?.video.focus({ preventScroll: true }); }
+    return unhost;
+  }, [inline, key, entry === undefined]);
+  // Released elsewhere (the pane closed on a clip that never played here, or the card scrolled away): back to the card.
+  useEffect(() => { if (inline && !entry) setInline(false); }, [inline, entry]);
+  useEffect(() => {
+    const element = card.current;
+    if (!element || typeof IntersectionObserver !== "function") return;
+    const watch = new IntersectionObserver(([seen]) => {
+      if (seen?.isIntersecting) return;
+      const now = videoEntry(key);
+      if (now && now.video.paused && now.hosts.length === 1 && now.hosts[0] === slot.current) setInline(false);
+    }, { rootMargin: "600px 0px" });
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [key]);
+
+  const start = () => {
+    ensureVideo(key, file, message, loadMessageVideo);
+    requestPlay(key);
+  };
+  const playHere = () => {
+    start();
+    focusVideo.current = true;
+    setInline(true);
+  };
+  const openElsewhere = (opener: HTMLElement, full: boolean, play: boolean) => {
+    const opening = { kind: "video" as const, file, message, poster: lastStill(key) };
+    const playing = entry ? !entry.video.paused : false;
+    if (!besideChat(opening, opener, full)) { playHere(); return; }
+    if (play && !playing) start();
+    else ensureVideo(key, file, message, loadMessageVideo);
   };
   const close = () => {
-    request.current?.abort();
-    request.current = null;
-    setLoading(false);
-    setPreview(null);
-    setError("");
-    setTooLarge(false);
+    videoEntry(key)?.video.pause();
+    setInline(false);
     requestAnimationFrame(() => playButton.current?.focus());
   };
 
+  const still = lastStill(key);
+  const failed = entry?.status === "error";
+  const loading = entry?.status === "loading" && (hostedHere || inline);
+  const label = failed && !entry?.tooLarge ? t("chat.retry") : elsewhere ? t("media.inViewer") : t("media.openVideo");
   return (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-hairline/40 bg-inset/40">
-      <div className="relative flex aspect-[4/3] items-center justify-center bg-inset">
-        {preview && error ? (
-          <div className="flex size-full flex-col items-center justify-center gap-2 p-3 text-center">
+    <div ref={card} className="min-w-0 overflow-hidden rounded-xl border border-hairline/40 bg-inset/40" onPointerEnter={() => { if (!entry) void import("./media-pane/MediaPaneContent"); }}>
+      <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-inset">
+        {still && !hostedHere && <img src={still} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain" />}
+        <div ref={slot} className={cn("relative flex size-full items-center justify-center", !hostedHere && "hidden")} />
+        {loading && !still && (
+          <div role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-[12px] text-ink-secondary">
+            <LoaderCircle size={20} className="animate-spin motion-reduce:animate-none" /> {t("attach.videoLoading")}
+          </div>
+        )}
+        {failed && entry?.undecodable && entry.source ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-inset p-3 text-center">
             <Film size={24} className="text-ink-tertiary" aria-hidden="true" />
-            <p role="alert" className="text-[12px] text-ink-secondary">{error}</p>
-            <a href={preview} download={file.name} aria-label={t("attach.downloadAria", { name: file.name })}
+            <p role="alert" className="text-[12px] text-ink-secondary">{entry.error}</p>
+            <a href={entry.source} download={file.name} aria-label={t("attach.downloadAria", { name: file.name })}
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-accent-text hover:bg-ink/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
               <Download size={14} aria-hidden="true" />{t("attach.download")}
             </a>
           </div>
-        ) : preview ? (
-          <video
-            ref={videoRef}
-            src={preview}
-            tabIndex={0}
-            controls
-            playsInline
-            preload="metadata"
-            onLoadedMetadata={resumeInline}
-            aria-label={t("attach.previewVideo", { name: file.name })}
-            className="max-h-full max-w-full"
-            onError={() => setError(t("attach.videoUnavailable"))}
-          />
-        ) : (
+        ) : !hostedHere && (
           <button
-            ref={playButton}
             type="button"
-            disabled={loading || tooLarge}
-            onClick={() => void load()}
-            aria-label={t("attach.previewVideo", { name: file.name })}
-            className={`flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-ink-secondary transition-colors hover:bg-raised/60 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 ${tooLarge ? "disabled:cursor-default" : "disabled:cursor-wait"} disabled:hover:bg-transparent`}
+            disabled={Boolean(entry?.tooLarge)}
+            onClick={(event) => {
+              if (failed) { ensureVideo(key, file, message, loadMessageVideo); return; }
+              openElsewhere(event.currentTarget, false, true);
+            }}
+            aria-label={failed ? t("chat.retry") : t("media.openVideoAria", { name: file.name })}
+            className={cn(
+              "absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-default",
+              still ? "bg-black/20 text-white hover:bg-black/30" : "text-ink-secondary hover:bg-raised/60 hover:text-ink",
+            )}
           >
-            {loading ? <LoaderCircle size={24} className="animate-spin" /> : <Play size={24} />}
-            <span className="text-[12px]">{loading ? t("attach.videoLoading") : error && !tooLarge ? t("chat.retry") : t("attach.loadVideo")}</span>
-            {!error && !loading && <span className="text-[11px]">{t("attach.videoHintStreams")}</span>}
+            <span className={cn("flex size-11 items-center justify-center rounded-full", still ? "bg-black/45" : "bg-panel/80")}><Play size={20} fill="currentColor" aria-hidden="true" /></span>
+            <span className="text-[12px] font-medium [text-shadow:0_1px_2px_rgb(0_0_0/0.25)]">{label}</span>
+            {!failed && !elsewhere && !still && <span className="text-[11px]">{t("attach.videoHintStreams")}</span>}
           </button>
         )}
-        <div className="absolute right-2 top-2 flex items-center gap-1">
-          {!tooLarge && !(preview && error) && (
+        {!hostedHere && !failed && !entry?.undecodable && (
+          <button ref={playButton} type="button" aria-label={t("media.playHereAria", { name: file.name })} title={t("media.playHere")} onClick={playHere}
+            className="absolute bottom-2 start-2 flex h-7 items-center gap-1 rounded-full bg-panel/90 ps-2 pe-2.5 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+            <Play size={11} fill="currentColor" aria-hidden="true" /> {t("media.playHere")}
+          </button>
+        )}
+        <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+          {!entry?.tooLarge && !entry?.undecodable && (
             <>
-              <button type="button" aria-label={t("media.openBesideAria", { name: file.name })} title={t("media.showBeside")} onClick={(event) => openElsewhere(event.currentTarget, false)}
-                className="flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
-                <PanelRight size={14} />
-              </button>
-              <button type="button" aria-label={t("media.fullViewAria", { name: file.name })} title={t("media.fullView")} onClick={(event) => openElsewhere(event.currentTarget, true)}
+              {besideFits && (
+                <button type="button" aria-label={t("media.openBesideAria", { name: file.name })} title={t("media.showBeside")} onClick={(event) => openElsewhere(event.currentTarget, false, false)}
+                  className="flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+                  <PanelRight size={14} />
+                </button>
+              )}
+              <button type="button" aria-label={t("media.fullViewAria", { name: file.name })} title={t("media.fullView")} onClick={(event) => openElsewhere(event.currentTarget, true, false)}
                 className="flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
                 <Maximize2 size={13} />
               </button>
             </>
           )}
-          {(preview || loading || error) && (
+          {hostedHere && (
             <button type="button" aria-label={t("attach.closeVideo")} onClick={close} className="flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
               <X size={14} />
             </button>
           )}
         </div>
-        {!preview && !loading && <Film size={13} className="pointer-events-none absolute left-2 top-2 text-ink-secondary/50" />}
+        {!still && !hostedHere && <Film size={13} className="pointer-events-none absolute left-2 top-2 text-ink-secondary/50" />}
       </div>
-      {error && !preview && <p role="alert" className="px-3 py-2 text-[11px] text-danger">{error}</p>}
+      {failed && !entry?.undecodable && <p role="alert" className="px-3 py-2 text-[11px] text-danger">{entry?.error}</p>}
       <AttachedFileChip file={file} linked={file.linked} message={message} className="max-w-none rounded-none border-0 border-t border-hairline/30 bg-transparent" />
     </div>
   );
@@ -493,7 +492,7 @@ function AudioAttachment({ file, message }: { file: GalleryFile; message: Messag
         {src && <a href={src} download={file.name} aria-label={t("attach.saveAria", { name: file.name })} title={t("attach.saveAria", { name: file.name })}
           className="shrink-0 rounded-lg p-1 text-ink-secondary hover:bg-raised hover:text-ink"><Download size={14} /></a>}
       </div>
-      {src && !error && <audio src={src} controls autoPlay preload="metadata" aria-label={t("attach.previewAudio", { name: file.name })} onError={() => { setSrc(null); setError(t("attach.audioUnavailable")); }} className="h-9 w-full" />}
+      {src && !error && <audio src={src} controls autoPlay preload="metadata" onPlay={(event) => pauseOtherMedia(event.currentTarget)} aria-label={t("attach.previewAudio", { name: file.name })} onError={() => { setSrc(null); setError(t("attach.audioUnavailable")); }} className="h-9 w-full" />}
       {error && <p role="alert" className="text-[11px] text-danger">{error}</p>}
     </div>
   );
