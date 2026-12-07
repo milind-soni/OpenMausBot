@@ -140,18 +140,28 @@ function fittedPage(
   args: Parameters<typeof placePage>[0] & { fit?: boolean; measure?: PageMeasurer },
   value: Parameters<typeof placePage>[1],
   made: MadePage,
-): AgentCardResult | Promise<AgentCardResult> {
+): AgentCardResult {
   const existing = value.appId === undefined ? undefined : appRow(args.store, args.threadId, value.appId);
   const fits = existing ? existing.app.fit === true : args.fit === true;
   const found = fits && made.page.format !== "jsx" ? viewportHeightUnit(made.page.html) : undefined;
   if (found) return { ok: false, status: 400, error: viewportHeightRefusal(found) };
   // A folder page loads its files from this server, so it is shown unmeasured.
-  if (!fits || !args.measure || made.page.folder) return placePage(args, value, made, fits && !existing);
+  const placed = placePage(args, value, made, fits && !existing);
+  if (!fits || !args.measure || made.page.folder || !placed.ok) return placed;
+  // Measured after it is shown, so the bot's call never waits on Chrome: the live row sizes itself from its frame, and
+  // the heights are there for every later open of the thread (a reload, another device), which then never jumps.
   const { srcdoc } = botHtmlDocument({ messageId: "measure", rev: 0, html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}) });
-  return args.measure(srcdoc).then((heights) => placePage(args, value, made, fits && !existing, heights ?? undefined));
+  const row = appRow(args.store, args.threadId, placed.messageId);
+  const doc = row?.app.doc;
+  void args.measure(srcdoc).then((heights) => {
+    const now = appRow(args.store, args.threadId, placed.messageId);
+    if (!heights?.length || !now || now.app.doc !== doc) return;
+    args.store.patchMessage(args.threadId, now.id, { app: { ...now.app, heights } });
+  }, () => {});
+  return placed;
 }
 
-/** A page's content height at the reply's widths, measured before it is shown; null when it could not be. */
+/** A page's content height at the reply's widths, measured in the background once it is shown; null when it could not be. */
 export type PageMeasurer = (srcdoc: string) => Promise<Array<[number, number]> | null>;
 
 function placePage(
@@ -159,7 +169,6 @@ function placePage(
   value: { appId?: string; height?: number; fallbackText?: string; frameless?: boolean; live?: boolean; uses?: AppUse[]; connectors?: AppConnectorUse[] },
   given: MadePage,
   fit = false,
-  heights?: Array<[number, number]>,
 ): AgentCardResult {
   const { store, docs, bot, threadId } = args;
   const made = value.uses === undefined ? given : { ...given, page: { ...given.page, uses: value.uses, connectors: value.connectors ?? [] } };
@@ -173,7 +182,6 @@ function placePage(
       ...(value.height !== undefined ? { height: value.height } : {}),
       border: value.frameless !== true,
       ...(fit ? { fit: true as const } : {}),
-      ...(fit && heights?.length ? { heights } : {}),
       ...(value.live && page.folder ? { live: true as const } : {}),
       network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
       ...(stored.ok ? {} : { blocked: "too-large" as const }),
@@ -185,7 +193,7 @@ function placePage(
   const existing = appRow(store, threadId, value.appId);
   if (!existing || (existing.from && existing.from.botId !== bot.id)) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   if (existing.app.source !== "html") return { ok: false, status: 409, error: NOT_A_PAGE };
-  const patched = replacePage(store, docs, threadId, existing, made, { frameless: value.frameless, live: value.live, ...(heights?.length ? { heights } : {}) });
+  const patched = replacePage(store, docs, threadId, existing, made, { frameless: value.frameless, live: value.live });
   if (!patched) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   args.authored?.(patched.id);
   return { ok: true, messageId: patched.id, ...(made.masked ? { masked: true as const } : {}), ...(made.leftOut ? { leftOut: made.leftOut } : {}) };
@@ -194,7 +202,7 @@ function placePage(
 /** The next version of a row's page; the row is unchanged when the page is the same document. */
 function replacePage(
   store: Pick<AgentCardStore, "patchMessage">, docs: AppDocs, threadId: string, existing: Message & { app: AppPayload }, made: MadePage,
-  options: { frameless?: boolean; live?: boolean; heights?: Array<[number, number]> } = {},
+  options: { frameless?: boolean; live?: boolean } = {},
 ): Message | null {
   // A version that says nothing about `uses` (a live folder's reload, a replacement without it) keeps what the page declared.
   const before = made.page.uses !== undefined ? undefined : docs.read(existing.app.doc)?.data;
@@ -220,7 +228,6 @@ function replacePage(
     bytes: pageBytes(page),
     border,
     ...liveField,
-    ...(options.heights ? { heights: options.heights } : {}),
     ...(history.length ? { history } : {}),
     ...(page.format ? { format: page.format } : {}),
     ...(stored.ok ? {} : { blocked: "too-large" as const }),

@@ -172,25 +172,43 @@ describe("a page in the reply (features.inlinePages)", () => {
       .toMatchObject({ ok: true });
   });
 
-  it("measures a new page at the reply's widths before showing it, and a replacement is measured again", async () => {
+  it("shows a new page at once, then saves its heights at the reply's widths; a replacement is measured again", async () => {
     const fake = setup();
     const seen: string[] = [];
-    const measure = vi.fn(async (srcdoc: string) => { seen.push(srcdoc); return [[320, 300], [728, 256]] as Array<[number, number]>; });
+    let finish: (heights: Array<[number, number]>) => void = () => {};
+    const measure = vi.fn((srcdoc: string) => { seen.push(srcdoc); return new Promise<Array<[number, number]> | null>((resolve) => { finish = resolve; }); });
     const shown = createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure });
-    expect(shown).toBeInstanceOf(Promise);
-    expect(await shown).toEqual({ ok: true, messageId: "m1" });
+    expect(shown).toEqual({ ok: true, messageId: "m1" });
+    expect(fake.row("m1").app!.heights).toBeUndefined();
     expect(seen[0]).toContain("<h1>Sales</h1>");
-    expect(fake.row("m1").app).toMatchObject({ fit: true, heights: [[320, 300], [728, 256]] });
-    measure.mockResolvedValueOnce([[320, 500], [728, 400]]);
-    await createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>v2</p>" }, fit: true, measure });
-    expect(fake.row("m1").app).toMatchObject({ rev: 1, heights: [[320, 500], [728, 400]] });
+    finish([[320, 300], [728, 256]]);
+    await vi.waitFor(() => expect(fake.row("m1").app).toMatchObject({ fit: true, heights: [[320, 300], [728, 256]] }));
+    createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>v2</p>" }, fit: true, measure });
+    expect(fake.row("m1").app).toMatchObject({ rev: 1 });
+    expect(fake.row("m1").app!.heights).toBeUndefined();
+    finish([[320, 500], [728, 400]]);
+    await vi.waitFor(() => expect(fake.row("m1").app).toMatchObject({ rev: 1, heights: [[320, 500], [728, 400]] }));
+  });
+
+  it("drops heights measured for a version that was replaced meanwhile", async () => {
+    const fake = setup();
+    const pending: Array<(heights: Array<[number, number]>) => void> = [];
+    const measure = vi.fn(() => new Promise<Array<[number, number]> | null>((resolve) => { pending.push(resolve); }));
+    createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure });
+    createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>v2</p>" }, fit: true, measure });
+    pending[0]!([[728, 999]]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.row("m1").app!.heights).toBeUndefined();
+    pending[1]!([[728, 120]]);
+    await vi.waitFor(() => expect(fake.row("m1").app!.heights).toEqual([[728, 120]]));
   });
 
   it("shows the page unmeasured when measuring cannot, and never measures a card page", async () => {
     const fake = setup();
     const measure = vi.fn(async () => null);
-    expect(await createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure }))
+    expect(createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure }))
       .toEqual({ ok: true, messageId: "m1" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(fake.row("m1").app!.heights).toBeUndefined();
     expect(createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Card" }, measure }))
       .toEqual({ ok: true, messageId: "m2" });
