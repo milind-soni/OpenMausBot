@@ -48,7 +48,7 @@ function world({ busy = () => null, checks = [], untouched = [], ready = () => t
       async move(options) { w.passes.push({ ...options }); },
       async check(options) { w.passes.push({ check: true, ...options }); const next = checks.shift(); if (next instanceof Error) throw next; return { ok: next ?? true }; },
     },
-    session: async () => ({ async call(method, route, body) { w.cloud.push([method, route, body]); return cloudAnswer(method, route, body); } }),
+    session: async () => { w.sessions = (w.sessions ?? 0) + 1; return { async call(method, route, body) { w.cloud.push([method, route, body]); return cloudAnswer(method, route, body); } }; },
     ready, lease, sleep, ...(installation ? { installation } : {}),
     lend: async (projects) => { (w.lender ?? ((seen) => w.lent.push(seen)))(projects); },
     now: () => clock,
@@ -281,16 +281,17 @@ test("no line there (400 from a release before lines were held, 404, 409) is the
   }
 });
 
-test("a line held on one pass stays the move's to make live, whatever a later pass is answered", async () => {
+test("a pass that fails lets My Cloud's line go, and the next pass that holds it makes it live at the switch", async () => {
   const w = world({ installation: async () => "inst-1", checks: [false, false, false], cloudAnswer: linesThere(["ok", 503]) });
   w.move.start(bots(1));
   await settle(w);
   assert.equal(w.journal.moves[0].failing, true, "the check failed");
-  assert.deepEqual(w.journal.moves[0].returning, ["b0"]);
+  assert.equal(w.journal.moves[0].returning, undefined, "the failed pass let My Cloud's line go");
+  assert.deepEqual(w.cloud.filter(([method]) => method === "DELETE").map(([, route]) => route), ["/api/bot-moves/b0"]);
   w.advance(w.journal.moves[0].retryAt);
   await w.tick();
   assert.equal(w.journal.moves[0].phase, "copy", "the 503 stops this pass too");
-  assert.deepEqual(w.journal.moves[0].returning, ["b0"], "still known");
+  assert.equal(w.journal.moves[0].returning, undefined);
   w.advance(w.journal.moves[0].retryAt);
   await w.tick();
   assert.equal(w.journal.moves[0].phase, "done");
@@ -308,4 +309,76 @@ test("a bot that came back from My Cloud on a move of its own is no longer this 
   assert.deepEqual([...w.holds.keys()], ["b0", "b1"], "b0 was never asked; b1's line says elsewhere and stays; b2 is back");
   assert.deepEqual(w.journal.moves, []);
   w.move.forget("b9");
+});
+
+/** My Cloud's lines: held as coming back, let go of (DELETE, answered `release` while it can't), made live. */
+const cloudLines = (w, { release = () => 200 } = {}) => (method, route, body) => {
+  const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
+  if (id && method === "DELETE") { const status = release(id); if (status === 200 && w.lines.get(id) === "returning") w.lines.set(id, "line"); return reply(status, { v: 1, released: true }); }
+  if (id && body?.state === "returning") { w.lines.set(id, "returning"); return reply(200, { v: 1, movedTo: { state: "moving", back: true } }); }
+  if (id && body?.state === "arrived") { w.lines.set(id, "live"); return reply(200, { v: 1 }); }
+  return reply(200, { v: 1 });
+};
+
+test("a line My Cloud does not let go of after a failed pass stays the move's, so the switch still makes it live", async () => {
+  let refuse = true;
+  const w = world({ installation: async () => "inst-1", checks: [false, false, false], cloudAnswer: (...args) => cloudLines(w, { release: () => (refuse ? 503 : 200) })(...args) });
+  w.lines = new Map([["b0", "line"]]);
+  w.move.start(bots(1));
+  await settle(w);
+  assert.equal(w.journal.moves[0].failing, true);
+  assert.deepEqual(w.journal.moves[0].returning, ["b0"], "still held there, so still the move's");
+  assert.equal(w.lines.get("b0"), "returning");
+  refuse = false;
+  w.advance(w.journal.moves[0].retryAt);
+  await w.tick();
+  assert.equal(w.journal.moves[0].phase, "done");
+  assert.equal(w.lines.get("b0"), "live");
+});
+
+test("a dropped move lets My Cloud's lines go; one My Cloud doesn't answer for is owed, and let go of at the next look", async () => {
+  let refuse = true;
+  const w = world({ installation: async () => "inst-1", busy: () => "Bot 0", cloudAnswer: (...args) => cloudLines(w, { release: () => (refuse ? 503 : 200) })(...args) });
+  w.lines = new Map([["b0", "line"], ["b1", "line"]]);
+  w.move.start(bots(2));
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "freeze", "waiting for the bot to finish");
+  assert.deepEqual(w.journal.moves[0].returning, ["b0", "b1"]);
+  await w.move.drop();
+  assert.deepEqual(w.journal.moves, []);
+  assert.deepEqual(w.journal.release, ["b0", "b1"], "owed");
+  assert.equal(w.lines.get("b0"), "returning");
+  refuse = false;
+  await w.move.kick();
+  assert.equal(w.journal.release, undefined, "paid");
+  assert.deepEqual([...w.lines.values()], ["line", "line"]);
+});
+
+test("an owed line is left alone while a new move carries that bot, and the new move holding it takes it over", async () => {
+  let refuse = true;
+  const w = world({ installation: async () => "inst-1", busy: () => "Bot 0", cloudAnswer: (...args) => cloudLines(w, { release: () => (refuse ? 503 : 200) })(...args) });
+  w.lines = new Map([["b0", "line"]]);
+  w.move.start(bots(1));
+  await settle(w);
+  await w.move.drop();
+  assert.deepEqual(w.journal.release, ["b0"]);
+  refuse = false;
+  const deletes = () => w.cloud.filter(([method]) => method === "DELETE").length;
+  const before = deletes();
+  w.move.start(bots(1));
+  await settle(w);
+  assert.equal(deletes(), before, "never let go of under the move that holds it");
+  assert.equal(w.journal.release, undefined, "the new move holds that line, so nothing is owed for it");
+  assert.equal(w.lines.get("b0"), "returning");
+});
+
+test("with no line held at My Cloud, a failed pass and a drop open no session there", async () => {
+  const w = world({ checks: [false, false, false], busy: () => null });
+  w.move.start(bots(1));
+  await settle(w);
+  assert.equal(w.journal.moves[0].failing, true);
+  await w.move.drop();
+  await w.move.kick();
+  assert.equal(w.sessions ?? 0, 0);
+  assert.deepEqual(w.cloud.filter(([method]) => method === "DELETE"), []);
 });
