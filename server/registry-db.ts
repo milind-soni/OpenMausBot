@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { renameWithRetry } from "./atomic.ts";
+import { folderState } from "./registry-state.ts";
 
 export const REGISTRY_DB = "registry.db";
 /** The database, its log and its shared memory: what a backup leaves out and a reset removes. */
@@ -88,6 +89,16 @@ export function openRegistryDb(dataDir: string): DatabaseSync {
     const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
     if (version > REGISTRY_DB_VERSION) throw new RegistryDbVersionError(version);
     if (version < REGISTRY_DB_VERSION) {
+      if (version === 1) {
+        const state = folderState(dataDir);
+        if (state.flipped || !state.files.parsed) {
+          throw new Error(
+            state.flipped
+              ? `refusing version-1 registry.db upgrade on flipped folder (${state.reason ?? "flipped"})`
+              : "refusing version-1 registry.db upgrade while registry JSON files are unreadable",
+          );
+        }
+      }
       db.exec("BEGIN IMMEDIATE");
       try {
         // Version 1 (stage b, 0.1.198) is a disposable copy without the virtual columns and indexes added in version 2:

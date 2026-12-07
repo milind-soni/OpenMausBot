@@ -41,7 +41,8 @@ export function inspectRegistryDb(dataDir: string): RegistryDbInspection {
     db = new DatabaseSync(file, { readOnly: true, timeout: 100 });
     const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
     let layout: string | null = null;
-    try {
+    const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'registry_meta'").get();
+    if (hasMeta) {
       const row = db.prepare("SELECT value FROM registry_meta WHERE key = 'layout'").get() as { value?: unknown } | undefined;
       if (typeof row?.value === "string") {
         // Older or raw meta values may be plain strings ("json", "flipping", "rows") or JSON-encoded strings.
@@ -52,8 +53,6 @@ export function inspectRegistryDb(dataDir: string): RegistryDbInspection {
           layout = row.value;
         }
       }
-    } catch {
-      // registry_meta may not exist yet on a freshly created or empty file.
     }
     return { kind: "ok", version, layout };
   } catch (error) {

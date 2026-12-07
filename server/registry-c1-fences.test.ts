@@ -41,6 +41,16 @@ afterAll(() => {
 });
 
 function* once<T>(value: T) { yield; return value; }
+const ownerText = (id: string, tasks: string[], ids: string[], hash: string) => ({
+  id,
+  head: "",
+  tail: "",
+  tasks,
+  ids,
+  split: false,
+  objects: [],
+  hash,
+});
 
 function freshDataDir(): void {
   activeThreadRows()?.retire();
@@ -200,7 +210,7 @@ describe("all six stage-(b) discard/rebuild paths & doctor are fenced by mayDisc
     writeFileSync(join(dir, REGISTRY_DB), corrupt);
 
     const rows = new RowRegistry(dir, {
-      file: (f) => once(f === "bots" ? { owners: [{ id: "b1", tasks: ['{"threadId":"t1","title":"Hi"}'], ids: ["t1"], hash: "h1", text: "" }], identity: "id1" } : undefined),
+      file: (f) => once(f === "bots" ? { owners: [ownerText("b1", ['{"threadId":"t1","title":"Hi"}'], ["t1"], "h1")], identity: "id1" } : undefined),
       parsed: () => true,
     }, { version: "0.1.198", log: () => {} });
     rows.start();
@@ -260,7 +270,7 @@ describe("all six stage-(b) discard/rebuild paths & doctor are fenced by mayDisc
 
   it("paths 2 (failed corrupt), 5 (flush deleteOwner), and 6 (repairWork deleteOwner): refuse to discard rows when folder flips", () => {
     const dir = makeTemp();
-    const owner = { id: "b1", tasks: ['{"threadId":"t1"}'], ids: ["t1"], hash: "h1", text: "" };
+    const owner = ownerText("b1", ['{"threadId":"t1"}'], ["t1"], "h1");
     writeFileSync(join(dir, "bots.json"), JSON.stringify([{ id: "b1", tasks: [{ threadId: "t1" }] }]));
 
     const rows = new RowRegistry(dir, {
@@ -290,7 +300,7 @@ describe("all six stage-(b) discard/rebuild paths & doctor are fenced by mayDisc
     // Path 2: corrupt-looking SQLite write failure must NOT move/delete registry.db when mayDiscardRows is false.
     rowFaults.failNext = "commit";
     rowFaults.errcode = 11;
-    rows.flush([{ file: "bots", owners: [{ id: "b1", tasks: ['{"threadId":"t1","title":"X"}'], ids: ["t1"], hash: "h2", text: "" }], identityOf: () => "id2" }]);
+    rows.flush([{ file: "bots", owners: [ownerText("b1", ['{"threadId":"t1","title":"X"}'], ["t1"], "h2")], identityOf: () => "id2" }]);
     expect(rows.snapshot().state).toBe("failed");
     expect(existsSync(join(dir, REGISTRY_DB))).toBe(true);
     expect(readdirSync(dir).some((n) => n.startsWith(`${REGISTRY_DB}.damaged-`))).toBe(false);
