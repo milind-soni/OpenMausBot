@@ -1060,8 +1060,9 @@ describe("the Bot settings page", () => {
   it("puts the Model row and memory, skills and folder straight in their cards, so a line divides each row", () => {
     fixture.storeState = { ...fixture.storeState, instances: [engine()] };
     const model = opened(makeBot(), "model");
-    const card = model.nodes.find((node) => node.type === Card && node.props.children?.type === ModelRows);
-    expect(card?.props.children.props.show).toBe("model");
+    const inCard = (node: Node) => node.type === Card && isValidElement(node.props.children) && node.props.children.type === ModelRows;
+    const card = model.nodes.find(inCard)?.props.children as Node | undefined;
+    expect(card?.props.show).toBe("model");
     const row = capture(() => ModelRows({ bot: makeBot(), show: "model" })).html;
     expect(row).toMatch(/^<div data-panel-row="model" class="[^"]*">/);
     expect(row).not.toContain("<section");

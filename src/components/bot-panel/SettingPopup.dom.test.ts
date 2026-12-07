@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 const show = (onClose: () => void, children: ReactNode = createElement("button", { type: "button" }, "Inside")) =>
-  flushSync(() => root!.render(createElement(SettingPopup, { title: "Model", onClose, "data-setting-popup": "model" }, children)));
+  flushSync(() => root!.render(createElement(SettingPopup, { title: "Model", onClose, "data-setting-popup": "model", children })));
 const hide = () => flushSync(() => root!.render(null));
 const popup = () => document.querySelector<HTMLElement>('[data-setting-popup="model"]');
 const escape = (target: Element) => {
