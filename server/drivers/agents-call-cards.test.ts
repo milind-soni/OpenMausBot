@@ -42,8 +42,8 @@ describe("the widget tools in the catalog", () => {
       },
       required: ["widget"],
     });
-    expect(show.description).toMatch(/^Use for numbers over time or across items, or options to choose from\. Shows a widget in this chat: a chart, a question answered with a tap/);
-    expect(show.description).not.toContain("markdown table");
+    expect(show.description).toMatch(/^Use for a plain chart of numbers, or options to choose from; a lookup is a markdown table\. Shows a widget in this chat: a chart, a question answered with a tap/);
+    expect(show.description).not.toMatch(/data and results go in a markdown table/i);
     expect(show.description).toContain("if they type something else instead, that is their answer");
     expect(show.description).not.toMatch(/without being asked/);
     expect(show.description).toMatch(/Never ask for passwords here\. In rooms it is view-only: ask in text there\.$/);
@@ -171,7 +171,7 @@ describe("the chat-app tools", () => {
       expect(names.slice(names.indexOf("show_widget"), names.indexOf("show_widget") + 3)).toEqual(["show_widget", "show_draft", "show_html"]);
     }
     const tools = new Map(availableTools(PROFILE).map((tool) => [tool.name, tool as { description: string; inputSchema: { required: string[] }; annotations?: unknown }]));
-    expect(tools.get("show_html")!.description).toMatch(/^Use for a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for\. Shows a small self-contained web page in this chat, where the person can point at a part to change: /);
+    expect(tools.get("show_html")!.description).toMatch(/^Use for a comparison card, dashboard, diagram or custom visual, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for\. Shows a small self-contained web page in this chat, where the person can point at a part to change. Plain charts, forms and choices go in show_widget. /);
     expect(tools.get("show_html")!.description).toContain("`jsx`, one React component file with a default export");
     // It points a dashboard at the bundled data-dashboards skill.
     expect(tools.get("show_html")!.description).toMatch(/At most 256 KB\. Call again with its app_id to replace it; it reloads\. Never put secrets in it\. In rooms everyone sees it, view-only\. For a data dashboard, follow the data-dashboards skill\. /);
@@ -243,6 +243,19 @@ describe("the chat-app tools", () => {
     expect(await callTool("show_html", { jsx, html: "<p>x</p>", title: "Hi" }, context)).toEqual({ text: "Send one of html, jsx or path.", isError: true });
     expect(await callTool("show_html", { jsx: "const x = 1;", title: "Hi" }, context)).toEqual({ text: "jsx: needs `export default` of the page's component.", isError: true });
     expect(apiResponse).toHaveBeenCalledTimes(3);
+  });
+
+  it("hands back a check_id for a page that passed its check, so showing it does not send the page again", async () => {
+    const check = { width: 728, contentHeight: 240, console: [], png: "iVBOR", cut: false };
+    const { apiResponse, context } = harness({ ok: true, status: 200, body: { check } });
+    const checked = await callTool("show_html", { html: "<p>chart</p>", title: "Signups", check: true }, context);
+    const text = (checked.passthrough as { content: Array<{ type: string; text?: string }> }).content.find((part) => part.type === "text")!.text!;
+    const id = /check_id "(chk_[0-9a-f]{8})"/.exec(text)?.[1];
+    expect(id).toBeDefined();
+    apiResponse.mockResolvedValue({ ok: true, status: 201, body: { messageId: "m9" } });
+    await callTool("show_html", { check_id: id }, context);
+    expect(apiResponse).toHaveBeenLastCalledWith("/api/internal/options-card", { method: "POST", body: JSON.stringify({ tool: "show_html", html: "<p>chart</p>", title: "Signups" }) });
+    expect(await callTool("show_html", { check_id: "chk_00000000", title: "x" }, context)).toEqual({ text: "check_id: chk_00000000 is unknown or expired; send the page again.", isError: true });
   });
 
   it("update_html names the page it replaced", async () => {

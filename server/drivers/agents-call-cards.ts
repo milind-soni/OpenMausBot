@@ -1,5 +1,7 @@
 // The agents tools that put something in front of the person: the Watcher's options card, the widget tools and the
 // page tools.
+import { randomUUID } from "node:crypto";
+
 import { agentsCallMember } from "../../shared/agents-tool-names.ts";
 import { appUsesList, parseShowHtmlInput, parseUpdateHtmlInput } from "../../shared/app.ts";
 import { parseOptionsCardInput, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/options-card.ts";
@@ -15,6 +17,28 @@ const CARD_ROUTE = "/api/internal/options-card";
 
 const MASKED = " Something in it read as a secret and was masked before it was stored. Never put secrets in a page or a widget.";
 
+/** Pages that passed a check, by check_id, so showing one does not send the whole page again. Kept for this run only. */
+const CHECKED = new Map<string, { page: Json; title?: string; at: number }>();
+const CHECKED_KEEP = { pages: 20, ms: 30 * 60_000 } as const;
+
+function rememberChecked(page: Json, title: unknown): string {
+  const id = `chk_${randomUUID().slice(0, 8)}`;
+  const now = Date.now();
+  for (const [key, kept] of CHECKED) if (now - kept.at > CHECKED_KEEP.ms) CHECKED.delete(key);
+  CHECKED.set(id, { page, ...(typeof title === "string" ? { title } : {}), at: now });
+  while (CHECKED.size > CHECKED_KEEP.pages) CHECKED.delete(CHECKED.keys().next().value!);
+  return id;
+}
+
+/** show_html with check_id: the checked page, with what this call adds (title, height, uses...). */
+function fromCheck(args: Json): Json | string {
+  if (typeof args.check_id !== "string") return args;
+  const kept = CHECKED.get(args.check_id);
+  if (!kept) return `check_id: ${args.check_id} is unknown or expired; send the page again.`;
+  const { check_id: _id, ...rest } = args as Record<string, Json>;
+  return { ...rest, ...(kept.page as Record<string, Json>), ...(rest.title === undefined && kept.title !== undefined ? { title: kept.title } : {}) };
+}
+
 /** show_html `check`: the page drawn unshown; the bot sees what the person would. */
 async function checkAppPage(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const page = args.jsx !== undefined ? { jsx: args.jsx } : args.path !== undefined ? { path: args.path } : { html: args.html };
@@ -26,7 +50,7 @@ async function checkAppPage(args: Json, context: ToolCallContext): Promise<ToolC
   const refusal = typeof answer.body.refusal === "string" ? answer.body.refusal : "";
   const lines = check.console.map((line) => `${line.level}: ${line.text}`).join("\n");
   const text = [
-    refusal ? `Not ready to show. ${refusal}` : `Ready to show: call show_html with the same page and height ${Math.min(720, check.contentHeight)}.`,
+    refusal ? `Not ready to show. ${refusal}` : `Ready to show: call show_html with check_id "${rememberChecked(page, args.title)}" and its title instead of sending the page again; its height is known.`,
     `width ${check.width}px, contentHeight ${check.contentHeight}px${check.cut ? " (the picture stops at 4000px)" : ""}.`,
     lines ? `Console:\n${lines}` : "Console: nothing.",
     INLINE_PAGE_CHECK_GUIDE,
@@ -34,7 +58,9 @@ async function checkAppPage(args: Json, context: ToolCallContext): Promise<ToolC
   return { text: "", passthrough: { content: [{ type: "image", data: check.png, mimeType: "image/png" }, { type: "text", text }], ...(refusal ? { isError: true } : {}) } };
 }
 
-async function callAppTool(name: "show_html" | "update_html", args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+async function callAppTool(name: "show_html" | "update_html", given: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const args = name === "show_html" ? fromCheck(given) : given;
+  if (typeof args === "string") return { text: args, isError: true };
   if (name === "show_html" && args.check === true) return checkAppPage(args, context);
   const updating = name === "update_html";
   const parsed = updating ? parseUpdateHtmlInput(args) : parseShowHtmlInput(args);
