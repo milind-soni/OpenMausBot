@@ -101,11 +101,11 @@ describe("sending", () => {
     writeFileSync(outside, "private");
     symlinkSync(outside, join(work, "innocent.pdf"));
     write("notes.txt", "fine");
-    write("run.sh", "echo hi");
+    write("run.exe", "echo hi");
     const before = stored();
     await expect(files.stage(["notes.txt", outside], saver())).rejects.toMatchObject({ status: 403, message: expect.stringContaining(outside) });
     await expect(files.stage(["notes.txt", "innocent.pdf"], saver())).rejects.toMatchObject({ message: expect.stringContaining("Nothing was sent") });
-    await expect(files.stage(["run.sh"], saver())).rejects.toMatchObject({ status: 415 });
+    await expect(files.stage(["run.exe"], saver())).rejects.toMatchObject({ status: 415 });
     await expect(files.stage(["missing.pdf"], saver())).rejects.toMatchObject({ status: 404, message: expect.stringContaining("no file was found there") });
     await expect(files.stage(Array.from({ length: HANDOFF_FILES_PER_MESSAGE + 1 }, (_, i) => write(`n${i}.txt`)), saver())).rejects.toMatchObject({ status: 400 });
     expect(stored()).toEqual(before);

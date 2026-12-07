@@ -171,7 +171,7 @@ describe("the chat-app tools", () => {
       expect(names.slice(names.indexOf("show_widget"), names.indexOf("show_widget") + 3)).toEqual(["show_widget", "show_draft", "show_html"]);
     }
     const tools = new Map(availableTools(PROFILE).map((tool) => [tool.name, tool as { description: string; inputSchema: { required: string[] }; annotations?: unknown }]));
-    expect(tools.get("show_html")!.description).toMatch(/^Use for a diagram or layout to look at\. Shows a small self-contained web page in this chat, where the person can point at a part to change: /);
+    expect(tools.get("show_html")!.description).toMatch(/^Use for a diagram, or a small tool, game or tracker to make: it runs here, not as a zip unless a file is asked for\. Shows a small self-contained web page in this chat, where the person can point at a part to change: /);
     expect(tools.get("show_html")!.description).toContain("`jsx`, one React component file with a default export");
     // It points a dashboard at the bundled data-dashboards skill.
     expect(tools.get("show_html")!.description).toMatch(/At most 256 KB\. Call again with its app_id to replace it; it reloads\. Never put secrets in it\. In rooms everyone sees it, view-only\. For a data dashboard, follow the data-dashboards skill\. /);

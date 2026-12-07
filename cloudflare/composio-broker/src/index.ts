@@ -438,7 +438,8 @@ async function authenticate(request: Request, env: Env) {
 
 async function register(request: Request, env: Env) {
   if (env.REGISTRATION_MODE !== "open") return json({ error: "registration is temporarily closed" }, 503);
-  const fingerprint = `${request.headers.get("cf-connecting-ip") ?? "unknown"}|${request.headers.get("user-agent") ?? "unknown"}`;
+  // Only the address: a caller writes its own User-Agent, so a rotating one would mint a fresh bucket per request.
+  const fingerprint = request.headers.get("cf-connecting-ip") ?? "unknown";
   if (!(await env.REGISTRATION_LIMITER.limit({ key: await sha256(fingerprint.slice(0, 512)) })).success) {
     return json({ error: "too many registration attempts" }, 429);
   }
