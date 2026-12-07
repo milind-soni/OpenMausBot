@@ -1774,6 +1774,9 @@ body {
   [data-sidebar-bot-row] { transition: none; }
 }
 :root[data-reduced-motion="true"] [data-sidebar-bot-row] { transition: none; }
+:root[data-look-changing], :root[data-look-changing] *, :root[data-look-changing] *::before, :root[data-look-changing] *::after {
+  transition: none !important;
+}
 
 /* The chat header's model pill folds to its AI's mark while a side panel narrows the chat (ModelPickerTrigger).
    The pill glides over the panel's own 240ms on the motion curve: its padding and the mark's gap close, and the rest
