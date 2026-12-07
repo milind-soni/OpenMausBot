@@ -352,7 +352,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (object(delta)) sawChoice = true;
         calls.add(delta?.tool_calls, true);
         calls.addLegacy(delta?.function_call);
-        details.add(delta?.reasoning_details);
+        details.add(delta?.reasoning_details, true);
         if (choice?.finish_reason) finishReason = choice.finish_reason;
         const reasoningPart = delta?.reasoning_content ?? delta?.reasoning;
         if (typeof reasoningPart === "string") protocolReasoning += reasoningPart;
