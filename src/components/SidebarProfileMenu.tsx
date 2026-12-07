@@ -325,6 +325,12 @@ export function connectPhoneItem(state: PhonePlaceState, onSelect: () => void): 
   return { key: "connect-phone", label: t("sidebar.menu.connectPhone"), icon: <QrCode size={16} />, onSelect };
 }
 
+/** Which of Automations, Files and Published apps Simple's account menu lists. Beside the foot's or the rail's
+ * SidebarQuietBar it leaves out Automations and the one of Files or Published apps that the bar opens. */
+export function simpleMenuPlaces({ quietBar, filesReady }: { quietBar: boolean; filesReady: boolean }) {
+  return { automations: !quietBar, files: filesReady && !quietBar, publishedApps: filesReady || !quietBar };
+}
+
 export function toolMenuItems({ activeView, automationsNeedYou, onAutomations, onTeamMap, onCreateTeam, onFiles, onPublishedApps, onSkillBurgers, onTeamFiles, archived }: {
   activeView: string;
   automationsNeedYou: boolean;
@@ -686,7 +692,7 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
   const remote = window.ogb?.remoteClient?.active === true;
   const besideRail = railShown(usePlaces());
   const sidebarShortcuts = railFootBeside(besideRail, circle);
-  const filesReady = useCloudFilesReady();
+  const places = simpleMenuPlaces({ quietBar: simple, filesReady: useCloudFilesReady() });
   const desktop = Boolean(window.ogb);
   const openSettings = (section: AppSettingsSection) => dispatch({ type: "toggleAppSettings", open: true, section });
   const move = useAccountMove(cloudHome, { onOpen: () => openSettings("plan"), onPairPhone: () => dispatch(phonePairingSettingsAction()) });
@@ -719,18 +725,17 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
     switchPlace: !besideRail && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
     accounts: accountMenuItems(accounts),
-    // Simple's own places to go, at every width: the phone's round avatar has them too. The foot and the rail leave out
-    // Automations and the one of Files or Published apps that their own icons open.
+    // Simple's own places to go, at every width: the phone's round avatar has them too.
     ...(account || (circle && !advancedMode) ? { simple: {
       tools: toolMenuItems({
         activeView: activeView,
         automationsNeedYou,
-        onAutomations: account ? undefined : () => dispatch({ type: "showRoutines", view: "list" }),
+        onAutomations: places.automations ? () => dispatch({ type: "showRoutines", view: "list" }) : undefined,
         // Every place has its bots and departments to see on the map, with or without a team.
         onTeamMap: () => dispatch({ type: "showTeamMap" }),
         onCreateTeam: createTeam ? () => createTeam.inApp ? dispatch({ type: "openCloudAdd", source: WHATS_NEW_SOURCES.team }) : void openExternalLink(createTeam.url) : undefined,
-        onFiles: filesReady && !account ? () => dispatch({ type: "showFiles" }) : undefined,
-        onPublishedApps: filesReady || !account ? () => dispatch({ type: "showPublishedApps" }) : undefined,
+        onFiles: places.files ? () => dispatch({ type: "showFiles" }) : undefined,
+        onPublishedApps: places.publishedApps ? () => dispatch({ type: "showPublishedApps" }) : undefined,
         onSkillBurgers: skillBurger ? () => dispatch({ type: "showSkillBurgers" }) : undefined,
         onTeamFiles: hasTeam ? () => dispatch({ type: "showTeamFiles" }) : undefined,
         archived: account?.archived,

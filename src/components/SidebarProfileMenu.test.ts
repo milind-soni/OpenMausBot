@@ -15,6 +15,7 @@ import {
   railFootBeside,
   resetsIn,
   simpleUpdateTop,
+  simpleMenuPlaces,
   accountDot,
   accountLabel,
   toolMenuItems,
@@ -490,6 +491,13 @@ describe("Simple mode's account menu", () => {
 
   it("leaves Automations out where Simple's foot has its own icon for it", () => {
     expect(toolMenuItems({ activeView: "chat", automationsNeedYou: true, onTeamMap: noop, onPublishedApps: noop }).map((item) => item.key)).toEqual(["team-map", "published-apps"]);
+  });
+
+  it("lists, beside Simple's quiet bar, only the one of Files or Published apps that the bar does not open", () => {
+    expect(simpleMenuPlaces({ quietBar: true, filesReady: true }), "the bar opens Files").toEqual({ automations: false, files: false, publishedApps: true });
+    expect(simpleMenuPlaces({ quietBar: true, filesReady: false }), "the bar opens Published apps").toEqual({ automations: false, files: false, publishedApps: false });
+    expect(simpleMenuPlaces({ quietBar: false, filesReady: true }), "the phone's avatar has no bar").toEqual({ automations: true, files: true, publishedApps: true });
+    expect(simpleMenuPlaces({ quietBar: false, filesReady: false })).toEqual({ automations: true, files: false, publishedApps: true });
   });
 
   it("puts a team's Invite people right under its header, for whoever may invite", () => {
