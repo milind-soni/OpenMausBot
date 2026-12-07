@@ -41,7 +41,8 @@ export type WorkerRole = "coordinator" | "leaf";
 export function workerRole(store: Pick<Store, "taskByThread">, botId: string, threadId: string): WorkerRole | undefined {
   const task = store.taskByThread(botId, threadId);
   if (!task?.ownWorker) return undefined;
-  const opener = task.openedBy?.botId === botId && task.openedBy.threadId !== threadId ? store.taskByThread(botId, task.openedBy.threadId) : undefined;
+  const openedFrom = task.openedBy?.botId === botId ? task.openedBy.threadId : undefined;
+  const opener = openedFrom !== undefined && openedFrom !== threadId ? store.taskByThread(botId, openedFrom) : undefined;
   return opener && !opener.ownWorker ? "coordinator" : "leaf";
 }
 
