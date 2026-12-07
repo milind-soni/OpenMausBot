@@ -1967,6 +1967,31 @@
       }
     },
     {
+      "name": "agent_browser_script",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "script"
+        ],
+        "properties": {
+          "script": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 50000
+          },
+          "view": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
       "name": "agent_browser_read",
       "inputSchema": {
         "type": "object",
