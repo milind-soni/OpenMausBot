@@ -15,6 +15,9 @@ export const sharedComputerRegistration = z.object({
   internet: z.boolean().optional(),
   /** Its real Chrome, for the bots' browser; sent only to a server that advertises myChromeLink. */
   chrome: z.boolean().optional(),
+  /** The sites its lent commands serve on its own loopback, for the bots' browser; sent only to a server that advertises
+   * devicePreview. */
+  previews: z.boolean().optional(),
   /** It takes and honours run_command's timeout_seconds; sent only to a server that advertises commandTimeouts. Older
    * desktops refuse a job with a field they do not know, and stop every command at 30 seconds. */
   commandTimeouts: z.literal(true).optional(),
@@ -188,7 +191,7 @@ export class SharedComputers {
     if (old && old.owner.person === owner.person) {
       this.authorize(registration.id, owner.session, secret);
       // Its link was let in for the internet connection and Chrome as lent then: lent or taken back since, the link starts over.
-      if ((old.registration.internet === true) !== (registration.internet === true) || (old.registration.chrome === true) !== (registration.chrome === true)) this.links?.drop(key);
+      if ((old.registration.internet === true) !== (registration.internet === true) || (old.registration.chrome === true) !== (registration.chrome === true) || (old.registration.previews === true) !== (registration.previews === true)) this.links?.drop(key);
       old.registration = registration; old.seen = Date.now();
       this.remember(registration, old.owner.person);
       this.changed();
@@ -348,7 +351,7 @@ export class SharedComputers {
   linkable(id: string, session: string, secret: string): LinkedComputer {
     const entry = this.authorize(id, session, secret);
     entry.seen = Date.now();
-    return { key: SharedComputers.key(session, id), person: entry.owner.person, computerId: id, session, internet: entry.registration.internet === true, chrome: entry.registration.chrome === true, seenAs: null,
+    return { key: SharedComputers.key(session, id), person: entry.owner.person, computerId: id, session, internet: entry.registration.internet === true, chrome: entry.registration.chrome === true, preview: entry.registration.previews === true, name: entry.registration.name, seenAs: null,
       live: () => this.sessionLive(session), used: () => this.lent?.used(entry.owner.person, id) };
   }
   status(principal: string | null): SharedComputerStatus[] {

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { agentBrowserDevToolsPorts, agentBrowserStreamPorts } from "../../browser-engine.ts";
-import { BrowserEgress, OwnListeners, staticOwnPorts, UNSHARED_NOTICE } from "./registry.ts";
+import type { LinkOpened } from "../../../electron/device-link-protocol.mjs";
+import { BrowserEgress, LENT_PREVIEW_MS, OwnListeners, staticOwnPorts, UNSHARED_NOTICE } from "./registry.ts";
 import type { ListenerOwnership } from "./ownership.ts";
 
 const noScans = { streamPorts: () => [], devToolsPorts: () => [] };
@@ -244,6 +245,54 @@ describe("one gate per browser session", () => {
       try {
         expect(await socksCode(otherPort, "www.instagram.com", 443), `${host}: its own way`).toBe(4);
         expect(offered, `${host} sent a connection to the person's computer`).toEqual([]);
+      } finally { await other.close(); }
+    }
+  });
+
+  it("on the person's own server, once a dev server was seen on their computer, opens there only the loopback ports it keeps from its browsers, for a while", async () => {
+    const dev = createServer((socket) => { socket.on("error", () => {}); socket.end("vite"); });
+    await new Promise<void>((resolve) => dev.listen(0, "127.0.0.1", resolve));
+    const devPort = (dev.address() as AddressInfo).port;
+    let now = 1_000;
+    const asked: number[] = [];
+    const own = new BrowserEgress();
+    own.configure({ host: "server", config: () => ({}), listeners: new OwnListeners("server", { env: {}, ...noScans }), now: () => now,
+      resolve: async (host) => (host === "localhost" ? [{ address: "127.0.0.1", family: 4 }] : isIP(host) ? [{ address: host, family: isIP(host) }] : []),
+      ownership: { botOwned: async (port: number) => port === 4100 } as unknown as ListenerOwnership });
+    const msi = () => ({ machine: "MSI", open: async (port: number): Promise<LinkOpened> => {
+        asked.push(port);
+        if (port !== 5173) return { failed: "refused" };
+        return { join: (client) => { const site = connect(devPort, "127.0.0.1"); site.on("error", () => client.destroy()); client.pipe(site); site.pipe(client); }, cancel: () => {} };
+      } });
+    const port = await own.open("bot-1");
+    try {
+      expect(await socksCode(port, "localhost", 5173), "kept from its browsers before any preview").toBe(2);
+      expect(asked).toEqual([]);
+      own.lendPreviews(msi);
+      expect(await socksCode(port, "localhost", 5173), "opened on the person's computer").toBe(0);
+      expect(await socksCode(port, "127.0.0.1", 3001), "a stopped port there is refused there").toBe(5);
+      expect(asked).toEqual([5173, 3001]);
+      await socksCode(port, "localhost", 8799);
+      await socksCode(port, "localhost", 4100);
+      await socksCode(port, "10.0.0.5", 5173);
+      await socksCode(port, "localhost.example.com", 5173);
+      expect(asked, "OpenMausBot's own port, a bot's own server here, the local network and public names never go there").toEqual([5173, 3001]);
+      now += LENT_PREVIEW_MS;
+      expect(await socksCode(port, "localhost", 5173)).toBe(2);
+      expect(asked, "the while is over").toHaveLength(2);
+    } finally {
+      await own.close();
+      dev.close();
+    }
+    for (const host of ["desktop", "cloud"] as const) {
+      const offered: number[] = [];
+      const other = new BrowserEgress();
+      other.configure({ host, config: () => ({}), listeners: new OwnListeners(host, { env: {}, ...noScans }), ownership, resolve: async () => [] });
+      other.lendPreviews(() => ({ machine: "MSI", open: async (opened) => { offered.push(opened); return { refused: "port" }; } }));
+      const otherPort = await other.open("bot-1");
+      try {
+        await socksCode(otherPort, "localhost", 5173);
+        expect(offered, `${host} sent a loopback connection to the person's computer`).toEqual([]);
       } finally { await other.close(); }
     }
   });

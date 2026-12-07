@@ -24,7 +24,8 @@ export function createSharedComputerRoutes(deps: {
   personKey: (session: SessionRecord) => string;
   /** A Cloud home that agreed to sleep sends the desktop away until it wakes (server/cloud-power.ts). */
   power: () => Pick<CloudPower, "sleeping" | "sleepSignal"> | null;
-  /** A Cloud home's device links (a lent computer's internet connection); null elsewhere, where the path 404s. */
+  /** The device links: on a Cloud home a lent computer's internet connection, on the person's own server the dev servers
+   * its commands run; null where the path 404s. */
   links: DeviceLinks | null;
   upgrades: Upgrades;
   /** On the person's own Cloud: what its bots ask of their computer, and the app there saying how it is. */

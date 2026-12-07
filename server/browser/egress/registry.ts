@@ -2,6 +2,8 @@
 import { subscribe } from "node:diagnostics_channel";
 import type { Server } from "node:net";
 
+import type { PreviewRoute } from "../../device-links.ts";
+
 import { agentBrowserDevToolsPorts, agentBrowserStreamPorts } from "../../browser-engine.ts";
 import { sanitizePageText } from "../../browser-page-health.ts";
 import { FLEET_FIRST_PORT, FLEET_PORT_STRIDE } from "../../fleet.ts";
@@ -23,6 +25,9 @@ const PORT_ENV = ["OMB_PORT", "OMB_WEBHOOK_PORT", "OMB_COMPANION_PORT", "OMB_CON
 const DEVTOOLS_SCAN_MS = 2_000;
 const NOTICE_LIMIT = 20;
 const NOTICE_SHOWN = 3;
+const LOOPBACK = /^(?:127(?:\.\d{1,3}){3}|::1)$/;
+/** How long one look at a dev server on the person's computer keeps its loopback open to this server's browsers. */
+export const LENT_PREVIEW_MS = 8 * 60 * 60_000;
 
 const validPort = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0 && (value as number) < 65_536;
 
@@ -89,6 +94,7 @@ export interface EgressSetup {
    * none of the person's computers shares it; null where this browser may not use a computer's connection. Only the
    * sites that turn away data centres (home-sites.ts) go through it. */
   device?(session: string): GateUpstream | { away: string } | { unshared: true } | null;
+  now?(): number;
 }
 
 interface Blocked { target: string; reason: Refusal }
@@ -103,12 +109,13 @@ export const UNSHARED_NOTICE = `Sites that turn away data centres, such as Insta
 /** One gate per running browser session, so a Chrome keeps the port it launched with; released once that browser has
  * ended, and opened again on the same port where it is still free. */
 export class BrowserEgress {
-  private setup: Required<Omit<EgressSetup, "device">> & Pick<EgressSetup, "device"> | null = null;
+  private setup: Required<Omit<EgressSetup, "device" | "now">> & Pick<EgressSetup, "device" | "now"> | null = null;
   private readonly gates = new Map<string, Promise<EgressGate>>();
   private readonly ports = new Map<string, number>();
   private readonly blocked = new Map<string, Blocked[]>();
   /** Sessions told those sites load from My Cloud's own connection, until the computer is back. */
   private readonly toldAway = new Map<string, { kind: "away" | "unshared"; text: string }>();
+  private lentPreviews: { until: number; from(): PreviewRoute | null } | null = null;
 
   configure(setup: EgressSetup): void {
     this.setup = {
@@ -154,6 +161,26 @@ export class BrowserEgress {
     return null;
   }
 
+  /** A dev server was seen on the person's computer: for a while, a loopback port this server would keep from its
+   * browsers opens there instead. Security: the person's own server only, whose commands already run on that
+   * computer; that computer opens only ports of 1024 and up that are not its own. Any page
+   * this server's browsers load can reach those ports meanwhile, as on the person's desktop. */
+  lendPreviews(from: () => PreviewRoute | null): void {
+    if (this.setup?.host === "server") this.lentPreviews = { until: (this.setup.now ?? Date.now)() + LENT_PREVIEW_MS, from };
+  }
+
+  /** The person's computer, for a loopback destination this server keeps from its browsers, while lent previews last. */
+  async elsewhere(target: GateTarget): Promise<GateUpstream | null> {
+    const setup = this.setup;
+    const lent = this.lentPreviews;
+    if (setup?.host !== "server" || !lent || (setup.now ?? Date.now)() >= lent.until) return null;
+    const host = target.host.replace(/^\[|\]$/g, "");
+    const addresses = /^localhost\.?$/i.test(host) ? ["127.0.0.1", "::1"] : LOOPBACK.test(host) ? [host] : [];
+    if (!addresses.length || await refusalFor(target, addresses.map((address) => ({ address })), this.rules()) !== "this-computer") return null;
+    const route = lent.from();
+    return route ? { open: (opened) => route.open(opened.port) } : null;
+  }
+
   /** The gate port for `session`'s Chrome, opened on first use. */
   open(session: string): Promise<number> {
     if (!this.setup) return Promise.reject(new Error("The browser's network gate is not set up."));
@@ -166,6 +193,7 @@ export class BrowserEgress {
         resolve: this.setup.resolve,
         upstreamProxy: () => parseSocks5Proxy(this.setup?.config()?.proxy),
         upstream: (target) => !this.setup?.config()?.proxy && opensFromHome(target.host) ? this.through(session) : null,
+        elsewhere: (target) => this.elsewhere(target),
         port: this.ports.get(session),
       });
       this.gates.set(session, gate);

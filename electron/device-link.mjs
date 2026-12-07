@@ -2,6 +2,7 @@
 // from this computer's own internet connection. Lending keeps it open; this runs one connection of it.
 import { createChromeDoor } from "./device-chrome.mjs";
 import { createDeviceEgress } from "./device-egress.mjs";
+import { createDevicePreview } from "./device-preview.mjs";
 import { createLinkMux } from "./device-link-protocol.mjs";
 
 const PING_MS = 10_000;
@@ -23,9 +24,9 @@ export function linkUrl(origin, path) {
  * `egress`: what the computer's own check takes (resolve, connect, interfaces), for tests. `onStream(target, result)`:
  * each connection My Cloud asked for, with what this computer's check answered. `lends()`: what this computer lends right
  * now, read on every stream, so My Cloud is never taken at its word. `chrome`: the Chrome door's options, or an object
- * with its own `open` to stand in for the door.
+ * with its own `open` to stand in for the door. `preview`: the same for the door to this computer's dev servers.
  */
-export function runDeviceLink({ url, headers = {}, egress = {}, signal, WebSocket: Socket = globalThis.WebSocket, pingMs = PING_MS, silentMs = SILENT_MS, openMs = OPEN_MS, lends = () => ({ internet: true, chrome: false }), chrome = {}, onOpen = () => {}, onStream = () => {}, traffic = () => {}, now = Date.now }) {
+export function runDeviceLink({ url, headers = {}, egress = {}, signal, WebSocket: Socket = globalThis.WebSocket, pingMs = PING_MS, silentMs = SILENT_MS, openMs = OPEN_MS, lends = () => ({ internet: true, chrome: false, preview: false }), chrome = {}, preview = {}, onOpen = () => {}, onStream = () => {}, traffic = () => {}, now = Date.now }) {
   return new Promise((done) => {
     let seenAs = null;
     let heard = now();
@@ -37,10 +38,10 @@ export function runDeviceLink({ url, headers = {}, egress = {}, signal, WebSocke
     const send = (frame) => { try { ws.send(frame); } catch {} };
     const deviceEgress = createDeviceEgress({ ...egress, seenAs: () => seenAs });
     const chromeDoor = typeof chrome.open === "function" ? chrome : createChromeDoor(chrome);
+    const previewDoor = typeof preview.open === "function" ? preview : createDevicePreview(preview);
     const mux = createLinkMux({ send, traffic, accept: async (target) => {
-      const isChrome = target.chrome === true;
-      const grant = lends();
-      const result = !(isChrome ? grant.chrome : grant.internet) ? { refused: "not-lent" } : isChrome ? await chromeDoor.open() : await deviceEgress.open(target);
+      const kind = target.chrome === true ? "chrome" : "preview" in target ? "preview" : "internet";
+      const result = !lends()[kind] ? { refused: "not-lent" } : kind === "chrome" ? await chromeDoor.open() : kind === "preview" ? await previewDoor.open(target) : await deviceEgress.open(target);
       try { onStream(target, result); } catch {}
       return result;
     } });

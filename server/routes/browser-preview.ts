@@ -1,10 +1,12 @@
 // GET /api/bots/:botId/browser/preview: whether a dev server a conversation's work started can show in the bot's own
 // browser here, the browser every device's browser view streams. That browser runs on the machine that runs the
-// conversation's commands, so the server's own loopback address stays the same server and the same origin.
+// conversation's commands, so the server's own loopback address stays the same server and the same origin. On the
+// person's own server whose commands run on their lent computer, a dev server there opens through that computer.
 import { connect } from "node:net";
 
 import { devPreviewLink, type DevPreviewCheck, type DevPreviewUnavailable } from "../../shared/dev-preview.ts";
 import type { Audience } from "../audience.ts";
+import type { PreviewRoute } from "../device-links.ts";
 import type { Refusal } from "../browser/egress/policy.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -28,6 +30,10 @@ export interface BrowserPreviewRouteDeps {
   refusal(target: { host: string; port: number }, addresses: readonly string[]): Promise<Refusal | null>;
   /** Whether something accepts connections on this loopback address and port. */
   listening?(address: string, port: number): Promise<boolean>;
+  /** This person's lent computer that runs this server's commands and opens the sites they serve there, or null. */
+  lent?(auth: RequestAuth): PreviewRoute | null;
+  /** A dev server answered on that computer: the bots' browsers here may open its loopback for a while. */
+  lendPreviews?(from: () => PreviewRoute | null): void;
 }
 
 /** The loopback addresses a dev server's host name reaches: `localhost` is both families. */
@@ -64,7 +70,7 @@ export function createBrowserPreviewRoutes(deps: BrowserPreviewRouteDeps): Route
     const on = deps.browserOn(botId);
     if (on === null) return json(res, 404, { error: "no such bot" });
     const machine = deps.machine();
-    const answer = (check: Outcome) => json(res, 200, { ...check, url: link.url, machine } satisfies DevPreviewCheck);
+    const answer = (check: Outcome, where = machine) => json(res, 200, { ...check, url: link.url, machine: where } satisfies DevPreviewCheck);
     if (!on) return answer({ state: "unavailable", reason: "browser-off" });
     const apart = deps.apart();
     if (apart) return answer({ state: "unavailable", reason: apart });
@@ -73,7 +79,14 @@ export function createBrowserPreviewRoutes(deps: BrowserPreviewRouteDeps): Route
     // Security: a port the bot's browser may not open reads as stopped before anything connects to it, so this route
     // never tells a viewer whether some other service listens on this machine.
     const refusal = await deps.refusal({ host: host.replace(/^\[|\]$/g, ""), port: link.port }, addresses);
-    if (refusal === "this-computer") return answer({ state: "stopped" });
+    if (refusal === "this-computer") {
+      const lent = deps.lent?.(auth) ?? null;
+      const opened = lent ? await lent.open(link.port) : null;
+      if (!lent || !opened || !("join" in opened)) return answer({ state: "stopped" });
+      opened.cancel();
+      deps.lendPreviews?.(() => deps.lent?.(auth) ?? null);
+      return answer({ state: "running" }, lent.machine || machine);
+    }
     if (refusal) return answer({ state: "unavailable", reason: unavailableReason(refusal) });
     const open = await Promise.all(addresses.map((address) => listening(address, link.port)));
     return answer({ state: open.some(Boolean) ? "running" : "stopped" });

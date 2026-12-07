@@ -351,3 +351,29 @@ test("the computer opens a Chrome stream only while it lends Chrome, and a web s
   stop.abort();
   await running;
 });
+
+test("a preview stream reaches the computer as its port alone, and opens only while the computer lends its commands' sites", async (t) => {
+  const end = await cloudEnd(t);
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const echo = await echoServer(t);
+  let grant = { internet: true, chrome: true, preview: false };
+  const running = runDeviceLink({ url: end.url, signal: stop.signal, lends: () => grant, preview: { ownPorts: async () => [] } });
+  await until(() => end.sessions.length === 1, "the link to open");
+  const { mux } = end.sessions[0];
+  assert.deepEqual(await mux.open({ preview: echo }), { refused: "not-lent" }, "lending the internet connection and Chrome does not lend loopback");
+  grant = { internet: false, chrome: false, preview: true };
+  assert.deepEqual(await mux.open({ host: "localhost", port: echo }), { refused: "not-lent" }, "lending previews does not lend the internet connection");
+  assert.deepEqual(await mux.open({ preview: 443 }), { refused: "port" });
+  const opened = await mux.open({ preview: echo });
+  assert.ok(opened.join, JSON.stringify(opened));
+  const { near, far } = await socketPair(t);
+  opened.join(far);
+  let echoed = "";
+  near.on("data", (chunk) => { echoed += chunk; });
+  near.write("hello dev server");
+  await until(() => echoed === "hello dev server", "the echo");
+  near.destroy();
+  stop.abort();
+  await running;
+});

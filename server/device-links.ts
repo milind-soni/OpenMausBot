@@ -15,6 +15,9 @@ const USED_EVERY_MS = 60_000;
 /** A lent computer's internet connection, as one connection's way out. */
 export interface DeviceRoute { open(target: { host: string; port: number }): Promise<LinkOpened> }
 
+/** The sites a lent computer's commands serve on its own loopback, by port, under the name the computer gave. */
+export interface PreviewRoute { machine: string; open(port: number): Promise<LinkOpened> }
+
 /** A lent computer's real Chrome, as one connection's way in. */
 export interface ChromeRoute { open(): Promise<LinkOpened> }
 
@@ -35,6 +38,10 @@ export interface LinkedComputer {
   session?: string;
   internet: boolean;
   chrome: boolean;
+  /** It opens the sites its lent commands serve on its own loopback. */
+  preview?: boolean;
+  /** The name the computer registered under. */
+  name?: string;
   /** Its sign-in is still live: asked at each page and each ping, so a session signed out carries no more browsing and
    * its link ends. */
   live: () => boolean;
@@ -88,7 +95,7 @@ export class DeviceLinks {
 
   /** Picks the best live link for `person` supporting `capability`: explicit `computerId` match first, then matching
    * `session` (the machine the user is currently typing from), then newest connected link. */
-  #pick(person: string, capability: "internet" | "chrome", prefer?: DeviceRoutePreference | null): Link | null {
+  #pick(person: string, capability: "internet" | "chrome" | "preview", prefer?: DeviceRoutePreference | null): Link | null {
     const score = (link: Link): number => {
       if (prefer?.computerId && link.computer.computerId === prefer.computerId) return 2;
       if (prefer?.session && link.computer.session === prefer.session) return 1;
@@ -97,7 +104,7 @@ export class DeviceLinks {
     let best: Link | null = null;
     let bestScore = -1;
     for (const link of this.#links.values()) {
-      if (link.computer.person !== person || !link.computer[capability] || link.ws.readyState !== link.ws.OPEN || !link.computer.live()) continue;
+      if (link.computer.person !== person || link.computer[capability] !== true || link.ws.readyState !== link.ws.OPEN || !link.computer.live()) continue;
       const rank = score(link);
       if (!best || rank > bestScore || (rank === bestScore && link.since > best.since)) {
         best = link;
@@ -176,6 +183,12 @@ export class DeviceLinks {
       if ("join" in opened && Date.now() - chosen.usedAt >= USED_EVERY_MS) { chosen.usedAt = Date.now(); chosen.computer.used?.(); }
       return opened;
     } } : null;
+  }
+
+  /** Best open link of `person`'s computers that opens the sites its commands serve, or null. */
+  previewRoute(person: string, prefer?: DeviceRoutePreference | null): PreviewRoute | null {
+    const chosen = this.#pick(person, "preview", prefer);
+    return chosen ? { machine: chosen.computer.name ?? "", open: (port) => chosen.mux.open({ preview: port }) } : null;
   }
 
   /** Lending from that computer ended or changed: its link ends with it. */

@@ -49,6 +49,13 @@ says **Stopped on <computer>** once the server stops. A link to the address open
 device's own `localhost` instead. Where the bot's commands and its browser run apart (a server with the bots'
 sandbox on, or MausBot Cloud), the card says the page can't open yet.
 
+On your own server, a bot can also run commands on a computer of yours that lends it its terminal. When such a command starts a dev
+server there, the card reads **Running on <that computer>**, and the page opens in the server's bot browser, reached
+through that computer while its desktop app is open. Every device sees it in the chat's browser panel, and notes you
+leave on the page land in that chat. For the next 8 hours after a card finds a server there, the bots' browsers on
+your server reach that computer's other local ports too (an API or hot reload on its own port). They never reach ports
+below 1024 or the ports OpenMausBot and Chrome use on that computer. Stop lending the terminal to end it.
+
 ## Moving bots by hand
 
 To copy one computer's bots to another home without a move, export a backup on the old one with **Settings → Import &

@@ -136,6 +136,47 @@ describe("GET /api/bots/:botId/browser/preview", () => {
   });
 });
 
+describe("a dev server on the person's computer, from a chat on their own server", () => {
+  const serverRules: EgressRules = { ...desktopRules(), host: "server", localNetwork: false, botPort: async () => false };
+  const onServer = { machine: () => "VPS", refusal: (target: { host: string; port: number }, addresses: readonly string[]) => refusalFor(target, addresses.map((address) => ({ address })), serverRules) };
+  const lentComputer = (answer: "join" | "failed" | "refused") => {
+    const asked: number[] = [];
+    const cancel = vi.fn();
+    return { asked, cancel, route: { machine: "MSI", open: async (port: number) => { asked.push(port); return answer === "join" ? { join: () => {}, cancel } : answer === "failed" ? { failed: "refused" } : { refused: "port" }; } } };
+  };
+
+  it("runs on that computer when it answers there, and lets the bots' browsers open it", async () => {
+    const msi = lentComputer("join");
+    const lendPreviews = vi.fn();
+    const listening = vi.fn(async () => true);
+    const { ask } = await serve({ ...onServer, listening, lent: () => msi.route, lendPreviews });
+    expect((await ask("http://localhost:5174/app")).body).toEqual({ state: "running", url: "http://localhost:5174/app", machine: "MSI" });
+    expect(msi.asked).toEqual([5174]);
+    expect(msi.cancel, "only looked at, nothing kept open").toHaveBeenCalledOnce();
+    expect(lendPreviews).toHaveBeenCalledOnce();
+    expect(listening, "nothing here is probed").not.toHaveBeenCalled();
+  });
+
+  it("reads as stopped where it stopped there, nobody lends, or the viewer isn't the person whose computer it is", async () => {
+    const lendPreviews = vi.fn();
+    for (const lent of [() => lentComputer("failed").route, () => lentComputer("refused").route, () => null]) {
+      const { ask } = await serve({ ...onServer, lent, lendPreviews });
+      expect((await ask("http://localhost:5174/")).body).toEqual({ state: "stopped", url: "http://localhost:5174/", machine: "VPS" });
+    }
+    expect(lendPreviews).not.toHaveBeenCalled();
+  });
+
+  it("never asks that computer about a port this server opens itself or keeps for OpenMausBot", async () => {
+    const msi = lentComputer("join");
+    const dev = await devServer();
+    const mine: EgressRules = { ...serverRules, botPort: async (port) => port === dev.port, ownPort: (port) => port === 8799 };
+    const { ask } = await serve({ ...onServer, refusal: (target, addresses) => refusalFor(target, addresses.map((address) => ({ address })), mine), lent: () => msi.route });
+    expect((await ask(`http://localhost:${dev.port}/`)).body).toMatchObject({ state: "running", machine: "VPS" });
+    expect((await ask("http://localhost:8799/")).body).toMatchObject({ state: "unavailable", reason: "omb-port" });
+    expect(msi.asked).toEqual([]);
+  });
+});
+
 describe("acceptsConnections", () => {
   it("tells a listening port from a closed one", async () => {
     const dev = await devServer();
