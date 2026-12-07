@@ -85,7 +85,7 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
   async function proven(server) {
     const there = await identity(server.origin);
     if (!there || there.environmentId !== server.environmentId) return { error: "unreached", retry: MESH_UNREACHED_MS };
-    if (Number(there.capabilities.botLinkDial) < 1) return { error: "server-outdated", retry: MESH_OUTDATED_MS };
+    if (!(Number(there.capabilities.botLinkDial) >= 1)) return { error: "server-outdated", retry: MESH_OUTDATED_MS };
     return null;
   }
 
@@ -111,7 +111,7 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
     if (off) return off;
     const cloud = await identity(mine.origin);
     if (!cloud) return { error: "cloud-unreached", retry: MESH_UNREACHED_MS };
-    if (Number(cloud.capabilities.botLinkInvite) < 1) return { error: "cloud-outdated", retry: MESH_OUTDATED_MS };
+    if (!(Number(cloud.capabilities.botLinkInvite) >= 1)) return { error: "cloud-outdated", retry: MESH_OUTDATED_MS };
     let invited;
     try {
       const response = await fetchImpl(`${mine.origin}${PAIR}`, { ...request, method: "POST", credentials: "include", signal: AbortSignal.timeout(30_000),
