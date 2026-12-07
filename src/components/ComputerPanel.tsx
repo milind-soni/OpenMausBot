@@ -1218,10 +1218,10 @@ export function ComputerPanel({
       />
       {/* ml-1.5 keeps the drag region clear of the resize handle: a later drag region in the DOM wins. */}
       <div {...dragProps} className="@container/paneltabs ml-1.5 py-3 pl-2.5 pr-4">
-        <div className="relative flex min-h-7 items-center justify-center">
+        <div className={cn("relative flex items-center justify-center", advanced ? "min-h-7" : "min-h-[34px]")}>
           {advanced && <PanelBotSettingsButton onClick={() => leavePanel({ section: "access" })} />}
           {!advanced && <SimplePanelHeading botName={bot.name} view={panelView} onChoose={chooseTab} onPanel={() => leavePanel({})} />}
-          <div hidden={!advanced} className="mx-9 flex min-w-0 touch-pan-x gap-0.5 overflow-x-auto whitespace-nowrap rounded-full bg-inset p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-tour="computer-tabs" data-testid="computer-tabs" role="tablist" aria-label={t("computer.tabsAria")} onWheel={scrollTabsWithWheel} onKeyDown={(event) => moveBetweenTabs(event, panelTabs, chooseTab)}>
+          {advanced && <div className="mx-9 flex min-w-0 touch-pan-x gap-0.5 overflow-x-auto whitespace-nowrap rounded-full bg-inset p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-tour="computer-tabs" data-testid="computer-tabs" role="tablist" aria-label={t("computer.tabsAria")} onWheel={scrollTabsWithWheel} onKeyDown={(event) => moveBetweenTabs(event, panelTabs, chooseTab)}>
             {panelTabs.map((view) => {
               const { Icon, label, tour } = PANEL_TABS[view];
               const live = !placeLive ? undefined
@@ -1234,7 +1234,7 @@ export function ComputerPanel({
                 </button>
               );
             })}
-          </div>
+          </div>}
           {advanced && (
             <button data-computer-panel-close onClick={() => leavePanel()} aria-label={t("computer.close")} title={t("computer.close")}
               className="absolute right-0 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink">
@@ -1402,7 +1402,7 @@ export function ComputerPanel({
                   onClick={() => selectPanelView("browser")}
                   className="mt-1 rounded-lg bg-control px-3 py-1.5 text-[12px] text-ink hover:bg-raised-hover"
                 >
-                  {t("computer.openBrowserTab")}
+                  {t(advanced ? "computer.openBrowserTab" : "computer.tab.browser")}
                 </button>
               )}
               {(phase === "show-ready-boat" || phase === "show-sleeping-boat" || phase === "show-pending-boat") && (
@@ -1742,7 +1742,7 @@ export function ComputerPanel({
               onAutoStart={() => dispatch({ type: "updateBot", botId: bot.id, patch: { autoStartVps: !bot.autoStartVps } })} />}
           </div>
         )}
-        {!advanced && <SimplePanelLinks views={panelTabs.filter((view) => view === "files" || view === "android")} onChoose={chooseTab} />}
+        {!advanced && <SimplePanelLinks views={panelTabs.filter((view) => view === "browser" || view === "files" || view === "android")} onChoose={chooseTab} />}
       </div>
       )}
 
