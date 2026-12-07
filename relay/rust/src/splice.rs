@@ -797,14 +797,14 @@ async fn run_writer(
         } else {
             (plan.terminate_data, plan.data_code)
         };
-        if !terminate {
-            // Whatever the other end sent before the session ended goes out before the close, as on the Node relay
-            // (it forwards each message as it arrives): a host's last record before its 4001 is how a phone learns
-            // it was removed.
+        // Whatever the other end sent before the session ended goes out before the close, as on the Node relay (it
+        // forwards each message as it arrives): a host's last record before its 4001 is how a phone learns it was
+        // removed. Not to a side that closed itself: it is done reading, and only the close echo goes back.
+        if !terminate && plan.closed_by != Some(is_phone) {
             let rest: Vec<Bytes> = queue.state.lock().unwrap().frames.drain(..).collect();
             for frame in rest {
                 if tx.feed(Message::Binary(frame)).await.is_err() {
-                    return tx;
+                    break;
                 }
             }
             let _ = tx.flush().await;
