@@ -106,7 +106,7 @@ const { WorksOnGrid } = await import("./WorksOnGrid");
 const { FullScreenButton } = await import("./FullScreenButton");
 const { ComputerFilesPane } = await import("./ComputerFilesPane");
 const { CloudBackendPicker } = await import("./CloudBackendPicker");
-const { PanelBotSettingsButton, SimplePanelHeading } = await import("./ComputerPanelHeading");
+const { PanelBotSettingsButton, SimplePanelHeading, SimplePanelLinks } = await import("./ComputerPanelHeading");
 const { SimpleVpsChoices } = await import("./SimpleVpsChoices");
 const { LocalComputerAutoWarning } = await import("./LocalComputerAutoWarning");
 const { KeyRow } = await import("./keys/KeyRow");
@@ -273,6 +273,23 @@ describe("Computer panel tabs", () => {
     expect(back.props["aria-label"]).toBe("Screen");
     (back.props.onClick as () => void)();
     expect(render(makeBot()).nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
+  });
+
+  it("links the Screen view in Simple to the files this chat changed, and to a phone while one is connected", () => {
+    const links = (rendered: ReturnType<typeof render>) => rendered.nodes.find((node) => node.type === SimplePanelLinks)?.props.views;
+    const opened = render(makeBot());
+    expect(links(opened)).toEqual(["files"]);
+    expect(opened.html).toContain('data-computer-panel-link="files"');
+    const found = opened.nodes.find((node) => node.type === SimplePanelLinks)!;
+    const files = nodes(SimplePanelLinks(found.props as Parameters<typeof SimplePanelLinks>[0])).find((node) => node.props["data-computer-panel-link"] === "files")!;
+    (files.props.onClick as () => void)();
+    expect(render(makeBot()).nodes.some((node) => node.type === ComputerFilesPane)).toBe(true);
+    fixture.values = [];
+    fixture.own = 0;
+    fixture.android = true;
+    expect(links(render(makeBot()))).toEqual(["android", "files"]);
+    fixture.advanced = true;
+    expect(links(render(makeBot()))).toBeUndefined();
   });
 
   it("opens on the Browser view in Simple only when the open asked for it, once", () => {

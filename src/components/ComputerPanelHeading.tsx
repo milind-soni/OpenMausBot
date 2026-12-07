@@ -1,4 +1,4 @@
-import { ChevronLeft, Settings } from "lucide-react";
+import { ChevronLeft, ChevronRight, Settings } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { ComputerPanelView } from "@/lib/computer-panel-view";
 import { t } from "@/lib/i18n";
@@ -28,5 +28,24 @@ export function SimplePanelHeading({ botName, view, onChoose, onPanel }: {
       </button>
       <span data-computer-panel-title data-tour="computer-title" className="mx-20 truncate text-[14px] font-medium text-ink">{t("remoteDesktop.title", { name: botName })}</span>
     </>
+  );
+}
+
+export function SimplePanelLinks({ views, onChoose }: { views: ComputerPanelView[]; onChoose: (view: ComputerPanelView) => void }) {
+  if (views.length === 0) return null;
+  return (
+    <div data-computer-panel-links="" className="mt-3 overflow-hidden rounded-xl bg-card">
+      {views.map((view) => {
+        const { Icon, label } = PANEL_TABS[view];
+        return (
+          <button key={view} type="button" data-computer-panel-link={view} onClick={() => onChoose(view)}
+            className="flex w-full items-center gap-2.5 px-4 py-3 text-start text-[14px] text-ink transition-colors hover:bg-control motion-reduce:transition-none">
+            <Icon size={16} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+            <span className="min-w-0 flex-1 truncate">{t(label)}</span>
+            <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-ink-secondary rtl:-scale-x-100" />
+          </button>
+        );
+      })}
+    </div>
   );
 }
