@@ -436,7 +436,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         ownWindowSettled?.(true);
         press?.settle("queueId" in receipt ? receipt.queueId : undefined);
         appContext?.deliver();
-        handEdits?.deliver();
+        if (!("stopped" in receipt)) handEdits?.deliver();
         if (relayed && target && onBehalfOf) relayedReaction(threadId, target.id, onBehalfOf, relayed);
         return json(res, 202, receipt);
       } catch (error) {

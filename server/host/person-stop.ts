@@ -66,7 +66,7 @@ export function createPersonStop(deps: PersonStopDeps) {
   /** Only a message made of stop words, from a person, acts as Stop: it is recorded, and never reaches the turn it ends. With no
    * work to stop it goes to the bot as any line does ("stop" may mean the reminders it just set up), unless it is the Team map's
    * @everyone: that goes to every bot, working or not, and starts no engine. */
-  async function stopOnTypedCommand(input: TypedStop): Promise<{ ok: true; threadId: string; message: Message } | null> {
+  async function stopOnTypedCommand(input: TypedStop): Promise<{ ok: true; threadId: string; message: Message; stopped: true } | null> {
     const { botId, threadId, text, trigger, busy } = input;
     if (input.fromApp || (trigger.kind !== "user" && trigger.kind !== "owner") || !isStopCommand(text, store.bot(botId)?.name)) return null;
     const everyone = addressesEveryone(text);
@@ -79,7 +79,7 @@ export function createPersonStop(deps: PersonStopDeps) {
     const stopping = (everyone ? store.tasks(botId).map((task) => task.threadId) : [threadId]).filter((id) => ((id === threadId && busy) || deps.working(botId, id)) && refusal(id) === null);
     for (const id of stopping) await stopThreadForPerson(botId, id, input.row.sender);
     if (!stopping.length) store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: serverLine(deps.language(threadId), "server.stop.nothingRunning"), ok: true } });
-    return { ok: true as const, threadId, message };
+    return { ok: true as const, threadId, message, stopped: true as const };
   }
 
   /** "Restart turn": the message already waits in the queue, ahead of all but the person's own earlier messages, and the

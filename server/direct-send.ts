@@ -27,5 +27,6 @@ export interface DirectSendInput {
 }
 
 export type DirectSendReceipt =
-  | { ok: true; threadId: string; message: Message; steered?: true }
+  /** `stopped`: a typed stop, which ended the turn and reached no bot, so nothing it would have carried was told. */
+  | { ok: true; threadId: string; message: Message; steered?: true; stopped?: true }
   | { ok: true; queued: true; queueId: string; threadId: string; at?: number; reason?: SteerQueueReason; why?: string; blockedBy?: "images" };

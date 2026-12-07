@@ -1,5 +1,5 @@
 // A file the person saved by hand rides the next send as context; it must not turn their typed stop into an app's message.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
@@ -23,6 +23,8 @@ it("a typed stop still stops the running turn while a hand-edit notice is waitin
 
     await api(`/api/bots/${bot.id}/messages`, { text: "stop", threadId: bot.activeTaskId });
     await expect.poll(() => busy(bot.id), { timeout: 3_000, interval: 50 }).toBe(false);
+    // The stop never reached the bot, so the notice still waits for its next send.
+    expect(existsSync(join(dataDir, "file-edits", bot.activeTaskId, "untold.json"))).toBe(true);
   } finally {
     writeFileSync(gate, "finish");
     await session.close();
