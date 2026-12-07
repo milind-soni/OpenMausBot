@@ -175,6 +175,17 @@ describe("createSignInResume", () => {
     expect(w.noticeTool("t-kai", kai.notice.id)?.nameCode).toBe("chat.notice.signedInAgain");
   });
 
+  it("says which conversation a message still waits on its AI's sign-in in, until the resume window passes", () => {
+    const w = world();
+    const resume = createSignInResume(w.deps);
+    const kai = w.stuck("t-kai");
+    resume.waiting(kai.wait);
+    expect(resume.holds("t-kai")).toBe(true);
+    expect(resume.holds("t-rosa")).toBe(false);
+    w.tick(RESUME_WINDOW_MS + 1);
+    expect(resume.holds("t-kai")).toBe(false);
+  });
+
   it("a message sent again that meets a sign-out again waits for the next sign-in, not the one that sent it", async () => {
     const w = world();
     const resume = createSignInResume(w.deps);

@@ -22,6 +22,8 @@ export interface PersonWaitsDeps {
   waitSettled?(threadId: string, cardMessageId: string): void;
   /** That card waits on the person again. */
   waitResumed?(threadId: string, cardMessageId: string): void;
+  /** A person's message here still waits on its AI's sign-in: that waiting-on-you is not a card's to clear. */
+  heldElsewhere?(threadId: string): boolean;
 }
 
 const NOTIFIED_ELSEWHERE: ReadonlySet<PersonWait["kind"]> = new Set(["question", "approval"]);
@@ -163,7 +165,9 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
   });
 
   return {
-    /** Nothing is running after a restart: what rested on the person still does. */
+    /** Nothing is running after a restart: what rested on the person still does. Which waiting-on-you is a card's is read
+     * from the saved cards and sign-in waits, not from memory: a card still open owns it, so answering it clears it, and
+     * one with no open card and no sign-in wait behind it is stale and clears now. */
     boot(): void {
       for (const group of store.groups) for (const task of group.tasks ?? []) if (task.activity) store.patchGroupTask(group.id, task.threadId, { activity: null });
       for (const threadId of deps.threadsWithCards(now() - NEEDS_YOU_WINDOW_MS)) {
@@ -171,7 +175,10 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
         refresh(threadId);
         const bot = store.botByThread(threadId);
         const task = bot ? store.taskByThread(bot.id, threadId) : null;
-        if (resting.has(threadId) && task?.activity === "waiting-on-you") ownedActivity.add(threadId);
+        if (!bot || !task || task.busy || task.activity !== "waiting-on-you") continue;
+        if (deps.heldElsewhere?.(threadId)) ownedActivity.delete(threadId);
+        else if (resting.has(threadId)) ownedActivity.add(threadId);
+        else store.setTaskActivity(bot.id, threadId, "idle");
       }
     },
     /** Every conversation resting on the person, newest first, by its card's kind: what an inbox lists beside the questions

@@ -260,6 +260,11 @@ export function createSignInResume(deps: SignInResumeDeps) {
       resetRecheck(instanceId);
       return pass(instanceId);
     },
+    /** A person's message in this conversation still waits on its AI's sign-in. */
+    holds(threadId: string): boolean {
+      const at = now();
+      return waiting.some((wait) => wait.threadId === threadId && at - wait.failedAt < RESUME_WINDOW_MS);
+    },
     /** After a restart: each AI with a conversation still waiting or a notice still showing is asked once. */
     resumeSaved(): Promise<void> {
       const at = now();

@@ -19,7 +19,8 @@ function fixture(now?: () => number) {
   const known = new Set<string>();
   const elsewhere: string[] = [];
   const resumed: string[] = [];
-  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, threadsWithCards: () => [...known],
+  const held = new Set<string>();
+  const waits = createPersonWaits({ store, now, notify: (notification) => { if (notification) sent.push(notification); }, threadsWithCards: () => [...known], heldElsewhere: (threadId) => held.has(threadId),
     waitingElsewhere: (threadId, wait, asker) => elsewhere.push(`open ${threadId} ${wait.messageId} ${wait.kind} ${wait.label} ${asker.name}`),
     waitSettled: (threadId, messageId) => elsewhere.push(`settled ${threadId} ${messageId}`),
     waitResumed: (threadId, messageId) => resumed.push(`${threadId} ${messageId}`) });
@@ -27,7 +28,18 @@ function fixture(now?: () => number) {
   const thread = store.createTask(bot.id, "Work", false)!.threadId;
   const task = () => store.taskByThread(bot.id, thread)!;
   const card = (patch: Record<string, unknown> = {}) => store.appendMessage(thread, { role: "bot", kind: "secret", text: "enter it", secret: { ...SECRET, ...patch } });
-  return { store, waits, sent, known, bot, thread, task, card, elsewhere, resumed };
+  return { store, waits, sent, known, held, bot, thread, task, card, elsewhere, resumed };
+}
+
+/** The saved state a restart reads back: a conversation, its card rows and its activity, with no person-wait watching yet. */
+function savedBeforeRestart() {
+  const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
+  const bot = store.createBot({ name: "Postie" });
+  const thread = store.createTask(bot.id, "Work", false)!.threadId;
+  const task = () => store.taskByThread(bot.id, thread)!;
+  const card = (patch: Record<string, unknown> = {}) => store.appendMessage(thread, { role: "bot", kind: "secret", text: "enter it", secret: { ...SECRET, ...patch } });
+  const restart = (held = false) => createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [thread], heldElsewhere: () => held }).boot();
+  return { store, bot, thread, task, card, restart };
 }
 
 describe("a conversation resting on the person", () => {
@@ -78,24 +90,49 @@ describe("a conversation resting on the person", () => {
   });
 
   it("does not clear waiting-on-you that a sign-in resume wait set when no card wait just ended", () => {
-    const { store, waits, bot, thread, task, known } = fixture();
+    const { store, waits, bot, thread, task, known, held } = fixture();
     store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
     known.add(thread);
+    held.add(thread);
     waits.boot();
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
   });
 
-  it("after a restart with an open card, answering clears waiting-on-you", () => {
-    const { store, known, bot, thread, task, card } = fixture();
+  it("after a restart with an open card, answering the card leaves waiting-on-you", () => {
+    const { store, bot, thread, task, card, restart } = savedBeforeRestart();
     const asked = card();
-    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
-    const restarted = createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [...known] });
-    known.add(thread);
-    restarted.boot();
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    restart();
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
     store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
     expect(task()).toMatchObject({ activity: "idle", busy: false });
     expect(store.bot(bot.id)).toMatchObject({ activity: "idle", busy: false });
+  });
+
+  it("after a restart that read every activity back as idle, an open card waits again and answering it clears", () => {
+    const { store, thread, task, card, restart } = savedBeforeRestart();
+    const asked = card();
+    restart();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+    store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
+    expect(task()).toMatchObject({ activity: "idle", busy: false });
+  });
+
+  it("clears a stale waiting-on-you at a restart when its card was answered and no sign-in waits behind it", () => {
+    const { store, bot, thread, task, card, restart } = savedBeforeRestart();
+    card({ provided: true });
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    restart();
+    expect(task()).toMatchObject({ activity: "idle", busy: false });
+  });
+
+  it("keeps a sign-in wait's waiting-on-you at a restart, and answering a card beside it does not clear it", () => {
+    const { store, bot, thread, task, card, restart } = savedBeforeRestart();
+    const asked = card();
+    store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
+    restart(true);
+    store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
   });
 
   it("does not clear sign-in waiting-on-you when a later routine question settles on the same thread", () => {
