@@ -26,12 +26,11 @@ const SELF_UPDATE_TIMEOUT_MS = 5 * 60_000;
 const PACKAGE_UPDATE_TIMEOUT_MS = 10 * 60_000;
 const VERSION_TIMEOUT_MS = 30_000;
 
-/** The update subcommand each app documents. Codex: `codex update`; Claude Code: `claude update`; OpenCode: `opencode
- * upgrade`. Each finds how it was installed (npm, Homebrew, its own installer) and updates that copy. */
+/** The update subcommand each app has: `claude update` and `codex update` find how that copy was installed (npm,
+ * Homebrew, the vendor's installer) and update it. */
 const SELF_UPDATE: Readonly<Record<string, readonly string[]>> = {
   claudeAgent: ["update"],
   codex: ["update"],
-  opencodeGo: ["upgrade"],
 };
 
 /** The npm package whose `latest` tag follows an app's releases, where its install descriptor is a script instead. */
@@ -86,7 +85,8 @@ export function cliVersionOf(output: string | null | undefined): string | null {
 export type CliInstall =
   /** A copy the app installed: engine-updates.ts updates it, to its tested version. */
   | { kind: "app" }
-  | { kind: "self"; program: string; args: readonly string[]; command: string }
+  /** `fallback`: the package manager's own command, offered when the app's own update fails. */
+  | { kind: "self"; program: string; args: readonly string[]; command: string; fallback?: string }
   | { kind: "npm"; program: string; prefix: string; pkg: string; command: string }
   | { kind: "brew"; program: string; name: string; cask: boolean; command: string }
   | { kind: "manual"; command: string };
@@ -116,7 +116,7 @@ export function cliInstallOf(plan: CliPlan, found: string, real: string, custom:
   const owner = packageOwner(plan, found, real, facts);
   if (plan.selfUpdate && (owner || !custom)) {
     const shown = custom ? quoted(found) : plan.cli;
-    return { kind: "self", program: found, args: plan.selfUpdate, command: `${shown} ${plan.selfUpdate.join(" ")}` };
+    return { kind: "self", program: found, args: plan.selfUpdate, command: `${shown} ${plan.selfUpdate.join(" ")}`, ...(owner ? { fallback: owner.command } : {}) };
   }
   if (owner) return owner;
   if (/\/\.volta\//.test(path)) return { kind: "manual", command: `volta install ${pkg}@latest` };
@@ -129,7 +129,7 @@ export function cliInstallOf(plan: CliPlan, found: string, real: string, custom:
 }
 
 /** npm's global folder or Homebrew, when the path shows one of them installed this copy and this user may change it. */
-function packageOwner(plan: CliPlan, found: string, real: string, facts: InstallFacts): CliInstall | null {
+function packageOwner(plan: CliPlan, found: string, real: string, facts: InstallFacts): Extract<CliInstall, { kind: "npm" | "brew" }> | null {
   const path = slash(real);
   const pkg = plan.npm;
   const win = facts.platform === "win32";
@@ -206,6 +206,7 @@ export interface CliUpdates {
 }
 
 interface Job {
+  group: Group;
   state: "updating" | "updated" | "failed";
   latest: string;
   version?: string;
@@ -280,23 +281,28 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
     return pending;
   };
 
+  const liveJob = (key: string): Job | undefined => {
+    const job = jobs.get(key);
+    if (job?.endedAt !== undefined && now() - job.endedAt >= CLI_UPDATE_SHOW_DONE_MS) jobs.delete(key);
+    return jobs.get(key);
+  };
+
   const rowOf = (group: Group): CliUpdateRow | null => {
-    const job = jobs.get(group.key);
-    if (job && job.endedAt !== undefined && now() - job.endedAt >= CLI_UPDATE_SHOW_DONE_MS) jobs.delete(group.key);
-    const shown = jobs.get(group.key);
+    const shown = liveJob(group.key);
     const latest = shown?.latest ?? answers.get(group.plan.npm)?.version ?? null;
     if (!latest) return null;
     if (!shown && (!isNewerVersion(latest, group.current) || unreached.get(group.key) === latest)) return null;
     return {
       key: group.key, driverKind: group.plan.driverKind, name: group.plan.name, instanceIds: group.instanceIds,
-      current: group.current, latest, state: shown?.state ?? "available", command: group.install.command,
+      current: group.current, latest, state: shown?.state ?? "available",
+      command: shown?.state === "failed" && group.install.kind === "self" && group.install.fallback ? group.install.fallback : group.install.command,
       ...(group.install.kind === "manual" ? { manual: true as const } : {}),
       ...(shown?.version ? { version: shown.version } : {}),
       ...(shown?.reason ? { reason: shown.reason } : {}),
     };
   };
 
-  const update = async (group: Group, latest: string): Promise<Omit<Job, "done" | "latest">> => {
+  const update = async (group: Group, latest: string): Promise<Omit<Job, "done" | "latest" | "group">> => {
     const install = group.install;
     const step = install.kind === "self" ? { program: install.program, args: [...install.args], timeout: SELF_UPDATE_TIMEOUT_MS }
       : install.kind === "npm" ? { program: install.program, args: ["install", "-g", "--prefix", install.prefix, `${install.pkg}@latest`], timeout: PACKAGE_UPDATE_TIMEOUT_MS }
@@ -318,7 +324,10 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
     async rows({ fresh = false } = {}) {
       const found = groups();
       await Promise.all([...new Set(found.map((group) => group.plan.npm))].map((pkg) => ask(pkg, fresh)));
-      return found.flatMap((group) => rowOf(group) ?? []);
+      // An update's row stays while its AI's status is read again after it.
+      const keys = new Set(found.map((group) => group.key));
+      const ended = [...jobs.keys()].filter((key) => !keys.has(key)).flatMap((key) => liveJob(key)?.group ?? []);
+      return [...found, ...ended].flatMap((group) => rowOf(group) ?? []);
     },
     async start(key) {
       const group = groups().find((one) => one.key === key);
@@ -326,7 +335,7 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
       if (!group || !row) return null;
       if (row.manual) return "manual";
       if (row.state === "updating") return row;
-      const job: Job = { state: "updating", latest: row.latest, done: Promise.resolve() };
+      const job: Job = { group, state: "updating", latest: row.latest, done: Promise.resolve() };
       jobs.set(key, job);
       job.done = update(group, row.latest)
         .catch((error: unknown) => ({ state: "failed" as const, reason: lastLine(error instanceof Error ? error.message : String(error)) }))

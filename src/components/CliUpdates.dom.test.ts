@@ -16,6 +16,7 @@ vi.mock("@/state/store", async (actual) => ({
   ...await actual<typeof import("@/state/store")>(),
   api: vi.fn(async (path: string, init?: { method?: string }) => {
     calls.push({ path, method: init?.method ?? "GET" });
+    if (!admin) throw Object.assign(new Error("This session lacks the admin scope."), { status: 403 });
     if (init?.method === "POST") return { cli: { ...answer[0]!, state: "updating" } };
     return { clis: answer };
   }),
@@ -24,7 +25,6 @@ vi.mock("@/state/store-select", async (actual) => ({
   ...await actual<typeof import("@/state/store-select")>(),
   useStoreActions: () => ({ refreshInstances }),
 }));
-vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => admin }));
 
 const { CLI_UPDATE_POLL_MS, CLI_UPDATED_SHOWN_MS, CliUpdatesProvider, EngineUpdate } = await import("./CliUpdates");
 const { EngineCard } = await import("./EngineLibrary");
@@ -125,21 +125,28 @@ it("only shows the command for a copy it can't update itself", async () => {
   expect(host.querySelector('button[aria-label^="Update "]')).toBeNull();
 });
 
-it("asks nothing and shows nothing for someone who isn't an owner or admin, or on an organization's AI", async () => {
-  admin = false;
-  await mount();
-  expect(calls).toEqual([]);
-  expect(line()).toBeNull();
-  await act(async () => root?.unmount());
-  admin = true;
-  await mount({ ...instance, readOnly: true });
-  expect(line()).toBeNull();
-  expect(status()).toBeNull();
-});
-
 it("keeps the AI's own update notice when no app update is on offer", async () => {
   answer = [];
   await mount({ ...instance, snapshot: { ...instance.snapshot, update: { title: "Update Claude Code for smaller turns", message: "Update it.", command: "claude update" } } });
   expect(host.querySelector("[data-engine-update-notice]")?.textContent).toContain("Update Claude Code for smaller turns");
   expect(status()).toBeNull();
+});
+
+it("shows nothing on an organization's read-only AI", async () => {
+  await mount({ ...instance, readOnly: true });
+  expect(line()).toBeNull();
+  expect(status()).toBeNull();
+});
+
+// Last: a refusal is remembered for the rest of the session.
+it("asks once and shows nothing for a session without the admin scope", async () => {
+  admin = false;
+  await mount();
+  expect(calls).toEqual([{ path: "/api/updates/clis?fresh=1", method: "GET" }]);
+  expect(line()).toBeNull();
+  expect(status()).toBeNull();
+  await act(async () => root?.unmount());
+  calls.length = 0;
+  await mount();
+  expect(calls).toEqual([]);
 });

@@ -5,7 +5,6 @@ import type { CliUpdateRow, CliUpdatesAnswer } from "../../shared/cli-update";
 import { unlessRefused } from "@/lib/admin-scope";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { api, type InstanceInfo } from "@/state/store";
 import { useStoreActions } from "@/state/store-select";
 import { CommandRow, EngineUpdateNotice } from "./EngineSetup";
@@ -24,9 +23,9 @@ const CliUpdatesContext = createContext<CliUpdates | null>(null);
 
 const ROUTE = "/api/updates/clis";
 
-/** Reads the AI apps with a newer release when Settings opens, for an owner or admin only, and while one updates. */
+/** Reads the AI apps with a newer release when Settings opens and while one updates; a session without the admin scope
+ * is refused once and never asks again. */
 export function CliUpdatesProvider({ children }: { children: ReactNode }) {
-  const allowed = useOwnerOrAdmin() !== false;
   const { refreshInstances } = useStoreActions();
   const [rows, setRows] = useState<CliUpdateRow[]>([]);
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
@@ -37,7 +36,7 @@ export function CliUpdatesProvider({ children }: { children: ReactNode }) {
       .then((answer) => setRows(Array.isArray(answer?.clis) ? answer.clis : []), () => {});
   }, []);
 
-  useEffect(() => { if (allowed) read(true); }, [allowed, read]);
+  useEffect(() => { read(true); }, [read]);
 
   const updating = rows.some((row) => row.state === "updating");
   useEffect(() => {
@@ -57,6 +56,7 @@ export function CliUpdatesProvider({ children }: { children: ReactNode }) {
         timers.push(window.setTimeout(() => setGone((now) => new Set(now).add(shown)), CLI_UPDATED_SHOWN_MS));
       }
     }
+    for (const [key, before] of states.current) if (before === "updating" && !rows.some((row) => row.key === key)) ended = true;
     states.current = new Map(rows.map((row) => [row.key, row.state]));
     if (ended) void Promise.resolve(refreshInstances()).catch(() => {});
     return () => { for (const timer of timers) window.clearTimeout(timer); };

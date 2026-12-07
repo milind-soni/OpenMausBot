@@ -41,7 +41,8 @@ describe("cliPlans", () => {
     const plans = new Map(cliPlans(BUILT_IN_DRIVERS, "darwin").map((plan) => [plan.driverKind, plan]));
     expect(plans.get("claudeAgent")).toMatchObject({ npm: "@anthropic-ai/claude-code", selfUpdate: ["update"] });
     expect(plans.get("codex")).toMatchObject({ npm: "@openai/codex", selfUpdate: ["update"] });
-    expect(plans.get("opencodeGo")).toMatchObject({ selfUpdate: ["upgrade"] });
+    expect(plans.get("opencodeGo")).toMatchObject({ npm: "@opencode/cli" });
+    expect(plans.get("opencodeGo")?.selfUpdate).toBeUndefined();
     expect(plans.get("geminiAgent")).toMatchObject({ npm: "@google/gemini-cli" });
     expect(plans.get("geminiAgent")?.selfUpdate).toBeUndefined();
     expect(plans.get("qwenAgent")).toMatchObject({ npm: "@qwen-code/qwen-code" });
@@ -104,12 +105,12 @@ describe("cliInstallOf", () => {
 
   it("still runs a custom path's own update when a package manager owns that copy", () => {
     expect(cliInstallOf(CLAUDE, "/opt/homebrew/bin/claude", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js", true, facts()))
-      .toMatchObject({ kind: "self", program: "/opt/homebrew/bin/claude", command: "/opt/homebrew/bin/claude update" });
+      .toMatchObject({ kind: "self", program: "/opt/homebrew/bin/claude", command: "/opt/homebrew/bin/claude update", fallback: "npm install -g @anthropic-ai/claude-code@latest" });
   });
 });
 
 function harness(options: {
-  instances?: CliInstanceFacts[];
+  instances?: CliInstanceFacts[] | (() => CliInstanceFacts[]);
   latest?: (pkg: string) => Promise<string | null>;
   real?: string;
   run?: (program: string, args: readonly string[]) => Promise<RunResult>;
@@ -120,7 +121,7 @@ function harness(options: {
   let updated = 0;
   const updates = createCliUpdates({
     plans: [CLAUDE, GEMINI],
-    instances: () => options.instances ?? [
+    instances: () => (typeof options.instances === "function" ? options.instances() : options.instances) ?? [
       { instanceId: "claude", driverKind: "claudeAgent", cli: "claude", version: "2.1.290 (Claude Code)" },
       { instanceId: "claude-work", driverKind: "claudeAgent", cli: "claude", version: "2.1.290 (Claude Code)" },
     ],
@@ -218,6 +219,23 @@ describe("createCliUpdates", () => {
     expect((await updates.rows())[0]).toMatchObject({ state: "failed", reason: "npm ERR! permission denied", command: "claude update" });
     tick(CLI_UPDATE_SHOW_DONE_MS);
     expect((await updates.rows())[0]).toMatchObject({ state: "available" });
+  });
+
+  it("keeps the finished row while the AI's status is read again, and offers the package manager's command when the app's own update fails", async () => {
+    let version: string | null = "2.1.290";
+    const { updates } = harness({
+      instances: () => [{ instanceId: "claude", driverKind: "claudeAgent", cli: "claude", version }],
+      real: "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+      run: async (_program, args) => {
+        version = null;
+        return args[0] === "update" ? { ok: false, output: "Error: not permitted" } : { ok: true, output: "" };
+      },
+    });
+    const [row] = await updates.rows();
+    expect(row).toMatchObject({ command: "claude update" });
+    await updates.start(row!.key);
+    await updates.settled();
+    expect(await updates.rows()).toEqual([expect.objectContaining({ state: "failed", reason: "Error: not permitted", command: "npm install -g @anthropic-ai/claude-code@latest" })]);
   });
 
   it("stops offering a release the update could not reach", async () => {
