@@ -28,15 +28,19 @@ describe("composer image preview queue", () => {
     expect(images[0]!.src).toBe(images[2]!.src);
   });
 
-  it("keeps the open index when an earlier chip leaves a frozen queue", () => {
+  it("drops a failed upload from the live queue so its revoked blob is not arrowable", () => {
     const open = composerImagePreviews([
-      { kind: "image", id: "a", name: "a.png", path: "/tmp/a.png", size: 1 },
+      { kind: "image", id: "a", name: "a.png", path: "", size: 1, previewUrl: "blob:a" },
       { kind: "image", id: "b", name: "b.png", path: "/tmp/b.png", size: 1 },
       { kind: "image", id: "c", name: "c.png", path: "/tmp/c.png", size: 1 },
     ] as Attachment[]);
     expect(composerPreviewIndex(open, "b")).toBe(1);
-    const afterFail = open.filter((image) => image.id !== "a");
-    expect(composerPreviewIndex(open, "b")).toBe(1);
+    const afterFail = composerImagePreviews([
+      { kind: "image", id: "b", name: "b.png", path: "/tmp/b.png", size: 1 },
+      { kind: "image", id: "c", name: "c.png", path: "/tmp/c.png", size: 1 },
+    ] as Attachment[]);
+    expect(afterFail.map((image) => image.id)).toEqual(["b", "c"]);
+    expect(composerPreviewIndex(afterFail, "a")).toBe(-1);
     expect(composerPreviewIndex(afterFail, "b")).toBe(0);
   });
 

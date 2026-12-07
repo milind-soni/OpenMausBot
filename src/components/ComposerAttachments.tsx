@@ -34,7 +34,7 @@ export function composerImagePreviews(items: readonly Attachment[]): ComposerPre
   });
 }
 
-/** Index of `id` in a frozen preview queue, or -1 when that chip is not in it. */
+/** Index of `id` in the preview queue, or -1 when that chip is not in it. */
 export function composerPreviewIndex(images: readonly ComposerPreviewImage[], id: string): number {
   return images.findIndex((image) => image.id === id);
 }
@@ -80,21 +80,18 @@ export function ComposerAttachments({
   uploadImage: (file: File) => Promise<Attachment | null>;
 }) {
   const [dragging, setDragging] = useState(false);
-  // Snapshot at open so a failed upload dropping another chip does not shift the dialog.
-  const [previewQueue, setPreviewQueue] = useState<ComposerPreviewImage[] | null>(null);
+  // Live queue by id so a failed upload drops its revoked blob instead of leaving it arrowable.
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const previewIndex = previewQueue && previewId ? composerPreviewIndex(previewQueue, previewId) : -1;
-  const preview = previewIndex >= 0 ? previewQueue![previewIndex]! : null;
+  const previewQueue = previewId ? composerImagePreviews(items) : [];
+  const previewIndex = previewId ? composerPreviewIndex(previewQueue, previewId) : -1;
+  const preview = previewIndex >= 0 ? previewQueue[previewIndex]! : null;
   const openPreview = (id: string) => {
-    const images = composerImagePreviews(items);
-    if (composerPreviewIndex(images, id) < 0) return;
-    setPreviewQueue(images);
+    if (composerPreviewIndex(composerImagePreviews(items), id) < 0) return;
     setPreviewId(id);
   };
-  const closePreview = () => {
-    setPreviewQueue(null);
-    setPreviewId(null);
-  };
+  useEffect(() => {
+    if (previewId !== null && previewIndex < 0) setPreviewId(null);
+  }, [previewId, previewIndex]);
   // dragenter/dragleave fire once per element crossed, so the overlay tracks depth.
   const depth = useRef(0);
   // A drop past the images the message can still take is left out with a notice.
@@ -263,12 +260,13 @@ export function ComposerAttachments({
           )}
         </div>
       )}
-      {preview && previewQueue && (
+      {preview && (
         <LazyAttachmentPreviewDialog
+          key={`${previewId}:${previewQueue.map((image) => image.id).join(",")}`}
           image={preview}
           images={previewQueue.length > 1 ? previewQueue : undefined}
           initialIndex={previewIndex}
-          onClose={closePreview}
+          onClose={() => setPreviewId(null)}
         />
       )}
     </>
