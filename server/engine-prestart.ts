@@ -10,13 +10,17 @@
 // launch, for this conversation, resuming the engine session its next turn would resume. Its bearers are its own and stay
 // when that engine goes unused, since its next turn launches with them.
 //
+// The launches are kept across restarts (engine-prestart-saved.ts, never a bearer), so the first conversation after the
+// app starts is started ahead too.
+//
 // Not started ahead: a bot's very first conversation (no launch to go by), a launch that mounts anything beyond
-// OpenMausBot's own tool servers (a person's MCP servers, connected apps, a browser or a computer would be started
+// OpenMausBot's own tool servers and its browser (a person's MCP servers, connected apps or a computer would be started
 // early), a guest's or tool-scoped turn, and any host where engines wait for memory or memory is short.
 import { randomBytes } from "node:crypto";
 
 import type { ProviderAdapter, SendTurnInput } from "./contracts.ts";
 import { OPENED_PRESTART_IDLE_MS, PRESTART_IDLE_MS, PRESTART_MOST } from "./drivers/session-idle.ts";
+import { savedLaunches, type SavedLaunch } from "./engine-prestart-saved.ts";
 
 /** Each conversation's bearers: per slot, what the bearer grants and the bearer. */
 export type SessionCredentials = Map<string, Map<string, { grants: string; token: string }>>;
@@ -62,19 +66,14 @@ export interface EnginePrestartDeps {
   cursor(botId: string, threadId: string, instanceId: string): SendTurnInput["resumeCursor"];
   /** Wall-clock time: timers stand still while the machine sleeps. */
   now?: () => number;
+  /** Where each bot's last launch is kept across restarts; absent: memory only. */
+  file?: string;
 }
 
-interface Launch {
-  instanceId: string;
-  threadId: string;
-  shape: string;
-  /** The turn's input as JSON, without the message and without anything that resumes a session. */
-  input: string;
-  bearers: Array<{ slot: string; grants: string; token: string }>;
-}
 
-/** The tool servers OpenMausBot runs itself: starting them early starts nothing of the person's. */
-const OWN_SERVERS = new Set(["agents", "phone", "data", "device", "email", "hooks", "custom", "customResultBudgets", "mcpApps"]);
+/** The tool servers OpenMausBot runs itself: starting them early starts nothing of the person's. The browser's server
+ * lists through the harness and opens no browser until a turn calls it. */
+const OWN_SERVERS = new Set(["agents", "phone", "data", "device", "email", "hooks", "custom", "customResultBudgets", "mcpApps", "browser"]);
 
 function startsOnlyOwnServers(input: SendTurnInput): boolean {
   const mounted = input.integrations ?? {};
@@ -101,7 +100,8 @@ const LAUNCHES_KEPT = 32;
 
 export function createEnginePrestart(deps: EnginePrestartDeps) {
   const now = deps.now ?? Date.now;
-  const launches = new Map<string, Launch>();
+  const kept = savedLaunches(deps.file);
+  const launches: Map<string, SavedLaunch> = kept.load();
   /** Conversations given an engine ahead of any turn, until a turn uses it or it is retired. `opened`: one that had
    * messages already, whose bearers are its own. */
   const reserved = new Map<string, { botId: string; instanceId: string; timer: ReturnType<typeof setTimeout>; opened: boolean; at: number; waitMs: number }>();
@@ -175,7 +175,7 @@ export function createEnginePrestart(deps: EnginePrestartDeps) {
       if (!botId) return input;
       const shape = person && startsOnlyOwnServers(input) ? deps.shape(botId, input.threadId) : null;
       if (shape === null) {
-        if (person) launches.delete(botId);
+        if (person && launches.delete(botId)) kept.save(() => launches);
         return input;
       }
       const { text: _text, images: _images, transcript: _transcript, recalled: _recalled, recoveryText: _recovery, resumeCursor: _cursor, sessionReset: _reset,
@@ -186,6 +186,7 @@ export function createEnginePrestart(deps: EnginePrestartDeps) {
         instanceId, threadId: input.threadId, shape, input: JSON.stringify(launch),
         bearers: [...(deps.credentials.get(input.threadId) ?? [])].map(([slot, held]) => ({ slot, ...held })),
       });
+      kept.save(() => launches);
       return input;
     },
 

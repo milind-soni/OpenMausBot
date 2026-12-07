@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SendTurnInput } from "./contracts.ts";
 import { OPENED_PRESTART_IDLE_MS, PRESTART_IDLE_MS, PRESTART_MOST } from "./drivers/session-idle.ts";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { redactLaunch } from "./engine-prestart-saved.ts";
 import { createEnginePrestart, OPENED_AGAIN_AFTER_MS, OPENED_SETTLE_MS, prestartClosed, type EnginePrestartDeps, type SessionCredentials } from "./engine-prestart.ts";
 
 const FIRST = "11111111-aaaa-4aaa-8aaa-111111111111";
@@ -106,7 +111,6 @@ describe("starting a new conversation's engine from the bot's last launch", () =
   it.each([
     ["a turn no person sent", {}, false],
     ["a person's own MCP server", { integrations: { custom: { mine: { command: "x", args: [] } } } }, true],
-    ["a browser", { integrations: { browser: { command: "node", args: [], env: {} } } }, true],
     ["a computer", { integrations: { localComputer: { command: "node", args: [], env: {} } } }, true],
     ["connected apps", { integrations: { composio: { command: "node", args: [], env: {} } } }, true],
     ["a guest's confinement", { guestConfined: true }, true],
@@ -118,6 +122,13 @@ describe("starting a new conversation's engine from the bot's last launch", () =
     prestart.note("claude", firstTurn(extra as Partial<SendTurnInput>), person);
     prestart.threadMade("bot", NEXT);
     expect(started).toHaveLength(person ? 0 : 1);
+  });
+
+  it("goes by a launch that mounts the bot's browser, whose server opens no browser until a turn calls it", () => {
+    const { prestart, started } = host();
+    prestart.note("claude", firstTurn({ integrations: { ...firstTurn().integrations, browser: { command: "node", args: ["proxy.js", "browser"], env: {} } } }), true);
+    prestart.threadMade("bot", NEXT);
+    expect(started[0]!.integrations!.browser).toEqual({ command: "node", args: ["proxy.js", "browser"], env: {} });
   });
 
   it("keeps only a couple waiting at once, and counts one again once it was taken or is gone", () => {
@@ -443,5 +454,52 @@ describe("what is never started ahead", () => {
     expect(prestartClosed({}, { archivedAt: 1 }, signedIn)).toBe(true);
     expect(prestartClosed({}, {}, { state: "available", authenticated: false })).toBe(true);
     expect(prestartClosed({}, {}, { state: "unavailable" })).toBe(true);
+  });
+});
+
+describe("a bot's last launch, kept across a restart", () => {
+  let dir = "";
+  beforeEach(() => { vi.useFakeTimers(); dir = mkdtempSync(join(tmpdir(), "omb-launches-")); });
+  afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }); });
+
+  it("starts the first conversation after a restart from the launch kept before it, with new bearers and none written", () => {
+    const file = join(dir, "engine-launches.json");
+    const before = host({ file });
+    before.prestart.note("claude", firstTurn(), true);
+    vi.advanceTimersByTime(1_500);
+    const written = readFileSync(file, "utf8");
+    expect(written).not.toContain("a".repeat(48));
+    expect(written).not.toContain("d".repeat(48));
+
+    const after = host({ file });
+    after.credentials.clear();
+    after.prestart.threadMade("bot", NEXT);
+    expect(after.started).toHaveLength(1);
+    const bearers = after.credentials.get(NEXT)!;
+    expect(after.started[0]!.integrations!.agents!.env).toEqual({ OMB_THREAD_ID: NEXT, OMB_COMMS_TOKEN: bearers.get("bot agents")!.token });
+    expect(bearers.get("bot agents")!.token).toMatch(/^[a-f0-9]{48}$/);
+    expect(bearers.get("bot agents")!.grants).toBe(grantsOf(NEXT, "agents", "full"));
+  });
+
+  it("forgets a bot's kept launch when its last person's turn could not be started ahead", () => {
+    const file = join(dir, "engine-launches.json");
+    const before = host({ file });
+    before.prestart.note("claude", firstTurn(), true);
+    vi.advanceTimersByTime(1_500);
+    before.prestart.note("claude", firstTurn({ integrations: { composio: { command: "node", args: [], env: {} } } }), true);
+    vi.advanceTimersByTime(1_500);
+    const after = host({ file });
+    after.prestart.threadMade("bot", NEXT);
+    expect(after.started).toEqual([]);
+  });
+
+  it.each([
+    ["a bearer it does not know as one", { OMB_OTHER: "f".repeat(48) }],
+    ["a credential by its name", { GITHUB_TOKEN: "ghp_abc" }],
+    ["a provider key", { OPENAI: "sk-abcdefghijklmnopqrstu" }],
+  ])("keeps no launch that would still hold %s", (_what, env) => {
+    const launch = { instanceId: "claude", threadId: FIRST, shape: "s", input: JSON.stringify({ integrations: { agents: { env: { OMB_COMMS_TOKEN: "a".repeat(48), ...env } } } }), bearers: [{ slot: "bot agents", grants: "{}", token: "a".repeat(48) }] };
+    expect(redactLaunch(launch)).toBeNull();
+    expect(redactLaunch({ ...launch, input: JSON.stringify({ integrations: { agents: { env: { OMB_COMMS_TOKEN: "a".repeat(48), OMB_SKILL_AUTHORING_ENABLED: "1", OMB_HOOK_TOKEN_FILE: "/tmp/x" } } } }) })).not.toBeNull();
   });
 });
