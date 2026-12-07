@@ -72,6 +72,15 @@ describe("about with a topic", () => {
     expect(routePage(routes, "the CLI")).not.toBeNull();
   });
 
+  it("leaves room for the matching section after an opening longer than the limit", () => {
+    const page = `# Approval levels\n${"Opening paragraph about levels.\n\n".repeat(400)}## Provider mappings\nEach engine's levels, side by side.\n\n## Other\nUnrelated.`;
+    const text = pageParts(page, "provider mappings");
+    expect(text.startsWith("# Approval levels\nOpening paragraph")).toBe(true);
+    expect(text).toContain("## Provider mappings\nEach engine's levels, side by side.");
+    expect(text).not.toContain("## Other");
+    expect(text.length).toBeLessThanOrEqual(ABOUT_PAGE_CHARS);
+  });
+
   it("gives the opening of a matching section too long to pass on whole", () => {
     const page = `# Memory\nIntro.\n\n## Memory upkeep\nUpkeep tidies memory each night.\n\n${"Upkeep detail. ".repeat(600)}\n\n## Other\nUnrelated.`;
     const text = pageParts(page, "memory upkeep");

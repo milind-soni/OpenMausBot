@@ -86,14 +86,18 @@ function sectionStart(section: string, room: number): string {
 }
 
 /** The parts of a page that answer a topic, in page order and at most `limit` characters: its opening, then the
- * sections that share the most words with the topic. The best section, when too long, gives its opening instead. */
+ * sections that share the most words with the topic. The best section, when too long, gives its opening instead; a long
+ * page opening leaves it room when it shares more words with the topic than the opening's first `limit` characters do. */
 export function pageParts(text: string, topic: string, limit = ABOUT_PAGE_CHARS): string {
   const [opening = "", ...sections] = withoutLinks(text).split(/\n(?=## )/);
   const wanted = words(topic);
   const ranked = sections.map((section, index) => ({ section, index, score: hits(wanted, section) }))
     .filter((part) => part.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
   const kept: typeof ranked = [];
-  let size = Math.min(opening.length, limit);
+  const best = ranked[0];
+  const room = best && best.score > hits(wanted, opening.slice(0, limit)) ? limit - Math.min(best.section.length, limit / 2) : limit;
+  const head = opening.length > room ? sectionStart(opening, room) : opening;
+  let size = head.length;
   for (const part of ranked) {
     if (size + part.section.length > limit) {
       if (kept.length || limit - size < 200) continue;
@@ -103,7 +107,7 @@ export function pageParts(text: string, topic: string, limit = ABOUT_PAGE_CHARS)
     size += part.section.length;
   }
   if (!kept.length && !ranked.length) return withoutLinks(text).slice(0, limit).trim();
-  return [opening.slice(0, limit), ...kept.sort((a, b) => a.index - b.index).map((part) => part.section)].join("\n").trim();
+  return [head, ...kept.sort((a, b) => a.index - b.index).map((part) => part.section)].join("\n").trim();
 }
 
 /** What app_settings about returns: the parts of this version's page that answer the topic and the Settings entries
