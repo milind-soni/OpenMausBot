@@ -20,6 +20,7 @@ import { fitToolListResult } from "./mcp-tool-schema.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { toolsListResultForSessionShare } from "./tool-list-share.ts";
+import { noteToolsListed } from "./mcp-start-clock.ts";
 import { readStdioLines } from "./stdio-lines.ts";
 
 type Json = Record<string, unknown>;
@@ -386,6 +387,7 @@ async function handle(received: Json): Promise<void> {
       const name = String((message.params as Json | undefined)?.name ?? "");
       send(method === "tools/list" ? fittedList(rememberSchemas(withAppTools(withConnectionParameters(ALLOWED_TOOLS ? filterToolsListFrame(response, ALLOWED_TOOLS, SERVICE_SLUGS) : response))))
         : method === "tools/call" ? withArgumentNotes(name, withSignedOutHint(message, response, SERVICE_SLUGS), changed) : response);
+      if (method === "tools/list") noteToolsListed("composio");
     }
   } catch (error) {
     if (id === undefined) return;

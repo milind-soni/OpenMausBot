@@ -20,7 +20,7 @@ import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { claudeOwnMcpOverHttp, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
-import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
+import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, withMcpClock, withoutMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
 import { claudeCostSnapshot, readCostHistory, recordCostState, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost-history.ts";
 export { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal, type ClaudeCostSnapshot } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts"; import { CLAUDE_REPLAY_FLOOR, type ClaudeCliVersion, claudeCliSupports, claudeCliUpdate, parseClaudeCliVersion } from "./claude-cli-version.ts";
@@ -894,10 +894,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       const live = sessions.get(threadId), transcript = imageFoldTarget(config, env, cwd), imagesOver = !!transcript && !turn.sessionReset && !!sessionId && live?.sessionId === sessionId && !live.turn && transcriptImagesOver({ ...transcript, sessionId }, turn.images?.length ?? 0);
       if (!turn.sessionReset && !imagesOver && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (sessionId ? sessionId === live.sessionId : !live.resumed)) {
         stopIdleClose(`${instanceId}\0${threadId}`, live.idleTimer); // busy again: no longer idle
-        if (live.spare) { live.spare = false; live.resumed = undefined; live.take?.(turnId); appendNative(threadId, { dir: "out", source: "claude.session", msg: { took: "prestarted" } }); }
+        const engineStart = live.spare ? "prestarted" : "warm"; if (live.spare) { live.spare = false; live.resumed = undefined; live.take?.(turnId); appendNative(threadId, { dir: "out", source: "claude.session", msg: { took: "prestarted" } }); }
         live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null };
         active.set(threadId, { stop: () => interrupt(threadId, live, retry, retryAbort), turnId, asks: live.asks });
-        emit({ ...base(threadId, turnId), type: "turn.started" });
+        emit({ ...base(threadId, turnId), type: "turn.started", engineStart });
         const volatile = turn.systemVolatile ?? "", roster = turn.systemRoster ?? "", same = !turn.mentionTurn && (volatile === live.volatile || (live.volatile === null && !volatile.trim()));
         const message = same && roster === live.roster.now
           ? promptMsg // a changed roster (a bot added, renamed or removed) rides this message, with no relaunch
@@ -919,7 +919,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         if (!spare) retryState.delete(threadId);
       };
 
-      let mcpConfigPath: string | null = null;
+      let mcpConfigPath: string | null = null, clockDir: string | null = null;
       try {
         // MCP servers and settings carry credentials (tokens, an apiKeyHelper, a key in its env) and argv is readable via
         // `ps`: each is a 0600 file named on argv by its path, removed at settle.
@@ -932,7 +932,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           mcpConfigPath = join(privateDir, "mcp.json");
           writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers }), { mode: 0o600 });
         }
-        settingsPath ??= mcpConfigPath;
+        settingsPath ??= mcpConfigPath; clockDir = mcpConfigPath ? withMcpClock(env, privateDir) : null;
         if (sessionId && transcript) foldTranscriptImages({ ...transcript, sessionId, incoming: turn.images?.length ?? 0 }); // on a custom endpoint a resumed thread resends every past image: older ones become a note, leaving room for this turn's own
       } catch (error) {
         cleanupUnownedLaunch();
@@ -1004,7 +1004,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       });
       const elicit = claudeElicitations((event) => emit({ ...base(threadId, session?.turn?.turnId ?? turnId), ...event }), () => child?.exitCode === null && child?.signalCode === null);
       const queryInput = new ClaudeInput();
-      let child: ClaudeChild | undefined;
+      let child: ClaudeChild | undefined, spawnedAt = 0;
       let query: ClaudeQuery;
       const options: ClaudeQueryOptions = {
         ...launchOptions,
@@ -1019,7 +1019,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           cli: cliToLaunch(config.cli, launchCli), executable,
           options: { box: { engine: DRIVER_KIND, ...(hookTokenPath ? { ro: [dirname(hookTokenPath)] } : {}) } },
           owner: "bot",
-          onSpawn: (spawned) => { child = spawned; },
+          onSpawn: (spawned) => { child = spawned; spawnedAt = Date.now(); },
         }),
       };
       try {
@@ -1051,7 +1051,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (shellOff(turn)) warmContracts.delete(threadId);
       else {
         warmContracts.set(threadId, {
-          executable, options: { ...launchOptions, env: { ...env } }, cwd, system: launchSystem ?? null,
+          executable, options: { ...launchOptions, env: withoutMcpClock(env) }, cwd, system: launchSystem ?? null,
           mcpServers: Object.keys(mcpServers).length ? JSON.parse(JSON.stringify(mcpServers)) : null,
           settings: Object.keys(settings).length ? JSON.parse(JSON.stringify(settings)) : null,
           toolScope: turn.toolScope, hookTokenDir: hookTokenPath ? dirname(hookTokenPath) : null,
@@ -1170,7 +1170,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 stopSession(session);
                 break;
               }
-              session.sawInit = true;
+              const firstInit = !session.sawInit; session.sawInit = true;
               if (!session.teamToolsFailed && Array.isArray(o.mcp_servers) && o.mcp_servers.some(teamToolsFailed)) {
                 session.teamToolsFailed = true;
                 emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: TEAM_TOOLS_FAILED });
@@ -1195,7 +1195,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
               }
               const currentRetry = retryState.get(threadId) ?? retry;
               const failedMcp = failedCustomMcp(o.mcp_servers, session.turn?.input.integrations?.custom); if (failedMcp.mcpFailed?.length) session.customMcpFailed = true;
-              emit({ ...base(threadId, currentTurnId()), type: "session.started", sessionId: o.session_id, model: o.model, ...(currentRetry.rebuilt ? { rebuilt: true } : {}), ...failedMcp });
+              emit({ ...base(threadId, currentTurnId()), type: "session.started", sessionId: o.session_id, model: o.model, ...(currentRetry.rebuilt ? { rebuilt: true } : {}), ...failedMcp, ...(firstInit && !spare ? { startup: claudeStartup(spawnedAt, clockDir) } : {}) });
               if (currentRetry.rebuilt) emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: rebuiltSessionNotice("Claude Code") });
               currentRetry.rebuilt = false;
             } else if (o.subtype === "compact_boundary") {
@@ -1541,7 +1541,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
 
       if (spare) { armIdle(threadId); return { turnId: "" }; }
       active.set(threadId, { stop: () => interrupt(threadId, session, retry, retryAbort), turnId, asks });
-      emit({ ...base(threadId, turnId), type: "turn.started" });
+      emit({ ...base(threadId, turnId), type: "turn.started", engineStart: "cold" });
 
       // The prompt rides the query's input, never argv (ARG_MAX); the input stays open for steers and the next turn. It
       // goes once the CLI has its MCP servers, so the turn is acknowledged before the CLI has started up.

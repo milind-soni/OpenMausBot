@@ -18,6 +18,7 @@ import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
 import { capToolListResult, toolLimitFromEnv } from "./tool-count-limit.ts";
 import { TOOL_LIST_RECORD_ENV, TOOL_LIST_SHARE_ENV, recordToolList, toolsListResultForSessionShare } from "./tool-list-share.ts";
 import { textOnlyToolsFromEnv, withoutResultImages } from "./mcp-text-only.ts";
+import { MCP_CLOCK_ENV, noteToolsListed } from "./mcp-start-clock.ts";
 
 type Json = Record<string, unknown>;
 
@@ -241,6 +242,7 @@ for (const key of Object.keys(childEnv)) if (key.startsWith("OMB_GATE_")) delete
 // The gate fits and records the list; a relay behind it doing so too would record the fitted list as the full one.
 delete childEnv[TOOL_LIST_SHARE_ENV];
 delete childEnv[TOOL_LIST_RECORD_ENV];
+delete childEnv[MCP_CLOCK_ENV];
 
 // CreateProcess cannot exec an npm .cmd shim or a node-shebang script, and a shell would re-interpret JSON argv.
 const resolved = resolveCliSpawn(spec.command, spec.args ?? []);
@@ -497,6 +499,7 @@ readStdioLines(child.stdout, (line) => {
     }
   }
   process.stdout.write(`${JSON.stringify(message)}\n`);
+  if (request?.kind === "list") noteToolsListed(NAME);
 });
 
 child.on("exit", (code, signal) => leave(code ?? (signal ? 1 : 0)));
