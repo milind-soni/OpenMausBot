@@ -183,13 +183,20 @@ it("fails a refused model change without sending the prompt", async () => {
   const completed = await events.until((event) => event.type === "turn.completed");
   expect(completed).toMatchObject({ ok: false, stopReason: "failed" });
   expect(events.events.some((event) => event.type === "runtime.error")).toBe(true);
-  const rows = readFileSync(join(dir, "rpc.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  expect(rows.some((row) => "prompt" in row)).toBe(false);
-  expect(events.events.some((event) => event.type === "session.started" && event.model === "fixture/refused")).toBe(false);
+  expect(existsSync(join(dir, "rpc.jsonl")) && readFileSync(join(dir, "rpc.jsonl"), "utf8").includes('"prompt"')).toBe(false);
+  expect(events.events.find((event) => event.type === "runtime.error")).toMatchObject({ message: "Pi did not confirm the selected model" });
+  expect(events.events.some((event) => event.type === "session.started")).toBe(false);
+});
+
+it("fails a launch whose model pi opened only a near match of, without sending the prompt", async () => {
+  await instance.adapter.sendTurn({ threadId: "near-model", text: "hello", model: "fixture/near" });
+  expect(await events.until((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "failed" });
+  expect(events.events.find((event) => event.type === "runtime.error")).toMatchObject({ message: "Pi did not confirm the selected model" });
+  expect(existsSync(join(dir, "rpc.jsonl")) && readFileSync(join(dir, "rpc.jsonl"), "utf8").includes('"prompt"')).toBe(false);
 });
 
 it.each([
-  ["fixture/alias", "fixture/confirmed"],
+  ["fixture/chosen", "fixture/chosen"],
   [undefined, "fixture/default"],
 ])("reports the confirmed model for selection %s", async (model, confirmed) => {
   await instance.adapter.sendTurn({ threadId: "confirmed-model", text: "hello", model });

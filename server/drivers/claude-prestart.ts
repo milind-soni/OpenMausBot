@@ -9,7 +9,7 @@ import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
 
 /** The tool servers whose `tools/list` the harness answers: connected apps list through it too. Started ahead, those
  * answer from their last listing (mcp-list-front.ts) and list for real once connected again. */
-const LISTED_BY_HARNESS = new Set(["browser", "computer", "data", "email", "device", "composio", OWN_APPS_SERVER]);
+export const LISTED_BY_HARNESS: ReadonlySet<string> = new Set(["browser", "computer", "data", "email", "device", "composio", OWN_APPS_SERVER]);
 const RECONNECT_WAIT_MS = 3_000;
 
 interface PrestartQuery {
