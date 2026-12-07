@@ -3400,6 +3400,7 @@
   "model.blurb.light": "Rápido e leve.",
   "model.simple.model": "Modelo",
   "model.simple.manage": "Gerenciar contas de IA",
+  "model.simple.connectMore": "Conectar mais contas de IA",
   "model.simple.needsSetup": "É preciso configurar {name} antes de usar.",
   "model.simple.setUp": "Configurar",
   "model.simple.apiKey": "Chave de API",
