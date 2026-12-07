@@ -698,7 +698,7 @@ function cardCopy(
       "",
       "Instructions:",
       visibleInstructions,
-      ...(operation.action === "update" && operation.changes.script === null ? ["", ...scriptCardLines(null)] : definition.script ? ["", ...scriptCardLines(definition.script)] : []),
+      ...(operation.action === "update" && operation.changes.script === null ? ["", ...scriptCardLines(null, language)] : definition.script ? ["", ...scriptCardLines(definition.script, language)] : []),
     ].join("\n"),
     nextRunAt,
     tool: operation.action === "create" ? "schedule_routine" : "manage_routine",

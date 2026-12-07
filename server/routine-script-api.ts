@@ -1,10 +1,9 @@
-// The script API a routine's script is written against (server/routine-script.ts), in one place: trigger_info
-// action=script gives it to the bot, and docs/routine-scripts.md is kept to it.
+// The script API a routine's script is written against, in one place: trigger_info action=script gives it to the bot.
 export const SCRIPT_API = [
   "A routine can carry a script: JavaScript run on each tick with no AI, so a check that usually finds nothing costs no AI tokens.",
   "It is the body of an async function. Globals: state (what the last run kept, null at first), now (epoch ms), runs (earlier runs), args (the routine's script_args), input = { state, now, runs, args }.",
   "Tools, each awaited: tools.app(app, tool, args, account?) calls a connected app's tool (a Composio slug such as GITHUB_LIST_WORKFLOW_RUNS) and returns its data;",
-  "tools.shell(command, { cwd, where }) runs a command in the bot's box, or on its cloud computer with where: \"vm\", and returns { ok, output } or throws on a failure;",
+  "tools.shell(command, { cwd }) runs a command as the bot in its box (not on a cloud computer) and returns { ok, output }, or throws when it fails;",
   "tools.browser.open(url), .click(target), .fill(target, text), .text(target?), .snapshot(), .eval(js), .url(), .title(), .wait({ text, target, ms }) drive the bot's browser;",
   "fetch(url, { method, headers, body }) reaches http(s) addresses and returns { status, headers, text(), json() }.",
   "console.log lines show as the routine's last output. Limits: 30 s per run, 32 KB of code and of output, 64 KB of state.",

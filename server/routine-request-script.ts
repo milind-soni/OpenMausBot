@@ -6,6 +6,7 @@ import type { RoutineRequestOperation } from "../shared/routine-request.ts";
 import { cleanScript } from "./routine-input.ts";
 import type { RoutineManager } from "./routines.ts";
 import { routineOf } from "./routine-list.ts";
+import { serverLine } from "./server-lines.ts";
 
 /** A script as a request carries it, checked: the same refusal the routine itself would give. */
 export function requestScript(input: { code: string; args?: unknown }): RoutineScript {
@@ -20,21 +21,23 @@ export function scriptNeedsApproval(operation: RoutineRequestOperation, manager:
   return routineOf(manager, operation.routineId)?.script?.sha256 !== operation.changes.script.sha256;
 }
 
-const USE: Record<string, string> = { shell: "commands in the bot's box", browser: "the bot's browser", fetch: "web addresses (fetch)" };
+const USE = { shell: "server.routines.card.scriptShell", browser: "server.routines.card.scriptBrowser", fetch: "server.routines.card.scriptFetch" } as const;
 
 /** Each tool a script uses, in the person's words. */
-export function scriptUses(uses: readonly string[]): string {
-  const words = uses.map((use) => use === "app:*" ? "any connected app" : use.startsWith("app:") ? `connected app ${use.slice(4)}` : USE[use] ?? use);
-  return words.length ? words.join(", ") : "no tools";
+export function scriptUses(uses: readonly string[], language?: string): string {
+  const words = uses.map((use) => use === "app:*" ? serverLine(language, "server.routines.card.scriptAnyApp")
+    : use.startsWith("app:") ? serverLine(language, "server.routines.card.scriptApp", { app: use.slice(4) })
+    : use in USE ? serverLine(language, USE[use as keyof typeof USE]) : use);
+  return words.length ? words.join(", ") : serverLine(language, "server.routines.card.scriptNoTools");
 }
 
 /** The card's lines for a script: what it uses, and its whole code. */
-export function scriptCardLines(script: RoutineScript | null | undefined): string[] {
-  if (script === null) return ["Script: removed; each run starts the AI"];
+export function scriptCardLines(script: RoutineScript | null | undefined, language?: string): string[] {
+  if (script === null) return [serverLine(language, "server.routines.card.scriptRemoved")];
   if (!script) return [];
   return [
-    `Script: runs on each tick with no AI and wakes the bot only when it returns send. Uses: ${scriptUses(script.uses)}. Code sha256 ${script.sha256.slice(0, 12)}`,
-    ...(script.args === undefined ? [] : [`Script args: ${JSON.stringify(script.args)}`]),
-    "Script code:", script.code,
+    serverLine(language, "server.routines.card.script", { uses: scriptUses(script.uses, language), sha: script.sha256.slice(0, 12) }),
+    ...(script.args === undefined ? [] : [serverLine(language, "server.routines.card.scriptArgs", { args: JSON.stringify(script.args) })]),
+    serverLine(language, "server.routines.card.scriptCode"), script.code,
   ];
 }
