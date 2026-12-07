@@ -38,8 +38,10 @@ export function createSetupRecovery(store: Pick<Store, "bot" | "setTaskActivity"
         ? task.lastInstanceId : nextEngineOf(task);
       const engine = engineOf(done);
       for (const task of bot.tasks ?? []) {
-        if (task.activity !== "dead" || (engineOf(task) !== engine && nextEngineOf(task) !== engine)) continue;
-        if ((markedAt.get(key(botId, task.threadId)) ?? 0) >= startedAt) continue;
+        if ((task.activity !== "dead" && task.activity !== "waiting-on-you") || (engineOf(task) !== engine && nextEngineOf(task) !== engine)) continue;
+        const marked = markedAt.get(key(botId, task.threadId));
+        if (task.activity === "waiting-on-you" && marked === undefined) continue;
+        if ((marked ?? 0) >= startedAt) continue;
         markedAt.delete(key(botId, task.threadId));
         store.setTaskActivity(botId, task.threadId, "idle");
       }

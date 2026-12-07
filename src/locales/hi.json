@@ -4619,11 +4619,18 @@
   "places.newBotOn": "{name} पर नया बॉट",
   "places.actions": "{name} के लिए कार्रवाइयाँ",
   "places.empty": "यहाँ अभी कोई बॉट नहीं है।",
+  "places.newBotFailed": "{place} ने बॉट नहीं बनाया। थोड़ी देर में फिर कोशिश करें।",
   "places.add": "कंप्यूटर या सर्वर जोड़ें",
   "places.health.asleep": "स्लीप में है। इसे जगाने के लिए कोई बॉट खोलें।",
   "places.health.waking": "जाग रहा है…",
   "places.health.offline": "ऑफ़लाइन",
   "places.health.offlineSeen": "ऑफ़लाइन · आख़िरी बार {when} देखा गया",
   "places.health.signedOut": "साइन आउट हो गया है। फिर से साइन इन करने के लिए {name} खोलें।",
-  "places.health.outdated": "इसके बॉट यहाँ दिखाने के लिए अपडेट ज़रूरी है। {name} को अपडेट करने के लिए डिवाइस खोलें।"
+  "places.health.outdated": "इसके बॉट यहाँ दिखाने के लिए अपडेट ज़रूरी है। {name} को अपडेट करने के लिए डिवाइस खोलें।",
+  "routines.accounts.mail": "मेल खाता",
+  "routines.accounts.outlook": "Outlook खाता",
+  "routines.accounts.calendar": "कैलेंडर खाता",
+  "routines.accounts.automatic": "स्वचालित",
+  "routines.accounts.unavailable": "{account} (उपलब्ध नहीं)",
+  "routines.accounts.help": "वह जुड़ा हुआ खाता जिसे यह रूटीन पढ़ता है और जिसमें ड्राफ़्ट लिखता है। स्वचालित पहले पढ़े गए खाते को ही पढ़ता रहता है।"
 }
