@@ -8,7 +8,6 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { openOwnerSession } from "../electron/cloud-send-main.mjs";
-import { createMoveSession } from "../electron/move-session.mjs";
 import { installationOf } from "../electron/one-home-main.mjs";
 import { createOwnPlaces, ownPlaceKey } from "../electron/own-places.mjs";
 import { installPlaceMove } from "../electron/place-move-main.mjs";
@@ -59,7 +58,6 @@ interface Main {
 let main: Main;
 /** Each one-time code the fake Admin gave for My Cloud, by the label main asked it under. */
 let codes = 0;
-const journal = () => { try { return (JSON.parse(readFileSync(join(fx.root, "relay-moves.json"), "utf8")) as { moves: any[] }).moves; } catch { return []; } };
 
 /** Main's wiring for the move, as the app that is open now runs it. `beforeJournalWrite`: a look at each write of the
  * moves' journal before it lands; throwing there is the app killed at that point. */
@@ -93,7 +91,13 @@ function wire(): Main {
   }) as typeof fetch;
   // My Cloud through its edge, as the window reaches it; signed in with the Admin's one-time code only.
   const edgeFetch = through((url, init) => fetch(url, { ...init, headers: { ...init.headers as Record<string, string>, ...fx.edge } })) as typeof fetch;
-  const session = createMoveSession({ open: (target: { origin: string; grant(): Promise<unknown> }) => openOwnerSession(target as never, edgeFetch, { label: "Move one bot", background: false }) });
+  // One owner session at My Cloud, held until no move needs it, as main's move session holds it.
+  let held: ReturnType<typeof openOwnerSession> | null = null;
+  const session = {
+    open: () => (held ??= openOwnerSession({ origin: fx.cloudBase, grant: () => fx.grant("Move one bot") } as never, edgeFetch, { label: "Move one bot", background: false })
+      .catch((error: unknown) => { held = null; throw error; })),
+    end: async () => { const was = held; held = null; await (await was?.catch(() => null))?.close(); },
+  };
   const own = createOwnPlaces({
     environments: () => servers.map((server) => server.place), fetch: windowFetch, local: localRequest, seen: file("places-seen.json"),
     rows: () => ({ bots: [], sections: [], newBot: false }), account: () => "person", switchedOn: () => true, focused: () => true, changed: () => {},
@@ -101,7 +105,7 @@ function wire(): Main {
   const moves = installPlaceMove({
     ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => { handlers.set(channel, handler); } }, cloudPage: () => "local",
     localRequest, fetch: windowFetch, ownPlaces: () => own, installation: async () => installationOf(laptopEnv),
-    cloud: () => ({ origin: fx.cloudBase, open: () => session.open({ origin: fx.cloudBase, grant: () => fx.grant("Move one bot") } as never), done: () => { void session.end(); } }),
+    cloud: () => ({ origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } }),
     journal: file("relay-moves.json"), sendState: (name: string) => file(name), log: (line: string) => { logs += `[main] ${line}\n`; }, lookMs: 50,
   } as never);
   return {
