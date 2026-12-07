@@ -127,11 +127,15 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       /** A hold, or its end, for each bot of the choice; a bot still answering is what the move waits for. */
       myCloud: {
         async call(method, _route, body) {
+          // A dropped choice is never held here again; letting it go is done once asked, even when this computer is frozen
+          // for the move of everything, which carries these bots now.
+          const dropped = current().dropped === true;
+          if (dropped && method !== "DELETE") return { ok: false, status: 409, body: { error: "Everything is moving instead." } };
           if (body?.state === "moving") await lease?.take().catch(() => null);
           const held = [];
           for (const id of ids()) {
-            const answer = await local.call(method, `/api/bot-moves/${id}`, body);
-            if (!answer.ok) return answer;
+            const answer = await local.call(method, `/api/bot-moves/${id}`, body).catch(() => ({ ok: false, status: 0, body: {} }));
+            if (!answer.ok && !dropped) return answer;
             held.push(...list(answer.body?.movedTo?.held));
           }
           return { ok: true, status: 200, body: { v: 1, released: true, movedTo: { held } } };
@@ -193,9 +197,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
     };
   }
 
-  // A dropped choice is let go of by the move's own run, between passes: never while a pass holds or writes, and never at
-  // its switch, from where it only goes forward.
-  const engine = createTeamMove({ journal, open, inTeam: () => ready(), onChange: () => onChange(), log, cancelled: (move) => move.dropped === true && move.phase !== "switch",
+  // A dropped choice's lines at My Cloud are let go of by the move's own run, between passes: never while a pass holds or
+  // writes. Once My Cloud has begun its switch (`teamDone`) it only goes forward.
+  const engine = createTeamMove({ journal, open, inTeam: () => ready(), onChange: () => onChange(), log, cancelled: (move) => move.dropped === true && !move.teamDone,
     ...(now ? { now } : {}), ...(timers ? { timers } : {}) });
 
   return {
@@ -229,11 +233,13 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       const kept = parseTeamMoves(journal.read());
       const dropping = kept.moves.filter((entry) => entry.phase !== "done" && entry.phase !== "switch");
       if (!dropping.length) return;
-      // Written down first: from here no pass of it goes on to its switch, and its bots can't start again until the
-      // move's own run has let go of its holds here and its lines at My Cloud.
+      // Written down first: from here no pass of it holds its bots here again or goes on to its switch, and its bots can't
+      // start again until the move's own run has let go of its lines at My Cloud.
       const ids = new Set(dropping.map((entry) => entry.bot.id));
       journal.write({ ...kept, moves: kept.moves.map((entry) => (ids.has(entry.bot.id) ? { ...entry, dropped: true } : entry)) });
       onChange();
+      // Its holds here go at once, before the move of everything freezes this computer.
+      for (const move of dropping) for (const bot of list(move.bots)) await local.call("DELETE", `/api/bot-moves/${bot.id}`).catch(() => null);
       await engine.kick();
       // Without My Cloud to ask, the run stopped it instead (letting go of its holds here): the choice is over all the same.
       const left = parseTeamMoves(journal.read());

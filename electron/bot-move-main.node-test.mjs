@@ -493,3 +493,61 @@ test("the race: after a drop My Cloud didn't answer, moving the bot again while 
   assert.equal(w.lines.get("b1"), "live", "live on My Cloud, never live nowhere");
   assert.deepEqual(w.released.slice(before), [], "nothing let go of under the new move");
 });
+
+/** This computer's server with real delays, a frozen state (the move of everything), and a send whose passes take time. */
+function slowWorld({ frozen = () => false, passMs = 5 } = {}) {
+  const lag = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+  let journal = null;
+  const w = { hold: new Map(), cloud: [], timers: [], steps: 0, get journal() { return journal; }, lag };
+  const local = { async call(method, route, body) {
+    await lag(1);
+    const id = /^\/api\/bot-moves\/([\w-]+)$/u.exec(route)?.[1];
+    if (id) {
+      if (frozen()) return reply(409, { error: "This computer is moving." });
+      if (method === "DELETE") { w.hold.delete(id); return reply(200, { v: 1, released: true }); }
+      w.hold.set(id, body.state);
+      return reply(200, { v: 1, movedTo: { held: [] } });
+    }
+    if (route === "/api/cloud-send/scope") return reply(200, { v: 1, scope: "s" });
+    if (route.startsWith("/api/cloud-send?move=1")) return reply(200, { v: 1, items: [{ kind: "bot", id: "b0" }] });
+    if (route === "/api/cloud-connections") return reply(200, { computer: { label: "Mac" } });
+    return reply(200, { v: 1, bots: [] });
+  } };
+  w.move = createBotMove({ journal: { read: () => structuredClone(journal), write: (value) => { journal = structuredClone(value); } }, local,
+    send: { async move() { w.steps++; w.onStep?.(); await lag(passMs); }, async check() { w.steps++; w.onStep?.(); await lag(passMs); return { ok: true }; } },
+    session: async () => ({ async call(method, route, body) { w.cloud.push(`${method} ${route} ${body?.state ?? ""}`); return reply(route.startsWith("/api/bot-moves") ? 404 : 200, { v: 1 }); } }),
+    ready: () => true, installation: async () => "inst-1", now: () => 1_000,
+    timers: { set: (work, ms) => { const timer = { work, ms }; w.timers.push(timer); return timer; }, clear: (timer) => { const at = w.timers.indexOf(timer); if (at >= 0) w.timers.splice(at, 1); } } });
+  return w;
+}
+
+test("Move everything freezes this computer before the pass under way ends: the dropped choice's holds here go at once, and it is over", async () => {
+  let frozen = false;
+  const w = slowWorld({ frozen: () => frozen, passMs: 150 });
+  const atFinal = new Promise((resolve) => { w.onStep = () => { if (w.steps === 2) resolve(); }; });
+  w.move.start([{ id: "b0", name: "Bot 0" }]);
+  await atFinal;
+  assert.equal(w.hold.get("b0"), "moving", "held here for its final pass");
+  const dropping = w.move.drop();
+  await w.lag(20);
+  assert.equal(w.hold.has("b0"), false, "let go of here before the move of everything freezes this computer");
+  frozen = true;
+  await dropping;
+  for (let look = 0; look < 3; look++) { for (const timer of w.timers.splice(0)) timer.work(); await w.lag(20); }
+  assert.deepEqual(w.journal.moves, [], "the choice is over");
+  assert.deepEqual(w.move.moving(), []);
+  assert.equal(w.hold.has("b0"), false, "never held here again");
+  assert.equal(w.cloud.some((call) => call.includes("arrived")), false, "nothing switched at My Cloud");
+});
+
+test("a choice dropped while its check runs never reaches its switch", async () => {
+  const w = slowWorld({ passMs: 60 });
+  const atCheck = new Promise((resolve) => { w.onStep = () => { if (w.journal.moves[0].phase === "check") resolve(); }; });
+  w.move.start([{ id: "b0", name: "Bot 0" }]);
+  await atCheck;
+  await w.move.drop();
+  await w.lag(50);
+  assert.deepEqual(w.journal.moves, []);
+  assert.equal(w.hold.has("b0"), false);
+  assert.equal(w.cloud.some((call) => call.includes("arrived")), false);
+});
