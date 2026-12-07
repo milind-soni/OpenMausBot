@@ -211,7 +211,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
           body: <>
             {pageBody("apps")}
             <PopupSection data-popup-section="browser" title={t("settings.sites.title")}>
-              <BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => openComputer("browser")} />
+              <BrowserLogins bot={bot} browserEnabled={derived.browserEnabled} onOpenBrowser={() => { open(null); openComputer("browser"); }} />
             </PopupSection>
           </>,
         };

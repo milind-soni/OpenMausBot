@@ -1641,6 +1641,11 @@ describe("the drill-in pages", () => {
     expect(fixture.api).toHaveBeenLastCalledWith("/api/bots/scout", { method: "PATCH", body: JSON.stringify({ cwd: "/tmp/work" }) });
   });
 
+  it("closes the Apps pop-up before Open browser shows the browser", () => {
+    fixture.ownerOrAdmin = true;
+    (ofType(opened(makeBot(), "apps", "data-panel-page"), BrowserLogins)!.props.onOpenBrowser as () => void)();
+    expect(onPopup).toHaveBeenLastCalledWith(null);
+  });
   it("shows only the signed-in sites in the Apps pop-up's sites, with no browser or record-steps switch", () => {
     fixture.ownerOrAdmin = true;
     expect(ofType(opened(makeBot(), "apps", "data-panel-page"), BrowserLogins)!.props).toMatchObject({ bot: expect.objectContaining({ id: "scout" }), browserEnabled: true });
