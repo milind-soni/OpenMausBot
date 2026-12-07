@@ -13559,5 +13559,11 @@
   "media.openBesideAria": "Abrir {name} ao lado do chat",
   "media.inFullView": "Aberto em tela cheia",
   "media.fullAria": "{name} em tela cheia",
-  "media.stageImage": "{name}. Role ou clique duas vezes para ampliar, arraste para mover"
+  "media.stageImage": "{name}. Role ou clique duas vezes para ampliar, arraste para mover",
+  "media.inViewer": "Abrir no visualizador",
+  "media.openVideo": "Abrir vídeo",
+  "media.openVideoAria": "Abrir {name} e reproduzir",
+  "media.playHere": "Reproduzir aqui",
+  "media.playHereAria": "Reproduzir {name} aqui no chat",
+  "media.discardEdits": "Fechar e perder as alterações não salvas?"
 }

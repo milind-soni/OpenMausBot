@@ -13559,5 +13559,11 @@
   "media.openBesideAria": "Open {name} beside the chat",
   "media.inFullView": "Showing in full view",
   "media.fullAria": "{name} in full view",
-  "media.stageImage": "{name}. Scroll or double click to zoom, drag to pan"
+  "media.stageImage": "{name}. Scroll or double click to zoom, drag to pan",
+  "media.inViewer": "Open in the viewer",
+  "media.openVideo": "Open video",
+  "media.openVideoAria": "Open {name} and play it",
+  "media.playHere": "Play here",
+  "media.playHereAria": "Play {name} here in the chat",
+  "media.discardEdits": "Close and lose your unsaved changes?"
 }
