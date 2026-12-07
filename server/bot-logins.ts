@@ -103,7 +103,7 @@ export class BotLogins {
   }
 
   /** Secrets are read only when one is filled. */
-  async candidates(botId: string, pageHost: string): Promise<FillCandidate[]> {
+  async candidates(botId: string, pageHost: string, pageUrl?: string): Promise<FillCandidate[]> {
     await this.fresh();
     const bots = this.cardBots(botId);
     return [
@@ -112,7 +112,7 @@ export class BotLogins {
         bots: login.bots, botId,
         secrets: async () => ({ password: login.password, totp: login.totp ?? null }),
       })),
-      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots).map((candidate) => ({ ...candidate, botId }))),
+      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots, pageUrl).map((candidate) => ({ ...candidate, botId }))),
     ];
   }
 
