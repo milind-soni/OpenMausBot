@@ -8043,6 +8043,7 @@
   "places.newBotOn": "Новый бот в {name}",
   "places.actions": "Действия для {name}",
   "places.empty": "Здесь пока нет ботов.",
+  "places.newBotFailed": "{place} не создал бота. Попробуйте ещё раз через минуту.",
   "places.add": "Добавить компьютер или сервер",
   "places.health.asleep": "В режиме сна. Откройте бота, чтобы разбудить.",
   "places.health.waking": "Пробуждение…",

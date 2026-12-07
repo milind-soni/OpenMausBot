@@ -12816,6 +12816,7 @@
   "places.newBotOn": "บอทใหม่บน {name}",
   "places.actions": "การดำเนินการสำหรับ {name}",
   "places.empty": "ที่นี่ยังไม่มีบอท",
+  "places.newBotFailed": "{place} ไม่ได้สร้างบอท ลองอีกครั้งในอีกสักครู่",
   "places.add": "เพิ่มคอมพิวเตอร์หรือเซิร์ฟเวอร์",
   "places.health.asleep": "กำลังพัก เปิดบอทเพื่อปลุก",
   "places.health.waking": "กำลังตื่น…",

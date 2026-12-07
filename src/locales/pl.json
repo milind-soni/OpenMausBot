@@ -7989,6 +7989,7 @@
   "places.newBotOn": "Nowy bot na {name}",
   "places.actions": "Działania dla {name}",
   "places.empty": "Nie ma tu jeszcze botów.",
+  "places.newBotFailed": "{place} nie utworzył bota. Spróbuj ponownie za chwilę.",
   "places.add": "Dodaj komputer lub serwer",
   "places.health.asleep": "Uśpione. Otwórz bota, aby je wybudzić.",
   "places.health.waking": "Wybudzanie…",

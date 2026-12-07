@@ -4990,6 +4990,7 @@
   "places.newBotOn": "Новий бот у {name}",
   "places.actions": "Дії для {name}",
   "places.empty": "Тут ще немає ботів.",
+  "places.newBotFailed": "{place} не створив бота. Спробуйте ще раз за хвилину.",
   "places.add": "Додати комп'ютер або сервер",
   "places.health.asleep": "У режимі сну. Відкрийте бота, щоб розбудити.",
   "places.health.waking": "Пробудження…",

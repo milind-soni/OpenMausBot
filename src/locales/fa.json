@@ -2427,6 +2427,7 @@
   "places.newBotOn": "ربات تازه روی {name}",
   "places.actions": "کارهای {name}",
   "places.empty": "هنوز رباتی اینجا نیست.",
+  "places.newBotFailed": "{place} بات را نساخت. چند لحظه دیگر دوباره امتحان کنید.",
   "places.add": "افزودن رایانه یا سرور",
   "places.health.asleep": "در خواب است. برای بیدار کردنش یک ربات را باز کنید.",
   "places.health.waking": "در حال بیدار شدن…",

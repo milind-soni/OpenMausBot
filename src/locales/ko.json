@@ -8513,6 +8513,7 @@
   "places.newBotOn": "{name}에 새 봇",
   "places.actions": "{name} 작업",
   "places.empty": "아직 여기에 봇이 없습니다.",
+  "places.newBotFailed": "{place}에서 봇을 만들지 못했습니다. 잠시 후 다시 시도하세요.",
   "places.add": "컴퓨터 또는 서버 추가",
   "places.health.asleep": "절전 중입니다. 봇을 열면 깨어납니다.",
   "places.health.waking": "깨어나는 중…",
