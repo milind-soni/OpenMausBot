@@ -89,8 +89,9 @@ export function useHtmlPreview(path: string, name: string, message?: MessageAtta
     : isHtmlFile(name) || isHtmlFile(path) ? "html"
       : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown"
         : (isPdfFile(name) || isPdfFile(path)) && showsPdf() ? "pdf"
-        : plainText && (isPlainTextFile(name) || isPlainTextFile(path)) ? "text"
-          : code && (isCodeFile(name) || isCodeFile(path)) ? "code"
+        : code && isCodeFile(name) ? "code"
+          : plainText && (isPlainTextFile(name) || isPlainTextFile(path)) ? "text"
+          : code && isCodeFile(path) ? "code"
             : isWordFile(name) || isWordFile(path) ? "word"
               : isSheetFile(name) || isSheetFile(path) ? "sheet" : null;
   return {

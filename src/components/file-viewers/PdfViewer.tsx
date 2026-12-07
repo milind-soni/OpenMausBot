@@ -50,6 +50,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
   const flushFrame = useRef(0);
   const scrollAnchor = useRef<{ page: number; within: number } | null>(null);
   const topsNow = useRef<Float64Array | null>(null);
+  const sizesNow = useRef<PageSizes | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +92,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     if (!text && pdf) {
       text = pdf.getPage(page).then((p) => p.getTextContent()).then((content) => content.items.map((item) => ("str" in item ? item.str : "")).join(""));
       pageTexts.current.set(page, text);
+      text.catch(() => pageTexts.current.delete(page));
     }
     return text ?? Promise.resolve("");
   }, [pdf]);
@@ -100,9 +102,12 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
   const tops = useMemo(() => sizes ? pageTops(sizes.heights, scale, PAGE_GAP) : null, [sizes, scale]);
   const widest = useMemo(() => sizes ? sizes.widths.reduce((most, value) => Math.max(most, value), 0) : 0, [sizes]);
   topsNow.current = tops;
+  sizesNow.current = sizes;
   const scrollToPage = useCallback((page: number) => {
     if (scroller.current && tops) scroller.current.scrollTop = tops[page - 1] ?? 0;
   }, [tops]);
+  const scrollToPageNow = useRef(scrollToPage);
+  scrollToPageNow.current = scrollToPage;
 
   const learnSize = useCallback((page: number, size: PageSize) => {
     learnedSizes.current.set(page, size);
@@ -111,6 +116,8 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
       flushFrame.current = 0;
       const learned = learnedSizes.current;
       learnedSizes.current = new Map();
+      const old = sizesNow.current;
+      if (!old || withLearnedSizes(old, learned) === old) return;
       const element = scroller.current;
       const before = topsNow.current;
       if (element && before && !scrollAnchor.current) {
@@ -151,20 +158,21 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
     const timer = setTimeout(() => void (async () => {
       const found: Match[] = [];
       for (let page = 1; page <= pdf.numPages && !cancelled && found.length < MAX_MATCHES; page += 1) {
-        findInPage((await pageText(page)).toLocaleLowerCase(), needle, page, found, MAX_MATCHES);
+        const text = await pageText(page).catch(() => "");
+        findInPage(text.toLocaleLowerCase(), needle, page, found, MAX_MATCHES);
         if (page % 20 === 0 && !cancelled) setMatches(found.slice());
       }
       if (cancelled) return;
       setMatches(found);
       setMatchIndex(0);
       setSearching(false);
-      if (found[0]) scrollToPage(found[0].page);
+      if (found[0]) scrollToPageNow.current(found[0].page);
     })(), 150);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pdf, query, pageText, scrollToPage]);
+  }, [pdf, query, pageText]);
 
   const stepMatch = (step: 1 | -1) => {
     if (matches.length === 0) return;
