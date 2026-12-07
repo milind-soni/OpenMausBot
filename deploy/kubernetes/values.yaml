@@ -48,7 +48,9 @@ ingress:
   # -- Ingress class name (e.g. "nginx", "traefik"). Required when enabled.
   className: ""
   tls:
-    # -- TLS secret name. Required when ingress.enabled is true.
+    # -- Whether to configure Ingress TLS. Disable when the shared load balancer terminates TLS.
+    enabled: true
+    # -- TLS secret name. Required when ingress.tls.enabled is true.
     secretName: ""
   annotations: {}
 

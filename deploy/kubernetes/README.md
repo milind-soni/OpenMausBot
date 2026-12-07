@@ -53,7 +53,8 @@ helm install my-omb ./deploy/kubernetes \
 | `resources.caddy.limits.memory` | `128Mi` | Caddy container memory limit |
 | `ingress.enabled` | `false` | Enable TLS Ingress |
 | `ingress.className` | `""` | Ingress class name (required when enabled) |
-| `ingress.tls.secretName` | `""` | TLS secret name (required when ingress.enabled is true) |
+| `ingress.tls.enabled` | `true` | Configure Ingress TLS; disable when the shared load balancer terminates TLS |
+| `ingress.tls.secretName` | `""` | TLS secret name (required when ingress.tls.enabled is true) |
 | `commonLabels` | `{}` | Labels added to every rendered resource. Merged with the standard `openmausbot.labels` helper. Existing labels are preserved |
 | `commonAnnotations` | `{}` | Annotations added to every rendered resource. Existing annotations are preserved. For Ingress, merged with `ingress.annotations`; ingress-specific values win |
 | `ingress.annotations` | `{}` | Additional Ingress annotations. Merged with `commonAnnotations`; these values take precedence |
@@ -106,8 +107,8 @@ deployments.
      --set ingress.annotations.cert-manager\.io/cluster-issuer=letsencrypt-prod
    ```
 
-The Ingress host is derived from `publicURL`. TLS is always configured when
-the Ingress is enabled.
+The Ingress host is derived from `publicURL`. TLS is configured by default;
+set `ingress.tls.enabled=false` when the shared load balancer terminates TLS.
 
 ### Example: mausbot.mxmfarm.dev
 
@@ -116,7 +117,7 @@ helm install mausbot ./deploy/kubernetes \
   --set publicURL=https://mausbot.mxmfarm.dev \
   --set ingress.enabled=true \
   --set ingress.className=nginx-system-team-internal-dev \
-  --set ingress.tls.secretName=mausbot-tls \
+  --set ingress.tls.enabled=false \
   --set ingress.annotations.external-dns\.alpha\.kubernetes\.io/hostname=mausbot.mxmfarm.dev \
   --set ingress.annotations."nginx.ingress.kubernetes.io/ssl-redirect"=true \
   --set ingress.annotations."nginx.ingress.kubernetes.io/proxy-buffering"=off \

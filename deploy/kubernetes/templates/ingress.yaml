@@ -2,8 +2,8 @@
 {{- if not .Values.ingress.className }}
 {{- fail "ingress.className is required when ingress.enabled is true" }}
 {{- end }}
-{{- if not .Values.ingress.tls.secretName }}
-{{- fail "ingress.tls.secretName is required when ingress.enabled is true" }}
+{{- if and .Values.ingress.tls.enabled (not .Values.ingress.tls.secretName) }}
+{{- fail "ingress.tls.secretName is required when ingress.tls.enabled is true" }}
 {{- end }}
 {{- $host := include "openmausbot.hostFromPublicURL" . }}
 apiVersion: networking.k8s.io/v1
@@ -16,10 +16,12 @@ metadata:
     {{- merge .Values.commonAnnotations .Values.ingress.annotations | toYaml | nindent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
   tls:
     - hosts:
         - {{ $host }}
       secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
   rules:
     - host: {{ $host }}
       http:

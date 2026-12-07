@@ -285,6 +285,14 @@ if (typeof noTLS === "object" && noTLS.status) {
   assert(false, "expected failure for ingress without tls.secretName");
 }
 
+console.log("--- ingress TLS disabled for load-balancer termination ---");
+const noIngressTLS = helm(["template", "test-omb", chartDir, "--set", "publicURL=https://maus.example.com", "--set", "ingress.enabled=true", "--set", "ingress.className=nginx", "--set", "ingress.tls.enabled=false"]);
+assert(typeof noIngressTLS === "string", "helm template (TLS disabled) produces output");
+if (typeof noIngressTLS !== "string") process.exit(1);
+const noIngressTLSDoc = parseManifests(noIngressTLS).find((d) => d.kind === "Ingress");
+assert(noIngressTLSDoc, "Ingress found with TLS disabled");
+assert(noIngressTLSDoc.spec.tls === undefined, "TLS block omitted when disabled");
+
 console.log("--- common labels/annotations: default render (no commonLabels set) ---");
 const noCommonOut = helm(["template", "test-omb", chartDir, "--set", "publicURL=https://maus.example.com"]);
 assert(typeof noCommonOut === "string", "helm template (no common) produces output");
