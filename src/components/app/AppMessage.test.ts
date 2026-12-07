@@ -120,7 +120,6 @@ describe("a page in the reply (fit)", () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
     document.documentElement.removeAttribute("data-skin");
   });
-  const frames = (n: number) => act(async () => { for (let i = 0; i < n; i++) await new Promise((resolve) => requestAnimationFrame(() => resolve(null))); });
   const box = () => find<HTMLElement>("[data-app-box]")!.style.height;
   /** happy-dom fires the frame's load at once, before any View could talk: no frames are drawn while `work` runs, as in a
    * browser where the helper talks while the page parses. */
