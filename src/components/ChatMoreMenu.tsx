@@ -303,13 +303,19 @@ const PANEL_THREAD_ITEMS = ["find", "start-fresh", "set-main", "share-team", "sh
 const startsGroup = (items: SidebarMenuItem[]) => items.map((item, index) => ({ ...item, heading: undefined, separatorBefore: index === 0 }));
 
 /** The bot panel's one ⋯: this bot's settings, this thread's actions, then Publish and this thread copied or downloaded. */
-export function PanelMoreMenu({ bot, className, settingsOpen, onSettings }: { bot: Bot; className: string; settingsOpen: boolean; onSettings: () => void }): JSX.Element {
+export function PanelMoreMenu({ bot, className, place = "home", settingsOpen, onSettings }: PanelMoreProps): JSX.Element {
   const team = useTeamName();
-  const menu = <PanelMoreSheet key={bot.threadId} bot={bot} className={className} settingsOpen={settingsOpen} onSettings={onSettings} />;
+  const menu = <PanelMoreSheet key={bot.threadId} bot={bot} className={className} place={place} settingsOpen={settingsOpen} onSettings={onSettings} />;
   return team ? <><ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />{menu}</> : menu;
 }
 
-function PanelMoreSheet({ bot, className, settingsOpen, onSettings }: { bot: Bot; className: string; settingsOpen: boolean; onSettings: () => void }): JSX.Element {
+/** `home`: a round button at the panel's start, opening from that edge. `page`: an inner page's header button at its end,
+ * opening from the end edge. */
+type PanelMorePlace = "home" | "page";
+type PanelMoreProps = { bot: Bot; className: string; place?: PanelMorePlace; settingsOpen: boolean; onSettings: () => void };
+
+function PanelMoreSheet({ bot, className, place, settingsOpen, onSettings }: PanelMoreProps): JSX.Element {
+  const home = place === "home";
   const { items } = useChatMoreItems(bot);
   const settings: SidebarMenuItem = { key: "bot-settings", label: t("botPanel.page.settings"), icon: <Settings size={16} />, active: settingsOpen, onSelect: onSettings };
   const thread = PANEL_THREAD_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
@@ -317,11 +323,11 @@ function PanelMoreSheet({ bot, className, settingsOpen, onSettings }: { bot: Bot
     <SidebarPopoverMenu
       items={[settings, ...startsGroup(thread), ...startsGroup(exportItems(items))]}
       ariaLabel={t("chat.more")}
-      align="start"
-      triggerClassName="rounded-full"
+      align={home ? "start" : "end"}
+      triggerClassName={home ? "rounded-full" : "rounded-lg"}
       triggerTitle={t("chat.more")}
       renderTrigger={({ open }) => (
-        <span data-panel-share data-panel-more className={cn(className, open && ELEVATED_OPEN)}>
+        <span data-panel-share data-panel-more className={cn(className, open && (home ? ELEVATED_OPEN : "bg-ink/[0.08] text-ink"))}>
           <MoreHorizontal size={16} aria-hidden="true" />
         </span>
       )}

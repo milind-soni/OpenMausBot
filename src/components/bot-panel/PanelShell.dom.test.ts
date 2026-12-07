@@ -265,6 +265,52 @@ describe("the panel's top", () => {
     press(moreButton(), "Escape");
   });
 
+  it.each([
+    ["ltr", { left: 950, right: 984 }, 984 - 288],
+    ["rtl", { left: 40, right: 74 }, 40],
+  ] as const)("opens an inner page's ⋯ menu from its end edge into the panel in %s, under the button", async (dir, edges, left) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(288);
+    host.dir = dir;
+    host.style.direction = dir;
+    openBotSettings(fixture.dispatch, "skills");
+    render("skills");
+    await settle();
+    vi.spyOn(moreButton()!, "getBoundingClientRect").mockReturnValue({ ...edges, top: 13, bottom: 47, width: 32, height: 32, x: edges.left, y: 13, toJSON: () => ({}) });
+    click(moreButton());
+    await settle();
+    expect((menu() as HTMLElement).style.left).toBe(`${left}px`);
+    expect((menu() as HTMLElement).style.top).toBe("53px");
+    press(moreButton(), "Escape");
+  });
+
+  it("draws the home ⋯ round and raised when open, and an inner page's ⋯ square with a quiet fill when open", async () => {
+    render(null);
+    await settle();
+    expect(moreButton()!.className).toContain("rounded-full");
+    openSettings();
+    const trigger = moreButton()!;
+    expect(trigger.className).toContain("rounded-lg");
+    expect(trigger.className).not.toContain("rounded-full");
+    click(trigger);
+    expect(trigger.querySelector("[data-panel-more]")!.className).toContain("bg-ink/[0.08]");
+    press(trigger, "Escape");
+  });
+
+  it("names the icon-only New thread and New routine in the page header", async () => {
+    openBotSettings(fixture.dispatch, "overview", { page: "threads" });
+    render("overview");
+    await settle();
+    const thread = host.querySelector("[data-panel-page-header] [data-conversations-new]")!;
+    expect([thread.getAttribute("aria-label"), thread.getAttribute("title"), thread.textContent]).toEqual(["New thread", "New thread", ""]);
+    flushSync(() => root.unmount());
+    root = createRoot(host);
+    openBotSettings(fixture.dispatch, "overview", { page: "routines" });
+    render("overview");
+    await settle();
+    const routine = host.querySelector('[data-panel-page-header] [data-panel-action="new-routine"]')!;
+    expect([routine.getAttribute("aria-label"), routine.getAttribute("title"), routine.textContent]).toEqual(["New routine", "New routine", ""]);
+  });
+
   it("opens the ⋯ menu from the keyboard on its first item, closes it on Tab, and gives focus back to ⋯", async () => {
     render(null);
     await settle();
@@ -415,6 +461,30 @@ describe("Escape in the bot panel", () => {
     press(moreButton(), "Escape");
     expect([tab(), page()]).toEqual(["details", null]);
     expect(dialogCloses).not.toHaveBeenCalled();
+  });
+
+  it("keeps focus in the panel after Bot settings opens from ⋯ and after Back, so Escape goes back, then closes", async () => {
+    render(null);
+    await settle();
+    moreButton()!.focus();
+    openSettings();
+    await settle();
+    expect(page()).toBe("settings");
+    expect(document.activeElement?.hasAttribute("data-panel-back")).toBe(true);
+    press(document.activeElement, "Escape");
+    await settle();
+    expect(page()).toBeNull();
+    expect(document.activeElement?.hasAttribute("data-panel-close")).toBe(true);
+    expect(dialogCloses).not.toHaveBeenCalled();
+
+    openSettings();
+    await settle();
+    click(document.activeElement);
+    await settle();
+    expect(page()).toBeNull();
+    expect(host.contains(document.activeElement)).toBe(true);
+    press(document.activeElement, "Escape");
+    expect(dialogCloses).toHaveBeenCalledTimes(1);
   });
 });
 
