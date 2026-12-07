@@ -169,12 +169,16 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     OMB_DISABLE_MODEL_MANIFEST_FETCH: "1",
     // A save of bots.json that serializes only the bots it names is checked against the whole serialization.
     OMB_BOTS_SAVE_CHECK: "1",
+    // Thread rows beside the JSON are checked after each write, and a save that misses a thread change it made throws.
+    OMB_THREAD_ROWS_CHECK: "1",
   });
   // The fake engines' knobs are the one thing a caller may script into the child.
   for (const [key, value] of Object.entries(parentEnv)) {
     // FAKE_CLAUDE_DUMP stays the launcher's: assertions read fixtureDumpPath.
     if ((key.startsWith("FAKE_CLAUDE_") || key.startsWith("FAKE_CODEX_TEXT_") || key.startsWith("FAKE_CODEX_COMMAND") || key.startsWith("FAKE_STREAM_") || key === "FAKE_ACP_HANG_ON") && key !== "FAKE_CLAUDE_DUMP" && value) childEnv[key] = value;
   }
+  // A server may ask a Cloud stand-in on this machine over plain http (server/routes/bot-link.ts); never set by an install.
+  if (parentEnv.OMB_TEST_LOOPBACK_CLOUD === "1") childEnv.OMB_TEST_LOOPBACK_CLOUD = "1";
   // Enables POST /api/testing/org-library; the route does not exist without it.
   if (parentEnv.OMB_TEST_ORG_LIBRARY_KEY) childEnv.OMB_TEST_ORG_LIBRARY_KEY = parentEnv.OMB_TEST_ORG_LIBRARY_KEY;
   // Enables POST /api/testing/internal-capability (a bot's own tool routes, such as publish_page); the route refuses without it.
@@ -247,6 +251,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
   if (parentEnv.OMB_TEST_STALL_CLOCK === "1") childEnv.OMB_TEST_STALL_CLOCK = "1";
   // Date.now() jumps when a marker file says so, as it does when a suspended machine wakes; timers don't.
   if (parentEnv.OMB_TEST_RESUME_CLOCK === "1") childEnv.OMB_TEST_RESUME_CLOCK = "1";
+  if (parentEnv.OMB_TEST_KEEPWARM_CLOCK === "1") childEnv.OMB_TEST_KEEPWARM_CLOCK = "1";
   // The memory gate runs here too, on the memory a fixture file says this machine has.
   if (parentEnv.OMB_TEST_MEMORY_GATE === "1") childEnv.OMB_TEST_MEMORY_GATE = "1";
   // Gemini's, OpenAI's and OpenRouter's image and clip addresses answered in the fixture (server/testing/fake-media-hooks.mjs).
@@ -286,6 +291,7 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.OMB_TEST_APPROVAL_CLOCK === "1" ? hook("approval-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_STALL_CLOCK === "1" ? hook("stall-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_RESUME_CLOCK === "1" ? hook("resume-clock-hooks.mjs") : []),
+    ...(childEnv.OMB_TEST_KEEPWARM_CLOCK === "1" ? hook("keepwarm-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_MEMORY_GATE === "1" ? hook("memory-gate-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_FAKE_MEDIA === "1" ? hook("fake-media-hooks.mjs") : []),
     join(ROOT, "server", "index.ts"),

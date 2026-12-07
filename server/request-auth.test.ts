@@ -103,6 +103,19 @@ describe("scopes", () => {
     }
   });
 
+  it("keys a Skill Burger's scope on its real name, so an encoded separator cannot open a sub-path to a client", () => {
+    for (const method of ["GET", "PATCH", "DELETE"] as const) expect(requiredScope(method, "/api/skill-burgers/deploy-prod"), method).toBe("client");
+    expect(requiredScope("POST", "/api/skill-burgers/deploy-prod/paths")).toBe("client");
+    for (const [method, path] of [
+      ["POST", "/api/skill-burgers/deploy-prod%2Fpaths"],
+      ["GET", "/api/skill-burgers/deploy-prod%2Fruns"],
+      ["GET", "/api/skill-burgers/deploy-prod%2Ffix"],
+      ["GET", "/api/skill-burgers/deploy%2Dprod%2Fruns"],
+      ["GET", "/api/skill-burgers/deploy-prod/runs"],
+      ["GET", "/api/skill-burgers/Deploy-Prod"],
+    ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
+  });
+
   it("lets a member reach a connection card's authorize, whose handler decides who may sign in, and nothing past it", () => {
     for (const [method, path] of [
       ["POST", "/api/bots/bot-1/connector-cards/card-1/authorize"],
@@ -486,6 +499,30 @@ describe("resolveRequestAuth", () => {
     ).auth?.kind).toBe("loopback");
   });
 
+  it.each(["/api/updates/engines", "/api/updates/clis"])("lets only the desktop's own page or main process read or press %s over loopback", (path) => {
+    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"), loopbackMutationToken: "owner-token-123" };
+    const owner = { "x-openmausbot-desktop-owner": "owner-token-123" };
+    for (const method of ["GET", "POST"]) {
+      const program = resolveRequestAuth(request({ host: "127.0.0.1:8799" }, method), options);
+      expect(program.auth, `${method} from a local program`).toBeNull();
+      expect(program.status).toBe(403);
+      const crossSite = resolveRequestAuth(request({ host: "127.0.0.1:8799", origin: "http://127.0.0.1:9000", "sec-fetch-site": "cross-site", ...owner }, method), options);
+      expect(crossSite.auth, `${method} from another page`).toBeNull();
+      expect(resolveRequestAuth(request({ host: "127.0.0.1:8799", ...owner }, method), options).auth?.kind, `${method} from the desktop`).toBe("loopback");
+    }
+  });
+
+  it("lets only the desktop's own page or main process take or let go of the restart hold over loopback", () => {
+    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL("/api/updates/hold", "http://x"), loopbackMutationToken: "owner-token-123" };
+    const owner = { "x-openmausbot-desktop-owner": "owner-token-123" };
+    for (const method of ["POST", "DELETE"]) {
+      const program = resolveRequestAuth(request({ host: "127.0.0.1:8799" }, method), options);
+      expect(program.auth, `${method} from a local program`).toBeNull();
+      expect(program.status).toBe(403);
+      expect(resolveRequestAuth(request({ host: "127.0.0.1:8799", ...owner }, method), options).auth?.kind, `${method} from the desktop`).toBe("loopback");
+    }
+  });
+
   it("never grants loopback trust to a request that came through a proxy, whatever Host it carries", () => {
     expect(isProxied(request({ host: "localhost", "x-forwarded-for": "203.0.113.9" }))).toBe(true);
     expect(isProxied(request({ host: "localhost", "x-forwarded-proto": "https" }))).toBe(true);
@@ -820,15 +857,15 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
 
   it("ignores service trust while the desktop capability is in force", () => {
     expect(check("PUT", "/api/config", { trust: "service", desktopToken: "owner-token", headers: { "x-openmausbot-desktop-owner": "owner-token" } }).auth)
-      .toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopMain: true });
+      .toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopMain: true, desktopViewer: true });
   });
 
   it("marks the desktop app's own main process apart from its pages, a paired phone and any other program here", () => {
     const desktop = { desktopToken: "owner-token" };
     const main = check("PUT", "/api/cloud-send/kind", { ...desktop, headers: { "x-openmausbot-desktop-owner": "owner-token", "sec-fetch-mode": "cors" } }).auth;
-    expect(main).toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopMain: true });
+    expect(main).toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopMain: true, desktopViewer: true });
     const page = check("PUT", "/api/cloud-send/kind", { ...desktop, headers: { "x-openmausbot-desktop-owner": "owner-token", origin: "http://127.0.0.1:8799", "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty" } }).auth;
-    expect(page).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+    expect(page).toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopViewer: true });
     expect(check("GET", "/api/cloud-send", desktop).auth, "a program here without the capability").toEqual({ kind: "loopback", scopes: ["admin", "client"] });
     expect(check("PUT", "/api/cloud-send/kind", desktop).auth, "and it may not write").toBeNull();
     expect(check("GET", "/api/cloud-send", { headers: { "x-openmausbot-desktop-owner": "owner-token" } }).auth, "no desktop on this server").toEqual({ kind: "loopback", scopes: ["admin", "client"] });
@@ -983,7 +1020,7 @@ describe("a browser on this machine is not the owner", () => {
   });
 
   it("trusts local browsers only on a development server that asked for it", () => {
-    expect(check(page, "/api/bots", "GET", { localBrowsers: true }).auth).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+    expect(check(page, "/api/bots", "GET", { localBrowsers: true }).auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopViewer: true });
     // The desktop owner header is still required for desktop mutations.
     expect(check(page, "/api/bots/bot-1", "PATCH", { localBrowsers: true, desktopToken: "owner-token-123" }).status).toBe(403);
     const pick = (env: NodeJS.ProcessEnv, flags: { fromSource?: boolean; desktopManaged?: boolean; hostedWorkspace?: boolean } = {}) =>

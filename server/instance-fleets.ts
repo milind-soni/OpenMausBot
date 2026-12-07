@@ -26,6 +26,7 @@ export const API_KEY_FLEET: InstanceConfigMap = {
 // `{"instances": {"gemini": {"driver": "geminiAgent"}}}`.
 export const DEFAULT_FLEET: InstanceConfigMap = {
   grokBuild: { driver: "grokBuild" },
+  grok: { driver: "grokAgent" },
   kimi: { driver: "kimiAgent" },
   droid: { driver: "droidAgent" },
   githubCopilot: { driver: "copilotAgent" },
@@ -40,6 +41,7 @@ export const DEFAULT_FLEET: InstanceConfigMap = {
   openaiCompat: { driver: "openai-compat" },
   mistral: { driver: "mistral" },
   minimax: { driver: "minimax" },
+  minimaxCode: { driver: "minimaxCodeAgent" },
   mistralVibe: { driver: "mistralVibeAgent" },
   cerebras: { driver: "cerebras" },
   groq: { driver: "groq" },
@@ -68,6 +70,7 @@ const CUSTOM_ONLY = {
 /** Added to a saved fleet that holds a product engine (claude, grok or codex), when it lacks them. */
 export const PRODUCT_FLEET_ADDITIONS = {
   grokBuild: { driver: "grokBuild" },
+  grok: { driver: "grokAgent" },
   chatgpt: { driver: "codex", displayName: "ChatGPT plan", config: { authMode: "chatgpt-plan" } },
   githubCopilot: { driver: "copilotAgent" },
   commandCode: { driver: "commandCodeAgent" },
@@ -76,6 +79,7 @@ export const PRODUCT_FLEET_ADDITIONS = {
   openaiCompat: { driver: "openai-compat" },
   mistral: { driver: "mistral" },
   minimax: { driver: "minimax" },
+  minimaxCode: { driver: "minimaxCodeAgent" },
   cerebras: { driver: "cerebras" },
   groq: { driver: "groq" },
   greenference: { driver: "greenference" },

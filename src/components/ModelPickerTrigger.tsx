@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -13,7 +13,7 @@ import { InstanceProviderMark } from "./ProviderIcons";
  * In the chat header, `folded` (a side panel narrows the chat) leaves only the mark, in a round button the size of the
  * header's others; `summary` then names the model for screen readers. styles.css (`[data-model-pill]`) glides the
  * width and eases the words out and back in; the fold is off with reduced motion. */
-export function SimpleModelTrigger({ active, selection, attention, contained, size, folded = false, summary, className, ...button }: ComponentProps<"button"> & {
+export function SimpleModelTrigger({ active, selection, attention, contained, size, folded = false, summary, badge, className, ...button }: ComponentProps<"button"> & {
   active: InstanceInfo | undefined;
   selection: ModelSelection;
   attention: string | undefined;
@@ -21,6 +21,8 @@ export function SimpleModelTrigger({ active, selection, attention, contained, si
   size: "sm" | "md";
   folded?: boolean;
   summary: string;
+  /** A small mark after the model's name: the place a bot opened in place runs on. */
+  badge?: ReactNode;
 }) {
   const header = !contained && size === "md";
   return (
@@ -50,6 +52,7 @@ export function SimpleModelTrigger({ active, selection, attention, contained, si
           <span data-model-pill-words={header ? "" : undefined} className={cn("min-w-0 truncate", !contained && "max-w-[160px]")}>{modelName(active, selection.model)}</span>
           {selection.variant !== undefined && <span data-model-pill-words={header ? "" : undefined} className="shrink-0 whitespace-pre">{variantSuffix(active, selection.model, selection.variant)}</span>}
           <span data-model-pill-tail={header ? "" : undefined} className={header ? "flex shrink-0 items-center" : "contents"}>
+            {badge}
             <UsageBars engine={selection.instanceId} className="ms-1.5" />
             <ChevronDown size={12} strokeWidth={2} aria-hidden="true" className="ms-1 shrink-0 text-ink-tertiary group-hover:text-ink-secondary" />
           </span>

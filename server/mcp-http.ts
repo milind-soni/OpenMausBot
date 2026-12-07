@@ -74,6 +74,14 @@ export function remoteMcpSpec(value: unknown): RemoteMcpSpec | undefined {
   } catch { return; }
 }
 
+/** Two URL servers are the same when they share the address and every header, the sign-in among them. */
+export function sameRemoteServerKey(server: unknown): string | undefined {
+  const remote = remoteMcpSpec(server);
+  if (!remote) return undefined;
+  const headers = Object.entries(remote.headers).map(([name, value]) => [name.toLowerCase(), value]).sort(([a], [b]) => a! < b! ? -1 : a! > b! ? 1 : 0);
+  return JSON.stringify([new URL(remote.url).href, headers]);
+}
+
 function unwrap(message: JsonRpcMessage): unknown {
   if (message.error !== undefined) {
     const detail = isRecord(message.error) && typeof message.error.message === "string" ? message.error.message : "request failed";

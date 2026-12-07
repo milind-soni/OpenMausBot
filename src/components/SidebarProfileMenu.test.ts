@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   cloudUsageSummary,
+  connectPhoneItem,
   helpMenuItems,
   phoneDevicesItem,
   phoneDevicesSubtitle,
@@ -232,6 +233,17 @@ describe("the Devices row", () => {
     row.onSelect();
     expect(open).toHaveBeenCalledOnce();
   });
+
+  it("offers Connect your phone wherever a phone can pair, and not where it can't", () => {
+    const open = vi.fn();
+    const row = connectPhoneItem({ kind: "paired", count: 12, connected: true }, open)!;
+    expect([row.key, row.label]).toEqual(["connect-phone", "Connect your phone"]);
+    row.onSelect();
+    expect(open).toHaveBeenCalledOnce();
+    expect(connectPhoneItem({ kind: "none" }, open)).not.toBeNull();
+    for (const kind of ["chat-only", "portal"] as const) expect(connectPhoneItem({ kind }, open)).toBeNull();
+    expect(connectPhoneItem({ kind: "managed", organization: "Acme" }, open)).toBeNull();
+  });
 });
 
 describe("choosing where the phone connects", () => {
@@ -312,6 +324,11 @@ describe("profileMenuItems", () => {
     expect(items.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["phone-devices", "support"]);
     expect(items.find((item) => item.key === "support")!.submenu!.map((item) => item.key)).toEqual(["help", "shortcuts", "feedback", "about"]);
     expect(items[0]).toMatchObject({ label: "Ada Lovelace", subtitle: "Pro · ada@example.com", large: true, chevron: true });
+  });
+
+  it("puts Connect your phone right under Devices", () => {
+    expect(build({ connectPhone: { key: "connect-phone", label: "Connect your phone", onSelect: noop } }).map((item) => item.key))
+      .toEqual(["account", "phone-devices", "connect-phone", "settings", "plan", "support"]);
   });
 
   it("only offers what this window has: no Phone & devices for a paired client, no Plan & billing without a plan", () => {
@@ -461,15 +478,14 @@ describe("Simple mode's account menu", () => {
     expect(simpleUpdateTop(null)).toBeNull();
   });
 
-  it("has Team map only on a team, and Create a team in its place for someone with no team who may start one", () => {
+  it("has Team map everywhere, with Create a team beside it for someone with no team who may start one", () => {
     const start = vi.fn();
-    const solo = toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onCreateTeam: start });
-    expect(solo.map((item) => item.key)).toEqual(["automations", "create-team"]);
-    expect(solo[1]).toMatchObject({ label: "Create a team" });
-    solo[1]!.onSelect();
+    const solo = toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop, onCreateTeam: start });
+    expect(solo.map((item) => item.key)).toEqual(["automations", "team-map", "create-team"]);
+    expect(solo[2]).toMatchObject({ label: "Create a team" });
+    solo[2]!.onSelect();
     expect(start).toHaveBeenCalledOnce();
-    expect(toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop }).map((item) => item.key), "where no team may be started here").toEqual(["automations"]);
-    expect(toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop, onCreateTeam: start }).map((item) => item.key)).toEqual(["automations", "team-map"]);
+    expect(toolMenuItems({ activeView: "chat", automationsNeedYou: false, onAutomations: noop, onTeamMap: noop }).map((item) => item.key), "on a team, or where no team may be started here").toEqual(["automations", "team-map"]);
   });
 
   it("puts a team's Invite people right under its header, for whoever may invite", () => {

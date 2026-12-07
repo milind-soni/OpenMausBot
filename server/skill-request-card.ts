@@ -16,7 +16,6 @@ export function skillCardCopy(staged: {
   warnings: string[];
   files?: Array<{ path: string }>;
 }): { title: string; subtitle: string; tool: string } {
-  const warnings = staged.warnings.length ? `\n\nWarnings:\n- ${staged.warnings.join("\n- ")}` : "";
   const references = (staged.files ?? []).filter((file) => file.path !== "SKILL.md").length;
   const referenceNote = references ? ` It keeps ${references} reference file${references === 1 ? "" : "s"} the bot reads when needed.` : "";
   return {
@@ -27,7 +26,7 @@ export function skillCardCopy(staged: {
         : `Update skill "${staged.name}"?`,
     subtitle: staged.action === "rename"
       ? `${staged.gist}\n\nAssignments, sharing and its files move with it.`
-      : `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}${warnings}`,
+      : `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}`,
     tool: "stage_skill",
   };
 }

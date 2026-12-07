@@ -68,6 +68,15 @@ describe("what MausBot offers to set up", () => {
     expect(INTRO_CHIPS).toBe(3);
   });
 
+  it("offers to turn notifications on only where they are known to be off, after the phone and before the Cloud", () => {
+    expect(introChips({ ...fresh, aiReady: true, notificationsOff: true })).toEqual(["apps", "phone", "notify", "cloud"]);
+    expect(introChips({ ...fresh, aiReady: true, appsConnected: true, phonePaired: true, notificationsOff: true })).toEqual(["notify", "cloud"]);
+    expect(introChips({ ...fresh, aiReady: true, notificationsOff: false })).not.toContain("notify");
+    expect(introChips({ ...fresh, aiReady: true })).not.toContain("notify");
+    expect(introChips({ ...fresh, aiReady: true, ownBots: 2, notificationsOff: true })).toEqual([]);
+    expect(introChips({ ...fresh, team: true, notificationsOff: true })).toEqual([]);
+  });
+
   it("never offers a bot (the sidebar's + adds one), nor nags a person who is set up or a Team Cloud member", () => {
     expect(introChips(fresh)).not.toContain("bots");
     expect(introChips({ ...fresh, aiReady: true, ownBots: 3, importFound: true })).toEqual([]);
