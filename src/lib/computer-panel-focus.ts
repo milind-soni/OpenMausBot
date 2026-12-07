@@ -17,16 +17,38 @@ export type ComputerPanelOpen = {
 let pendingTabFocus: string | null = null;
 let pendingBrowserView: string | null = null;
 let opener: { botId: string; element: HTMLElement | null } | null = null;
+const openPanels = new Map<string, (view: ComputerPanelView) => void>();
+
+function askView(botId: string, view: ComputerPanelView | undefined): void {
+  const openPanel = view && openPanels.get(botId);
+  if (openPanel) openPanel(view);
+  pendingBrowserView = view === "browser" && !openPanel ? botId : null;
+}
 
 export function rememberComputerPanelOpen(open: ComputerPanelOpen): void {
   opener = { botId: open.botId, element: open.opener };
   pendingTabFocus = open.tabs ? open.botId : null;
-  pendingBrowserView = open.browser ? open.botId : null;
+  askView(open.botId, open.browser ? "browser" : undefined);
 }
 
 export function askComputerPanelView(botId: string, view: ComputerPanelView): void {
   writeComputerPanelView(botId, view);
-  pendingBrowserView = view === "browser" ? botId : null;
+  askView(botId, view);
+}
+
+/** A mounted panel takes the views asked of its bot while it is open. */
+export function useComputerPanelViewRequests(botId: string, show: (view: ComputerPanelView) => void): void {
+  const latest = useRef(show);
+  useEffect(() => {
+    latest.current = show;
+  });
+  useEffect(() => {
+    const take = (view: ComputerPanelView) => latest.current(view);
+    openPanels.set(botId, take);
+    return () => {
+      if (openPanels.get(botId) === take) openPanels.delete(botId);
+    };
+  }, [botId]);
 }
 
 /** Opens the bot's panel on one view, whatever was viewed last. */
@@ -55,7 +77,7 @@ export function takeComputerPanelTabFocus(botId: string): boolean {
 /** The panel's own tab row. A browser tab strip nested in a panel is not it. */
 function entryTab(root: HTMLElement | null): HTMLElement | null {
   for (const list of root?.querySelectorAll<HTMLElement>('[role="tablist"]') ?? []) {
-    if (list.closest('[role="tabpanel"]')) continue;
+    if (list.closest('[role="tabpanel"], [hidden]')) continue;
     return list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
   }
   return null;
