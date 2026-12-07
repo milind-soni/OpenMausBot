@@ -5113,7 +5113,14 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "engineSetup.cliUpdate.available": "ff8b555d818f0b25bbdd1bec8b479660bac7fc276acbe993e759bf67fed32c34",
+      "engineSetup.cliUpdate.versions": "01346c8c576353f8ac4cb66b2097f1e08ac3e61d8e4f929e5794053e74c1130a",
+      "engineSetup.cliUpdate.update": "c1c1009d3f37ec058070a62e22caf9ac9dae2169d452487c5c271a8bcf57a291",
+      "engineSetup.cliUpdate.updateAria": "4ea4787c1bcef5fd1cc62b522d08626e7d6c5eb7b319bd5ffcbc4164ae299056",
+      "engineSetup.cliUpdate.updating": "99aee7b4472f9ea3c536e617c607aa7645af0fd313438b0fcedc6971991dc3c2",
+      "engineSetup.cliUpdate.manual": "f81a0f773ee01c95d3b37c54b7f5c4bee8a53579cdbb93fefe0a35ddd34428c4",
+      "engineSetup.cliUpdate.failed": "878d741ab24129d89115bf0948b908398ab53b9fab58b0da7adb6d3f505dd714"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",

@@ -486,8 +486,8 @@ describe("resolveRequestAuth", () => {
     ).auth?.kind).toBe("loopback");
   });
 
-  it("lets only the desktop's own page or main process read or press Update all's engines over loopback", () => {
-    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL("/api/updates/engines", "http://x"), loopbackMutationToken: "owner-token-123" };
+  it.each(["/api/updates/engines", "/api/updates/clis"])("lets only the desktop's own page or main process read or press %s over loopback", (path) => {
+    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"), loopbackMutationToken: "owner-token-123" };
     const owner = { "x-openmausbot-desktop-owner": "owner-token-123" };
     for (const method of ["GET", "POST"]) {
       const program = resolveRequestAuth(request({ host: "127.0.0.1:8799" }, method), options);
