@@ -13551,5 +13551,13 @@
   "places.health.offline": "Offline",
   "places.health.offlineSeen": "Offline · last seen {when}",
   "places.health.signedOut": "Signed out. Open {name} to sign in again.",
-  "places.health.outdated": "Needs an update to show its bots here. Open Devices to update {name}."
+  "places.health.outdated": "Needs an update to show its bots here. Open Devices to update {name}.",
+  "media.view": "View",
+  "media.fullView": "Full view",
+  "media.fullViewAria": "Open {name} in full view",
+  "media.showBeside": "Show beside the chat",
+  "media.openBesideAria": "Open {name} beside the chat",
+  "media.inFullView": "Showing in full view",
+  "media.fullAria": "{name} in full view",
+  "media.stageImage": "{name}. Scroll or double click to zoom, drag to pan"
 }
