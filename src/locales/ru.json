@@ -7312,6 +7312,7 @@
   "settings.theme.lightOrDark": "Светлая или тёмная",
   "settings.theme.title": "Тема",
   "settings.userBubbles.simpleTitle": "Цвет бота для моих сообщений",
+  "sidebar.account.automationsNeedYou": "Автоматизации ждут вас",
   "sidebar.account.moving": "Переезд в Моё облако…",
   "sidebar.menu.resets": "Сброс: {when}",
   "sidebar.menu.switchTo": "Перейти к…",

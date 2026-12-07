@@ -74,7 +74,7 @@ export function SidebarQuietBar({ automationsNeedYou, vertical = false }: { auto
   return (
     <nav aria-label={t("sidebar.tools")} data-sidebar-quiet-bar="" className={cn("flex items-center gap-1", vertical ? "flex-col" : "min-w-0 flex-1")}>
       <SidebarConnectApps />
-      <QuietButton id="automations" tour="nav-automations" label={t("sidebar.nav.automations")} active={activeView === "routines"} attention={automationsNeedYou} onClick={() => dispatch({ type: "showRoutines", view: "list" })}>
+      <QuietButton id="automations" tour="nav-automations" label={automationsNeedYou ? `${t("sidebar.nav.automations")} · ${t("sidebar.account.automationsNeedYou")}` : t("sidebar.nav.automations")} active={activeView === "routines"} attention={automationsNeedYou} onClick={() => dispatch({ type: "showRoutines", view: "list" })}>
         <Zap size={16} aria-hidden="true" />
       </QuietButton>
       {filesReady ? (

@@ -3966,6 +3966,7 @@
   "settings.userBubbles.simpleTitle": "Utiliser la couleur du bot pour mes messages",
   "settings.userBubbles.subtitle": "En tête-à-tête, vos messages sont remplis d'un dégradé de la couleur du bot. Les salons gardent la bulle neutre.",
   "settings.welcome.appTour": "Revoir la visite de l'app",
+  "sidebar.account.automationsNeedYou": "Des automatisations ont besoin de vous",
   "sidebar.account.moving": "Déménagement vers Mon Cloud…",
   "sidebar.cloudOwner": "Cloud de {email}",
   "sidebar.menu.resets": "Réinitialisé {when}",

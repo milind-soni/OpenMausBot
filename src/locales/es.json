@@ -6563,6 +6563,7 @@
   "settings.theme.lightOrDark": "Claro u oscuro",
   "settings.theme.title": "Tema",
   "settings.userBubbles.simpleTitle": "Usar el color del bot en mis mensajes",
+  "sidebar.account.automationsNeedYou": "Las automatizaciones te necesitan",
   "sidebar.account.moving": "Mudándose a Mi Nube…",
   "sidebar.menu.resets": "Se reinicia {when}",
   "sidebar.menu.switchTo": "Cambiar a…",

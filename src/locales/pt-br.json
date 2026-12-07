@@ -2542,6 +2542,7 @@
   "sidebar.section.dragToReorder": "Arrastar para reordenar",
   "sidebar.section.deleteAria": "Excluir a equipe {name}",
   "sidebar.profile.you": "Você",
+  "sidebar.account.automationsNeedYou": "Automações aguardando você",
   "sidebar.account.moveNeedsYou": "A mudança para o Cloud está aguardando você",
   "sidebar.account.moving": "Mudando para o Cloud…",
   "sidebar.account.moveDismiss": "Entendi",
