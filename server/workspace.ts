@@ -13,9 +13,7 @@ import { DATA_DIR } from "./config.ts";
 export const WORKSPACES_DIR = join(DATA_DIR, "workspaces");
 export const TASK_WORKSPACES_DIR = join(DATA_DIR, "task-workspaces");
 
-export function supportsWorkspaceFiles(driverKind: string): boolean {
-  return !["grok", "openai-compat", "minimax", "mistral", "cerebras", "groq", "greenference", "modelgo", "meta"].includes(driverKind);
-}
+export { supportsWorkspaceFiles } from "../shared/recovery-compatibility.ts";
 
 /** Directory organization, not a shell sandbox. */
 export function ensureTaskWorkspace(botId: string, threadId: string): string {
@@ -200,7 +198,7 @@ export function writeMemoryFile(botId: string, text: string): void {
   ensureWorkspace(botId);
   // Atomic: the bot's own file tools and the next prompt read this file from other processes.
   // Redacted where every server-side write funnels: memory re-enters every prompt and travels in backups.
-  writeFileAtomic(join(workspaceDir(botId), "MEMORY.md"), redactSecretsInText(text), { mode: 0o600 });
+  writeFileAtomic(join(workspaceDir(botId), "MEMORY.md"), redactSecretsInText(text, botId), { mode: 0o600 });
   indexWrittenMemoryFile(botId, "MEMORY.md");
 }
 
@@ -350,11 +348,11 @@ function memoryUpdateProblem(update: MemoryUpdate): Extract<MemoryEdit, { ok: fa
 }
 
 /** What one memory_update makes of a notes file's text, before any budget or write. */
-export function editMemoryText(current: string, update: MemoryUpdate, opts: MemoryUpdateOptions = {}): MemoryEdit {
+export function editMemoryText(current: string, update: MemoryUpdate, opts: MemoryUpdateOptions = {}, botId?: string): MemoryEdit {
   const problem = memoryUpdateProblem(update);
   if (problem) return problem;
   const entryOpts: MemoryUpdateOptions = update.until ? { ...opts, until: update.until } : opts;
-  const text = update.text === undefined ? undefined : redactSecretsInText(update.text);
+  const text = update.text === undefined ? undefined : redactSecretsInText(update.text, botId);
   const today = memoryDate(opts.now);
   const appendEntry = (base: string, entry: string) => `${base}${base && !base.endsWith("\n") ? "\n" : ""}${entry}\n`;
   let next: string;
@@ -415,7 +413,7 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   const dir = ensureWorkspace(botId);
   // Not readMemoryFile's fallback: a failed read must never become an overwrite of old notes.
   const raw = readMemoryText(join(dir, "MEMORY.md"));
-  const edit = editMemoryText(isMemorySeed(raw) ? "" : raw, update, opts);
+  const edit = editMemoryText(isMemorySeed(raw) ? "" : raw, update, opts, botId);
   if (!edit.ok) return edit;
   const { next, entry } = edit;
   const today = memoryDate(opts.now);
@@ -423,7 +421,7 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   // Archive first, with no await before MEMORY.md: a line never leaves MEMORY.md before it is in the archive.
   if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
   writeMemoryFile(botId, room.text);
-  const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text)) : [];
+  const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text, botId)) : [];
   return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}) };
 }
 
@@ -481,7 +479,7 @@ export function appendMemoryLog(botId: string, text: string, opts: MemoryUpdateO
   const now = opts.now ?? new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   const source = cleanSource(opts.source);
-  const line = `- ${pad(now.getHours())}:${pad(now.getMinutes())}${SEP}${source ? `from ${source}${SEP}` : ""}${normaliseEntryText(redactSecretsInText(text))}`;
+  const line = `- ${pad(now.getHours())}:${pad(now.getMinutes())}${SEP}${source ? `from ${source}${SEP}` : ""}${normaliseEntryText(redactSecretsInText(text, botId))}`;
   const dir = join(ensureWorkspace(botId), "memory", MEMORY_LOG_DIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const relativePath = memoryLogPath(now);
@@ -500,7 +498,7 @@ export function writeMemoryLog(botId: string, name: string, text: string): void 
   if (!LOG_FILE_NAME.test(name)) throw new Error("invalid log name");
   const dir = join(ensureWorkspace(botId), "memory", MEMORY_LOG_DIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileAtomic(join(dir, name), redactSecretsInText(text), { mode: 0o600 });
+  writeFileAtomic(join(dir, name), redactSecretsInText(text, botId), { mode: 0o600 });
   indexWrittenMemoryFile(botId, `memory/${MEMORY_LOG_DIR}/${name}`);
 }
 
@@ -552,7 +550,7 @@ export function listMemoryTopics(botId: string): Array<{ name: string; bytes: nu
 export function writeMemoryTopic(botId: string, name: string, text: string): void {
   if (!isMemoryTopicName(name)) throw new Error("invalid topic name");
   ensureWorkspace(botId);
-  writeFileAtomic(join(workspaceDir(botId), "memory", name), redactSecretsInText(text), { mode: 0o600 });
+  writeFileAtomic(join(workspaceDir(botId), "memory", name), redactSecretsInText(text, botId), { mode: 0o600 });
   indexWrittenMemoryFile(botId, `memory/${name}`);
 }
 

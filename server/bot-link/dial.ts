@@ -45,6 +45,13 @@ export const WAKE_RECHECK_MS = 60_000;
 
 export interface DialerOptions {
   link: BotLink;
+  /** The one place this dialer asks, by its key. Absent: the first link's place, whichever it is now. */
+  peer?: string;
+  /** Where to ask, and as whom. Absent: the first link's. */
+  target?(): { origin: string; token: string } | null;
+  /** The place is a Cloud, which may sleep: it is parked, woken for work a person waits on and left asleep otherwise, as
+   * above. False for a server or a computer, which is only ever offline: it is asked again after each wait, for ever. */
+  sleeps?: boolean;
   fetch?: typeof fetch;
   log?(line: string): void;
   holdMs?: number;
@@ -56,7 +63,11 @@ export interface DialerOptions {
   recheckMs?: number;
 }
 
-export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, holdMs = HOLD_MS, firstRetryMs = FIRST_RETRY_MS, level = PROTOCOL_LEVEL, now = Date.now, recheckMs = WAKE_RECHECK_MS }: DialerOptions) {
+export type Dialer = ReturnType<typeof createDialer>;
+
+export function createDialer({ link, peer: only, target: targetOf, sleeps = true, fetch: fetchImpl = fetch, log = () => {}, holdMs = HOLD_MS, firstRetryMs = FIRST_RETRY_MS, level = PROTOCOL_LEVEL, now = Date.now, recheckMs = WAKE_RECHECK_MS }: DialerOptions) {
+  const dial = () => (targetOf ? targetOf() : link.dial()), peerNow = () => only ?? link.cloudPeer();
+  const far = sleeps ? "the Cloud" : "the other place";
   let running = false, stopped = true, asleep = false, needsPairing = false;
   /** `wake`: work a person waits on is waking the Cloud until `wakeUntil` or WAKE_TRIES exchanges (`wakeTries`), so
    * exchanges are not background until one is answered; `wakes`: when each wake of the last hour began. `provedAt`: when
@@ -82,9 +93,9 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
   const fileUrl = (origin: string, id: string, way: FileWay, index: number, name: string, more: Record<string, string> = {}) => `${origin}${FILE_PATH}?${new URLSearchParams({ id, way, index: String(index), name, ...more })}`;
   const refusedFile = async (response: Response) => {
     const told = await response.json().then((answer) => { const error = (answer as { error?: unknown } | null)?.error; return typeof error === "string" ? error : ""; }, () => "");
-    return Object.assign(new Error(told || `the Cloud answered ${response.status}`), { gone: response.status >= 400 && response.status < 500 && ![401, 403, 408, 429].includes(response.status) });
+    return Object.assign(new Error(told || `${far} answered ${response.status}`), { gone: response.status >= 400 && response.status < 500 && ![401, 403, 408, 429].includes(response.status) });
   };
-  const cloud = () => { const target = link.dial(); if (!target) throw new Error("not linked"); return { ...target, headers: { authorization: `Bearer ${target.token}`, origin: target.origin } }; };
+  const cloud = () => { const target = dial(); if (!target) throw new Error("not linked"); return { ...target, headers: { authorization: `Bearer ${target.token}`, origin: target.origin } }; };
   const transfer: FileTransfer = {
     async holds(id, way, index, file) {
       const target = cloud();
@@ -124,19 +135,21 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
       if (taken !== meta.bytes) { rmSync(to, { force: true }); throw new Error(`${meta.name} did not arrive whole`); }
     },
   };
-  link.setTransfer(transfer);
-  const stopListening = link.onOutgoing(() => { held?.abort(); });
+  if (only === undefined) link.setTransfer(transfer); else link.setTransfer(transfer, only);
+  // Another place's traffic never cuts this one's held exchange short.
+  const stopListening = link.onOutgoing((changed?: string) => { const mine = only ?? link.cloudPeer?.(); if (changed === undefined || !mine || changed === mine) held?.abort(); });
   /** The wake had its time or its tries without an answer. */
   const wakeOver = () => wake && (now() >= wakeUntil || wakeTries >= WAKE_TRIES);
   const endWake = (peer: string | null) => { if (!wake) return; wake = false; if (peer) link.setWaking(peer, false); };
   /** A person's work that found the wakes of the last hour used up: it is tried again by itself once the oldest is an hour old. */
   let wakeAgain: NodeJS.Timeout | null = null;
-  const wanted = (person: boolean): void => {
-    if (stopped) return;
+  const wanted = (person: boolean, forPeer?: string): void => {
+    // Security: work for another place never wakes this one.
+    if (stopped || (forPeer !== undefined && forPeer !== peerNow())) return;
     if (wake && !wakeOver()) { wakeUp?.(); return; }
-    const peer = link.cloudPeer(), at = now();
+    const peer = peerNow(), at = now();
     while (wakes.length && at - wakes[0]! >= HOUR_MS) wakes.shift();
-    if (person && asleep && peer && !needsPairing && link.dial()) {
+    if (person && asleep && peer && !needsPairing && dial()) {
       if (wakes.length < WAKES_PER_HOUR) {
         wakes.push(at);
         wake = true; wakeUntil = at + WAKE_MS; wakeTries = 0;
@@ -170,7 +183,7 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
   const park = (peer: string | null) => {
     asleep = true; fresh = true; provedAt = -Infinity; parkedAt = now();
     endWake(peer);
-    link.setSleeps(true);
+    if (only === undefined) link.setSleeps(true); else link.setSleeps(true, only);
     if (peer) link.setOnline(peer, false);
   };
 
@@ -195,7 +208,7 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
         body: JSON.stringify({ fresh, ack, frames: sending.map((entry) => entry.frame), wait }),
       });
       controller.signal.throwIfAborted();
-      if (response.status === 503 && response.headers.get(POWER_HEADER) === "asleep") {
+      if (sleeps && response.status === 503 && response.headers.get(POWER_HEADER) === "asleep") {
         await response.body?.cancel();
         park(peer);
         cloudAsleepAt = parkedAt;
@@ -208,11 +221,11 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
         link.setOnline(peer, false);
         return;
       }
-      if (!response.ok) { await response.body?.cancel(); throw new Error(`the Cloud answered ${response.status}`); }
+      if (!response.ok) { await response.body?.cancel(); throw new Error(`${far} answered ${response.status}`); }
       const data: unknown = await response.json();
       controller.signal.throwIfAborted();
       const answer = syncAnswer.safeParse(data);
-      if (!answer.success) throw new Error("the Cloud's answer did not parse");
+      if (!answer.success) throw new Error(`${far}'s answer did not parse`);
       if (foreground) { provedAt = now(); wake = false; }
       link.outgoing(peer, sending.at(-1)?.seq ?? 0);
       if (answer.data.session !== session) {
@@ -241,7 +254,7 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
     running = true;
     try {
       while (!stopped) {
-        const target = link.dial(), peer = link.cloudPeer();
+        const target = dial(), peer = peerNow();
         if (!target || !peer || needsPairing) break;
         if (asleep) { await pause(24 * 60 * 60_000); continue; }
         if (wakeOver()) { park(peer); continue; }
@@ -255,7 +268,7 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
             park(peer);
             continue;
           }
-          if (!asleep) log(`bot link: the Cloud could not be reached (${error instanceof Error ? error.message : String(error)}); trying again in ${Math.round(retryMs / 1000)} s`);
+          if (!asleep) log(`bot link: ${far} could not be reached (${error instanceof Error ? error.message : String(error)}); trying again in ${Math.round(retryMs / 1000)} s`);
           await pause(retryMs * (0.75 + Math.random() / 2));
           retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
         }
@@ -284,9 +297,9 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
         log("bot link: the app says the Cloud is awake, but heard it before the Cloud went to sleep; the link stays parked");
         return;
       }
-      stopped = false; asleep = gentle; needsPairing = false; fresh = true; retryMs = firstRetryMs;
-      if (gentle) parkedAt = now();
-      endWake(link.cloudPeer());
+      stopped = false; asleep = gentle && sleeps; needsPairing = false; fresh = true; retryMs = firstRetryMs;
+      if (asleep) parkedAt = now();
+      endWake(peerNow());
       wakeUp?.();
       void loop();
     },
@@ -294,21 +307,21 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
      * the app first heard that word (this computer's clock). It parks nothing while work a person waits on is waking the
      * Cloud (within the wake's bounds), or when the Cloud has answered such work since: the Admin's word lags the Cloud's. */
     sleep(heardAt?: number): void {
-      if (stopped) return;
+      if (stopped || !sleeps) return;
       if (heardAt === undefined) { log("bot link: the app says the Cloud sleeps without saying when it heard it; the link is left as it is"); return; }
       if ((wake && !wakeOver()) || (heardAt !== undefined && heardAt <= provedAt)) {
         if (staleSaid !== heardAt) log(`bot link: the app says the Cloud sleeps, but it has answered since${wake ? " (waking it for work)" : ""}; the link stays up`);
         staleSaid = heardAt;
         return;
       }
-      park(link.cloudPeer());
+      park(peerNow());
       active?.abort();
     },
     /** Stops asking. `bye`: the link was turned off here, so the Cloud is told once, unless it sleeps. True when it knows. */
     async stop({ bye: tell = false }: { bye?: boolean } = {}): Promise<boolean> {
-      const target = link.dial(), sleeping = asleep;
+      const target = dial(), sleeping = asleep;
       stopped = true;
-      endWake(link.cloudPeer());
+      endWake(peerNow());
       active?.abort();
       wakeUp?.();
       return tell && target !== null && !sleeping ? bye(target) : false;
@@ -321,6 +334,29 @@ export function createDialer({ link, fetch: fetchImpl = fetch, log = () => {}, h
     },
     state: () => ({ running: !stopped, asleep, needsPairing, ...(asleep && Number.isFinite(parkedAt) ? { parkedAt } : {}), ...(Number.isFinite(cloudAsleepAt) ? { cloudAsleepAt } : {}),
       ...(Number.isFinite(provedAt) ? { answeredAt: provedAt } : {}) }),
-    close(): void { stopped = true; if (wakeAgain) clearTimeout(wakeAgain); active?.abort(); wakeUp?.(); stopListening(); stopWanted(); link.setTransfer(null); },
+    close(): void { stopped = true; if (wakeAgain) clearTimeout(wakeAgain); active?.abort(); wakeUp?.(); stopListening(); stopWanted(); if (only === undefined) link.setTransfer(null); else link.setTransfer(null, only); },
   };
 }
+
+/** Every dialer of a place: the first link's own (`first`), and one for each other place it asks, kept in `others` by
+ * that place's key. */
+export function createDialers(link: BotLink, first: Dialer, others = new Map<string, Dialer>(), options: Omit<DialerOptions, "link" | "peer" | "target" | "sleeps"> = {}) {
+  /** The dialer that asks `peer`, made when first wanted; null where this place does not ask it. */
+  const of = (peer: string): Dialer | null => {
+    if (peer === link.cloudPeer()) return first;
+    const asked = link.dials().find((one) => one.peer === peer);
+    if (!asked) return null;
+    let one = others.get(peer);
+    if (!one) { one = createDialer({ ...options, link, peer, target: () => link.targetOf(peer), sleeps: asked.cloud }); others.set(peer, one); }
+    return one;
+  };
+  return {
+    of,
+    /** Dialers whose link ended are closed. */
+    tidy(): void { for (const [peer, one] of others) if (link.roleOf(peer) !== "dialer" || peer === link.cloudPeer()) { one.close(); others.delete(peer); } },
+    /** Once the server is up: a Cloud is left alone until the app says it is awake; any other place is asked at once. */
+    start(): void { for (const { peer } of link.dials()) of(peer)?.start({ gentle: true }); },
+    close(): void { for (const one of others.values()) one.close(); others.clear(); },
+  };
+}
+export type Dialers = ReturnType<typeof createDialers>;

@@ -2,13 +2,18 @@
 // loopback port inside the box is bridged to. Like the browser's SOCKS gate (server/browser/egress/gate.ts) it resolves
 // names itself and connects only to public addresses, so a bot's shell reaches neither this server's loopback routes,
 // the local network, the cloud metadata service nor Fly's private network, whatever name it uses.
+// Security: a site a team's admin listed for a network connector (server/network-connectors.ts) goes down that connector
+// before any name is resolved here, and never anywhere else: while the connector is away it is refused, not sent out to
+// the internet, where the same name could be someone else's.
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import type { Duplex } from "node:stream";
+import { duplexPair, type Duplex } from "node:stream";
 
+import type { LinkOpened, LinkStream } from "../device-links.ts";
 import { connectChecked, resolveTarget, type ResolvedAddress } from "../browser/egress/gate.ts";
 import { refusalFor, type EgressRules } from "../browser/egress/policy.ts";
 import { guardedHandler } from "./broker-headers.ts";
+import type { NetworkRoute } from "../network-route.ts";
 
 export interface EgressGateOptions {
   socketPath: string;
@@ -18,6 +23,8 @@ export interface EgressGateOptions {
   onRefusal?(target: { host: string; port: number }, reason: string): void;
   /** How long a CONNECT waits for the destination to answer before a 502. */
   connectTimeoutMs?: number;
+  /** The team's own network, for the sites its admins listed; null for every other site. */
+  upstream?(target: { host: string; port: number }): NetworkRoute | null;
 }
 
 const CONNECT_TIMEOUT_MS = 20_000;
@@ -40,6 +47,13 @@ export const BOX_EGRESS_RULES: EgressRules = {
 export const boxRefusal = (target: { host: string; port: number }, addresses: readonly ResolvedAddress[]) => refusalFor(target, addresses, BOX_EGRESS_RULES);
 
 const HOP_BY_HOP = new Set(["proxy-connection", "proxy-authorization", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade"]);
+
+/** Why a listed site was not reached through its connector, as the answer's status and one line. */
+function unreached(name: string, opened: Exclude<LinkOpened, LinkStream>): [number, string] {
+  if ("refused" in opened) return [403, `The "${name}" network connector doesn't allow this site in its own list.`];
+  if ("failed" in opened) return [502, `The "${name}" network connector could not connect to this site inside its network (${opened.failed}).`];
+  return [503, `The "${name}" network connector is offline, so this site inside the team's network can't be reached now.`];
+}
 
 function parseConnectTarget(raw: string | undefined): { host: string; port: number } | null {
   if (!raw) return null;
@@ -84,6 +98,24 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
       return;
     }
     const target = { host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port || 80) };
+    const through = options.upstream?.(target) ?? null;
+    if (through) {
+      const opened = await through.open(target).catch((): LinkOpened => ({ gone: true }));
+      if (req.socket.destroyed) { if ("join" in opened) opened.cancel(); return; }
+      if (!("join" in opened)) { const [status, line] = unreached(through.name, opened); res.writeHead(status, { "content-type": "text/plain" }).end(`${line}\n`); return; }
+      const [mine, theirs] = duplexPair();
+      opened.join(theirs);
+      const headers: Record<string, string | string[]> = {};
+      for (const [name, value] of Object.entries(req.headers)) if (value !== undefined && !HOP_BY_HOP.has(name)) headers[name] = value;
+      const upstream = track(httpRequest({ host: target.host, port: target.port, method: req.method, path: `${url.pathname}${url.search}`, headers, agent: false, createConnection: () => mine }, (answer) => {
+        res.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.pipe(res);
+      }));
+      res.on("close", () => { if (!res.writableFinished) upstream.destroy(); });
+      upstream.on("error", () => { if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" }).end("The connection failed.\n"); else res.destroy(); });
+      req.pipe(upstream);
+      return;
+    }
     const verdict = await check(target);
     if (req.socket.destroyed) return;
     if ("refused" in verdict) { res.writeHead(403, { "content-type": "text/plain" }).end(`Blocked by the box's network gate: ${verdict.refused}.\n`); return; }
@@ -105,6 +137,19 @@ export function openBoxEgressGate(options: EgressGateOptions): Promise<BoxEgress
   server.on("connect", async (req: IncomingMessage, client: Duplex, head: Buffer) => {
     const target = parseConnectTarget(req.url);
     if (!target) { client.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"); return; }
+    const through = options.upstream?.(target) ?? null;
+    if (through) {
+      const opened = await through.open(target).catch((): LinkOpened => ({ gone: true }));
+      if (client.destroyed) { if ("join" in opened) opened.cancel(); return; }
+      if (!("join" in opened)) {
+        const [status, line] = unreached(through.name, opened);
+        client.end(`HTTP/1.1 ${status} ${status === 403 ? "Forbidden" : status === 503 ? "Service Unavailable" : "Bad Gateway"}\r\nX-Omb-Network: ${encodeURIComponent(line)}\r\nConnection: close\r\n\r\n`);
+        return;
+      }
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      opened.join(client, head.length ? [head] : []);
+      return;
+    }
     const verdict = await check(target);
     if (client.destroyed) return;
     if ("refused" in verdict) { client.end(`HTTP/1.1 403 Forbidden\r\nX-Omb-Blocked: ${verdict.refused}\r\nConnection: close\r\n\r\n`); return; }

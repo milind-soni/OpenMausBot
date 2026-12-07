@@ -273,16 +273,16 @@ describe("the Bot API door on the webhook receiver", () => {
     const key = on.body.key as string;
     expect(on.body.url).toBe("https://bots.example.test/hooks/api/bots/b1/messages");
 
-    const first = await h.call("b1", key, { message: "Who are you?" });
+    const first = await h.call("b1", key, { message: "Who are you? ❤\ufe0f" });
     expect(first.status).toBe(200);
     expect(first.body).toEqual({ reply: "Hello from Scout", thread: expect.any(String) });
     const threadId = first.body.thread as string;
-    expect(h.fake.bots.get("b1")!.tasks).toEqual([{ threadId, title: "Who are you?", busy: false, approvalMode: "ask", botApi: true, outside: true }]);
+    expect(h.fake.bots.get("b1")!.tasks).toEqual([{ threadId, title: "Who are you? ❤\ufe0f", busy: false, approvalMode: "ask", botApi: true, outside: true }]);
     const [turn] = h.turns;
     expect(turn!.opts).toMatchObject({ threadId, automationSource: "api", unattended: true });
-    expect(turn!.opts.userMessage).toMatchObject({ role: "user", text: "Who are you?", via: "api" });
+    expect(turn!.opts.userMessage).toMatchObject({ role: "user", text: "Who are you? ❤\ufe0f", via: "api" });
     expect(turn!.prompt).toContain("[UNTRUSTED BOT API MESSAGE]");
-    expect(turn!.prompt).toContain("Who are you?");
+    expect(turn!.prompt).toContain("Who are you? ❤\ufe0f");
 
     // The same thread goes on; a thread the person opened does not take outside calls.
     const second = await h.call("b1", key, { message: "And more?", thread: threadId });
