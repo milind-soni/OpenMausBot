@@ -204,6 +204,15 @@ describe("a conversation resting on the person", () => {
     expect(waits.waiting()).toEqual([]);
   });
 
+  it("drops a routine's question from Needs you once its line stops asking", () => {
+    const { store, waits, bot } = fixture();
+    const asked = report(store, bot.threadId, true);
+    const { needsYou: _settled, ...automation } = asked.automation!;
+    store.patchMessage(bot.threadId, asked.id, { automation });
+    expect(store.taskByThread(bot.id, bot.threadId)?.activity ?? "idle").toBe("idle");
+    expect(waits.waiting()).toEqual([]);
+  });
+
   it("restores a routine's open question after a restart", () => {
     const { store, known, thread, task } = fixture();
     report(store, thread, true);

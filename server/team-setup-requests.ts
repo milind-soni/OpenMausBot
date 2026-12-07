@@ -43,17 +43,24 @@ const planSchema = z.object({
   ])).min(1).max(MAX_SETUP_BOTS, `Review at most ${MAX_SETUP_BOTS} bots in one setup`),
 }).strict();
 
-function takenKeys(path: readonly PropertyKey[]): string {
+/** The keys the object at `path` takes; undefined below the levels a call spells out. */
+function takenKeys(path: readonly PropertyKey[]): string | undefined {
   const last = path.at(-1);
   if (last === "fields") return Object.keys(fieldsSchema.shape).join(", ");
   if (last === "modelSelection") return "instanceId, model, effort, variant";
-  return path.length ? "action, key (create) or botId (update), fields" : Object.keys(planSchema.shape).join(", ");
+  if (path.length === 2 && path[0] === "operations") return "action, key (create) or botId (update), fields";
+  return path.length ? undefined : Object.keys(planSchema.shape).join(", ");
 }
 
+/** The first problem with where it is, so a model shown only a shortened schema can still correct its call. A wrong or
+ * missing value names what the object it belongs in (or, for fields and modelSelection, the object itself) takes. */
 function planProblem(error: z.ZodError): string {
   const issue = error.issues[0];
-  if (issue?.code !== "unrecognized_keys") return issue?.message ?? "Invalid team setup";
-  return `${issue.path.length ? `${issue.path.map(String).join(".")}: ` : ""}${issue.message}. It takes ${takenKeys(issue.path)}.`;
+  if (!issue) return "Invalid team setup";
+  const where = issue.path.length ? `${issue.path.map(String).join(".")}: ` : "";
+  const keys = issue.code === "unrecognized_keys" ? takenKeys(issue.path)
+    : issue.code === "invalid_union" || issue.code === "invalid_type" ? takenKeys(issue.path) ?? takenKeys(issue.path.slice(0, -1)) : undefined;
+  return `${where}${issue.message}${keys ? `. It takes ${keys}.` : ""}`;
 }
 
 export class TeamSetupError extends Error {
