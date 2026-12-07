@@ -1,5 +1,6 @@
-# Maintainer review is required on the open-core boundary, the cloud seam and
-# the licensing files. Enforced when the ruleset requires code-owner review.
+# Maintainer review is required on the open-core boundary, the cloud seam, the
+# licensing files, and the inputs that decide what ships and how it is verified.
+# Enforced when the ruleset requires code-owner review.
 /enterprise/                    @milind-soni
 /server/enterprise.ts           @milind-soni
 /server/enterprise.test.ts      @milind-soni
@@ -10,3 +11,11 @@
 /LICENSING.md                   @milind-soni
 /CLA.md                         @milind-soni
 /.github/                       @milind-soni
+# The image and the package's contents, and the installer and release gate that
+# put them in people's hands.
+/Dockerfile                     @milind-soni
+/compose.yaml                   @milind-soni
+/electron-builder.yml           @milind-soni
+/deploy/                        @milind-soni
+/scripts/release-ci.mjs         @milind-soni
+/scripts/ci-scope.mjs           @milind-soni
