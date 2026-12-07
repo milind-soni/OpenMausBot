@@ -1,0 +1,129 @@
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import { afterEach, expect, it, vi } from "vitest";
+import type { ProviderInstance } from "../contracts.ts";
+import { applyClaudeInject, encodeInjectId, localHost, withLocalContext } from "./local-inject.ts";
+import { forgetServedModels } from "./ollama-context.ts";
+
+const servers: Server[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  forgetServedModels();
+  for (const server of servers.splice(0)) {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+async function fixture() {
+  const model = "fixture:latest";
+  const state = { context: 65_536 as number | null, pinned: undefined as number | undefined, fail: false };
+  const requests: string[] = [];
+  const created: Array<{ model: string; parameters: { num_ctx: number } }> = [];
+  const server = createServer(async (req, res) => {
+    requests.push(req.url!);
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    res.setHeader("content-type", "application/json");
+    if (state.fail) return void res.writeHead(503).end("{}");
+    if (req.url === "/api/show") return void res.end(JSON.stringify({
+      model_info: { "fixture.context_length": 65_536 },
+      parameters: state.pinned === undefined ? "" : `num_ctx ${state.pinned}`,
+    }));
+    if (req.url === "/api/ps") return void res.end(JSON.stringify({
+      models: state.context === null ? [] : [{ name: model, context_length: state.context }],
+    }));
+    if (req.url === "/api/tags") return void res.end(JSON.stringify({ models: [{ name: model, size: 1024 ** 3 }] }));
+    if (req.url === "/api/create") {
+      created.push(JSON.parse(body));
+      return void res.end('{"status":"success"}');
+    }
+    res.writeHead(404).end("{}");
+  });
+  servers.push(server);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no fixture port");
+  const origin = localHost("ollama")!.baseUrl.replace(/\/v1$/, "");
+  const networkFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", ((input, init) => {
+    const url = new URL(String(input));
+    expect(url.origin).toBe(origin);
+    url.port = String(address.port);
+    return networkFetch(url, init);
+  }) as typeof fetch);
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const sent: Array<{ model: string | null; window: number }> = [];
+  const instance = withLocalContext({ adapter: {
+    sendTurn: async (input: { model?: string }) => {
+      const env: Record<string, string | undefined> = {};
+      const chosen = applyClaudeInject(env, input.model);
+      sent.push({ model: chosen.model, window: Number(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS) });
+      return { turnId: "fixture-turn" };
+    },
+  } } as unknown as ProviderInstance);
+  return {
+    state, requests, created, sent, model,
+    later: () => { now += 61_000; },
+    turn: () => instance.adapter.sendTurn({ threadId: "fixture-thread", text: "Continue", model: encodeInjectId("ollama", model) }),
+  };
+}
+
+it.each([null, 4_096])("refreshes the injected model after its running context becomes %s", async (context) => {
+  const f = await fixture();
+  await f.turn();
+  expect(f.sent[0]).toEqual({ model: f.model, window: 65_536 });
+  f.state.context = context;
+  const before = f.requests.length;
+  await f.turn();
+  expect(f.requests).toHaveLength(before);
+  f.later();
+  await f.turn();
+  expect(f.created).toHaveLength(1);
+  expect(f.sent[2]).toEqual({ model: f.created[0]!.model, window: f.created[0]!.parameters.num_ctx });
+  expect(f.sent[2]!.model).toMatch(/-omb-\d+k$/);
+});
+
+it("picks up a changed explicit Modelfile window before the next injected turn", async () => {
+  const f = await fixture();
+  f.state.pinned = 32_768;
+  await f.turn();
+  f.state.pinned = 16_384;
+  f.later();
+  await f.turn();
+  expect(f.sent).toEqual([{ model: f.model, window: 32_768 }, { model: f.model, window: 16_384 }]);
+  expect(f.created).toEqual([]);
+});
+
+it("keeps the failure backoff when rechecking an original model", async () => {
+  const f = await fixture();
+  await f.turn();
+  f.state.fail = true;
+  f.later();
+  await f.turn();
+  const failedAt = f.requests.length;
+  expect(failedAt).toBeGreaterThan(3);
+  await f.turn();
+  expect(f.requests).toHaveLength(failedAt);
+  f.state.fail = false;
+  f.state.context = null;
+  f.later();
+  await f.turn();
+  expect(f.created).toHaveLength(1);
+});
+
+it("retains a generated context name when a later existence check finds a busy server", async () => {
+  const f = await fixture();
+  f.state.context = null;
+  await f.turn();
+  const initial = f.sent[0];
+  f.state.fail = true;
+  f.later();
+  await f.turn();
+  expect(f.sent[1]).toEqual(initial);
+  expect(f.created).toHaveLength(1);
+  expect(f.requests.at(-1)).toBe("/api/show");
+});
