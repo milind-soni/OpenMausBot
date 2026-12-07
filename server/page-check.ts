@@ -128,12 +128,20 @@ export async function checkPage(input: {
 
 /** The widths a page in the reply is measured at before it is shown, phone to the widest reply. T3 Code measures at
  * these too (HTML_RENDER_MEASURE_WIDTHS, MIT), so a frame opens at its page's height for its width, before the page
- * has loaded: nothing under it moves when it arrives. */
-export const PAGE_MEASURE_WIDTHS = [320, 375, 430, 520, 640, 728, 860] as const;
+ * has loaded: nothing under it moves when it arrives. 760 is the reply column's own width on a desktop, where a page
+ * between two measured widths could be a pixel off. */
+export const PAGE_MEASURE_WIDTHS = [320, 375, 430, 520, 640, 728, 760, 860] as const;
 /** The longest one measure may take, a Chrome start included. */
 export const PAGE_MEASURE_LIMIT_MS = 8_000;
+/** The height the page's helper will report in the reply: the document's own box with its height freed, rounded up
+ * (scrollHeight rounds, so a 207.4 px page would open a pixel short and then grow). */
+const REPORTED_HEIGHT = `(() => { const boxes = [document.documentElement, document.body].filter(Boolean); const saved = boxes.map((b) => b.style.cssText);
+  for (const b of boxes) { b.style.setProperty("height", "max-content", "important"); b.style.setProperty("min-height", "0", "important"); b.style.setProperty("max-height", "none", "important"); }
+  const height = Math.ceil(document.documentElement.getBoundingClientRect().height);
+  boxes.forEach((b, i) => { b.style.cssText = saved[i]; });
+  return height; })()`;
 /** Once loaded: fonts in, then two frames, so what is measured is what is drawn. */
-const DRAWN_HEIGHT = `document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(${HEIGHT})))))`;
+const DRAWN_HEIGHT = `document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(${REPORTED_HEIGHT})))))`;
 
 /** The page's content height at each width, as [width, height] pairs, smallest width first: loaded once in one tab of
  * the warm Chrome (a background tab draws no frames), then made each width in turn, as the reply's frame is when the

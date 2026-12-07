@@ -139,7 +139,7 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
     const started = performance.now();
     const heights = await measurePage({ executablePath: CHROME!, srcdoc: page });
     const took = performance.now() - started;
-    expect(heights.map(([width]) => width)).toEqual([320, 375, 430, 520, 640, 728, 860]);
+    expect(heights.map(([width]) => width)).toEqual([320, 375, 430, 520, 640, 728, 760, 860]);
     for (const [, height] of heights) expect(height).toBeGreaterThan(160);
     expect(took).toBeLessThan(2_000);
   }, 120_000);
