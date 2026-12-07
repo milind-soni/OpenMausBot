@@ -92,7 +92,7 @@ import {
   doubleEnterSteersQueue,
   roomSteersQueued,
 } from "./ComposerQueuedMessages";
-import { skillAuthoringEnabled } from "@/lib/feature-flags";
+import { skillAuthoringEnabled, skillReviewEnabled } from "@/lib/feature-flags";
 import { departmentChoices, mentionChoicesForQuery, mentionQueryAt, teamDepartmentChoices } from "@/lib/mentions"; import { mentionPicksFor, restoreMentionPicks } from "@/lib/mention-picks";
 import { serializeThreadRefs, threadTokenFromPaste, threadTokenSpacing } from "@/lib/thread-refs";
 import {
@@ -320,7 +320,7 @@ export function Composer({
   const locale = activeLocale();
   const slashSkills = useSlashSkills(group || isPlaceId(bot?.id) ? undefined : bot?.id, threadId, Boolean(slash) && slash?.start !== dismissedSlashAt);
   const canLearn = skillAuthoringEnabled(state.config) && !isPlaceId(bot?.id) &&
-    (group ? (members ?? []).some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot));
+    (group ? (members ?? []).some((member) => supportsAgents(state.instances, member)) : supportsAgents(state.instances, bot)), canRefine = !group && skillReviewEnabled(state.config);
   const commandCandidates = useMemo(() => {
     if (!slash || slash.start === dismissedSlashAt) return [];
     const available: ComposerSlashCommand[] = [];
@@ -345,12 +345,12 @@ export function Composer({
       label: "/setup",
       description: t("composer.command.setupDesc"),
     }, { kind: "command", id: "burst", label: "/burst", description: t("composer.command.burstDesc") });
-    if (builtIns && forkOwnerId) available.push({ kind: "command", id: "fork", label: "/fork", description: t("composer.command.forkDesc") }); if (builtIns && side.available) available.push({ kind: "command", id: "btw", label: "/btw", description: t("composer.command.btwDesc"), aliases: SIDE_QUESTION_ALIASES });
+    if (builtIns && forkOwnerId) available.push({ kind: "command", id: "fork", label: "/fork", description: t("composer.command.forkDesc") }); if (builtIns && side.available) available.push({ kind: "command", id: "btw", label: "/btw", description: t("composer.command.btwDesc"), aliases: SIDE_QUESTION_ALIASES }); if (builtIns && canRefine) available.push({ kind: "command", id: "refine", label: "/refine", description: t("chat.reviewNow") });
     if (builtIns && threadCommandAvailable && bot) available.push(...conversationCommands(startedThread));
     available.push(...skillSlashCommands(slashSkills).filter((command) => !available.some((builtIn) => builtIn.id === command.id)));
     return available.filter((command) => slashCommandMatches(command, slash.query))
       .sort((a, b) => Number(b.id === slash.query.toLowerCase()) - Number(a.id === slash.query.toLowerCase()));
-  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, canLearn, state.instances, locale, slashSkills, forkOwnerId, side.available]);
+  }, [slash, dismissedSlashAt, group, bot, threadCommandAvailable, startedThread, canLearn, state.instances, locale, slashSkills, forkOwnerId, side.available, canRefine]);
   const commandPickerOpen = commandCandidates.length > 0;
 
   const mention = mentionQueryAt(text, caret); const teammates = useTeammates(); const viewer = useViewerEmail();
