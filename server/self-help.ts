@@ -96,18 +96,19 @@ export function pageParts(text: string, topic: string, limit = ABOUT_PAGE_CHARS)
     .filter((part) => part.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
   const kept: typeof ranked = [];
   const best = ranked[0];
-  const room = best && best.score > hits(wanted, opening.slice(0, limit)) ? limit - Math.min(best.section.length, limit / 2) : limit;
+  const room = best && best.score > hits(wanted, opening.slice(0, limit)) ? limit - 1 - Math.min(best.section.length, limit / 2) : limit;
   // Cut at a paragraph break only to leave a section room: an opening that answers best keeps its first `limit`
   // characters, since a long table row would otherwise go back to the paragraph before the table.
   const head = room < limit && opening.length > room ? sectionStart(opening, room) : opening.slice(0, limit);
   let size = head.length;
+  // Each kept section costs its length plus the newline that joins it on.
   for (const part of ranked) {
-    if (size + part.section.length > limit) {
+    if (size + 1 + part.section.length > limit) {
       if (kept.length || limit - size < 200) continue;
       part.section = sectionStart(part.section, limit - size - 1);
     }
     kept.push(part);
-    size += part.section.length;
+    size += 1 + part.section.length;
   }
   if (!kept.length && !ranked.length) return withoutLinks(text).slice(0, limit).trim();
   return [head, ...kept.sort((a, b) => a.index - b.index).map((part) => part.section)].join("\n").trim();

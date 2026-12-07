@@ -99,6 +99,16 @@ describe("about with a topic", () => {
     expect(withoutLinks("a\r\nb\r\n\r\nc")).toBe("a\nb\n\nc");
   });
 
+  it("counts the newline that joins each section in the limit", () => {
+    const opening = `# Memory\n${"a".repeat(2_990)}`;
+    const text = pageParts(`${opening}\n## Upkeep\n${"b".repeat(2_991)}`, "upkeep");
+    expect(text.startsWith(opening)).toBe(true);
+    expect(text).toContain("## Upkeep");
+    expect(text.length).toBeLessThanOrEqual(ABOUT_PAGE_CHARS);
+    const two = pageParts(`${opening}\n## Upkeep\n${"b".repeat(1_490)}\n## Upkeep two\n${"c".repeat(1_490)}`, "upkeep");
+    expect(two.length).toBeLessThanOrEqual(ABOUT_PAGE_CHARS);
+  });
+
   it("gives the opening of a matching section too long to pass on whole", () => {
     const page = `# Memory\nIntro.\n\n## Memory upkeep\nUpkeep tidies memory each night.\n\n${"Upkeep detail. ".repeat(600)}\n\n## Other\nUnrelated.`;
     const text = pageParts(page, "memory upkeep");
