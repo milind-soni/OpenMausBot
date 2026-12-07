@@ -80,7 +80,7 @@ describe("the window frame's top bar", () => {
   it("leaves the rail's button to Simple's sidebar while its corner is on screen", async () => {
     await mount(createElement(WindowFrameBar, { railInSidebar: true }));
     expect(bar()!.querySelector("[data-rail-toggle]")).toBeNull();
-    expect([...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Settings"]);
+    expect([...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")), "Back and Forward stay: the sidebar shows its own only when there is no frame bar").toEqual(["Back", "Forward", "Settings"]);
   });
 
   it("spans the window under its rail, so the place it names sits in the window's middle with equal sides", async () => {
