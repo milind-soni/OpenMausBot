@@ -45,7 +45,7 @@ import { MentionTextarea } from "./MentionTextarea"; import { useSuggestedReply 
 import { ComposerAttachments, localPathForFile, pathForFile } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
 import { requeueFileComments, takePointedChips, useFileComments } from "@/lib/pointed-chips";
-import { pictureStillPicked, takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks";
+import { picturesForSend, takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks";
 import { openPageFor } from "@/lib/open-page";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { ComposerAdvancedTools } from "./ComposerAdvancedTools";
@@ -524,11 +524,8 @@ export function Composer({
         imageSlots: imageSlotsLeft(attachments), imageBytes: imageBytesLeft(attachments),
       });
       added = keep ? taken.filter(keep) : taken; discardUnplacedAttachments(taken.filter((each) => !added.includes(each)));
-      if (added.length) addAttachments(added);
-      if (notice) setAttachmentNotice(notice);
-    } finally {
-      changeDraftAttachmentPending(draftId, false);
-    }
+      if (added.length) addAttachments(added); if (notice) setAttachmentNotice(notice);
+    } finally { changeDraftAttachmentPending(draftId, false); }
     refocusInput(escapesBefore);
     return added;
   };
@@ -592,10 +589,8 @@ export function Composer({
       return;
     }
     const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
-    // A goal, or the first message of a new conversation, carries none of this one's browser picks, so each picked picture
-    // waits beside its pick for the next message here.
-    const leftPictures = bot && !group && (effectiveChannelMode === "goal" || sentThread !== threadId) ? attachments.filter((each) => each.kind === "image" && pictureStillPicked(threadId, each.name)) : [];
-    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), attachments.filter((each) => !leftPictures.includes(each)));
+    const { sent: sentAttachments, left: leftPictures } = picturesForSend(threadId, attachments, !bot || Boolean(group) || (effectiveChannelMode !== "goal" && sentThread === threadId));
+    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), sentAttachments);
     if (!composed && !commentsQueued) return;
     stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
@@ -606,7 +601,7 @@ export function Composer({
       sendId: restoredSendId(sentDraftId) ?? randomUuid(),
       text: freshPrompt || text,
       requestText: body,
-      attachments: sentThread === threadId ? [...attachments] : attachments.filter((each) => !leftPictures.includes(each)),
+      attachments: sentThread === threadId ? [...attachments] : sentAttachments,
       reply: sentThread === threadId ? replyTo ?? null : null,
       replyToId: sentThread === threadId ? replyTo?.id : undefined,
       threadId: sentThread,

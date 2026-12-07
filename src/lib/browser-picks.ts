@@ -70,6 +70,13 @@ export function removeBrowserPick(threadId: string, id: string): BrowserPickChip
  * being added is dropped. */
 export const pictureStillPicked = (threadId: string, name: string): boolean => browserPicksFor(threadId).some((pick) => pick.picture === name);
 
+/** A goal, or the first message of a new conversation, carries none of this one's browser picks, so each picked picture
+ * waits beside its pick for the next message here. Returns what the message sends and what stays in the box. */
+export function picturesForSend<A extends Attachment>(threadId: string, attachments: readonly A[], carriesPicks: boolean): { sent: A[]; left: A[] } {
+  const left = carriesPicks ? [] : attachments.filter((each) => each.kind === "image" && pictureStillPicked(threadId, each.name));
+  return { sent: attachments.filter((each) => !left.includes(each)), left };
+}
+
 /** The message box's side of a pick's picture: it takes the picture as if the person picked it, unless the pick's chip
  * was removed while the picture was on its way, and tells the pick which pictures it took. */
 export function usePickPictureIntake(draftId: string, threadId: string,
