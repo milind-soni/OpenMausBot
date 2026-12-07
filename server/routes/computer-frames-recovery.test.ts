@@ -14,10 +14,15 @@ import type { RemoteComputerProvider } from "./config.ts";
 
 vi.mock("./table.ts", () => import("./pass.ts"));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("Team map after a provider settings change", () => {
   it.each([false, true])("resumes inventory and frames after a paused read (previous listing: %s)", async (previouslyListed) => {
+    // Keep HTTP and Promise scheduling real; capture only on the explicit ticks below.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
     const transitions = new Set<RemoteComputerProvider>();
     const list = vi.spyOn(boat, "listManagedBoats").mockResolvedValue({
@@ -58,6 +63,7 @@ describe("Team map after a provider settings change", () => {
       await read();
       await frames.refresh();
       expect((await read()).available).toBe(false);
+      frames.tick();
       expect(list).not.toHaveBeenCalled();
       expect(capture).not.toHaveBeenCalled();
 
