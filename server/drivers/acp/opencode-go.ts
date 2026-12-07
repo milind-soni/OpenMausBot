@@ -26,7 +26,7 @@ import {
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
-import { unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
+import { modelReadFailed, unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
 import { execCliBoxed } from "../../procs.ts";
@@ -312,8 +312,12 @@ export async function discoverOpenCodeModels(
     catalog = pricedCatalog(metadata.options, metadata);
   }
   if (!catalog) {
+    // Neither probe answered: the earlier list stands in, marked so a caller waiting on an edit reads again later.
     const previous = lastSuccessfulCatalog.get(cli);
-    return previous ? { ...previous } : NO_MODELS;
+    const stoodIn = previous ? { ...previous } : { ...NO_MODELS };
+    modelReadFailed(stoodIn);
+    unconfirmedModelCatalog(stoodIn);
+    return stoodIn;
   }
   const previous = lastSuccessfulCatalog.get(cli);
   if (previous) catalog = withHeldGoModels(catalog, previous, environment);

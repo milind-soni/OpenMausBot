@@ -382,6 +382,128 @@ describe("startup model catalogs", () => {
     }
   });
 
+  it("does not let a read that began before an opencode.json edit stand for that edit", async () => {
+    seedBots();
+    const instanceId = "opencode-live-overlap";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const modelId = "bailian/qwen4-max";
+    const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
+    const gate = deferredCatalog();
+    let calls = 0;
+    // The first fresh read is held open; it answers with the list from before the edit.
+    const loadCatalog = vi.fn(async (_environment: unknown, _cli: unknown, options?: { refresh?: boolean }) => {
+      if (!options?.refresh) return CACHED;
+      calls += 1;
+      return calls === 1 ? gate.promise : withNew;
+    });
+    const driver = createOpenCodeDriver(loadCatalog as never, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-overlap-"));
+    const registry = new ProviderRegistry([driver]);
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = async () => (await registry.describe({ reuse: { ms: 60_000, changed() {} } })).find((row) => row.instanceId === instanceId)?.models;
+      const settingsRefresh = instance.refreshModels!();
+      await vi.waitFor(() => expect(calls).toBe(1));
+      // Edited after the held read began, as a real save is.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      writeFileSync(configPath, JSON.stringify({ provider: { bailian: { models: { "qwen4-max": {} } } } }));
+      const picker = listed();
+      gate.release(CACHED);
+      await settingsRefresh;
+      expect((await picker)?.options.map(({ id }) => id)).toContain(modelId);
+      expect(calls).toBe(2);
+    } finally {
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("reads an edited opencode.json again after the retry wait when the first read failed, without another edit", async () => {
+    seedBots();
+    const instanceId = "opencode-live-retry";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const modelId = "bailian/qwen4-max";
+    const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
+    let failing = true;
+    const loadCatalog = vi.fn(async () => {
+      if (failing) throw new Error("OpenCode did not list its models in time");
+      return withNew;
+    });
+    let clock = Date.now();
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [], now: () => clock });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-retry-"));
+    const registry = new ProviderRegistry([driver]);
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = async () => (await registry.describe({ reuse: { ms: 60_000, changed() {} } })).find((row) => row.instanceId === instanceId)?.models;
+      writeFileSync(configPath, JSON.stringify({ provider: { bailian: { models: { "qwen4-max": {} } } } }));
+      expect((await listed())?.options.map(({ id }) => id)).not.toContain(modelId);
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+      // Within the retry wait the failed edit is not read again on every list.
+      await listed();
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+      failing = false;
+      clock += 61_000;
+      expect((await listed())?.options.map(({ id }) => id)).toContain(modelId);
+      expect(loadCatalog).toHaveBeenCalledTimes(2);
+      await listed();
+      expect(loadCatalog).toHaveBeenCalledTimes(2);
+    } finally {
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("lists an unchanged opencode.json from the saved list without waiting for a start-up read still running", async () => {
+    seedBots();
+    const instanceId = "opencode-live-unchanged";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - STARTUP_MODEL_CACHE_FRESH_MS - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const loadCatalog = vi.fn(async () => CACHED);
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-unchanged-"));
+    const registry = new ProviderRegistry([driver]);
+    const release = holdUntilFirstEngineRead();
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      expect(instance.startupModelRefresh).toEqual(expect.any(Promise));
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const rows = registry.describe({ reuse: { ms: 60_000, changed() {} } });
+      expect(await settledSoon(rows)).toBe(true);
+      expect((await rows).find((row) => row.instanceId === instanceId)?.models).toEqual(CACHED);
+      expect(loadCatalog).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
   it("still waits for discovery on the first run, when nothing is cached", async () => {
     const gate = deferredCatalog();
     const { driver } = slowDriver(gate.promise);

@@ -673,6 +673,8 @@ export interface ProviderInstance {
   readonly refreshModels?: () => Promise<void>;
   /** Awaited before this instance's model list is sent, so a catalog it refreshes is the one the caller reads. */
   prepareModelList?(): Promise<void>;
+  /** When the model read under way began, or else when the last one began. */
+  readonly modelReadBeganAt?: () => number | undefined;
   /** Set while the last run's catalog is still refreshing; a turn awaits it, listen does not. */
   readonly startupModelRefresh?: Promise<void>;
   /** Optional first-party runtime installation and account setup. */

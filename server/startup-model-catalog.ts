@@ -89,6 +89,17 @@ export function unconfirmedModelCatalog(catalog: ModelCatalog): void {
   unconfirmed.add(catalog);
 }
 
+const failedReads = new WeakSet<ModelCatalog>();
+
+/** The list a read answered with is not the engine's current one: the read failed and an earlier list (or none) stood in. */
+export function modelReadFailed(catalog: ModelCatalog): void {
+  failedReads.add(catalog);
+}
+
+export function modelReadHasFailed(catalog: ModelCatalog): boolean {
+  return failedReads.has(catalog);
+}
+
 export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;

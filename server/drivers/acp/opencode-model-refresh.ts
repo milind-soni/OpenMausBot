@@ -5,7 +5,7 @@ import { openCodeModelId } from "../../../shared/opencode-model-id.ts";
 import { writeFileAtomic } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
-import { readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
+import { modelReadHasFailed, readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
 import { declareOpenCodeModels } from "./opencode-typed-model.ts";
 
 export interface LiveModelList {
@@ -172,54 +172,89 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
   const now = schedule.now ?? Date.now;
   const everyMs = schedule.everyMs ?? OPENCODE_MODEL_REFRESH_MS;
   let disposed = false;
+  /** Config mtime the catalog in hand was read with: the saved list's checkedAt (stamped when its read began) first. */
   let covered: number | null = null;
-  let inflight: Promise<void> | null = null;
+  /** The read under way, and the config mtime seen when it began. */
+  let inflight: { done: Promise<void>; seen: number } | null = null;
   let retryAt = 0;
 
   const mtime = () => schedule.configMtimeMs?.() ?? Number.NEGATIVE_INFINITY;
 
-  const remember = (seen: number) => {
-    if (covered === null || seen > covered) covered = seen;
+  const savedCheckedAt = () => {
+    const checkedAt = readStartupModelCacheEntry(instanceId)?.checkedAt;
+    return typeof checkedAt === "number" && checkedAt > 0 ? checkedAt : null;
   };
 
-  const refreshIfEdited = (): Promise<void> => {
-    if (disposed) return Promise.resolve();
-    if (inflight) return inflight;
-    const edited = mtime();
-    if (covered !== null && !(edited > covered)) return Promise.resolve();
-    if (now() < retryAt) return Promise.resolve();
-    const pending = (async () => {
-      if (instance.startupModelRefresh) await instance.startupModelRefresh.catch(() => {});
-      if (disposed) return;
-      const seen = mtime();
-      if (covered === null) {
-        const checkedAt = readStartupModelCacheEntry(instanceId)?.checkedAt ?? 0;
-        covered = checkedAt > 0 ? checkedAt : seen;
-      }
-      if (!(seen > covered) || now() < retryAt) return;
+  /** Moves `covered` up to the saved list's stamp, never down: an unconfirmed list is stamped 0. */
+  const syncCovered = () => {
+    const saved = savedCheckedAt();
+    if (saved !== null && (covered === null || saved > covered)) covered = saved;
+  };
+
+  /** When the read under way in the catalog began, if it began before `seen` was taken. */
+  const beganBefore = (seen: number) => {
+    const began = instance.modelReadBeganAt?.();
+    return began !== undefined && began < seen ? began : seen;
+  };
+
+  /** One fresh read. Once it returns, its catalog covers the config as it was when that read began (`seen`), unless
+   * the read failed. A fresh read already under way (Settings' Refresh) is shared, so the read may have begun earlier. */
+  const read = (seen: number): { done: Promise<void>; seen: number } => {
+    const entry = { seen, done: Promise.resolve() };
+    entry.done = (async () => {
+      let confirmed = false;
       try {
-        await instance.refreshModels?.();
-        covered = seen;
+        const pending = instance.refreshModels?.();
+        entry.seen = beganBefore(seen);
+        await pending;
+        confirmed = !modelReadHasFailed(instance.models);
+      } catch {}
+      if (inflight === entry) inflight = null;
+      if (confirmed) {
+        if (covered === null || entry.seen > covered) covered = entry.seen;
         retryAt = 0;
-      } catch {
-        retryAt = now() + CONFIG_REFRESH_RETRY_MS;
-      }
-    })().finally(() => {
-      if (inflight === pending) inflight = null;
-    });
-    inflight = pending;
-    return pending;
+      } else retryAt = now() + CONFIG_REFRESH_RETRY_MS;
+    })();
+    inflight = entry;
+    return entry;
+  };
+
+  /** Awaits `running`. When it began before `edited`, its catalog does not cover that edit: checks again, which reads
+   * once more unless the retry wait after a failed read is running. */
+  const followUp = async (running: { done: Promise<void>; seen: number }, edited: number): Promise<void> => {
+    await running.done;
+    if (running.seen < edited && !disposed) return refreshIfEdited();
+  };
+
+  const refreshIfEdited = async (): Promise<void> => {
+    if (disposed) return;
+    const edited = mtime();
+    syncCovered();
+    if (covered !== null && !(edited > covered)) return;
+    if (now() < retryAt) return;
+    const running = inflight;
+    if (running) return followUp(running, edited);
+    if (instance.startupModelRefresh) {
+      // The start-up read is not in `inflight`: judge it by when it began.
+      const startupSeen = beganBefore(edited);
+      await instance.startupModelRefresh.catch(() => {});
+      if (disposed) return;
+      // The start-up read may have saved a newer list.
+      syncCovered();
+      if (covered !== null && !(edited > covered)) return;
+      if (startupSeen < edited) return refreshIfEdited();
+      const started = inflight;
+      if (started) return followUp(started, edited);
+    }
+    if (now() < retryAt) return;
+    return followUp(read(mtime()), edited);
   };
 
   const refreshWhenDue = () => {
     if (disposed) return;
     if (now() - openCodeCatalogRefreshedAt(instanceId) >= everyMs) {
       if (inflight) return;
-      const seen = mtime();
-      const pending = Promise.resolve(instance.refreshModels?.()).then(() => remember(seen), () => undefined).finally(() => {
-        if (inflight === pending) inflight = null;
-      });
-      inflight = pending;
+      void read(mtime());
       return;
     }
     void refreshIfEdited();
