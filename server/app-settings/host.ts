@@ -200,6 +200,15 @@ export function createAppSettings(deps: AppSettingsDeps) {
     return "refusal" in taken ? taken : { value: { ...rest, avatarUrl: taken.avatarUrl }, stored: taken.avatarUrl };
   }
 
+  /** Says why the owner test refused, as set does. "shared", "service" and "unknown" keep the general words: a Team Cloud,
+   * where each person wears their own theme, answers "shared" for every turn. */
+  const themeRefusal = (turn: Turn): string => {
+    const said = "A theme changes only for the person who asked, in their own conversation.";
+    const why = notOwners(turn);
+    if (!why || why === "shared" || why === "service" || why === "unknown") return `${said} This turn was not started by them here, so nothing changed.`;
+    return `${said} Nothing changed. ${whyNotOwners(why, placePath("theme"))}`;
+  };
+
   /** A theme is the person's whose own message began the work, never a teammate's or a guest's. */
   async function theme(turn: Turn, body: Record<string, unknown>) {
     const themes = deps.themes;
@@ -207,7 +216,7 @@ export function createAppSettings(deps: AppSettingsDeps) {
     const bot = store.bot(turn.botId);
     if (!bot) return refuse(404, "This bot no longer exists.");
     const person = deps.guestDriven(turn.threadId) ? null : themes.person(turn);
-    if (!person) return refuse(403, "A theme changes only for the person who asked, in their own conversation. This turn was not started by them here, so nothing changed.");
+    if (!person) return refuse(403, themeRefusal(turn));
     if (body.action === "theme") return themes.overview(person, body.id);
     if (body.action === "theme_history") return themes.history(person);
     const asked = body.action === "set_theme" ? themes.wanted(person, body) : body.action === "undo_theme" ? themes.undo(person, body) : null;
