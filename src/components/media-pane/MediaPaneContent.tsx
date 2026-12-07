@@ -18,8 +18,9 @@ registerMediaSurface(VIEW_SURFACE);
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const ENTER_MS = 280;
 const LEAVE_MS = 170;
-/** Below this the pane's header keeps the title readable by folding copy, open and download into one menu. */
-const ROOMY_HEADER = 420;
+/** Below this the pane's header keeps the title readable by folding copy, open and download into one menu. The pane's
+ * default 400 px keeps the full row; its narrowest (360 px) folds. */
+const ROOMY_HEADER = 380;
 
 function reducedMotion(): boolean {
   return document.documentElement.dataset.reducedMotion === "true" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;

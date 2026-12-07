@@ -423,6 +423,10 @@ describe("an image in the chat", () => {
     await openBeside();
     const header = pane()!.querySelector("header")!;
     expect(header.querySelector("[aria-haspopup=menu]")).toBeNull();
+    // The pane's default width keeps every action in the row.
+    Object.defineProperty(header, "clientWidth", { value: 400, configurable: true });
+    await act(async () => { for (const read of resizes) read(); });
+    expect(header.querySelector("[aria-haspopup=menu]")).toBeNull();
     Object.defineProperty(header, "clientWidth", { value: 360, configurable: true });
     await act(async () => { for (const read of resizes) read(); });
     expect(header.querySelector("a[target=_blank]")).toBeNull();
