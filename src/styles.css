@@ -2289,6 +2289,15 @@ body {
 .chat-column {
   margin-inline: auto;
   max-width: var(--chat-column-max);
+  container-type: inline-size;
+  container-name: chat-column;
+}
+/* A thread beside the chat is narrower than Simple's 82px gutter, which would pin Wide and Full back to Standard. */
+@container chat-column (max-width: 720px) {
+  :root[data-chat-width="wide"] [data-chat-bubble="simple"],
+  :root[data-chat-width="full"] [data-chat-bubble="simple"] {
+    --chat-bubble-inset: 4%;
+  }
 }
 .chat-column-dock {
   margin-inline: auto;
@@ -2505,18 +2514,18 @@ body {
 }
 /* mascot arrives at the tail */
 @keyframes turn-mascot-in {
-  from { opacity: 0; transform: scale(0.82); }
+  from { opacity: 0; transform: scale(0.96); }
   to { opacity: 1; transform: scale(1); }
 }
 @keyframes turn-mascot-out {
   from { opacity: 1; transform: scale(1); }
-  to { opacity: 0; transform: scale(0.88); }
+  to { opacity: 0; transform: scale(0.96); }
 }
 /* the reply grows up from the mascot, staying on the left edge */
 @keyframes turn-answer-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.84);
+    transform: translateY(4px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -2525,15 +2534,15 @@ body {
 }
 .turn-mascot-in {
   transform-origin: 18px 18px;
-  animation: turn-mascot-in 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: turn-mascot-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .turn-mascot-out {
   transform-origin: 18px 18px;
-  animation: turn-mascot-out 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: turn-mascot-out 140ms ease-out both;
 }
 .turn-answer {
   transform-origin: 18px 100%;
-  animation: turn-answer-in 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: turn-answer-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @keyframes fade-in {
   from { opacity: 0; }

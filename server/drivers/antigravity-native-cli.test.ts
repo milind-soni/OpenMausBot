@@ -15,6 +15,7 @@ import { recordEvents } from "../testing/events.ts";
 import {
   antigravityCliSessionMode,
   antigravityLaunchArgs,
+  antigravitySteersWithPrompt,
   isValidAntigravityInitializeResult,
   prepareAntigravityProfile,
   validateAntigravityRuntime,
@@ -348,6 +349,15 @@ describe("starting the native CLI", () => {
   it("stays in default where the pinned runtime would be in yolo or auto_edit", () => {
     expect(["yolo", "auto_edit", "default", "plan"].map(antigravityCliSessionMode)).toEqual(["default", "default", "default", "plan"]);
   });
+
+  it("steers with a second prompt from 1.5.0 on, by the version initialize reports", () => {
+    const at = (version: unknown, name = "Antigravity ACP Server") => antigravitySteersWithPrompt({ agentInfo: { name, version } });
+    expect(["1.5.0", "1.5.25", "v1.6.0", "2.0.0"].map((version) => at(version))).toEqual([true, true, true, true]);
+    expect(["1.4.9", "test", "", undefined, 15, "agy_acp_server_1.5.2"].map((version) => at(version))).toEqual([false, false, false, false, false, false]);
+    // The packaged server restarts its reply on a second prompt, whatever version it reports.
+    expect(at("1.5.2", "antigravity-acp")).toBe(false);
+    expect(antigravitySteersWithPrompt(null)).toBe(false);
+  });
 });
 
 describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
@@ -433,6 +443,49 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
     expect(launch.env.ANTIGRAVITY_HARNESS_PATH).toBeUndefined();
     expect(JSON.parse(readFileSync(`${fake.dump}.initialize.json`, "utf8")).clientInfo).toEqual({ name: "openmausbot", version: "0.0.0" });
   }, 90_000);
+
+  describe("a message sent during a turn", () => {
+    const gateOf = (fake: { directory: string }) => join(fake.directory, "finish.gate");
+    async function running(version: string) {
+      const fake = cli();
+      const rpc = join(fake.directory, "rpc.jsonl");
+      const instance = await create(`antigravity-cli-steer-${version}`, fake.executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_MODE: "agy-steer", FAKE_ACP_AGENT_VERSION: version, FAKE_ACP_GATE_FILE: gateOf(fake), FAKE_ACP_RPC_APPEND_FILE: rpc,
+      });
+      const recorder = recordEvents(instance.adapter);
+      const threadId = `cli-steer-${version}`;
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "Build the report.", cwd: fake.directory });
+      await recorder.until((event) => event.turnId === turnId && event.type === "content.delta" && event.delta.includes("working"));
+      const methods = () => existsSync(rpc) ? readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string) : [];
+      const reply = () => recorder.events.flatMap((event) => event.turnId === turnId && event.type === "item.completed" && event.itemType === "assistant_text" ? [event.text] : []);
+      const finished = () => {
+        writeFileSync(gateOf(fake), "finish");
+        return recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      };
+      return { instance, threadId, methods, reply, finished };
+    }
+
+    it("joins the running turn on 1.5.0 or later: the running prompt ends, and the steer's own prompt ends the run", async () => {
+      const turn = await running("1.5.7");
+      expect(turn.instance.adapter.steer).toBeTypeOf("function");
+      expect(await turn.instance.adapter.steer!(turn.threadId, "  Use the March figures.  ")).toBe("steered");
+      for (let tries = 0; !turn.methods().includes("session/prompt.steer"); tries += 1) {
+        if (tries > 200) throw new Error("the CLI never received the steer");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(await turn.finished()).toMatchObject({ ok: true });
+      expect(turn.reply().join("")).toContain("done; steered: Use the March figures.");
+      expect(await turn.instance.adapter.steer!(turn.threadId, "too late")).toBe("refused");
+    }, 90_000);
+
+    it("is refused, and waits for the next turn, on a CLI whose initialize names no release", async () => {
+      const turn = await running("test");
+      expect(await turn.instance.adapter.steer!(turn.threadId, "Use the March figures.")).toBe("refused");
+      expect(await turn.finished()).toMatchObject({ ok: true });
+      expect(turn.methods()).not.toContain("session/prompt.steer");
+      expect(turn.reply().join("")).not.toContain("steered");
+    }, 90_000);
+  });
 
   it.each([
     { name: "Antigravity ACP Server", own: "url" },
