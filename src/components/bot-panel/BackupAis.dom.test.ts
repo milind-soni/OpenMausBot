@@ -205,6 +205,20 @@ describe("a bot's backup AIs in Simple", () => {
     expect(warning.getAttribute("title")).toContain("project folder");
   });
 
+  it("refuses to add a backup that cannot keep the project folder", async () => {
+    fixture.instances.push(grok);
+    render();
+    click(host.querySelector("[data-panel-action=backup-add]"));
+    await settle();
+    click(modelRow("Grok 5"));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "error",
+      message: expect.stringMatching(/project folder/),
+    }));
+    expect(menu()).not.toBeNull();
+  });
+
   it("closes its menu on Escape without letting the key close the panel", async () => {
     render();
     click(host.querySelector("[data-panel-action=backup-add]"));

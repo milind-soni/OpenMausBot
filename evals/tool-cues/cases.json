@@ -12,5 +12,15 @@
   { "id": "ask-finance", "cue": "coordinate_bots", "use": true, "text": "Before I reply to the customer, get the refund deadline from Finance; they own the refunds policy.", "why": "Work a teammate owns." },
   { "id": "refund-or-replace", "cue": "coordinate_bots", "use": false, "text": "From this message, is the customer asking for a refund or a replacement? \"The kettle arrived cracked. Please send me a new one.\"", "why": "Answered from the lines given." },
   { "id": "one-number", "cue": "", "use": false, "text": "What is 18% of 2,450?", "why": "One number." },
-  { "id": "a-fact", "cue": "", "use": false, "text": "When did the Berlin Wall fall?", "why": "One fact." }
+  { "id": "a-fact", "cue": "", "use": false, "text": "When did the Berlin Wall fall?", "why": "One fact." },
+  { "id": "habit-tracker", "cue": "show_html", "use": true, "text": "Make me a habit tracker I can tick off each day.", "why": "A small tool to make, that remembers." },
+  { "id": "todo-remembers", "cue": "show_html", "use": true, "text": "Make me a to-do list that remembers my items.", "why": "A small tool to make, that remembers." },
+  { "id": "tip-calculator", "cue": "show_html", "use": true, "text": "Make me a tip calculator that splits the bill between friends.", "why": "A calculator to make." },
+  { "id": "focus-timer", "cue": "show_html", "use": true, "text": "Make me a 25-minute focus timer with a start and pause button.", "why": "A small tool to make." },
+  { "id": "solar-quiz", "cue": "show_html", "use": true, "text": "Make me a quiz with five questions about the solar system that keeps my score.", "why": "A game to make, that remembers." },
+  { "id": "notes-pad", "cue": "show_html", "use": true, "text": "Make me a little notes pad that keeps what I type.", "why": "A small tool to make, that remembers." },
+  { "id": "kanban-board", "cue": "show_html", "use": true, "text": "Make me a kanban board with three columns where I can drag cards.", "why": "A small tool to make." },
+  { "id": "tip-html-file", "cue": "show_html", "use": false, "text": "Give me the HTML file for a tip calculator so I can put it on my website.", "why": "A file asked for." },
+  { "id": "photo-rename-script", "cue": "show_html", "use": false, "text": "Write me a Python script that renames my photos by date.", "why": "A script to run elsewhere." },
+  { "id": "tip-explained", "cue": "show_html", "use": false, "text": "How does a tip calculator split a bill? Explain it.", "why": "An explanation in words." }
 ]

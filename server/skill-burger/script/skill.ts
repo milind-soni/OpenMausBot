@@ -21,13 +21,18 @@ export function extractScript(markdown: string): { source: string } | { error: s
 /** The program of the skill whose SKILL.md is `skillFile`, or null when the skill has no script reference. */
 export function readScriptSkill(skillFile: string): { source: string; sha256: string } | { error: string } | null {
   const path = join(skillFile, "..", SCRIPT_REFERENCE);
+  let text: string;
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.size > SCRIPT_MAX_BYTES) return { error: `${SCRIPT_REFERENCE} can't be read as a script.` };
-  } catch {
-    return null;
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    // Only a missing file means the skill has no script; any other failure is the disk's, and may pass.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    return { error: `${SCRIPT_REFERENCE} can't be read just now (${code ?? "read failed"}).` };
   }
-  const found = extractScript(readFileSync(path, "utf8"));
+  const found = extractScript(text);
   if ("error" in found) return found;
   return { source: found.source, sha256: createHash("sha256").update(found.source).digest("hex") };
 }
