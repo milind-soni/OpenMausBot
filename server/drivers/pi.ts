@@ -925,7 +925,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           resolve(out.trim() || null);
         });
       });
-      if (!version) return { state: "unavailable", reason: `\`${config.cli}\` CLI not found` };
+      if (!version) return { state: "unavailable", reason: `\`${config.cli}\` CLI not found`, reasonCode: { code: "cli-not-found", params: { cli: config.cli } } };
       // pi manages its own credentials; there is no sign-in to probe.
       return { state: "available", version, authenticated: true };
     };

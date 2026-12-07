@@ -200,4 +200,12 @@ describe("backupNote", () => {
     expect(backupNote(engine("ollama", "openaiChat"), engine("ollama-2", "openaiChat"))).toBeUndefined();
     expect(backupNote(undefined, engine("codex-sub1", "codex"))).toBeUndefined();
   });
+
+  it("warns when a backup cannot keep the project folder or the main AI's tools", () => {
+    expect(backupNote(engine("claude", "claudeAgent"), engine("grok", "grok"))).toMatch(/project folder/);
+    expect(backupNote(
+      engine("claude", "claudeAgent", { capabilities: { browserMcp: true } }),
+      engine("codex", "codex", { capabilities: {} }),
+    )).toMatch(/tools or attachments/);
+  });
 });

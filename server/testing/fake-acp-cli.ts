@@ -48,6 +48,7 @@
 //   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES or FAKE_ACP_MODELS also <dump>.prompts.jsonl
 //     and <dump>.initialize.json for the initialize params
 //   FAKE_ACP_LAUNCH_COUNT_FILE  process counter incremented at startup
+//   FAKE_DROID_HELP  file `exec --help` prints (the droid model catalog); without it, nothing
 //   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own
 //   FAKE_ACP_PROMPT_STDERR  a line written to stderr when a prompt arrives; FAKE_ACP_PROMPT_STDERR_THEN=hang leaves it open
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
@@ -427,6 +428,10 @@ const writeDumpAtomic = (path: string, contents: string): void => {
     try { unlinkSync(tmp); } catch {}
   }
 };
+if (argv[0] === "exec" && argv.includes("--help")) {
+  process.stdout.write(process.env.FAKE_DROID_HELP ? readFileSync(process.env.FAKE_DROID_HELP, "utf8") : "");
+  process.exit(0);
+}
 if (process.env.FAKE_ACP_DUMP) {
   writeDumpAtomic(process.env.FAKE_ACP_DUMP, JSON.stringify(dumpState, null, 2));
 }
@@ -1380,6 +1385,15 @@ function handle(msg: any) {
           writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
         }
         result(msg.id, process.env.FAKE_ACP_EMPTY_MODE_ACK ? {} : { configOptions: configOptions() });
+        break;
+      }
+      if (typeof configId === "string" && (process.env.FAKE_ACP_EXTRA_CONFIG_IDS ?? "").split(",").includes(configId)) {
+        configCalls.push({ method: msg.method, params: msg.params });
+        if (process.env.FAKE_ACP_DUMP) {
+          writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
+        }
+        const echoed = { id: configId, name: configId, type: "select", currentValue: value, options: [] };
+        result(msg.id, process.env.FAKE_ACP_EMPTY_MODE_ACK ? {} : { configOptions: [...(configOptions() ?? []), echoed] });
         break;
       }
       if (configId === "autopilot" && process.env.FAKE_ACP_AUTOPILOT === "1" && (value === "on" || value === "off")) {

@@ -22,6 +22,27 @@ person's MCP servers all apply. The server starts it with its own executable
 | `credentials.ts` | Where an instance's key is kept, and which key a turn uses. |
 | `account.ts` | Account reads over HTTP with the key (models, email), so no engine has to start. |
 
+## Prerequisite: a paid Grok Build plan
+
+Grok Build's servers refuse every `@cursor/sdk` app on a Free account,
+including one a SuperGrok subscription includes:
+`api.cursor.com/v1/me` and `/v1/models` answer 403 with code
+`plan_required` ("Cloud Agent is not available for free users. Please upgrade
+to Pro."), and a run ends with `plan_required`, `PRO_USER_ONLY` or
+`FREE_TIER_UPGRADE_REQUIRED`. Running local agents does not avoid it.
+
+- `plan.ts` asks `/v1/me` with the key on a status read (an answer stands five
+  minutes) and takes what a model list or a turn learned. A refusal makes the
+  status `authenticated: false` with `paidPlanRequired` (`login` or
+  `api-key`) and the English words in `authenticationUnavailableReason`; the
+  app says it in the person's language with a link to grok.com/pricing.
+- A sign-in that ends on such an account ends `failed` with reason
+  `plan_required`, not "connected". The key is kept so the person can sign out
+  or upgrade.
+- A turn the plan refuses is an `inactive_subscription` account error: the
+  message is the same sentence (`chat.notice.grokBuildPaidPlan`), the turn
+  stops as `auth_required`, and the bot's backup AI takes over.
+
 ## Sign-in and keys
 
 - **Sign in** runs `bridge.js login`. The SDK prints one link; the app shows

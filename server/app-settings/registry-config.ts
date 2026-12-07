@@ -37,7 +37,12 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
     current: () => { const set = (cfg().features as Record<string, unknown> | undefined)?.[field]; return onUnlessFalse ? set !== false : set === true; },
     patch: (on: boolean) => ({ features: { [field]: on } }), says: (on: boolean) => (on ? yes : no),
   });
-  const libraryList = async () => ((await deps.read("skills", "/api/skills-library"))?.skills ?? []) as Array<{ name: string; enabled: boolean; everyBot: boolean }>;
+  const libraryList = async () => ((await deps.read("skills", "/api/skills-library"))?.skills ?? []) as Array<{ name: string; enabled: boolean; everyBot: boolean; departments?: string[] }>;
+  const libraryChangeSchema = z.object({
+    name: z.string().regex(/^[a-z0-9-]{1,64}$/), enabled: z.boolean().optional(), everyBot: z.boolean().optional(),
+    departments: z.array(z.string().min(1).max(60)).max(200).optional(),
+  }).strict().refine((value) => [value.enabled, value.everyBot, value.departments].filter((one) => one !== undefined).length === 1, "send one of enabled, everyBot or departments");
+  type LibraryChange = z.infer<typeof libraryChangeSchema>;
   /** The bots a Starter Cloud's limit counts that are awake now, as POST /api/starter/awake takes them. */
   const awakeNow = () => { const paused = deps.paused(); return deps.bots().filter((bot) => botsTowardLimit([bot]) === 1 && !bot.chiefOfStaff && !paused.includes(bot.id)).map((bot) => bot.id); };
   const botName = (id: string) => deps.bots().find((bot) => bot.id === id)?.name;
@@ -211,16 +216,23 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       write: (awake: string[]) => deps.call("starterAwake", "POST", "/api/starter/awake", { awake }),
     }),
     writable({
-      id: "skills.library", label: "Skills library", help: "Turn a library skill on or off, or give it to every bot. Library skills are listed in Settings.", where: "skills",
-      synonyms: ["skills", "skill library", "library", "every bot skill"],
-      value: z.object({ name: z.string().regex(/^[a-z0-9-]{1,64}$/), enabled: z.boolean().optional(), everyBot: z.boolean().optional() }).strict().refine((value) => (value.enabled === undefined) !== (value.everyBot === undefined), "send enabled or everyBot, one of them"),
-      allowed: '{"name","enabled":true|false} or {"name","everyBot":true|false}', read: () => "",
-      current: async ({ name, enabled }: { name: string; enabled?: boolean }) => {
+      id: "skills.library", label: "Skills library", help: "Turn a library skill on or off, or give it to every bot or to whole departments. Library skills are listed in Settings.", where: "skills",
+      synonyms: ["skills", "skill library", "library", "every bot skill", "department skill"],
+      value: libraryChangeSchema,
+      allowed: '{"name","enabled":true|false}, {"name","everyBot":true|false} or {"name","departments":[department names]}', read: () => "",
+      current: async ({ name, enabled, everyBot }: LibraryChange) => {
         const skill = (await libraryList()).find((one) => one.name === name);
-        return skill ? (enabled !== undefined ? { name, enabled: skill.enabled } : { name, everyBot: skill.everyBot }) : undefined;
+        if (!skill) return undefined;
+        if (enabled !== undefined) return { name, enabled: skill.enabled };
+        return everyBot !== undefined ? { name, everyBot: skill.everyBot } : { name, departments: skill.departments ?? [] };
       },
-      describe: ({ name, enabled, everyBot }: { name: string; enabled?: boolean; everyBot?: boolean }) => ({ change: enabled !== undefined ? `${enabled ? "Turn on" : "Turn off"} the library skill ${name}` : `${everyBot ? "Give" : "Stop giving"} the library skill ${name} to every bot` }),
-      write: ({ name, ...change }: { name: string; enabled?: boolean; everyBot?: boolean }) => deps.call("skills", "PATCH", `/api/skills-library/${name}`, change),
+      describe: ({ name, enabled, everyBot, departments }: LibraryChange) => ({
+        change: enabled !== undefined ? `${enabled ? "Turn on" : "Turn off"} the library skill ${name}`
+          : everyBot !== undefined ? `${everyBot ? "Give" : "Stop giving"} the library skill ${name} to every bot`
+          : departments?.length ? `Give the library skill ${name} to every bot in ${departments.join(", ")}`
+          : `Stop giving the library skill ${name} to any department`,
+      }),
+      write: ({ name, ...change }: LibraryChange) => deps.call("skills", "PATCH", `/api/skills-library/${name}`, change),
     }),
     writable({
       id: "bots.skills", label: "A bot's library skills", help: "Which library skills one bot uses. Send the full list.", where: "bot-settings", synonyms: ["skills", "assign skills", "bot skills"],
