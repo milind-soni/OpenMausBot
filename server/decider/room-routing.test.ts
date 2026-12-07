@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Decider } from "./index.ts";
 import {
-  EVERYONE_OPTION, ROOM_ROUTING_TIMEOUT_MS, decideRoomResponder, memberOption, roomRoutingRequest, type RoomRoutingInput,
+  EVERYONE_OPTION, decideRoomResponder, memberOption, roomRoutingRequest, type RoomRoutingInput,
 } from "./room-routing.ts";
 import type { ChoiceAnswer, DeciderResult } from "./types.ts";
 
@@ -64,7 +64,7 @@ describe("decideRoomResponder", () => {
   it("a confident pick answers alone", async () => {
     const decider = answering(picked("bot-theo", 0.94));
     await expect(decideRoomResponder(decider, INPUT)).resolves.toEqual({ kind: "member", botId: "bot-theo", probability: 0.94, provider: "jev" });
-    expect(decider.choose).toHaveBeenCalledWith("roomRouting", expect.any(Object), expect.any(Object), expect.objectContaining({ timeoutMs: ROOM_ROUTING_TIMEOUT_MS }));
+    expect(decider.choose).toHaveBeenCalledWith("roomRouting", expect.any(Object), expect.any(Object), {});
   });
 
   it("__everyone__ at 0.6 or above sends it to everyone", async () => {

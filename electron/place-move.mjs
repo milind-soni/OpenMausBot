@@ -73,6 +73,9 @@ export const PLACE_MOVE_REFUSALS = Object.freeze({
   tooManyFiles: "native.placeMove.refused.tooManyFiles",
   overCap: "native.placeMove.refused.overCap",
   noRoom: "native.placeMove.refused.noRoom",
+  noRoomHere: "native.placeMove.refused.noRoomHere",
+  alreadyThereHere: "native.placeMove.refused.alreadyThereHere",
+  elsewhereHere: "native.placeMove.refused.elsewhereHere",
   goneThere: "native.placeMove.back.gone",
   defaultThere: "native.placeMove.back.default",
   sharedThere: "native.placeMove.back.shared",
@@ -385,7 +388,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (bytes > limits.bytes) throw refuse("tooBig", { ...names, size: gb(bytes), limit: gb(limits.bytes) });
       const room = await call(there, "GET", `/api/cloud-send/files?bot=${botId}`);
       const free = room.ok && Number.isSafeInteger(room.body?.space?.freeBytes) ? room.body.space.freeBytes : null;
-      if (free !== null && free < bytes + FREE_MARGIN_BYTES) throw refuse("noRoom", { ...names, free: gb(free), size: gb(bytes + FREE_MARGIN_BYTES) });
+      if (free !== null && free < bytes + FREE_MARGIN_BYTES) throw refuse(back ? "noRoomHere" : "noRoom", { ...names, free: gb(free), size: gb(bytes + FREE_MARGIN_BYTES) });
       return { bytes, files: size.files };
     }
 
@@ -395,12 +398,12 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       const kept = await call(there, "GET", route);
       if (kept.status === 404) return { name: move.bot.name };
       if (!kept.ok) throw Object.assign(new Error(sentence(kept.body?.error) ?? "No answer."), { status: kept.status, ...(kept.status === 403 ? { code: "signed_out" } : {}) });
-      if (!kept.body?.movedTo) throw refuse("alreadyThere", names);
+      if (!kept.body?.movedTo) throw refuse(back ? "alreadyThereHere" : "alreadyThere", names);
       const held = await call(there, "POST", route, { v: 1, state: said.arriving.returning, team: { id: origin.id, name: origin.name } });
       if (held.ok) return { name: move.bot.name };
       if (held.status === 400) throw refuse("update", far);
       if (held.body?.shared) throw refuse(move.to.key === COMPUTER ? "sharedHere" : "shared", names);
-      throw refuse("alreadyThere", names, { detail: held.body?.error });
+      throw refuse(back ? "alreadyThereHere" : "alreadyThere", names, { detail: held.body?.error });
     }
 
     /** Lets go of both holds, past the gate a cancel closed. The source's must end; the destination's copy stays hidden
@@ -616,10 +619,12 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (!origin || !place || (fromKey === COMPUTER) === (key === COMPUTER)) throw coded("unreachable", t("native.placeMove.notAPlace"));
       const going = moveOf(bot.id);
       if (going && going.phase !== "done" && !going.stopped && !going.cancelled) {
+        // This computer is "this computer" in a sentence on its own page, whatever name other places know it by.
+        if ((going.to?.key !== key || sourceKey(going) !== fromKey) && comesHere(going)) throw refuse("elsewhereHere", { bot: bot.name });
         if (going.to?.key !== key || sourceKey(going) !== fromKey) throw refuse("elsewhere", { bot: bot.name, place: place.name, other: going.team.name });
         return engine.kick();
       }
-      if (going?.cancelled) throw coded("cancelling", t("native.placeMove.cancelling", { bot: bot.name, place: going.team.name }));
+      if (going?.cancelled) throw coded("cancelling", t(comesHere(going) ? "native.placeMove.cancellingHere" : "native.placeMove.cancelling", { bot: bot.name, place: going.team.name }));
       gates.delete(bot.id);
       progress.delete(bot.id);
       const kept = parseTeamMoves(journal.read());
