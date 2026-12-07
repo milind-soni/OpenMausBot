@@ -10,14 +10,17 @@ describe("codexDisabledNativeSkillArgs", () => {
     const home = mkdtempSync(join(tmpdir(), "codex-user-skills-"));
     const skill = join(home, ".codex", "skills", "pdf", "SKILL.md");
     const agents = join(home, ".agents", "skills", "review", "SKILL.md");
-    mkdirSync(join(skill, ".."), { recursive: true });
-    mkdirSync(join(agents, ".."), { recursive: true });
-    writeFileSync(skill, "# pdf\n");
-    writeFileSync(agents, "# review\n");
+    const nested = join(home, ".codex", "skills", "group", "pdf", "SKILL.md");
+    const odd = join(home, ".agents", "skills", "My_Skills", "SKILL.md");
+    for (const file of [skill, agents, nested, odd]) {
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, "# skill\n");
+    }
     const args = codexDisabledNativeSkillArgs({ codexUserSkills: false }, { HOME: home, CODEX_HOME: join(home, ".codex") });
     expect(args[0]).toBe("-c");
-    expect(args[1]).toContain(`{path=${JSON.stringify(skill)},enabled=false}`);
-    expect(args[1]).toContain(`{path=${JSON.stringify(agents)},enabled=false}`);
+    for (const file of [skill, agents, nested, odd]) {
+      expect(args[1]).toContain(`{path=${JSON.stringify(file)},enabled=false}`);
+    }
     expect(codexTurnConfigArgs({ codexUserSkills: false }, { HOME: home, CODEX_HOME: join(home, ".codex") })).toEqual(args);
     expect(codexDisabledNativeSkillArgs({}, { HOME: home, CODEX_HOME: join(home, ".codex") })).toEqual([]);
   });

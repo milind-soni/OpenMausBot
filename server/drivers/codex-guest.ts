@@ -2,7 +2,6 @@ import { readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { isSkillName } from "../../shared/skill-md.ts";
 import { codexPersonalSkillRoots, codexSkillRoots } from "../imported-skills.ts";
 import { deniedNativeSkills } from "../native-skill-choices.ts";
 import type { SendTurnInput } from "../contracts.ts";
@@ -32,12 +31,26 @@ const isFile = (path: string) => {
   }
 };
 
+/** Codex discovers SKILL.md under a personal root recursively (up to six levels), including oddly named folders. */
+const MAX_PERSONAL_SKILL_DEPTH = 6;
 const skillFilesIn = (root: string): string[] => {
-  try {
-    return readdirSync(root).filter(isSkillName).map((name) => join(root, name, "SKILL.md")).filter(isFile);
-  } catch {
-    return [];
-  }
+  const found: string[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > MAX_PERSONAL_SKILL_DEPTH) return;
+    let entries: string[];
+    try { entries = readdirSync(dir); } catch { return; }
+    const skill = join(dir, "SKILL.md");
+    if (isFile(skill)) found.push(skill);
+    for (const name of entries) {
+      if (name.startsWith(".") || name === "SKILL.md") continue;
+      const child = join(dir, name);
+      try {
+        if (statSync(child).isDirectory()) walk(child, depth + 1);
+      } catch {}
+    }
+  };
+  walk(root, 0);
+  return found;
 };
 
 /** `-c skills.config=[…]` selecting each SKILL.md this bot switched off by absolute path: a `name` selector would also
