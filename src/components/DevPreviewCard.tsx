@@ -52,6 +52,7 @@ function DevPreviewRow({ botId, threadId, link }: { botId: string; threadId: str
   const visible = usePageVisible();
   const [seen, setSeen] = useState<Seen>({ kind: "checking" });
   const asked = useRef(0);
+  const shown = useRef(0);
   const ask = useCallback(async (): Promise<DevPreviewCheck | null> => {
     const ticket = ++asked.current;
     try {
@@ -67,11 +68,13 @@ function DevPreviewRow({ botId, threadId, link }: { botId: string; threadId: str
     if (!visible) return;
     void ask();
     const timer = setInterval(() => void ask(), DEV_PREVIEW_RECHECK_MS);
-    return () => { clearInterval(timer); asked.current++; };
+    return () => { clearInterval(timer); asked.current++; shown.current++; };
   }, [ask, visible]);
+  // An answer that arrives after the person left this chat opens nothing; a recheck on the timer meanwhile does not count.
   const open = async () => {
+    const was = shown.current;
     const check = await ask();
-    if (check?.state === "running") openDevPreview(dispatch, botId, check.url);
+    if (was === shown.current && check?.state === "running") openDevPreview(dispatch, botId, check.url);
   };
   const running = seen.kind === "checked" && seen.check.state === "running";
   const machine = seen.kind === "checked" ? seen.check.machine : null;

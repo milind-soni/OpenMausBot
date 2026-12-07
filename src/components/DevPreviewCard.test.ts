@@ -71,6 +71,19 @@ describe("a dev server's preview offer in the chat", () => {
     expect(fixture.dispatched).toEqual([{ type: "toggleComputer", open: true }]);
   });
 
+  it("opens nothing for a chat left while Open was still checking", async () => {
+    fixture.answers = [check({ state: "running" })];
+    await show();
+    let answer!: (check: DevPreviewCheck) => void;
+    fixture.answers = [new Promise<DevPreviewCheck>((resolve) => { answer = resolve; }) as unknown as DevPreviewCheck];
+    await act(async () => button().click());
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => answer(check({ state: "running" })));
+    await settle();
+    expect(fixture.dispatched).toEqual([]);
+  });
+
   it("does not open a server that stopped since the offer was drawn, and says so", async () => {
     fixture.answers = [check({ state: "running" }), check({ state: "stopped" })];
     await show();
