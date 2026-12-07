@@ -1,8 +1,8 @@
-// Stage (b) of docs/design/threads-in-sqlite.md: bots.json and groups.json written exactly as before (JsonRegistry, the
-// only truth), and after each successful write the threads whose text changed written to registry.db as rows
-// (registry-rows.ts), compared in the background with memory (registry-verify.ts). Nothing reads the rows yet. The rows
-// start after the server listens (startThreadRows); before that, and when the switch says off (thread-rows-switch.ts),
-// this is today's layout and registry.db is never opened.
+// Stage (b)/(c1) of docs/design/threads-in-sqlite.md: bots.json and groups.json written exactly as before (JsonRegistry,
+// the only truth while unflipped), and after each successful write the threads whose text changed written to registry.db
+// as rows (registry-rows.ts), compared in the background with memory (registry-verify.ts). Nothing reads the rows yet.
+// At start the folder's state (folderState) is inspected BEFORE any switch is consulted: a flipped folder ignores
+// OMB_THREAD_ROWS=off, ignores remote rowsOff, and is never retired by a refreshed remote flag.
 import { readFileSync } from "node:fs";
 
 import { fileText, foldIdentity, foldIdentitySliced, scanFileTexts, type OwnerText, type Sliced } from "./bots-text.ts";
@@ -10,6 +10,7 @@ import { DATA_DIR } from "./config.ts";
 import { serverVersion } from "./environment.ts";
 import { BOT_PERSISTENCE, BOTS_FILE, GROUPS_FILE, JsonRegistry, ROOM_PERSISTENCE, type RegistryDurability, type RegistryOwner, type RegistryStore } from "./registry-store.ts";
 import { ROW_KIND, RowRegistry, type FileTexts, type RowCounts, type RowFile } from "./registry-rows.ts";
+import { folderState } from "./registry-state.ts";
 import { RowVerifier, type VerifyCounts } from "./registry-verify.ts";
 import { saveLater } from "./save-batch.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
@@ -241,16 +242,17 @@ export class DualRegistry extends JsonRegistry {
   }
 }
 
-let active: { registry: DualRegistry | null; switch: ThreadRowsSwitch } | null = null;
+let active: { registry: DualRegistry | null; switch: ThreadRowsSwitch; flipped: boolean } | null = null;
 
-/** The Store's registry: rows beside the JSON unless the switch says off. The newest Store's is the one the server
- * starts and reports. */
+/** The Store's registry: folder state is decided first, and the switch second (section 4 (b)/(c1)). The newest Store's
+ * is the one the server starts and reports. */
 export function createRegistry(memory: RegistryMemory): RegistryStore {
   const version = serverVersion();
-  const decided = threadRowsSwitch({ version, remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v) });
+  const state = folderState(DATA_DIR);
+  const decided = threadRowsSwitch({ version, remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v), flipped: state.flipped });
   active?.registry?.retire();
   const registry = decided.mode === "shadow" ? new DualRegistry(memory, { version }) : null;
-  active = { registry, switch: decided };
+  active = { registry, switch: decided, flipped: state.flipped };
   return registry ?? new JsonRegistry();
 }
 
@@ -258,8 +260,8 @@ export function createRegistry(memory: RegistryMemory): RegistryStore {
 export function startThreadRows(): void {
   const registry = active?.registry;
   // The remote switch is refreshed on its own timer too, so a server nobody opens still gets it; one that turns rows off
-  // for this version stops them at once. Only while rows are on (the flag can only turn them off), and never with
-  // OMB_DISABLE_ANNOUNCEMENTS, which stops every download of these files.
+  // for this version stops them at once on an unflipped folder. Only while rows are on (the flag can only turn them off),
+  // and never with OMB_DISABLE_ANNOUNCEMENTS, which stops every download of these files.
   if (registry && !threadRowsFlagStore().disabled) startThreadRowsFlagRefresh(threadRowsFlagStore, Math.random, applyThreadRowsSwitch);
   // A few seconds after listening, so the start misses the health probes of a fresh boot; its work is sliced anyway.
   if (registry) setTimeout(() => { if (active?.registry === registry) registry.start(); }, THREAD_ROWS_START_DELAY_MS).unref?.();
@@ -268,15 +270,16 @@ export function startThreadRows(): void {
 /** How long after listening the rows start. */
 export const THREAD_ROWS_START_DELAY_MS = 5_000;
 
-/** The switch read again (after the remote flag refreshed): if it now says off, the rows stop for this run, without a
- * restart. It never turns rows on in a running server. */
+/** The switch read again (after the remote flag refreshed): if it now says off on an unflipped folder, the rows stop
+ * for this run, without a restart. It never turns rows on in a running server, and never retires a flipped folder. */
 export function applyThreadRowsSwitch(): void {
   if (!active?.registry) return;
-  const decided = threadRowsSwitch({ version: serverVersion(), remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v) });
+  if (active.flipped || folderState(DATA_DIR).flipped) return;
+  const decided = threadRowsSwitch({ version: serverVersion(), remoteRowsOff: (v) => threadRowsFlagStore().rowsOff(v), flipped: false });
   if (decided.mode !== "off") return;
   console.warn(`thread rows: switched off by the ${decided.source}; registry.db is let go of until a start with rows on`);
   active.registry.retire();
-  active = { registry: null, switch: decided };
+  active = { registry: null, switch: decided, flipped: false };
 }
 
 /** The maintenance flush and shutdown: registry.db is let go of (and opened again, checked, at the next save). */

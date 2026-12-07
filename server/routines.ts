@@ -26,7 +26,7 @@ import {
 import {
   dispatchRefusal, engineFacts, nextScheduledRun, recoverRun, requeueOnce, startPrompt, type RefusedRunLine, type RoutineAlert, type RoutineFailureFacts, type RoutineOwnerMark, type RoutineOwnerNotice,
 } from "./routine-recovery.ts";
-import { askOf, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
+import { openAsk, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
 import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
@@ -1270,15 +1270,15 @@ export class RoutineManager {
     if (event.type === "turn.started") {
       this.clock.work(run, this.now());
     } else if (event.type === "request.opened") {
-      run.asked ??= askOf(event, this.now());
-      this.wait(run, waitingFor(run.asked));
+      this.wait(run, waitingFor(openAsk(run, event, this.now())));
     } else if (event.type === "request.resolved") {
       const unanswered = settleAsk(run, event, this.now());
       if (unanswered) {
         void this.stopRun(run, unanswered, "stopped");
         return cloneRun(run);
       }
-      this.clock.work(run, this.now());
+      if (run.asked) this.wait(run, waitingFor(run.asked));
+      else this.clock.work(run, this.now());
     } else if (event.type === "item.completed" && event.itemType === "assistant_text") {
       run.output = keptRunOutput(run.output, redactSecretsInText(event.text, run.botId).trim(), 2_000);
     } else if (event.type === "runtime.error") {
@@ -1289,8 +1289,8 @@ export class RoutineManager {
       if (event.cost != null) run.cost = (run.cost ?? 0) + event.cost;
       if (event.denials?.length) run.denials = [...new Set([...(run.denials ?? []), ...event.denials])];
       const facts = { ...this.failureFacts.get(run.id), stopReason: event.stopReason };
-      // The bot's reply is no proof, so a failed step fails the run. Only one clear case completes it, partly done with the step kept in its error line: every failed call was blocked by the safety floor (it ran nothing) after the reply came back.
-      const delivered = !event.ok && event.stopReason === "tool_error" && facts.partial === true && facts.blockedAfterReply === true && Boolean(run.output);
+      // A reply delivered beside a refusal (a safety-floor block, or the person's no on a card) completes the run, partly done with the step kept in its error line; any other failure still fails it.
+      const delivered = !event.ok && event.stopReason === "tool_error" && facts.partial === true && facts.refusedAfterReply === true && Boolean(run.output);
       if (!event.ok && !delivered) { this.settleFailure(run, routineFailure(run.error, event.stopReason), facts); return cloneRun(run); }
       this.failureFacts.delete(run.id);
       const waitsOnTeammates = this.options.hasPendingDelegations?.(event.threadId) === true, handoffRefused = waitsOnTeammates ? null : this.options.refusedHandoff?.(event.threadId);

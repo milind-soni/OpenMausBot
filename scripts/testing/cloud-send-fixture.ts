@@ -87,6 +87,11 @@ export interface CloudSendFixture {
   /** Its journal (userData/one-home.json), and a look at each write before it lands: throwing there is the app killed. */
   journalFile: string;
   beforeJournalWrite: ((value: any) => void) | null;
+  /** One bot moved between this computer and another place of the person's own (place-move-main.mjs), as main runs it;
+   * its journal, and a look at each write before it lands. */
+  placeMove: { kick(): Promise<void>; views(): any[] };
+  placeJournalFile: string;
+  beforePlaceJournalWrite: ((value: any) => void) | null;
   /** An answer of its own for a request main sends My Cloud, in place of My Cloud's: a network that fails, say. */
   intercept: ((url: string, init: RequestInit) => Response | null) | null;
   /** What main asked for besides: lending, the phone link, which home the window opened, and an app relaunch. */
@@ -427,6 +432,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   const port = { postMessage: (message: unknown) => { desktop.send(message as object); } };
   const journalFile = join(root, "one-home.json");
   const teamJournalFile = join(root, "team-moves.json");
+  const placeJournalFile = join(root, "place-moves.json");
   const account: CloudSendFixture["account"] = {
     state: { status: "connected", account: { id: "acct-fixture", email: "person@example.test" }, entitlement: { plan: "pro", status: "active", expiresAt: null, version: 1 },
       machine: { status: "ready", origin: cloudBase } },
@@ -434,7 +440,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     pairTeam: async () => { throw Object.assign(new Error("You're no longer in this team."), { gone: true }); },
   };
   const spies: CloudSendFixture["spies"] = { lent: [], phoneStops: 0, phoneStarts: 0, opened: [], relaunches: 0 };
-  const fixture = { beforeJournalWrite: null as CloudSendFixture["beforeJournalWrite"], intercept: null as CloudSendFixture["intercept"], beforeTeamJournalWrite: null as CloudSendFixture["beforeTeamJournalWrite"] };
+  const fixture = { beforeJournalWrite: null as CloudSendFixture["beforeJournalWrite"], intercept: null as CloudSendFixture["intercept"], beforeTeamJournalWrite: null as CloudSendFixture["beforeTeamJournalWrite"],
+    beforePlaceJournalWrite: null as CloudSendFixture["beforePlaceJournalWrite"] };
   const chatRequests: CloudSendFixture["chatRequests"] = [];
   const sessions: CloudSendFixture["sessions"] = [];
   const throughEdge = (bearer: string | null) => async (url: string | URL | Request, init: RequestInit = {}) => {
@@ -474,6 +481,10 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       write: (value: unknown) => { fixture.beforeTeamJournalWrite?.(value); writeFileSync(`${teamJournalFile}.tmp`, JSON.stringify(value ?? null)); renameSync(`${teamJournalFile}.tmp`, teamJournalFile); },
     },
     openTeam: (team: { id: string; name: string }) => { spies.opened.push(`team:${team.id}`); },
+    placeJournal: {
+      read: () => { try { return JSON.parse(readFileSync(placeJournalFile, "utf8")); } catch { return null; } },
+      write: (value: unknown) => { fixture.beforePlaceJournalWrite?.(value); writeFileSync(`${placeJournalFile}.tmp`, JSON.stringify(value ?? null)); renameSync(`${placeJournalFile}.tmp`, placeJournalFile); },
+    },
     journalFile: () => journalFile,
     journal: {
       read: () => { try { return JSON.parse(readFileSync(journalFile, "utf8")); } catch { return null; } },
@@ -597,6 +608,10 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
       seen: () => main.teamMove.seen(), journal: () => main.teamMove.journal() },
     get beforeJournalWrite() { return fixture.beforeJournalWrite; },
     set beforeJournalWrite(hook) { fixture.beforeJournalWrite = hook; },
+    placeMove: { kick: () => main.placeMove.kick(), views: () => main.placeMove.views() },
+    placeJournalFile,
+    get beforePlaceJournalWrite() { return fixture.beforePlaceJournalWrite; },
+    set beforePlaceJournalWrite(hook) { fixture.beforePlaceJournalWrite = hook; },
     get intercept() { return fixture.intercept; },
     set intercept(hook) { fixture.intercept = hook; },
     oneHome: { kick: () => main.kick(), view: () => main.view(), away: () => main.away() },

@@ -123,3 +123,41 @@ describe("Use a saved one: GET .../saved and POST .../use", () => {
     }
   });
 });
+
+describe("POST /api/bots/<bot>/secret-cards/<card>/(provided|resume|dismiss)", () => {
+  const BASE = "/api/bots/atlas/secret-cards/card-1";
+  function route(over: Partial<{ visible: boolean; context: SecretAnswerContext }> = {}) {
+    const resumeSecretCard = vi.fn(() => true);
+    const cards = { secretMessage: vi.fn(() => ({ id: "card-1", secret: { label: "Stripe secret key", requestKey: "rk-1" } })), resumeSecretCard } as unknown as SecretCards;
+    const handler = createSecretCardRoutes({
+      cards, phoneSecretSubmissions: { has: () => false },
+      threadVisible: () => over.visible ?? true,
+      answerContext: () => over.context ?? team("p:ada", "p:ada"),
+    });
+    return { handler, resumeSecretCard };
+  }
+  const context = (end: string, auth: RequestAuth = MEMBER): RouteContext => ({
+    req: { headers: { "content-type": "application/json" } } as unknown as IncomingMessage, res: {} as ServerResponse,
+    path: `${BASE}/${end}`, method: "POST", url: new URL(`${BASE}/${end}`, "http://fixture.invalid"), auth,
+    readBody: vi.fn(async () => ({ threadId: "thread-1" })), json: vi.fn(),
+  });
+
+  // The same person rule the save and use branches apply: a member who can see a shared
+  // conversation still cannot settle a credential card that belongs to someone else.
+  it.each(["provided", "resume", "dismiss"] as const)("refuses %s for a member who is not the conversation's person", async (end) => {
+    const { handler, resumeSecretCard } = route({ context: team("p:ada", "p:bob") });
+    const ctx = context(end);
+    await handler(ctx);
+    expect(resumeSecretCard).not.toHaveBeenCalled();
+    expect(vi.mocked(ctx.json).mock.calls[0]?.[1]).toBe(403);
+    expect(JSON.stringify(vi.mocked(ctx.json).mock.calls[0]?.[2])).toContain("Only the person this conversation belongs to can enter this secret.");
+  });
+
+  it.each(["provided", "resume", "dismiss"] as const)("keeps %s out of reach in a conversation the session cannot see", async (end) => {
+    const { handler, resumeSecretCard } = route({ visible: false });
+    const ctx = context(end);
+    await handler(ctx);
+    expect(resumeSecretCard).not.toHaveBeenCalled();
+    expect(vi.mocked(ctx.json).mock.calls[0]?.[1]).toBe(404);
+  });
+});
