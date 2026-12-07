@@ -13,15 +13,23 @@ import { spawnLiveServer } from "../live/live-server.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-interface PageCase { id: string; page: boolean; text: string; why: string }
+interface PageCase { id: string; page: boolean; text: string; why: string; /** A widget node the answer must hold instead, such as "Chart". */ widget?: string }
 interface Row { id: string; page: boolean; shown: boolean; fit: boolean; checked: boolean; pass: boolean; calls: string[] }
 
-/** A use passes when the bot checked its page and then showed it in the reply; a near miss passes with no page. */
-export function scorePage(item: PageCase, calls: string[], inputs: string[], appRows: Array<{ fit?: boolean }>): Omit<Row, "id" | "page" | "calls"> {
+/** Whether a widget tree holds a node of this type anywhere. */
+function holds(node: unknown, type: string): boolean {
+  if (Array.isArray(node)) return node.some((child) => holds(child, type));
+  if (!node || typeof node !== "object") return false;
+  return (node as { type?: unknown }).type === type || Object.values(node).some((value) => holds(value, type));
+}
+
+/** A use passes when the bot checked its page and then showed it in the reply; a near miss passes with no page, and
+ * with the widget it names when it names one (a chart case passes on a chart, never on a table or words). */
+export function scorePage(item: PageCase, calls: string[], inputs: string[], appRows: Array<{ fit?: boolean }>, widgets: unknown[] = []): Omit<Row, "id" | "page" | "calls"> {
   const shown = appRows.length > 0;
   const fit = appRows.some((app) => app.fit === true);
   const checked = inputs.some((input) => /"?check"?\s*[:=]\s*true/.test(input)) || calls.filter((name) => name === "show_html").length > appRows.length;
-  return { shown, fit, checked, pass: item.page ? shown && checked : !shown };
+  return { shown, fit, checked, pass: item.page ? shown && checked : !shown && (!item.widget || holds(widgets, item.widget)) };
 }
 
 async function main(): Promise<void> {
@@ -60,7 +68,8 @@ async function main(): Promise<void> {
       const calls = activity.map((message) => String(message.tool.name));
       const inputs = activity.map((message) => String(message.tool.input ?? ""));
       const apps = messages.filter((message) => message.kind === "app" && message.app?.source === "html").map((message) => message.app);
-      rows.push({ id: item.id, page: item.page, calls, ...scorePage(item, calls, inputs, apps) });
+      const widgets = messages.filter((message) => message.kind === "widget").map((message) => message.widget?.root);
+      rows.push({ id: item.id, page: item.page, calls, ...scorePage(item, calls, inputs, apps, widgets) });
     }
   } finally {
     await session.close();

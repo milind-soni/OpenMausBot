@@ -50,10 +50,11 @@ async function checkAppPage(args: Json, context: ToolCallContext): Promise<ToolC
   const refusal = typeof answer.body.refusal === "string" ? answer.body.refusal : "";
   const lines = check.console.map((line) => `${line.level}: ${line.text}`).join("\n");
   const text = [
-    refusal ? `Not ready to show. ${refusal}` : `Ready to show: call show_html with check_id "${rememberChecked(page, args.title)}" and its title instead of sending the page again; its height is known.`,
+    refusal ? `Not ready to show. ${refusal}` : `Ready to show: call show_html with check_id "${rememberChecked(page, args.title)}" and its title instead of sending the page again.`,
     `width ${check.width}px, contentHeight ${check.contentHeight}px${check.cut ? " (the picture stops at 4000px)" : ""}.`,
     lines ? `Console:\n${lines}` : "Console: nothing.",
-    INLINE_PAGE_CHECK_GUIDE,
+    // What the description has no room for, with a page that has to change anyway.
+    ...(refusal ? [INLINE_PAGE_CHECK_GUIDE] : []),
   ].join("\n");
   return { text: "", passthrough: { content: [{ type: "image", data: check.png, mimeType: "image/png" }, { type: "text", text }], ...(refusal ? { isError: true } : {}) } };
 }
