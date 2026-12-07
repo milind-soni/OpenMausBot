@@ -756,6 +756,8 @@ const bridge = {
     noticeDone: () => ipcRenderer.invoke("places-together:notice-done"),
     setCommands: on => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:commands", on === true) : Promise.reject(new Error("Turn the switch to let My Cloud's bots run commands.")),
+    commandsBetween: () => (isLocalPage ? ipcRenderer.invoke("places-together:commands-between") : Promise.resolve([])),
+    setCommandsBetween: (from, to, on) => (isLocalPage ? ipcRenderer.invoke("places-together:set-commands-between", String(from), String(to), on === true) : Promise.reject(new Error("Choose this from Settings on this computer's page."))),
     newBotChoice: () => ipcRenderer.invoke("places-together:new-bot-choice"),
     newBot: place => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:new-bot", ...(typeof place === "string" ? [place] : [])) : Promise.reject(new Error("Choose where the new bot lives.")),

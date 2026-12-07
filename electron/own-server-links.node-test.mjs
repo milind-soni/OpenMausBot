@@ -60,12 +60,24 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     fetch: async (url, init) => {
       const at = new URL(url);
       asked.push({ origin: at.origin, path: at.pathname, method: init.method ?? "GET", credentials: init.credentials, ...(init.body ? { body: JSON.parse(init.body) } : {}), query: at.search });
+      // Which places may run commands on My Cloud and on each server, as each keeps it (server/routes/bot-link.ts COMMANDS_PATH).
+      if (at.origin === CLOUD && at.pathname === "/api/bot-link/commands") {
+        if (!the.cloudGrants) return answer(404, {});
+        const sent = init.body ? JSON.parse(init.body) : null;
+        if (sent) the.cloudGrants[sent.peer] = sent.on;
+        return answer(200, { places: Object.values(the.servers).filter((one) => one.dial?.on).map((one) => ({ key: placeKey(one.environmentId), kind: "server", id: one.environmentId, name: "Box", on: the.cloudGrants[placeKey(one.environmentId)] === true })) });
+      }
       if (at.origin === CLOUD && at.pathname === IDENTITY) return answer(200, { environmentId: "cloud-1", capabilities: { botLink: 3, botLinkInvite: 1 } });
       if (at.origin === CLOUD && init.body && JSON.parse(init.body).invite) return answer(200, { invite: "one-time-pairing-0123456789", place: { id: "cloud-1", name: "My Cloud" } });
       if (at.origin === CLOUD) return init.method === "DELETE" ? answer(200, { ok: true }) : answer(200, { token: "cloud-link-sign-in-0123456789", place: { id: "cloud-1", name: "My Cloud" } });
       const server = the.servers[at.origin];
       if (!server || server.down) throw new Error("unreachable");
-      if (at.pathname === IDENTITY) return answer(200, { environmentId: server.environmentId, capabilities: { botLink: server.botLink ?? 3, ...(server.dial ? { botLinkDial: 1 } : {}) } });
+      if (at.pathname === IDENTITY) return answer(200, { environmentId: server.environmentId, capabilities: { botLink: server.botLink ?? 3, ...(server.dial ? { botLinkDial: 1 } : {}), ...(server.grants ? { botLinkCommands: 1 } : {}) } });
+      if (at.pathname === "/api/bot-link/commands" && server.grants) {
+        const sent = init.body ? JSON.parse(init.body) : null;
+        if (sent) server.grants[sent.peer] = sent.on;
+        return answer(200, { places: server.dial?.on ? [{ key: placeKey("cloud-1"), kind: "cloud", id: "cloud-1", name: "My Cloud", on: server.grants[placeKey("cloud-1")] === true }] : [] });
+      }
       // A server that links My Cloud itself, as main brokers it (server-cloud-links.mjs).
       if (at.pathname === "/api/bot-link/dial" && server.dial) {
         const sent = init.body ? JSON.parse(init.body) : null;
@@ -77,7 +89,7 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
       if (at.pathname === "/api/bot-link/pair") return server.pairStatus ? answer(server.pairStatus, { error: "no" }) : answer(200, { token: `link-sign-in-${server.environmentId}`, place: { id: server.answersAs ?? server.environmentId, name: "Box" } });
       return answer(404, {});
     },
-    cloud: () => ({ origin: the.cloud, account: the.cloud ? "account-1" : null, asleep: false, signedOut: !the.cloud }),
+    cloud: () => ({ origin: the.cloud, account: the.cloud ? "account-1" : null, asleep: the.asleep === true, signedOut: !the.cloud }),
     cloudName: () => "My Cloud",
     watchMs: 3_600_000,
     now: () => the.clock,
@@ -456,4 +468,95 @@ test("My Cloud not seen for a moment ends nothing a server links; signing out en
   await h.look();
   assert.deepEqual(h.the.servers[SERVER].dial, { on: false });
   assert.deepEqual(h.asked.filter((call) => call.origin === CLOUD), []);
+});
+
+test("Settings reads how each server's links stand, only while both flags are on, and never an address", async (t) => {
+  const h = harness({ cloud: CLOUD, servers: { [SERVER]: { environmentId: ID_A, dial: { on: false } } } });
+  t.after(() => h.main.close());
+  assert.equal(h.main.placeLink(KEY_A, ID_A), null, "nothing read yet");
+  await h.look();
+  h.the.clock += 60_000;
+  await h.look();
+  h.the.clock += 60_000;
+  await h.look();
+  assert.deepEqual(h.main.placeLink(KEY_A, ID_A), { link: "linked", cloud: "linked" });
+  assert.equal(JSON.stringify(h.main.placeLink(KEY_A, ID_A)).includes(SERVER), false);
+  h.the.flag = false;
+  h.the.clock += 2 * 60_000;
+  await h.look();
+  assert.equal(h.main.placeLink(KEY_A, ID_A), null);
+  assert.equal(h.main.commands(), null);
+
+  // On a version that does not link yet, or one that refuses this computer: said so, until a pairing links it.
+  const old = harness({ servers: { [SERVER]: { environmentId: ID_A, botLink: 2 } } });
+  t.after(() => old.main.close());
+  await old.look();
+  assert.deepEqual(old.main.placeLink(KEY_A, ID_A), { link: "outdated" });
+  const refusing = harness({ servers: { [SERVER]: { environmentId: ID_A, pairStatus: 403 } } });
+  t.after(() => refusing.main.close());
+  await refusing.look();
+  assert.deepEqual(refusing.main.placeLink(KEY_A, ID_A), { link: "refused" });
+  refusing.the.servers[SERVER].pairStatus = 0;
+  refusing.the.clock += SERVER_RETRY_MS;
+  await refusing.look();
+  assert.deepEqual(refusing.main.placeLink(KEY_A, ID_A), { link: "linked" });
+  // An ssh server whose tunnel is down: held.
+  const tunnel = harness({ entries: [{ id: "a", kind: "remote", name: "Box", origin: TUNNEL, ssh: { target: "box" } }], servers: { [TUNNEL]: { environmentId: ID_A } }, tunnels: { a: { state: "up" } } });
+  t.after(() => tunnel.main.close());
+  await tunnel.look();
+  tunnel.the.tunnels = { a: { state: "down" } };
+  tunnel.main.tunnels(tunnel.the.tunnels);
+  await settle();
+  tunnel.the.clock += 60_000;
+  await tunnel.look();
+  assert.deepEqual(tunnel.main.placeLink(KEY_A, ID_A), { link: "held" });
+});
+
+test("commands between My Cloud and a server: read and set where each is kept, over this window's sign-in, by the keys main proved", async (t) => {
+  const h = harness({ cloud: CLOUD, servers: { [SERVER]: { environmentId: ID_A, dial: { on: false }, grants: {} } } });
+  h.the.cloudGrants = {};
+  t.after(() => h.main.close());
+  for (let i = 0; i < 3; i += 1) { await h.look(); h.the.clock += 60_000; }
+  const between = h.main.commands();
+  assert.ok(between);
+  h.asked.length = 0;
+  assert.deepEqual(await between.read(), [{ from: "cloud", to: KEY_A, on: false, state: "ready" }, { from: KEY_A, to: "cloud", on: false, state: "ready" }]);
+  // The server was asked who it is with no sign-in before its grants were read over this window's.
+  const atServer = h.asked.filter((call) => call.origin === SERVER);
+  assert.deepEqual(atServer.map(({ path, credentials }) => [path, credentials]), [[IDENTITY, "omit"], ["/api/bot-link/commands", "include"]]);
+
+  // My Cloud's work on the server: kept on the server, under the key the server knows My Cloud by.
+  const after = await between.set("cloud", KEY_A, true);
+  assert.deepEqual(h.the.servers[SERVER].grants, { [placeKey("cloud-1")]: true });
+  assert.deepEqual(after.find((one) => one.to === KEY_A), { from: "cloud", to: KEY_A, on: true, state: "ready" });
+  // The server's work on My Cloud: kept on My Cloud, under the server's own identity.
+  await between.set(KEY_A, "cloud", true);
+  assert.deepEqual(h.the.cloudGrants, { [placeKey(ID_A)]: true });
+  await between.set(KEY_A, "cloud", false);
+  assert.deepEqual(h.the.cloudGrants, { [placeKey(ID_A)]: false });
+  // Never between places main did not link, and never for a key the page made up.
+  await assert.rejects(between.set("cloud", "s0badc0de", true), /does not work with My Cloud/);
+  await assert.rejects(between.set(KEY_A, KEY_A, true), /does not work with My Cloud/);
+
+  // My Cloud asleep: not asked, and its switches say so.
+  h.the.asleep = true;
+  h.asked.length = 0;
+  const asleep = await between.read();
+  assert.deepEqual(asleep.find((one) => one.to === "cloud"), { from: KEY_A, to: "cloud", on: false, state: "asleep" });
+  assert.deepEqual(h.asked.filter((call) => call.origin === CLOUD), []);
+  await assert.rejects(between.set(KEY_A, "cloud", true), /asleep/);
+  assert.deepEqual(h.asked.filter((call) => call.origin === CLOUD), []);
+  h.the.asleep = false;
+
+  // A server on a version without them: said so, and nothing is sent there with a sign-in.
+  delete h.the.servers[SERVER].grants;
+  h.asked.length = 0;
+  assert.deepEqual((await between.read()).find((one) => one.to === KEY_A), { from: "cloud", to: KEY_A, on: false, state: "outdated" });
+  assert.deepEqual(h.asked.filter((call) => call.origin === SERVER && call.credentials === "include"), []);
+  // Another server answering at its address: not read or set there.
+  h.the.servers[SERVER].grants = {};
+  h.the.servers[SERVER].environmentId = ID_B;
+  h.asked.length = 0;
+  await assert.rejects(between.set("cloud", KEY_A, true), /unreached/);
+  assert.deepEqual(h.asked.filter((call) => call.origin === SERVER && call.credentials === "include"), []);
 });
