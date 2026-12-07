@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { BeginTurnRequest, ComposedTurn, CoordinatorHost, HandoffLimit, HandoffOpener, HandoffOptions, HandoffView, HostTurnResult } from "./coordinator.ts";
 import type { RoomAddress } from "./coordinator.ts";
-import { needsInputQuestion, RuntimeCoordinator, view, workerQuestion } from "./runtime-coordinator.ts";
+import { handoffReply, needsInputQuestion, RuntimeCoordinator, view, workerQuestion } from "./runtime-coordinator.ts";
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/types.ts";
 import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
@@ -206,6 +206,13 @@ describe("workerQuestion", () => {
     expect(workerQuestion("Checked the files.\n\n**NEEDS INPUT:** Which state?\n\nDetails below.\n\n**Default:** California")).toBe("Which state?\nDefault: California");
     expect(workerQuestion("NEEDS INPUT — Which state?\nMore notes.")).toBe("Which state?");
     expect(workerQuestion("Did the first half.\nNEEDS INPUT: Which account should I use?")).toBe("Which account should I use?");
+  });
+
+  it("reads a worker's question that stands past the cut a long reply gets", () => {
+    const reply = handoffReply(`${"- A finding.\n".repeat(1_200)}\nNEEDS INPUT: Which state?\n\nWhat I found:\n- More findings.\n\nDefault: California`);
+    expect(reply.text.length).toBeLessThanOrEqual(12_000);
+    expect(reply.question).toBeNull();
+    expect(workerQuestion(reply.text)).toBe("Which state?\nDefault: California");
   });
 
   it("reads nothing from a worker that asks nothing", () => {

@@ -109,7 +109,10 @@ export function workerQuestion(text: string): string | undefined {
 }
 
 export function handoffReply(text: string): Pick<HostTurnResult, "text" | "question"> {
-  return { text: text.slice(0, BRIEF_MAX), question: needsInputQuestion(text) ?? null };
+  const kept = text.slice(0, BRIEF_MAX), asked = kept.length < text.length ? workerQuestion(text) : undefined;
+  // A worker's question past the cut still ends the text its requester reads.
+  const tail = asked !== undefined && workerQuestion(kept) !== asked ? `\n\nNEEDS INPUT: ${asked}` : "";
+  return { text: tail ? `${kept.slice(0, Math.max(0, BRIEF_MAX - tail.length))}${tail}` : kept, question: needsInputQuestion(text) ?? null };
 }
 
 export function handoffQuestion(result: Pick<HostTurnResult, "text" | "question">): string | undefined {
