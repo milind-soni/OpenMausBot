@@ -21,6 +21,7 @@ import { createReadAndDraft, type ReadAndDraftDeps } from "../read-and-draft.ts"
 import { heldRoutineOf, routineWhereOf } from "../routine-list.ts";
 import type { Routine, RoutineChecks, RoutineManager, RoutineRun } from "../routines.ts";
 import type { BotRecord, Store } from "../store.ts";
+import type { ModelSelection } from "../../shared/wire.ts";
 import { deciderEnabled, type Decider } from "../decider/index.ts";
 import type { Extractor } from "../extractor/index.ts";
 import { createBrief, type BriefDeps, type MorningDeps } from "./brief.ts";
@@ -71,6 +72,8 @@ export interface ProactiveDeps {
   /** Any Cloud (a Cloud home included): the add-a-key suggestion is never shown there. */
   cloud?: boolean;
   routines(): RoutineManager | null;
+  /** The model a routine's next run works on when it is not the bot's own (a continued conversation's, or the routine's own). */
+  routineModel?: (routine: Routine) => ModelSelection | undefined;
   mainThread: BriefDeps["mainThread"];
   threadBusy: BriefDeps["threadBusy"];
   notify(notification: Notification | null): void;
@@ -133,9 +136,10 @@ export function createProactive(deps: ProactiveDeps) {
     const account = accountLimit(bot.connectorScopes, app)?.[0];
     return connectorAccessDecision(bot.connectorScopes, [{ slug, ...(account ? { account } : {}) }], [...READ_APPS]).ok && evaluateConnectorTools([slug], bot.connectorTools, [...READ_APPS]).allowed;
   }
-  const fenced = (botId: string): boolean => {
-    const bot = store.bot(botId);
-    return Boolean(bot && FENCED_ENGINES.has(deps.registry.get(bot.modelSelection.instanceId)?.driverKind ?? ""));
+  const fenced = (routine: Routine): boolean => {
+    const bot = store.bot(routine.botId);
+    const selection = bot && (deps.routineModel?.(routine) ?? bot.modelSelection);
+    return Boolean(selection && FENCED_ENGINES.has(deps.registry.get(selection.instanceId)?.driverKind ?? ""));
   };
   const runs = (): RoutineRun[] => [...(deps.routines()?.listRuns() ?? [])].reverse();
   const owner = () => proactiveOwner(store);
