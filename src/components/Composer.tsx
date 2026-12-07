@@ -17,6 +17,7 @@ import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { isDictationToggle, isMacPlatform } from "@/lib/keyboard-shortcuts";
+import { applyComposerListKey } from "@/lib/composer-list";
 import { imeComposing, sendKeyLabel, sendsMessage, useSendKey } from "@/lib/send-key";
 import { alternateSend, alternateSendLabel, useFollowUpDefault } from "@/lib/follow-up"; import { followUpChoices, resolveFollowUp, type FollowUp } from "../../shared/follow-up";
 import {
@@ -62,6 +63,7 @@ import {
   imageBytesLeft,
   imageSlotsLeft,
   imagesThatFit,
+  instanceTakesImages,
   replyTargetTakesFocus,
   isLongPaste,
   pasteAttachment,
@@ -292,10 +294,7 @@ export function Composer({
   const commandListRef = useRef<HTMLDivElement>(null);
 
   const botSupportsImages = (candidate?: Bot) =>
-    Boolean(
-      candidate &&
-        state.instances.find((i) => i.instanceId === candidate.modelSelection.instanceId)?.capabilities?.images,
-    );
+    Boolean(candidate && instanceTakesImages(state.instances, candidate.modelSelection.instanceId));
   const imageTargetsSupport = (message: string, mode: "chat" | "goal") => {
     if (!group) return botSupportsImages(bot);
     if (mode === "goal") {
@@ -779,12 +778,12 @@ export function Composer({
           onEdit={locked ? undefined : editQueued}
         /><FollowConversationSide bot={bot} group={group} />
         <div className="relative">
-          {/* Plain canvas from the composer's middle down, so the transcript wraps the corners of its top half. Simple's
-              phone row starts it at the top: its + stands apart from the pill, and the transcript would show between. */}
+          {/* Plain canvas from the composer's middle down, so the transcript wraps the corners of its top half. The
+              phone row starts it at the top in both modes: its + stands apart from the pill. */}
           <div
             aria-hidden
             data-composer-backdrop
-            className={cn("pointer-events-none absolute -left-4 -right-4 bg-app", singleRow && !advanced ? "top-0" : "top-1/2", simpleDock ? "-bottom-4" : "-bottom-3")}
+            className={cn("pointer-events-none absolute -left-4 -right-4 bg-app", singleRow ? "top-0" : "top-1/2", simpleDock ? "-bottom-4" : "-bottom-3")}
           />
         <div ref={shellRef} data-tour="composer" data-look="composer" data-multiline={multiline ? "" : undefined} className={cn("@container/composer relative z-[1]", singleRow ? "flex items-end gap-2" : simpleDock ? cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]") : cn("rounded-[18px] px-2 pb-2 pt-2.5", ELEVATED_COMPOSER))}>
         {singleRow && !locked && (
@@ -910,7 +909,7 @@ export function Composer({
                 return;
               }
               send(followUpFor(alternateSend(e.nativeEvent, sendKey)));
-            }
+            } else if (applyComposerListKey(e, text, caret, (n) => { if (recording) stopDictation(); editText(n.text); setCaret(n.caret); requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(n.caret, n.caret); }); })) return;
             if (e.key !== "Escape") return;
             if (recording) stopDictation();
             else if (!e.defaultPrevented) {

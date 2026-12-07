@@ -4,7 +4,7 @@ import type { BotLogins } from "../bot-logins.ts";
 import { productName } from "../brand.ts";
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
 import type { StepContext } from "../browser-steps.ts";
-import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginOutcome } from "../login-fill.ts";
+import { CODE_FROM_INBOX, fillLogin, type FillLoginDeps, type FillLoginOutcome, type LoginBrowserInput } from "../login-fill.ts";
 import { redactSecretsInText } from "../redact.ts";
 import type { BotRecord } from "../store.ts";
 import { surfaceLabel } from "../surface.ts";
@@ -31,7 +31,7 @@ export interface FillLoginTurnDeps {
   logins: Pick<BotLogins, "candidates" | "sitesFor" | "markUsed">;
   /** Why 1Password's logins may be missing just now. */
   onePasswordTrouble(): string | undefined;
-  loginInput(session: string, spec: Spec, env: NodeJS.ProcessEnv): Pick<FillLoginDeps, "engine" | "insertText" | "press" | "click">;
+  loginInput(session: string, spec: Spec, env: NodeJS.ProcessEnv): LoginBrowserInput;
   remember: FillLoginDeps["remember"];
   stepContext(bot: BotRecord, turn: Turn): StepContext;
   /** Absent where no mailbox can be read for a sign-in. */
@@ -93,6 +93,7 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
         username,
         ...(email ? { email } : {}),
         submit: rawSubmit !== false,
+        botId: bot.id,
         candidates: (host) => deps.logins.candidates(bot.id, host),
         available: async () => deps.logins.sitesFor(bot.id),
         trouble: deps.onePasswordTrouble,
@@ -110,7 +111,7 @@ export function createFillLoginTurn(deps: FillLoginTurnDeps) {
         return { ok: false, text: "The person is using this browser right now. Wait for them to hand it back, then call fill_login again." };
       }
       const reason = error instanceof Error ? error.message : String(error);
-      return { ok: false, text: `Could not fill the login: ${redactSecretsInText(reason)} Call request_sign_in if it keeps failing.` };
+      return { ok: false, text: `Could not fill the login: ${redactSecretsInText(reason, bot.id)} Call request_sign_in if it keeps failing.` };
     }
   }
 
