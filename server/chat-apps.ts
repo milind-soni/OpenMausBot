@@ -726,13 +726,20 @@ export type PageCheckResult =
 /** Each check runs its own Chrome, so checks wait their turn: one Chrome at a time however many bots ask. */
 let checking: Promise<unknown> = Promise.resolve();
 
-/** Measures in this computer's Chrome, in turn with checks; a page is shown unmeasured when there is no Chrome, the
- * measuring fails, or it takes longer than PAGE_MEASURE_LIMIT_MS. */
-export function chromeMeasurer(chrome: () => string | null, run: typeof measurePage = measurePage): PageMeasurer {
+/** How long after a page is shown its measuring starts, so a Chrome starting never competes with the chat drawing it. */
+export const MEASURE_DELAY_MS = 2_000;
+
+/** Measures in this computer's Chrome, in turn with checks; a page stays unmeasured when there is no Chrome, the
+ * measuring fails, or it takes longer than PAGE_MEASURE_LIMIT_MS. Chrome is looked up once (on Windows the lookup
+ * asks the registry, which blocks), and each measure waits MEASURE_DELAY_MS first. */
+export function chromeMeasurer(chrome: () => string | null, run: typeof measurePage = measurePage, delayMs = MEASURE_DELAY_MS): PageMeasurer {
+  let found: string | null | undefined;
   return (srcdoc) => {
-    const executablePath = chrome();
-    if (!executablePath) return Promise.resolve(null);
-    const turn = checking.then(() => run({ executablePath, srcdoc }));
+    const turn = checking.then(async () => {
+      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (found === undefined) found = chrome();
+      return found ? run({ executablePath: found, srcdoc }) : [];
+    });
     checking = turn.catch(() => {});
     return turn.then((heights) => (heights.length ? heights : null), () => null);
   };

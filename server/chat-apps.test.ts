@@ -215,7 +215,7 @@ describe("a page in the reply (features.inlinePages)", () => {
     expect(measure).toHaveBeenCalledTimes(1);
   });
 
-  it("measures in Chrome only when there is one, one at a time, and a failed measure shows the page unmeasured", async () => {
+  it("measures in Chrome only when there is one, looked up once, one at a time; a failed measure leaves the page unmeasured", async () => {
     const order: string[] = [];
     const run = vi.fn(async ({ srcdoc }: { srcdoc: string }) => {
       order.push(`start ${srcdoc}`);
@@ -224,12 +224,14 @@ describe("a page in the reply (features.inlinePages)", () => {
       if (srcdoc === "bad") throw new Error("no draw");
       return [[728, 120]] as Array<[number, number]>;
     });
-    expect(await chromeMeasurer(() => null, run)("a")).toBeNull();
-    const measure = chromeMeasurer(() => "chrome.exe", run);
+    expect(await chromeMeasurer(() => null, run, 0)("a")).toBeNull();
+    const lookups = vi.fn(() => "chrome.exe");
+    const measure = chromeMeasurer(lookups, run, 0);
     const [a, bad] = await Promise.all([measure("a"), measure("bad")]);
     expect(a).toEqual([[728, 120]]);
     expect(bad).toBeNull();
     expect(order).toEqual(["start a", "end a", "start bad", "end bad"]);
+    expect(lookups).toHaveBeenCalledTimes(1);
   });
 
   it("does not check a card page, so the switch off changes nothing", () => {
