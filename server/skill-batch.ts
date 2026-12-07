@@ -149,7 +149,7 @@ export function skillBatchSummary(batch: SkillBatchCardData): { complete: boolea
   return {
     complete,
     text: `Skill batch ${batch.batchId}: ${parts.join(", ")}.\n${items}${batch.settlementMessage ? `\n${batch.settlementMessage}` : ""}${complete ? "\nContinue the original request; verify the applied skills and report partial completion or failures plainly." : ""}`,
-    outcome: count("applied") + count("failed") > 0 ? "allowed-once" : "rejected",
+    outcome: batch.items.some((item) => item.decision === "allow") || (batch.items.every((item) => item.decision === undefined) && count("applied") + count("failed") > 0) ? "allowed-once" : "rejected",
   };
 }
 
@@ -206,6 +206,7 @@ export function resolveSkillBatch(
   for (const item of items) {
     const decision = decisions.get(item.stagedId);
     if (item.status !== "pending" || !decision) continue;
+    item.decision = decision;
     if (decision === "deny") {
       let rejected: ReturnType<typeof io.reject>;
       try {

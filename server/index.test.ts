@@ -1,5 +1,6 @@
 // The config pins one deliberately unknown driver, so the suite is deterministic with or without agent CLIs installed.
 import { EMAIL_TOOLS } from "./email/tools.ts";
+import { storedThread } from "./testing/registry.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -256,8 +257,7 @@ const api = async (method: string, path: string, body?: unknown): Promise<{ stat
 /** A conversation's saved title: a bot's main thread shows as Main on the wire until a person names it. */
 const storedTitle = (botId: string, threadId: string): string | undefined => {
   try {
-    const bots = JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>;
-    return bots.find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+    return storedThread(join(home, ".openmausbot"), botId, threadId)?.title;
   } catch {
     return undefined;
   }
@@ -8534,6 +8534,9 @@ describe("harness HTTP API", () => {
       const free = await api("PUT", "/api/config", { tts: { fishModel: "s2.1-pro-free" } });
       expect(free.status).toBe(200);
       expect(free.body.tts).toMatchObject({ provider: "fish", fishModel: "s2.1-pro-free" });
+      const s3Free = await api("PUT", "/api/config", { tts: { fishModel: "s3-pro-free" } });
+      expect(s3Free.status).toBe(200);
+      expect(s3Free.body.tts).toMatchObject({ provider: "fish", fishModel: "s3-pro-free" });
       expect((await api("PUT", "/api/config", { tts: { fishModel: "s1" } })).status).toBe(400);
 
       const fishSynthesis = { temperature: 0.6, speed: 1.5 };

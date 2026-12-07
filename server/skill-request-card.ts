@@ -21,7 +21,6 @@ export function skillCardCopy(staged: {
   warnings: string[];
   files?: Array<{ path: string }>;
 }): { title: string; subtitle: string; tool: string } {
-  const warnings = staged.warnings.length ? `\n\nWarnings:\n- ${staged.warnings.join("\n- ")}` : "";
   const references = (staged.files ?? []).filter((file) => file.path !== "SKILL.md").length;
   const referenceNote = references ? ` It keeps ${references} reference file${references === 1 ? "" : "s"} the bot reads when needed.` : "";
   return {
@@ -32,7 +31,7 @@ export function skillCardCopy(staged: {
         : `Update skill "${staged.name}"?`,
     subtitle: staged.action === "rename"
       ? `${staged.gist}\n\nAssignments, sharing and its files move with it.`
-      : `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}${warnings}`,
+      : `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}`,
     tool: "stage_skill",
   };
 }
@@ -138,8 +137,7 @@ export function scrubbedSkillRequest(request: SkillRequestCardData): SkillReques
   const previewSha256 = preview !== undefined && preview === originalPreview
     ? createHash("sha256").update(preview).digest("hex")
     : undefined;
-  // A reference path is a file name, not a secret: masking it would drop the reviewed hash and disable Confirm.
-  const references = request.references?.map((file) => ({ path: file.path, content: redactSecretsInText(file.content) }));
+  const references = request.references?.map((file) => ({ path: redactSecretsInText(file.path), content: redactSecretsInText(file.content) }));
   const referencesUnchanged = (references ?? []).every((file, index) =>
     file.path === request.references![index]!.path && file.content === request.references![index]!.content);
   const sha256 = request.sha256 !== undefined && request.sha256 === previewSha256 && referencesUnchanged ? request.sha256 : undefined;

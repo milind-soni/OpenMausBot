@@ -113,7 +113,7 @@ export function createSkillBatchHost(deps: {
   function resolve(args: BatchArgs, message: Message, card: OptionCardData): { claimed: true; status: number; error: string } | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true; settlementPending?: true; message?: string } {
     const current = card.skillBatch;
     if (!current || current.botId !== args.botId || current.batchId !== args.requestId) return { claimed: true, status: 403, error: "this skill batch belongs to a different bot or request" };
-    const io = {
+    const io: Parameters<typeof resolveSkillBatch>[2] = {
       apply: (botId, stagedId, options) => {
         const applied = applySkillWriteWithReceipt(botId, { id: stagedId, sha256: options.expectedSha256, referencesSha256: options.expectedReferencesSha256 ?? undefined },
           (skill) => options.onApplied?.(skill));

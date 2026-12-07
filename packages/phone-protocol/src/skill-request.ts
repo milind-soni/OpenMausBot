@@ -76,6 +76,8 @@ export type SkillBatchItemStatus = "pending" | "applied" | "rejected" | "failed"
 export interface SkillBatchItem extends SkillRequestCardData {
   status: SkillBatchItemStatus;
   error?: string;
+  /** What the person chose for this item; kept apart from the processing status so a failed approval is not read as a denial. */
+  decision?: "allow" | "deny";
 }
 
 /** A reviewed set of learned-skill writes. Staged files and per-item application replay stay in the skill store. */

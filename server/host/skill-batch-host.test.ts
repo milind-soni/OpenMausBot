@@ -76,7 +76,7 @@ function decision(row: Row, decisions: Record<string, "allow" | "deny">) {
 }
 
 describe("skill batch host", () => {
-  it("releases pending stages when a Stop dismisses the card", async () => {
+  it("releases pending stages when the card is dismissed", async () => {
     const f = fixture();
     const row = await propose(f, ["cancel-one", "cancel-two"]);
     const batch = row.card.skillBatch!;
