@@ -58,7 +58,18 @@ export function MediaPaneContent({ item: opened, onClose, startFull = false }: {
     if (!full) return;
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     fullDialog.current?.focus({ preventScroll: true });
-    return () => { if (opener.current?.isConnected) opener.current.focus({ preventScroll: true }); };
+    // Escape leaves full view wherever focus went (a click on the backdrop, a blurred page), as the lightbox does.
+    // A key the tab already handled (focus inside it) arrives here prevented.
+    const onWindowKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setFull(false);
+    };
+    window.addEventListener("keydown", onWindowKey);
+    return () => {
+      window.removeEventListener("keydown", onWindowKey);
+      if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+    };
   }, [full]);
 
   const navigate = images ? (step: -1 | 1) => setIndex((value) => wrappedImageIndex(value, step, images.length)) : undefined;

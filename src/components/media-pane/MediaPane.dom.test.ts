@@ -96,6 +96,17 @@ describe("an image in the chat", () => {
     expect(pane()).not.toBeNull();
   });
 
+  it("leaves full view on Escape even when focus has left it, without closing the pane", async () => {
+    await render({ images: IMAGES });
+    await loadThumbnails();
+    await act(async () => button(host, "Open harbour-noon.png in full view").click());
+    await vi.waitFor(() => expect(fullDialog()).not.toBeNull());
+    (document.activeElement as HTMLElement | null)?.blur();
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(fullDialog()).toBeNull();
+    expect(pane()).not.toBeNull();
+  });
+
   it("steps between the message's images with the arrows and toggles full view with F", async () => {
     await render({ images: IMAGES });
     await loadThumbnails();
