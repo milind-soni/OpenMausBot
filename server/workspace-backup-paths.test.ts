@@ -31,6 +31,21 @@ describe("restoreWorkspacePaths", () => {
     expect(room.cwd.replaceAll("\\", "/")).toBe("D:/Users/New/Projects/site");
   });
 
+  it("matches a Windows home folder whatever the case of Users", () => {
+    expect(movedHome("C:\\users\\Old\\.openmausbot", "D:\\Users\\New\\.openmausbot")).toEqual(["C:\\users\\Old", "D:\\Users\\New"]);
+  });
+
+  it("moves a working folder whose name Windows reserves, like con, between Macs", () => {
+    const bot = { cwd: "/Users/old/con/site" };
+    const paths = restoreWorkspacePaths("/Users/old/.openmausbot", "/Users/new/.openmausbot");
+    paths.definitions(bot, "bot");
+    expect(slashes(bot.cwd)).toBe("/Users/new/con/site");
+    expect(paths.text("See /Users/old/con/site")).toBe("See /Users/new/con/site");
+    const escape = { cwd: "/Users/old/../root/site" };
+    paths.definitions(escape, "bot");
+    expect(escape.cwd).toBe("/Users/old/../root/site");
+  });
+
   it("leaves paths outside the home folder as they are", () => {
     const room = { cwd: "/Volumes/work/site" };
     restoreWorkspacePaths("/Users/old/.openmausbot", "/Users/new/.openmausbot").definitions(room);
