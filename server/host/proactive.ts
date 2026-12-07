@@ -72,7 +72,7 @@ export interface ProactiveDeps {
   /** Any Cloud (a Cloud home included): the add-a-key suggestion is never shown there. */
   cloud?: boolean;
   routines(): RoutineManager | null;
-  /** The model a routine's run opens its thread on when it is not the bot's own. */
+  /** The model a routine's next run works on when it is not the bot's own (a continued conversation's, or the routine's own). */
   routineModel?: (routine: Routine) => ModelSelection | undefined;
   mainThread: BriefDeps["mainThread"];
   threadBusy: BriefDeps["threadBusy"];
