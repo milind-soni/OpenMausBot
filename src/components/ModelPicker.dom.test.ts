@@ -691,3 +691,22 @@ describe("starring a model", () => {
     expect(provider.compareDocumentPosition(favorites) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 });
+
+describe("older models behind Show all", () => {
+  const rows = () => [...document.querySelectorAll<HTMLElement>("[data-model-list] [data-menu-row]")];
+  const menuRow = (text: string) => rows().find((row) => row.textContent?.includes(text));
+  const olderShown = () => rows().some((row) => row.textContent?.startsWith("Claude Opus 5") && !row.textContent.includes("5.5"));
+
+  it("offers the way back to Suggested from the full list, even when it is short", async () => {
+    fixture.advanced = true;
+    fixture.instances = [claude([...three, { id: "claude-opus-5", label: "Claude Opus 5", older: true }])];
+    render(scout());
+    await openWith("click");
+    expect(olderShown()).toBe(false);
+    flushSync(() => menuRow("Show all")!.click());
+    expect(olderShown()).toBe(true);
+    flushSync(() => menuRow("Show suggested")!.click());
+    expect(olderShown()).toBe(false);
+    expect(menuRow("Show all")).toBeDefined();
+  });
+});

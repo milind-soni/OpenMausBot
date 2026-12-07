@@ -212,7 +212,7 @@ function PlacedModelPicker({ bot, where, engines, quiet }: { bot: Bot; where: Wh
                 <span className="min-w-0 flex-1 truncate">{t("model.showAll", { count: options.length })}</span><ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />
               </button>
             )}
-            {!query && showAll && options.length > COMPACT_MODEL_COUNT && (
+            {!query && showAll && options.length > suggested.length && (
               <button type="button" data-menu-row onClick={() => setShowAll(false)} className={cn(MENU_ROW, "text-ink-secondary hover:text-ink")}>
                 <span className="min-w-0 flex-1 truncate">{t("model.showSuggested")}</span><ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />
               </button>
