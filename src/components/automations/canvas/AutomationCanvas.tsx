@@ -14,8 +14,8 @@ import { useMinuteTick } from "@/lib/minute-tick";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { Select } from "../../Select";
 import { StatusMark } from "../parts";
-import { matchingSteps, runStates, STEP_EDGES, STEP_IDS, tidyPositions, type StepId, type StepPositions } from "./canvas-graph";
-import { BotStep, CanvasProvider, ResultStep, TriggerStep, type CanvasView } from "./canvas-steps";
+import { matchingSteps, runStates, shownRun, STEP_EDGES, STEP_IDS, tidyPositions, type StepId, type StepPositions } from "./canvas-graph";
+import { BotStep, CanvasProvider, ResultStep, stepTexts, TriggerStep, type CanvasView } from "./canvas-steps";
 
 /** Below this width the steps stack top to bottom in a list, with no canvas to pan. */
 const STACK_BELOW = 640;
@@ -66,14 +66,15 @@ function CanvasPage({ automation, automations, botName, onBack, onOpen }: Automa
   const routine = automation.kind === "schedule" ? state.routines.find((candidate) => candidate.id === automation.id) : undefined;
   const webhook = automation.kind === "webhook" ? state.webhooks.find((candidate) => candidate.id === automation.id) : undefined;
   const bot = state.bots.find((candidate) => candidate.id === automation.botId);
-  const run = automation.runs.find((candidate) => candidate.status !== "queued" || automation.runs.length === 1);
+  const run = shownRun(automation);
   const place = resultPlace(automation, { bots: state.bots, deliver: routine?.deliver, resultsThreadId: routine?.resultsThreadId ?? webhook?.resultsThreadId ?? automation.appTrigger?.lastReportedThreadId });
-  const texts: Record<StepId, string> = { trigger: `${automation.name} ${t("automations.canvas.trigger.caption")}`, bot: `${automation.instructions} ${bot?.name ?? ""}`, result: place };
-  const found = useMemo(() => new Set(matchingSteps(query, texts)), [query, texts.trigger, texts.bot, texts.result]);
-  const view: CanvasView = {
-    automation, bot, instances: state.instances, resultPlace: place, run, states: runStates(run), found,
+  const shown: Omit<CanvasView, "found"> = {
+    automation, bot, instances: state.instances, resultPlace: place, run, states: runStates(run),
     ...(routine?.modelSelection ? { routineModel: routine.modelSelection } : {}),
   };
+  const texts = stepTexts(shown);
+  const matches = useMemo(() => matchingSteps(query, texts), [query, texts.trigger, texts.bot, texts.result]);
+  const view: CanvasView = { ...shown, found: new Set(matches) };
   const status = automationStatus(automation);
 
   return (
@@ -91,7 +92,7 @@ function CanvasPage({ automation, automations, botName, onBack, onOpen }: Automa
       </div>
       <CanvasProvider value={view}>
         <div ref={bodyRef} data-automation-canvas={stacked ? "stack" : "flow"} className="relative min-h-0 flex-1">
-          {width === null ? null : stacked ? <StepStack /> : <StepFlow query={query} setQuery={setQuery} searching={searching} setSearching={setSearching} />}
+          {width === null ? null : stacked ? <StepStack /> : <StepFlow query={query} setQuery={setQuery} matches={matches} searching={searching} setSearching={setSearching} />}
         </div>
       </CanvasProvider>
     </section>
@@ -138,7 +139,7 @@ function nodesAt(positions: StepPositions): StepNode[] {
 
 const EDGES: Edge[] = STEP_EDGES.map((edge) => ({ ...edge, type: "default", deletable: false, selectable: false }));
 
-function StepFlow({ query, setQuery, searching, setSearching }: { query: string; setQuery: (query: string) => void; searching: boolean; setSearching: (on: boolean) => void }) {
+function StepFlow({ query, setQuery, matches, searching, setSearching }: { query: string; setQuery: (query: string) => void; matches: readonly StepId[]; searching: boolean; setSearching: (on: boolean) => void }) {
   const flow = useReactFlow();
   const [nodes, setNodes] = useState<StepNode[]>(() => nodesAt(tidyPositions()));
   const [hand, setHand] = useState(false);
@@ -171,7 +172,7 @@ function StepFlow({ query, setQuery, searching, setSearching }: { query: string;
             <label className="flex h-8 items-center gap-1.5 rounded-lg bg-inset px-2">
               <Search size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
               <input autoFocus type="search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label={t("automations.canvas.search")} placeholder={t("automations.canvas.search")}
-                onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setSearching(false); } if (event.key === "Enter") focusFirst(flow, query); }}
+                onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setSearching(false); } if (event.key === "Enter" && matches[0]) void flow.fitView({ nodes: [{ id: matches[0] }], duration: 200, maxZoom: 1.2 }); }}
                 className="w-40 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-tertiary" data-canvas-search="" />
               <button type="button" aria-label={t("automations.canvas.closeSearch")} onClick={() => { setQuery(""); setSearching(false); }} className="text-ink-tertiary hover:text-ink"><X size={14} aria-hidden="true" /></button>
             </label>
@@ -180,12 +181,6 @@ function StepFlow({ query, setQuery, searching, setSearching }: { query: string;
       </Panel>
     </ReactFlow>
   );
-}
-
-function focusFirst(flow: ReturnType<typeof useReactFlow>, query: string) {
-  const texts = Object.fromEntries(flow.getNodes().map((node) => [node.id, document.querySelector(`[data-canvas-step="${node.id}"]`)?.textContent ?? ""])) as Record<StepId, string>;
-  const [first] = matchingSteps(query, texts);
-  if (first) void flow.fitView({ nodes: [{ id: first }], duration: 200, maxZoom: 1.2 });
 }
 
 function ToolButton({ label, pressed, onClick, children }: { label: string; pressed?: boolean; onClick: () => void; children: ReactNode }) {

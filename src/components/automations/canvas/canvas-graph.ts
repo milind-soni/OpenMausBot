@@ -32,17 +32,18 @@ const BOT_STATE: Record<RoutineRun["status"], StepState> = {
 };
 
 /** What one run did at each step. A run that never started leaves the bot and its results untouched; a report that is
- * still waiting for a turn in its chat to end counts as running; a run that failed delivered no results, even when its
- * chat was told it did not finish. */
+ * still waiting for a turn in its chat to end counts as running; a report posted to its chat counts as delivered even
+ * when the run failed, and a failed run with no report delivered nothing. */
 export function runStates(run: RoutineRun | undefined): Partial<Record<StepId, StepState>> {
   if (!run) return {};
   const bot = BOT_STATE[run.status];
   if (run.status === "queued") return { trigger: "waiting" };
   if (run.status === "missed") return { trigger: "skipped" };
-  const result: StepState | undefined = bot === "failed" || bot === "skipped" ? "skipped"
-    : run.report?.state === "pending" ? "running"
-      : run.report || bot === "done" ? "done"
-        : undefined;
+  const result: StepState | undefined = run.report?.state === "pending" ? "running"
+    : run.report?.state === "posted" ? "done"
+      : bot === "failed" || bot === "skipped" ? "skipped"
+        : run.report || bot === "done" ? "done"
+          : undefined;
   return { trigger: "done", bot, ...(result ? { result } : {}) };
 }
 
@@ -50,6 +51,11 @@ export function runStates(run: RoutineRun | undefined): Partial<Record<StepId, S
  * counts skipped occurrences. */
 export function pickableRuns(automation: Pick<Automation, "runs">): RoutineRun[] {
   return automation.runs.filter((run) => run.skipped === undefined || run.skipped.told === true);
+}
+
+/** The run the canvas shows: the newest one a person can pick, a queued one included. */
+export function shownRun(automation: Pick<Automation, "runs">): RoutineRun | undefined {
+  return pickableRuns(automation)[0];
 }
 
 /** Steps whose text holds every word of `query`, in canvas order. */

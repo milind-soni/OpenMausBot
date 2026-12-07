@@ -6,6 +6,7 @@ import { capital, doesPhrase, lastWhen, nextWhen, plainWhen, runLine, sourcePhra
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { modelLabel } from "@/lib/model-label";
+import { partlyDone } from "@/lib/routine-display";
 import type { RoutineRun } from "@/lib/routines";
 import type { Bot, InstanceInfo, ModelSelection } from "@/state/store";
 import { BotAvatar } from "../../Avatar";
@@ -107,7 +108,7 @@ export function TriggerStep({ when, footer }: { when?: ReactNode; footer?: React
   );
 }
 
-function modelText(view: CanvasView): string {
+function modelText(view: Pick<CanvasView, "routineModel" | "bot" | "instances">): string {
   const selection = view.routineModel ?? view.bot?.modelSelection;
   if (!selection) return t("routines.unavailableBot");
   const instance = view.instances.find((candidate) => candidate.instanceId === selection.instanceId);
@@ -131,7 +132,7 @@ export function BotStep({ task, botPicker, footer }: { task?: ReactNode; botPick
         <span data-canvas-model="" title={t(view.routineModel ? "automations.canvas.bot.routineModel" : "automations.canvas.bot.botModel")} className="ui-chip min-w-0 shrink truncate border border-hairline text-ink-secondary">{modelText(view)}</span>
       </div>
       <div className="mt-2 space-y-1">
-        <StateLine state={states.bot} text={output ? undefined : outputLine} />
+        <StateLine state={states.bot} text={output && run && !partlyDone(run) ? undefined : outputLine} />
         {output && (
           <div data-canvas-output="" className="nodrag nopan nowheel max-h-40 overflow-y-auto rounded-lg bg-inset px-2.5 py-2 text-[13px] leading-relaxed [&_p]:my-1">
             <ChatMarkdown text={output} />
@@ -143,17 +144,33 @@ export function BotStep({ task, botPicker, footer }: { task?: ReactNode; botPick
   );
 }
 
-export function ResultStep({ place, footer }: { place?: ReactNode; footer?: ReactNode }) {
-  const { resultPlace, run, states } = useCanvas();
+function reportText(run: RoutineRun | undefined): string | undefined {
   const report = run?.report;
   const failed = run?.status === "failed" || run?.status === "cancelled";
-  const reportText = report?.state === "quiet" ? t("automations.run.nothingNew")
+  return report?.state === "quiet" ? t("automations.run.nothingNew")
     : report?.state === "posted" ? t(failed ? "automations.canvas.result.postedFailure" : "automations.canvas.result.posted") : undefined;
+}
+
+/** What each step shows, as one line of words, so finding a step searches the same text a person reads on it. */
+export function stepTexts(view: Omit<CanvasView, "found">): Record<StepId, string> {
+  const { automation, bot, run, states } = view;
+  const kind = triggerKind(automation);
+  const said = (id: StepId) => (states[id] ? t(STATE_WORD[states[id]]) : "");
+  const instructions = automation.instructions.trim() || capital(doesPhrase(automation.instructions));
+  return {
+    trigger: [t("automations.canvas.trigger.caption"), kind.label, kind.when, said("trigger")].join(" "),
+    bot: [t("automations.canvas.bot.caption"), instructions, bot?.name ?? t("routines.unavailableBot"), modelText(view), said("bot"), run ? runLine(run).text : ""].join(" "),
+    result: [t("automations.canvas.result.caption"), view.resultPlace, said("result"), reportText(run) ?? ""].join(" "),
+  };
+}
+
+export function ResultStep({ place, footer }: { place?: ReactNode; footer?: ReactNode }) {
+  const { resultPlace, run, states } = useCanvas();
   return (
     <StepFrame id="result" caption={t("automations.canvas.result.caption")} icon={<Send size={14} aria-hidden="true" />}>
       {place ?? <div className="flex min-w-0 items-center gap-2 font-medium"><Inbox size={16} aria-hidden="true" className="shrink-0" /><span data-canvas-place="" className="min-w-0 truncate">{resultPlace}</span></div>}
       <div className="mt-2 space-y-1">
-        <StateLine state={states.result} text={reportText} />
+        <StateLine state={states.result} text={reportText(run)} />
       </div>
       {footer}
     </StepFrame>

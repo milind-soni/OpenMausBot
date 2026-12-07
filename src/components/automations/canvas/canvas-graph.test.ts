@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { runLine } from "@/lib/automations";
 import type { RoutineRun } from "@/lib/routines";
-import { matchingSteps, pickableRuns, runStates, STEP_EDGES, STEP_WIDTH, tidyPositions } from "./canvas-graph";
+import { matchingSteps, pickableRuns, runStates, shownRun, STEP_EDGES, STEP_WIDTH, tidyPositions } from "./canvas-graph";
 
 const run = (patch: Partial<RoutineRun>): RoutineRun => ({
   id: "run-1", routineId: "r1", routineName: "Morning brief", target: "bot", botId: "b1", runOn: "maus",
@@ -28,7 +28,8 @@ describe("the canvas of an automation", () => {
     expect(runStates(run({ status: "completed", report: { state: "pending" } }))).toEqual({ trigger: "done", bot: "done", result: "running" });
     expect(runStates(run({ status: "completed", report: { state: "quiet" } }))).toEqual({ trigger: "done", bot: "done", result: "done" });
     expect(runStates(run({ status: "failed" }))).toEqual({ trigger: "done", bot: "failed", result: "skipped" });
-    expect(runStates(run({ status: "failed", report: { state: "posted", threadId: "t", messageId: "m" } }))).toEqual({ trigger: "done", bot: "failed", result: "skipped" });
+    expect(runStates(run({ status: "failed", report: { state: "posted", threadId: "t", messageId: "m" } }))).toEqual({ trigger: "done", bot: "failed", result: "done" });
+    expect(runStates(run({ status: "cancelled" }))).toEqual({ trigger: "done", bot: "skipped", result: "skipped" });
     expect(runStates(run({ status: "waiting" }))).toEqual({ trigger: "done", bot: "running" });
     expect(runStates(run({ status: "missed" }))).toEqual({ trigger: "skipped" });
   });
@@ -37,6 +38,15 @@ describe("the canvas of an automation", () => {
     const counted = run({ id: "counted", status: "missed", skipped: { count: 3, firstAt: 1, lastAt: 2 } });
     const told = run({ id: "told", status: "missed", skipped: { count: 1, firstAt: 1, lastAt: 1, told: true } });
     expect(pickableRuns({ runs: [run({}), counted, told] }).map((one) => one.id)).toEqual(["run-1", "told"]);
+  });
+
+  it("shows the newest run, a queued one too, and never an older one in its place", () => {
+    const queued = run({ id: "queued", status: "queued" });
+    const done = run({ id: "done" });
+    expect(shownRun({ runs: [queued, done] })?.id).toBe("queued");
+    expect(shownRun({ runs: [queued, run({ id: "queued-2", status: "queued" })] })?.id).toBe("queued");
+    expect(shownRun({ runs: [run({ id: "counted", status: "missed", skipped: { count: 2, firstAt: 1, lastAt: 2 } }), done] })?.id).toBe("done");
+    expect(shownRun({ runs: [] })).toBeUndefined();
   });
 
   it("finds a step by every word of a search, in canvas order", () => {
@@ -51,5 +61,7 @@ describe("the canvas of an automation", () => {
     const reply = "**Draft One Fresh Scene Today**\n\n- a list item with a [link](https://example.com) and `code`";
     expect(runLine(run({ output: reply })).text).toBe("Draft One Fresh Scene Today");
     expect(runLine(run({ output: "Use `npm test`, see [the docs](https://example.com) and **ship**" })).text).toBe("Use npm test, see the docs and ship");
+    expect(runLine(run({ output: "```json\n{\"ok\": true}\n```" })).text).toBe("{\"ok\": true}");
+    expect(runLine(run({ output: "---\n\nWeekly numbers" })).text).toBe("Weekly numbers");
   });
 });
