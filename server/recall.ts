@@ -4,7 +4,7 @@ import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./m
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
 import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
 import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
-import { archiveIndex, matchNotes, noteSnippet, noteTerms, sameWord } from "./recall-notes.ts";
+import { archiveIndex, matchNotes, noteSnippet, noteTerms, replaces, sameWord } from "./recall-notes.ts";
 import { hasCjk } from "./cjk-search.ts";
 import { join } from "node:path";
 
@@ -149,14 +149,22 @@ export function topicPassages(botId: string, query: string): RecallPassage[] {
   return out;
 }
 
-/** Entries MEMORY.md moved out once it filled up: still true, but no longer in the prompt. */
-export function archivePassages(botId: string, query: string): RecallPassage[] {
+/** Entries MEMORY.md moved out once it filled up: still true, but no longer in the prompt. Each memory a turn reads is
+ * checked against every MEMORY.md it reads, so a member's newer value hides the team's archived one; the newest two that
+ * nothing replaced come back. Every archived line that reaches a prompt passes through here. */
+export function archivePassages(memoryIds: readonly string[], query: string): RecallPassage[] {
   const terms = noteTerms(query);
-  const index = terms.length ? archiveIndex(botId) : null;
-  if (!index) return [];
-  return (matchNotes(index, terms, () => readMemoryFile(botId).text, memoryDate(), ARCHIVE_HITS) ?? []).map(({ note }) => ({
-    source: "memory" as const, memoryId: botId, label: `memory/${note.file}`, at: Date.parse(`${note.date}T12:00:00`), snippet: noteSnippet(note.text, terms),
-  }));
+  if (!terms.length) return [];
+  const notebook = () => memoryIds.map((id) => readMemoryFile(id).text).join("\n");
+  const found = memoryIds.flatMap((id) => {
+    const index = archiveIndex(id);
+    return index ? (matchNotes(index, terms, notebook, memoryDate(), ARCHIVE_HITS) ?? []).map((match) => ({ id, ...match })) : [];
+  }).sort((a, b) => b.note.date.localeCompare(a.note.date));
+  return found.filter((hit) => !found.some((other) => other.note.date > hit.note.date && replaces(other, hit)))
+    .slice(0, ARCHIVE_HITS)
+    .map(({ id, note }) => ({
+      source: "memory" as const, memoryId: id, label: `memory/${note.file}`, at: Date.parse(`${note.date}T12:00:00`), snippet: noteSnippet(note.text, terms),
+    }));
 }
 
 export function memoryPassages(botId: string, query: string): RecallPassage[] {
@@ -195,8 +203,7 @@ export function buildRecall(input: RecallInput): RecallResult | null {
   if (!query) return null;
   const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
   const topics = memoryIds.flatMap((id) => topicPassages(id, query));
-  const archived = memoryIds.flatMap((id) => archivePassages(id, query)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, ARCHIVE_HITS);
-  const notes = selectMemoryPassages([...memoryIds.flatMap((id) => memoryPassages(id, query)), ...archived], topics);
+  const notes = selectMemoryPassages([...memoryIds.flatMap((id) => memoryPassages(id, query)), ...archivePassages(memoryIds, query)], topics);
   return renderRecall([...notes, ...conversationPassages(input, query)]);
 }
 

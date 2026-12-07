@@ -1,6 +1,6 @@
 import { hasCjk } from "./cjk-search.ts";
 import { factIdentity, foldForMatch, isExpired, isRetired, parseMemoryEntries } from "./memory-entries.ts";
-import { recallTerms } from "./message-db.ts";
+import { recallTerms, recallWords } from "./message-db.ts";
 import { archiveFiles } from "./workspace.ts";
 
 export function sameWord(term: string, word: string): boolean {
@@ -28,6 +28,7 @@ export interface NoteIndex {
 export interface NoteMatch {
   note: DatedNote;
   matched: number[];
+  words: Set<string>;
 }
 
 const SNIPPET_CHARS = 280;
@@ -37,13 +38,16 @@ const INDEXED_BOTS = 64;
 
 const foldPossessive = (word: string) => word.replace(/'s$/u, "");
 
-/** Plain words, plus tokens that keep their symbols ("c++", "-10", "v2.1") as recallTerms makes them from a message. */
+/** Every word split as plainly as it can be, plus the tokens recallTerms makes of a message ("c++", "west-1", "v2.1"). */
 function noteWords(text: string): string[] {
   const folded = foldForMatch(text);
   const plain = folded.split(/[^\p{L}\p{N}']+/u).map((word) => foldPossessive(word.replace(/^'+|'+$/g, "")));
-  const symbols = folded.split(/\s+/).map((token) => token.replace(/^[.,;:!?()[\]{}'`"]+|[.,;:!?()[\]{}'`"]+$/g, ""))
-    .filter((token) => /[\p{L}\p{N}]/u.test(token) && /[^\p{L}\p{N}']/u.test(token));
-  return [...plain, ...symbols].filter((word) => word.length >= 2 || /\d/.test(word));
+  return [...plain, ...contentWords(folded)].filter((word) => word.length >= 2 || /\d/.test(word));
+}
+
+/** The words that say what a note is about: no stop words, and "Avery's" as "Avery". */
+function contentWords(text: string): string[] {
+  return recallWords(foldForMatch(text)).words.map(foldPossessive);
 }
 
 /** A message's words with "Avery's", "Avery’s" and "Avery" as one. */
@@ -74,6 +78,10 @@ export function indexNotes(files: ReadonlyArray<{ name: string; text: string }>)
 
 const archiveIndexes = new Map<string, NoteIndex & { stamp: string }>();
 
+export function cachedArchiveBots(): string[] {
+  return [...archiveIndexes.keys()];
+}
+
 /** Rebuilt only when an archive file changes, so a turn costs one stat per file. */
 export function archiveIndex(botId: string): NoteIndex | null {
   const files = archiveFiles(botId);
@@ -89,6 +97,7 @@ export function archiveIndex(botId: string): NoteIndex | null {
     return text ? [{ name: file.name, text }] : [];
   })) };
   archiveIndexes.delete(botId);
+  if (!files.every((file) => file.settled)) return index;
   if (archiveIndexes.size >= INDEXED_BOTS) archiveIndexes.delete(archiveIndexes.keys().next().value!);
   archiveIndexes.set(botId, index);
   return index;
@@ -108,11 +117,21 @@ function termsIn(terms: readonly string[], text: string): number[] {
 }
 
 const covers = (newer: readonly number[], older: readonly number[]) => older.every((term) => newer.includes(term));
+const OVERLAP = 0.5;
+
+/** `newer` replaces `older` when it holds every message word `older` matched and the two share at least half the content
+ * words of the shorter: "Avery lives in Ghent now" replaces "Avery lives in Porto", "Heron uses PostgreSQL 16" leaves
+ * "Heron ships on May 9" alone. */
+export function replaces(newer: Pick<NoteMatch, "matched" | "words">, older: Pick<NoteMatch, "matched" | "words">): boolean {
+  if (!covers(newer.matched, older.matched)) return false;
+  const shared = [...older.words].filter((word) => newer.words.has(word)).length;
+  return shared >= OVERLAP * Math.min(newer.words.size, older.words.size);
+}
 
 /** An entry answers the message when it holds two of its words (or its only one), one of them rare among the entries, and
- * at least half the weight of the message's words, each weighted by how few entries hold it (a word none holds weighs most). A newer entry, here or in
- * MEMORY.md, that holds every word it matched replaces it, and so does a struck copy in MEMORY.md. Null when no entry
- * answers; empty when every one that does was replaced. Newest first. */
+ * at least half the weight of the message's words, each weighted by how few entries hold it (a word none holds weighs
+ * most). An entry is left out when a newer one, here or in `notebook` (MEMORY.md, every layer the turn reads), replaces it,
+ * or when `notebook` holds it struck. Null when no entry answers; empty when every one that does was replaced. Newest first. */
 export function matchNotes(index: NoteIndex, terms: readonly string[], notebook: () => string, today: string, limit: number): NoteMatch[] | null {
   const live = (note: DatedNote) => note.until === null || note.until >= today;
   const total = index.notes.filter(live).length;
@@ -128,22 +147,23 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
   const byNote = new Map<number, number[]>();
   holders.forEach((ids, term) => { for (const id of ids) byNote.set(id, [...byNote.get(id) ?? [], term]); });
   const found = [...byNote].filter(([, matched]) => answers(matched))
-    .map(([id, matched]) => ({ id, note: index.notes[id]!, matched }))
+    .map(([id, matched]) => ({ id, note: index.notes[id]!, matched, words: new Set(contentWords(index.notes[id]!.text)) }))
     .sort((a, b) => b.note.date.localeCompare(a.note.date) || b.id - a.id);
   if (!found.length) return null;
   const text = notebook();
   const lines = text.split("\n");
   const entries = parseMemoryEntries(text);
   const struck = new Set(entries.filter((entry) => entry.struck).map((entry) => factIdentity(entry.body)));
-  const current = entries.filter((entry) => !entry.struck && !isExpired(entry, today))
-    .map((entry) => ({ date: entry.date, matched: termsIn(terms, [entry.body, ...lines.slice(entry.line + 1, entry.end)].join("\n")) }))
-    .filter(({ matched }) => answers(matched));
+  const current = entries.filter((entry) => !entry.struck && !isExpired(entry, today)).map((entry) => {
+    const body = [entry.body, ...lines.slice(entry.line + 1, entry.end)].join("\n");
+    return { date: entry.date, matched: termsIn(terms, body), words: new Set(contentWords(body)) };
+  }).filter(({ matched }) => answers(matched));
   const newer = (a: (typeof found)[number], b: (typeof found)[number]) => a.note.date > b.note.date || (a.note.date === b.note.date && a.id > b.id);
   return found.filter((hit) => !struck.has(factIdentity(hit.note.body))
-      && !found.some((other) => newer(other, hit) && covers(other.matched, hit.matched))
-      && !current.some((entry) => entry.date >= hit.note.date && covers(entry.matched, hit.matched)))
+      && !found.some((other) => newer(other, hit) && replaces(other, hit))
+      && !current.some((entry) => entry.date >= hit.note.date && replaces(entry, hit)))
     .slice(0, limit)
-    .map(({ note, matched }) => ({ note, matched }));
+    .map(({ note, matched, words }) => ({ note, matched, words }));
 }
 
 export function noteSnippet(text: string, terms: readonly string[]): string {

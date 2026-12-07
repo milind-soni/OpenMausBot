@@ -275,7 +275,8 @@ export interface MemoryUpdateOptions {
 }
 
 export type MemoryUpdateResult =
-  | { ok: true; truncated: boolean; entry?: string; moved: string[]; undated?: string[] }
+  /** `unstruck`: the archived entry a supersede saved over but could not strike, because it changed before the strike. */
+  | { ok: true; truncated: boolean; entry?: string; moved: string[]; undated?: string[]; unstruck?: string }
   | { ok: false; error: string; code: "invalid" | "conflict" };
 
 export function memoryDate(now: Date = new Date()): string {
@@ -326,6 +327,8 @@ function lineSpan(text: string, index: number, length: number): { start: number;
   return { start, end: newline === -1 ? text.length : newline };
 }
 
+export const MEMORY_MATCH_CONFLICT = "oldText must match exactly once in the latest memory (supersede also looks in memory/archive.md; replace and remove change MEMORY.md only). Re-read MEMORY.md and retry with a current, unique passage.";
+
 export type MemoryEdit = { ok: true; next: string; entry?: string } | { ok: false; error: string; code: "invalid" | "conflict" };
 
 function memoryUpdateProblem(update: MemoryUpdate): Extract<MemoryEdit, { ok: false }> | null {
@@ -364,7 +367,7 @@ export function editMemoryText(current: string, update: MemoryUpdate, opts: Memo
     const oldText = update.oldText!;
     const index = current.indexOf(oldText);
     if (index === -1 || current.indexOf(oldText, index + 1) !== -1) {
-      return { ok: false, code: "conflict", error: "oldText must match exactly once in the latest memory (supersede also looks in memory/archive.md; replace and remove change MEMORY.md only). Re-read MEMORY.md and retry with a current, unique passage." };
+      return { ok: false, code: "conflict", error: MEMORY_MATCH_CONFLICT };
     }
     const span = lineSpan(current, index, oldText.length);
     const line = current.slice(span.start, span.end);
@@ -426,26 +429,29 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
   writeMemoryFile(botId, room.text);
   // Struck only once the new value is saved: a failed write leaves both values, never neither.
-  if (archived) strikeArchived(botId, archived, today, room.moved.length > 0);
+  const unstruck = archived && !strikeArchived(botId, archived, today) ? archived.entry.raw : undefined;
   const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text, botId)) : [];
-  return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}) };
+  return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}), ...(unstruck ? { unstruck } : {}) };
 }
 
 export interface ArchiveFile {
   name: string;
   /** Changes whenever the file's contents do: NTFS inode numbers overflow a double and FAT reports 0, so it also counts this process's writes. */
   stamp: string;
+  /** False within a filesystem clock tick or two of its last change, when a second same-size edit can leave the same stamp: what was read then is not remembered. */
+  settled: boolean;
   read: () => string | null;
 }
 
-/** The archive files that recall ranking, supersede and tidy read, oldest first. */
+/** The archive files that recall ranking and supersede read, oldest first. */
 export function archiveFiles(botId: string): ArchiveFile[] {
   try {
     const path = join(workspaceDir(botId), "memory", ARCHIVE_TOPIC);
     const stat = regularMemoryFilesOnly ? lstatSync(path, { bigint: true }) : statSync(path, { bigint: true });
     if (!stat.isFile()) return [];
-    const stamp = `${topicWrites.get(botId) ?? 0}:${stat.ino}:${stat.mtimeNs}:${stat.size}`;
-    return [{ name: ARCHIVE_TOPIC, stamp, read: () => readMemoryTopic(botId, ARCHIVE_TOPIC) }];
+    const stamp = `${topicWrites.get(botId) ?? 0}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}`;
+    const newest = Number((stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs) / 1_000_000n);
+    return [{ name: ARCHIVE_TOPIC, stamp, settled: Date.now() - newest > RACY_STAMP_MS, read: () => readMemoryTopic(botId, ARCHIVE_TOPIC) }];
   } catch {
     return [];
   }
@@ -474,15 +480,19 @@ function archivedEntryNamed(botId: string, oldText: string, today: string): Arch
   return found;
 }
 
-function strikeArchived(botId: string, archived: ArchivedEntry, today: string, reread: boolean): void {
-  const text = reread ? archived.file.read() : archived.text;
-  if (text === null) return;
+/** False when the entry no longer reads as it did when supersede found it: another process changed it meanwhile. */
+function strikeArchived(botId: string, archived: ArchivedEntry, today: string): boolean {
+  const text = archived.file.read();
+  if (text === null) return false;
   const lines = text.split("\n");
   const { entry } = archived;
-  const line = lines[entry.line];
-  if (line?.replace(/\r$/, "") !== entry.raw) return;
-  lines[entry.line] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}${line.endsWith("\r") ? "\r" : ""}`;
+  const same = (index: number) => lines[index]?.replace(/\r$/, "") === entry.raw;
+  const moved = lines.flatMap((_, index) => (same(index) ? [index] : []));
+  const at = same(entry.line) ? entry.line : moved.length === 1 ? moved[0]! : -1;
+  if (at < 0) return false;
+  lines[at] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}${lines[at]!.endsWith("\r") ? "\r" : ""}`;
   writeMemoryTopic(botId, archived.file.name, lines.join("\n"));
+  return true;
 }
 
 function makeRoom(text: string, today: string, keep: string | undefined): { text: string; moved: string[] } {
@@ -608,12 +618,19 @@ export function listMemoryTopics(botId: string): Array<{ name: string; bytes: nu
 }
 
 const topicWrites = new Map<string, number>();
+/** FAT's clock moves in 2 s ticks, NTFS's in about 16 ms. */
+const RACY_STAMP_MS = 2_000;
+
+/** Every write to a bot's memory folder from this process calls this, so a cached reading of it is never reused. */
+export function noteTopicWrite(botId: string): void {
+  topicWrites.set(botId, (topicWrites.get(botId) ?? 0) + 1);
+}
 
 export function writeMemoryTopic(botId: string, name: string, text: string): void {
   if (!isMemoryTopicName(name)) throw new Error("invalid topic name");
   ensureWorkspace(botId);
-  topicWrites.set(botId, (topicWrites.get(botId) ?? 0) + 1);
   writeFileAtomic(join(workspaceDir(botId), "memory", name), redactSecretsInText(text, botId), { mode: 0o600 });
+  noteTopicWrite(botId);
   indexWrittenMemoryFile(botId, `memory/${name}`);
 }
 

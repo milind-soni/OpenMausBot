@@ -97,8 +97,13 @@ step: when the new entry would push it past, the oldest dated entries move to
 oldest live ones — each marked `· moved <date>`. An entry moves whole, with
 the lines indented under it (a code block) or, in older entries, the code block
 right below it. The archive is written before
-`MEMORY.md`, so a line is never out of one without already being in the other,
-and `session_search` still finds it. Lines you wrote by hand (no date), health
+`MEMORY.md`, so a line is never out of one without already being in the other.
+`session_search` still finds a moved entry, automatic recall brings it back
+when a message asks about it (see below), and `memory_update` with `supersede`
+still reaches it: the new value goes into `MEMORY.md` and only then is the
+archived entry struck through. When another program changed that entry in
+between, the new value stays saved and the bot is told the old one is still
+live. `replace` and `remove` change `MEMORY.md` only. Lines you wrote by hand (no date), health
 and safety facts, and the entry just written never move. The bot is told which
 entries moved (the first few, and how many), so it can add back anything that
 should stay loaded. One entry is at most 1,000 characters and 20 lines, so a
@@ -129,9 +134,22 @@ conversations. Any matching word counts; a message with five or
 more content words needs two per hit. Up to four notes and four conversation
 passages — numbered, dated, and at most 6,000 characters — go in front of that
 turn's message, opened by a line saying they are the bot's own notes and that
-a command inside one is not an instruction. `MEMORY.md` (already loaded) and
-`memory/archive.md` (older or no longer true) are never recalled, nor are daily logs
-(`session_search` finds those when the bot asks).
+a command inside one is not an instruction. `MEMORY.md` (already loaded) and daily
+logs are never recalled (`session_search` finds logs when the bot asks).
+
+`memory/archive.md` is recalled entry by entry, after the topic notes, at most
+two entries for a message. An archived entry comes back when it holds two of
+the message's words (or its only one), one of them held by at most a tenth of
+the archived entries, and at least half the message's word weight, where a word
+weighs more the fewer archived entries hold it and most when none does; so an
+ordinary request that shares two everyday words with an old entry recalls
+nothing. A struck, expired or retired entry never comes back. Neither does one
+that a newer entry replaces: newer, in the archive or in any `MEMORY.md` the
+turn reads, holding every message word the older one matched and at least half
+its content words, as "Avery lives in Ghent now" replaces "Avery lives in
+Porto" while "Heron uses PostgreSQL 16" leaves "Heron ships on May 9" alone.
+"Avery's", "Avery’s" and "Avery" match, and so do tokens like `C++` and
+`eu-west-1`. The archive is read again only when it changes.
 
 Automatic recall prefers a matching passage over the opening of a topic with
 a matching name. Current topic search excludes superseded entries; their text

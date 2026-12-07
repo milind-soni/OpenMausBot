@@ -75,8 +75,9 @@ export function isExpired(entry: Pick<MemoryEntryLine, "until" | "struck">, toda
   return !entry.struck && entry.until !== null && entry.until < today;
 }
 
+/** The expired mark tidy adds, followed by more marks, a hand-written note or nothing; never one quoted inside the fact. */
 export function isRetired(entry: Pick<MemoryEntryLine, "raw">): boolean {
-  return / · expired \d{4}-\d{2}-\d{2}/.test(TRAILING_MARKS.exec(entry.raw)?.[0] ?? "");
+  return / · expired \d{4}-\d{2}-\d{2}(?: · |$)/.test(entry.raw);
 }
 
 export function withoutExpired(text: string, today: string): { text: string; hidden: number } {
