@@ -11,12 +11,15 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 interface RoutineAuthors {
   record(id: string, routine: Routine): void;
-  wrote?(id: string, writer: string): void;
   authored(id: string, routine: Routine): boolean;
-  writer?(id: string): string | undefined;
-  recorded?(id: string): boolean;
-  forget?(id: string): void;
   remove(id: string): void;
+}
+
+interface CloudRoutineAuthors extends RoutineAuthors {
+  wrote(id: string, writer: string): void;
+  writer(id: string): string | undefined;
+  recorded(id: string): boolean;
+  forget(id: string): void;
 }
 
 export interface RoutineRouteDeps {
@@ -41,7 +44,7 @@ export interface RoutineRouteDeps {
   cloudOwnerSession(auth: RequestAuth): boolean;
   cloudOwnerPerson(writer: string): boolean;
   ownerOrAdmin(auth: RequestAuth): boolean;
-  cloudRoutineAuthors: RoutineAuthors | null;
+  cloudRoutineAuthors: CloudRoutineAuthors | null;
   phonesRoutineAuthors: RoutineAuthors | null;
   phonesRoutineEdited(auth: RequestAuth, routine: Routine, ownerPrompt: boolean): void;
   moveFrozen(): boolean;
@@ -74,7 +77,7 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       const writer = auth.kind === "session" ? deps.actorKey(auth) : deps.cloudNobodyKey;
       const routine = deps.withRoutineWriter(writer, () => routines.create(deps.teamRoutines.justMe(auth, body) as never));
       if (deps.cloudRoutineAuthors && deps.cloudOwnerSession(auth)) deps.cloudRoutineAuthors.record(routine.id, routine);
-      deps.cloudRoutineAuthors?.wrote?.(routine.id, writer);
+      deps.cloudRoutineAuthors?.wrote(routine.id, writer);
       if (deps.ownerOrAdmin(auth)) deps.phonesRoutineAuthors?.record(routine.id, routine);
       return json(res, 201, { routine });
     }
@@ -96,8 +99,8 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       const authors = deps.cloudRoutineAuthors ?? deps.phonesRoutineAuthors;
       const before = authors ? routines.listRoutines().find((candidate) => candidate.id === id) : undefined;
       const wasOwners = Boolean(before && authors?.authored(before.id, before));
-      const previous = deps.cloudRoutineAuthors?.writer?.(id);
-      const ownerWriterOnly = deps.cloudOwnerKey !== null && previous === deps.cloudOwnerKey && !deps.cloudRoutineAuthors?.recorded?.(id);
+      const previous = deps.cloudRoutineAuthors?.writer(id);
+      const ownerWriterOnly = deps.cloudOwnerKey !== null && previous === deps.cloudOwnerKey && !deps.cloudRoutineAuthors?.recorded(id);
       const ownerAuthors = deps.cloudOwnerSession(auth) && (wasOwners || ownerWriterOnly ||
         (body && typeof body === "object" && "prompt" in body));
       const writer = ownerAuthors && deps.cloudOwnerKey ? deps.cloudOwnerKey
@@ -107,9 +110,9 @@ export function createRoutineRoutes(deps: RoutineRouteDeps): RouteHandler {
       const routine = deps.withRoutineWriter(writer, () => routines.update(id, deps.teamRoutines.justMe(auth, body, id) as never));
       if (routine) deps.phonesRoutineEdited(auth, routine, wasOwners || Boolean(body && typeof body === "object" && "prompt" in body));
       if (routine && deps.cloudRoutineAuthors) {
-        if (!deps.cloudOwnerSession(auth)) deps.cloudRoutineAuthors.forget?.(routine.id);
+        if (!deps.cloudOwnerSession(auth)) deps.cloudRoutineAuthors.forget(routine.id);
         else if (ownerAuthors) deps.cloudRoutineAuthors.record(routine.id, routine);
-        deps.cloudRoutineAuthors.wrote?.(routine.id, writer);
+        deps.cloudRoutineAuthors.wrote(routine.id, writer);
       }
       return routine ? json(res, 200, { routine }) : json(res, 404, { error: "no such routine" });
     }
