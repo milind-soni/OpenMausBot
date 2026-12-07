@@ -1,7 +1,7 @@
 // What a routine's run is told about the items its checks found, and how a watch run's answer is read back. Mail and
 // invite text reach the model only inside records blocks; the answer is one small JSON object the server parses, and an
 // answer it cannot parse is a failure, never posted.
-import type { CalendarEvent, EmailHeader } from "../connected-reads.ts";
+import type { AppAccounts, CalendarEvent, EmailHeader } from "../connected-reads.ts";
 import type { RoutineRun } from "../routines.ts";
 import { clean, recordsBlock } from "../records-block.ts";
 import { PICKS_PER_TRIAGE } from "./check-plan.ts";
@@ -46,16 +46,27 @@ export function meetingRecords(items: CheckItems["prep"], timeZone: string | und
   }));
 }
 
+const ACCOUNT_APP: Record<keyof AppAccounts, string> = { gmail: "Gmail", googlecalendar: "Google Calendar", outlook: "Outlook" };
+
+/** The connected account each app's calls must name: the one the checks read, in an app that has another. OpenMausBot
+ * refuses a call to such an app that names none or another. */
+export function accountsLine(accounts: AppAccounts | undefined): string[] {
+  const named = Object.entries(accounts ?? {}).filter((entry): entry is [keyof AppAccounts, string] => typeof entry[1] === "string");
+  if (!named.length) return [];
+  return [`Read only these connected accounts, which the checks read, and name the account id in the account field of every call to that app: ${named.map(([app, id]) => `${ACCOUNT_APP[app]} account id "${clean(id, 128)}"`).join(", ")}.`];
+}
+
 function runRecords(runs: readonly RoutineRun[]): string {
   return recordsBlock("the person's other routines", runs.map((run) => `${clean(run.routineName, 80)} · ${run.status} · ${clean(run.status === "completed" ? run.output ?? "" : run.error ?? "", 400)}`));
 }
 
 /** A watch run: sort the new mail and prepare the meetings, answering in JSON. */
-export function watchPrompt(input: { instructions: string; items: CheckItems; timeZone?: string; dismissedFrom: readonly string[] }): string {
+export function watchPrompt(input: { instructions: string; items: CheckItems; timeZone?: string; dismissedFrom: readonly string[]; accounts?: AppAccounts }): string {
   const { items } = input;
   return [
     input.instructions.trim(),
     "Your checks found what is below. Work only from these records and from reading the person's Gmail, Outlook and Google Calendar.",
+    ...accountsLine(input.accounts),
     ...(items.mail.length ? [
       "New emails. Pick the ones the person must not miss: one that needs a reply from them, one from someone they meet today, or one with a deadline. Judge from the sender, subject and preview.",
       emailRecords(items.mail),
@@ -77,10 +88,11 @@ export function watchPrompt(input: { instructions: string; items: CheckItems; ti
 }
 
 /** A routine of the person's own with checks: its instructions, then what the checks found, under the usual reply rules. */
-export function checkedPrompt(input: { instructions: string; items: CheckItems; timeZone?: string }): string {
+export function checkedPrompt(input: { instructions: string; items: CheckItems; timeZone?: string; accounts?: AppAccounts }): string {
   const { items } = input;
   return [
     input.instructions.trim(),
+    ...accountsLine(input.accounts),
     "Since the last check, the routine's checks found:",
     ...(items.mail.length ? ["New emails:", emailRecords(items.mail)] : []),
     ...(items.prep.length ? ["Meetings with other people starting soon:", meetingRecords(items.prep, input.timeZone)] : []),
