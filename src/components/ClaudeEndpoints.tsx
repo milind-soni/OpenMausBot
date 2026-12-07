@@ -51,7 +51,7 @@ function EndpointForm({ instance, engine, onDone }: { instance?: InstanceInfo; e
     setSaving(true);
     setError(null);
     const webSearch = engine !== "codex" || !webSearchTouched ? undefined
-      : draft.webSearch ? (instance?.codexEndpoint?.webSearch === false ? null : undefined)
+      : draft.webSearch ? (instance ? null : undefined)
       : false;
     const body = {
       displayName: draft.name.trim(),
