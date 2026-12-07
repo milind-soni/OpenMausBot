@@ -100,6 +100,8 @@ describe("POST /api/threads/:threadId/messages/:messageId/file/edit/*", () => {
     expect((await post(linked.id, "save", { path: report, text: 42 })).status).toBe(400);
     expect((await post(linked.id, "version", { path: report })).status).toBe(400);
     expect((await post(linked.id, "open", { path: "x".repeat(2_000) })).status).toBe(403);
+    for (const body of [null, 7, "report.md", [report]]) expect((await post(linked.id, "open", body)).status).toBe(400);
+    expect(await post(linked.id, "open", { path: report, failed: null })).toMatchObject({ status: 200, body: { path: report } });
     expect(readFileSync(report, "utf8")).toBe("# Report\n\nDraft.\n");
   });
 

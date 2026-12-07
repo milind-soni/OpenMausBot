@@ -47,8 +47,10 @@ export function createFileEditRoutes(deps: FileEditRouteDeps): RouteHandler {
     const bot = deps.store.botByThread(threadId);
     if (!bot || !deps.sees(auth, threadId)) return json(res, 404, { error: "no such conversation" });
     if (!deps.mayEdit(auth, bot.id)) return json(res, 403, { error: "you can't change this bot's files", code: "not_allowed" });
-    const body = await readBody(req, BODY_LIMIT).catch((error: unknown) => ({ failed: errorBody(error) }));
-    if ("failed" in body) return json(res, body.failed.status, body.failed.body);
+    const read = await readBody(req, BODY_LIMIT).then((body: unknown) => ({ body }), (error: unknown) => ({ failed: errorBody(error) }));
+    if ("failed" in read) return json(res, read.failed.status, read.failed.body);
+    const body = read.body as Record<string, unknown>;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "the request must be a JSON object" });
     if (!deps.sees(auth, threadId)) return json(res, 404, { error: "no such conversation" });
     const message = deps.store.messagesFor(threadId).find((candidate) => candidate.id === messageId);
     if (!message) return json(res, 404, { error: "no such message" });
