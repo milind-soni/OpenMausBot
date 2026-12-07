@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { HOT_REPLAY_TURNS, microCompactTurnMessages } from "./chat-micro-compact.ts";
 import type { ChatToolDefinition } from "./chat-mcp-tools.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
 
@@ -58,12 +59,22 @@ function replayDelivered(
   const content = new Map<number, string>();
   const turns = new Map<number, { messages: OpenAIChatMessage[]; through: number }>();
   let volatile: string | undefined;
-  for (const { index, record } of found) {
+  for (let pos = 0; pos < found.length; pos++) {
+    const { index, record } = found[pos]!;
     content.set(index, record.sent);
     if (record.volatile !== undefined) volatile = record.volatile;
     // The app may store more after a turn's replies (a summary of the work it did); that follows the replayed turn.
     const stored = record.turn ? transcript.slice(index + 1, index + 1 + record.turn.replies.length) : [];
     if (record.turn?.model === model && stored.every((entry) => entry.role === "assistant") && sameReplies(stored.map((entry) => entry.text), record.turn.replies)) {
+      // Compact large stale tool outputs once a completed turn ages past the hot window, persisting the compacted
+      // messages on record.turn so every subsequent turn replays the exact same bytes for prompt-cache stability.
+      if (pos < found.length - HOT_REPLAY_TURNS) {
+        const compacted = microCompactTurnMessages(record.turn.messages);
+        if (compacted.changed) {
+          record.turn.messages = compacted.messages;
+          record.turn.bytes = Buffer.byteLength(JSON.stringify(compacted.messages));
+        }
+      }
       turns.set(index, { messages: record.turn.messages, through: index + stored.length });
     }
   }

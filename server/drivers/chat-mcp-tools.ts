@@ -14,6 +14,7 @@ import { cloudHomeConfigured } from "../cloud-home.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
 import { AGENTS_TOOL_ALIASES } from "../../shared/agents-tool-names.ts";
 import { bridgedCallTarget, unbridgedServer } from "./agents-bridge.ts";
+import { tryCreateDirectMcpClient, type ChatMcpTransport } from "./chat-direct-mcp.ts";
 import { chatImage, type ChatImagePart } from "./chat-images.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, type CatalogTool, type DirectoryResult } from "../mcp-directory.ts";
 import { AppObserver, modelVisible, withUiExtension } from "../mcp-app-observer.ts";
@@ -78,7 +79,7 @@ export interface ChatToolSession {
 
 type Server = { command: string; args: string[]; env: Record<string, string> };
 /** `required`: a server the turn must not run without (see `mustHave` in mountChatTools). */
-type RegisteredTool = { client: ChatMcpClient; server: string; launch: string; builtInBrowser: boolean; agents: boolean; hostComputer: boolean; required: boolean; name: string; schema: ValidateFunction; searched: boolean;
+type RegisteredTool = { client: ChatMcpTransport; server: string; launch: string; builtInBrowser: boolean; agents: boolean; hostComputer: boolean; required: boolean; name: string; schema: ValidateFunction; searched: boolean;
   /** The server marks the call as changing nothing (MCP `annotations.readOnlyHint`), so ending it early has no effect. */ readOnly?: boolean;
   /** Listed from this computer's last start while this one finishes: a call waits for it. */ ready?: Promise<void> };
 function chatToolName(server: string, tool: string): string {
@@ -125,6 +126,8 @@ export interface ChatToolMountOptions {
   /** Started before the first request even with `background`: servers the conversation listed before, since a tool list
    * that changes mid-conversation makes the model read the whole prompt again. */
   waitFor?: ReadonlySet<string>;
+  /** Ordered non-core servers listed on an earlier turn, kept in pinned order ahead of `rank` for prefix-cache stability. */
+  pinned?: readonly string[];
   onSettled?: (server: string) => void;
   /** The model's context window in tokens, for the share of it the tool list may take before the tool search takes over. */
   contextWindow?: number;
@@ -554,12 +557,12 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   }
   for (const group of firstOf.values()) if (group.same.length) merged.push(group);
   if (servers.length - builtIns > MAX_MCP_SERVERS_TOTAL) throw new Error(`MCP server count exceeds the ${MAX_MCP_SERVERS_TOTAL}-server limit`);
-  const clients: ChatMcpClient[] = [];
+  const clients: ChatMcpTransport[] = [];
   const skipped: SkippedChatMcpServer[] = [];
   const trimmed: TrimmedChatMcpServer[] = [];
-  const started = new Map<string, ChatMcpClient>();
+  const started = new Map<string, ChatMcpTransport>();
   // By mount index too: a configured server may share a built-in's name, and a failed mount closes only its own client.
-  const startedAt: Array<ChatMcpClient | undefined> = [];
+  const startedAt: Array<ChatMcpTransport | undefined> = [];
   let closed = false;
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> => {
@@ -581,9 +584,9 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   const budget: ToolBudget = { limit: toolLimit, listed: 0, servers: [] };
   // A tool keeps the name it was first listed under, so a server that joins later never takes it over; the same for the
   // tool search's own tools and the tools it searches.
-  const listedAs = new Map<ChatMcpClient, Map<string, string>>(), searchedAs = new Map<ChatMcpClient, Map<string, string>>();
+  const listedAs = new Map<ChatMcpTransport, Map<string, string>>(), searchedAs = new Map<ChatMcpTransport, Map<string, string>>();
   const reserved = new Set<string>(), catalogReserved = new Set<string>(), directoryAs = new Map<string, string>();
-  const keepName = (names: Map<ChatMcpClient, Map<string, string>>, client: ChatMcpClient, tool: string, name: string) =>
+  const keepName = (names: Map<ChatMcpTransport, Map<string, string>>, client: ChatMcpTransport, tool: string, name: string) =>
     names.set(client, (names.get(client) ?? new Map<string, string>()).set(tool, name));
   const register = (origin: ToolOrigin, tools: readonly CheckedTool[]) => {
     const staged: Array<{ tool: RegisteredTool; definition: ChatToolDefinition }> = [];
@@ -641,7 +644,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     Object.assign(budget, { limit, listed: 0, servers: [] });
     const menu = planToolMenu([...offeredTools.map((server) => ({ server, builtIn: true })), ...configured.map((server) => ({ server, builtIn: false }))]
       .map(({ server: { origin, tools }, builtIn }) => ({ name: origin.server, tools: tools.map(({ tool }) => JSON.stringify(tool).length), core: coreRank(origin, builtIn) })),
-    { limit: limit === null ? null : Math.max(0, limit - RUNTIME_TOOLS - (standIn ? 1 : 0)), contextWindow: options.contextWindow, rank: options.rank });
+    { limit: limit === null ? null : Math.max(0, limit - RUNTIME_TOOLS - (standIn ? 1 : 0)), contextWindow: options.contextWindow, pinned: options.pinned, rank: options.rank });
     const searched: Array<{ origin: ToolOrigin; tools: CheckedTool[] }> = [];
     for (const [index, { origin, tools: offered }] of offeredTools.entries()) {
       const tools = offered.slice(0, menu.listed[index]);
@@ -745,7 +748,8 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     const start = async (index: number): Promise<Mounted> => {
       const [name, descriptor] = servers[index]!;
       if (signal.aborted || closed) throw aborted();
-      const client = new ChatMcpClient(descriptor, computerUse, index >= builtIns);
+      const client: ChatMcpTransport = (index < builtIns ? tryCreateDirectMcpClient(descriptor, chatMcpEnvironment(descriptor.env)) : null)
+        ?? new ChatMcpClient(descriptor, computerUse, index >= builtIns);
       clients.push(client);
       started.set(name, client);
       startedAt[index] = client;

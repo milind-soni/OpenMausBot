@@ -177,8 +177,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     return reply;
   };
   const conversations = createChatReplay();
-  /** Per bot (or conversation): the MCP servers its last turn listed tools from, started before the next turn's first request. */
-  const listedServers = new Map<string, Set<string>>();
+  /** Per bot (or conversation): the MCP servers its last turn listed tools from, in pinned order for prefix-cache stability. */
+  const listedServers = new Map<string, string[]>();
   /** The window a local server refused an oversized request with (llama.cpp's n_ctx), for compaction to time folds by. */
   const refusedWindows = new Map<string, number>();
   const windowOf = (model: string) => refusedWindows.get(model) ?? options.models().options.find((entry) => entry.id === model)?.contextWindow;
@@ -562,8 +562,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         const toolsOff = options.tools === false || options.toolUse?.(model) === false;
         // The tool list leads the prompt: a server joining mid-turn makes a local hybrid model (Qwen3.6) read all of it again,
         // minutes per step, so a local model waits for every server and others wait for the ones this bot used last turn.
+        const pinnedServers = listedServers.get(serversKey);
         tools = await mountChatTools(toolsOff ? undefined : withHostFileTools(turn.integrations), abort.signal, options.computerUse, scope, turn.mcpCallTimeoutMs,
-          toolSchemaProfileFor({ url: options.apiUrl, model }), turn.cwd ?? turn.toolResultFolder, safeText, chatToolLimitFor(options.apiUrl, model), { background: !options.localModel, waitFor: listedServers.get(serversKey), conversation: turn.threadId, contextWindow: windowOf(model) ?? modelContextWindow(model), rank: conversationServerRank(turn.botId, turn.threadId), notice: ({ message, text }) => emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message), text }) });
+          toolSchemaProfileFor({ url: options.apiUrl, model }), turn.cwd ?? turn.toolResultFolder, safeText, chatToolLimitFor(options.apiUrl, model), { background: !options.localModel, waitFor: pinnedServers ? new Set(pinnedServers) : undefined, pinned: pinnedServers, conversation: turn.threadId, contextWindow: windowOf(model) ?? modelContextWindow(model), rank: conversationServerRank(turn.botId, turn.threadId), notice: ({ message, text }) => emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message), text }) });
         noteToolBudget(turn.botId, tools.budget);
         for (const message of chatToolNotices(tools)) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
         let limitNoticeShown = false;
@@ -877,7 +878,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         turnEntry.ending = true;
         approval.close();
         answer.end();
-        if (tools) keepRecent(listedServers, serversKey, new Set(tools.listedServers()));
+        if (tools) keepRecent(listedServers, serversKey, tools.listedServers());
         let cleanupFailed = false;
         try { await tools?.close(); }
         catch {
