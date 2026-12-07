@@ -2447,9 +2447,8 @@ body {
   from { transform: translateX(28px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
-/* A side panel's room grows from nothing as it slides in over the window's edge (bot-panel/side-panel.ts). */
 @keyframes panel-beside-in {
-  from { margin-inline-end: calc(-1 * var(--side-panel-w)); opacity: 0; }
+  from { transform: translateX(calc(var(--side-panel-toward, 1) * var(--side-panel-w))); opacity: 0; }
 }
 @keyframes sheet-in {
   from { transform: translateY(32px); opacity: 0; }
