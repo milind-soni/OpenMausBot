@@ -1048,6 +1048,7 @@
   "voice.pick": "Pick a voice",
   "voice.current": "Current agent voice",
   "voice.hear": "Hear this voice",
+  "voice.previewVoice": "Hear a sample of {name}",
   "voice.pickFirst": "Pick a voice first",
   "voice.try": "Try",
   "voice.readReplies": "Read replies aloud",
