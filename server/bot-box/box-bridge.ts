@@ -1,6 +1,6 @@
 // Runs inside a bot box when the image has no socat, or when the box has a relay: listens on loopback ports and forwards
-// each connection to a unix socket bound into the box, dials the relay socket, then runs the engine with the box's stdio
-// and exits with its status.
+// each connection to a unix socket bound into the box, dials the relay socket, then runs the engine and exits with its
+// status. The engine reads the box's stdin directly; its stdout and stderr are its own pipes, relayed to the box's.
 //   node box-bridge.js --bridge=3128=/run/omb/egress.sock --bridge=8799=/run/omb/harness.sock [--relay=/run/omb/relay.sock] -- claude -p ...
 import { spawn } from "node:child_process";
 import { connect, createServer, type Server } from "node:net";
@@ -47,11 +47,15 @@ export async function runBridged(argv: readonly string[]): Promise<number> {
   const servers = await Promise.all(bridges.map(openBridge));
   for (const server of servers) server.unref();
   if (relay) dialRelay(relay);
-  const child = spawn(command[0]!, command.slice(1), { stdio: "inherit" });
+  // Inherited stdout/stderr would share one open file description with this process, and Node marks its own stdout and
+  // stderr non-blocking as soon as it writes to them, so the engine's large writes would fail with EAGAIN.
+  const child = spawn(command[0]!, command.slice(1), { stdio: ["inherit", "pipe", "pipe"] });
+  child.stdout.pipe(process.stdout, { end: false });
+  child.stderr.pipe(process.stderr, { end: false });
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => { try { child.kill(signal); } catch {} });
   return new Promise((resolve) => {
     child.once("error", () => resolve(127));
-    child.once("exit", (code, signal) => resolve(code ?? (signal ? 128 + 15 : 1)));
+    child.once("close", (code, signal) => resolve(code ?? (signal ? 128 + 15 : 1)));
   });
 }
 
