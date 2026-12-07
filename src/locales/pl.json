@@ -2795,7 +2795,6 @@
   "onboarding.org.manage": "Ustawienia organizacji",
   "onboarding.import.skills": "Umiejętności",
   "onboarding.import.skillsFrom": "Liczba: {count}, źródła: {sources}",
-  "onboarding.import.skillsHint": "Skopiowane tutaj, więc twoje boty mogą ich używać z dowolnym AI.",
   "onboarding.import.tools": "Narzędzia",
   "onboarding.import.toolsFrom": "Serwery MCP: {count}, źródła: {sources}",
   "onboarding.import.toolsFromOne": "1 serwer MCP, źródła: {sources}",

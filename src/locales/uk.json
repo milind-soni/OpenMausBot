@@ -1453,7 +1453,6 @@
   "onboarding.engines.signInHint": "Скористайтеся обліковим записом {name}, який у вас уже є. Ви входите на їхньому власному сайті, тож ваш пароль залишається в них.",
   "onboarding.engines.ready": "Готово",
   "onboarding.engines.needsSetup": "Потребує налаштування",
-  "onboarding.import.skillsHint": "Скопійовано сюди, тож ваші боти можуть користуватися ними з будь-яким AI.",
   "settings.welcome.appTour": "Повторити тур застосунку",
   "onboarding.tour.progress": "Крок {current} з {total}",
   "onboarding.tour.skip": "Пропустити тур",

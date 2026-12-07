@@ -3786,7 +3786,6 @@
   "onboarding.org.manage": "การตั้งค่าองค์กร",
   "onboarding.import.skills": "Skill",
   "onboarding.import.skillsFrom": "{count} รายการจาก {sources}",
-  "onboarding.import.skillsHint": "คัดลอกเข้ามาแล้ว บอทจึงใช้กับ AI ตัวใดก็ได้",
   "onboarding.import.tools": "เครื่องมือ",
   "onboarding.import.toolsFrom": "เซิร์ฟเวอร์ MCP {count} รายการจาก {sources}",
   "onboarding.import.toolsFromOne": "เซิร์ฟเวอร์ MCP 1 รายการจาก {sources}",

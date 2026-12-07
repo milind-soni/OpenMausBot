@@ -85,7 +85,7 @@ const ENGINE_PROJECT_DIRS: Record<string, string> = { claudeAgent: ".claude/skil
  * folder wins a name, as in Claude Code, then the nearer project folder. */
 export function nativeSkills(
   engine: SkillTurnEngine,
-  options: { claudeUserSkills: boolean; cwd: string | null; home?: string },
+  options: { claudeUserSkills: boolean; codexUserSkills?: boolean; cwd: string | null; home?: string },
 ): NativeSkill[] {
   const dir = ENGINE_PROJECT_DIRS[engine.driverKind];
   const project = dir && options.cwd ? projectLevels(options.cwd, options.home ?? homedir()).map((level) => join(level, dir)) : [];

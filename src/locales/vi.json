@@ -2266,7 +2266,6 @@
   "onboarding.org.connected": "Đã đăng nhập vào {organization}",
   "onboarding.org.models": "Mô hình công ty: {count}",
   "onboarding.org.manage": "Cài đặt tổ chức",
-  "onboarding.import.skillsHint": "Đã sao chép vào đây để bot của bạn dùng được với bất kỳ AI nào.",
   "settings.welcome.appTour": "Xem lại hướng dẫn ứng dụng",
   "onboarding.tour.progress": "Bước {current} trên {total}",
   "onboarding.tour.skip": "Bỏ qua hướng dẫn",

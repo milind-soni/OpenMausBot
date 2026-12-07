@@ -3321,7 +3321,6 @@
   "onboarding.org.manage": "組織設定",
   "onboarding.import.skills": "技能",
   "onboarding.import.skillsFrom": "來自 {sources} 的 {count} 個",
-  "onboarding.import.skillsHint": "已複製到這裡，你的機器人用任何 AI 都能使用它們。",
   "onboarding.import.tools": "工具",
   "onboarding.import.toolsFrom": "來自 {sources} 的 {count} 個 MCP 伺服器",
   "onboarding.import.toolsFromOne": "來自 {sources} 的 1 個 MCP 伺服器",

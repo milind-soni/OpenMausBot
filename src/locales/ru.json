@@ -2821,7 +2821,6 @@
   "onboarding.org.manage": "Настройки организации",
   "onboarding.import.skills": "Навыки",
   "onboarding.import.skillsFrom": "{count} из {sources}",
-  "onboarding.import.skillsHint": "Скопированы сюда, поэтому ваши боты могут использовать их с любым AI.",
   "onboarding.import.tools": "Инструменты",
   "onboarding.import.toolsFrom": "MCP-серверов: {count} из {sources}",
   "onboarding.import.toolsFromOne": "1 MCP-сервер из {sources}",

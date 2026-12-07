@@ -2576,7 +2576,6 @@
   "onboarding.org.manage": "Ajustes de la organización",
   "onboarding.import.skills": "Habilidades",
   "onboarding.import.skillsFrom": "{count} de {sources}",
-  "onboarding.import.skillsHint": "Se copian aquí para que tus bots las usen con cualquier IA.",
   "onboarding.import.tools": "Herramientas",
   "onboarding.import.toolsFrom": "{count} servidores MCP de {sources}",
   "onboarding.import.toolsFromOne": "1 servidor MCP de {sources}",

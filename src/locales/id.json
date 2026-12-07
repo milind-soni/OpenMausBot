@@ -3822,7 +3822,6 @@
   "onboarding.org.manage": "Pengaturan organisasi",
   "onboarding.import.skills": "Skill",
   "onboarding.import.skillsFrom": "{count} dari {sources}",
-  "onboarding.import.skillsHint": "Disalin agar bot Anda dapat menggunakannya dengan AI apa pun.",
   "onboarding.import.tools": "Alat",
   "onboarding.import.toolsFrom": "{count} server MCP dari {sources}",
   "onboarding.import.toolsFromOne": "1 server MCP dari {sources}",

@@ -3011,7 +3011,6 @@
   "onboarding.org.manage": "조직 설정",
   "onboarding.import.skills": "스킬",
   "onboarding.import.skillsFrom": "{sources}에서 {count}개",
-  "onboarding.import.skillsHint": "복사해 오므로 봇이 어떤 AI로든 쓸 수 있어요.",
   "onboarding.import.tools": "도구",
   "onboarding.import.toolsFrom": "{sources}에서 MCP 서버 {count}개",
   "onboarding.import.toolsFromOne": "{sources}에서 MCP 서버 1개",

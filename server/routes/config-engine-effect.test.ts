@@ -41,7 +41,7 @@ describe("which config patches can change an engine's status", () => {
   });
 
   it("is every engine-facing feature flag", () => {
-    for (const flag of ["browser", "claudeUserMcp", "claudeUserSkills", "acpPlanLines", "agentsToolBridge", "skillsLibrary", "sharedComputers"]) {
+    for (const flag of ["browser", "claudeUserMcp", "claudeUserSkills", "codexUserSkills", "acpPlanLines", "agentsToolBridge", "skillsLibrary", "sharedComputers"]) {
       expect(patchMayChangeEngineStatus({ features: { [flag]: true } }), flag).toBe(true);
     }
   });

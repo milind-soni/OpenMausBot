@@ -2274,7 +2274,6 @@
   "onboarding.org.connected": "{organization} organizasyonuna giriş yapıldı",
   "onboarding.org.models": "Şirket modelleri: {count}",
   "onboarding.org.manage": "Organizasyon ayarları",
-  "onboarding.import.skillsHint": "Buraya kopyalanır; böylece botlarınız onları her AI ile kullanabilir.",
   "settings.welcome.appTour": "Uygulama turunu yeniden oynat",
   "onboarding.tour.progress": "Adım {current} / {total}",
   "onboarding.tour.skip": "Turu atla",

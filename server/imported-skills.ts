@@ -509,7 +509,7 @@ export interface SkillTurnEngine {
  * skills" (or OMB_CLAUDE_INHERIT_USER_CONFIG); for Codex, its user and admin scopes. */
 export function nativeSkillFolders(
   engine: SkillTurnEngine | undefined,
-  options: { claudeUserSkills: boolean; home?: string; env?: Record<string, string | undefined> },
+  options: { claudeUserSkills: boolean; codexUserSkills?: boolean; home?: string; env?: Record<string, string | undefined> },
 ): string[] {
   if (!engine) return [];
   const env = { ...(options.env ?? process.env), ...engine.environment };
@@ -525,7 +525,10 @@ export function nativeSkillFolders(
       return [];
     }
   }
-  if (engine.driverKind === "codex") return codexSkillRoots(home, env.CODEX_HOME);
+  if (engine.driverKind === "codex") {
+    if (options.codexUserSkills === false) return [];
+    return codexSkillRoots(home, env.CODEX_HOME);
+  }
   return [];
 }
 

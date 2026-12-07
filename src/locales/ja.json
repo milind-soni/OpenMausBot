@@ -3859,7 +3859,6 @@
   "onboarding.org.manage": "組織の設定",
   "onboarding.import.skills": "スキル",
   "onboarding.import.skillsFrom": "{sources}から{count}件",
-  "onboarding.import.skillsHint": "ここにコピーされるため、ボットはどの AI でも使えます。",
   "onboarding.import.tools": "ツール",
   "onboarding.import.toolsFrom": "{sources}からMCPサーバー{count}件",
   "onboarding.import.toolsFromOne": "{sources}からMCPサーバー1件",

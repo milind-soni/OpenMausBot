@@ -1309,7 +1309,6 @@
   "onboarding.engines.signInHint": "Utilisez le compte {name} que vous avez déjà. Vous vous connectez sur leur propre site, votre mot de passe reste donc chez eux.",
   "onboarding.engines.ready": "Prêts",
   "onboarding.engines.needsSetup": "À configurer",
-  "onboarding.import.skillsHint": "Copiées ici, pour que vos bots puissent les utiliser avec n'importe quelle IA.",
   "onboarding.tour.composer": "C'est ici que vous parlez à vos bots. Tapez ce que vous voulez et appuyez sur {key}. Chaque chat est un vrai agent qui fait le travail.",
   "onboarding.tour.computer": "Les bots ont des mains. Ce bouton ouvre l'écran du bot, où vous le regardez travailler. Ouvrons-le.",
   "onboarding.tour.model-simple": "Cliquez sur le nom du bot en haut pour ouvrir son panneau. Ses instructions, ses plannings et ses apps se trouvent dans l'onglet « Details », et vous pouvez les modifier à tout moment.",

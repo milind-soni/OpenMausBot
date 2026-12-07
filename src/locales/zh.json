@@ -3799,7 +3799,6 @@
   "onboarding.org.manage": "组织设置",
   "onboarding.import.skills": "技能",
   "onboarding.import.skillsFrom": "{count} 项，来自 {sources}",
-  "onboarding.import.skillsHint": "已复制到这里，你的机器人用任何 AI 都能使用它们。",
   "onboarding.import.tools": "工具",
   "onboarding.import.toolsFrom": "{count} 台 MCP 服务器，来自 {sources}",
   "onboarding.import.toolsFromOne": "1 台 MCP 服务器，来自 {sources}",
