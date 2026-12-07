@@ -100,8 +100,8 @@ export interface TaskUsage {
   turns: number;
   /** the most recent settled turn on its own */
   lastTurn?: { input: number; output: number; cachedInput?: number; costUsd: number | null };
-  /** what filled the model's window on the last model call, and the window's size when known */
-  context?: { tokens: number; window?: number };
+  /** what filled the model's window on the last model call, the window when known, and `model` (`instanceId:model`) when the reading names one */
+  context?: { tokens: number; window?: number; model?: string };
 }
 
 /** Accounting for the currently displayed room thread, across all speakers. */

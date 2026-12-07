@@ -39,4 +39,13 @@ describe("model context window fallback", () => {
     expect(modelContextWindow("MiniMax-M3")).toBeUndefined();
     expect(modelContextWindow(undefined)).toBeUndefined();
   });
+
+  it("reads Grok 4.5, 4.6 and 4.7 from the catalog instead of the 256k family fallback", () => {
+    expect(modelContextWindow("grok-4.5")).toBe(500_000);
+    expect(modelContextWindow("grok-4.6")).toBe(500_000);
+    expect(modelContextWindow("grok-4.7")).toBe(500_000);
+    expect(modelContextWindow("xai/grok-4.6")).toBe(500_000);
+    expect(modelContextWindow("opencode-go/grok-4.6")).toBe(500_000);
+    expect(Math.round((390_940 / modelContextWindow("grok-4.6")!) * 100)).toBe(78);
+  });
 });

@@ -124,6 +124,28 @@ describe("the composer's context button", () => {
     expect(panel()!.querySelector<HTMLButtonElement>("[data-context-fresh]")!.disabled).toBe(false);
   });
 
+  it("shows no reading when the stored reading belongs to another model", async () => {
+    const context = { tokens: 390_940, window: 256_000, model: "grokBuild:grok-4.6" };
+    const switched = { instanceId: "opencodeGo", model: "opencode-go/deepseek-v4.1-flash", variant: "max" };
+    const usage = { input: 0, output: 0, costUsd: null, turns: 1, context };
+    await render({ bot: chat(context, {
+      modelSelection: switched,
+      tasks: [{ threadId: "t1", title: "Chat", createdAt: 1, modelSelection: switched, usage }],
+    }) });
+    expect(trigger().getAttribute("aria-label")).toBe("Context");
+    await press(trigger());
+    expect(words()).toContain("No reading yet");
+    expect(panel()!.querySelector("[data-context-meter]")).toBeNull();
+
+    const same = { instanceId: "grokBuild", model: "grok-4.6" };
+    await render({ bot: chat(context, {
+      modelSelection: same,
+      tasks: [{ threadId: "t1", title: "Chat", createdAt: 1, modelSelection: same, usage }],
+    }) });
+    expect(trigger().getAttribute("aria-label")).toBe("Context 153%");
+    expect(words()).toContain("153% used");
+  });
+
   it("offers neither action while a thread switch is pending", async () => {
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }, { switchingTo: "t2" }) });
     await press(trigger());
