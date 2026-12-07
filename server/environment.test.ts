@@ -149,10 +149,13 @@ describe("environment identity", () => {
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true, cloudTeam: true }).capabilities).not.toHaveProperty("moveBack");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, ownHome: false }).capabilities).not.toHaveProperty("move");
     // One bot moves to or from a computer or a server only while nobody but its one owner can sign in there (`ownHome` is
-    // own-home.ts takesMove, read as each description is made); a Cloud does not say it yet.
+    // own-home.ts takesMove, read as each description is made); a person's own Cloud says it while nobody else can sign
+    // in to it (`cloudBotMove`), and a team's Cloud never.
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, ownHome: true }).capabilities).toMatchObject({ botMove: 1, moveBack: 1 });
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true, cloudBotMove: true }).capabilities).toMatchObject({ cloudHome: true, move: 1, botMove: 1, moveBack: 1 });
     for (const shared of [{ desktopManaged: true }, { desktopManaged: true, ownHome: false }, { desktopManaged: false, ownHome: false }, { desktopManaged: false, cloudHome: true, ownHome: true },
-      { desktopManaged: false, cloudHome: true, cloudTeam: true }]) {
+      { desktopManaged: false, cloudHome: true, cloudTeam: true }, { desktopManaged: false, cloudHome: true, cloudBotMove: false }, { desktopManaged: false, cloudHome: true, cloudTeam: true, cloudBotMove: true },
+      { desktopManaged: true, cloudBotMove: true }]) {
       expect(environmentDescriptor({ environmentId: "abc", ...shared }).capabilities, JSON.stringify(shared)).not.toHaveProperty("botMove");
     }
     // A lent computer may lend its internet connection only to a Cloud home that lends at all.
