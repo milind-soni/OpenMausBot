@@ -133,9 +133,9 @@ describe("a row's slot", () => {
     vi.unstubAllGlobals();
   });
 
-  function Row({ id, pool, auto, onState, evict }: { id: string; pool: AppPool; auto: boolean; onState(live: boolean, open: () => void): void; evict(): Promise<void> }) {
+  function Row({ id, pool, auto, onState, evict, scrollerMarginPx }: { id: string; pool: AppPool; auto: boolean; onState(live: boolean, open: () => void): void; evict(): Promise<void>; scrollerMarginPx?: number }) {
     const target = useRef<HTMLDivElement | null>(null);
-    const slot = useAppPoolSlot({ key: id, target, auto, evict, pool });
+    const slot = useAppPoolSlot({ key: id, target, auto, evict, pool, ...(scrollerMarginPx === undefined ? {} : { scrollerMarginPx }) });
     onState(slot.live, slot.open);
     return createElement("div", { ref: target, "data-row": id });
   }
@@ -166,6 +166,17 @@ describe("a row's slot", () => {
     expect(evicted).toEqual(["r1"]);
     expect(states).toEqual({ r1: false, r2: true, r3: true });
     expect(pool.live().sort()).toEqual(["r2", "r3"]);
+  });
+
+  it("a page in the reply watches the transcript's scroller, a screen ahead, so the scroller cannot clip its margin away", () => {
+    const pool = createAppPool({ limit: 8 });
+    const scroller = document.createElement("div");
+    scroller.className = "glass-scroller";
+    host.appendChild(scroller);
+    const inner = createRoot(scroller);
+    act(() => inner.render(createElement(Row, { id: "fit", pool, auto: true, onState: () => {}, evict: async () => {}, scrollerMarginPx: 900 })));
+    expect(observers.at(-1)!.options).toEqual({ root: scroller, rootMargin: "900px 0px" });
+    act(() => inner.unmount());
   });
 
   it("an older row waits for Open app", async () => {

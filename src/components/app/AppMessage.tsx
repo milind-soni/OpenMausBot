@@ -169,7 +169,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
     await frame.current?.teardown();
     frame.current = null;
   }, []);
-  const slot = useAppPoolSlot({ key: `${threadId}:${message.id}`, target: row, auto, evict, held: paneOpen, ...(pool ? { pool } : fit ? { pool: fitAppPool } : {}) });
+  const slot = useAppPoolSlot({ key: `${threadId}:${message.id}`, target: row, auto, evict, held: paneOpen, ...(pool ? { pool } : fit ? { pool: fitAppPool } : {}), ...(fit ? { scrollerMarginPx: APP_POOL_LIMITS.fitMarginPx } : {}) });
   const shownHeight = reserved ?? (sizeKnown ? height : 0);
   const wanted = slot.live && docKey ? `${docKey}:${reload}` : "";
   useEffect(() => {
