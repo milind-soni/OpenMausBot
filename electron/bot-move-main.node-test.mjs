@@ -382,3 +382,31 @@ test("with no line held at My Cloud, a failed pass and a drop open no session th
   assert.equal(w.sessions ?? 0, 0);
   assert.deepEqual(w.cloud.filter(([method]) => method === "DELETE"), []);
 });
+
+test("a line a failed pass let go of is still known there: a later hold answered with anything but a clear hold stops the pass, and nothing switches", async () => {
+  for (const status of [400, 404, 409]) {
+    const w = world({ installation: async () => "inst-1", checks: [false, false, false], cloudAnswer: linesThere(["ok", status]) });
+    w.move.start(bots(1));
+    await settle(w);
+    assert.equal(w.journal.moves[0].returning, undefined, "let go of after the failed pass");
+    assert.deepEqual(w.journal.moves[0].linesThere, ["b0"]);
+    w.advance(w.journal.moves[0].retryAt);
+    await w.tick();
+    assert.equal(w.journal.moves[0].phase, "copy", `${status}: the pass stops`);
+    assert.equal(w.journal.moves[0].failing, true);
+    assert.deepEqual(arrivedAsks(w), []);
+    assert.equal(w.cloud.some(([, route]) => route === "/api/cloud-send/arrived"), false, "nothing switched");
+    w.advance(w.journal.moves[0].retryAt);
+    await w.tick();
+    assert.equal(w.journal.moves[0].phase, "done", "a clear hold lets it go on");
+    assert.deepEqual(arrivedAsks(w), ["/api/bot-moves/b0"]);
+  }
+});
+
+test("a release My Cloud answers 404 for keeps the line the move's", async () => {
+  const w = world({ installation: async () => "inst-1", checks: [false, false, false], cloudAnswer: (...args) => cloudLines(w, { release: () => 404 })(...args) });
+  w.lines = new Map([["b0", "line"]]);
+  w.move.start(bots(1));
+  await settle(w);
+  assert.deepEqual(w.journal.moves[0].returning, ["b0"]);
+});

@@ -52,8 +52,8 @@ export function createBotMove({ journal: file, local, send, session, lease = nul
     const held = [];
     for (const id of ids) {
       const answer = await there.call("DELETE", `/api/bot-moves/${id}`).catch(() => null);
-      // 409: the line is not held (it says where the bot lives again); 404: no line there.
-      if (!answer || (!answer.ok && answer.status !== 404 && answer.status !== 409)) held.push(id);
+      // 409: the line is not held (it says where the bot lives again). Anything else, a 404 too (the route is off), is kept.
+      if (!answer || (!answer.ok && answer.status !== 409)) held.push(id);
     }
     return held;
   }
@@ -102,18 +102,22 @@ export function createBotMove({ journal: file, local, send, session, lease = nul
       const { id: team } = await self();
       if (!team) return;
       const there = await session(), name = await label(), returning = new Set(list(current().returning));
+      // Every line this move ever held there, kept after a failed pass lets it go: such a line is there, so any answer
+      // but a clear hold stops the pass rather than move the bot into a line that stays hidden.
+      const known = new Set(list(current().linesThere));
       for (const id of ids()) {
         const held = await there.call("POST", `/api/bot-moves/${id}`, { v: 1, state: "returning", team: { id: team, name } });
         // Written down as each is held, so a pass that stops half-way still knows every line it holds.
         if (held.ok && held.body?.movedTo?.back) {
           returning.add(id);
-          note(move.bot.id, { returning: [...returning] });
+          known.add(id);
+          note(move.bot.id, { returning: [...returning], linesThere: [...known] });
           // This move holds the line now: a dropped move's debt for it is this move's to settle.
           if (owed().includes(id)) owe(owed().filter((other) => other !== id));
         }
         // No line there to hold (or a release from before lines were held): the bot goes as it always did. Any other answer
         // is My Cloud not answering, and the move tries again rather than go on without the line.
-        else if (!held.ok && ![400, 404, 409].includes(held.status)) throw Object.assign(new Error(held.body?.error ?? "My Cloud did not answer."), { status: held.status });
+        else if (known.has(id) || (!held.ok && ![400, 404, 409].includes(held.status))) throw Object.assign(new Error(held.body?.error ?? "My Cloud did not answer."), { status: held.status });
       }
       note(move.bot.id, { returning: returning.size ? [...returning] : undefined });
     }
