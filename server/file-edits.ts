@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { open, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, open, readFile, realpath, rm, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 import { FILE_EDIT_LIMITS, isHandEditableName, type FileVersion } from "../shared/file-edit.ts";
-import { writeFileAtomic } from "./atomic.ts";
+import { renameWithRetry, writeFileAtomic } from "./atomic.ts";
 import { openMessageFile } from "./message-file.ts";
 import { clean, recordsBlock } from "./records-block.ts";
 
@@ -54,21 +54,40 @@ async function readCurrent(target: string, roots: readonly string[]): Promise<Cu
   }
 }
 
-/** Writes through a handle proven to be the same file that was read, so a path swapped meanwhile is never written. */
-async function writeInPlace(current: CurrentFile, bytes: Buffer): Promise<void> {
+/** Writes the whole new text beside the file, then renames it over the file, so a reader sees the whole old or the whole
+ * new file, never an empty or half written one. Only once the file and its folder are proven to be the same ones that
+ * were read, so a path swapped meanwhile is never written. */
+async function replaceFile(current: CurrentFile, bytes: Buffer): Promise<void> {
   const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
-  const handle = await open(current.canonical, constants.O_RDWR | noFollow);
+  const handle = await open(current.canonical, constants.O_RDONLY | noFollow);
+  let mode: number;
   try {
     const opened = await handle.stat();
     if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino) {
       throw editError(409, "file_changed", "the file was replaced while it was being saved");
     }
-    await handle.truncate(0);
-    let written = 0;
-    while (written < bytes.length) written += (await handle.write(bytes, written, bytes.length - written, written)).bytesWritten;
-    await handle.datasync();
+    mode = opened.mode & 0o777;
   } finally {
     await handle.close();
+  }
+  const folder = dirname(current.canonical);
+  const temp = join(folder, `.${basename(current.canonical)}.${randomUUID()}.tmp`);
+  try {
+    const staged = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, mode);
+    try {
+      await staged.writeFile(bytes);
+      await staged.datasync();
+    } finally {
+      await staged.close();
+    }
+    const still = await lstat(current.canonical);
+    if ((await realpath(folder)) !== folder || !still.isFile() || still.dev !== current.dev || still.ino !== current.ino) {
+      throw editError(409, "file_changed", "the file was replaced while it was being saved");
+    }
+    renameWithRetry(temp, current.canonical);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
   }
 }
 
@@ -171,7 +190,7 @@ export function createFileEdits({ dir, now = Date.now }: { dir: string; now?: ()
           keep(threadId, log, "before", current.bytes, current.sha);
           writeLog(threadId, log);
         }
-        await writeInPlace(current, bytes);
+        await replaceFile(current, bytes);
         const sha = sha256(bytes);
         keep(threadId, log, "you", bytes, sha);
         writeLog(threadId, log);

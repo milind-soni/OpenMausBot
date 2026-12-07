@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -83,6 +84,29 @@ describe("hand edits of a bot's file", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { status: 409, code: "file_changed" } });
     expect(["first\n", "second\n"]).toContain(readFileSync(path, "utf8"));
+  });
+
+  it("never lets a reader see the file empty or half written while a save replaces it", async () => {
+    const before = "a".repeat(FILE_EDIT_LIMITS.bytes - 16), after = "b".repeat(FILE_EDIT_LIMITS.bytes - 16);
+    const path = file("big.md", before);
+    const store = edits();
+    const { sha } = await store.open(thread, path, [workspace]);
+    let saving = true;
+    const seen = new Set<string>();
+    const reading = Array.from({ length: 4 }, async () => {
+      while (saving) {
+        const text = await readFile(path, "utf8").catch(() => before);
+        seen.add(text === before ? "before" : text === after ? "after" : `torn at ${text.length}`);
+      }
+    });
+    // Windows refuses to rename over a file other readers hold open the whole time; then the save fails and nothing changes.
+    const saved = await store.save({ threadId: thread, target: path, roots: [workspace], text: after, base: sha, force: false })
+      .then(() => true, (error: NodeJS.ErrnoException) => { if (process.platform !== "win32") throw error; return false; })
+      .finally(() => { saving = false; });
+    await Promise.all(reading);
+    expect([...seen].filter((each) => each.startsWith("torn"))).toEqual([]);
+    expect(readFileSync(path, "utf8")).toBe(saved ? after : before);
+    expect(readdirSync(workspace)).toEqual(["big.md"]);
   });
 
   it("keeps Windows line ends and a byte-order mark exactly as the text carries them", async () => {
