@@ -129,9 +129,6 @@ jobs:
         # is Ubuntu's 6.1, whose ffprobe counts an MP3's encoder padding into its length (server/tts/audio-length.test.ts).
         run: |
           sudo rm -f /usr/bin/bwrap /usr/local/bin/{agent,claude,codex,cua-driver,cursor-agent,hermes,hermes-acp,hermes-agent,kimi,openclaw,opencode,pi,prime-agent,vibe,vibe-acp}
-          echo "TEMP DIAG proxy vars: $(env | grep -io '^[a-z_]*proxy[a-z_]*=' | tr '\n' ' ')"
-          echo "TEMP DIAG ffmpeg: $(type -ap ffmpeg ffprobe | tr '\n' ' ') $(ffmpeg -version 2>&1 | head -1)"
-          echo "TEMP DIAG nproc $(nproc) image: $(. /etc/os-release; echo $PRETTY_NAME)"
           sudo rm -f $(type -ap ffmpeg ffprobe)
       - name: Prepare Electron test runtime
         if: steps.scope.outputs.linux_lanes
