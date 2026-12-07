@@ -305,14 +305,19 @@ const startsGroup = (items: SidebarMenuItem[]) => items.map((item, index) => ({ 
 /** The bot panel's one ⋯: this bot's settings, this thread's actions, then Publish and this thread copied or downloaded. */
 export function PanelMoreMenu({ bot, className, settingsOpen, onSettings }: { bot: Bot; className: string; settingsOpen: boolean; onSettings: () => void }): JSX.Element {
   const team = useTeamName();
+  const menu = <PanelMoreSheet key={bot.threadId} bot={bot} className={className} settingsOpen={settingsOpen} onSettings={onSettings} />;
+  return team ? <><ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />{menu}</> : menu;
+}
+
+function PanelMoreSheet({ bot, className, settingsOpen, onSettings }: { bot: Bot; className: string; settingsOpen: boolean; onSettings: () => void }): JSX.Element {
   const { items } = useChatMoreItems(bot);
   const settings: SidebarMenuItem = { key: "bot-settings", label: t("botPanel.page.settings"), icon: <Settings size={16} />, active: settingsOpen, onSelect: onSettings };
   const thread = PANEL_THREAD_ITEMS.flatMap((key) => items.filter((item) => item.key === key));
-  const menu = (
+  return (
     <SidebarPopoverMenu
       items={[settings, ...startsGroup(thread), ...startsGroup(exportItems(items))]}
       ariaLabel={t("chat.more")}
-      placement="below"
+      align="start"
       triggerClassName="rounded-full"
       triggerTitle={t("chat.more")}
       renderTrigger={({ open }) => (
@@ -322,5 +327,4 @@ export function PanelMoreMenu({ bot, className, settingsOpen, onSettings }: { bo
       )}
     />
   );
-  return team ? <><ShareBotButton bot={bot} className={className} headerMenu={<ExportMore key={bot.threadId} bot={bot} />} />{menu}</> : menu;
 }
