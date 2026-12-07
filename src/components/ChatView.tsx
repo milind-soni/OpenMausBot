@@ -1134,7 +1134,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
             phrases={teammatesWorking ? undefined : now.phrases}
             seed={`${bot.id}:${bot.threadId ?? ""}:${busySince ?? ""}`}
             answering={popping !== null}
-            since={busySince} reserve={windowedMessages.length > 0}
+            since={busySince}
           />{presenceVisible && sharedRun.line}
         </div>
       </div>
