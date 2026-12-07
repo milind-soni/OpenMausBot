@@ -272,6 +272,7 @@ describe("one gate per browser session", () => {
       expect(await socksCode(port, "localhost", 5173), "opened on the person's computer").toBe(0);
       expect(await socksCode(port, "127.0.0.1", 3001), "a stopped port there is refused there").toBe(5);
       expect(asked).toEqual([5173, 3001]);
+      for (const host of ["::1", "0:0:0:0:0:0:0:1"]) expect(await own.elsewhere({ host, port: 5173 }), `[${host}], as SOCKS writes it`).not.toBeNull();
       await socksCode(port, "localhost", 8799);
       await socksCode(port, "localhost", 4100);
       await socksCode(port, "10.0.0.5", 5173);

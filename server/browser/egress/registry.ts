@@ -25,7 +25,8 @@ const PORT_ENV = ["OMB_PORT", "OMB_WEBHOOK_PORT", "OMB_COMPANION_PORT", "OMB_CON
 const DEVTOOLS_SCAN_MS = 2_000;
 const NOTICE_LIMIT = 20;
 const NOTICE_SHOWN = 3;
-const LOOPBACK = /^(?:127(?:\.\d{1,3}){3}|::1)$/;
+/** SOCKS5 writes `[::1]` out in full, as 0:0:0:0:0:0:0:1. */
+const LOOPBACK = /^(?:127(?:\.\d{1,3}){3}|::1|0:0:0:0:0:0:0:1)$/;
 /** How long one look at a dev server on the person's computer keeps its loopback open to this server's browsers. */
 export const LENT_PREVIEW_MS = 8 * 60 * 60_000;
 
