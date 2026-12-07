@@ -11,6 +11,7 @@ import { AppDocumentError, fetchAppDocument, type AppFetchFailure } from "./app-
 import { APP_POOL_LIMITS, useAppPoolSlot, type AppPool } from "./app-pool";
 import { AppDone, AppHeader, AppInfo, AppOpenButton, AppPlaceholder, AppStrip, APP_SURFACE, PageCardFooter } from "./AppChrome";
 import { AppFrame, type AppFrameHandle, type AppFrameProblem } from "./AppFrame";
+import { FIT_FRAME, fitHeightFor, FitSkeleton, useFitReveal, useRowWidth } from "./FitPage";
 import type { AppSelection } from "./app-frame-host";
 import { PageCitationButton } from "../CitationUI";
 import { addCitationToDraft, appendComposerDraft } from "@/lib/drafts";
@@ -28,6 +29,8 @@ const CARD_TITLE_HEIGHT = 44;
 const FIT_MAX_HEIGHT = 20_000;
 /** Where a page in the reply opens when neither the bot's checked height nor a measured one is known: it only grows. */
 const FIT_START_HEIGHT = 160;
+/** The reply's width a page is measured at when the row's own width is not known yet (server markup). */
+const FIT_COLUMN_WIDTH = 728;
 const FIT_OPEN = "absolute end-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-composer/90 text-ink-secondary ring-1 ring-composer-ring opacity-0 transition-opacity duration-150 hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus group-hover/fit:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none";
 const DOC_REUSE_MS = 60_000;
 
@@ -144,6 +147,13 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const compact = !fit && (Boolean(pane) || (page && Boolean(room)));
   const paneOpen = Boolean(pane && fullScreen);
   const row = useRef<HTMLDivElement | null>(null);
+  // A page in the reply opens at the height measured for its width before it was shown, until its frame says its own.
+  const sizeKey = `${message.id}:${rev}`;
+  const [reportedKey, setReportedKey] = useState(() => (heights.has(sizeKey) ? sizeKey : null));
+  const reported = reportedKey === sizeKey;
+  const rowWidth = useRowWidth(row, fit && Boolean(payload.heights?.length));
+  const reserved = fit && version.latest && !reported ? fitHeightFor(payload.heights, rowWidth ?? FIT_COLUMN_WIDTH) : undefined;
+  const shownHeight = reserved ?? height;
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -193,7 +203,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
 
   const onHeight = useCallback((next: number) => {
     heights.set(`${message.id}:${rev}`, next);
-    if (mounted.current) setHeight(next);
+    if (mounted.current) { setHeight(next); setReportedKey(`${message.id}:${rev}`); }
   }, [message.id, rev]);
   const arrived = Boolean(wanted) && loaded?.key === wanted;
   const onHeading = useCallback((next: boolean | null) => {
@@ -296,7 +306,27 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const titled = compact && opens === false;
   // The compact card clips the page at its natural size, so it reads as a preview of the real thing.
   const previewHeight = height + (titled ? CARD_TITLE_HEIGHT : 0);
-  const boxHeight = compact ? Math.min(previewHeight, PAGE_PREVIEW_HEIGHT) : height;
+  const boxHeight = compact ? Math.min(previewHeight, PAGE_PREVIEW_HEIGHT) : shownHeight;
+  const revealed = useFitReveal(fit ? loaded?.key : undefined, reported, !fit || reported);
+  const frameEl = current ? (
+    <AppFrame
+      key={loaded!.key}
+      doc={current}
+      botId={botId}
+      threadId={threadId}
+      title={payload.title}
+      height={shownHeight}
+      handle={frame}
+      onHeight={onHeight}
+      {...(compact ? { onHeading } : {})}
+      onProblem={setProblem}
+      onTeardownRequested={onTeardownRequested}
+      {...(page ? { maxHeight: fit ? FIT_MAX_HEIGHT : PAGE_HEIGHT.cap } : {})}
+      {...(fit ? { fit: true } : {})}
+      {...(canCite ? { onSelection: setSelection } : {})}
+      {...onDraft}
+    />
+  ) : null;
   const body = collapsed ? null : fullScreen && current ? (
     <div data-app-box className={cn("relative w-full", bordered && !compact && "border-t border-ink/[0.08]")} style={{ height: boxHeight }}>
       {compact
@@ -311,25 +341,12 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       inert={(compact && Boolean(current) && (Boolean(room) || undecided) && !point.pointing) || undefined}
       style={{ height: boxHeight }}>
       {titled && <div data-page-title title={payload.title} className={CARD_TITLE}><bdi dir="auto">{payload.title}</bdi></div>}
-      {current ? (
-        <AppFrame
-          key={loaded!.key}
-          doc={current}
-          botId={botId}
-          threadId={threadId}
-          title={payload.title}
-          height={height}
-          handle={frame}
-          onHeight={onHeight}
-          {...(compact ? { onHeading } : {})}
-          onProblem={setProblem}
-          onTeardownRequested={onTeardownRequested}
-          {...(page ? { maxHeight: fit ? FIT_MAX_HEIGHT : PAGE_HEIGHT.cap } : {})}
-          {...(fit ? { fit: true } : {})}
-          {...(canCite ? { onSelection: setSelection } : {})}
-          {...onDraft}
-        />
-      ) : (
+      {fit && (current || slot.live) ? (
+        <>
+          <FitSkeleton hidden={revealed} />
+          {frameEl && <div data-page-frame className={cn(FIT_FRAME, revealed ? "opacity-100" : "opacity-0")}>{frameEl}</div>}
+        </>
+      ) : frameEl ?? (
         <AppPlaceholder height={boxHeight - (titled ? CARD_TITLE_HEIGHT : 0)} loading={slot.live} open={slot.live ? undefined : reloadNow} />
       )}
       {undecided && (

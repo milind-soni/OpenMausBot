@@ -124,6 +124,20 @@ describe("a page in the reply (fit)", () => {
     expect(renderToStaticMarkup(view(row(htmlPayload())))).toContain("Page made by Pepper");
   });
 
+  it("opens at the height measured for its width, then fades the page in at its size once the page says it", async () => {
+    const measured = htmlPayload({ fit: true, height: undefined, heights: [[320, 300], [728, 256]] });
+    expect(renderToStaticMarkup(view(row(measured)))).toContain("height:256px");
+    await mount(row(measured));
+    await handshake();
+    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("256px");
+    expect(find("[data-page-frame]")!.className).toContain("opacity-0");
+    expect(find("[data-page-skeleton]")).not.toBeNull();
+    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 256 } });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("256px");
+    expect(find("[data-page-frame]")!.className).toContain("opacity-100");
+  });
+
   it("grows to the page's own height past the card's cap, opens again at it, and paints on the chat's background", async () => {
     document.documentElement.style.setProperty("--color-app", "#121212");
     document.documentElement.style.setProperty("--color-composer", "#1f1f1f");
