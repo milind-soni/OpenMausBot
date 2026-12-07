@@ -554,11 +554,10 @@ export function vitestMatrix(oses, { lane = "main", skip = [] } = {}) {
 /** The e2e files of more than about 150 seconds on a Linux shard (run 47645336124, Dec 6 2026, before the tests were
  * made faster), which a pull request runs only when it changes what they exercise (prDeferredE2e), each with the paths
  * it exercises that its imports do not show: the server code it reaches only through the server it starts, and what
- * its fixture wires in. Main, merge groups, the nightly run and the release lane run them always. cloud-team.e2e and
- * the other e2e files stay on every pull request. */
+ * its fixture wires in. Main, merge groups, the nightly run and the release lane run them always. The slow files that
+ * caught a real break on a pull request in December 2026 stay on every one: delta-context.e2e (#8713's restart
+ * notice), direct-coordination.e2e (#8708's tool text), context-compaction.e2e (#8696), and cloud-team.e2e (#8780). */
 export const PR_DEFERRED_E2E = {
-  "server/delta-context.e2e.test.ts": ["server/runtime/", "server/coordinator.ts"],
-  "server/direct-coordination.e2e.test.ts": ["server/runtime/", "server/coordinator.ts", "server/team-coordination-rules.ts"],
   "server/cloud-lending-memory.e2e.test.ts": ["server/lending-memory", "server/cloud-lending", "server/host/cloud-lending", "connector/"],
   "server/automatic-recovery.e2e.test.ts": ["server/runtime/", "server/limit-failover.ts"],
   "server/group-local-vm.e2e.test.ts": ["server/container-", "server/local-vm"],
@@ -571,7 +570,6 @@ export const PR_DEFERRED_E2E = {
   "server/outside-lineage.e2e.test.ts": ["server/host/outside-"],
   "server/phone-shared-vm.e2e.test.ts": ["server/host/shared-vm-control.ts", "server/container-"],
   "server/runtime-roots.e2e.test.ts": ["server/container-"],
-  "server/context-compaction.e2e.test.ts": ["server/compaction", "server/host/conversation-compaction.ts"],
   "server/surface-pins.e2e.test.ts": ["server/surface.ts", "server/local-computer"],
   "server/own-home.e2e.test.ts": ["electron/own-home", "server/own-home", "scripts/testing/own-home-fixture.ts", "server/move-"],
 };

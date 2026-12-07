@@ -283,28 +283,30 @@ PR's running checks.
 
 ## Slow e2e files on a pull request
 
-Seventeen e2e files took more than about 150 seconds each on a Linux shard
-(run 47645336124, December 6 2026), together about a fifth of the suite
+Fourteen e2e files took more than about 150 seconds each on a Linux shard
+(run 47645336124, December 6 2026), together about 15% of the suite
 (`PR_DEFERRED_E2E` in `scripts/ci-scope.mjs`). A pull request runs one of them
 only when its change reaches that file's own code (`prDeferredE2e`): the test
 file itself; any file whose name starts with the test's (`electron/one-home-main.mjs`
 for `one-home.e2e`, `server/limit-resets.ts` for `limit-reset.e2e`); the paths
 listed with it, for the code it reaches only through the server it starts or
-its fixture (`server/routine` for the routine retries, `server/runtime/` for the
-coordination files); and what it loads (`scripts/ci-import-graph.mjs`) without
+its fixture (`server/routine` for the routine retries, `server/container-` for
+the Local VM files); and what it loads (`scripts/ci-import-graph.mjs`) without
 following the server it starts (`server/index.ts` loads nearly all of the
 server) and less what every e2e fixture loads (`scripts/control-omb.ts`,
 `scripts/testing/cloud-send-fixture.ts`, `scripts/testing/own-home-fixture.ts`
 and the tests' setup), with any file but code beside those. A change to
-`server/delta-context.ts` runs `server/delta-context.e2e.test.ts`; a change to
+`server/move-freeze.ts` runs `server/one-home.e2e.test.ts`; a change to
 `server/index.ts` alone does not. The rest wait for main's push run, the
 nightly run and the release lane, which run every file; so a break only they
 catch shows up there instead of in the PR. The static job's log lists the
 files it left out (`CI scope: … slow e2e file(s) …`), and the shards get them
 as `OMB_VITEST_SKIP`, which `vite.config.ts` leaves out. A PR labelled
 `full-ci`, or whose change selects every check, runs them all.
-`server/cloud-team.e2e.test.ts` and every other e2e file still run on every
-pull request.
+The slow files that caught a real break on a pull request in December 2026
+stay on every one (`delta-context.e2e` caught #8713, `direct-coordination.e2e`
+#8708, `context-compaction.e2e` #8696), as do `server/cloud-team.e2e.test.ts`
+(#8780) and every other e2e file.
 
 ## Drafts and the `full-ci` label
 

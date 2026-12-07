@@ -128,14 +128,15 @@ describe("slow e2e files on a pull request", () => {
     for (const file of ["server/other.ts", "server/index.ts", "scripts/control-omb.ts", "server/headless/client.ts", "src/App.tsx"]) expect(deferred([file]), file).toBe(true);
   });
 
-  it("lists only e2e files there are, slow ones, never cloud-team's", () => {
+  it("lists only e2e files there are, never one that caught a real break on a pull request", () => {
     const listed = Object.keys(PR_DEFERRED_E2E);
     for (const file of listed) expect(existsSync(join(ROOT, file)), file).toBe(true);
     expect(listed.every((file) => file.endsWith(".e2e.test.ts"))).toBe(true);
-    expect(listed).not.toContain("server/cloud-team.e2e.test.ts");
-    // On this repository a change to delta-context's own module keeps it, and a change only server/index.ts makes does not.
+    for (const caught of ["server/cloud-team.e2e.test.ts", "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts",
+      "server/context-compaction.e2e.test.ts"]) expect(listed, `${caught} caught a real break on a pull request`).not.toContain(caught);
+    // On this repository a change to a file's own module keeps it, and a change only server/index.ts makes does not.
     const real = importGraph(ROOT);
-    expect(prDeferredE2e(["server/delta-context.ts"], real)).not.toContain("server/delta-context.e2e.test.ts");
+    expect(prDeferredE2e(["server/move-freeze.ts"], real)).not.toContain("server/one-home.e2e.test.ts");
     expect(prDeferredE2e(["server/index.ts"], real)).toEqual(listed);
     // The code each one exercises through its fixture or the server, not its imports: the move's main-process side, the
     // retries, the limit resets.
