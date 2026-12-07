@@ -91,6 +91,9 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
 
   const edited = Boolean(live?.versions.some((version) => version.by === "you"));
   const shownText = live && edited ? live.text : loaded;
+  const separator = live ? lineSeparatorOf(live.text) : undefined;
+  // The editor splits on the file's own line ends; the text it gives back must join with them again.
+  const textOf = (doc: Text) => doc.sliceString(0, doc.length, separator ?? "\n");
 
   const startEditing = () => {
     if (!live) return;
@@ -101,7 +104,7 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
     setMode({ kind: "edit" });
   };
 
-  const draftText = () => typed.current?.toString() ?? draft?.text ?? "";
+  const draftText = () => (typed.current ? textOf(typed.current) : draft?.text ?? "");
 
   const changeDraft = (doc: Text) => {
     if (!draft) return;
@@ -110,7 +113,7 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
     if (status.kind === "saved" || status.kind === "failed") setStatus({ kind: "idle" });
     if (storeTimer.current) clearTimeout(storeTimer.current);
     const base = draft.base;
-    storeTimer.current = setTimeout(() => keepDraft(draftKey, { text: doc.toString(), base }), DRAFT_STORE_DELAY_MS);
+    storeTimer.current = setTimeout(() => keepDraft(draftKey, { text: textOf(doc), base }), DRAFT_STORE_DELAY_MS);
   };
 
   const stopEditing = () => {
@@ -172,7 +175,6 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
       : mode.kind === "edit" && dirty ? t("fileEdit.unsaved") : "";
 
   if (mode.kind === "edit" && draft && live) {
-    const separator = lineSeparatorOf(live.text);
     return <div className="flex min-h-0 flex-1 flex-col gap-2" data-file-editing
       onKeyDown={(event) => {
         if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {

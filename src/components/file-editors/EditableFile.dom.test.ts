@@ -6,13 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FileVersion } from "../../../shared/file-edit";
 
-interface Disk { text: string; versions: FileVersion[]; saves: Array<{ text: string; base: string; force: boolean }>; opens: number; refuse?: string }
+interface Disk { text: string; versions: FileVersion[]; saves: Array<{ text: string; base: string; force: boolean }>; opens: number; refuse?: string; hold?: Promise<void> }
 const disk: Disk = { text: "", versions: [], saves: [], opens: 0 };
 const sha = (text: string) => `sha:${text}`;
 let ids = 0;
 
 vi.mock("@/lib/relay-server", () => ({
   serverFetch: async (url: string, init: { body: string }) => {
+    const held = disk.hold;
+    disk.hold = undefined;
+    if (held) await held;
     const body = JSON.parse(init.body) as { path: string; text?: string; base?: string; force?: boolean; id?: string };
     const reply = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
     if (url.endsWith("/edit/open")) disk.opens += 1;
@@ -41,7 +44,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([] as unknown as DOMRectList);
   vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect());
-  Object.assign(disk, { text: "# Plan\n\nLeave at 9.\n", versions: [], saves: [], opens: 0, refuse: undefined });
+  Object.assign(disk, { text: "# Plan\n\nLeave at 9.\n", versions: [], saves: [], opens: 0, refuse: undefined, hold: undefined });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -157,6 +160,16 @@ describe("a file edited by hand beside the chat", () => {
     expect(disk.saves.at(-1)).toMatchObject({ text: "mine\n", force: true });
     expect(disk.text).toBe("mine\n");
     expect(shown()).toBe("mine\n");
+  });
+
+  it("saves an edited Windows file with Windows line ends", async () => {
+    disk.text = "one\r\ntwo\r\n";
+    await show();
+    await click("[data-file-edit-start]");
+    const view = await editor();
+    await act(async () => { view.dispatch({ changes: { from: view.state.doc.length, insert: "three\r\n" } }); });
+    await click("[data-file-edit-save]");
+    expect(disk.saves.at(-1)!.text).toBe("one\r\ntwo\r\nthree\r\n");
   });
 
   it("shows no Edit button when the file can't be edited here, and draws the file as before", async () => {
