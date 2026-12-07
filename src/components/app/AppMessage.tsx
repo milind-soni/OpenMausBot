@@ -11,7 +11,7 @@ import { AppDocumentError, fetchAppDocument, type AppFetchFailure } from "./app-
 import { APP_POOL_LIMITS, useAppPoolSlot, type AppPool } from "./app-pool";
 import { AppDone, AppHeader, AppInfo, AppOpenButton, AppPlaceholder, AppStrip, APP_SURFACE, PageCardFooter } from "./AppChrome";
 import { AppFrame, type AppFrameHandle, type AppFrameProblem } from "./AppFrame";
-import { FIT_FRAME, fitHeightFor, FitSkeleton, useFitReveal, useRowWidth } from "./FitPage";
+import { FIT_FRAME, fitHeightFor, FitSkeleton, useFitReveal, useFitSlow, useRowWidth } from "./FitPage";
 import type { AppSelection } from "./app-frame-host";
 import { PageCitationButton } from "../CitationUI";
 import { addCitationToDraft, appendComposerDraft } from "@/lib/drafts";
@@ -153,7 +153,10 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   const reported = reportedKey === sizeKey;
   const rowWidth = useRowWidth(row, fit && Boolean(payload.heights?.length));
   const reserved = fit && version.latest && !reported ? fitHeightFor(payload.heights, rowWidth ?? FIT_COLUMN_WIDTH) : undefined;
-  const shownHeight = reserved ?? height;
+  // A page whose size nothing knows yet takes no room until its frame says it, then goes in once at its size; one that
+  // is slow to say shows its placeholder at the starting height instead.
+  const sizeKnown = !fit || reported || reserved !== undefined || payload.height !== undefined || heights.has(`${message.id}:${rev - 1}`);
+
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -167,6 +170,11 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
   }, []);
   const slot = useAppPoolSlot({ key: `${threadId}:${message.id}`, target: row, auto, evict, held: paneOpen, ...(pool ? { pool } : {}) });
 
+  // Only a page that is loading, or about to, holds at 0; one waiting for a slot it will not get by itself keeps its
+  // starting height for its Open button.
+  const holding = !sizeKnown && (slot.live || auto);
+  const slow = useFitSlow(holding);
+  const shownHeight = reserved ?? (holding && !slow ? 0 : height);
   const wanted = slot.live && docKey ? `${docKey}:${reload}` : "";
   useEffect(() => {
     if (!wanted) return;
@@ -315,7 +323,8 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       botId={botId}
       threadId={threadId}
       title={payload.title}
-      height={shownHeight}
+      // A frame of no size is never drawn by the browser, so a page held at 0 still loads in a frame of its starting size.
+      height={shownHeight || FIT_START_HEIGHT}
       handle={frame}
       onHeight={onHeight}
       {...(compact ? { onHeading } : {})}
@@ -344,7 +353,7 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
       {fit && (current || slot.live) ? (
         <>
           <FitSkeleton hidden={revealed} />
-          {frameEl && <div data-page-frame className={cn(FIT_FRAME, revealed ? "opacity-100" : "opacity-0")}>{frameEl}</div>}
+          {frameEl && <div data-page-frame className={cn(FIT_FRAME, "absolute inset-x-0 top-0", revealed ? "opacity-100" : "pointer-events-none opacity-0")}>{frameEl}</div>}
         </>
       ) : frameEl ?? (
         <AppPlaceholder height={boxHeight - (titled ? CARD_TITLE_HEIGHT : 0)} loading={slot.live} open={slot.live ? undefined : reloadNow} />

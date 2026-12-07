@@ -120,8 +120,20 @@ describe("a page in the reply (fit)", () => {
     expect(markup).toContain("data-app-fit");
     expect(markup).not.toContain("Page made by Pepper");
     expect(markup).not.toContain("rounded-2xl bg-composer");
-    expect(markup).toContain("height:160px");
+    // A new row about to load, whose size nothing knows: it takes no room until its frame says it.
+    expect(markup).toContain("height:0");
+    expect(renderToStaticMarkup(view(row(htmlPayload({ fit: true, height: 300 }))))).toContain("height:300px");
     expect(renderToStaticMarkup(view(row(htmlPayload())))).toContain("Page made by Pepper");
+  });
+
+  it("with nothing knowing its size, goes in once at the size its frame says, or shows its placeholder if that is slow", async () => {
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
+    await handshake();
+    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("0px");
+    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 240 } });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("240px");
+    expect(find("[data-page-frame]")!.className).toContain("opacity-100");
   });
 
   it("opens at the height measured for its width, then fades the page in at its size once the page says it", async () => {

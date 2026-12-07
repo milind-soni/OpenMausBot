@@ -30,6 +30,20 @@ export function useRowWidth(row: RefObject<HTMLElement | null>, on: boolean): nu
   return width;
 }
 
+/** How long a page of unknown size may take no room before its placeholder shows at the starting height. */
+export const FIT_SLOW_MS = 1_000;
+
+/** True once `waiting` has held for FIT_SLOW_MS. */
+export function useFitSlow(waiting: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!waiting) { setSlow(false); return; }
+    const timer = setTimeout(() => setSlow(true), FIT_SLOW_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  return slow;
+}
+
 /** How long a page stays hidden behind its placeholder waiting to say its size, before it is shown anyway. */
 export const FIT_REVEAL_MS = 1_200;
 /** A placeholder waits this long before it shows, so a page that loads fast never flashes one. */
