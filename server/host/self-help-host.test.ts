@@ -108,6 +108,13 @@ describe("app_settings about and doctor on this server", () => {
     expect(text).not.toMatch(/Studio Mac|Rex|Codex|My Cloud|GB free|OPENAI_COMPAT_URL|Data folder:/);
     expect(text).toContain("Claude: ready, signed in.");
   });
+
+  it("doctor checks the engine this conversation runs on, not its bot's default", async () => {
+    const { host } = fixture({ bots: (turn) => [{ id: "kiwi", name: "Kiwi", modelSelection: { instanceId: turn.threadId === "member-thread" ? "codex" : "claude" } }] });
+    const text = await host.doctor(memberTurn);
+    expect(text).toContain("Codex: can't run right now");
+    expect(text).not.toContain("Claude: ready");
+  });
 });
 
 describe("about with a topic on this server", () => {

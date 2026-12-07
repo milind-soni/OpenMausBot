@@ -36,7 +36,8 @@ export interface SelfHelpHostDeps {
   dataDir: string;
   version: string;
   now?: () => number;
-  bots(): ReadonlyArray<{ id: string; name: string; modelSelection?: { instanceId?: string } }>;
+  /** Every bot, the turn's own on the engine this conversation runs on. */
+  bots(turn: Turn): ReadonlyArray<{ id: string; name: string; modelSelection?: { instanceId?: string } }>;
   instances(): ReadonlyArray<{ instanceId: string; displayName?: string; driverKind: string }>;
   snapshot(instanceId: string): ProviderSnapshot | undefined;
   /** Why an engine can't run and how to connect it, as Settings' provider card says it. */
@@ -56,7 +57,7 @@ export function createSelfHelpHost(deps: SelfHelpHostDeps) {
   const facts = (turn: Turn): SelfDoctorFacts => ({
     version: deps.version,
     now: deps.now ?? Date.now,
-    bots: () => deps.bots().map((bot) => ({ id: bot.id, name: bot.name, ...(bot.modelSelection?.instanceId ? { instanceId: bot.modelSelection.instanceId } : {}) })),
+    bots: () => deps.bots(turn).map((bot) => ({ id: bot.id, name: bot.name, ...(bot.modelSelection?.instanceId ? { instanceId: bot.modelSelection.instanceId } : {}) })),
     engines: () => deps.instances().map((instance) => {
       const snapshot = deps.snapshot(instance.instanceId);
       return {
