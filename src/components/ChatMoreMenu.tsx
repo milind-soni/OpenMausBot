@@ -298,7 +298,7 @@ export function ChatHeaderMenu({ bot }: { bot: Bot }): JSX.Element {
   );
 }
 
-const PANEL_THREAD_ITEMS = ["start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
+const PANEL_THREAD_ITEMS = ["find", "start-fresh", "set-main", "share-team", "share-person", "usage", "activity", "inspector"];
 
 const startsGroup = (items: SidebarMenuItem[]) => items.map((item, index) => ({ ...item, heading: undefined, separatorBefore: index === 0 }));
 
