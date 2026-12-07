@@ -555,8 +555,8 @@ export function vitestMatrix(oses, { lane = "main", skip = [] } = {}) {
  * made faster), which a pull request runs only when it changes what they exercise (prDeferredE2e), each with the paths
  * it exercises that its imports do not show: the server code it reaches only through the server it starts, and what
  * its fixture wires in. Main, merge groups, the nightly run and the release lane run them always. The slow files that
- * caught a real break on a pull request in December 2026 stay on every one: delta-context.e2e (#8713's restart
- * notice), direct-coordination.e2e (#8708's tool text), context-compaction.e2e (#8696), and cloud-team.e2e (#8780). */
+ * caught a real break on a pull request in December 2026 stay on every one (docs/ci.md): delta-context.e2e,
+ * direct-coordination.e2e, context-compaction.e2e and cloud-team.e2e. */
 export const PR_DEFERRED_E2E = {
   "server/cloud-lending-memory.e2e.test.ts": ["server/lending-memory", "server/cloud-lending", "server/host/cloud-lending", "connector/"],
   "server/automatic-recovery.e2e.test.ts": ["server/runtime/", "server/limit-failover.ts"],
