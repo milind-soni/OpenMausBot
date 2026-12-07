@@ -206,3 +206,34 @@ it("keeps Main responsive while workers run, and stops only the chosen coordinat
     await session.close();
   }
 }, 90_000);
+
+it("lets a coordinator send a follow-up to its worker after that worker reported", async () => {
+  const { session, cli, api, planPath, node, evidence } = await fixture();
+  try {
+    await api("PATCH", "/api/config", { features: { ownWorkers: true } });
+    const bot = (await cli("new-bot", "--name", "Books")).bot;
+    const rootText = "Reconcile the receipts.", coordText = "Commission a rate check.", leafText = "Check the rate.", leafReport = "The rate is 7.25%.";
+    const followText = "Now check the rate for returns.", followReport = "Returns use 7.25% too.", leafGate = join(session.info.dataDir, "leaf-release");
+    const plan = (leafThread: string) => JSON.stringify({ [bot.id]: { script: [
+      { key: "root-report", match: [SETTLED, rootText], reply: "Reconciled at 7.25%." },
+      { key: "coord-final", match: [SETTLED, followReport], reply: "Sales and returns use 7.25%." },
+      { key: "coord-follow", match: [SETTLED, leafReport], steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [bot.id], thread: leafThread, message: followText } }], reply: "Asked about returns." },
+      { key: "follow", match: [followText], reply: followReport },
+      { key: "leaf", match: [leafText], gateFile: leafGate, reply: leafReport },
+      { key: "coord", match: [coordText], steps: [open("Rate check", leafText)], reply: "Commissioned the rate check." },
+      { key: "root", match: [rootText], steps: [open("Settlement dates", coordText)], reply: "Checking." },
+    ] } });
+    writeFileSync(planPath, plan("unknown"));
+    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", rootText);
+    await expect.poll(() => node(leafText)?.status, { timeout: 30_000 }).toBe("running");
+    writeFileSync(planPath, plan(node(leafText)!.threadId));
+    writeFileSync(leafGate, "finish");
+    await expect.poll(() => node(rootText)?.status, { timeout: 60_000 }).toBe("completed");
+    const coordinator = node(coordText)!;
+    expect(node(followText)).toMatchObject({ parentId: coordinator.id, threadId: node(leafText)!.threadId, status: "completed", result: followReport });
+    expect(coordinator).toMatchObject({ status: "completed", result: "Sales and returns use 7.25%." });
+    expect(evidence().some((entry) => entry.unplanned)).toBe(false);
+  } finally {
+    await session.close();
+  }
+}, 120_000);
