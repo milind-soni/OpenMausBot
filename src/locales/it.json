@@ -3825,6 +3825,7 @@
   "onboarding.import.nothingAdded": "Non è stato aggiunto nulla di nuovo.",
   "onboarding.import.review": "{names}: disattivate finché non controlli cosa ha trovato la scansione, nelle impostazioni Skills di un bot.",
   "onboarding.import.conflict": "Saltate {names}: c'è già una skill diversa con questo nome.",
+  "onboarding.import.conflictStale": "Saltate {names}: qui c'è ancora una copia precedente con questo nome, ma la skill non è più dove si trovava. Rimuovi quella copia nelle impostazioni Skills di un bot, poi importa di nuovo la skill.",
   "onboarding.import.toolConflict": "Saltati {names}: c'è già un server MCP diverso con questo nome.",
   "onboarding.import.failed": "Impossibile importare {names}. Riprova più tardi da Impostazioni → Importa ed esporta → Porta dentro le tue cose → Dalle tue app AI.",
   "onboarding.import.filesLeftOut": "I file grandi o non di testo nelle cartelle delle skill sono rimasti fuori.",

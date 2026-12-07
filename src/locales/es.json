@@ -2598,6 +2598,7 @@
   "onboarding.import.nothingAdded": "No se añadió nada nuevo.",
   "onboarding.import.review": "{names}: desactivadas hasta que revises lo que encontró el análisis, en la sección Habilidades de la configuración de un bot.",
   "onboarding.import.conflict": "Se omitió {names}: ya hay otra habilidad con ese nombre.",
+  "onboarding.import.conflictStale": "Se omitió {names}: aquí sigue una copia anterior con ese nombre, pero la habilidad ya no está donde estaba. Quita esa copia en los ajustes de Habilidades de un bot y vuelve a traer la habilidad.",
   "onboarding.import.toolConflict": "Se omitió {names}: ya hay otro servidor MCP con ese nombre.",
   "onboarding.import.failed": "No se pudo traer {names}. Inténtalo más tarde desde Ajustes → Importar y exportar → Traer cosas → Desde tus apps de IA.",
   "onboarding.import.filesLeftOut": "Se dejaron fuera los archivos grandes o que no son de texto de las carpetas de habilidades.",
