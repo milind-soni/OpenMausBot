@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { imeComposing } from "@/lib/send-key";
 import { api, type ConfigStatus } from "@/state/store";
 import { SETTINGS_INPUT, SettingsField, SettingsFormFoot, SettingsGroup, SettingsRows, StatusDot } from "./SettingsPrimitives";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -99,7 +100,10 @@ export function WorkersAiKeyCard({ failureText }: { failureText: (result: { reas
               data-testid="workers-ai-token"
               value={token}
               onChange={(event) => { setVerdict(null); setError(null); setToken(event.target.value); }}
-              onKeyDown={(event) => event.key === "Enter" && void save()}
+              onKeyDown={(event) => {
+                if (event.nativeEvent && imeComposing(event.nativeEvent)) return;
+                if (event.key === "Enter") void save();
+              }}
               disabled={saving}
               placeholder={saved ? t("keys.replace") : t("decider.workersAi.tokenPlaceholder")}
               autoComplete="off"
