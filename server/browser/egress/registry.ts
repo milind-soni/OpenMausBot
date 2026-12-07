@@ -27,8 +27,9 @@ const NOTICE_LIMIT = 20;
 const NOTICE_SHOWN = 3;
 /** SOCKS5 writes `[::1]` out in full, as 0:0:0:0:0:0:0:1. */
 const LOOPBACK = /^(?:127(?:\.\d{1,3}){3}|::1|0:0:0:0:0:0:0:1)$/;
-/** How long one look at a dev server on the person's computer keeps its loopback open to this server's browsers. */
-export const LENT_PREVIEW_MS = 8 * 60 * 60_000;
+/** How long an opened dev server's port on the person's computer stays open to this server's browsers unused: each
+ * connection through to it, and each Open preview, starts the while again. */
+export const LENT_PREVIEW_IDLE_MS = 30 * 60_000;
 
 const validPort = (value: unknown): value is number => Number.isInteger(value) && (value as number) > 0 && (value as number) < 65_536;
 
@@ -116,7 +117,8 @@ export class BrowserEgress {
   private readonly blocked = new Map<string, Blocked[]>();
   /** Sessions told those sites load from My Cloud's own connection, until the computer is back. */
   private readonly toldAway = new Map<string, { kind: "away" | "unshared"; text: string }>();
-  private lentPreviews: { until: number; from(): PreviewRoute | null } | null = null;
+  /** The ports of previewed dev servers on the person's computer, by port, until they go unused. */
+  private readonly lentPreviews = new Map<number, { until: number; from(): PreviewRoute | null }>();
 
   configure(setup: EgressSetup): void {
     this.setup = {
@@ -162,24 +164,35 @@ export class BrowserEgress {
     return null;
   }
 
-  /** A dev server was seen on the person's computer: for a while, a loopback port this server would keep from its
-   * browsers opens there instead. Security: the person's own server only, whose commands already run on that
-   * computer; that computer opens only ports of 1024 and up that are not its own. Any page
-   * this server's browsers load can reach those ports meanwhile, as on the person's desktop. */
-  lendPreviews(from: () => PreviewRoute | null): void {
-    if (this.setup?.host === "server") this.lentPreviews = { until: (this.setup.now ?? Date.now)() + LENT_PREVIEW_MS, from };
+  private now(): number { return (this.setup?.now ?? Date.now)(); }
+
+  /** The person opened a dev server that answers on `port` of their computer: that one loopback port, which this server would keep from
+   * its browsers, opens there instead until it goes unused for LENT_PREVIEW_IDLE_MS. Security: the person's own server
+   * only, whose commands already run on that computer; no other port of it opens, and that computer opens only ports
+   * of 1024 and up that are not its own. Any page this server's browsers load can reach that one port meanwhile. */
+  lendPreview(port: number, from: () => PreviewRoute | null): void {
+    if (this.setup?.host === "server" && validPort(port)) this.lentPreviews.set(port, { until: this.now() + LENT_PREVIEW_IDLE_MS, from });
   }
 
-  /** The person's computer, for a loopback destination this server keeps from its browsers, while lent previews last. */
+  /** The dev server on `port` of the person's computer closed: the port is kept from this server's browsers again. */
+  endPreview(port: number): void { this.lentPreviews.delete(port); }
+
+  /** The person's computer, for a loopback destination this server keeps from its browsers, on a previewed port still in use. */
   async elsewhere(target: GateTarget): Promise<GateUpstream | null> {
     const setup = this.setup;
-    const lent = this.lentPreviews;
-    if (setup?.host !== "server" || !lent || (setup.now ?? Date.now)() >= lent.until) return null;
+    const lent = this.lentPreviews.get(target.port);
+    if (setup?.host !== "server" || !lent) return null;
+    if (this.now() >= lent.until) { this.lentPreviews.delete(target.port); return null; }
     const host = target.host.replace(/^\[|\]$/g, "");
     const addresses = /^localhost\.?$/i.test(host) ? ["127.0.0.1", "::1"] : LOOPBACK.test(host) ? [host] : [];
     if (!addresses.length || await refusalFor(target, addresses.map((address) => ({ address })), this.rules()) !== "this-computer") return null;
     const route = lent.from();
-    return route ? { open: (opened) => route.open(opened.port) } : null;
+    if (!route) return null;
+    return { open: async (opened) => {
+      const result = await route.open(opened.port);
+      if ("join" in result && this.lentPreviews.get(opened.port) === lent) lent.until = this.now() + LENT_PREVIEW_IDLE_MS;
+      return result;
+    } };
   }
 
   /** The gate port for `session`'s Chrome, opened on first use. */
@@ -251,6 +264,7 @@ export class BrowserEgress {
     const gates = [...this.gates.values()];
     this.gates.clear();
     this.toldAway.clear();
+    this.lentPreviews.clear();
     await Promise.all(gates.map((gate) => gate.then((opened) => opened.close(), () => undefined)));
   }
 }

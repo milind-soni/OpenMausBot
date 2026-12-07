@@ -24,8 +24,9 @@ const UNAVAILABLE_KEY: Record<DevPreviewUnavailable, LocaleKey> = {
 
 type Seen = { kind: "checking" } | { kind: "failed" } | { kind: "checked"; check: DevPreviewCheck };
 
-export function devPreviewPath(botId: string, threadId: string, url: string): string {
-  return `/api/bots/${encodeURIComponent(botId)}/browser/preview?${new URLSearchParams({ threadId, url })}`;
+/** `open`: the person pressed Open preview, so a dev server on their lent computer may open to the bots' browsers. */
+export function devPreviewPath(botId: string, threadId: string, url: string, open = false): string {
+  return `/api/bots/${encodeURIComponent(botId)}/browser/preview?${new URLSearchParams({ threadId, url, ...(open ? { open: "1" } : {}) })}`;
 }
 
 function statusLine(seen: Seen): string {
@@ -53,10 +54,10 @@ function DevPreviewRow({ botId, threadId, link }: { botId: string; threadId: str
   const [seen, setSeen] = useState<Seen>({ kind: "checking" });
   const asked = useRef(0);
   const shown = useRef(0);
-  const ask = useCallback(async (): Promise<DevPreviewCheck | null> => {
+  const ask = useCallback(async (opening = false): Promise<DevPreviewCheck | null> => {
     const ticket = ++asked.current;
     try {
-      const check = await api<DevPreviewCheck>(devPreviewPath(botId, threadId, link.url));
+      const check = await api<DevPreviewCheck>(devPreviewPath(botId, threadId, link.url, opening));
       if (ticket === asked.current) setSeen({ kind: "checked", check });
       return check;
     } catch {
@@ -73,7 +74,7 @@ function DevPreviewRow({ botId, threadId, link }: { botId: string; threadId: str
   // An answer that arrives after the person left this chat opens nothing; a recheck on the timer meanwhile does not count.
   const open = async () => {
     const was = shown.current;
-    const check = await ask();
+    const check = await ask(true);
     if (was === shown.current && check?.state === "running") openDevPreview(dispatch, botId, check.url);
   };
   const running = seen.kind === "checked" && seen.check.state === "running";

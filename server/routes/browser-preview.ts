@@ -1,7 +1,9 @@
 // GET /api/bots/:botId/browser/preview: whether a dev server a conversation's work started can show in the bot's own
 // browser here, the browser every device's browser view streams. That browser runs on the machine that runs the
 // conversation's commands, so the server's own loopback address stays the same server and the same origin. On the
-// person's own server whose commands run on their lent computer, a dev server there opens through that computer.
+// person's own server whose commands run on their lent computer, a dev server there opens through that computer: `open=1`
+// (the person pressed Open preview) opens that one port of it to the bots' browsers, and a check that finds it stopped
+// closes it again.
 import { connect } from "node:net";
 
 import { devPreviewLink, type DevPreviewCheck, type DevPreviewUnavailable } from "../../shared/dev-preview.ts";
@@ -32,8 +34,11 @@ export interface BrowserPreviewRouteDeps {
   listening?(address: string, port: number): Promise<boolean>;
   /** This person's lent computer that runs this server's commands and opens the sites they serve there, or null. */
   lent?(auth: RequestAuth): PreviewRoute | null;
-  /** A dev server answered on that computer: the bots' browsers here may open its loopback for a while. */
-  lendPreviews?(from: () => PreviewRoute | null): void;
+  /** The person opened a dev server that answers on that computer: the bots' browsers here may open that one port of its
+   * loopback until it goes unused for a while. */
+  lendPreview?(port: number, from: () => PreviewRoute | null): void;
+  /** That dev server no longer answers there: the bots' browsers here may no longer open its port. */
+  endPreview?(port: number): void;
 }
 
 /** The loopback addresses a dev server's host name reaches: `localhost` is both families. */
@@ -86,9 +91,10 @@ export function createBrowserPreviewRoutes(deps: BrowserPreviewRouteDeps): Route
       const opened = await lent.open(link.port);
       if ("join" in opened) {
         opened.cancel();
-        deps.lendPreviews?.(() => deps.lent?.(auth) ?? null);
+        if (url.searchParams.get("open") === "1") deps.lendPreview?.(link.port, () => deps.lent?.(auth) ?? null);
         return answer({ state: "running" }, lent.machine || machine);
       }
+      deps.endPreview?.(link.port);
     }
     if (apart) return answer({ state: "unavailable", reason: apart });
     if (refusal === "this-computer") return answer({ state: "stopped" });

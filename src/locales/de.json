@@ -2733,7 +2733,7 @@
   "chat.devPreview.sandbox": "Die Sandbox des Bots hält diese Seite außer Reichweite seines Browsers",
   "chat.devPreview.cloud": "In MausBot Cloud kann der Browser des Bots diese Seite noch nicht öffnen",
   "chat.devPreview.ombPort": "Dieser Port gehört OpenMausBot selbst",
-  "chat.devPreview.refused": "Die Einstellungen deines eigenen Servers sperren diesen Port für die Browser der Bots",
+  "chat.devPreview.refused": "Die Einstellungen deines eigenen Computers sperren diesen Port für die Browser der Bots",
   "chat.page.morePages": "Mehr Seiten holen",
   "chat.page.ownerOnly": "Nur du",
   "chat.page.anyoneLink": "Alle mit dem Link",

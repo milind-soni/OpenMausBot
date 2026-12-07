@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { agentBrowserDevToolsPorts, agentBrowserStreamPorts } from "../../browser-engine.ts";
 import type { LinkOpened } from "../../../electron/device-link-protocol.mjs";
-import { BrowserEgress, LENT_PREVIEW_MS, OwnListeners, staticOwnPorts, UNSHARED_NOTICE } from "./registry.ts";
+import { BrowserEgress, LENT_PREVIEW_IDLE_MS, OwnListeners, staticOwnPorts, UNSHARED_NOTICE } from "./registry.ts";
 import type { ListenerOwnership } from "./ownership.ts";
 
 const noScans = { streamPorts: () => [], devToolsPorts: () => [] };
@@ -249,7 +249,7 @@ describe("one gate per browser session", () => {
     }
   });
 
-  it("on the person's own server, once a dev server was seen on their computer, opens there only the loopback ports it keeps from its browsers, for a while", async () => {
+  it("on the person's own server, opens on their computer only the one port they opened a preview of, until it closes or goes unused", async () => {
     const dev = createServer((socket) => { socket.on("error", () => {}); socket.end("vite"); });
     await new Promise<void>((resolve) => dev.listen(0, "127.0.0.1", resolve));
     const devPort = (dev.address() as AddressInfo).port;
@@ -268,19 +268,30 @@ describe("one gate per browser session", () => {
     try {
       expect(await socksCode(port, "localhost", 5173), "kept from its browsers before any preview").toBe(2);
       expect(asked).toEqual([]);
-      own.lendPreviews(msi);
+      own.lendPreview(5173, msi);
       expect(await socksCode(port, "localhost", 5173), "opened on the person's computer").toBe(0);
-      expect(await socksCode(port, "127.0.0.1", 3001), "a stopped port there is refused there").toBe(5);
-      expect(asked).toEqual([5173, 3001]);
+      expect(await socksCode(port, "127.0.0.1", 3001), "another port there stays kept from its browsers").toBe(2);
+      expect(asked, "the other port is never asked about").toEqual([5173]);
       for (const host of ["::1", "0:0:0:0:0:0:0:1"]) expect(await own.elsewhere({ host, port: 5173 }), `[${host}], as SOCKS writes it`).not.toBeNull();
+      own.lendPreview(8799, msi);
+      own.lendPreview(4100, msi);
       await socksCode(port, "localhost", 8799);
       await socksCode(port, "localhost", 4100);
       await socksCode(port, "10.0.0.5", 5173);
       await socksCode(port, "localhost.example.com", 5173);
-      expect(asked, "OpenMausBot's own port, a bot's own server here, the local network and public names never go there").toEqual([5173, 3001]);
-      now += LENT_PREVIEW_MS;
-      expect(await socksCode(port, "localhost", 5173)).toBe(2);
-      expect(asked, "the while is over").toHaveLength(2);
+      expect(asked, "OpenMausBot's own port, a bot's own server here, the local network and public names never go there").toEqual([5173]);
+      now += LENT_PREVIEW_IDLE_MS - 1;
+      expect(await socksCode(port, "localhost", 5173), "still in use").toBe(0);
+      now += LENT_PREVIEW_IDLE_MS - 1;
+      expect(await socksCode(port, "localhost", 5173), "each connection starts the while again").toBe(0);
+      now += LENT_PREVIEW_IDLE_MS;
+      expect(await socksCode(port, "localhost", 5173), "unused for the while").toBe(2);
+      expect(asked).toHaveLength(3);
+      own.lendPreview(5173, msi);
+      expect(await socksCode(port, "localhost", 5173), "Open preview again").toBe(0);
+      own.endPreview(5173);
+      expect(await socksCode(port, "localhost", 5173), "closed once a check finds it stopped").toBe(2);
+      expect(asked).toHaveLength(4);
     } finally {
       await own.close();
       dev.close();
@@ -289,7 +300,7 @@ describe("one gate per browser session", () => {
       const offered: number[] = [];
       const other = new BrowserEgress();
       other.configure({ host, config: () => ({}), listeners: new OwnListeners(host, { env: {}, ...noScans }), ownership, resolve: async () => [] });
-      other.lendPreviews(() => ({ machine: "MSI", open: async (opened) => { offered.push(opened); return { refused: "port" }; } }));
+      other.lendPreview(5173, () => ({ machine: "MSI", open: async (opened) => { offered.push(opened); return { refused: "port" }; } }));
       const otherPort = await other.open("bot-1");
       try {
         await socksCode(otherPort, "localhost", 5173);

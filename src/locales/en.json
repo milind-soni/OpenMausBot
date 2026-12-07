@@ -8602,7 +8602,7 @@
   "chat.devPreview.sandbox": "The bot’s sandbox keeps this page out of its browser’s reach",
   "chat.devPreview.cloud": "On MausBot Cloud, the bot’s browser can’t open this page yet",
   "chat.devPreview.ombPort": "This port is OpenMausBot’s own",
-  "chat.devPreview.refused": "Your own server’s settings keep bots’ browsers off this port",
+  "chat.devPreview.refused": "Your own computer’s settings keep bots’ browsers off this port",
   "chat.page.morePages": "Get more pages",
   "chat.page.ownerOnly": "Only you",
   "chat.page.anyoneLink": "Anyone with the link",

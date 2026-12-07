@@ -11,7 +11,9 @@ export interface DevPreviewLink {
  * network rules on this server refuse the port. */
 export type DevPreviewUnavailable = "browser-off" | "sandbox" | "cloud" | "omb-port" | "refused";
 
-/** GET /api/bots/:botId/browser/preview?threadId=…&url=… `machine`: the name of the computer the address belongs to. */
+/** GET /api/bots/:botId/browser/preview?threadId=…&url=…[&open=1] `machine`: the name of the computer the address belongs
+ * to. `open=1`, sent as the person presses Open preview, lets the bots' browsers on their own server reach that port of
+ * their lent computer. */
 export type DevPreviewCheck =
   | { state: "running" | "stopped"; url: string; machine: string }
   | { state: "unavailable"; url: string; machine: string; reason: DevPreviewUnavailable };

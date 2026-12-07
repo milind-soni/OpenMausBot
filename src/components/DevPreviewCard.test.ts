@@ -66,7 +66,8 @@ describe("a dev server's preview offer in the chat", () => {
     await show();
     await act(async () => button().click());
     await settle();
-    expect(fixture.asked).toHaveLength(2);
+    expect(fixture.asked).toEqual([devPreviewPath("pepper", "t1", LINK.url), devPreviewPath("pepper", "t1", LINK.url, true)]);
+    expect(fixture.asked[1], "only Open asks to open it").toBe("/api/bots/pepper/browser/preview?threadId=t1&url=http%3A%2F%2Flocalhost%3A4321%2F&open=1");
     expect(panelPages).toEqual([{ botId: "pepper", url: LINK.url }]);
     expect(fixture.dispatched).toEqual([{ type: "toggleComputer", open: true }]);
   });
@@ -111,7 +112,7 @@ describe("a dev server's preview offer in the chat", () => {
       ["sandbox", "sandbox"],
       ["cloud", "MausBot Cloud"],
       ["omb-port", "OpenMausBot’s own"],
-      ["refused", "Your own server’s settings"],
+      ["refused", "Your own computer’s settings"],
     ] as const) {
       fixture.answers = [check({ state: "unavailable", reason })];
       await show();

@@ -8389,7 +8389,7 @@
   "chat.devPreview.sandbox": "O sandbox do bot deixa esta página fora do alcance do navegador dele",
   "chat.devPreview.cloud": "No MausBot Cloud, o navegador do bot ainda não abre esta página",
   "chat.devPreview.ombPort": "Esta porta é do próprio OpenMausBot",
-  "chat.devPreview.refused": "As configurações do seu próprio servidor não deixam os navegadores dos bots usarem esta porta",
+  "chat.devPreview.refused": "As configurações do seu próprio computador não deixam os navegadores dos bots usarem esta porta",
   "chat.page.morePages": "Obter mais páginas",
   "chat.page.ownerOnly": "Só você",
   "chat.page.anyoneLink": "Qualquer pessoa com o link",

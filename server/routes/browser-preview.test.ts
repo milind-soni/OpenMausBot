@@ -46,8 +46,8 @@ async function serve(over: Partial<BrowserPreviewRouteDeps> = {}) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   servers.push(server);
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const ask = async (target: string, { bot = "pepper", thread = "t1", method = "GET" } = {}) => {
-    const response = await fetch(`${origin}/api/bots/${bot}/browser/preview?${new URLSearchParams({ threadId: thread, url: target })}`, { method });
+  const ask = async (target: string, { bot = "pepper", thread = "t1", method = "GET", open = false } = {}) => {
+    const response = await fetch(`${origin}/api/bots/${bot}/browser/preview?${new URLSearchParams({ threadId: thread, url: target, ...(open ? { open: "1" } : {}) })}`, { method });
     return { status: response.status, body: await response.json() as DevPreviewCheck & { error?: string } };
   };
   return { ask };
@@ -145,37 +145,44 @@ describe("a dev server on the person's computer, from a chat on their own server
     return { asked, cancel, route: { machine: "MSI", open: async (port: number) => { asked.push(port); return answer === "join" ? { join: () => {}, cancel } : answer === "failed" ? { failed: "refused" } : { refused: "port" }; } } };
   };
 
-  it("runs on that computer when it answers there, and lets the bots' browsers open it", async () => {
+  it("runs on that computer when it answers there, and lets the bots' browsers open that one port once the person opens it", async () => {
     const msi = lentComputer("join");
-    const lendPreviews = vi.fn();
+    const lendPreview = vi.fn();
     const listening = vi.fn(async () => true);
-    const { ask } = await serve({ ...onServer, listening, lent: () => msi.route, lendPreviews });
+    const { ask } = await serve({ ...onServer, listening, lent: () => msi.route, lendPreview });
     expect((await ask("http://localhost:5174/app")).body).toEqual({ state: "running", url: "http://localhost:5174/app", machine: "MSI" });
     expect(msi.asked).toEqual([5174]);
     expect(msi.cancel, "only looked at, nothing kept open").toHaveBeenCalledOnce();
-    expect(lendPreviews).toHaveBeenCalledOnce();
+    expect(lendPreview, "a check alone opens nothing to the bots' browsers").not.toHaveBeenCalled();
+    expect((await ask("http://localhost:5174/app", { open: true })).body).toEqual({ state: "running", url: "http://localhost:5174/app", machine: "MSI" });
+    expect(lendPreview).toHaveBeenCalledOnce();
+    expect(lendPreview.mock.calls[0]![0], "the previewed port only").toBe(5174);
+    expect(lendPreview.mock.calls[0]![1]()).toBe(msi.route);
     expect(listening, "nothing here is probed").not.toHaveBeenCalled();
   });
 
   it("reads as stopped where it stopped there, nobody lends, or the viewer isn't the person whose computer it is", async () => {
-    const lendPreviews = vi.fn();
+    const lendPreview = vi.fn();
+    const endPreview = vi.fn();
     for (const lent of [() => lentComputer("failed").route, () => lentComputer("refused").route, () => null]) {
-      const { ask } = await serve({ ...onServer, lent, lendPreviews });
+      const { ask } = await serve({ ...onServer, lent, lendPreview, endPreview });
       expect((await ask("http://localhost:5174/")).body).toEqual({ state: "stopped", url: "http://localhost:5174/", machine: "VPS" });
+      expect((await ask("http://localhost:5174/", { open: true })).body).toEqual({ state: "stopped", url: "http://localhost:5174/", machine: "VPS" });
     }
-    expect(lendPreviews).not.toHaveBeenCalled();
+    expect(lendPreview).not.toHaveBeenCalled();
+    expect(endPreview.mock.calls, "a server stopped on that computer closes its port to the bots' browsers").toEqual([[5174], [5174], [5174], [5174]]);
   });
 
   it("still runs on that computer while this server's sandbox is on, and says sandbox only where it doesn't answer", async () => {
     const msi = lentComputer("join");
-    const lendPreviews = vi.fn();
-    const sandboxed = { ...onServer, apart: () => "sandbox" as const, lendPreviews };
-    expect((await (await serve({ ...sandboxed, lent: () => msi.route })).ask("http://localhost:5174/")).body).toEqual({ state: "running", url: "http://localhost:5174/", machine: "MSI" });
-    expect(lendPreviews).toHaveBeenCalledOnce();
+    const lendPreview = vi.fn();
+    const sandboxed = { ...onServer, apart: () => "sandbox" as const, lendPreview };
+    expect((await (await serve({ ...sandboxed, lent: () => msi.route })).ask("http://localhost:5174/", { open: true })).body).toEqual({ state: "running", url: "http://localhost:5174/", machine: "MSI" });
+    expect(lendPreview).toHaveBeenCalledOnce();
     for (const lent of [() => lentComputer("failed").route, () => null]) {
-      expect((await (await serve({ ...sandboxed, lent })).ask("http://localhost:5174/")).body).toMatchObject({ state: "unavailable", reason: "sandbox" });
+      expect((await (await serve({ ...sandboxed, lent })).ask("http://localhost:5174/", { open: true })).body).toMatchObject({ state: "unavailable", reason: "sandbox" });
     }
-    expect(lendPreviews).toHaveBeenCalledOnce();
+    expect(lendPreview).toHaveBeenCalledOnce();
   });
 
   it("never asks that computer about a port this server opens itself or keeps for OpenMausBot", async () => {
