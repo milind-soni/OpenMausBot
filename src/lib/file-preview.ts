@@ -6,7 +6,7 @@ import { useOptionalStoreRef } from "@/state/store-ref";
 import { closeAppPreview } from "./app-preview";
 import { closeSidePanels } from "./page-open";
 import { closeRoomPanel } from "./room-panel";
-import { SIDEBAR_AND_PANEL_FIT } from "./use-media-query";
+import { SIDEBAR_AND_PANEL_FIT, useMediaQuery } from "./use-media-query";
 
 /** A file from a message, shown beside the chat. Renderer-only: nothing about it is stored or sent anywhere. */
 export interface FilePreview {
@@ -41,17 +41,79 @@ function set(next: FilePreview | null): void {
 /** The file each conversation the chat left had open beside it, shown again when the person comes back to it. */
 const leftOpen = new Map<string, FilePreview>();
 
+/** What the open preview would lose by going (an editor's unsaved draft). Every way it can go (close, replace, the chat
+ * moving to another conversation, another panel taking its side) asks here first; with unsaved work the preview asks the
+ * person in place and runs `proceed` only if they let it go. */
+export interface PreviewLeaveGuard {
+  dirty: () => boolean;
+  confirm: (proceed: () => void) => void;
+}
+let leaveGuard: PreviewLeaveGuard | null = null;
+export function setPreviewLeaveGuard(guard: PreviewLeaveGuard): () => void {
+  leaveGuard = guard;
+  return () => { if (leaveGuard === guard) leaveGuard = null; };
+}
+const unsaved = (): boolean => Boolean(current && leaveGuard?.dirty());
+function mayLeave(proceed: () => void): boolean {
+  if (!unsaved()) return true;
+  leaveGuard!.confirm(proceed);
+  return false;
+}
+
+const sameItem = (a: FilePreview, b: FilePreview): boolean => a.path === b.path && a.message.messageId === b.message.messageId;
+
 /** A file opened in a conversation replaces the one it had kept from before, so closing it leaves that conversation
- * with none. */
-export function openFilePreview(preview: FilePreview): void {
+ * with none. Answers false while the open one asks to keep unsaved work (it opens this one if the person lets it go). */
+export function openFilePreview(preview: FilePreview): boolean {
+  if (current && !sameItem(current, preview) && !mayLeave(() => openFilePreview(preview))) return false;
   leftOpen.delete(preview.message.threadId);
   set({ ...preview });
+  return true;
 }
-export const closeFilePreview = (): void => set(null);
+/** Closes the open preview, unless it asks to keep unsaved work; `force` is for the app taking it away. */
+export function closeFilePreview(force = false): boolean {
+  if (current && !force && !mayLeave(() => closeFilePreview())) return false;
+  set(null);
+  return true;
+}
+
+/** Another panel takes the chat's side: media with unsaved work moves to a full view (over everything) instead of
+ * going; anything else closes. */
+export function yieldFilePreview(): void {
+  if (!current) return;
+  if (current.media && unsaved()) { set({ ...current, full: true, docked: false }); return; }
+  set(null);
+}
+
+/** Media beside the chat on a window that no longer fits the pane goes to full view rather than squeezing the chat. */
+export function undockFilePreview(): void {
+  if (current?.media && current.docked !== false) set({ ...current, full: true, docked: false });
+}
+
+/** Whether the chat's side can take the media pane right now beyond the window width: false while the side chat holds
+ * it (until the side chat has tabs). Kept by the panel that sees the store; read by every Beside button. */
+let besideBlocked = false;
+const blockListeners = new Set<() => void>();
+export function setBesideBlocked(blocked: boolean): void {
+  if (besideBlocked === blocked) return;
+  besideBlocked = blocked;
+  for (const listener of blockListeners) listener();
+}
+export const isBesideBlocked = (): boolean => besideBlocked;
+
+/** The one live answer to "can media go beside the chat now": a wide enough window and no side chat in the way. The
+ * card's Beside button, the viewer's Show beside, and the pane on resize all read this. */
+export function useMediaDockable(): boolean {
+  const wide = useMediaQuery(SIDEBAR_AND_PANEL_FIT, false);
+  const blocked = useSyncExternalStore((listener) => { blockListeners.add(listener); return () => { blockListeners.delete(listener); }; }, () => besideBlocked, () => false);
+  return wide && !blocked;
+}
 
 /** The chat moved from one conversation to another: keeps the open file for the one it left, and shows the one the
  * other had open when the person left it, if any and if `show`; otherwise that one stays kept for a later return. */
 export function moveFilePreview(from: string | undefined, to: string | undefined, show: boolean): void {
+  // Unsaved work stays on screen and asks first; letting it go finishes the move.
+  if (!mayLeave(() => moveFilePreview(from, to, show))) return;
   // A full view only (never beside the chat) goes with the moment, not the conversation.
   if (current && from !== undefined && current.docked !== false) leftOpen.set(from, { ...current, opener: null, full: false });
   let kept: FilePreview | null = null;
@@ -73,6 +135,12 @@ export function setFilePreviewFull(full: boolean): void {
 export function forgetFilePreviews(): void {
   leftOpen.clear();
   set(null);
+}
+
+/** Whether a preview holds the chat's right side now (an app, or a file in the pane beside the chat; a full view that
+ * never had a pane does not), so the sidebar folds for it on a narrow window as it does for Computer. */
+export function previewHoldsChatSide(activeView: string, appPreview: unknown, filePreview: FilePreview | null): boolean {
+  return activeView === "chat" && (appPreview !== null || (filePreview !== null && filePreview.docked !== false));
 }
 
 export function useFilePreview(): FilePreview | null {
@@ -113,9 +181,11 @@ export function useFileBesideChat(): (preview: FilePreview) => boolean {
     if (!app) return false;
     const media = Boolean(preview.media);
     // Until the side chat has tabs, one panel at a time: media opened while it is open goes to full view.
-    const besideOk = opensBesideChat(preview.opener) && !(media && app.state().forkPanel);
+    const besideOk = opensBesideChat(preview.opener) && !(media && (besideBlocked || app.state().forkPanel));
     if (media && (preview.full || !besideOk)) {
       if (!besideOk && !opensFullView(preview.opener)) return false;
+      // The same item already beside the chat just fills the window: its pane stays behind it.
+      if (current && sameItem(current, preview) && current.docked !== false) { set({ ...current, full: true, opener: preview.opener ?? current.opener }); return true; }
       openFilePreview({ ...preview, full: true, docked: false, besideOk });
       return true;
     }

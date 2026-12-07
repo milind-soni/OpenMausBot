@@ -541,7 +541,7 @@ export function AttachmentThumbnail({
               state === "ready" ? "opacity-100" : "opacity-0",
             )}
           />
-          {!onFull && <span className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100">
+          {!onFull && <span className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100">
             <Maximize2 size={13} />
           </span>}
         </span>
@@ -552,7 +552,7 @@ export function AttachmentThumbnail({
           onClick={(event) => { event.preventDefault(); event.stopPropagation(); onFull(event.currentTarget); }}
           aria-label={t("media.fullViewAria", { name: image.name })}
           title={t("media.fullView")}
-          className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 group-hover/image:opacity-100 group-focus-within/image:opacity-100 motion-reduce:transition-none"
+          className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 group-hover/image:opacity-100 group-focus-within/image:opacity-100 motion-reduce:transition-none"
         >
           <Maximize2 size={13} />
         </button>

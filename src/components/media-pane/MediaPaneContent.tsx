@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, Maximize2, PanelRight, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, Maximize2, MoreHorizontal, PanelRight, X } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { canCopyImage, copyImage } from "@/lib/copy-image";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { canonicalDownloadFilename, wrappedImageIndex } from "../AttachmentPreview";
-import { hostVideo, useVideoEntry } from "./media-element";
+import { captureStill, hostVideo, useVideoEntry } from "./media-element";
 import { mediaKey, type MediaPaneItem } from "./media-item";
-import { registerMediaSurface, useLiveMediaItem, useMediaSurfaces, type MediaComment, type MediaController, type MediaEdit, type MediaSurface } from "./media-surface";
+import { registerMediaSurface, useMediaSurfaces, type MediaController, type MediaSurface } from "./media-surface";
 import { MediaViewer } from "./MediaViewer";
 
 export const VIEW_SURFACE: MediaSurface = { id: "view", label: "media.view", Icon: Eye, Component: MediaViewer };
@@ -18,6 +18,8 @@ registerMediaSurface(VIEW_SURFACE);
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const ENTER_MS = 280;
 const LEAVE_MS = 170;
+/** Below this the pane's header keeps the title readable by folding copy, open and download into one menu. */
+const ROOMY_HEADER = 420;
 
 function reducedMotion(): boolean {
   return document.documentElement.dataset.reducedMotion === "true" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
@@ -38,6 +40,15 @@ function flip(element: HTMLElement | null, from: DOMRect | undefined): void {
 }
 
 const mediaIn = (root: Element | null) => root?.querySelector<HTMLImageElement | HTMLVideoElement>("[data-media-stage] img:not([aria-hidden]), [data-media-stage] video") ?? null;
+/** The stage sits in a portal placed inside another of this tab's portals (the pane's body, the full view on the page),
+ * so React hands the tab some key events once per portal: each is acted on once. */
+const handled = new WeakSet<Event>();
+function firstTime(event: { nativeEvent: Event }): boolean {
+  if (handled.has(event.nativeEvent)) return false;
+  handled.add(event.nativeEvent);
+  return true;
+}
+const typing = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"));
 
 /**
  * The media tab: an image or clip from a message, beside the chat or filling the window, one switch apart.
@@ -46,11 +57,12 @@ const mediaIn = (root: Element | null) => root?.querySelector<HTMLImageElement |
  * the side slot and the full-screen slot; a clip's <video> is the chat's own (media-element.ts). Moving them within one
  * task never takes them out of the document, so a playing clip keeps playing and an image keeps its pixels: no reload, no
  * second request. Any host (today's file pane, the side chat's tabs tomorrow) only has to render
- * <MediaPaneContent item onClose />; the file pane also hands it its header to fill, so there is one row of buttons.
+ * <MediaPaneContent item onClose />; the file pane also hands it its header to fill and its body to show the stage in, so
+ * the tab stays mounted while the pane comes and goes.
  */
 export function MediaPaneContent({
   item: opened, onClose, full: fullProp, startFull = false, onFullChange, docked = true, canDock = true, headerSlot,
-  autoFocus = false, origin, onSendComment, onApplyEdit, onPreferredWidth,
+  autoFocus = false, origin, onPreferredWidth, sideContainer, guardLeave,
 }: {
   item: MediaPaneItem;
   /** Closes the tab entirely. */
@@ -59,7 +71,7 @@ export function MediaPaneContent({
   full?: boolean;
   startFull?: boolean;
   onFullChange?: (full: boolean) => void;
-  /** False for a full view with no pane behind it: leaving it docks (canDock) or closes. */
+  /** False for a full view with no pane behind it: Escape and the backdrop close it; Show beside (or F) docks it. */
   docked?: boolean;
   canDock?: boolean;
   /** The host's header to fill with the title and buttons; without one the tab draws its own. */
@@ -68,18 +80,21 @@ export function MediaPaneContent({
   autoFocus?: boolean;
   /** What was clicked, for the full view to grow out of. */
   origin?: HTMLElement | null;
-  onSendComment?: (comment: MediaComment) => void;
-  onApplyEdit?: (edit: MediaEdit) => void;
   onPreferredWidth?: (width: number | undefined) => void;
+  /** The host's pane body to put the side stage in (the file pane's aside). The tab stays mounted while the host adds or
+   * removes that aside, so docking from full view keeps the picture, its position and any draft. */
+  sideContainer?: HTMLElement | null;
+  /** The host's leave check (file-preview.ts): replacing the tab, moving the chat to another conversation or another
+   * panel taking the side ask the tab, which asks the person in place. */
+  guardLeave?: (guard: { dirty: () => boolean; confirm: (proceed: () => void) => void }) => () => void;
 }) {
   const [ownFull, setOwnFull] = useState(startFull || !docked);
   const full = fullProp ?? ownFull;
-  const { item: live, revision } = useLiveMediaItem(opened);
-  const images = live.kind === "image" && live.images && live.images.length > 1 ? live.images : null;
-  const [index, setIndex] = useState(() => images && live.kind === "image" ? Math.max(0, images.findIndex((image) => image.src === live.image.src)) : 0);
+  const images = opened.kind === "image" && opened.images && opened.images.length > 1 ? opened.images : null;
+  const [index, setIndex] = useState(() => images && opened.kind === "image" ? Math.max(0, images.findIndex((image) => image.src === opened.image.src)) : 0);
   const item: MediaPaneItem = useMemo(
-    () => images && live.kind === "image" ? { ...live, image: images[index] ?? live.image } : live,
-    [images, index, live],
+    () => images && opened.kind === "image" ? { ...opened, image: images[index] ?? opened.image } : opened,
+    [images, index, opened],
   );
   const surfaces = useMediaSurfaces(item);
   const [surfaceId, setSurfaceId] = useState(() => surfaces.find((entry) => entry.defaultFor?.(item))?.id ?? "view");
@@ -90,11 +105,23 @@ export function MediaPaneContent({
   useEffect(() => { onPreferredWidth?.(surface.preferredWidth); }, [onPreferredWidth, surface.preferredWidth]);
 
   const video = useVideoEntry(item.kind === "video" ? mediaKey(item) : "");
-  const dirty = useRef(false);
+
+  // Unsaved work per surface; any of it makes every way out ask first, here in the tab.
+  const dirty = useRef(new Map<string, boolean>());
+  const isDirty = useCallback(() => [...dirty.current.values()].some(Boolean), []);
+  const [asking, setAsking] = useState<{ proceed: () => void } | null>(null);
+  const ask = useCallback((proceed: () => void) => setAsking({ proceed }), []);
+  useEffect(() => guardLeave?.({ dirty: isDirty, confirm: ask }), [guardLeave, isDirty, ask]);
+  const discard = () => {
+    const pending = asking;
+    dirty.current.clear();
+    setAsking(null);
+    pending?.proceed();
+  };
   const requestClose = useCallback(() => {
-    if (dirty.current && !window.confirm(t("media.discardEdits"))) return;
+    if (isDirty()) { ask(onClose); return; }
     onClose();
-  }, [onClose]);
+  }, [onClose, isDirty, ask]);
 
   const [host] = useState(() => {
     const element = document.createElement("div");
@@ -112,10 +139,11 @@ export function MediaPaneContent({
   const sideSlot = useRef<HTMLDivElement>(null);
   const fullSlot = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const shownBackdrop = useRef<HTMLDivElement | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const leaving = useRef(false);
+  const closing = useRef<{ timer: ReturnType<typeof setTimeout>; fade: Animation } | null>(null);
 
-  // The full view lingers for its fade out; `shownFull` is what is on screen.
+  // The full view's backdrop lingers for its fade out after the stage has already gone back beside the chat.
   const [shownFull, setShownFull] = useState(full);
   if (full && !shownFull) setShownFull(true);
   useEffect(() => {
@@ -125,18 +153,21 @@ export function MediaPaneContent({
     const fade = layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LEAVE_MS, easing: "ease-out", fill: "forwards" });
     let done = false;
     const finish = () => { if (!done) { done = true; setShownFull(false); } };
-    fade.finished.then(finish, finish);
+    fade.finished.then(finish, () => undefined);
     // An animation that never reports back (a hidden tab) must not hold the full view open.
     const timer = setTimeout(finish, LEAVE_MS + 100);
-    return () => { clearTimeout(timer); fade.cancel(); finish(); };
+    // Back into full view mid-fade: the same backdrop comes straight back, no remount and no flash.
+    return () => { done = true; clearTimeout(timer); fade.cancel(); };
   }, [full, shownFull]);
 
   const focusStage = useCallback(() => {
     host.querySelector<HTMLElement>("[data-media-stage][tabindex], [data-media-stage] video")?.focus({ preventScroll: true });
   }, [host]);
 
+  // The stage goes where the view is now (beside at once when leaving full view, while the empty backdrop fades behind
+  // it), and grows or settles from where it was.
   useLayoutEffect(() => {
-    const toFull = shownFull || !docked;
+    const toFull = full || !docked;
     const slot = toFull ? fullSlot.current : sideSlot.current;
     if (!slot || host.parentElement === slot) return;
     const wasPlaced = host.isConnected;
@@ -144,10 +175,16 @@ export function MediaPaneContent({
     const from = wasPlaced ? media?.getBoundingClientRect()
       : origin?.isConnected ? (origin.querySelector("img, video") ?? origin).getBoundingClientRect() : undefined;
     slot.appendChild(host);
-    if (toFull && animates(backdrop.current)) backdrop.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+    if (toFull && backdrop.current !== shownBackdrop.current) {
+      shownBackdrop.current = backdrop.current;
+      if (animates(backdrop.current)) backdrop.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+    }
     // The first placement beside the chat rides in with the pane; every other move grows or settles from where it was.
     if (toFull || wasPlaced) flip(mediaIn(host), from);
+    // The host hands over its pane a moment after the tab mounts: the keys go to the stage once it is on screen.
+    if (!wasPlaced && autoFocus) focusStage();
   });
+  useLayoutEffect(() => { if (!shownFull) shownBackdrop.current = null; }, [shownFull]);
 
   useEffect(() => {
     if (autoFocus) focusStage();
@@ -157,10 +194,10 @@ export function MediaPaneContent({
     if (!full) return;
     opener.current = document.activeElement instanceof HTMLElement && !host.contains(document.activeElement) ? document.activeElement : null;
     focusStage();
-    // Escape leaves full view wherever focus went (a click on the backdrop, a blurred page), as the lightbox does.
-    // A key the tab already handled (focus inside it) arrives here prevented.
+    // Escape leaves full view wherever focus went (a click on the backdrop, a blurred page), as the lightbox does; never
+    // while the person types somewhere (a comment box), and a key the tab already handled arrives here prevented.
     const onWindowKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || typing(event.target)) return;
       event.preventDefault();
       leaveFull();
     };
@@ -174,84 +211,153 @@ export function MediaPaneContent({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [full]);
 
-  // Leaving the pane: the frame it showed stays in it while it slides out (the stage itself has gone back to the chat).
+  // Leaving the pane: the frame it showed stays in it while it slides out (a clip's own element has gone back to the
+  // chat, so a still of its frame stands in, never a black box).
   useLayoutEffect(() => () => {
-    if (!sideSlot.current?.contains(host)) return;
+    const slot = sideSlot.current;
+    if (!slot?.contains(host) || !slot.parentElement) return;
     const media = mediaIn(host);
-    const ghost = media instanceof HTMLImageElement ? media.cloneNode() as HTMLImageElement : host.querySelector<HTMLImageElement>("[data-media-stage] img[aria-hidden]")?.cloneNode() as HTMLImageElement | undefined;
+    let ghost: HTMLImageElement | null = null;
+    if (media instanceof HTMLImageElement) ghost = media.cloneNode() as HTMLImageElement;
+    else {
+      const still = media instanceof HTMLVideoElement ? captureStill(media) : null;
+      const poster = host.querySelector<HTMLImageElement>("[data-media-stage] img[aria-hidden]")?.src;
+      if (still ?? poster) { ghost = document.createElement("img"); ghost.src = (still ?? poster)!; ghost.alt = ""; }
+    }
     if (!ghost) return;
     ghost.removeAttribute("style");
     ghost.className = "absolute inset-0 m-auto max-h-full max-w-full object-contain";
-    queueMicrotask(() => { if (host.isConnected) host.append(ghost); });
+    // The slot itself leaves with this tab's portal; a stand-in in its place stays in the pane for the slide.
+    const stand = document.createElement("div");
+    stand.className = slot.className;
+    stand.append(ghost);
+    slot.parentElement.insertBefore(stand, slot);
+    // Not leaving after all (a development remount keeps the slot): nothing stays behind.
+    queueMicrotask(() => { if (slot.isConnected) stand.remove(); });
   }, [host]);
+  // A close still fading when the tab goes (replaced by another file) never closes what opened next.
+  useEffect(() => () => {
+    if (!closing.current) return;
+    clearTimeout(closing.current.timer);
+    closing.current.fade.cancel();
+    closing.current = null;
+  }, []);
 
   const setFull = (next: boolean) => {
     if (fullProp === undefined) setOwnFull(next);
     onFullChange?.(next);
   };
+  /** Escape and the backdrop: back beside the chat when the pane is there, otherwise just close. Docking a full view
+   * that never had a pane takes the explicit Show beside (or F). */
   const leaveFull = () => {
-    if (docked || canDock) { setFull(false); return; }
+    if (docked) { setFull(false); return; }
     closeAnimated();
   };
+  const showBeside = () => { if (docked || canDock) setFull(false); };
   const closeAnimated = () => {
-    if (leaving.current) return;
-    if (dirty.current && !window.confirm(t("media.discardEdits"))) return;
+    if (closing.current) return;
+    if (isDirty()) { ask(closeAnimated); return; }
     const layer = backdrop.current;
     if (!shownFull || !animates(layer)) { onClose(); return; }
-    leaving.current = true;
     const fade = layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LEAVE_MS, easing: "ease-out", fill: "forwards" });
-    let done = false;
-    const finish = () => { if (!done) { done = true; onClose(); } };
-    fade.finished.then(finish, finish);
-    setTimeout(finish, LEAVE_MS + 100);
+    const finish = () => {
+      if (!closing.current) return;
+      clearTimeout(closing.current.timer);
+      closing.current = null;
+      onClose();
+    };
+    closing.current = { fade, timer: setTimeout(finish, LEAVE_MS + 100) };
+    fade.finished.then(finish, () => undefined);
   };
 
-  const navigate = images ? (step: -1 | 1) => setIndex((value) => wrappedImageIndex(value, step, images.length)) : undefined;
+  // Stepping swaps the stage for the next picture's: the keys stay on it, so the next press steps again.
+  const refocus = useRef(false);
+  const navigate = images ? (step: -1 | 1) => {
+    refocus.current = host.contains(document.activeElement);
+    setIndex((value) => wrappedImageIndex(value, step, images.length));
+  } : undefined;
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    focusStage();
+  }, [index, focusStage]);
   const name = item.kind === "image" ? item.image.name : item.file.name;
   const download = item.kind === "image"
     ? item.image.downloadUrl ? { href: item.image.downloadUrl, name: item.image.downloadName ?? canonicalDownloadFilename({ fallback: name, source: item.image.downloadUrl }) } : null
     : video?.source ? { href: video.source, name } : null;
-  const openUrl = item.kind === "image" ? item.image.openUrl : undefined;
+  // Open in a tab wherever the media has an address of its own (not a page-only blob or inline data).
+  const openable = (url: string | undefined) => url && !/^(?:blob|data):/i.test(url) ? url : undefined;
+  const openUrl = item.kind === "image"
+    ? openable(item.image.openUrl) ?? openable(item.image.downloadUrl) ?? openable(item.image.src)
+    : openable(video?.source);
 
   const mountVideo = useCallback((container: HTMLElement) => item.kind === "video" ? hostVideo(mediaKey(item), container) : () => {}, [item]);
-  const controllerFor = (active: boolean): MediaController => ({
-    item, revision, full, active, mountVideo,
-    element: () => mediaIn(host),
-    time: () => { const element = mediaIn(host); return element instanceof HTMLVideoElement ? element.currentTime : 0; },
+  const controllerFor = (id: string, active: boolean): MediaController => ({
+    item, full, active, mountVideo,
     overlay,
     headerActions: full ? fullActions : sideActions,
-    setDirty: (value) => { dirty.current = value; },
-    onSendComment,
-    onApplyEdit,
+    setDirty: (value) => { dirty.current.set(id, value); },
   });
   useLayoutEffect(() => {
     if (overlay.parentElement !== host) host.append(overlay);
   });
 
+  // A narrow pane folds copy, open and download into one menu so the title keeps its room.
+  const [roomy, setRoomy] = useState(true);
+  useLayoutEffect(() => {
+    if (!headerSlot || typeof ResizeObserver !== "function") return;
+    const read = () => setRoomy(headerSlot.clientWidth === 0 || headerSlot.clientWidth >= ROOMY_HEADER);
+    const watch = new ResizeObserver(read);
+    watch.observe(headerSlot);
+    read();
+    return () => watch.disconnect();
+  }, [headerSlot]);
+
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!firstTime(event) || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (typing(event.target)) return;
     const target = event.target as HTMLElement;
-    if (target.closest("input, textarea, [contenteditable='true']")) return;
     const onVideo = target instanceof HTMLVideoElement;
+    if (asking) {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setAsking(null); }
+      return;
+    }
     if (event.key === "f" || event.key === "F") {
       if (full && !docked && !canDock) return;
       event.preventDefault();
-      if (full) leaveFull(); else setFull(true);
+      if (full) showBeside(); else setFull(true);
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       if (full) leaveFull(); else requestClose();
-    } else if (navigate && !onVideo && event.key === "ArrowLeft") { event.preventDefault(); navigate(-1); }
-    else if (navigate && !onVideo && event.key === "ArrowRight") { event.preventDefault(); navigate(1); }
+    } else if (navigate && !onVideo && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      // Right-to-left, the next picture is to the left.
+      const rtl = getComputedStyle(target).direction === "rtl";
+      navigate((event.key === "ArrowRight") !== rtl ? 1 : -1);
+    }
   };
 
+  const fileActions = (dark: boolean, row = false): ReactNode[] => [
+    item.kind === "image" && <CopyImage key="copy" src={item.image.src} name={name} dark={dark} row={row} />,
+    openUrl && (
+      <a key="open" href={openUrl} target="_blank" rel="noreferrer" role={row ? "menuitem" : undefined} className={row ? menuRow : toolButton(dark)} aria-label={t("attach.openOriginalAria", { name })} title={t("attach.openOriginal")}>
+        <ExternalLink size={15} />{row && t("attach.openOriginal")}
+      </a>
+    ),
+    download && (
+      <a key="download" href={download.href} download={download.name} role={row ? "menuitem" : undefined} className={row ? menuRow : toolButton(dark)} aria-label={t("attach.downloadAria", { name })} title={t("attach.download")}>
+        <Download size={15} />{row && t("attach.download")}
+      </a>
+    ),
+  ].filter(Boolean);
   const actions = (dark: boolean): ReactNode => (
     <>
       {images && (
         <>
-          <button type="button" className={toolButton(dark)} aria-label={t("attach.previous")} title={t("attach.previous")} onClick={() => navigate?.(-1)}><ChevronLeft size={16} /></button>
+          <button type="button" className={toolButton(dark)} aria-label={t("attach.previous")} title={t("attach.previous")} onClick={() => navigate?.(-1)}><ChevronLeft size={16} className="rtl:rotate-180" /></button>
           <span className={cn("min-w-9 text-center text-[11px] tabular-nums", dark ? "text-white/60" : "text-ink-secondary")}>{t("attach.position", { index: index + 1, count: images.length })}</span>
-          <button type="button" className={toolButton(dark)} aria-label={t("attach.next")} title={t("attach.next")} onClick={() => navigate?.(1)}><ChevronRight size={16} /></button>
+          <button type="button" className={toolButton(dark)} aria-label={t("attach.next")} title={t("attach.next")} onClick={() => navigate?.(1)}><ChevronRight size={16} className="rtl:rotate-180" /></button>
         </>
       )}
       {surfaces.length > 1 && surfaces.map((entry) => (
@@ -261,15 +367,9 @@ export function MediaPaneContent({
         </button>
       ))}
       <span ref={dark ? setFullActions : setSideActions} className="contents" />
-      {item.kind === "image" && <CopyImage key={item.image.src} src={item.image.src} name={name} dark={dark} />}
-      {openUrl && (
-        <a href={openUrl} target="_blank" rel="noreferrer" className={toolButton(dark)} aria-label={t("attach.openOriginalAria", { name })} title={t("attach.openOriginal")}><ExternalLink size={15} /></a>
-      )}
-      {download && (
-        <a href={download.href} download={download.name} className={toolButton(dark)} aria-label={t("attach.downloadAria", { name })} title={t("attach.download")}><Download size={15} /></a>
-      )}
+      {dark || roomy ? fileActions(dark) : <OverflowMenu name={name}>{fileActions(false, true)}</OverflowMenu>}
       {full ? (
-        (docked || canDock) && <button type="button" className={toolButton(dark)} aria-label={t("media.showBeside")} title={`${t("media.showBeside")} (F)`} onClick={leaveFull}><PanelRight size={16} /></button>
+        (docked || canDock) && <button type="button" className={toolButton(dark)} aria-label={t("media.showBeside")} title={`${t("media.showBeside")} (F)`} onClick={showBeside}><PanelRight size={16} /></button>
       ) : (
         <button type="button" className={toolButton(dark)} aria-label={t("media.fullView")} title={`${t("media.fullView")} (F)`} onClick={() => setFull(true)}><Maximize2 size={15} /></button>
       )}
@@ -277,6 +377,15 @@ export function MediaPaneContent({
   );
   const title = (dark: boolean) => (
     <h2 dir="auto" title={name} className={cn("min-w-0 flex-1 truncate font-semibold", dark ? "text-[13px] font-medium text-white" : "text-[17px] text-ink")}>{name}</h2>
+  );
+  const sidePart = (
+    <div ref={sideSlot} className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-inset/60">
+      {full && (
+        <button type="button" onClick={() => setFull(false)} className="flex size-full items-center justify-center gap-2 text-[12px] text-ink-secondary hover:text-ink">
+          <Maximize2 size={14} /> {t("media.inFullView")}
+        </button>
+      )}
+    </div>
   );
   const sideHeader = docked && (
     <>
@@ -287,22 +396,14 @@ export function MediaPaneContent({
   );
 
   return (
-    <div data-media-pane={item.kind} onKeyDown={onKeyDown} className={cn("flex min-h-0 flex-1 flex-col", !docked && "contents")}>
+    <div data-media-pane={item.kind} onKeyDown={onKeyDown} className={cn("flex min-h-0 flex-1 flex-col", (!docked || sideContainer !== undefined) && "contents")}>
       {docked && (headerSlot ? createPortal(sideHeader, headerSlot) : headerSlot === undefined && <div className="flex shrink-0 items-center gap-1 pb-2">{sideHeader}</div>)}
-      {docked && (
-        <div ref={sideSlot} className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-inset/60">
-          {full && (
-            <button type="button" onClick={() => setFull(false)} className="flex size-full items-center justify-center gap-2 text-[12px] text-ink-secondary hover:text-ink">
-              <Maximize2 size={14} /> {t("media.inFullView")}
-            </button>
-          )}
-        </div>
-      )}
+      {docked && (sideContainer === undefined ? sidePart : sideContainer && createPortal(sidePart, sideContainer))}
       {(shownFull || !docked) && createPortal(
         // No blur behind it: a blur over a moving chat (and under a playing clip) costs every frame.
-        <div ref={backdrop} className="fixed inset-0 z-[70] flex bg-black/95"
+        <div ref={backdrop} className={cn("fixed inset-0 z-[70] flex bg-black/95", !full && docked && "pointer-events-none")}
           onMouseDown={(event) => { if (event.target === event.currentTarget) leaveFull(); }}>
-          <div role="dialog" aria-modal="true" aria-label={t("media.fullAria", { name })} tabIndex={-1}
+          <div role="dialog" aria-modal={full || !docked} aria-hidden={!full && docked ? true : undefined} aria-label={t("media.fullAria", { name })} tabIndex={-1}
             onKeyDown={(event) => trapTab(event, event.currentTarget)}
             className="flex min-h-0 flex-1 flex-col outline-none">
             <header className="flex shrink-0 items-center gap-1 px-4 py-3">
@@ -315,23 +416,68 @@ export function MediaPaneContent({
         </div>,
         document.body,
       )}
-      {createPortal(surfaces.filter((entry) => visited.includes(entry.id)).map((entry) => (
-        <div key={entry.id} className={entry.id === surface.id ? "contents" : "hidden"}>
-          <entry.Component item={item} full={full} onNavigate={navigate} controller={controllerFor(entry.id === surface.id)} />
-        </div>
-      )), host)}
+      {createPortal(
+        <>
+          {surfaces.filter((entry) => visited.includes(entry.id)).map((entry) => (
+            <div key={entry.id} className={entry.id === surface.id ? "contents" : "hidden"}>
+              <entry.Component item={item} full={full} onNavigate={navigate} controller={controllerFor(entry.id, entry.id === surface.id)} />
+            </div>
+          ))}
+          {asking && <LeaveConfirm onDiscard={discard} onKeep={() => { setAsking(null); focusStage(); }} />}
+        </>,
+        host,
+      )}
     </div>
   );
 }
 
-function CopyImage({ src, name, dark }: { src: string; name: string; dark: boolean }) {
+/** Asked in the tab itself (not a browser prompt) before unsaved work goes. */
+function LeaveConfirm({ onDiscard, onKeep }: { onDiscard: () => void; onKeep: () => void }) {
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => { keep.current?.focus({ preventScroll: true }); }, []);
+  return (
+    <div role="alertdialog" aria-label={t("media.discardEdits")} className="absolute inset-x-3 top-3 z-30 flex flex-wrap items-center gap-2 rounded-xl bg-panel px-3 py-2 text-ink shadow-2xl">
+      <span className="min-w-0 flex-1 text-[13px]">{t("media.discardEdits")}</span>
+      <button ref={keep} type="button" className="ui-button ui-button-sm" onClick={onKeep}>{t("media.keepEditing")}</button>
+      <button type="button" className="ui-button ui-button-sm text-danger" onClick={onDiscard}>{t("media.discard")}</button>
+    </div>
+  );
+}
+
+function OverflowMenu({ name, children }: { name: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
+    document.addEventListener("pointerdown", away, true);
+    root.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [open]);
+  return (
+    <span ref={root} className="relative flex shrink-0"
+      onKeyDown={(event) => { if (open && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); root.current?.querySelector("button")?.focus(); } }}
+      onClick={(event) => { if (open && (event.target as Element).closest("[role=menuitem]")) setOpen(false); }}>
+      <button type="button" className={toolButton(false)} aria-haspopup="menu" aria-expanded={open} aria-label={t("media.moreAria", { name })} title={t("chat.more")} onClick={() => setOpen((value) => !value)}>
+        <MoreHorizontal size={16} />
+      </button>
+      {open && (
+        <span role="menu" className="absolute end-0 top-full z-30 mt-1 flex min-w-44 flex-col rounded-xl border border-hairline/40 bg-panel p-1 shadow-xl">
+          {children}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function CopyImage({ src, name, dark, row = false }: { src: string; name: string; dark: boolean; row?: boolean }) {
   const { state, copy } = useCopyFeedback(src, copyImage);
   if (!canCopyImage()) return null;
   const label = state === "copied" ? t("attach.imageCopied") : state === "failed" ? t("attach.copyImageFailed") : t("attach.copyImage");
   return (
-    <button type="button" onClick={copy} className={cn(toolButton(dark), state === "failed" && (dark ? "text-red-300" : "text-danger"))}
+    <button type="button" onClick={copy} role={row ? "menuitem" : undefined} className={cn(row ? menuRow : toolButton(dark), state === "failed" && (dark ? "text-red-300" : "text-danger"))}
       aria-label={state === "idle" ? t("attach.copyImageAria", { name }) : label} title={label}>
-      {state === "copied" ? <Check size={15} /> : <Copy size={15} />}
+      {state === "copied" ? <Check size={15} /> : <Copy size={15} />}{row && label}
     </button>
   );
 }
@@ -340,9 +486,12 @@ const toolButton = (dark: boolean) => cn(
   "flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60",
   dark ? "text-white/70 hover:bg-white/10 hover:text-white" : "text-ink-secondary hover:bg-ink/[0.06] hover:text-ink",
 );
+const menuRow = "flex h-8 items-center gap-2 rounded-lg px-2 text-start text-[13px] text-ink hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06] focus-visible:outline-none";
 
+const trapped = new WeakSet<Event>();
 function trapTab(event: KeyboardEvent<HTMLElement>, dialog: HTMLElement | null): void {
-  if (event.key !== "Tab" || !dialog) return;
+  if (event.key !== "Tab" || !dialog || trapped.has(event.nativeEvent)) return;
+  trapped.add(event.nativeEvent);
   const focusable = [...dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [href], video, [tabindex]:not([tabindex="-1"])')];
   if (!focusable.length) return;
   const first = focusable[0];

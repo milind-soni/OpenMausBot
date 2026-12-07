@@ -13603,5 +13603,13 @@
   "media.openVideoAria": "Abrir {name} e reproduzir",
   "media.playHere": "Reproduzir aqui",
   "media.playHereAria": "Reproduzir {name} aqui no chat",
-  "media.discardEdits": "Fechar e perder as alterações não salvas?"
+  "media.discardEdits": "Fechar e perder as alterações não salvas?",
+  "media.playingInChat": "Reproduzindo no chat",
+  "media.showHere": "Mostrar aqui",
+  "media.playAria": "Reproduzir {name}",
+  "media.discard": "Descartar alterações",
+  "media.keepEditing": "Continuar editando",
+  "media.moreAria": "Mais opções para {name}",
+  "media.zoomReset": "Zoom {zoom}%: voltar ao tamanho ajustado",
+  "media.loadFailed": "O visualizador não carregou. Feche e tente de novo."
 }

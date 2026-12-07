@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
 
-import { useFileBesideChat } from "@/lib/file-preview";
-import { SIDEBAR_AND_PANEL_FIT, useMediaQuery } from "@/lib/use-media-query";
+import { useFileBesideChat, useMediaDockable } from "@/lib/file-preview";
 import type { MediaPaneItem } from "./media-item";
 
 let preloaded = false;
@@ -33,10 +32,10 @@ export function useMediaBesideChat(): (item: MediaPaneItem, opener: HTMLElement 
   }), [beside]);
 }
 
-/** Whether a "Show beside" button at `ref` would put the media beside the chat: a wide window and a place in the
- * conversation itself, not inside a panel. (With the side chat open the click still works: it opens the full view.) */
+/** Whether a "Show beside" button at `ref` would put the media beside the chat: the same live answer the pane uses to
+ * stay docked (a wide enough window with no side chat holding that side) and a place in the conversation itself. */
 export function useBesideFits(ref: RefObject<HTMLElement | null>): boolean {
-  const wide = useMediaQuery(SIDEBAR_AND_PANEL_FIT, false);
+  const wide = useMediaDockable();
   const [inChat, setInChat] = useState(true);
   useLayoutEffect(() => {
     const element = ref.current;

@@ -13603,5 +13603,13 @@
   "media.openVideoAria": "Open {name} and play it",
   "media.playHere": "Play here",
   "media.playHereAria": "Play {name} here in the chat",
-  "media.discardEdits": "Close and lose your unsaved changes?"
+  "media.discardEdits": "Close and lose your unsaved changes?",
+  "media.playingInChat": "Playing in the chat",
+  "media.showHere": "Show here",
+  "media.playAria": "Play {name}",
+  "media.discard": "Discard changes",
+  "media.keepEditing": "Keep editing",
+  "media.moreAria": "More for {name}",
+  "media.zoomReset": "Zoom {zoom}%: back to fit",
+  "media.loadFailed": "The viewer didn't load. Close it and try again."
 }

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { Film, ImageOff, LoaderCircle, RotateCcw } from "lucide-react";
+import { Film, ImageOff, LoaderCircle, Play, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { loadMessageVideo } from "../AttachmentGallery";
 import { PREVIEW_ZOOM_MAX, wheelPixels, zoomAtPoint, type PreviewZoom } from "../preview-zoom";
-import { ensureVideo, lastStill, useVideoEntry } from "./media-element";
+import { claimVideo, ensureVideo, lastStill, playNow, shownIn, useVideoEntry } from "./media-element";
 import { mediaKey } from "./media-item";
 import type { MediaSurfaceProps } from "./media-surface";
 
 const FITTED: PreviewZoom = { scale: 1, x: 0, y: 0 };
+/** A drag pans only from here up; below it the picture is effectively at fit. */
+const PAN_FROM = 1.05;
 const STEP_ZOOM = 2.5;
 const SWIPE_PX = 56;
 
@@ -65,6 +67,14 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
   }, []);
   // A new stage size (beside <-> full) refits: the old offsets were for the old box.
   useLayoutEffect(() => setZoomRaw(FITTED), [full]);
+  // The pane dragged wider or narrower, or the window resized: the picture stays held inside the stage.
+  useEffect(() => {
+    const area = stage.current;
+    if (!area || typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(() => setZoom((current) => current));
+    watch.observe(area);
+    return () => watch.disconnect();
+  }, [setZoom]);
   useLayoutEffect(() => {
     const img = picture.current;
     if (img?.complete && img.naturalWidth > 0) setState("ready");
@@ -120,7 +130,7 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
       setSwipe(0);
       setMoving(true);
     } else if (pointers.current.size === 1) {
-      if (zoom.scale > 1) { gesture.current = { kind: "pan", id: event.pointerId, x: event.clientX, y: event.clientY, from: zoom }; setMoving(true); }
+      if (zoom.scale >= PAN_FROM) { gesture.current = { kind: "pan", id: event.pointerId, x: event.clientX, y: event.clientY, from: zoom }; setMoving(true); }
       else if (event.pointerType !== "mouse" && onNavigate) gesture.current = { kind: "swipe", id: event.pointerId, x: event.clientX, y: event.clientY };
     }
   };
@@ -142,19 +152,24 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
     const now = gesture.current;
     const at = pointers.current.get(event.pointerId);
     pointers.current.delete(event.pointerId);
-    if (now?.kind === "swipe" && now.id === event.pointerId && at) {
-      const dx = at.x - now.x, dy = at.y - now.y;
+    if (now?.kind === "swipe" && now.id === event.pointerId) {
       setSwipe(0);
       gesture.current = null;
-      if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) onNavigate?.(dx < 0 ? 1 : -1);
+      // A cancelled touch (the page took it to scroll) is not a swipe.
+      if (event.type === "pointercancel" || !at) return;
+      const dx = at.x - now.x, dy = at.y - now.y;
+      // In a right-to-left page the next picture comes from the left.
+      const rtl = stage.current ? getComputedStyle(stage.current).direction === "rtl" : false;
+      if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) onNavigate?.((dx < 0) !== rtl ? 1 : -1);
       return;
     }
     if (now?.kind === "pinch" && pointers.current.size === 1) {
       // One finger stays down: it carries on panning from here.
       const [[id, point]] = [...pointers.current.entries()];
       setZoomRaw((current) => {
-        gesture.current = current.scale > 1 ? { kind: "pan", id, x: point.x, y: point.y, from: current } : null;
-        return current.scale < 1.05 ? FITTED : current;
+        // Barely zoomed snaps back to fit rather than arming a pan that would jump under the finger left down.
+        gesture.current = current.scale >= PAN_FROM ? { kind: "pan", id, x: point.x, y: point.y, from: current } : null;
+        return current.scale < PAN_FROM ? FITTED : current;
       });
       return;
     }
@@ -184,17 +199,19 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
       onPointerUp={endPointer}
       onPointerCancel={endPointer}
       className={cn(
-        "relative flex size-full min-h-0 touch-none select-none items-center justify-center overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60",
-        zoom.scale > 1 ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in",
+        "relative flex size-full min-h-0 select-none items-center justify-center overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60",
+        // At fit the page keeps its own vertical scroll; sideways swipes and two-finger zoom are the picture's. Zoomed, every
+        // drag pans the picture. (Native pinch is not given back: it would zoom the whole app, not the picture.)
+        zoom.scale > 1 ? "touch-none cursor-grab active:cursor-grabbing" : "touch-pan-y cursor-zoom-in",
       )}
     >
       {state === "loading" && (
-        <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-ink-secondary">
+        <div role="status" className={cn("absolute inset-0 flex items-center justify-center gap-2 text-[13px]", full ? "text-white/75" : "text-ink-secondary")}>
           <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> {t("attach.imageLoading")}
         </div>
       )}
       {state === "failed" ? (
-        <div role="alert" className="flex flex-col items-center gap-3 text-ink-secondary">
+        <div role="alert" className={cn("flex flex-col items-center gap-3", full ? "text-white/80" : "text-ink-secondary")}>
           <ImageOff size={30} />
           <span className="text-[13px]">{t("attach.imageFailed")}</span>
           <button type="button" className="ui-button inline-flex items-center gap-1.5 text-[12px]" onClick={() => { fades.current = true; setState("loading"); setAttempt((n) => n + 1); }}>
@@ -224,16 +241,19 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
         />
       )}
       {zoom.scale > 1 && (
-        <span aria-live="polite" className="pointer-events-none absolute bottom-3 start-3 rounded-full bg-black/55 px-2 py-0.5 text-[11px] tabular-nums text-white">
+        <button type="button" aria-live="polite" aria-label={t("media.zoomReset", { zoom: Math.round(zoom.scale * 100) })} title={`${t("media.zoomReset", { zoom: Math.round(zoom.scale * 100) })} (0)`}
+          onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onClick={() => setZoom(FITTED)}
+          className="absolute bottom-3 start-3 rounded-full bg-black/55 px-2 py-0.5 text-[11px] tabular-nums text-white hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70">
           {Math.round(zoom.scale * 100)}%
-        </span>
+        </button>
       )}
     </div>
   );
 }
 
 /** The clip's one <video> (media-element.ts) moved into this stage: a clip playing in the chat keeps playing here from
- * the same frame, with no second download. Until it is in, the frame it left on (or the poster) shows. */
+ * the same frame, with no second download. Until it is in, the frame it left on (or the poster) shows. The slot stays
+ * mounted under every message (loading, error, playing in the chat), so Retry and Show here always have a place. */
 function VideoStage({ item, active, mountVideo }: {
   item: Extract<MediaSurfaceProps["item"], { kind: "video" }>;
   active: boolean;
@@ -242,39 +262,51 @@ function VideoStage({ item, active, mountVideo }: {
   const key = mediaKey(item);
   const entry = useVideoEntry(key);
   const slot = useRef<HTMLDivElement>(null);
-  const [attempt, setAttempt] = useState(0);
 
   useLayoutEffect(() => {
     if (!active || !slot.current) return;
     ensureVideo(key, item.file, item.message, loadMessageVideo);
     return mountVideo(slot.current);
-  }, [key, item.file, item.message, active, mountVideo, attempt]);
+  }, [key, item.file, item.message, active, mountVideo]);
 
   const still = lastStill(key) ?? item.poster;
-  if (entry?.status === "error") {
-    return (
-      <div role="alert" data-media-stage="video" className="flex size-full flex-col items-center justify-center gap-3 p-4 text-center text-ink-secondary">
-        <Film size={28} />
-        <span className="text-[13px]">{entry.error}</span>
-        {entry.undecodable && entry.source ? (
-          <a href={entry.source} download={item.file.name} className="ui-button inline-flex items-center gap-1.5 text-[12px]">{t("attach.download")}</a>
-        ) : !entry.tooLarge && (
-          <button type="button" className="ui-button inline-flex items-center gap-1.5 text-[12px]" onClick={() => setAttempt((n) => n + 1)}>
-            <RotateCcw size={13} /> {t("chat.retry")}
-          </button>
-        )}
-      </div>
-    );
-  }
+  const here = Boolean(entry && slot.current && shownIn(entry) === slot.current);
+  const failed = entry?.status === "error";
+  const overlay = "absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 p-4 text-center text-white/85";
   return (
     <div data-media-stage="video" className="relative flex size-full min-h-0 items-center justify-center overflow-hidden bg-black">
       {still && <img src={still} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain" />}
-      {entry?.status !== "ready" && !still && (
-        <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-white/70">
+      {!failed && entry?.status !== "ready" && !still && (
+        <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-white/75">
           <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> {t("attach.videoLoading")}
         </div>
       )}
       <div ref={slot} className="relative flex size-full min-h-0 items-center justify-center" />
+      {failed ? (
+        <div role="alert" className={cn(overlay, "bg-black")}>
+          <Film size={28} />
+          <span className="text-[13px]">{entry.error}</span>
+          {entry.undecodable && entry.source ? (
+            <a href={entry.source} download={item.file.name} className="ui-button inline-flex items-center gap-1.5 text-[12px]">{t("attach.download")}</a>
+          ) : !entry.tooLarge && (
+            <button type="button" className="ui-button inline-flex items-center gap-1.5 text-[12px]" onClick={() => ensureVideo(key, item.file, item.message, loadMessageVideo)}>
+              <RotateCcw size={13} /> {t("chat.retry")}
+            </button>
+          )}
+        </div>
+      ) : entry && !here ? (
+        <div className={cn(overlay, "bg-black/55")}>
+          <span className="text-[13px]">{t("media.playingInChat")}</span>
+          <button type="button" className="ui-button inline-flex items-center gap-1.5 text-[12px]" onClick={() => claimVideo(key, "viewer")}>
+            <Play size={13} fill="currentColor" aria-hidden="true" /> {t("media.showHere")}
+          </button>
+        </div>
+      ) : entry?.blocked && (
+        <button type="button" onClick={() => playNow(key)} aria-label={t("media.playAria", { name: item.file.name })}
+          className="absolute inset-0 z-10 m-auto flex size-16 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+          <Play size={26} fill="currentColor" aria-hidden="true" />
+        </button>
+      )}
     </div>
   );
 }

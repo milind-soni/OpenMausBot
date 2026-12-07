@@ -1,6 +1,6 @@
 // Security: local files and videos load only after an explicit action, through the server's exact-message file
 // authorization.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { ChevronDown, ChevronUp, Download, Film, LoaderCircle, Maximize2, Music, PanelRight, Play, X } from "lucide-react";
 import { attachmentBasename, PREVIEW_MAX_BYTES, type TranscriptFileAttachment, type TranscriptImageAttachment } from "@/lib/composer-attachments";
@@ -21,7 +21,8 @@ import {
 import { useRevealOriginalMenu } from "./RevealOriginalMenu";
 import { WhatChangedButton } from "./WhatChangedButton";
 import { useEditSources } from "@/lib/use-edit-sources";
-import { ensureVideo, hostVideo, pauseOtherMedia, lastStill, requestPlay, useVideoEntry, videoEntry } from "./media-pane/media-element";
+import { claimVideo, ensureVideo, hostVideo, lastStill, openingVideo, requestPlay, shownIn, useVideoEntry, videoEntry } from "./media-pane/media-element";
+import { speaker } from "@/lib/tts";
 import { videoKey } from "./media-pane/media-item";
 import { useBesideFits, useMediaBesideChat } from "./media-pane/open-media";
 
@@ -266,69 +267,103 @@ export function previewTooLarge(bytes: number): Error {
  * instead. Wherever it plays it is the same <video> (media-element.ts), so moving it between the card, the pane and the
  * full view never reloads it, never shows a black frame and never drops its sound; the card shows the frame it left on.
  * A paused clip scrolled well out of view gives back its decoder and memory, keeping its place for the next play.
+ *
+ * A clip a bot made (`firstFrame`: the link it streams from) shows its own first frame on screen before any click,
+ * in the same element that then plays in the card or the pane: one element, one request. `bare` fills its parent
+ * (a media card's tile) without the card's own frame and file line.
  */
-export function VideoAttachment({ file, message }: { file: GalleryFile; message: MessageAttachmentContext }) {
+export function VideoAttachment({ file, message, firstFrame, bare = false }: { file: GalleryFile; message: MessageAttachmentContext; firstFrame?: string; bare?: boolean }) {
   const key = videoKey(message, file.path);
   const entry = useVideoEntry(key);
   const [inline, setInline] = useState(false);
+  // A first frame shown on its own is a picture until the person plays it.
+  const [touched, setTouched] = useState(false);
   const focusVideo = useRef(false);
   const card = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const playButton = useRef<HTMLButtonElement>(null);
   const besideChat = useMediaBesideChat();
   const besideFits = useBesideFits(card);
-  const hostedHere = Boolean(entry && slot.current && entry.hosts.at(-1) === slot.current);
+  const hostedHere = Boolean(entry && slot.current && shownIn(entry) === slot.current);
   const elsewhere = Boolean(entry && entry.hosts.length > 0 && !hostedHere);
 
   useLayoutEffect(() => {
     if (!inline || !slot.current || !videoEntry(key)) return;
-    const unhost = hostVideo(key, slot.current);
+    const unhost = hostVideo(key, slot.current, "card");
     if (focusVideo.current) { focusVideo.current = false; videoEntry(key)?.video.focus({ preventScroll: true }); }
     return unhost;
   }, [inline, key, entry === undefined]);
   // Released elsewhere (the pane closed on a clip that never played here, or the card scrolled away): back to the card.
   useEffect(() => { if (inline && !entry) setInline(false); }, [inline, entry]);
+  // Off screen, a clip shown only here gives back its decoder, but only when it is idle: paused, with no play asked for.
+  // Whether the card is on screen is remembered, so a clip paused (or handed back here) after it scrolled away still goes.
+  const offScreen = useRef(false);
+  const releaseIfIdle = useCallback(() => {
+    const now = videoEntry(key);
+    if (offScreen.current && now && now.video.paused && !now.playWhenReady && now.hosts.length === 1 && now.hosts[0].container === slot.current) setInline(false);
+  }, [key]);
   useEffect(() => {
     const element = card.current;
     if (!element || typeof IntersectionObserver !== "function") return;
     const watch = new IntersectionObserver(([seen]) => {
-      if (seen?.isIntersecting) return;
-      const now = videoEntry(key);
-      if (now && now.video.paused && now.hosts.length === 1 && now.hosts[0] === slot.current) setInline(false);
+      offScreen.current = !seen?.isIntersecting;
+      releaseIfIdle();
+      if (!offScreen.current) showFirstFrame();
     }, { rootMargin: "600px 0px" });
     watch.observe(element);
     return () => watch.disconnect();
-  }, [key]);
+    // showFirstFrame reads only the link and the clip's key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [releaseIfIdle, firstFrame]);
+  useEffect(releaseIfIdle, [releaseIfIdle, entry?.playing, entry?.playWhenReady, entry?.hosts]);
 
+  // The frame shown before any click comes from the link the card already has (#t asks for a frame just past the start,
+  // which every engine paints once the metadata is in); playing later reuses this element.
+  const showFirstFrame = () => {
+    if (!firstFrame || videoEntry(key)) return;
+    const link = firstFrame.includes("#") ? firstFrame : `${firstFrame}#t=0.1`;
+    ensureVideo(key, file, message, () => Promise.resolve(link));
+    setInline(true);
+  };
   const start = () => {
-    ensureVideo(key, file, message, loadMessageVideo);
+    ensureVideo(key, file, message, firstFrame ? () => Promise.resolve(firstFrame) : loadMessageVideo);
     requestPlay(key);
   };
   const playHere = () => {
+    setTouched(true);
     start();
     focusVideo.current = true;
+    // Already a place for it (it played here before going beside): take it back now; the pane shows a way to reclaim it.
+    if (inline) claimVideo(key, "card");
     setInline(true);
   };
   const openElsewhere = (opener: HTMLElement, full: boolean, play: boolean) => {
     const opening = { kind: "video" as const, file, message, poster: lastStill(key) };
     const playing = entry ? !entry.video.paused : false;
+    openingVideo(key);
     if (!besideChat(opening, opener, full)) { playHere(); return; }
     if (play && !playing) start();
-    else ensureVideo(key, file, message, loadMessageVideo);
+    else ensureVideo(key, file, message, firstFrame ? () => Promise.resolve(firstFrame) : loadMessageVideo);
+    // The pane may already be open on this clip: the button names the viewer, so the viewer takes it.
+    claimVideo(key, "viewer");
   };
   const close = () => {
     videoEntry(key)?.video.pause();
-    setInline(false);
+    setTouched(false);
+    setInline(Boolean(firstFrame));
     requestAnimationFrame(() => playButton.current?.focus());
   };
 
   const still = lastStill(key);
+  // Covered: the clip is not playing in this card (it is elsewhere, or it is only showing its first frame here).
+  const cover = !hostedHere || (Boolean(firstFrame) && !touched && !entry?.playing);
+  const framed = Boolean(still) || (hostedHere && entry?.status === "ready");
   const failed = entry?.status === "error";
   const loading = entry?.status === "loading" && (hostedHere || inline);
   const label = failed && !entry?.tooLarge ? t("chat.retry") : elsewhere ? t("media.inViewer") : t("media.openVideo");
   return (
-    <div ref={card} className="min-w-0 overflow-hidden rounded-xl border border-hairline/40 bg-inset/40" onPointerEnter={() => { if (!entry) void import("./media-pane/MediaPaneContent"); }}>
-      <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-inset">
+    <div ref={card} className={cn("min-w-0 overflow-hidden", bare ? "absolute inset-0 flex flex-col" : "rounded-xl border border-hairline/40 bg-inset/40")} onPointerEnter={() => { if (!entry) void import("./media-pane/MediaPaneContent"); }}>
+      <div className={cn("relative flex items-center justify-center overflow-hidden", bare ? "min-h-0 flex-1" : "aspect-[4/3] bg-inset")}>
         {still && !hostedHere && <img src={still} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain" />}
         <div ref={slot} className={cn("relative flex size-full items-center justify-center", !hostedHere && "hidden")} />
         {loading && !still && (
@@ -345,7 +380,7 @@ export function VideoAttachment({ file, message }: { file: GalleryFile; message:
               <Download size={14} aria-hidden="true" />{t("attach.download")}
             </a>
           </div>
-        ) : !hostedHere && (
+        ) : cover && (
           <button
             type="button"
             disabled={Boolean(entry?.tooLarge)}
@@ -356,21 +391,21 @@ export function VideoAttachment({ file, message }: { file: GalleryFile; message:
             aria-label={failed ? t("chat.retry") : t("media.openVideoAria", { name: file.name })}
             className={cn(
               "absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 disabled:cursor-default",
-              still ? "bg-black/20 text-white hover:bg-black/30" : "text-ink-secondary hover:bg-raised/60 hover:text-ink",
+              framed ? "bg-black/20 text-white hover:bg-black/30" : "text-ink-secondary hover:bg-raised/60 hover:text-ink",
             )}
           >
-            <span className={cn("flex size-11 items-center justify-center rounded-full", still ? "bg-black/45" : "bg-panel/80")}><Play size={20} fill="currentColor" aria-hidden="true" /></span>
+            <span className={cn("flex size-11 items-center justify-center rounded-full", framed ? "bg-black/45" : "bg-panel/80")}><Play size={20} fill="currentColor" aria-hidden="true" /></span>
             <span className="text-[12px] font-medium [text-shadow:0_1px_2px_rgb(0_0_0/0.25)]">{label}</span>
-            {!failed && !elsewhere && !still && <span className="text-[11px]">{t("attach.videoHintStreams")}</span>}
+            {!failed && !elsewhere && !framed && <span className="text-[11px]">{t("attach.videoHintStreams")}</span>}
           </button>
         )}
-        {!hostedHere && !failed && !entry?.undecodable && (
+        {cover && !failed && !entry?.undecodable && (
           <button ref={playButton} type="button" aria-label={t("media.playHereAria", { name: file.name })} title={t("media.playHere")} onClick={playHere}
             className="absolute bottom-2 start-2 flex h-7 items-center gap-1 rounded-full bg-panel/90 ps-2 pe-2.5 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
             <Play size={11} fill="currentColor" aria-hidden="true" /> {t("media.playHere")}
           </button>
         )}
-        <div className="absolute right-2 top-2 z-10 flex items-center gap-1">
+        <div className="absolute end-2 top-2 z-10 flex items-center gap-1">
           {!entry?.tooLarge && !entry?.undecodable && (
             <>
               {besideFits && (
@@ -385,16 +420,16 @@ export function VideoAttachment({ file, message }: { file: GalleryFile; message:
               </button>
             </>
           )}
-          {hostedHere && (
+          {!cover && (
             <button type="button" aria-label={t("attach.closeVideo")} onClick={close} className="flex size-7 items-center justify-center rounded-full bg-panel/90 text-ink-secondary hover:bg-raised hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
               <X size={14} />
             </button>
           )}
         </div>
-        {!still && !hostedHere && <Film size={13} className="pointer-events-none absolute left-2 top-2 text-ink-secondary/50" />}
+        {!framed && cover && <Film size={13} className="pointer-events-none absolute start-2 top-2 text-ink-secondary/50" />}
       </div>
       {failed && !entry?.undecodable && <p role="alert" className="px-3 py-2 text-[11px] text-danger">{entry?.error}</p>}
-      <AttachedFileChip file={file} linked={file.linked} message={message} className="max-w-none rounded-none border-0 border-t border-hairline/30 bg-transparent" />
+      {!bare && <AttachedFileChip file={file} linked={file.linked} message={message} className="max-w-none rounded-none border-0 border-t border-hairline/30 bg-transparent" />}
     </div>
   );
 }
@@ -458,7 +493,10 @@ function AudioAttachment({ file, message }: { file: GalleryFile; message: Messag
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  // A sound file is one more voice in the chat: playing it pauses a clip, a voice note or read-aloud, and they pause it.
+  const releaseVoice = useRef<(() => void) | null>(null);
+  const giveBackVoice = () => { releaseVoice.current?.(); releaseVoice.current = null; };
+  useEffect(() => () => { request.current?.abort(); releaseVoice.current?.(); }, []);
   useEffect(() => () => { if (src?.startsWith("blob:")) URL.revokeObjectURL(src); }, [src]);
 
   const load = async () => {
@@ -492,7 +530,7 @@ function AudioAttachment({ file, message }: { file: GalleryFile; message: Messag
         {src && <a href={src} download={file.name} aria-label={t("attach.saveAria", { name: file.name })} title={t("attach.saveAria", { name: file.name })}
           className="shrink-0 rounded-lg p-1 text-ink-secondary hover:bg-raised hover:text-ink"><Download size={14} /></a>}
       </div>
-      {src && !error && <audio src={src} controls autoPlay preload="metadata" onPlay={(event) => pauseOtherMedia(event.currentTarget)} aria-label={t("attach.previewAudio", { name: file.name })} onError={() => { setSrc(null); setError(t("attach.audioUnavailable")); }} className="h-9 w-full" />}
+      {src && !error && <audio src={src} controls autoPlay preload="metadata" onPlay={(event) => { const audio = event.currentTarget; giveBackVoice(); releaseVoice.current = speaker.claimExternalVoice(() => audio.pause()); }} onPause={giveBackVoice} onEnded={giveBackVoice} aria-label={t("attach.previewAudio", { name: file.name })} onError={() => { setSrc(null); setError(t("attach.audioUnavailable")); }} className="h-9 w-full" />}
       {error && <p role="alert" className="text-[11px] text-danger">{error}</p>}
     </div>
   );
