@@ -194,7 +194,7 @@ describe("the main thread's mark", () => {
     }
   });
   it("keeps the word when a message preview stands in for an untitled thread", () => {
-    expect(word(mark({ threadId: "main", title: "New thread", preview: "Main" }))).not.toBe("");
+    expect(word(mark({ threadId: "main", title: "New thread" }, { preview: "Main" }))).not.toBe("");
   });
 });
 
