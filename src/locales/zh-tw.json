@@ -13108,6 +13108,8 @@
   "composer.mention.people": "人員",
   "composer.mention.bots": "機器人",
   "composer.mention.groups": "群組",
+  "composer.mention.apps": "應用程式",
+  "composer.mention.appUse": "這則訊息使用此應用程式",
   "composer.mention.everyoneRoom": "通知這個房間裡的所有人",
   "composer.mention.noMatch": "這裡沒有人叫「{name}」",
   "task.archivedGroup": "已封存",

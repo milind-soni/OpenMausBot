@@ -3177,6 +3177,8 @@
   "composer.mention.people": "Pessoas",
   "composer.mention.bots": "Bots",
   "composer.mention.groups": "Grupos",
+  "composer.mention.apps": "Apps",
+  "composer.mention.appUse": "Usar este app nesta mensagem",
   "composer.mention.everyoneRoom": "Avisar todos neste grupo",
   "composer.mention.noMatch": "Ninguém chamado “{name}” aqui",
   "composer.mention.teamOne": "1 bot nesta equipe",

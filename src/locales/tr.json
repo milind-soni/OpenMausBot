@@ -1874,6 +1874,8 @@
   "composer.commands.aria": "Oluşturucu komutları",
   "composer.commands.title": "Komutlar",
   "composer.mention.aria": "Bir botu etiketle",
+  "composer.mention.apps": "Uygulamalar",
+  "composer.mention.appUse": "Bu mesaj için bu uygulamayı kullan",
   "devs.report.received": "Hata bildirimi gönderildi · Aldık, inceliyoruz",
   "devs.report.fixedSoon": "Hata bildirimi · Düzeltildi, bir güncellemeyle gelecek",
   "devs.report.fixedComing": "Hata bildirimi · {version} sürümünde düzeltildi, sonraki güncellemeyle gelecek",

@@ -3278,6 +3278,8 @@
   "composer.mention.people": "メンバー",
   "composer.mention.bots": "ボット",
   "composer.mention.groups": "グループ",
+  "composer.mention.apps": "アプリ",
+  "composer.mention.appUse": "このメッセージでこのアプリを使う",
   "composer.mention.everyoneRoom": "このルームの全員に通知",
   "composer.mention.noMatch": "ここに「{name}」という名前の人はいません",
   "composer.mention.teamOne": "この部署のボット 1 体",

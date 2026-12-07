@@ -1288,6 +1288,8 @@
   "composer.commands.aria": "Befehle im Eingabefeld",
   "composer.commands.title": "Befehle",
   "composer.mention.aria": "Einen Bot markieren",
+  "composer.mention.apps": "Apps",
+  "composer.mention.appUse": "Diese App für diese Nachricht nutzen",
   "devs.report.received": "Fehlerbericht gesendet · Erhalten, wir sehen es uns an",
   "devs.report.fixedSoon": "Fehlerbericht · Behoben, kommt mit einem Update",
   "devs.report.fixedComing": "Fehlerbericht · Behoben in {version}, kommt mit deinem nächsten Update",
