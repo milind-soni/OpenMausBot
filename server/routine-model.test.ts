@@ -65,8 +65,10 @@ describe("a routine's own model", () => {
 describe("a routine's model and its bot's permissions", () => {
   const DRIVERS: Record<string, string> = { claude: "claudeAgent", codex: "codex", gemini: "geminiAgent", pi: "pi" };
   const CODEX = { instanceId: "codex", model: "gpt-5-codex" };
-  const bots: Record<string, { modelSelection: ModelSelection; approvalMode: ApprovalMode }> = {
+  const bots: Record<string, { modelSelection: ModelSelection; approvalMode: ApprovalMode; threadId?: string; approvalGrant?: object }> = {
     custom: { modelSelection: CODEX, approvalMode: "custom" },
+    customMainGrant: { modelSelection: CODEX, approvalMode: "custom", threadId: "main", approvalGrant: { threadOnly: true, threadId: "main" } },
+    customPending: { modelSelection: CODEX, approvalMode: "custom", threadId: "main", approvalGrant: { requestedAt: 1 } },
     edits: { modelSelection: HAIKU, approvalMode: "edits" },
     full: { modelSelection: CODEX, approvalMode: "full" },
   };
@@ -107,6 +109,11 @@ describe("a routine's model and its bot's permissions", () => {
   it("opens each bot's run on the routine's model only where that bot's permissions let it through", () => {
     expect(routineThreadModel({ botId: "full", modelSelection: HAIKU }, checks, "edits")).toEqual(HAIKU);
     expect(routineThreadModel({ botId: "full", modelSelection: HAIKU }, checks, "custom")).toBeUndefined();
+  });
+
+  it("checks a run's new thread against the bot's own level, not a grant only for the bot's main thread", () => {
+    expect(routineThreadModel({ botId: "full", modelSelection: HAIKU }, checks, "customMainGrant")).toBeUndefined();
+    expect(routineThreadModel({ botId: "full", modelSelection: HAIKU }, checks, "customPending")).toEqual(HAIKU);
   });
 
   it("opens a run on the bot's model once the bot's permissions no longer let the routine's model through", () => {

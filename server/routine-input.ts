@@ -24,8 +24,8 @@ export const ROUTINE_MODEL_PERMISSIONS = "That model runs on another engine, whi
 /** A run's thread keeps its bot's permission level, so its model may change engines only where a bot's own model change could
  * without dropping to Ask: a Custom grant never leaves its engine, and Auto-accept edits stops at an engine without it. */
 function keepsPermissions(checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk">, botId: string, selection: ModelSelection): boolean {
-  const bot = checks.bot(botId);
-  return !bot || !checks.engineSwitchNeedsAsk(approvalModeFor(bot), bot.modelSelection, selection);
+  const bot = checks.bot(botId), grant = bot?.approvalGrant; // a new thread inherits the bot's own level, never a grant only for its main thread
+  return !bot || !checks.engineSwitchNeedsAsk(approvalModeFor({ ...bot, approvalGrant: grant && typeof grant === "object" && (grant as { threadOnly?: unknown }).threadOnly === true ? undefined : grant }), bot.modelSelection, selection);
 }
 
 /** Checks a requested routine model the way a bot's is checked, against every bot it runs for, and leaves the checked form in

@@ -3,9 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { cleanRoutineBots, MAX_ROUTINE_BOTS, occurrenceRoutineId, occurrenceRow, routineBots } from "./routine-lanes.ts";
+import { cleanRoutineBots, earliestLanePlan, MAX_ROUTINE_BOTS, occurrenceRoutineId, occurrenceRow, routineBots } from "./routine-lanes.ts";
+import { afterRunSpacing } from "./routine-failure-spacing.ts";
 import { loadRoutine } from "./routine-load.ts";
-import { RoutineManager, type RoutineInput, type RoutineManagerOptions } from "./routines.ts";
+import { nextOccurrence, RoutineManager, type RoutineInput, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -176,6 +177,18 @@ describe("routine bots", () => {
     paused = new Set(["bot-a", "bot-b"]);
     expect(manager.nextDueAt()).toBeNull();
     expect(manager.scheduleReport().nextDueAt).toBeNull();
+  });
+
+  it("plans the next run per bot, so one bot's failed runs never push back another bot's run", () => {
+    const hourly = { type: "interval" as const, everyMinutes: 60, anchorAt: START };
+    const routine = { id: "r1", botId: "bot-a", botIds: ["bot-a", "bot-b"] as string[] | undefined, enabled: true, updatedAt: START - 1, schedule: hourly, nextRunAt: START + 3 * 3_600_000 };
+    const failed = [1, 2, 3].map((n) => ({ id: `f${n}`, routineId: "r1", botId: "bot-a", laneId: "r1", status: "failed", createdAt: START + n * 3_600_000 - 60_000,
+      startedAt: START + n * 3_600_000 - 60_000, finishedAt: START + 3 * 3_600_000 - 40 * 60_000 + n })) as unknown as RoutineRun[];
+    const now = START + 3 * 3_600_000 - 30 * 60_000, plan = (runs: readonly RoutineRun[]) => afterRunSpacing(routine, runs, now, nextOccurrence);
+    expect(plan(failed).nextRunAt).toBe(START + 4 * 3_600_000);
+    expect(earliestLanePlan(routine, failed, plan).nextRunAt).toBe(START + 3 * 3_600_000);
+    expect(earliestLanePlan(routine, failed, plan, (botId) => botId === "bot-b").nextRunAt).toBe(START + 4 * 3_600_000);
+    expect(earliestLanePlan({ ...routine, botIds: undefined }, failed, plan).nextRunAt).toBe(START + 4 * 3_600_000);
   });
 
   it("refuses a kept computer when any of its bots works on its team's computer", () => {
