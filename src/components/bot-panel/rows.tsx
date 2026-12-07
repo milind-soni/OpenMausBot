@@ -49,10 +49,10 @@ export function ShowMoreRow({ onClick, ...rest }: { onClick: () => void; "data-p
       type="button"
       {...rest}
       onClick={onClick}
-      className="flex w-full items-center justify-center gap-1 py-2 text-[13px] text-ink-secondary transition-colors hover:text-ink motion-reduce:transition-none"
+      className="group flex w-full items-center justify-center gap-1 py-2 text-[13px] text-ink-secondary transition-colors hover:text-ink motion-reduce:transition-none"
     >
       {t("botPanel.showMore")}
-      <ChevronRight size={12} aria-hidden="true" className="rtl:-scale-x-100" />
+      <ChevronRight size={12} aria-hidden="true" className="transition-transform duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:translate-x-0.5 group-focus-visible:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5 rtl:group-focus-visible:-translate-x-0.5 motion-reduce:transition-none" />
     </button>
   );
 }
