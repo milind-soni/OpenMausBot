@@ -108,6 +108,22 @@ describe("hand edits of a bot's file", () => {
     expect((await store.save({ threadId: thread, target: path, roots: [workspace], text: "mine\n", base: retried.sha, force: false })).versions).toHaveLength(2);
   });
 
+  it("keeps nothing for a conversation deleted while its save was writing the file", async () => {
+    const path = file("gone.md", "one\n");
+    let deleted = false, deleting = false;
+    // The clock is read just before the save writes the file: the conversation is deleted then, and its folder removed.
+    const store = createFileEdits({ dir: dataDir, alive: () => !deleted, now: () => {
+      if (deleting) { deleting = false; deleted = true; setImmediate(() => rmSync(join(dataDir, thread), { recursive: true, force: true })); }
+      return now();
+    } });
+    const { sha } = await store.open(thread, path, [workspace]);
+    deleting = true;
+    await store.save({ threadId: thread, target: path, roots: [workspace], text: "mine\n", base: sha, force: false }).catch(() => undefined);
+    await new Promise((done) => setImmediate(done));
+    expect(readdirSync(dataDir)).toEqual([]);
+    expect(await rejection(store.save({ threadId: thread, target: path, roots: [workspace], text: "again\n", base: sha, force: true }))).toMatchObject({ status: 404 });
+  });
+
   it("lets only one of two saves from the same starting point through", async () => {
     const path = file("race.md", "start\n");
     const store = edits();

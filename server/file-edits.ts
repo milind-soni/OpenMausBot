@@ -100,7 +100,12 @@ export interface FileEdits {
  * so any earlier version can be seen and saved back. Everything is kept under the conversation's id
  * (`<dir>/<threadId>/…`), so deleting the conversation and a Team Cloud's private backups treat it as that
  * conversation's own. */
-export function createFileEdits({ dir, now = Date.now }: { dir: string; now?: () => number }): FileEdits {
+export function createFileEdits({ dir, now = Date.now, alive = () => true }: {
+  dir: string;
+  now?: () => number;
+  /** False once the conversation is deleted: a save still writing then keeps nothing its deletion would miss. */
+  alive?: (threadId: string) => boolean;
+}): FileEdits {
   const locks = new Map<string, Promise<unknown>>();
 
   const threadDir = (threadId: string) => {
@@ -181,6 +186,7 @@ export function createFileEdits({ dir, now = Date.now }: { dir: string; now?: ()
         const current = await readCurrent(target, roots);
         if (current.canonical !== first.canonical) throw editError(409, "file_changed", "the file moved while it was being saved");
         if (!force && current.sha !== base) throw editError(409, "file_changed", "the file changed since you opened it");
+        if (!alive(threadId)) throw editError(404, "bad_thread", "no such conversation");
         const log = readLog(threadId, current.canonical);
         const sha = sha256(bytes);
         if (current.sha === sha) {
@@ -193,6 +199,7 @@ export function createFileEdits({ dir, now = Date.now }: { dir: string; now?: ()
             writeLog(threadId, log);
           }
           await replaceFile(current, bytes);
+          if (!alive(threadId)) return { sha, versions: [] };
         }
         // Telling the bot comes before keeping the version, so a save that fails between them is finished on its retry.
         writeUntold(threadId, { ...readUntold(threadId), [current.canonical]: { shown: target, at: now(), save: randomUUID() } });
