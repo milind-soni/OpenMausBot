@@ -162,6 +162,9 @@ function fittedPage(
 }
 
 /** A page's content height at the reply's widths, measured in the background once it is shown; null when it could not be. */
+/** features.inlinePages: new bot pages sit in the reply at their own height. On unless false. */
+export function inlinePagesEnabled(cfg: { features?: { inlinePages?: boolean } }): boolean { return cfg.features?.inlinePages !== false; }
+
 export type PageMeasurer = (srcdoc: string) => Promise<Array<[number, number]> | null>;
 
 function placePage(

@@ -165,7 +165,6 @@ import {
   threadEventLogRetentionDays,
   saveConfig,
   showToolCallsEnabled,
-  inlinePagesEnabled,
   claudeUserMcpEnabled,
   skillAuthoringEnabled,
   skillReviewEnabled,
@@ -466,9 +465,8 @@ import { engineLabel, LimitResetClock, nearLimitNote } from "./limit-resets.ts";
 import { parseTriggerRequest, triggerTarget } from "./trigger-tools.ts"; import { WebhookRequestError, WebhookRequestService } from "./webhook-requests.ts"; import { createAppTriggerHost } from "./app-trigger-host.ts";
 import { appliesNow, directApply, ownSkillWriteApplies, UNDO_STALE, type DirectApply } from "./direct-apply.ts";
 import { createTeamMemoryRequests } from "./team-memory-requests.ts";
-import { createAgentCard } from "./chat-widgets.ts";
+import { createAgentCard } from "./chat-widgets.ts"; import { inlinePagesEnabled } from "./chat-apps.ts"; import { pageCheckChrome } from "./page-check.ts";
 import { botApproval, createChatAppRoutes, createChatApps, createChatAppsMcp, createConnectorGate, createConnectorGateApps } from "./routes/chat-apps.ts";
-import { pageCheckChrome } from "./page-check.ts";
 import { buildBotOverview, type BotOverview, connectedAppsFacts } from "./bot-overview.ts";
 import { ProfileRequestService } from "./profile-requests.ts"; import { browserProfileLabel } from "./bot-browser-profile.ts";
 import { ModelRequestService } from "./model-requests.ts"; import { createLocalAppsRoutes } from "./routes/local-apps.ts"; import { createLocalApps } from "./local-apps/service.ts"; import { withLocalAppDocs } from "./local-apps/store.ts"; import { bundledStarterApps } from "./local-apps/starters.ts";
@@ -12814,12 +12812,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 403, { error: "source conversation does not belong to sender" });
         }
         const body = await readInternalBody();
-        requireActiveInternalCapability();
-        if (body?.tool === "show_html" && body.check === true) {
-          if (!inlinePagesEnabled(cfg)) return json(res, 400, { error: "check: page checks are off on this computer; show the page without check." });
-          const checked = await chatApps.checkPage(body);
-          return checked.ok ? json(res, 200, { check: checked.check, refusal: checked.refusal }) : json(res, checked.status, { error: checked.error });
-        }
+        requireActiveInternalCapability(); if (body?.tool === "show_html" && body.check === true) { const checked = inlinePagesEnabled(cfg) ? await chatApps.checkPage(body) : { ok: false as const, status: 400, error: "check: page checks are off on this computer; show the page without check." }; return checked.ok ? json(res, 200, { check: checked.check, refusal: checked.refusal }) : json(res, checked.status, { error: checked.error }); }
         const result = await createAgentCard({
           store,
           bot: internalSender, apps: chatApps, folders: async () => ({ roots: messageFileRootsForThread(internalSender.id, internalCapability.threadId).filter((root) => root !== ATTACHMENTS_DIR), vmWorkspace: (await attachmentVmForTurn(internalCapability))?.workspaceDir ?? null }),
