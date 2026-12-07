@@ -3,6 +3,7 @@ import { Code2, Download, Eye, LoaderCircle, RotateCcw } from "lucide-react";
 import { requestMessageFile, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { OutsideWorkspacePreview, canOpenOutsideWorkspace, refusedAsOutsideWorkspace } from "./OutsideWorkspacePreview";
 import { ChatMarkdown } from "./ChatMarkdown";
+import CodeViewer from "./file-viewers/CodeViewer";
 import { previewHeight } from "./HtmlFilePreview";
 import { readTableResponse } from "./TableFilePreview";
 import { cn } from "@/lib/cn";
@@ -15,7 +16,7 @@ const AUTO_RENDER_MAX_CHARS = 2 * 1024 * 1024;
 /** A Markdown file in a message, drawn the way the chat draws a reply. Security: no message context is passed on, so
  * paths written in the file stay plain text instead of becoming links that fetch other files. plain: a plain text
  * file, always shown as its raw text. */
-export default function MarkdownFileContent({ path, shownPath = path, name, message, fill = false, plain = false }: { path: string; shownPath?: string; name: string; message: MessageAttachmentContext; fill?: boolean; plain?: boolean }) {
+export default function MarkdownFileContent({ path, shownPath = path, name, message, fill = false, plain = false, code = false }: { path: string; shownPath?: string; name: string; message: MessageAttachmentContext; fill?: boolean; plain?: boolean; code?: boolean }) {
   const fileKey = `${message.threadId}:${message.messageId}:${path}`;
   const [attempt, setAttempt] = useState(0);
   const [source, setSource] = useState<string | null>(null);
@@ -66,7 +67,7 @@ export default function MarkdownFileContent({ path, shownPath = path, name, mess
       <button type="button" className="table-action" aria-label={t("attach.saveAria", { name })} title={t("attach.saveAria", { name })} disabled={save.state === "saving"} onClick={() => void save.save(allowOutside ? { allowOutsideWorkspace: true } : undefined)}><Download size={14} /></button>
     </div>
     {save.state === "failed" && <p role="alert" className="text-end text-[12px] text-danger">{save.reason}</p>}
-    <MarkdownFileView source={source} showSource={showSource} fill={fill} />
+    {code ? <CodeViewer source={source} name={name} fill={fill} /> : <MarkdownFileView source={source} showSource={showSource} fill={fill} />}
   </div>;
 }
 

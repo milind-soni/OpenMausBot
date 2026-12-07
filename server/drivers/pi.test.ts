@@ -1591,6 +1591,7 @@ describe("PiDriver snapshot", () => {
     const snap = await instance.snapshot();
     expect(snap.state).toBe("unavailable");
     expect(snap.reason).toMatch(/not found/);
+    expect(snap.reasonCode).toMatchObject({ code: "cli-not-found" });
     await instance.dispose();
   });
 });

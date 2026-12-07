@@ -174,8 +174,102 @@ async function fixture(over: Partial<Record<keyof BotMessageRouteDeps, unknown>>
     const response = await fetch(`${base}/api/bots/${bot.id}/context`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId }) });
     return { status: response.status, body: await response.json() as Record<string, any> };
   };
-  return { store, bot, threadId, state, post, edit, cancelQueued, context, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
+  const reviewSkills = async (body: Record<string, unknown> = {}) => {
+    const response = await fetch(`${base}/api/bots/${bot.id}/skill-review`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ threadId, ...body }) });
+    return { status: response.status, body: await response.json() as Record<string, any> };
+  };
+  return { store, bot, threadId, state, post, edit, cancelQueued, context, reviewSkills, show, row, sent, patches: vi.spyOn(store, "patchMessage") };
 }
+
+describe("a /refine message", () => {
+  it("goes to the skill review, not the bot: saved in the chat, acknowledged, then the review's result", async () => {
+    const lines: string[] = [];
+    let finish: (report: { state: "nothing"; applied: [] }) => void = () => {};
+    const asked: unknown[] = [];
+    const { post, state, sent, bot, threadId } = await fixture({
+      reviewSkillsNow: (...args: unknown[]) => { asked.push(args); return new Promise((done) => { finish = done; }); },
+      reviewSkillsLine: (_botId: string, _threadId: string, line: string) => { lines.push(line); },
+    });
+    const text = "/refine Check whether the saved weekly sales brief already puts net sales above gross sales.";
+    const answer = await post({ threadId, text });
+    expect(answer.status).toBe(202);
+    expect(asked).toEqual([[bot.id, threadId, "Check whether the saved weekly sales brief already puts net sales above gross sales.", expect.any(Function)]]);
+    expect(sent().map((message) => message.text)).toEqual([text]);
+    expect(state.accepted).toEqual([]);
+    expect(state.started).toEqual([]);
+    expect(lines).toEqual(["started"]);
+    finish({ state: "nothing", applied: [] });
+    await new Promise((done) => setImmediate(done));
+    expect(lines).toEqual(["started", "nothing"]);
+  });
+
+  it("asked while a review runs, says it is queued and later writes the review's result", async () => {
+    const lines: string[] = [];
+    let later: (report: { state: string; applied: string[] }) => void = () => {};
+    const { post, threadId } = await fixture({
+      reviewSkillsNow: (_botId: string, _threadId: string, _focus: string | undefined, onLater: typeof later) => { later = onLater; return Promise.resolve({ state: "queued", applied: [] }); },
+      reviewSkillsLine: (_botId: string, _threadId: string, line: string) => { lines.push(line); },
+    });
+    expect((await post({ threadId, text: "/refine" })).status).toBe(202);
+    await new Promise((done) => setImmediate(done));
+    expect(lines).toEqual(["started", "queued"]);
+    later({ state: "nothing", applied: [] });
+    later({ state: "applied", applied: ["chart-making"] });
+    expect(lines).toEqual(["started", "queued", "nothing"]);
+  });
+
+  it("resent with the same sendId, answers with the saved line and starts no second review", async () => {
+    const asked: unknown[] = [];
+    const lines: string[] = [];
+    const { post, sent, threadId } = await fixture({
+      reviewSkillsNow: (...args: unknown[]) => { asked.push(args); return new Promise(() => {}); },
+      reviewSkillsLine: (_botId: string, _threadId: string, line: string) => { lines.push(line); },
+    });
+    const body = { threadId, text: "/refine the totals", sendId: "send-refine-0123456789ab" };
+    const first = await post(body);
+    const again = await post(body);
+    expect(again.status).toBe(202);
+    expect(again.body.message.id).toBe(first.body.message.id);
+    expect(sent().map((message) => message.text)).toEqual(["/refine the totals"]);
+    expect(asked).toHaveLength(1);
+    expect(lines).toEqual(["started"]);
+  });
+
+  it("goes to the bot as an ordinary message while skill review is off", async () => {
+    const { post, state, threadId } = await fixture({ reviewSkillsNow: () => null });
+    expect((await post({ threadId, text: "/refine the totals" })).status).toBeLessThan(300);
+    expect(state.accepted.length + state.started.length).toBe(1);
+  });
+});
+
+describe("POST /api/bots/:id/skill-review", () => {
+  it("is refused while skill review is off", async () => {
+    const { reviewSkills } = await fixture({ reviewSkillsNow: () => null });
+    expect(await reviewSkills()).toEqual({ status: 409, body: { error: "Skill review is off." } });
+  });
+
+  it("reviews the conversation it names, with the person's focus, and answers with the review's report", async () => {
+    const asked: unknown[] = [];
+    const { reviewSkills, bot, threadId } = await fixture({
+      reviewSkillsNow: (...args: unknown[]) => { asked.push(args); return Promise.resolve({ state: "applied", applied: ["chart-making"] }); },
+    });
+    expect(await reviewSkills({ focus: "the chart colours" })).toEqual({ status: 200, body: { threadId, state: "applied", applied: ["chart-making"] } });
+    expect(asked).toEqual([[bot.id, threadId, "the chart colours", expect.any(Function)]]);
+  });
+
+  it("answers queued, then writes the review's final result in the chat once it runs", async () => {
+    const lines: string[] = [];
+    let later: (report: { state: string; applied: string[] }) => void = () => {};
+    const { reviewSkills } = await fixture({
+      reviewSkillsNow: (_botId: string, _threadId: string, _focus: string | undefined, onLater: typeof later) => { later = onLater; return Promise.resolve({ state: "queued", applied: [] }); },
+      reviewSkillsLine: (_botId: string, _threadId: string, line: string) => { lines.push(line); },
+    });
+    expect((await reviewSkills()).body).toMatchObject({ state: "queued" });
+    expect(lines).toEqual([]);
+    later({ state: "failed", applied: [] });
+    expect(lines).toEqual(["failed"]);
+  });
+});
 
 describe("POST /api/bots/:id/context", () => {
   const counted: ContextBreakdown = { tokens: 6000, window: 200000, categories: [{ id: "messages", kind: "used", tokens: 6000 }] };
