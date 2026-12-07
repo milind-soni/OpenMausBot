@@ -733,7 +733,10 @@ export class ProviderRegistry {
             effortLevels: inst.adapter.capabilities.effortLevels,
             modelVariants: inst.adapter.capabilities.modelVariants === true,
             queueing: inst.adapter.capabilities.queueing === true,
-            localComputerMcp: inst.adapter.capabilities.localComputerMcp === true,
+            localComputerMcp: inst.adapter.capabilities.localComputerMcp === true
+              || inst.adapter.capabilities.localComputerMcp === "full-access"
+              ? inst.adapter.capabilities.localComputerMcp
+              : false,
             approvalReview: inst.reviewPermission !== undefined,
             backgroundText: inst.generateText !== undefined || inst.generateMemoryText !== undefined,
           },

@@ -509,7 +509,7 @@ export async function loadData(ctx: DataContext, input: LoadInput): Promise<Load
     }
     const attach = plan.attach!;
     // Attached read-only and always detached: the connection string never persists.
-    const alias = `omb_src_${Date.now().toString(36)}`;
+    const alias = `omb_src_${randomUUID().replaceAll("-", "")}`;
     await ctx.database.run(`ATTACH ${quoteLiteral(attach.connection)} AS ${quoteIdent(alias)} (TYPE ${attach.type}, READ_ONLY)`, runOptions(ctx, { extensions: [attach.type] }));
     try {
       let chosen: Array<{ schema: string; table: string }>;
