@@ -22,6 +22,8 @@ spec:
       labels:
         {{- include "openmausbot.selectorLabels" . | nindent 8 }}
     spec:
+      securityContext:
+        fsGroup: 1000
       {{- if .Values.computerProvider.enabled }}
       serviceAccountName: {{ include "openmausbot.fullname" . }}-computer-provider
       automountServiceAccountToken: true

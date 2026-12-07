@@ -143,6 +143,7 @@ assert(deploy.spec.selector.matchLabels["app.kubernetes.io/name"] === "openmausb
 
 const podSpec = deploy.spec.template.spec;
 assert(podSpec.automountServiceAccountToken === false, "automountServiceAccountToken = false");
+assert(podSpec.securityContext?.fsGroup === 1000, "fsGroup = 1000 for the maus user's PVC");
 
 const volNames = podSpec.volumes.map((v) => v.name);
 assert(volNames.includes("data"), "data volume exists");
