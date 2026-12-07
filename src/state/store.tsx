@@ -484,7 +484,7 @@ export type BotSettingsSection =
   | "memory"
   | "library"
   | "routines"
-  | "access"
+  | "access" | "vault"
   | "model"
   | "permissions"
   | "voice"
