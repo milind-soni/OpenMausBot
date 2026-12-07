@@ -211,4 +211,22 @@ describe("learned skill batches", () => {
     expect(result.status).toBe(422);
     expect(result.body).toMatchObject({ state: "partial", results: [{ status: "failed", error: "manifest unavailable" }, { status: "applied" }] });
   });
+
+  it("leaves the rest for review when the thread stops applying directly", async () => {
+    const botId = `direct-defer-${Math.random().toString(36).slice(2, 10)}`;
+    const appendCard = vi.fn(() => ({ requestId: "batch", summary: "Apply 2 skills?" }));
+    const result = await stageSkillBatch({
+      botId,
+      threadId: "thread",
+      value: ["defer-one", "defer-two", "defer-three"].map((name) => ({ action: "create", skill_md: `---\nname: ${name}\ndescription: Tests ${name}.\n---\n\n# ${name}\n`, source: "conversation" })),
+      direct: "level",
+      prepare: async (item) => item,
+      editable: () => false,
+      applyDirect: (entry) => entry.name === "defer-one" ? { name: entry.name } : { deferred: true },
+      appendCard,
+    });
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ state: "pending", results: [{ name: "defer-one", status: "applied" }], items: [{ status: "pending" }, { status: "pending" }] });
+    expect(appendCard).toHaveBeenCalledTimes(1);
+  });
 });

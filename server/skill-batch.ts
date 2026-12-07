@@ -103,7 +103,11 @@ export async function stageSkillBatch(options: {
   }
   let settlementPending = false;
   let settlementMessage: string | undefined;
-  const results = staged.map((entry) => {
+  const results: Array<Record<string, unknown>> = [];
+  const deferred: Staged[] = [];
+  for (const entry of staged) {
+    // Once the thread stopped applying directly, nothing after it may be written without a review.
+    if (deferred.length) { deferred.push(entry); continue; }
     let applied: Record<string, unknown> & { error?: string };
     try {
       applied = options.applyDirect(entry);
@@ -111,6 +115,7 @@ export async function stageSkillBatch(options: {
       try { rejectStagedSkillWrite(options.botId, entry.id); } catch { /* the item is already reported as failed below */ }
       applied = { error: error instanceof Error ? error.message : String(error) };
     }
+    if (applied.deferred === true) { deferred.push(entry); continue; }
     if (applied.error) {
       try { rejectStagedSkillWrite(options.botId, entry.id); } catch (cleanup) {
         settlementPending = true;
@@ -121,14 +126,33 @@ export async function stageSkillBatch(options: {
       settlementPending = true;
       settlementMessage ??= typeof applied.message === "string" ? applied.message : undefined;
     }
-    return {
+    results.push({
       stagedId: entry.id,
       name: entry.name,
       action: entry.action,
       status: applied.error ? "failed" : "applied",
       ...(applied.error ? { error: applied.error } : {}),
+    });
+  }
+  if (deferred.length) {
+    const batch = makeSkillBatch(options.botId, options.threadId, deferred);
+    let card: { requestId: string; summary: string };
+    try {
+      card = options.appendCard(batch);
+    } catch (error) {
+      for (const entry of deferred) { try { rejectStagedSkillWrite(options.botId, entry.id); } catch { /* the card could not be shown; the stages are reported as dropped */ } }
+      throw error;
+    }
+    return {
+      status: 201,
+      body: {
+        state: "pending", batchId: batch.batchId, summary: card.summary,
+        results,
+        items: batch.items.map((item) => ({ stagedId: item.stagedId, name: item.name, action: item.action, status: item.status })),
+        ...(settlementPending ? { settlementPending: true, ...(settlementMessage ? { message: settlementMessage } : {}) } : {}),
+      },
     };
-  });
+  }
   return {
     status: results.some((result) => result.error) ? 422 : 201,
     body: { state: results.every((result) => result.status === "applied") ? "applied" : "partial", results,

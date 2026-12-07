@@ -13376,7 +13376,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           const staged = await skillBatchHost.stage({ from, threadId: fromThreadId, value: { skills: received.skills, all_bots: received.all_bots, changes: received.changes }, direct, importBody: async (item) => {
             const body = await importedSkillRequest(item, fetch, callSignal, () => skillImportToken(gitAudience(fromThreadId)));
             return !("importError" in body) && !internalCapabilityIsActive(internalCapability) ? { importError: TURN_ENDED_REFUSAL } : body;
-          }, personRules: () => personRuleSkillTexts(from.id), applyDirect: (staged) => skillAuthoringEnabled(cfg) ? applyOwnStagedSkill(from, fromThreadId, staged, direct!) : { error: "skill authoring is not enabled in Settings" } });
+          }, personRules: () => personRuleSkillTexts(from.id), applyDirect: (staged) => { if (!skillAuthoringEnabled(cfg)) return { error: "skill authoring is not enabled in Settings" }; const now = appliesDirectly(from.id, fromThreadId); return now ? applyOwnStagedSkill(from, fromThreadId, staged, now) : { deferred: true }; } });
           return json(res, staged.status, staged.body);
         }
         const persistence = skillProposalPersistence(from.id, fromThreadId, !direct);
