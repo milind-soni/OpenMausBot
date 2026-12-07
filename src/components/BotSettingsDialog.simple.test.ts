@@ -139,7 +139,7 @@ const { NewRoutineButton, RoutinesCard, RoutinesPage } = await import("./bot-pan
 const { BrowserLogins } = await import("./bot-panel/browser-logins");
 const { PAGES, sectionTarget } = await import("./bot-panel/page-registry");
 const { openBotSettings } = await import("./bot-panel/panel-link");
-const { PageHeader } = await import("./bot-panel/rows");
+const { CardLabel, ListHeading, PageHeader } = await import("./bot-panel/rows");
 const { PanelMoreMenu } = await import("./ChatMoreMenu");
 const { SoulField } = await import("./SoulField");
 const { LocalComputerAutoWarning } = await import("./LocalComputerAutoWarning");
@@ -727,6 +727,10 @@ describe("the Details tab", () => {
     expect(asleep.html).toContain(">Harsette - Orchestrator&#x27;s computer<");
     expect(asleep.html).toContain(">Asleep<");
     expect(card(makeBot({ busy: true })).html).toContain(">Working<");
+    expect(ofType(asleep, ListHeading)!.props.children).toBe("Computer");
+    expect(ofType(asleep, CardLabel)).toBeUndefined();
+    expect(row.props.className).toContain("text-start");
+    expect(asleep.html).toContain("bg-inset");
     click(row);
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: false });
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleComputer", open: true });
