@@ -2,7 +2,30 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { screenFrameHash, screenSurfaceForTool, screenTouchingTool, settledFrameIsNews } from "./screen-frame-gate.ts";
+import { screenFrameHash, screenPictureTool, screenSurfaceForTool, screenTouchingTool, settledFrameIsNews } from "./screen-frame-gate.ts";
+
+describe("screenPictureTool", () => {
+  it("leaves out built-in browser calls that only open or move around a page", () => {
+    for (const name of ["mcp__browser__agent_browser_open", "browser__agent_browser_open", "agent_browser_navigate",
+      "mcp__browser__agent_browser_scroll", "agent_browser_tabs", "mcp__browser__browser_navigate", "browser_back", "browser_forward", "browser_agent_browser_open"]) {
+      expect(screenTouchingTool(name)).toBe(true);
+      expect(screenPictureTool(name)).toBe(false);
+    }
+  });
+
+  it("keeps acting on a page, an asked-for screenshot and every computer tool", () => {
+    for (const name of ["mcp__browser__agent_browser_click", "agent_browser_fill", "agent_browser_type", "agent_browser_press",
+      "browser__agent_browser_screenshot", "mcp__browser__browser_screenshot", "agent_browser_eval",
+      "mcp__computer__click", "mcp__computer__scroll", "mcp__computer__open_url", "computer__screenshot", "mcp__computer__browser_click"]) {
+      expect(screenPictureTool(name)).toBe(true);
+    }
+  });
+
+  it("stays out for tools that never touch a screen", () => {
+    expect(screenPictureTool("agent_browser_snapshot")).toBe(false);
+    expect(screenPictureTool("mcp__computer__exec")).toBe(false);
+  });
+});
 
 describe("screenTouchingTool", () => {
   it("strips the Claude driver's mcp__<server>__ prefix", () => {

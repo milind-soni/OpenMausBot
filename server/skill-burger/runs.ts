@@ -141,6 +141,21 @@ export function createSkillBurgerRuns(deps: {
       if (scriptRuns.has(parsed.data.run)) {
         const run = scriptRuns.take(parsed.data.run, turn.botId);
         if (!run) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
+        // The bot must still have the skill, by the same lookup a new run uses: one taken from it meanwhile (unassigned,
+        // switched off, or no longer given to its department) ends the run. A skill that is only broken for now keeps it
+        // waiting, so the run goes on once its script is fixed.
+        let still: ReturnType<ScriptLookup>;
+        try {
+          still = deps.scripts ? deps.scripts(turn.botId, run.name) : { source: run.source, sha256: "" };
+        } catch (error) {
+          console.warn("skill burger: could not look up a paused run's script", error);
+          still = { error: "The skill couldn't be read just now." };
+        }
+        if (!still) return json(res, 404, { error: `No Skill Burger named "${run.name}" here any more, so this run has ended.` });
+        if ("error" in still) {
+          scriptRuns.save(run);
+          return json(res, 422, { error: `${still.error} The run still waits: resume it again once that is fixed.` });
+        }
         return json(res, 200, finished(turn, run.name, await scripts.resume(run, parsed.data.response, scriptTurn(turn, controller.signal))));
       }
       const state = states.take(parsed.data.run, turn.botId);
