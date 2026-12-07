@@ -9,7 +9,7 @@ import type { EngineHint } from "./engine-hints.ts";
 import { createSpawnLevel, type SpawnLevelDeps } from "./spawn-level.ts";
 
 type Placed = { botId: string; threadId: string; groupId?: string };
-type Node = Omit<Placed, "threadId"> & { parentId?: string };
+type Node = Placed & { parentId?: string };
 
 export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "mayRaise" | "bridged"> & {
   store: Pick<Store, "bot" | "taskByThread" | "projectBotForTask">;
@@ -47,11 +47,12 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
     const openedBy = thread === "new" || thread === "standing" ? undefined : store.taskByThread(botId, thread)?.openedBy;
     return openedBy?.botId === botId && openedBy.threadId === fromThreadId && openedBy.kind === undefined && !openedBy.roomLane;
   };
-  /** `answers` names a question one of `botId`'s own threads waits on: with steersOwn, the only messages a bot may address to itself. */
-  const answersOwn = (answers: string | undefined, botId: string): boolean => {
+  /** `answers` names a question one of `botId`'s own threads waits on: with steersOwn, the only messages a bot may address to itself.
+   * With `fromThreadId`, only a question that conversation asked for. */
+  const answersOwn = (answers: string | undefined, botId: string, fromThreadId?: string): boolean => {
     const asked = answers === undefined ? undefined : deps.node(answers);
     const requester = asked?.parentId === undefined ? undefined : deps.node(asked.parentId);
-    return Boolean(asked && requester && requester.botId === botId && own(requester, asked));
+    return Boolean(asked && requester && requester.botId === botId && own(requester, asked) && (fromThreadId === undefined || requester.threadId === fromThreadId));
   };
   return {
     own,
@@ -71,7 +72,7 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
       const steers = steersOwn(call.thread, botId, fromThreadId);
       const self = (raw: string) => raw === botId || (raw.length >= 8 && botId.startsWith(raw))
         || raw.toLowerCase() === store.bot(botId)?.name.toLowerCase() || (steers && raw === call.thread);
-      return named.length === 1 && self(named[0]!) && (steers || answersOwn(call.answers, botId));
+      return named.length === 1 && self(named[0]!) && (call.answers === undefined ? steers : answersOwn(call.answers, botId, fromThreadId));
     },
     levelFor,
     /** A burst child's level: the conversation it was opened from, on `selection`; "ask" where that level does not carry over. */

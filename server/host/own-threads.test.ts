@@ -42,7 +42,7 @@ describe("a Team Cloud member's tier where workers pick their own models", () =>
 describe("a coordinate_bots call to one of the bot's own workers", () => {
   const helper = { id: "3c544236-9926-4570-9968-94e5e1749840", name: "Helper" } as BotRecord;
   const worker = "2a8b9544-5370-407a-b3be-e31227b90e8b", coordinator = "411883ba-a130-4ec3-bc79-859dd42b39f7";
-  const nodes: Record<string, { botId: string; parentId?: string }> = { "cad928dc-d786-40d2-99c8-567ee0e728aa": { botId: helper.id, parentId: "ad738363" }, ad738363: { botId: helper.id } };
+  const nodes: Record<string, { botId: string; threadId: string; parentId?: string }> = { "cad928dc-d786-40d2-99c8-567ee0e728aa": { botId: helper.id, threadId: worker, parentId: "ad738363" }, ad738363: { botId: helper.id, threadId: coordinator } };
   const threads = createOwnThreads({
     store: { bot: (id: string) => (id === helper.id ? helper : undefined), taskByThread: (_: string, threadId: string) => (threadId === worker ? { openedBy: { botId: helper.id, threadId: coordinator } } : undefined), projectBotForTask: () => helper } as never,
     registry: { instances: () => [], cliTarget: () => null },
@@ -65,5 +65,10 @@ describe("a coordinate_bots call to one of the bot's own workers", () => {
     expect(threads.toOwn({ botIds: [worker], thread: worker }, helper.id, "elsewhere")).toBe(false);
     expect(threads.toOwn({ botIds: ["Helper"], answers: "ad738363", thread: "standing" }, helper.id, coordinator)).toBe(false);
     expect(threads.toOwn({ botIds: ["3c54"], answers, thread: "standing" }, helper.id, coordinator)).toBe(false);
+  });
+
+  it("does not let another coordinator of the bot answer this coordinator's worker", () => {
+    expect(threads.toOwn({ botIds: ["Helper"], answers, thread: "standing" }, helper.id, "another-coordinator")).toBe(false);
+    expect(threads.toOwn({ botIds: [helper.id], answers, thread: worker }, helper.id, "another-coordinator")).toBe(false);
   });
 });
