@@ -903,7 +903,8 @@ describe("shared workspace serialization", () => {
   });
 
   it("defers pending collection admission while foreground ops hold the workspace and resumes on release", async () => {
-    const { bot, cwd } = workspace();
+    const { bot, cwd: rawCwd } = workspace();
+    const cwd = realpathSync(rawCwd);
     const shadowB = shadowOf("fg-hold-bot-b", cwd);
     const shadowC = shadowOf(bot, cwd);
     expect(deferYielded(shadowC, cwd)).toBe(false);
