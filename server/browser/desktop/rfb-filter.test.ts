@@ -90,17 +90,17 @@ describe("RFB client filter", () => {
     expect(gate.release().length).toBe(0);
   });
 
-  it("sizes the display as the picture view sizes the page, the screens in it too, within limits, and reports the size", () => {
+  it("sizes the display and its screens at the panel size within limits", () => {
     const sizes: Array<[number, number]> = [];
     const gate = new RfbClientFilter({ allowInput: () => true, onResize: (width, height) => { sizes.push([width, height]); } });
     gate.feed(HANDSHAKE);
     const out = gate.feed(desktopSize());
-    expect(sizes).toEqual([[1280, 960]]);
+    expect(sizes).toEqual([[800, 600]]);
     const phone = Buffer.from(desktopSize());
     phone.writeUInt16BE(400, 2);
     phone.writeUInt16BE(750, 4);
     const fitted = gate.feed(phone);
-    expect([fitted.readUInt16BE(2), fitted.readUInt16BE(4), fitted.readUInt16BE(16), fitted.readUInt16BE(18)]).toEqual([1280, 2400, 1280, 2400]);
+    expect([fitted.readUInt16BE(2), fitted.readUInt16BE(4), fitted.readUInt16BE(16), fitted.readUInt16BE(18)]).toEqual([400, 750, 400, 750]);
     const huge = Buffer.from(desktopSize());
     huge.writeUInt16BE(9000, 2);
     huge.writeUInt16BE(3000, 4);

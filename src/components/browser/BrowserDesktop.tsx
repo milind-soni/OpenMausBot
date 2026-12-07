@@ -20,13 +20,14 @@ const XK_RETURN = 0xff0d;
  * so view-only here is a courtesy. A tap from a touch screen opens the device's keyboard on a hidden field whose text
  * goes on as keys, as the computer viewer's does. `children` sit over the picture, as the handoff pill does.
  */
-export function BrowserDesktop({ botId, scope, controlling, label, onUnavailable, children }: {
+export function BrowserDesktop({ botId, scope, controlling, label, onReadyChange, onUnavailable, children }: {
   botId: string;
   scope: Readonly<Record<string, string>>;
   controlling: boolean;
   label: string;
   /** This browser has no desktop view: the picture view stays. */
   onUnavailable: () => void;
+  onReadyChange: (ready: boolean) => void;
   children?: ReactNode;
 }) {
   const screen = useRef<HTMLDivElement>(null);
@@ -34,6 +35,9 @@ export function BrowserDesktop({ botId, scope, controlling, label, onUnavailable
   const rfb = useRef<RFB | null>(null);
   const composing = useRef(false);
   const [attempt, setAttempt] = useState(0);
+  const [ready, setReady] = useState(false);
+  const reportReady = useRef(onReadyChange);
+  reportReady.current = onReadyChange;
   const controllingNow = useRef(controlling);
   controllingNow.current = controlling;
   const unavailable = useRef(onUnavailable);
@@ -47,15 +51,22 @@ export function BrowserDesktop({ botId, scope, controlling, label, onUnavailable
     socket.binaryType = "arraybuffer";
     socket.addEventListener("close", (event) => {
       if (controller.signal.aborted) return;
+      setReady(false);
+      reportReady.current(false);
       if (event.code === DESKTOP_VIEW_CLOSE.pictures) unavailable.current();
       else retry = setTimeout(() => setAttempt((value) => value + 1), RETRY_MS);
     });
-    const client = openDesktop(screen.current!, socket, { signal: controller.signal, events: { connected: () => {}, disconnected: () => {} } });
+    const show = (next: boolean) => { setReady(next); reportReady.current(next); };
+    const client = openDesktop(screen.current!, socket, {
+      signal: controller.signal,
+      events: { connected: () => show(true), disconnected: () => show(false) },
+    });
     client.viewOnly = !controllingNow.current;
     client.resizeSession = controllingNow.current;
     rfb.current = client;
     return () => {
       controller.abort();
+      reportReady.current(false);
       clearTimeout(retry);
       client.disconnect();
       if (rfb.current === client) rfb.current = null;
@@ -93,7 +104,7 @@ export function BrowserDesktop({ botId, scope, controlling, label, onUnavailable
   };
 
   return (
-    <div className="absolute inset-0 overflow-hidden" data-browser-desktop-view>
+    <div className={`absolute inset-0 overflow-hidden ${ready ? "" : "pointer-events-none opacity-0"}`} data-browser-desktop-view data-ready={ready}>
       <div
         ref={screen}
         data-browser-desktop

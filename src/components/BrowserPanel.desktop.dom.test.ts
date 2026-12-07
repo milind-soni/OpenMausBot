@@ -1,20 +1,23 @@
 // @vitest-environment happy-dom
-// A Cloud browser shown as a remote desktop: the panel opens its stream without pictures, shows the desktop view once
-// that stream says the browser runs, and keeps it over the picture's rectangle.
+// A Cloud browser uses the picture stream until its remote desktop connects.
 import { act, createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
+import type { PreviewStreamClient } from "@/lib/browser-stream-client";
 
 type SurfaceProps = {
-  connect: (target: { width: number; height: number }, events: unknown) => unknown;
+  connect: (target: { width: number; height: number }, events: unknown) => PreviewStreamClient;
+  onClient?: (client: PreviewStreamClient) => void;
   onConnectedChange?: (connected: boolean) => void;
   onMessage?: (message: Record<string, unknown>) => void;
   onControl?: (control: unknown) => void;
 };
 const surfaces = vi.hoisted(() => [] as SurfaceProps[]);
 const streams = vi.hoisted(() => [] as Array<{ query: Record<string, string> }>);
+const desktops = vi.hoisted(() => [] as Array<{ onReadyChange(ready: boolean): void; onUnavailable(): void }>);
+const send = vi.hoisted(() => vi.fn(() => true));
 
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -25,12 +28,14 @@ vi.mock("@/lib/page-visible", () => ({ usePageVisible: () => true }));
 vi.mock("@/lib/browser-pip", () => ({ supportsBrowserPictureInPicture: () => false, useBrowserPictureInPicture: () => "" }));
 vi.mock("@/lib/browser-stream-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/browser-stream-client")>(),
-  createPreviewStreamClient: (options: { access: { query: Record<string, string> } }) => { streams.push({ query: options.access.query }); return { send: () => {}, stop: () => {} }; },
+  createPreviewStreamClient: (options: { access: { query: Record<string, string> } }) => { streams.push({ query: options.access.query }); return { send, stop: () => {} }; },
 }));
 vi.mock("./browser/StreamSurface", () => ({
   StreamSurface: (props: SurfaceProps) => { surfaces.push(props); return createElement("div", { "data-stub-surface": "" }); },
 }));
-vi.mock("./browser/BrowserDesktop", () => ({ BrowserDesktop: () => createElement("div", { "data-stub-desktop": "" }) }));
+vi.mock("./browser/BrowserDesktop", () => ({
+  BrowserDesktop: (props: typeof desktops[number]) => { desktops.push(props); return createElement("div", { "data-stub-desktop": "" }); },
+}));
 vi.mock("./browser/BrowserProfilesManager", () => ({ BrowserProfilesManager: () => null }));
 vi.mock("./browser/MoreMenu", () => ({ MoreMenu: () => null }));
 vi.mock("./browser/PasskeyNotice", () => ({ PasskeyNotice: () => null }));
@@ -49,6 +54,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   surfaces.length = 0;
   streams.length = 0;
+  desktops.length = 0;
+  send.mockClear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -61,11 +68,13 @@ afterEach(() => {
 });
 
 describe("the browser panel on a Cloud that shows the browser's window", () => {
-  it("streams without pictures and shows the desktop view once the browser runs, with no first frame ever", async () => {
+  it("covers the picture only after the desktop connects, and falls back on the same stream", async () => {
     const surface = surfaces.at(-1)!;
-    surface.connect({ width: 800, height: 600 }, {});
-    expect(streams.at(-1)!.query).toMatchObject({ frames: "0" });
+    const client = surface.connect({ width: 800, height: 600 }, {});
+    const original = host.querySelector("[data-stub-surface]");
+    expect(streams.at(-1)!.query).not.toHaveProperty("frames");
     await act(async () => {
+      surface.onClient?.(client);
       surface.onConnectedChange?.(true);
       surface.onMessage?.({ type: "starting" });
     });
@@ -75,5 +84,13 @@ describe("the browser panel on a Cloud that shows the browser's window", () => {
       surface.onMessage?.({ type: "tabs", tabs: [{ tabId: "t1", title: "Example", url: "https://example.com/", active: true }] });
     });
     expect(host.querySelector("[data-stub-desktop]")).not.toBeNull();
+    expect(send).not.toHaveBeenCalledWith({ type: "covered", covered: true });
+    await act(async () => desktops.at(-1)!.onReadyChange(true));
+    expect(send).toHaveBeenCalledWith({ type: "covered", covered: true });
+    await act(async () => { const desktop = desktops.at(-1)!; desktop.onReadyChange(false); desktop.onUnavailable(); });
+    expect(send).toHaveBeenCalledWith({ type: "covered", covered: false });
+    expect(host.querySelector("[data-stub-desktop]")).toBeNull();
+    expect(host.querySelector("[data-stub-surface]")).toBe(original);
+    expect(surfaces.at(-1)!.connect).toBe(surface.connect);
   });
 });

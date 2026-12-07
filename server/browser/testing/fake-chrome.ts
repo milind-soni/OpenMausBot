@@ -65,6 +65,10 @@ export class FakeChrome implements CdpTransport {
   readonly cookies: Array<Record<string, unknown>> = [];
   readonly window = { width: 1280, height: 720 + CHROME_HEIGHT };
   dpr = 2;
+  /** How many points under its real height a window reports, as a screen at a fractional scale rounds it. */
+  boundsUnder = 0;
+  /** CSS pixels a window's page shows past its reported height, as at a fractional screen scale. */
+  heightFraction = 0;
   /** Commands that never answer, to stand for a browser that hung. */
   hang: (method: string) => boolean = () => false;
   /** Milliseconds before a command answers, to stand for a slow page. */
@@ -222,7 +226,7 @@ export class FakeChrome implements CdpTransport {
       case "Browser.getWindowForTarget":
         return { windowId: 1 };
       case "Browser.getWindowBounds":
-        return { bounds: { left: 0, top: 0, width: this.window.width, height: this.window.height, windowState: "normal" } };
+        return { bounds: { left: 0, top: 0, width: this.window.width, height: this.window.height - this.boundsUnder, windowState: "normal" } };
       case "Browser.setWindowBounds": {
         const bounds = params.bounds as { width?: number; height?: number };
         if (bounds.width) this.window.width = Math.max(MIN_WIDTH, Math.round(bounds.width));
@@ -327,7 +331,8 @@ export class FakeChrome implements CdpTransport {
         setTimeout(() => this.#load(page, page.history[page.index]!, false, false), 1);
         return {};
       case "Page.getLayoutMetrics": {
-        const view = { pageX: 0, pageY: 0, clientWidth: viewport.width, clientHeight: viewport.height, scale: 1 };
+        const size = page.emulated ?? viewport;
+        const view = { pageX: 0, pageY: 0, clientWidth: size.width, clientHeight: size.height + (page.emulated ? 0 : this.heightFraction), scale: 1 };
         return { cssLayoutViewport: view, cssVisualViewport: view, cssContentSize: { width: viewport.width, height: 3000 } };
       }
       case "Page.captureScreenshot":

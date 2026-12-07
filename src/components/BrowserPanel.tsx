@@ -9,7 +9,6 @@ import { ChromeRow, type BrowserNav, type BrowserTab } from "./browser/ChromeRow
 import { ExtensionsMenu, extensionsOf, type BrowserExtension } from "./browser/ExtensionsMenu";
 import { MoreMenu } from "./browser/MoreMenu";
 import { PasskeyNotice } from "./browser/PasskeyNotice";
-import { useBrowserPageSize } from "./browser/page-size";
 import { StreamSurface, type StreamSurfaceHandle, type SurfaceConnect } from "./browser/StreamSurface";
 import { BrowserViewerPill, usePaneHold } from "./viewer-pill-host";
 import { createBrowserControl, startsInteraction, streamTransport, type BrowserControl, type BrowserTakeStatus } from "@/lib/browser-control";
@@ -53,6 +52,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const [fallback, setFallback] = useState(false);
   const stream = state.config?.browserEngine?.engine === "chrome" && !fallback;
   const [noDesktop, setNoDesktop] = useState(false);
+  const [desktopUp, setDesktopUp] = useState(false);
   const desktopView = stream && state.config?.browserEngine?.desktopView === true && !noDesktop;
   // The desktop app shows this browser natively over the page area; the stream underneath shows through any overlay.
   const paneMode = stream && state.config?.browserEngine?.pane === true && Boolean(window.ogb?.browserPane);
@@ -87,7 +87,6 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const panel = useRef<HTMLDivElement>(null);
   const footer = useRef<HTMLDivElement>(null);
   const pageArea = useRef<HTMLDivElement>(null);
-  const pageSize = useBrowserPageSize();
   const address = useRef<HTMLInputElement>(null);
   const surface = useRef<StreamSurfaceHandle>(null);
   const profilesDialog = useRef<HTMLDialogElement>(null);
@@ -154,15 +153,14 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
 
   const connect = useCallback<SurfaceConnect>((target, events) => {
     const scope: Record<string, string> = scopedThread ? { threadId: scopedThread } : {};
-    // The desktop view shows the page, so the stream beside it carries no pictures.
-    if (stream) return createPreviewStreamClient({ access: browserStreamAccess(bot.id, window.location, desktopView ? { ...scope, frames: "0" } : scope), ...target }, events);
+    if (stream) return createPreviewStreamClient({ access: browserStreamAccess(bot.id, window.location, scope), ...target }, events);
     const key = `${bot.id}\n${bot.browserProfile ?? ""}${scopedThread ? `\n${scopedThread}` : ""}`;
     if (resume.current.key !== key) resume.current = { key, viewer: "" };
     return createLiveStreamClient(bot.id, events, (body, viewerId) => api(withBrowserScope(`/api/bots/${encodeURIComponent(bot.id)}/browser/action`, scope), {
       // 120 s matches the server's browser requestTimeoutMs.
       method: "POST", body: JSON.stringify({ ...body, viewerId }), timeoutMs: 120_000,
     }), resume.current, scope, { width: target.width, height: target.height });
-  }, [bot.id, bot.browserProfile, scopedThread, stream, desktopView]);
+  }, [bot.id, bot.browserProfile, scopedThread, stream]);
 
   const interact = useCallback((input: PreviewStreamInput) => {
     if (controlRef.current?.controller === "another-viewer") {
@@ -357,9 +355,9 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
   const paneVisible = paneMode && shown && connected && !asleep && !heldElsewhere && !gone && !starting && !obscured && !control?.dialog;
   const paneShown = useRef(paneVisible);
   const placePane = useRef<() => void>(() => {});
-  // While the app shows the pane, the stream underneath sends no frames; it resumes as soon as the pane hides.
+  // While a desktop view covers the stream, it sends no frames.
   const [paneUp, setPaneUp] = useState(false);
-  const covered = paneVisible && paneUp;
+  const covered = (paneVisible && paneUp) || (desktopView && desktopUp);
   const coveredSent = useRef(false);
   useEffect(() => {
     if (!stream || (!covered && !coveredSent.current)) return;
@@ -405,11 +403,10 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
     {(error || (notReaching && connected)) && <div role="alert" className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline/30 px-3 py-2 text-[12px] text-danger"><span>{notReaching && connected ? t("browser.input.notReaching") : error}</span>{(!connected || notReaching) && <button className="shrink-0 underline" onClick={reconnect}>{t("browser.panel.reconnect")}</button>}</div>}
     {takeStatus === "stale" && <div role="status" className="shrink-0 border-b border-hairline/30 px-3 py-1.5 text-[12px] text-accent-text">{t("browser.control.stale", { name: bot.name })}</div>}
     {passkeyWall && passkeyDismissed !== nav.url && <PasskeyNotice wall={passkeyWall} botName={bot.name} onDismiss={() => setPasskeyDismissed(nav.url)} />}
-    <div ref={pageSize.ref} className="flex min-h-0 flex-1 items-center justify-center bg-inset/40">
-    <div ref={pageArea} data-browser-page {...(paneMode ? { "data-native-view-host": "" } : {})} style={pageSize.size ?? undefined} className={`relative flex min-h-0 min-w-0 flex-col overflow-hidden ${pageSize.size ? "" : "size-full"}`}>
+    <div ref={pageArea} data-browser-page {...(paneMode ? { "data-native-view-host": "" } : {})} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-inset/40">
       {shown ? (
         <StreamSurface
-          key={`${attempt}:${stream ? "stream" : "live"}:${bot.browserProfile ?? ""}${desktopView ? ":desktop" : ""}`}
+          key={`${attempt}:${stream ? "stream" : "live"}:${bot.browserProfile ?? ""}`}
           ref={surface}
           connect={connect}
           input={interact}
@@ -433,6 +430,7 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
             scope={scopedThread ? { threadId: scopedThread } : {}}
             controlling={you}
             label={t("browser.panel.pageLabel", { name: bot.name })}
+            onReadyChange={setDesktopUp}
             onUnavailable={() => setNoDesktop(true)}
           />
         </Suspense>
@@ -445,7 +443,6 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
             : gone ? <button type="button" className="rounded-lg border border-hairline px-3 py-1.5 text-[12px] text-ink hover:bg-inset" onClick={reconnect}>{t("browser.panel.reconnect")}</button> : null}
         </div>
       ) : null}
-    </div>
     </div>
     <div ref={footer} data-browser-footer className="relative z-20 shrink-0 border-t border-hairline/40">
     <ChromeRow

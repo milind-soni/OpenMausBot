@@ -64,7 +64,7 @@ describe("the v1 live view on the new browser", () => {
     const { open, backend } = setup();
     const { action } = await open("a", "local-owner", { width: 400, height: 750 });
     await sleep(30);
-    expect(backend.chrome.viewport).toEqual({ width: 1280, height: 2400 });
+    expect(backend.chrome.viewport).toEqual({ width: 500, height: 750 });
     expect(await action({ type: "resize", width: 1440, height: 819 })).toEqual({ ok: true });
     await sleep(30);
     expect(backend.chrome.viewport).toEqual({ width: 1440, height: 819 });

@@ -16,17 +16,6 @@ export const VIEWPORT_PRESETS = {
   phone: { width: 390, height: 844 },
 } as const;
 
-/** The standard page's width: a filled panel never makes the page narrower, so sites keep the desktop layout the bot knows. */
-export const DESKTOP_WIDTH = UNATTACHED_VIEWPORT.width;
-/** A filled page is at most this many times as tall as it is wide; a panel taller than that shows bands above and below it. */
-export const MAX_FILL_RATIO = 2;
-
-/** The page that fills a panel of `panel` CSS pixels when the viewer scales it to the panel: the panel's shape, at least a desktop wide. */
-export function fillPage(panel: { width: number; height: number }): { width: number; height: number } {
-  const width = Math.max(Math.round(panel.width), DESKTOP_WIDTH);
-  return { width, height: Math.min(Math.round(panel.height * width / panel.width), MAX_FILL_RATIO * width) };
-}
-
 export const fitsScreen = (size: { width: number; height: number }, limit: { width: number; height: number } | null) =>
   !limit || (size.width <= limit.width && size.height <= limit.height);
 
@@ -45,17 +34,12 @@ export type ViewportSetting =
 
 /**
  * The CSS size `setting` gives the page, `requested` being the panel size of the viewer that asked last, within `limit`,
- * the largest page the screen fits: with nobody watching, the standard size fitted to the screen; a filled panel gets
- * its own shape at a desktop's width, which the viewer scales to fill it, shown smaller by a window held to its screen
- * while that keeps it as wide as the standard page, and emulated otherwise; a set size is cut to fit.
+ * the largest page the screen fits: the standard page and fixed sizes respect the available screen. Fill uses the
+ * panel's CSS pixels, which the viewer can emulate when the native window cannot match them.
  */
 export function viewportFor(setting: ViewportSetting, requested: { width: number; height: number } | null, limit: { width: number; height: number } | null = null): { width: number; height: number } {
   if (setting.mode === "fill") {
-    const standard = fitPage({ ...UNATTACHED_VIEWPORT }, limit);
-    if (!requested) return standard;
-    const page = fillPage(requested);
-    const fitted = fitPage(page, limit);
-    return fitted.width >= standard.width ? fitted : page;
+    return requested ?? fitPage({ ...UNATTACHED_VIEWPORT }, limit);
   }
   const size = setting.mode === "fixed" ? { width: setting.width, height: setting.height } : presetSize(setting);
   if (!limit) return size;
@@ -69,3 +53,17 @@ function presetSize(setting: Extract<ViewportSetting, { mode: "preset" }>): { wi
 
 /** The CSS size a page of `size` lays out in at `zoom`, as Chrome zooms. */
 export const zoomedLayout = (size: { width: number; height: number }, zoom: number) => ({ width: Math.max(1, Math.round(size.width / zoom)), height: Math.max(1, Math.round(size.height / zoom)) });
+
+export function parseViewportSetting(value: unknown): ViewportSetting | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const setting = value as Record<string, unknown>;
+  if (setting.mode === "fill") return { mode: "fill" };
+  if (setting.mode === "preset" && typeof setting.preset === "string" && setting.preset in VIEWPORT_PRESETS) {
+    return { mode: "preset", preset: setting.preset as keyof typeof VIEWPORT_PRESETS, ...(setting.landscape === true ? { landscape: true } : {}) };
+  }
+  if (setting.mode === "fixed") {
+    const size = requestedSize(setting.width, setting.height);
+    return size ? { mode: "fixed", ...size } : null;
+  }
+  return null;
+}

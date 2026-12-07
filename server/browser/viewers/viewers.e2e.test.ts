@@ -88,46 +88,46 @@ suite("viewers of the new browser on real Chrome", () => {
   const pageSize = (target: BrowserTarget) => real.peek<[number, number, number]>(target, "[innerWidth, innerHeight, devicePixelRatio]");
   const same = (expected: unknown[]) => (actual: unknown[]) => JSON.stringify(actual) === JSON.stringify(expected);
 
-  it("fills the panel: the page takes the viewer's shape at a desktop's width, frames come at the screen's scale, and 1280x800 returns when it leaves", async () => {
+  it("fills the panel: the page takes the panel's size, frames come at the screen's scale, and 1280x800 returns when it leaves", async () => {
     const target = await opened();
     expect(await pageSize(target)).toEqual([1280, 800, 2]);
     const { viewer, frames } = await watch(target, { size: { width: 1600, height: 1000 } });
     await until(() => pageSize(target), same([1600, 1000, 2]));
     await until(() => frames.at(-1), (frame) => frame?.width === 3200 && frame.height === 2000);
     await viewer.input({ type: "resize", width: 1200, height: 900 });
-    await until(() => pageSize(target), same([1280, 960, 2]));
-    await until(() => frames.at(-1), (frame) => frame?.width === 2560 && frame.height === 1920);
+    await until(() => pageSize(target), same([1200, 900, 2]));
+    await until(() => frames.at(-1), (frame) => frame?.width === 2400 && frame.height === 1800);
     await viewer.close();
     await until(() => pageSize(target), same([1280, 800, 2]));
   }, hostTimeout(90_000));
 
-  it("follows the viewer that asked last, and a preset narrower than any window is emulated", async () => {
+  it("follows the viewer that asked last, emulates a preset narrower than any window, and fills the holder's panel after it", async () => {
     const target = await opened();
     const first = await watch(target, { size: { width: 1000, height: 700 } });
     const second = await watch(target, { size: { width: 1400, height: 900 } });
     await until(() => pageSize(target), same([1400, 900, 2]));
     await first.viewer.input({ type: "resize", width: 900, height: 600 });
-    await until(() => pageSize(target), same([1280, 853, 2]));
+    await until(() => pageSize(target), same([900, 600, 2]));
     await second.viewer.input({ type: "takeControl" });
     await second.viewer.input({ type: "viewport", setting: { mode: "preset", preset: "phone" } });
     await until(() => pageSize(target), same([390, 844, 2]));
     await second.viewer.input({ type: "viewport", setting: { mode: "fill" } });
-    await until(() => pageSize(target), same([1280, 853, 2]));
+    await until(() => pageSize(target), same([1400, 900, 2]));
     await second.viewer.input({ type: "releaseControl" });
     await first.viewer.close();
     await second.viewer.close();
   }, hostTimeout(90_000));
 
-  it("lays a tab that opens later out at a narrow panel's desktop page taller than the screen too, and leaves it so when the bot comes back", async () => {
+  it("lays a tab that opens later out at a narrow panel's size too, and leaves it so when the bot comes back", async () => {
     const target = await opened();
     const { viewer } = await watch(target, { size: { width: 400, height: 700 } });
-    await until(() => pageSize(target), same([1280, 2240, 2]));
+    await until(() => pageSize(target), same([400, 700, 2]));
     const windowWidth = await real.peek<number>(target, "outerWidth");
     expect(await real.peek<number>(target, "outerHeight")).toBeLessThanOrEqual(SCREEN.height);
     expect((await real.call(target, "agent_browser_tabs", { action: "new", url: page })).isError).toBeUndefined();
-    await until(() => pageSize(target), same([1280, 2240, 2]));
+    await until(() => pageSize(target), same([400, 700, 2]));
     expect((await real.call(target, "agent_browser_tabs", { action: "switch", tab: "t1" })).isError).toBeUndefined();
-    expect(await pageSize(target)).toEqual([1280, 2240, 2]);
+    expect(await pageSize(target)).toEqual([400, 700, 2]);
     expect(await real.peek<number>(target, "outerWidth")).toBe(windowWidth);
     await viewer.close();
   }, hostTimeout(90_000));
@@ -175,27 +175,27 @@ suite("viewers of the new browser on real Chrome", () => {
     expect(resized).not.toBeNull();
     await resized;
     expect(await until(() => real.peek<string | undefined>(target, "document.body.dataset.clicked"), (value) => value !== undefined)).toBe("a:1280x800");
-    await until(() => pageSize(target), same([1280, 2400, 2]));
+    await until(() => pageSize(target), same([400, 750, 2]));
     await viewer.close();
   }, hostTimeout(90_000));
 
-  it("lets the bot see, click, type and scroll a narrow panel's tall page as it is laid out, and the standard page once nobody watches", async () => {
+  it("lets the bot see, click, type and scroll a panel's page taller than the screen as it is laid out, and the standard page once nobody watches", async () => {
     const target = await opened(fx.page("/tall", TALL));
-    const { viewer } = await watch(target, { size: { width: 400, height: 750 } });
-    await until(() => pageSize(target), same([1280, 2400, 2]));
+    const { viewer } = await watch(target, { size: { width: 1000, height: 2100 } });
+    await until(() => pageSize(target), same([1000, 2100, 2]));
     const picture = await real.call(target, "agent_browser_screenshot");
-    // The viewport is 1280 CSS pixels wide less the scrollbar a platform with classic scrollbars draws.
-    const note = /(\d+)x1488 pixels: the (\d+)x2400 CSS-pixel viewport drawn at 0\.62, so divide x and y read off it by 0\.62/u.exec(real.text(picture));
+    // The viewport is 1000 CSS pixels wide less the scrollbar a platform with classic scrollbars draws.
+    const note = /(\d+)x1554 pixels: the (\d+)x2100 CSS-pixel viewport drawn at 0\.74, so divide x and y read off it by 0\.74/u.exec(real.text(picture));
     expect(note, real.text(picture)).not.toBeNull();
     const [width, region] = [Number(note![1]), Number(note![2])];
-    expect(width).toBe(Math.round(region * 0.62));
-    expect(pngSize(Buffer.from(picture.content.find((part) => part.type === "image")!.data!, "base64"))).toEqual({ width, height: 1488 });
-    // The Low button's middle, read off the picture at 434,1240, divided by the scale its answer gave.
-    expect((await real.call(target, "agent_browser_click", { x: 434 / 0.62, y: 1240 / 0.62 })).isError).toBeUndefined();
-    expect(await real.peek<string>(target, "document.title")).toBe("at 700,2000 on low of 1280x2400");
+    expect(width).toBe(Math.round(region * 0.74));
+    expect(pngSize(Buffer.from(picture.content.find((part) => part.type === "image")!.data!, "base64"))).toEqual({ width, height: 1554 });
+    // The Low button's middle, read off the picture at 518,1480, divided by the scale its answer gave.
+    expect((await real.call(target, "agent_browser_click", { x: 518 / 0.74, y: 1480 / 0.74 })).isError).toBeUndefined();
+    expect(await real.peek<string>(target, "document.title")).toBe("at 700,2000 on low of 1000x2100");
     const outside = await real.call(target, "agent_browser_click", { x: 700, y: 2500 });
     expect(outside.isError).toBe(true);
-    expect(real.text(outside)).toContain("outside the page's viewport, which is 1280x2400 CSS pixels now");
+    expect(real.text(outside)).toContain("outside the page's viewport, which is 1000x2100 CSS pixels now");
     const ref = /textbox "Field" \[ref=(e\d+)\]/u.exec(real.text(await real.call(target, "agent_browser_snapshot")))![1]!;
     expect((await real.call(target, "agent_browser_type", { ref, text: "typed low" })).isError).toBeUndefined();
     expect(await real.peek<string>(target, "document.getElementById('field').value")).toBe("typed low");
@@ -204,7 +204,7 @@ suite("viewers of the new browser on real Chrome", () => {
     let top = -1;
     await until(async () => { const before = top; top = await real.peek<number>(target, "Math.round(scrollY)"); return top > 0 && top === before; }, Boolean);
     expect((await real.call(target, "agent_browser_click", { x: 700, y: 2000 - top })).isError).toBeUndefined();
-    expect(await real.peek<string>(target, "document.title")).toBe(`at 700,${2000 - top} on low of 1280x2400`);
+    expect(await real.peek<string>(target, "document.title")).toBe(`at 700,${2000 - top} on low of 1000x2100`);
     await viewer.close();
     await until(() => pageSize(target), same([1280, 800, 2]));
     expect(real.text(await real.call(target, "agent_browser_screenshot"))).toMatch(/\d+x800 pixels, one per CSS pixel of the viewport/u);
@@ -235,7 +235,7 @@ suite("viewers of the new browser on real Chrome", () => {
 });
 
 suite("a bot's browser on a laptop's screen", () => {
-  it("never makes its window larger than the screen it reports, and fills a panel too large for it in the panel's shape", async () => {
+  it("never makes its window larger than the screen it reports, and lays a panel too large for it out at the panel's size", async () => {
     const screen: ScreenSpec = { width: 1512, height: 982, deviceScaleFactor: 2 };
     const fits = (size: { width: number; height: number }) => fitPage(size, pageLimit(screen));
     const fx = await FixtureServer.start();
@@ -258,9 +258,9 @@ suite("a bot's browser on a laptop's screen", () => {
         if (output.type === "frame") output.ack();
         else if (output.type === "viewport") viewports.push({ width: output.width, height: output.height });
       });
-      await showsWithin(fits({ width: 1600, height: 1000 }));
+      await showsWithin({ width: 1600, height: 1000 });
       await viewer.input({ type: "resize", width: 3000, height: 1800 });
-      await showsWithin(fits({ width: 3000, height: 1800 }));
+      await showsWithin({ width: 3000, height: 1800 });
       await viewer.input({ type: "takeControl" });
       await viewer.input({ type: "viewport", setting: { mode: "preset", preset: "tablet" } });
       await showsWithin({ width: 820, height: pageLimit(screen).height });

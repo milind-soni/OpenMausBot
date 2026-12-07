@@ -53,7 +53,8 @@ export type SurfaceConnect = (
   events: PreviewStreamEvents,
 ) => PreviewStreamClient;
 
-const RESIZE_THROTTLE_MS = 150;
+const RESIZE_THROTTLE_MS = 75;
+const FRAME_CAP_SETTLE_MS = 100;
 // A recent probe answer near a new tap stands in for that tap's own answer, which on a slow link arrives after the tap ends.
 const PROBE_REUSE_PX = 24;
 const PROBE_REUSE_MS = 10_000;
@@ -377,7 +378,7 @@ export function StreamSurface(props: {
       // Outgrowing the cap restarts the screencast, so grow it once the size settles rather than on every throttled
       // resize of a drag.
       if (capTimer !== null) clearTimeout(capTimer);
-      capTimer = setTimeout(growCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
+      capTimer = setTimeout(growCap, previous === null ? 0 : FRAME_CAP_SETTLE_MS);
     };
     const observer = new ResizeObserver(() => {
       // A pending measure reads the latest size when it fires, so a drag resizes the page at most every
@@ -386,7 +387,20 @@ export function StreamSurface(props: {
       timer = setTimeout(measure, sizeRef.current === null ? 0 : RESIZE_THROTTLE_MS);
     });
     observer.observe(element);
+    // A window moved to a denser screen keeps its CSS size, so no resize reports that its frames need more pixels.
+    let density: MediaQueryList | null = null;
+    const densityChanged = () => {
+      watchDensity();
+      growCap();
+    };
+    const watchDensity = () => {
+      density?.removeEventListener("change", densityChanged);
+      density = typeof window.matchMedia === "function" ? window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`) : null;
+      density?.addEventListener("change", densityChanged);
+    };
+    watchDensity();
     return () => {
+      density?.removeEventListener("change", densityChanged);
       observer.disconnect();
       if (timer !== null) clearTimeout(timer);
       if (capTimer !== null) clearTimeout(capTimer);

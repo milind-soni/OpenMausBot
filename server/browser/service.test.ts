@@ -116,12 +116,12 @@ describe("the bots' browser tools", () => {
     const { service, call, text, target, backend } = setup();
     await call("agent_browser_open", { url: "https://example.com/swap" });
     expect(text(await call("agent_browser_screenshot"))).toContain("Screenshot of t1: \"Swap\" at https://example.com/swap, 1280x800 pixels, one per CSS pixel of the viewport");
-    const viewer = await service.attachViewer(target, { owner: "local-owner", canOperate: true, maxWidth: 800, maxHeight: 1500, size: { width: 400, height: 750 } }, (output) => {
+    const viewer = await service.attachViewer(target, { owner: "local-owner", canOperate: true, maxWidth: 2000, maxHeight: 4200, size: { width: 1000, height: 2100 } }, (output) => {
       if (output.type === "frame") output.ack();
     });
     await sleep(20);
-    expect(backend.chrome.viewport).toEqual({ width: 1280, height: 2400 });
-    expect(text(await call("agent_browser_screenshot"))).toContain("794x1488 pixels: the 1280x2400 CSS-pixel viewport drawn at 0.62, so divide x and y read off it by 0.62");
+    expect(backend.chrome.viewport).toEqual({ width: 1000, height: 2100 });
+    expect(text(await call("agent_browser_screenshot"))).toContain("740x1554 pixels: the 1000x2100 CSS-pixel viewport drawn at 0.74, so divide x and y read off it by 0.74");
     expect(text(await call("agent_browser_click", { x: 200, y: 2000 }))).toContain("Clicked 200,2000.");
     await viewer.close();
     await sleep(20);
