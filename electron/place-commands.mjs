@@ -28,17 +28,19 @@ const request = { cache: "no-store", redirect: "error" };
  *   cloudOf(environmentId: string): { on: boolean, cloud: string | null } | null,
  *   cloud(): { origin: string | null, asleep: boolean, signedOut?: boolean },
  *   awake(): Promise<boolean>,
+ *   cloudId(): string | null,
  *   log?(line: string): void,
  *   now?(): number,
  * }} deps `fetch`: this window's own requests, with its sign-ins. `servers()`: the servers this computer's link to holds
  * and asks now (own-server-links.mjs `ready`). `cloudOf(id)`: what that server said last of its link to My Cloud, with
  * the Cloud's identity there (server-cloud-links.mjs `status`). `cloud()`: My Cloud as the person has it now. `awake()`:
- * the Admin said just now that My Cloud is awake (its word on sleep lags, and any request would wake it).
+ * the Admin said just now that My Cloud is awake (its word on sleep lags, and any request would wake it). `cloudId()`: My
+ * Cloud's identity as this computer's own link to it holds it, null while there is none.
  */
 /** What every switch said is shown again, unasked, for this long: a page asks each time it is drawn or focused. */
 export const COMMANDS_FRESH_MS = 20_000;
 
-export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud, awake, log = () => {}, now = Date.now }) {
+export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud, awake, cloudId, log = () => {}, now = Date.now }) {
   const answer = async (origin, method, payload) => {
     try {
       const response = await fetchImpl(`${origin}${COMMANDS}`, { ...request, method, credentials: "include", signal: AbortSignal.timeout(20_000),
@@ -72,11 +74,15 @@ export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud,
     return answer(mine.origin, method, payload);
   }
   const stateOf = (status) => (status === 200 ? "ready" : status === -1 ? "asleep" : status === 404 ? "outdated" : status === 401 || status === 403 ? "refused" : "unreached");
-  /** The servers that link My Cloud now, each with the Cloud's identity there. */
-  const pairs = () => servers().flatMap((server) => {
-    const there = cloudOf(server.environmentId);
-    return KEY.test(server.key) && there?.on && typeof there.cloud === "string" && there.cloud ? [{ server, cloudId: there.cloud }] : [];
-  });
+  /** The servers that link My Cloud now, each with the Cloud's identity there. Security: only where that is the My Cloud
+   * this computer's own link proved; a server that says it links another place has no switch, and nothing is set there. */
+  const pairs = () => {
+    const mine = cloudId();
+    return mine ? servers().flatMap((server) => {
+      const there = cloudOf(server.environmentId);
+      return KEY.test(server.key) && there?.on && there.cloud === mine ? [{ server, cloudId: mine }] : [];
+    }) : [];
+  };
   /** A place's grant as the place keeping it listed it: on, off, or null when it does not list that place. */
   const granted = (places, id, kind) => { const one = places?.find((place) => place.id === id && place.kind === kind); return one ? one.on === true : null; };
 

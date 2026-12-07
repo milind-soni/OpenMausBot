@@ -101,7 +101,7 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
   let saidLinks = "";
   const placeCommands = serverLinks && cloudLinks ? createPlaceCommands({ fetch: fetchImpl, servers: () => serverLinks.ready(), cloudOf: (id) => cloudLinks.status(id), cloud,
     // Asked of the Admin each time, not of the link's own minute: Settings reads at most every COMMANDS_FRESH_MS.
-    awake: async () => !cloud().asleep && (!powerChecked || await powerChecked()) && !cloud().asleep, log, now }) : null;
+    awake: async () => !cloud().asleep && (!powerChecked || await powerChecked()) && !cloud().asleep, cloudId: () => linkedTo()?.id ?? null, log, now }) : null;
 
   async function pair() {
     const mine = cloud();

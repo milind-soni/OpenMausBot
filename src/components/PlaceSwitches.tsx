@@ -37,7 +37,7 @@ export function PlaceSwitches({ together, linking = false }: { together: PlacesT
   return <><SettingsGroup block="together">
     <SettingsRows>
       <div data-places-together={together.on ? "on" : "off"} className="contents">
-        <SettingRow title={t("places.switch.title")} subtitle={`${t(linking ? "places.switch.lineTogether" : "places.switch.line", { places: placeNames(together.on ? together.places : undefined) })} ${t("together.switch.commandsAll")}`}
+        <SettingRow title={t("places.switch.title")} subtitle={`${t(linking ? "places.switch.lineTogether" : "places.switch.line", { places: placeNames(together.on ? together.places : undefined) })}${linking && advanced && together.on ? "" : ` ${t("together.switch.commandsAll")}`}`}
           message={failed ? failedLine() : undefined}>
           <Switch checked={together.on} disabled={busy} aria-label={t("places.switch.title")} onClick={turn} />
         </SettingRow>

@@ -20,6 +20,7 @@ export function createPlaceCommands(deps: {
   cloudOf(environmentId: string): { on: boolean; cloud: string | null } | null;
   cloud(): { origin: string | null; asleep: boolean; signedOut?: boolean };
   awake(): Promise<boolean>;
+  cloudId(): string | null;
   log?(line: string): void;
   now?(): number;
 }): PlaceCommands;

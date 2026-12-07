@@ -590,3 +590,21 @@ test("My Cloud's switches are read only once the Admin said just now that it is 
   await between.set(KEY_A, "cloud", true);
   assert.equal((await between.read()).find((one) => one.to === "cloud").on, true);
 });
+
+test("a server that says it links a Cloud other than the My Cloud this computer's link proved has no commands switch, and nothing is set there", async (t) => {
+  const h = harness({ cloud: CLOUD, servers: { [SERVER]: { environmentId: ID_A, dial: { on: false }, grants: {} } } });
+  h.the.cloudGrants = {};
+  t.after(() => h.main.close());
+  for (let i = 0; i < 3; i += 1) { await h.look(); h.the.clock += 2 * 60_000; }
+  assert.equal((await h.main.commands().read()).length, 2);
+  // The server now names another place as its Cloud.
+  h.the.servers[SERVER].dial = { ...h.the.servers[SERVER].dial, place: { id: "another-cloud", name: "My Cloud" } };
+  await h.look();
+  h.the.clock += 2 * 60_000;
+  h.asked.length = 0;
+  assert.deepEqual(await h.main.commands().read(), []);
+  await assert.rejects(h.main.commands().set("cloud", KEY_A, true), /does not work with My Cloud/);
+  await assert.rejects(h.main.commands().set(KEY_A, "cloud", true), /does not work with My Cloud/);
+  assert.deepEqual(h.asked.filter((call) => call.path === "/api/bot-link/commands"), []);
+  assert.deepEqual([h.the.servers[SERVER].grants, h.the.cloudGrants], [{}, {}]);
+});

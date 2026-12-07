@@ -79,6 +79,19 @@ it("Simple: one switch only, whose line says the places' bots hand each other wo
   expect(all("[data-place-switch]")).toEqual([]);
   expect(q("[data-settings-block=place-commands]")).toBeNull();
   expect(page.commandsBetween).not.toHaveBeenCalled();
+  expect(q("[data-places-together]")!.textContent, "Simple has no switch of its own for the Clouds' commands, so the one switch still says it").toContain("your Clouds' bots run commands on this computer");
+});
+
+it("Advanced: the one switch's line leaves the Clouds' commands to their own switch below it; off, it still says turning it on lends them", async () => {
+  setAdvancedMode(true);
+  await render(true, true);
+  expect(q("[data-places-together]")!.textContent).not.toContain("run commands on this computer");
+  expect(q("[data-place-commands='cloud>computer']")).not.toBeNull();
+  said = { v: 1, available: true, on: false, here: "computer", other: null, commands: false };
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render(true, true);
+  expect(q("[data-places-together]")!.textContent).toContain("your Clouds' bots run commands on this computer");
 });
 
 it("Advanced: each server's line says how it works with the others, then which places may run commands on which", async () => {
@@ -99,7 +112,7 @@ it("Advanced: turning one on asks first, in its row, in one sentence; only Allow
   const row = `[data-place-commands='cloud>${MINI}']`;
   await click(`${row} [role=switch]`);
   expect(page.setCommandsBetween).not.toHaveBeenCalled();
-  expect(q(`${row} [data-place-commands-ask]`)!.textContent).toContain("My Cloud's bots will be able to run any command on Mac mini as you, including changing or deleting files there.");
+  expect(q(`${row} [data-place-commands-ask]`)!.textContent).toContain("My Cloud's bots will be able to run any command on Mac mini as you, change or delete files there, and act in your connected apps there.");
   expect(q(`${row} [role=switch]`)!.getAttribute("aria-checked"), "still off while it asks").toBe("false");
   expect(all("[data-place-commands-ask]")).toHaveLength(1);
   // Cancel leaves it off.
@@ -127,7 +140,7 @@ it("Advanced: the Clouds' own switch for this computer asks the same way, in its
   await click(`${row} [role=switch]`);
   expect(page.setCommandsBetween).not.toHaveBeenCalled();
   expect(page.setCommands, "never lending's own native question").not.toHaveBeenCalled();
-  expect(q(`${row} [data-place-commands-ask]`)!.textContent).toContain("Your Clouds' bots will be able to run any command on this computer as you, including changing or deleting any of your files.");
+  expect(q(`${row} [data-place-commands-ask]`)!.textContent).toContain("Your Clouds' bots will be able to run any command on this computer as you, change or delete any of your files, and act in your connected apps here.");
   await click(`${row} [data-place-commands-allow]`);
   expect(page.setCommandsBetween.mock.calls).toEqual([["cloud", "computer", true]]);
   expect(page.setCommands).not.toHaveBeenCalled();
