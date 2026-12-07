@@ -15,6 +15,11 @@
 // Who may ask: only the app's own window, by the desktop capability Chromium adds to its requests below JavaScript, from
 // this server's own page (the same proof request-auth.ts asks of a change). A shell, a phone, a remote session, a bot's
 // browser or another site never reaches My Cloud through here, reads included.
+//
+// A bot on a server of the person's own (`s<8 hex>:<id>`) goes the same way, through the same routes and no more.
+// Security: this server cannot tell whose a server is; the desktop app can (electron/own-places.mjs), and a server's
+// key is forwarded only while main has handed this process a session for it over the private port. Any other key is
+// answered here and never forwarded.
 import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
@@ -25,9 +30,6 @@ import { userError, type UserErrorKey } from "../user-errors.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
 import { placeModels } from "./place-models.ts";
 
-/** The places this server takes a session for. Security: an own server's key is refused until this server can tell
- * that server is the person's own; whatever names one is answered here and never forwarded. */
-const ACCEPTED: ReadonlySet<PlaceKey> = new Set([CLOUD_PLACE]);
 const OWNER_HEADER = "x-openmausbot-desktop-owner";
 const CLOUD_POWER_HEADER = "x-omb-cloud-power";
 const BACKGROUND_HEADER = "x-omb-background";
@@ -82,7 +84,16 @@ const ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
  * routines, settings, notifications, queues) is never this page's to apply. */
 const BOT_FRAMES = new Set(["message", "message.patch", "thread"]);
 
-export interface PlaceSession { origin: string; token: string }
+/** `name`: what the person calls a server of their own, for the words of a refusal. My Cloud has none. */
+export interface PlaceSession { origin: string; token: string; name?: string }
+
+/** A refusal's words for a place that has a name of its own. */
+const NAMED: Partial<Record<UserErrorKey, UserErrorKey>> = {
+  "serverError.place.unsupported": "serverError.place.unsupportedAt",
+  "serverError.place.offline": "serverError.place.offlineAt",
+  "serverError.place.signIn": "serverError.place.signInAt",
+};
+const NAME_MAX = 80;
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -135,7 +146,8 @@ export function parsePlaceSession(message: unknown): PlaceSession | null | undef
   let origin: URL;
   try { origin = new URL(message.origin); } catch { return undefined; }
   if ((origin.protocol !== "https:" && origin.protocol !== "http:") || origin.origin !== message.origin) return undefined;
-  return { origin: origin.origin, token: message.token };
+  const name = message.place !== CLOUD_PLACE && typeof message.name === "string" ? message.name.trim().slice(0, NAME_MAX) : "";
+  return { origin: origin.origin, token: message.token, ...(name ? { name } : {}) };
 }
 
 /** The one My Cloud stream frame, if this page applies it for the bot `own` (My Cloud's id), with the conversations it
@@ -253,6 +265,9 @@ export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerat
  */
 export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch, requestMs = REQUEST_MS, idleMs = IDLE_MS }: { fetch?: Fetch; requestMs?: number; idleMs?: number } = {}) {
   const sessions = new Map<PlaceKey, PlaceSession>();
+  /** Each server's name as main last gave it, kept past its session: a conversation still on screen after the session
+   * went is told about that server, never about My Cloud. */
+  const names = new Map<PlaceKey, string>();
   /** Every live stream open on a place's session: a new session, or none, ends them all at once. */
   const streams = new Map<PlaceKey, Set<AbortController>>();
   let ownerToken: string | null = null;
@@ -266,12 +281,24 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
   };
   const recall = (place: PlaceKey) => (name: string) => files.get(place)?.get(name);
 
+  /** A server answered that the session is no longer good there (the person signed out, or removed the device): it is
+   * dropped here at once, with its streams, and never sent again. Main opens a new one on the page's next ask. */
+  const spent = (place: PlaceKey, own: PlaceSession, upstream: Response): void => {
+    if (upstream.status !== 401 || place === CLOUD_PLACE || sessions.get(place) !== own) return;
+    for (const stop of streams.get(place) ?? []) stop.abort();
+    sessions.delete(place);
+    files.delete(place);
+  };
+
   /** The app's own window, from this server's own page: the only caller anything here answers. */
   const ownWindow = ({ req, auth }: Pick<RouteContext, "req" | "auth">): boolean =>
     auth.kind === "loopback" && auth.trust !== "service" && auth.companionDevice === undefined && ownerToken !== null
       && sameToken(req.headers[OWNER_HEADER], ownerToken) && fromOwnPage(req);
 
-  const refuse = (res: ServerResponse, json: RouteContext["json"], status: number, key: UserErrorKey, code: string) => json(res, status, { ...userError(key), code });
+  const refuse = (res: ServerResponse, json: RouteContext["json"], status: number, key: UserErrorKey, code: string, place?: PlaceKey) => {
+    const name = place ? names.get(place) : undefined, named = name ? NAMED[key] : undefined;
+    return json(res, status, { ...(named ? userError(named, { place: name! }) : userError(key)), code });
+  };
 
   /** My Cloud's answer in this page's terms. Its sleeping, sign-in and limit answers are said as My Cloud's, so this
    * page never takes them for its own server going to sleep, its own sign-in ending or its own bot limit. */
@@ -279,18 +306,18 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     const { res, json } = ctx;
     if (upstream.status === 503 && upstream.headers.get(CLOUD_POWER_HEADER) === "asleep") {
       await upstream.body?.cancel().catch(() => {});
-      return refuse(res, json, 503, "serverError.place.asleep", "place_asleep");
+      return refuse(res, json, 503, "serverError.place.asleep", "place_asleep", place);
     }
     if (upstream.status === 401) {
       await upstream.body?.cancel().catch(() => {});
-      return refuse(res, json, 502, "serverError.place.signIn", "place_signin");
+      return refuse(res, json, 502, "serverError.place.signIn", "place_signin", place);
     }
     const type = upstream.headers.get("content-type") ?? "";
     if (bytes) return answerBytes(ctx, place, upstream, idle);
     if (/^application\/json\b/i.test(type) || !upstream.ok) {
       let body: unknown = null;
       try { body = await upstream.json(); } catch { body = null; }
-      if (!upstream.ok && !record(body)) return refuse(res, json, upstream.status === 404 ? 404 : 502, "serverError.place.unsupported", "place_unsupported");
+      if (!upstream.ok && !record(body)) return refuse(res, json, upstream.status === 404 ? 404 : 502, "serverError.place.unsupported", "place_unsupported", place);
       const placed = intoPlace(body, remember(place), place);
       if (!upstream.ok && record(placed)) {
         // A refusal of My Cloud's is passed on in its words, never as one of this server's own kinds.
@@ -331,7 +358,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     let body: string | undefined;
     if (method !== "GET" && method !== "HEAD") {
       const type = String(req.headers["content-type"] ?? "");
-      if (type && !/^application\/json\b/i.test(type)) { req.resume(); return refuse(res, json, 415, "serverError.place.unsupported", "place_unsupported"); }
+      if (type && !/^application\/json\b/i.test(type)) { req.resume(); return refuse(res, json, 415, "serverError.place.unsupported", "place_unsupported", place); }
       let parsed: unknown;
       try { parsed = await readBody(req, BODY_MAX); } catch (error) { return json(res, (error as { status?: number }).status ?? 400, { error: (error as Error).message }); }
       body = JSON.stringify(outOfPlace(parsed, recall(place), place));
@@ -362,11 +389,12 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       clearTimeout(timer);
       res.off("close", gone);
       if (res.headersSent || res.destroyed) return;
-      return refuse(res, json, 502, "serverError.place.offline", "place_offline");
+      return refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     }
     if (bytes) idle();
+    spent(place, own, upstream);
     try { await answer(ctx, place, upstream, bytes, idle); } catch {
-      if (!res.headersSent) refuse(res, json, 502, "serverError.place.offline", "place_offline"); else res.destroy();
+      if (!res.headersSent) refuse(res, json, 502, "serverError.place.offline", "place_offline", place); else res.destroy();
     } finally { clearTimeout(timer); res.off("close", gone); }
   }
 
@@ -383,11 +411,12 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
         redirect: "error", cache: "no-store", signal: stop.signal,
         headers: { accept: "application/json", authorization: `Bearer ${own.token}`, ...(req.headers[BACKGROUND_HEADER] ? { [BACKGROUND_HEADER]: "1" } : {}) },
       });
+      spent(place, own, upstream);
       if (!upstream.ok) return await answer(ctx, place, upstream);
       const listed = placeModels(await upstream.json().catch(() => null));
-      return listed ? json(res, 200, listed) : refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported");
+      return listed ? json(res, 200, listed) : refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
     } catch {
-      if (!res.headersSent && !res.destroyed) refuse(res, json, 502, "serverError.place.offline", "place_offline");
+      if (!res.headersSent && !res.destroyed) refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     } finally { clearTimeout(timer); res.off("close", gone); }
   }
 
@@ -412,11 +441,11 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     try {
       seed = await fetchImpl(`${own.origin}/api/bots/${encodeURIComponent(bot)}?messages=0`, { redirect: "error", cache: "no-store", signal: AbortSignal.any([stop.signal, AbortSignal.timeout(REQUEST_MS)]), headers: { ...headers, accept: "application/json" } });
     } catch {
-      return stop.signal.aborted ? undefined : refuse(res, json, 502, "serverError.place.offline", "place_offline");
+      return stop.signal.aborted ? undefined : refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     }
-    if (!seed.ok) return answer(ctx, place, seed);
+    if (!seed.ok) { const refused = answer(ctx, place, seed); spent(place, own, seed); return refused; }
     const seeded = await seed.json().catch(() => null) as { bot?: Record<string, unknown> } | null;
-    if (!record(seeded?.bot)) return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported");
+    if (!record(seeded?.bot)) return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
     learnThreads(seeded.bot, threads);
     const since = url.searchParams.get("since") ?? (typeof req.headers["last-event-id"] === "string" ? req.headers["last-event-id"] : null);
     const query = new URLSearchParams({ window: "1", frames: "thread", screens: "off", ...(since ? { since } : {}) });
@@ -424,12 +453,12 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     try {
       upstream = await fetchImpl(`${own.origin}/api/events?${query}`, { redirect: "error", cache: "no-store", signal: stop.signal, headers: { ...headers, accept: "text/event-stream" } });
     } catch {
-      return stop.signal.aborted ? undefined : refuse(res, json, 502, "serverError.place.offline", "place_offline");
+      return stop.signal.aborted ? undefined : refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     }
     if (!upstream.ok || !upstream.body || !/^text\/event-stream\b/i.test(upstream.headers.get("content-type") ?? "")) {
-      if (!upstream.ok) return answer(ctx, place, upstream);
+      if (!upstream.ok) { const refused = answer(ctx, place, upstream); spent(place, own, upstream); return refused; }
       await upstream.body?.cancel().catch(() => {});
-      return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported");
+      return refuse(res, json, 502, "serverError.place.unsupported", "place_unsupported", place);
     }
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" });
     res.flushHeaders();
@@ -456,22 +485,25 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (placed === "") { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     if (!ownWindow(ctx)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     const place = events ?? listing ?? placed!.place;
-    if (!ACCEPTED.has(place)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     const session = sessions.get(place);
+    // My Cloud without a session is one main has not opened yet. A server's key without one is no place this server
+    // knows: main never said it is the person's own.
+    if (!session && place !== CLOUD_PLACE) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
     if (!session) { ctx.req.resume(); return refuse(res, json, 503, "serverError.place.offline", "place_closed"); }
     if (events) return method === "GET" ? stream(ctx, place, session) : json(res, 405, { error: "Use GET." });
     if (listing) { if (method !== "GET") ctx.req.resume(); return method === "GET" ? models(ctx, place, session) : json(res, 405, { error: "Use GET." }); }
-    if (!allowed(method, placed!.path)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
+    if (!allowed(method, placed!.path)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
     return forward(ctx, place, session, placed!.path);
   };
 
   return {
     route,
-    /** False, and nothing kept, for a place this server takes no session for. */
+    /** Main's alone to call (the private port). False, and nothing kept, for anything that is not a place's key. */
     setSession(next: PlaceSession | null, place: unknown = CLOUD_PLACE): boolean {
-      if (!isPlaceKey(place) || !ACCEPTED.has(place)) return false;
+      if (!isPlaceKey(place)) return false;
       const session = sessions.get(place);
       if (session && (next?.token !== session.token || next?.origin !== session.origin)) for (const stop of streams.get(place) ?? []) stop.abort();
+      if (next?.name) names.set(place, next.name);
       if (next) sessions.set(place, next);
       else { sessions.delete(place); files.delete(place); }
       return true;

@@ -3,6 +3,7 @@ import { approvalModeFor, type ApprovalMode } from "../shared/approval-mode.ts";
 import { runsOnce } from "../shared/limit-reset.ts";
 import { cleanAttachments, cleanTimeoutMinutes } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
+import { cleanRoutineBots } from "./routine-lanes.ts";
 import { loadChecks, loadModelSelection } from "./routine-load.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
 import type { ModelSelection } from "../shared/wire.ts";
@@ -98,11 +99,14 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   if (input.deliver != null && (input.deliver !== "brief" || target !== "bot")) throw userErrorThrown("serverError.routine.deliver");
   if (input.computer != null && !routineComputer(input.computer, { target: "bot", runOn: "maus" })) throw new Error("Choose a computer for this routine");
   const computer = routineComputer(input.computer, { target, runOn });
+  const botIds = cleanRoutineBots(botId, input.botIds);
+  if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || input.modelSelection != null || runsOnce(schedule) || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
   return {
     name,
     prompt,
     target,
     botId,
+    ...(botIds ? { botIds } : {}),
     groupId: target === "room-goal" && groupId ? groupId : undefined,
     runOn,
     ...(useLentComputer ? { useLentComputer: true as const } : {}),
