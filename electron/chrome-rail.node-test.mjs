@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, RAIL_OFFER_GRACE_MS, createChromeRail } from "./chrome-rail.mjs";
+import { THEME_COLOR_ROLES } from "../shared/theme-tokens.ts";
+import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, createChromeRail, readLook } from "./chrome-rail.mjs";
 import { TRAFFIC_LIGHTS } from "./window-chrome.mjs";
 
 const RAIL = "http://127.0.0.1:8799/rail";
@@ -41,11 +42,13 @@ function world({ wanted = true, hidden = false, frame = true, openComputer = nul
   const prefs = { railHidden: () => state.hidden, setRailHidden: (value) => { state.hidden = value; }, windowFrame: () => frame };
   const rail = createChromeRail({ createView, preload: "/app/preload.cjs", args: () => ["--omb-local-origin=http://127.0.0.1:8799", "--omb-company-desktop=1"], url: () => RAIL,
     wanted: () => state.wanted, prefs: () => prefs, changed: () => { state.changes++; }, openComputer });
-  const handlers = new Map();
-  rail.install({ handle: (channel, handler) => handlers.set(channel, handler) });
+  const handlers = new Map(), listeners = new Map();
+  rail.install({ handle: (channel, handler) => handlers.set(channel, handler), on: (channel, listener) => listeners.set(channel, listener) });
   /** The page beside the rail asks, from its main frame. */
   const ask = (channel, ...values) => handlers.get(channel)({ sender: page, senderFrame: page.mainFrame }, ...values);
-  return { rail, win, page, children, made, state, handlers, ask, settle: () => new Promise((resolve) => setImmediate(resolve)) };
+  /** A page says something without waiting for an answer: the page beside the rail unless another is named. */
+  const say = (channel, value, from = { sender: page, senderFrame: page.mainFrame }) => listeners.get(channel)(from, value);
+  return { rail, win, page, children, made, state, handlers, ask, say, settle: () => new Promise((resolve) => setImmediate(resolve)) };
 }
 
 test("two places or more: the rail's own page in a view at the window's left edge, and the page beside it moves over", async () => {
@@ -227,13 +230,51 @@ test("a rail's page that loads after the page beside said its skin still wears i
   const w = world();
   w.rail.attach(w.win);
   w.rail.refresh();
-  const skins = () => w.made[0].webContents.sent.filter(([channel]) => channel === "rail:skin").map(([, value]) => value);
+  const looks = () => w.made[0].webContents.sent.filter(([channel]) => channel === "rail:look").map(([, value]) => value);
   w.made[0].webContents.emit("did-finish-load");
-  assert.deepEqual(skins(), [], "nothing said yet: the rail keeps its own skin");
+  assert.deepEqual(looks(), [], "nothing said yet: the rail keeps its own skin");
   w.rail.wearSkin("graphite");
-  assert.deepEqual(skins(), ["graphite"], "told at once");
+  assert.deepEqual(looks(), [{ skin: "graphite", paint: {} }], "told at once");
   w.made[0].webContents.emit("did-finish-load");
-  assert.deepEqual(skins(), ["graphite", "graphite"], "and again when its page loads again");
+  assert.deepEqual(looks().at(-1), { skin: "graphite", paint: {} }, "and again when its page loads again");
+});
+
+test("the rail wears the whole look the page beside tells, theme and all, until that page's next document", () => {
+  const w = world();
+  w.rail.attach(w.win);
+  w.rail.refresh();
+  const looks = () => w.made[0].webContents.sent.filter(([channel]) => channel === "rail:look").map(([, value]) => value);
+  const themed = { skin: "midnight", paint: { "--color-frame": "#101418", "--color-ink": "rgb(236 238 240)", "--font-sans": "\"Inter\", sans-serif" } };
+  w.say("rail:look", themed);
+  assert.deepEqual(looks(), [themed]);
+  w.rail.wearSkin("atelier");
+  assert.deepEqual(looks().at(-1), themed, "that page's chosen skin never paints over the theme it wears");
+  const other = Object.assign(new EventEmitter(), { mainFrame: {} });
+  w.say("rail:look", { skin: "atelier", paint: {} }, { sender: other, senderFrame: other.mainFrame });
+  assert.deepEqual(looks().at(-1), themed, "another window's look isn't the rail's");
+  w.page.emit("did-navigate");
+  assert.deepEqual(looks().at(-1), { skin: "atelier", paint: {} }, "the next document's look is its own: the last one's theme goes at once");
+  w.rail.wearSkin("lagoon");
+  assert.deepEqual(looks().at(-1), { skin: "lagoon", paint: {} }, "an older release's document tells its skin alone");
+  w.win.emit("closed");
+  const again = appWindow();
+  w.rail.attach(again.win);
+  w.rail.refresh();
+  w.made[1].webContents.emit("did-finish-load");
+  assert.deepEqual(w.made[1].webContents.sent.filter(([channel]) => channel === "rail:look"), [], "a window opened again hears its own page's look, not the last window's");
+});
+
+test("a look carries a known skin and only what a theme may paint, by a theme file's own rules", () => {
+  assert.deepEqual(LOOK_COLOR_ROLES, THEME_COLOR_ROLES, "the same colour roles a theme has");
+  assert.deepEqual(readLook({ skin: "lagoon" }), { skin: "lagoon", paint: {} });
+  const font = `"${"Long Family ".repeat(20)}", sans-serif`;
+  const paint = { "--color-frame": "oklch(0.97 0.01 90)", "--code-color-scheme": "light", "--tracking-ui": "0", "--font-sans": font };
+  assert.deepEqual(readLook({ skin: "lagoon", paint }), { skin: "lagoon", paint }, "a font as long as a theme allows");
+  for (const bad of [null, "midnight", { skin: "nope" }, { skin: "lagoon", paint: { color: "red" } }, { skin: "lagoon", paint: { "--color-sidebar-x": "red" } },
+    { skin: "lagoon", paint: { "--color-ink": "red; background: blue" } }, { skin: "lagoon", paint: { "--color-ink": "url(https://example.com/a)" } },
+    { skin: "lagoon", paint: { "--color-ink": "image-set(\"https://example.com/a\" 1x)" } }, { skin: "lagoon", paint: { "--color-ink": 3 } },
+    { skin: "lagoon", paint: { "--font-sans": "a{}" } }, { skin: "lagoon", paint: { "--code-color-scheme": "auto" } }])
+    assert.equal(readLook(bad), null, JSON.stringify(bad));
 });
 
 test("the traffic lights sit in the frame's top bar beside a page that draws it, and go back where an older release left room for them", (t) => {
@@ -311,7 +352,7 @@ test("main's own wiring: the choice is this desktop's, and the pages hear the ra
     path: { join: (...parts) => parts.join("/") }, __dirname: "/app", slog: () => {}, desktopCompanionRendererArguments: () => [],
     app: { isPackaged: true, getVersion: () => "0.1.133" }, desktopRemoteAccess: null, rendererOrigin: () => "http://127.0.0.1:8799", serverReady: true,
     railList: () => [{ id: "local" }, { id: "home" }], desktopPrefs: { railHidden: () => kept.hidden, setRailHidden: (hidden) => { kept.hidden = hidden; } },
-    rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, placesTogether: { railCovered: () => false } });
+    rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), on: () => {} }, placesTogether: { railCovered: () => false } });
   const chromeRail = vm.runInContext(`${main.slice(start, end)}chromeRail.install(ipcMain); chromeRail`, context);
   const { win, page } = appWindow();
   chromeRail.attach(win);
@@ -332,11 +373,12 @@ function pageWithPreload(origin = "https://bots.example.test", pathname = "/", a
     location: { origin, pathname }, navigator, TextEncoder, localStorage: { getItem: () => null }, queueMicrotask, document,
     window: { addEventListener: (type, listener) => listeners.set(type, listener) },
     require: () => ({ webUtils: {}, webFrame: { getZoomFactor: () => frame.zoom }, contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } },
-      ipcRenderer: { on: (channel, handler) => handlers.set(channel, handler), removeListener: (channel, handler) => { if (handlers.get(channel) === handler) handlers.delete(channel); },
+      ipcRenderer: { on: (channel, handler) => handlers.set(channel, new Set([...(handlers.get(channel) ?? []), handler])), removeListener: (channel, handler) => handlers.get(channel)?.delete(handler),
         send() {}, sendSync: () => null, invoke: (channel, ...values) => { invoked.push([channel, ...values]); return Promise.resolve(answer(channel, ...values)); } } }),
   });
-  return { head, frame, root: document.documentElement, bridge, invoked, navigator, tell: (width) => handlers.get("rail:beside")({}, width), resize: () => listeners.get("resize")(),
-    hear: (channel, ...values) => handlers.get(channel)?.({}, ...values) };
+  // Every listener on the channel hears it, as with Electron's.
+  const hear = (channel, ...values) => { for (const handler of handlers.get(channel) ?? []) handler({}, ...values); };
+  return { head, frame, root: document.documentElement, bridge, invoked, navigator, tell: (width, framed) => hear("rail:beside", width, framed), resize: () => listeners.get("resize")(), hear };
 }
 
 test("every page beside the rail, from any server, moves over by the rail's width at any zoom, and back when it goes", () => {
@@ -344,6 +386,12 @@ test("every page beside the rail, from any server, moves over by the rail's widt
   page.tell(CHROME_RAIL_WIDTH);
   assert.equal(page.head.children.length, 1);
   assert.match(page.head.children[0].textContent, /padding-left: 36px !important; --rail-beside: 36px;/, "and the page can read how far it moved");
+  assert.match(page.head.children[0].textContent, /box-shadow: inset 36px 0 0 0 var\(--color-frame, var\(--color-panel\)\) !important;/,
+    "the room shows the page's own frame colour, under a rail that paints none of its own");
+  assert.doesNotMatch(page.head.children[0].textContent, /background/, "and the page's own background stays as it was");
+  page.tell(CHROME_RAIL_WIDTH, false);
+  assert.match(page.head.children[0].textContent, /box-shadow: inset 36px 0 0 0 var\(--color-panel\) !important;/, "its sidebar's colour while it draws no frame");
+  page.tell(CHROME_RAIL_WIDTH, true);
   page.frame.zoom = 1.25;
   page.resize();
   assert.match(page.head.children[0].textContent, /padding-left: 28\.8px !important; --rail-beside: 28\.8px;/, "zoomed in, the same 36 points on screen");
@@ -371,7 +419,7 @@ test("the rail's own page keeps its size at any zoom of this app's page (Chromiu
 
 test("every page beside the rail, from any server, gets the button's bridge, learns only whether there is a rail to hide, and says when it draws the frame; the rail's own channels stay this app's", async () => {
   const remote = pageWithPreload("https://bots.example.test", "/", (channel) => (channel === "rail:offer" ? { available: "yes", hidden: 1, places: [{ id: "home" }] } : { available: true, hidden: true }));
-  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread"]);
+  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "showLook"]);
   /** A value made in the page's own context, as this one sees it. */
   const plain = (value) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(await remote.bridge.rail.state()), { available: false, hidden: false }, "two plain answers, nothing else main might send");
@@ -392,7 +440,7 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   remote.hear("rail:state", { available: true, hidden: true });
   assert.deepEqual(plain(heard), [{ available: true, hidden: false }]);
   const local = pageWithPreload("http://127.0.0.1:8799", "/");
-  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "act", "onUnread", "expand", "onSkin", "onFramed"]);
+  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "showLook", "act", "onUnread", "expand", "onLook", "onSkin", "onFramed"]);
   const framed = [];
   const unheard = local.bridge.rail.onFramed((value) => framed.push(value));
   local.hear("rail:framed", false);
@@ -405,6 +453,18 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   const heardEarly = [];
   early.bridge.rail.onUnread((value) => heardEarly.push(value));
   assert.deepEqual(heardEarly, [false], "the foot subscribes after main said the page beside answers: it still hears it");
+  const themed = { skin: "midnight", paint: { "--color-frame": "#101418" } };
+  early.hear("rail:look", themed);
+  early.hear("rail:look", "midnight");
+  const looks = [], skins = [];
+  const unheardLooks = early.bridge.rail.onLook((look) => looks.push(look));
+  early.hear("rail:look", { skin: "atelier", paint: {} });
+  early.hear("rail:look", { paint: {} });
+  unheardLooks();
+  assert.deepEqual(looks, [themed, { skin: "atelier", paint: {} }], "the rail's page hears the look main told before it listened, and only looks");
+  early.bridge.rail.onSkin((skin) => skins.push(skin));
+  early.hear("rail:look", { skin: "lagoon", paint: {} });
+  assert.deepEqual(skins, ["atelier", "lagoon"], "the older name hears the skin alone");
   const news = [];
   const unheardNews = local.bridge.rail.onUnread((value) => news.push(value));
   for (const value of [null, false, true, "yes", 1, { unread: true }]) local.hear("rail:unread", value);
