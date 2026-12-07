@@ -95,6 +95,20 @@ describe("a routine's model and its bot's permissions", () => {
     expect(routineModelRefusal({ prompt: "Sweep twice" }, checks, existing)).toBeNull();
   });
 
+  it("checks the routine's model against every bot it runs for", () => {
+    expect(routineModelRefusal({ botId: "full", botIds: ["full", "custom"], modelSelection: HAIKU }, checks)).toEqual(refusal);
+    expect(routineModelRefusal({ botId: "full", botIds: ["full", "edits"], modelSelection: HAIKU }, checks)).toBeNull();
+    const existing = { botId: "full", modelSelection: HAIKU };
+    expect(routineModelRefusal({ botIds: ["full", "custom"] }, checks, existing)).toEqual(refusal);
+    expect(routineModelRefusal({ prompt: "Sweep twice" }, checks, { ...existing, botIds: ["full", "custom"] })).toBeNull();
+    expect(routineModelRefusal({ botId: "edits" }, checks, { ...existing, botIds: ["full", "custom"] })).toEqual(refusal);
+  });
+
+  it("opens each bot's run on the routine's model only where that bot's permissions let it through", () => {
+    expect(routineThreadModel({ botId: "full", modelSelection: HAIKU }, checks, "edits")).toEqual(HAIKU);
+    expect(routineThreadModel({ botId: "full", modelSelection: HAIKU }, checks, "custom")).toBeUndefined();
+  });
+
   it("opens a run on the bot's model once the bot's permissions no longer let the routine's model through", () => {
     expect(routineThreadModel({ botId: "full", modelSelection: HAIKU }, checks)).toEqual(HAIKU);
     expect(routineThreadModel({ botId: "custom", modelSelection: HAIKU }, checks)).toBeUndefined();

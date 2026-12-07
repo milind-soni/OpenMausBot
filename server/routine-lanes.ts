@@ -47,6 +47,9 @@ export function dropRoutineBot(routines: Routine[], botId: string): Routine[] {
 export const freeLaneBots = (routine: Lanes & { id: string }, runs: readonly RoutineRun[]): string[] =>
   routineBots(routine).filter((botId) => !runs.some((run) => onLane(run, routine, botId) && ["queued", "running", "waiting"].includes(run.status)));
 
+/** Whether every bot `routine` runs for is paused, so it takes no runs now. */
+export const lanesPaused = (routine: Lanes, paused?: (botId: string) => unknown): boolean => routineBots(routine).every((botId) => Boolean(paused?.(botId)));
+
 /** The lane a new run on `botId` is made on: its occurrence id, when the routine runs for several bots. */
 export function runLane(routine: Lanes & { id: string }, botId: string): { laneId?: string } {
   return routineBots(routine).length > 1 ? { laneId: occurrenceRoutineId(routine, routine.id, botId) } : {};

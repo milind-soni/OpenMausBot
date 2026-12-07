@@ -113,12 +113,69 @@ describe("routine bots", () => {
     expect(h.manager.update(routine.id, { botId: " bot-b " })!.botIds).toEqual(["bot-b", "bot-a"]);
   });
 
-  it("refuses several bots for a kept conversation, a chosen model or a routine that runs once", () => {
+  it("refuses several bots for a kept conversation or a usage limit reset", () => {
     const h = harness();
     expect(() => h.manager.create({ ...base, sameConversation: true })).toThrow(/several bots/);
-    expect(() => h.manager.create({ ...base, schedule: { type: "once", at: START + 60_000 } })).toThrow(/several bots/);
-    expect(() => h.manager.create({ ...base, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).toThrow(/several bots/);
+    expect(() => h.manager.create({ ...base, schedule: { type: "limit_reset", engine: "claude" } as never })).toThrow(/several bots/);
     expect(h.manager.listRoutines()).toHaveLength(0);
+  });
+
+  it("keeps a chosen model for several bots", () => {
+    const h = harness();
+    const model = { instanceId: "claude", model: "claude-sonnet-5" };
+    expect(h.manager.create({ ...base, modelSelection: model })).toMatchObject({ botIds: ["bot-a", "bot-b"], modelSelection: model });
+  });
+
+  it("runs a once-only routine one time for each of its bots, then switches it off", async () => {
+    const h = harness();
+    h.manager.create({ ...base, schedule: { type: "once", at: START + 60_000 } });
+    h.setNow(START + 60_000); await h.manager.tick();
+    await expect.poll(() => h.started.map((start) => start.botId).sort()).toEqual(["bot-a", "bot-b"]);
+    expect(h.manager.listRoutines()[0]).toMatchObject({ enabled: false, nextRunAt: null });
+    for (const start of h.started) h.finish(start.threadId);
+    h.setNow(START + 120_000); await h.manager.tick();
+    expect(h.started).toHaveLength(2);
+  });
+
+  it("uses up a once-only routine when one of its bots is capped: that bot's run is skipped, the others run", async () => {
+    const h = harness();
+    const words = (count: number) => ({ text: `Skipped ${count}: the cap is reached`, codes: {} });
+    h.options.capSkip = (botId) => (botId === "bot-b" ? { behind: "cap:bot-b:day", resetsAt: START + 86_400_000, words } : null);
+    const manager = new RoutineManager(h.options);
+    manager.create({ ...base, schedule: { type: "once", at: START + 60_000 } });
+    h.setNow(START + 60_000); await manager.tick();
+    await expect.poll(() => h.started.map((start) => start.botId)).toEqual(["bot-a"]);
+    expect(manager.listRuns().find((run) => run.botId === "bot-b")).toMatchObject({ status: "missed" });
+    expect(manager.listRoutines()[0]).toMatchObject({ enabled: false, nextRunAt: null });
+  });
+
+  it("keeps a once-only routine every bot was capped for until the last cap resets, then runs it for each bot", async () => {
+    const h = harness();
+    const words = (count: number) => ({ text: `Skipped ${count}: the cap is reached`, codes: {} });
+    let capped = true;
+    h.options.capSkip = (botId) => (capped ? { behind: `cap:${botId}`, resetsAt: START + (botId === "bot-a" ? 2 : 3) * 3_600_000, words } : null);
+    const manager = new RoutineManager(h.options);
+    manager.create({ ...base, schedule: { type: "once", at: START + 60_000 } });
+    h.setNow(START + 60_000); await manager.tick();
+    expect(h.started).toHaveLength(0);
+    expect(manager.listRoutines()[0]).toMatchObject({ enabled: true, nextRunAt: START + 3 * 3_600_000, schedule: { type: "once", at: START + 3 * 3_600_000 } });
+    capped = false;
+    h.setNow(START + 3 * 3_600_000); await manager.tick();
+    await expect.poll(() => h.started.map((start) => start.botId).sort()).toEqual(["bot-a", "bot-b"]);
+    expect(manager.listRoutines()[0]).toMatchObject({ enabled: false, nextRunAt: null });
+  });
+
+  it("stays due while any of its bots is not paused", () => {
+    const h = harness();
+    let paused = new Set(["bot-a"]);
+    h.options.pausedText = (botId) => (paused.has(botId) ? "Paused" : null);
+    const manager = new RoutineManager(h.options);
+    manager.create(base);
+    expect(manager.nextDueAt()).toBe(START + 5 * 60_000);
+    expect(manager.scheduleReport().nextDueAt).toBe(START + 5 * 60_000);
+    paused = new Set(["bot-a", "bot-b"]);
+    expect(manager.nextDueAt()).toBeNull();
+    expect(manager.scheduleReport().nextDueAt).toBeNull();
   });
 
   it("refuses a kept computer when any of its bots works on its team's computer", () => {
