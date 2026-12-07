@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { AppWindow, Archive, AudioLines, Bell, CircleCheck, ExternalLink, FileText, Plug, ShieldCheck, Slack, Sparkles, Trash2 } from "lucide-react";
+import { AppWindow, Archive, AudioLines, Bell, CircleCheck, ExternalLink, FileText, Monitor, Plug, ShieldCheck, Slack, Sparkles, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { simpleApprovalName } from "@/lib/approval-mode-options";
@@ -15,12 +15,13 @@ import { currentTaskBot, type Bot } from "@/state/store";
 import type { ApprovalMode } from "../../../shared/approval-mode";
 import { BOT_PROFILE_LIMITS } from "../../../shared/bot-profile";
 import { REPLY_STYLES, type ReplyStyle } from "../../../shared/reply-style";
-import { offeredEffortLevels } from "../../../shared/wire";
 import { botConfirmProps } from "../ArchivedBotsPanel";
 import { ApprovalChip, simpleApprovalLabel } from "../ComposerPlusMenu";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { DefaultBotHideNavRow } from "../DefaultBotControls";
+import { Layer } from "../Layer";
+import { offersReasoning } from "../model-picker-reasoning";
 import { SoulField } from "../SoulField";
 import { BotApiCard } from "../bot-settings/BotApiCard";
 import { CheckWorkSetting } from "../bot-settings/CheckWorkSetting";
@@ -35,7 +36,7 @@ import { AdvancedSettingsRow } from "./AdvancedSettingsRow";
 import { BackupAis } from "./BackupAis";
 import { useBotActions } from "./bot-actions";
 import { BrowserLogins } from "./browser-logins";
-import { useOpenComputer, WherePage } from "./ComputerTab";
+import { useOpenComputer, usePlaceChoices, WherePage } from "./ComputerTab";
 import { ModelRows, useShownThread } from "./DetailsTab";
 import { HeavyBotRow } from "./HeavyBotRow";
 import { BotKeeps } from "./Keeps";
@@ -56,7 +57,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   popup?: SettingPopupId | null;
   onPopup?: (popup: SettingPopupId | null) => void;
 }) {
-  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances }), sameFields), dispatch = useStoreDispatch(), { flushBotPatches } = useStoreActions();
+  const state = useStoreSelector((s) => ({ config: s.config, instances: s.instances, modelVariantSessions: s.modelVariantSessions }), sameFields), dispatch = useStoreDispatch(), { flushBotPatches } = useStoreActions();
   const { capabilities, ready } = useDesktopCapabilities();
   const apps = useBotApps(bot);
   const { servers: allServers } = useMcpServers();
@@ -68,6 +69,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   const actions = useBotActions(bot);
   const thread = useShownThread(bot);
   const openComputer = useOpenComputer(bot);
+  const places = usePlaceChoices(bot);
   const [jobDraft, setJobDraft] = useState<string | null>(null);
   const { patch, approvalMode, engine } = derived;
   const name = bot.name;
@@ -118,7 +120,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
 
   const selection = thread.modelSelection;
   const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
-  const reasoningShown = instance?.capabilities?.modelVariants === true || Boolean(offeredEffortLevels(instance, selection.model)?.length);
+  const reasoningShown = Boolean(instance && offersReasoning(state, instance, selection, thread.threadId));
 
   const enabledApps = [
     ...apps.apps.filter((app) => app.scope !== null).map((app) => app.label),
@@ -127,6 +129,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
   const manages = !bot.defaultBot && ownerOrAdmin !== false;
 
   const finishInstructions = () => {
+    commitJob();
     void flushBotPatches(bot.id);
     open(null);
   };
@@ -197,14 +200,8 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
             </Card>
           </>,
         };
-      case "folder":
-        return {
-          title: t(PAGES.folder.title),
-          body: <>
-            {pageBody("folder")}
-            <PopupSection data-popup-section="where" title={t("computer.simple.whereWorks", { name })}><WherePage bot={bot} derived={derived} /></PopupSection>
-          </>,
-        };
+      case "where":
+        return { title: t("computer.simple.whereWorks", { name }), body: <WherePage bot={bot} derived={derived} /> };
       case "apps":
         return {
           title: t(PAGES.apps.title),
@@ -278,13 +275,26 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
       <HeavyBotRow bot={bot} />
 
       <SettingsGroup label={t("botPanel.group.how", { name })} anchor="model">
-        <NavRow data-panel-edit="soul" icon={FileText} title={t("botSettings.simple.instructions")} onClick={() => open("instructions")} />
+        <NavRow
+          data-panel-edit="soul"
+          icon={FileText}
+          title={t("botSettings.simple.instructions")}
+          hint={bot.soulDrift ? <span data-panel-soul-drift className="text-warning">{t("botIdentity.soul.externalEdit")}</span> : undefined}
+          onClick={() => open("instructions")}
+        />
         <NavRow data-panel-row="model" icon={Sparkles} title={t("model.simple.model")} value={modelLabel(instance, selection.model)} onClick={() => open("model")} />
         <NavRow data-panel-row="voice" icon={AudioLines} title={t("botPanel.page.voice")} value={callOptions.find((option) => option.value === callMode)?.label} onClick={() => open("voice")} />
       </SettingsGroup>
 
       <SettingsGroup label={t("botPanel.group.uses")} anchor="computer">
         <BotKeeps bot={bot} onOpen={open} />
+        <NavRow
+          data-panel-row="where"
+          icon={Monitor}
+          title={t("computer.simple.whereWorks", { name })}
+          value={places.options.find((option) => option.value === places.current)?.label}
+          onClick={() => open("where")}
+        />
         <NavRow
           data-panel-page="apps"
           icon={AppWindow}
@@ -304,9 +314,9 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
         <NavRow data-panel-row="connect" icon={Plug} title={t("botPanel.connect.title")} onClick={() => open("connect")} />
         <DefaultBotHideNavRow bot={bot} />
         {manages && (
-          <NavRow data-panel-row="archive" icon={Archive} title={t("sidebar.bot.archive")} disabled={actions.archiveBlocked} tooltip={actions.archiveHint} onClick={actions.requestArchive} />
+          <NavRow data-panel-row="archive" icon={Archive} title={t("sidebar.bot.archive")} disabled={actions.archiveBlocked} tooltip={actions.archiveHint} drill={false} onClick={actions.requestArchive} />
         )}
-        {manages && <NavRow data-panel-row="delete" icon={Trash2} title={t("common.delete")} danger disabled={actions.deleting} onClick={actions.requestDelete} />}
+        {manages && <NavRow data-panel-row="delete" icon={Trash2} title={t("common.delete")} danger drill={false} disabled={actions.deleting} onClick={actions.requestDelete} />}
       </SettingsGroup>
 
       {popup && shown && (
@@ -315,7 +325,7 @@ export function SettingsPage({ bot, derived, renderPage, popup = null, onPopup }
         </SettingPopup>
       )}
       {actions.confirm && <ManageConfirm bot={bot} kind={actions.confirm} actions={actions} />}
-      {approval.dialogs}
+      <Layer>{approval.dialogs}</Layer>
     </div>
   );
 }

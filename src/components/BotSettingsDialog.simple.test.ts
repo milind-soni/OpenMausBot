@@ -152,6 +152,7 @@ const { VisibilitySection } = await import("./bot-settings/VisibilitySection");
 const { PanelMoreMenu } = await import("./ChatMoreMenu");
 const { SoulField } = await import("./SoulField");
 const { LocalComputerAutoWarning } = await import("./LocalComputerAutoWarning");
+const { Layer } = await import("./Layer");
 const { EffortRow, ModelPicker } = await import("./ModelPicker");
 const { ThreadModelsLine } = await import("./ThreadModelsLine");
 const { ModelSection } = await import("./bot-settings/ModelSection");
@@ -461,9 +462,9 @@ describe("the bot panel in Simple mode", () => {
     expect(ofType(panel(makeBot(), section), PageBody)!.props).toMatchObject({ page: "settings", popup });
   });
 
-  it("lands an Access link on the computer rows without a pop-up", () => {
-    expect(sectionTarget("access")).toEqual({ tab: "details", page: "settings", anchor: "computer" });
-    expect(ofType(panel(makeBot(), "access"), PageBody)!.props.popup).toBeNull();
+  it("opens an Access link, as the Team Map's computer click sends, in the Where it works pop-up", () => {
+    expect(sectionTarget("access")).toEqual({ tab: "details", page: "settings", anchor: "computer", popup: "where" });
+    expect(ofType(panel(makeBot(), "access"), PageBody)!.props.popup).toBe("where");
   });
 
   // App tool grants (PluginsPanel) and the working folder (the files pane) name a Simple page; MCP servers live on the
@@ -482,7 +483,7 @@ describe("the bot panel in Simple mode", () => {
 
   // Where it works and the signed-in sites have no page of their own in Simple mode: a link naming one opens the
   // pop-up that holds it.
-  it.each([["where", "folder"], ["browser", "apps"]] as const)("opens an Access link naming %s in the %s pop-up", (page, popup) => {
+  it.each([["where", "where"], ["browser", "apps"]] as const)("opens an Access link naming %s in the %s pop-up", (page, popup) => {
     try {
       openBotSettings(fixture.dispatch, "access", { page });
       expect(ofType(panel(makeBot(), "access"), PageBody)!.props).toMatchObject({ page: "settings", popup });
@@ -931,12 +932,12 @@ describe("the Bot settings page", () => {
       .toEqual(["How Scout works", "What it works with", "Permissions", "Manage bot"]);
     expect(ofType(rendered, BotKeeps)).toBeDefined();
     const order = ['data-panel-edit="soul"', 'data-panel-row="model"', 'data-panel-row="voice"', 'data-panel-page="memory"', 'data-panel-page="skills"',
-      'data-panel-page="folder"', 'data-panel-page="apps"', 'data-panel-row="access"', 'data-panel-row="check-work"', 'data-panel-row="advanced"',
+      'data-panel-page="folder"', 'data-panel-row="where"', 'data-panel-page="apps"', 'data-panel-row="access"', 'data-panel-row="check-work"', 'data-panel-row="advanced"',
       'data-panel-row="connect"', 'data-panel-row="default-bot-hide"']
       .map((marker) => rendered.html.indexOf(marker));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(rendered.nodes.filter((node) => node.type === NavRow || node.type === AdvancedSettingsRow || node.type === DefaultBotHideNavRow)).toHaveLength(9);
+    expect(rendered.nodes.filter((node) => node.type === NavRow || node.type === AdvancedSettingsRow || node.type === DefaultBotHideNavRow)).toHaveLength(10);
     expect(keeps(makeBot()).nodes.filter((node) => node.type === NavRow)).toHaveLength(3);
     expect(switches(rendered.html)).toBe(0);
     expect(popupOf(rendered)).toBeUndefined();
@@ -958,6 +959,8 @@ describe("the Bot settings page", () => {
       expect(value("voice")).toBe("Live");
       expect(value("access")).toBe("Ask for approval");
       expect(value("check-work")).toBe("On");
+      expect(value("where")).toBe("Let it choose");
+      expect(find(settingsPage(makeBot({ computer: "cloud" })), "data-panel-row", "where").props.value).toBe("Cloud desktop");
       expect(find(settingsPage(makeBot()), "data-panel-row", "check-work").props.value).toBe("Off");
     } finally {
       setCallMode("turns");
@@ -973,7 +976,7 @@ describe("the Bot settings page", () => {
     expect(popupOf(settingsPage(bot))).toBeUndefined();
     const rows: Array<[string, string, SettingPopupId]> = [
       ["data-panel-edit", "soul", "instructions"], ["data-panel-row", "model", "model"], ["data-panel-row", "voice", "voice"], ["data-panel-page", "apps", "apps"],
-      ["data-panel-row", "access", "access"], ["data-panel-row", "check-work", "check-work"], ["data-panel-row", "connect", "connect"],
+      ["data-panel-row", "where", "where"], ["data-panel-row", "access", "access"], ["data-panel-row", "check-work", "check-work"], ["data-panel-row", "connect", "connect"],
     ];
     for (const [attr, row, popup] of rows) {
       click(find(settingsPage(bot), attr, row));
@@ -985,7 +988,8 @@ describe("the Bot settings page", () => {
       ["voice", "Voice", ["Call mode", "Reply style"]],
       ["memory", "What it remembers", []],
       ["skills", "Skills", []],
-      ["folder", "Working folder", ["Where Scout works"]],
+      ["folder", "Working folder", []],
+      ["where", "Where Scout works", []],
       ["apps", "Apps it can use", ["Signed-in sites"]],
       ["access", "Access", ["Before Scout acts", "In this conversation"]],
       ["check-work", "Check before done", []],
@@ -1008,8 +1012,10 @@ describe("the Bot settings page", () => {
     expect(sectionTitles(opened(makeBot({ modelSelection: { instanceId: "other", model: "x" } }), "model"))).toEqual(["Backup AIs"]);
   });
 
-  it("holds where the bot works in the Working folder pop-up, and its signed-in sites in the Apps pop-up", () => {
+  it("holds where the bot works in its own pop-up, and its signed-in sites in the Apps pop-up", () => {
     openPopup = "folder";
+    expect(ofType(settingsPage(makeBot()), WherePage)).toBeUndefined();
+    openPopup = "where";
     expect(ofType(settingsPage(makeBot()), WherePage)!.props).toMatchObject({ bot: expect.objectContaining({ id: "scout" }) });
     const apps = opened(makeBot(), "apps", "data-panel-page");
     expect(ofType(apps, BrowserLogins)!.props).toMatchObject({ browserEnabled: true });
@@ -1237,6 +1243,41 @@ describe("the Bot settings page", () => {
     expect(job().props.value).toBe("Researcher");
     (job().props.onBlur as () => void)();
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("keeps a typed job when the Instructions pop-up closes before the field blurs, as a click outside does", () => {
+    const bot = makeBot();
+    openPopup = "instructions";
+    change(find(settingsPage(bot), "data-panel-job"), "Analyst");
+    popupOf(settingsPage(bot))!.onClose();
+    expect(patch).toHaveBeenLastCalledWith({ title: "Analyst" });
+    expect(onPopup).toHaveBeenLastCalledWith(null);
+  });
+
+  it("flags SOUL.md edited outside the app on the Instructions row, and nowhere when it was not", () => {
+    const drifted = settingsPage(makeBot({ soulDrift: true }));
+    expect(find(drifted, "data-panel-edit", "soul").props.hint).toBeDefined();
+    expect(drifted.html).toContain("data-panel-soul-drift");
+    expect(drifted.html).toContain("SOUL.md on disk was edited outside the app.");
+    expect(settingsPage(makeBot()).html).not.toContain("data-panel-soul-drift");
+  });
+
+  it("leaves Reasoning out of the Model pop-up when the engine has variants but this model offers none", () => {
+    fixture.storeState = { ...fixture.storeState, instances: [engine({ capabilities: { modelVariants: true } })] };
+    expect(sectionTitles(opened(makeBot(), "model"))).toEqual(["Backup AIs"]);
+  });
+
+  it("mounts the warning before Auto on this computer in its own layer on <body>, so it shows over the Access pop-up", () => {
+    openPopup = "access";
+    const layers = settingsPage(makeBot()).nodes.filter((node) => node.type === Layer);
+    expect(layers.some((layer) => nodes(layer.props.children).some((node) => node.type === LocalComputerAutoWarning))).toBe(true);
+  });
+
+  it("draws Archive and Delete as actions, with no drill-in chevron", () => {
+    fixture.ownerOrAdmin = true;
+    const rendered = settingsPage(makeBot());
+    expect(find(rendered, "data-panel-row", "archive").props.drill).toBe(false);
+    expect(find(rendered, "data-panel-row", "delete").props.drill).toBe(false);
   });
 });
 
@@ -1647,6 +1688,11 @@ describe("the drill-in pages", () => {
     fixture.ownerOrAdmin = true;
     (ofType(opened(makeBot(), "apps", "data-panel-page"), BrowserLogins)!.props.onOpenBrowser as () => void)();
     expect(onPopup).toHaveBeenLastCalledWith(null);
+    const dispatch = vi.mocked(fixture.dispatch);
+    expect(dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: false });
+    expect(dispatch).toHaveBeenCalledWith({ type: "toggleComputer", open: true });
+    const shows = dispatch.mock.calls.findIndex(([action]) => (action as { type: string }).type === "toggleComputer");
+    expect(onPopup.mock.invocationCallOrder.at(-1)!).toBeLessThan(dispatch.mock.invocationCallOrder[shows]!);
   });
   it("shows only the signed-in sites in the Apps pop-up's sites, with no browser or record-steps switch", () => {
     fixture.ownerOrAdmin = true;

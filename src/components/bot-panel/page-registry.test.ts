@@ -24,7 +24,7 @@ describe("the bot panel's page registry", () => {
     ["overview", { tab: "details" }], ["identity", { tab: "details" }],
     ["soul", { tab: "details", page: "settings", anchor: "model", popup: "instructions" }],
     ["skills", { tab: "details", page: "skills" }], ["memory", { tab: "details", page: "memory" }], ["routines", { tab: "details", page: "routines" }],
-    ["access", { tab: "details", page: "settings", anchor: "computer" }], ["model", { tab: "details", page: "settings", anchor: "model", popup: "model" }],
+    ["access", { tab: "details", page: "settings", anchor: "computer", popup: "where" }], ["model", { tab: "details", page: "settings", anchor: "model", popup: "model" }],
     ["permissions", { tab: "details", page: "settings", anchor: "approval", popup: "access" }],
     ["voice", { tab: "details", page: "settings", anchor: "model", popup: "voice" }], ["visibility", { tab: "details", page: "settings", anchor: "approval", popup: "access" }],
     ["history", { tab: "details" }], ["usage", { tab: "details" }], ["slack", { tab: "details", page: "settings", anchor: "manage", popup: "connect" }],

@@ -39,7 +39,7 @@ export function useOpenComputer(bot: Pick<Bot, "id">) {
   };
 }
 
-function usePlaceChoices(bot: Bot) {
+export function usePlaceChoices(bot: Bot) {
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields);
   const { capabilities } = useDesktopCapabilities();
   const platform = capabilities.host?.platform ?? "other";
