@@ -800,9 +800,9 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     })();
     return stopping;
   };
-  const onSignal = () => { void stop(); };
+  let ready = false; const onSignal = () => { void stop(); }, onReload = () => { if (ready && exited === null && !stopping) try { child.kill("SIGHUP"); } catch {} };
   process.on("SIGINT", onSignal);
-  process.on("SIGTERM", onSignal);
+  process.on("SIGTERM", onSignal); if (process.platform !== "win32") process.on("SIGHUP", onReload);
 
   try {
     const readyTimeoutMs = serveReadyTimeoutMs(env);
@@ -819,7 +819,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
       await stop();
       return 1;
     }
-    if (stopping || exited !== null) return await childExit;
+    ready = true; if (stopping || exited !== null) return await childExit;
     if (options.domain && caddyBinary) {
       try {
         caddy = await startCaddy({ binary: caddyBinary, dataDir: options.dataDir, domain: options.domain, appPort: options.port, webhookPort: Number(env.OMB_WEBHOOK_PORT), log });
@@ -888,7 +888,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     serveOwnerToken = undefined;
     await stop();
     process.removeListener("SIGINT", onSignal);
-    process.removeListener("SIGTERM", onSignal);
+    process.removeListener("SIGTERM", onSignal); if (process.platform !== "win32") process.removeListener("SIGHUP", onReload);
   }
 }
 
