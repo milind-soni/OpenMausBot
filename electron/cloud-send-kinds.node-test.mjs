@@ -137,6 +137,59 @@ test("recognizes actual kept-both names for dotted, extensionless and dotfile na
   }
 });
 
+test("does not resend a kept-both copy whose truncated computer label ends in a space", async () => {
+  const report = { ...file("workspaces/b1/report.md", "report"), text: "report" };
+  const label = `${"a".repeat(59)} b`;
+  const copy = file(keptBoth(report.path, label), "report");
+  assert.equal(copy.path, `workspaces/b1/report (${"a".repeat(59)} ).md`);
+  const sides = filesSides({ here: [report], there: [file(report.path, "their own"), copy] });
+
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], label);
+
+  assert.deepEqual(sides.uploads, []);
+  assert.deepEqual(sides.ctx.result.files, { sent: 0, kept: 0 });
+  assert.deepEqual(sides.failed, []);
+  assert.equal(sides.stored.get(report.path).sha256, sha("their own"));
+  assert.equal(sides.stored.get(copy.path).sha256, report.sha256);
+});
+
+test("only accepts a trailing label space when keptBoth can produce it at the truncation boundary", () => {
+  const report = file("workspaces/b1/report.md", "report");
+  for (const label of [`${"a".repeat(58)} `, `${"a".repeat(60)} `, `${"a".repeat(58)}  `]) {
+    const copy = file(`workspaces/b1/report (${label}).md`, "report");
+    assert.equal(fileArrived(report, new Map([[copy.path, copy]])), false);
+  }
+  const copy = file(keptBoth(report.path, "a".repeat(60)), "report");
+  assert.equal(fileArrived(report, new Map([[copy.path, copy]])), true);
+});
+
+test("does not accept replacement characters outside a truncated Unicode label's last position", () => {
+  const report = file("workspaces/b1/report.md", "report");
+  for (const label of [`${"a".repeat(58)}\ufffd`, `${"a".repeat(60)}\ufffd`, `${"a".repeat(29)}\ufffd${"a".repeat(30)}`]) {
+    const copy = file(`workspaces/b1/report (${label}).md`, "report");
+    assert.equal(fileArrived(report, new Map([[copy.path, copy]])), false);
+  }
+});
+
+test("does not resend a kept-both copy whose truncated Unicode label is normalized by the upload URL", async () => {
+  const report = { ...file("workspaces/b1/report.md", "report"), text: "report" };
+  const label = `${"a".repeat(59)}𠮷`;
+  const sides = filesSides({ here: [report], there: [file(report.path, "their own")] });
+
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], label);
+
+  const storedPath = `workspaces/b1/report (${"a".repeat(59)}\ufffd).md`;
+  assert.equal(sides.stored.get(storedPath)?.sha256, report.sha256);
+  assert.deepEqual(sides.ctx.result.files, { sent: 1, kept: 1 });
+  assert.deepEqual(sides.uploads, [[storedPath, 0, report.size]]);
+
+  await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], label);
+
+  assert.deepEqual(sides.uploads, [[storedPath, 0, report.size]]);
+  assert.deepEqual(sides.ctx.result.files, { sent: 0, kept: 0 });
+  assert.deepEqual(sides.failed, []);
+});
+
 test("a file the move put there that conflicts only when it lands goes beside, and a part My Cloud holds already is not sent again", async () => {
   const report = { ...file("workspaces/b1/report.md", "x".repeat(10)), text: "x".repeat(10) };
   const sides = filesSides({ here: [report], conflictAt: ["workspaces/b1/report.md"] });
