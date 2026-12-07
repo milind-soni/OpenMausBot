@@ -15,15 +15,21 @@ export function placePinnedCircle(
   return next;
 }
 
+function mergedOrder(saved: readonly string[], shown: readonly string[], lead: string | undefined): string[] {
+  const first = lead && shown.includes(lead) && !saved.includes(lead) ? [lead] : [];
+  return [...new Set([...first, ...saved, ...shown])];
+}
+
 export function reorderPinnedCircles(
   saved: readonly string[],
   shown: readonly string[],
   from: string,
   target: string,
   place: PinnedCircleDropPlace,
+  lead?: string,
 ): string[] | null {
   if (from === target || !shown.includes(from) || !shown.includes(target)) return null;
-  const merged = [...new Set([...saved, ...shown])];
+  const merged = mergedOrder(saved, shown, lead);
   const next = placePinnedCircle(merged, from, target, place);
   return next.every((id, index) => id === merged[index]) ? null : next;
 }
@@ -35,8 +41,9 @@ export function insertPinnedCircle(
   added: string,
   target: string | null,
   place: PinnedCircleDropPlace,
+  lead?: string,
 ): string[] {
-  const next = [...new Set([...saved, ...shown])].filter((id) => id !== added);
+  const next = mergedOrder(saved, shown, lead).filter((id) => id !== added);
   const at = target ? next.indexOf(target) : -1;
   next.splice(at < 0 ? next.length : at + (place === "after" ? 1 : 0), 0, added);
   return next;

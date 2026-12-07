@@ -63,4 +63,25 @@ describe("insertPinnedCircle", () => {
   it("moves a bot that was pinned before instead of listing it twice", () => {
     expect(insertPinnedCircle(["x", "a", "b"], ["a", "b"], "x", "b", "after")).toEqual(["a", "b", "x"]);
   });
+
+  it("keeps the main bot first, where the tiles draw it, when the saved order lacks it", () => {
+    expect(insertPinnedCircle(["pin2", "pin0"], ["main", "pin2", "pin0"], "x", "main", "after", "main")).toEqual(["main", "x", "pin2", "pin0"]);
+  });
+});
+
+describe("reordering when the saved order lacks the main bot", () => {
+  const shown = ["main", "pin2", "pin0"];
+  const saved = ["pin2", "pin0"];
+
+  it("leaves the main bot first when two pins swap", () => {
+    expect(reorderPinnedCircles(saved, shown, "pin0", "pin2", "before", "main")).toEqual(["main", "pin0", "pin2"]);
+  });
+
+  it("moves the main bot after the last tile", () => {
+    expect(reorderPinnedCircles(saved, shown, "main", "pin0", "after", "main")).toEqual(["pin2", "pin0", "main"]);
+  });
+
+  it("follows a saved place for the main bot over leading", () => {
+    expect(reorderPinnedCircles(["pin2", "main", "pin0"], ["pin2", "main", "pin0"], "pin0", "pin2", "before", "main")).toEqual(["pin0", "pin2", "main"]);
+  });
 });

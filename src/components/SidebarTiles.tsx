@@ -164,7 +164,7 @@ function useBesideCorner(corner: boolean, count: number) {
 const carries = (event: DragEvent<HTMLElement>, type: string) => event.dataTransfer.types.includes(type);
 
 /** A list row dropped on the tiles is pinned where it lands. */
-function useRowPinDrop(saved: string[], shown: Bot[], row: (bot: Bot) => BotRowProps) {
+function useRowPinDrop(saved: string[], shown: Bot[], lead: string | undefined, row: (bot: Bot) => BotRowProps) {
   const [over, setOver] = useState(false);
   return {
     over,
@@ -187,7 +187,7 @@ function useRowPinDrop(saved: string[], shown: Bot[], row: (bot: Bot) => BotRowP
         const tile = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-sidebar-tile]") : null;
         const target = tile?.getAttribute("data-sidebar-bot-row") ?? null;
         const place = tile ? pinnedCircleDropPlace(event.clientX, event.clientY, tile.getBoundingClientRect(), document.documentElement.dir === "rtl").place : "after";
-        setPinnedCircleOrder(insertPinnedCircle(saved, shown.map((bot) => bot.id), botId, target, place));
+        setPinnedCircleOrder(insertPinnedCircle(saved, shown.map((bot) => bot.id), botId, target, place, lead));
         const { dispatch } = row(shown[0]!);
         withSidebarMove(() => dispatch({ type: "updateBot", botId, patch: { pinned: true } }));
       },
@@ -224,7 +224,7 @@ export function useTileUnpinDrop(enabled: boolean, dispatch: BotRowProps["dispat
 
 export function SidebarTileGrid({ primary, pinned, row, corner = false }: { primary: Bot | null; pinned: Bot[]; row: (bot: Bot) => BotRowProps; corner?: boolean }) {
   const order = usePinnedCircleDrag(primary ? [primary, ...pinned] : pinned, primary?.id, 1);
-  const pin = useRowPinDrop(order.saved, order.ranked, row);
+  const pin = useRowPinDrop(order.saved, order.ranked, primary?.id, row);
   const besideCorner = useBesideCorner(corner, order.ranked.length);
   if (order.ranked.length === 0) return null;
   return (

@@ -138,12 +138,12 @@ export function usePinnedCircleDrag(bots: Bot[], lead?: string, fewest = 2) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [drop, setDrop] = useState<PinnedCircleDrop | null>(null);
   const [moved, setMoved] = useState("");
-  const latest = useRef({ saved, shown: ranked });
-  latest.current = { saved, shown: ranked };
+  const latest = useRef({ saved, shown: ranked, lead });
+  latest.current = { saved, shown: ranked, lead };
   const drag = useMemo<PinnedCircleDrag>(() => ({
     reorder: (movedId, targetId, place) => {
       const current = latest.current;
-      const next = reorderPinnedCircles(current.saved, current.shown.map((bot) => bot.id), movedId, targetId, place);
+      const next = reorderPinnedCircles(current.saved, current.shown.map((bot) => bot.id), movedId, targetId, place, current.lead);
       if (!next) return;
       setPinnedCircleOrder(next);
       const order = rankPinnedCircles(current.shown, next);
