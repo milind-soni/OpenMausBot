@@ -12,11 +12,16 @@ export interface BridgeTools {
   node: string;
 }
 
-/** The command the box runs: the bridges first, then the engine. `$0` is the engine so its argv passes through unchanged.
- * `relay` is the in-box path of a relay socket; socat cannot learn its target port per connection, so it takes the Node bridge. */
+/** Whether the box runs the Node bridge: an image without socat has nothing else, and socat cannot learn a relay's target
+ * port per connection. The bridge then runs as `tools.node`, which is `process.execPath` (see box.ts). */
+export function usesNodeBridge(tools: BridgeTools, bridges: readonly BoxBridge[], relay?: string): boolean {
+  return (bridges.length > 0 || Boolean(relay)) && (tools.socat === null || Boolean(relay));
+}
+
+/** The command the box runs: the bridges first, then the engine. `$0` is the engine so its argv passes through unchanged. */
 export function bridgedCommand(tools: BridgeTools, bridges: readonly BoxBridge[], command: string, args: readonly string[], relay?: string): { command: string; args: string[] } {
   if (!bridges.length && !relay) return { command, args: [...args] };
-  if (tools.socat && !relay) {
+  if (!usesNodeBridge(tools, bridges, relay)) {
     // Each bridge keeps none of the engine's stdio: its own messages never reach the driver's stderr, and a bridge that
     // outlives the engine (only without a PID namespace) holds no pipe open.
     const lines = bridges.map((bridge) =>
