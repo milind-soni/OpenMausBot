@@ -250,6 +250,7 @@ describe("computerPrompt", () => {
     expect(computerPrompt("local")).toContain("act on the user's computer");
     for (const kind of ["vm-private", "vm-shared", "box", "vps", "local"] as const) {
       expect(computerPrompt(kind).endsWith(SIGN_IN_PROMPT)).toBe(true);
+      expect(computerPrompt(kind, { signIn: false })).not.toContain(SIGN_IN_PROMPT);
       expect(computerPrompt(kind).startsWith(" ")).toBe(true);
     }
     expect(BUILT_IN_BROWSER_SYSTEM_PROMPT.endsWith(SIGN_IN_PROMPT)).toBe(true);
@@ -727,5 +728,24 @@ describe("the MausBot app map", () => {
     const built = buildSystemPrompt(withMap, "", []);
     expect(built.stable).toContain("Skills library");
     expect(built.volatile).not.toContain("Skills library");
+  });
+});
+
+describe("a browser bot's stable half across its messages", () => {
+  // An engine started ahead is taken only when the turn's stable half matches the one it was started with
+  // (engine-prestart.ts), so nothing a message decides may reach it.
+  it("is the same bytes for two messages: the browser and computer sections depend on the bot, what varies is volatile", () => {
+    const forMessage = (n: number) => buildSystemPrompt(botPersona({ name: "Scout" }), "", [
+      { id: "computer", label: "Computer", text: computerPrompt("local") },
+      { id: "browser", label: "Browser", text: BUILT_IN_BROWSER_SYSTEM_PROMPT },
+      { id: "recent", label: "Recent", text: `message ${n} arrived` },
+      { id: "plan", label: "Surface", text: `plan for message ${n}` },
+      { id: "files", label: "File locations", text: `folder: /tasks/thread-${n}` },
+    ]);
+    const [first, second] = [forMessage(1), forMessage(2)];
+    expect(second.stable).toBe(first.stable);
+    expect(first.stable).toContain(BUILT_IN_BROWSER_SYSTEM_PROMPT);
+    expect(first.stable).toContain(computerPrompt("local"));
+    expect(second.volatile).not.toBe(first.volatile);
   });
 });

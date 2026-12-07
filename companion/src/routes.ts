@@ -254,6 +254,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // The stopped turn's "Continue when your limit resets": a one-time automation in an existing
   // conversation, less than POST /api/routines already allows.
   { method: "POST", path: /^\/api\/limit-resets\/continue$/ },
+  // Each engine's usage limit (how full, when it resets), for the phone's model chip and AI providers page.
+  // Read-only; releasing a hold or moving an automation past a reset stays with the host.
+  { method: "GET", path: /^\/api\/limit-resets$/ },
 
   // Opaque ids and aliases only. Account removal is allowed (the handler proves
   // ownership first); the whole-service DELETE stays with the host.
