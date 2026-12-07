@@ -75,6 +75,10 @@ export function isExpired(entry: Pick<MemoryEntryLine, "until" | "struck">, toda
   return !entry.struck && entry.until !== null && entry.until < today;
 }
 
+export function isRetired(entry: Pick<MemoryEntryLine, "raw">): boolean {
+  return / · expired \d{4}-\d{2}-\d{2}/.test(entry.raw);
+}
+
 export function withoutExpired(text: string, today: string): { text: string; hidden: number } {
   const expired = parseMemoryEntries(text).filter((e) => isExpired(e, today));
   if (!expired.length) return { text, hidden: 0 };

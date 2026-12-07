@@ -632,6 +632,39 @@ describe("the upkeep loop", () => {
     expect(rows[0]!.path).toBe("MEMORY.md");
   });
 
+  const FILLER = Array.from({ length: 7 }, (_, n) => `- 2026-08-1${n} · Visited museum ${n} · moved 2026-09-02`);
+
+  it("tidies the archive: strikes an archived entry a newer one contradicts, never a MEMORY.md entry, and skips it unchanged", async () => {
+    ensureWorkspace(BOT.id);
+    writeMemoryFile(BOT.id, "- 2026-09-20 · Office is in Mumbai\n- 2026-09-21 · Plays chess\n");
+    writeMemoryTopic(BOT.id, "archive.md", [
+      "- 2026-08-01 · Office is in Pune · moved 2026-09-01",
+      "- 2026-08-02 · Has a cat · moved 2026-09-01",
+      "- 2026-08-03 · Has a dog now · moved 2026-09-02",
+      "- 2026-08-04 · Exams in July · until 2026-07-31 · expired 2026-08-01",
+      ...FILLER,
+      "",
+    ].join("\n"));
+    // archive candidates: Pune[0], cat[1], dog[2], the filler[3-9]; then MEMORY.md: Mumbai[10], chess[11]
+    answers.push('{"pairs":[{"a":0,"b":10,"keep":"b"},{"a":1,"b":2,"keep":"b"},{"a":10,"b":11,"keep":"a"}]}');
+    const report = await upkeep().tidy(BOT.id);
+    expect(prompts.at(-1)).toContain("[10] (2026-09-20) Office is in Mumbai");
+    expect(prompts.at(-1)).not.toContain("Exams in July");
+    expect(report).toMatchObject({ superseded: 2, contradictionsChecked: true });
+    expect(readMemoryTopic(BOT.id, "archive.md")).toBe([
+      "- 2026-08-01 · ~~Office is in Pune~~ · superseded 2026-09-25",
+      "- 2026-08-02 · ~~Has a cat~~ · superseded 2026-09-25",
+      "- 2026-08-03 · Has a dog now · moved 2026-09-02",
+      "- 2026-08-04 · Exams in July · until 2026-07-31 · expired 2026-08-01",
+      ...FILLER,
+      "",
+    ].join("\n"));
+    expect(memory()).toBe("- 2026-09-20 · Office is in Mumbai\n- 2026-09-21 · Plays chess\n");
+    const asked = prompts.length;
+    await upkeep().tidy(BOT.id);
+    expect(prompts.slice(asked).some((prompt) => prompt.includes("Has a dog now"))).toBe(false);
+  });
+
   it("files a finished work log out of MEMORY.md, undoable from Changes, and keeps the person's rules", async () => {
     ensureWorkspace(BOT.id);
     writeMemoryFile(BOT.id, ["- 2026-09-01 · Release 0.1.40 shipped to every computer", "- 2026-09-20 · Always answer in British English", ""].join("\n"));

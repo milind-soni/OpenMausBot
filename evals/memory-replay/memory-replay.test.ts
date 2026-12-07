@@ -12,7 +12,8 @@ describe("generateConversation", () => {
 
   it("has hundreds of turns, its facts, corrections of early facts, and a quiz of every early and corrected fact", () => {
     const conversation = generateConversation();
-    expect(conversation.turns).toHaveLength(DEFAULT_SHAPE.turns);
+    const ellipticals = conversation.turns.filter((turn) => turn.kind === "correct" && turn.form === "elliptical").length;
+    expect(conversation.turns).toHaveLength(DEFAULT_SHAPE.turns + ellipticals);
     expect(conversation.facts.size).toBe(DEFAULT_SHAPE.facts);
     expect(conversation.turns.filter((turn) => turn.kind === "correct")).toHaveLength(DEFAULT_SHAPE.corrections);
     const corrected = [...conversation.facts.values()].filter((fact) => fact.values.length > 1);
@@ -41,6 +42,13 @@ describe("replayMemory", () => {
     expect(report.corrected.current).toBe(report.corrected.asked);
     expect(report.corrected.stale).toBe(0);
     expect(report.quiz.conflicting).toBe(0);
+  });
+
+  it("holds for paraphrased and elliptical corrections, either form of a name, topic files and an archive full of old values", () => {
+    for (const [name, result] of Object.entries(report.cases)) {
+      expect(result.asked, name).toBeGreaterThan(0);
+      expect(result, name).toMatchObject({ current: result.asked, stale: 0, conflicting: 0 });
+    }
   });
 
   it("loses no saved fact", () => {

@@ -6,6 +6,14 @@ export interface Fact {
   order: number;
   statement: (value: string) => string;
   question: string;
+  /** The same question with the name in the other form: possessive where the note has none, or the other way round. */
+  otherQuestion?: string;
+  /** How a person might say a correction without the note's words. */
+  paraphrase: (value: string) => string;
+  /** Filed into this topic file, as upkeep's organize would. */
+  topic?: string;
+  /** A value from before the conversation, already in an archive that never struck it. */
+  before?: string;
   /** Values the fact may be corrected to. */
   pool: readonly string[];
   /** Every value the fact has held, oldest first. */
@@ -15,10 +23,13 @@ export interface Fact {
 
 export type Turn =
   | { kind: "say"; fact: string }
-  | { kind: "correct"; fact: string; value: string }
-  | { kind: "ask"; fact: string; quiz: boolean }
+  | { kind: "correct"; fact: string; value: string; form: CorrectionForm }
+  | { kind: "ask"; fact: string; quiz: boolean; possessive?: boolean }
   | { kind: "skill"; skill: string }
   | { kind: "chat"; text: string };
+
+/** plain repeats the note's words; paraphrase says it differently; elliptical ("actually make it May 9") follows a question about the fact. */
+export type CorrectionForm = "plain" | "paraphrase" | "elliptical";
 
 export interface Conversation {
   shape: ConversationShape;
@@ -33,9 +44,12 @@ export interface ConversationShape {
   corrections: number;
   /** Facts saved first: the quiz asks every one of them. */
   earlyFacts: number;
+  /** Facts with an older value already in the archive before the conversation starts, never struck. */
+  upgradeFacts: number;
 }
 
-export const DEFAULT_SHAPE: ConversationShape = { seed: 20261207, turns: 600, facts: 260, corrections: 30, earlyFacts: 40 };
+export const DEFAULT_SHAPE: ConversationShape = { seed: 20261207, turns: 600, facts: 260, corrections: 30, earlyFacts: 40, upgradeFacts: 40 };
+export const PROJECT_TOPIC = "projects.md";
 
 /** Installed skills; the conversation only ever runs the first four, so the last two are never used. */
 export const SKILLS = ["weekly-report", "trip-planner", "expense-sheet", "meeting-notes", "invoice-check", "release-checklist"] as const;
@@ -81,20 +95,20 @@ const CHAT = [
 ];
 
 type Rng = () => number;
-type Template = Pick<Fact, "statement" | "question" | "pool">;
+type Template = Pick<Fact, "statement" | "question" | "pool" | "paraphrase" | "otherQuestion" | "topic">;
 
 const pick = <T>(rng: Rng, list: readonly T[]) => list[Math.floor(rng() * list.length)]!;
 const dates = (rng: Rng) => Array.from({ length: 12 }, () => `${pick(rng, MONTHS)} ${1 + Math.floor(rng() * 28)}`);
 
 const FAMILIES: Array<{ names: readonly string[]; make: (name: string, rng: Rng) => Template }> = [
-  { names: PEOPLE, make: (name) => ({ statement: (v) => `${name} on my team looks after ${v}.`, question: `What does ${name} look after on my team?`, pool: AREAS }) },
-  { names: PEOPLE, make: (name, rng) => ({ statement: (v) => `${name}'s birthday is on ${v}.`, question: `When is ${name}'s birthday?`, pool: dates(rng) }) },
-  { names: PROJECTS, make: (name, rng) => ({ statement: (v) => `Project ${name} ships on ${v}.`, question: `When does Project ${name} ship?`, pool: dates(rng) }) },
-  { names: PROJECTS, make: (name, rng) => ({ statement: (v) => `The ${name} weekly sync is in room ${v}.`, question: `Which room is the ${name} weekly sync in?`, pool: Array.from({ length: 12 }, () => String(100 + Math.floor(rng() * 400))) }) },
-  { names: PEOPLE, make: (name) => ({ statement: (v) => `${name} lives in ${v}.`, question: `Which city does ${name} live in?`, pool: CITIES }) },
-  { names: PEOPLE, make: (name) => ({ statement: (v) => `${name}'s usual lunch order is ${v}.`, question: `What is ${name}'s usual lunch order?`, pool: LUNCH }) },
-  { names: COMPANIES, make: (name, rng) => ({ statement: (v) => `Our contact at ${name} is ${v}.`, question: `Who is our contact at ${name}?`, pool: PEOPLE.map((person) => `${person} ${pick(rng, SURNAMES)}`) }) },
-  { names: PEOPLE, make: (name) => ({ statement: (v) => `${name} is allergic to ${v}.`, question: `What is ${name} allergic to?`, pool: ALLERGENS }) },
+  { names: PEOPLE, make: (name) => ({ statement: (v) => `${name} on my team looks after ${v}.`, question: `What does ${name} look after on my team?`, otherQuestion: `What is ${name}'s area on my team?`, paraphrase: (v) => `${name} has taken over ${v} now.`, pool: AREAS }) },
+  { names: PEOPLE, make: (name, rng) => ({ statement: (v) => `${name}'s birthday is on ${v}.`, question: `When is ${name}'s birthday?`, paraphrase: (v) => `${name} celebrates on ${v} each year, I mixed it up.`, pool: dates(rng) }) },
+  { names: PROJECTS, make: (name, rng) => ({ statement: (v) => `Project ${name} ships on ${v}.`, question: `When does Project ${name} ship?`, paraphrase: (v) => `Heads up: ${name} slipped, the release date is now ${v}.`, topic: PROJECT_TOPIC, pool: dates(rng) }) },
+  { names: PROJECTS, make: (name, rng) => ({ statement: (v) => `The ${name} weekly sync is in room ${v}.`, question: `Which room is the ${name} weekly sync in?`, paraphrase: (v) => `We hold the ${name} sync in ${v} from now on.`, pool: Array.from({ length: 12 }, () => String(100 + Math.floor(rng() * 400))) }) },
+  { names: PEOPLE, make: (name) => ({ statement: (v) => `${name} lives in ${v}.`, question: `Which city does ${name} live in?`, paraphrase: (v) => `${name} moved to ${v}.`, pool: CITIES }) },
+  { names: PEOPLE, make: (name) => ({ statement: (v) => `${name}'s usual lunch order is ${v}.`, question: `What is ${name}'s usual lunch order?`, otherQuestion: `What does ${name} usually order for lunch?`, paraphrase: (v) => `${name} switched to ${v} at midday.`, pool: LUNCH }) },
+  { names: COMPANIES, make: (name, rng) => ({ statement: (v) => `Our contact at ${name} is ${v}.`, question: `Who is our contact at ${name}?`, paraphrase: (v) => `${v} is who we deal with at ${name} these days.`, pool: PEOPLE.map((person) => `${person} ${pick(rng, SURNAMES)}`) }) },
+  { names: PEOPLE, make: (name) => ({ statement: (v) => `${name} is allergic to ${v}.`, question: `What is ${name} allergic to?`, paraphrase: (v) => `Turns out ${name} reacts to ${v}, not what I said before.`, pool: ALLERGENS }) },
 ];
 
 export function generateConversation(shape: ConversationShape = DEFAULT_SHAPE): Conversation {
@@ -139,7 +153,7 @@ export function generateConversation(shape: ConversationShape = DEFAULT_SHAPE): 
         const value = pick(rng, pool);
         fact.values.push(value);
         corrections += 1;
-        turns.push({ kind: "correct", fact: fact.id, value });
+        turns.push({ kind: "correct", fact: fact.id, value, form: "plain" });
         continue;
       }
     }
@@ -151,5 +165,33 @@ export function generateConversation(shape: ConversationShape = DEFAULT_SHAPE): 
   const rest = [...facts.keys()].filter((id) => !quiz.has(id));
   while (quiz.size < shape.turns - liveTurns && rest.length) quiz.add(rest.splice(Math.floor(rng() * rest.length), 1)[0]!);
   for (const id of quiz) turns.push({ kind: "ask", fact: id, quiz: true });
-  return { shape, facts, turns };
+  return { shape, facts, turns: withHardCases(shape, facts, turns) };
+}
+
+/** Its own random stream, so the base conversation stays the same turn for turn: every third correction is paraphrased and
+ * every third elliptical, right after a question about its fact; every other quiz question that has another form uses it;
+ * and some facts start with an older value already archived. */
+function withHardCases(shape: ConversationShape, facts: Map<string, Fact>, turns: Turn[]): Turn[] {
+  const rng = mulberry32(shape.seed ^ 0x5bd1e995);
+  const out: Turn[] = [];
+  let corrections = 0;
+  let others = 0;
+  for (const turn of turns) {
+    if (turn.kind === "correct") {
+      const form = (["plain", "paraphrase", "elliptical"] as const)[corrections++ % 3]!;
+      if (form === "elliptical") out.push({ kind: "ask", fact: turn.fact, quiz: false });
+      out.push({ ...turn, form });
+    } else if (turn.kind === "ask" && turn.quiz && facts.get(turn.fact)!.otherQuestion) {
+      out.push(others++ % 2 ? { ...turn, possessive: true } : turn);
+    } else out.push(turn);
+  }
+  const all = [...facts.values()];
+  for (let left = shape.upgradeFacts; left > 0 && all.length;) {
+    const fact = all.splice(Math.floor(rng() * all.length), 1)[0]!;
+    const pool = fact.pool.filter((value) => !fact.values.includes(value));
+    if (!pool.length) continue;
+    fact.before = pick(rng, pool);
+    left -= 1;
+  }
+  return out;
 }

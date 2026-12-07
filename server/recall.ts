@@ -2,8 +2,9 @@
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
-import { ARCHIVE_TOPIC, listMemoryTopics, memoryDate, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
-import { isExpired, parseMemoryEntries, withoutExpired, withoutSuperseded } from "./memory-entries.ts";
+import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
+import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
+import { archiveIndex, indexNotes, matchNotes, noteSnippet, noteTerms, sameWord } from "./recall-notes.ts";
 import { hasCjk } from "./cjk-search.ts";
 import { join } from "node:path";
 
@@ -30,7 +31,7 @@ export const RECALL_QUERY_CHARS = 500;
 export const RECALL_MAX_CHARS = 6_000;
 const MEMORY_HITS = 4;
 const ARCHIVE_HITS = 2;
-const RETIRED_MARK = / · expired \d{4}-\d{2}-\d{2}/;
+const TOPIC_ENTRY_HITS = 2;
 const CONVERSATION_HITS = 4;
 export const MIN_TERMS_FOR_TWO = 5;
 const NOT_RECALLED = new Set(["MEMORY.md", "memory/archive.md"]);
@@ -128,14 +129,6 @@ export interface RecallInput {
 
 const TOPIC_PASSAGE_CHARS = 600;
 
-function sameWord(term: string, word: string): boolean {
-  if (term === word) return true;
-  if (hasCjk(term)) return word.includes(term);
-  if (!/^\p{L}{4,}$/u.test(term) || word.length < 4) return false;
-  const stem = term.length > 4 && term.endsWith("s") && !term.endsWith("ss") ? term.slice(0, -1) : term;
-  return word.startsWith(stem) || (stem.startsWith(word) && stem.length - word.length <= 3);
-}
-
 export function topicPassages(botId: string, query: string): RecallPassage[] {
   const terms = recallTerms(query);
   if (!terms.length) return [];
@@ -157,29 +150,28 @@ export function topicPassages(botId: string, query: string): RecallPassage[] {
   return out;
 }
 
-/** Entries MEMORY.md moved out once it filled up: still true, but no longer in the prompt. A struck, expired or retired
- * entry never comes back. An entry needs two of the message's words, or its only one, and the newest wins a tie. */
+/** Entries MEMORY.md moved out once it filled up: still true, but no longer in the prompt. */
 export function archivePassages(botId: string, query: string): RecallPassage[] {
-  const terms = recallTerms(query);
-  const archive = terms.length ? readMemoryTopic(botId, ARCHIVE_TOPIC) : null;
-  if (!archive) return [];
-  const today = memoryDate();
-  const needed = Math.min(2, terms.length);
-  const heads = terms.map((term) => term.slice(0, 4));
-  return parseMemoryEntries(archive)
-    .filter((entry) => !entry.struck && !isExpired(entry, today) && !RETIRED_MARK.test(entry.raw))
-    .filter((entry) => {
-      const body = entry.body.toLowerCase();
-      return heads.filter((head) => body.includes(head)).length >= needed;
-    })
-    .map((entry) => {
-      const words = recallTerms(entry.body);
-      return { entry, matched: terms.filter((term) => words.some((word) => sameWord(term, word))).length };
-    })
-    .filter(({ matched }) => matched >= needed)
-    .sort((a, b) => b.matched - a.matched || b.entry.line - a.entry.line)
-    .slice(0, ARCHIVE_HITS)
-    .map(({ entry }) => ({ source: "memory" as const, memoryId: botId, label: `memory/${ARCHIVE_TOPIC}`, at: Date.parse(`${entry.date}T12:00:00`), snippet: entry.body }));
+  const terms = noteTerms(query);
+  const index = terms.length ? archiveIndex(botId) : null;
+  if (!index) return [];
+  return (matchNotes(index, terms, () => readMemoryFile(botId).text, memoryDate(), ARCHIVE_HITS) ?? []).map(({ note }) => ({
+    source: "memory" as const, memoryId: botId, label: `memory/${note.file}`, at: Date.parse(`${note.date}T12:00:00`), snippet: noteSnippet(note.text, terms),
+  }));
+}
+
+/** A topic file of dated entries gives the entries that answer the message instead of a window of the file; none when a
+ * newer note replaced every one of them. */
+export function topicEntries(passage: RecallPassage, query: string): RecallPassage[] {
+  const name = /^memory\/([^/]+\.md)$/.exec(passage.label)?.[1];
+  const botId = passage.memoryId;
+  if (!name || !botId) return [passage];
+  const text = readMemoryTopic(botId, name);
+  if (!text) return [passage];
+  const terms = noteTerms(query);
+  const found = matchNotes(indexNotes([{ name, text }]), terms, () => readMemoryFile(botId).text, memoryDate(), TOPIC_ENTRY_HITS);
+  if (!found) return [passage];
+  return found.length ? [{ ...passage, snippet: found.map(({ note }) => noteSnippet(note.text, terms)).join("\n") }] : [];
 }
 
 export function memoryPassages(botId: string, query: string): RecallPassage[] {
@@ -217,8 +209,9 @@ export function buildRecall(input: RecallInput): RecallResult | null {
   const query = recallQuery(input.message);
   if (!query) return null;
   const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
-  const topics = memoryIds.flatMap((id) => topicPassages(id, query));
-  const notes = selectMemoryPassages(memoryIds.flatMap((id) => [...archivePassages(id, query), ...memoryPassages(id, query)]), topics);
+  const topics = memoryIds.flatMap((id) => topicPassages(id, query)).flatMap((passage) => topicEntries(passage, query));
+  const matches = memoryIds.flatMap((id) => memoryPassages(id, query).flatMap((passage) => topicEntries(passage, query)));
+  const notes = selectMemoryPassages([...matches, ...memoryIds.flatMap((id) => archivePassages(id, query))], topics);
   return renderRecall([...notes, ...conversationPassages(input, query)]);
 }
 

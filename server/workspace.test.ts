@@ -287,6 +287,48 @@ describe("workspace", () => {
     expect(updateMemory(BOT, { action: "supersede", oldText: "Desk: 5F", text: "Desk: 9A" }, later)).toMatchObject({ ok: false, code: "conflict" });
   });
 
+  it("supersede in the archive picks the one live entry, past struck repeats, a struck MEMORY.md copy and line breaks", () => {
+    const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
+    writeMemoryFile(BOT, "- 2026-09-10 · ~~Office: Lisbon~~ · superseded 2026-09-12\n");
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · ~~Office: Lisbon~~ · superseded 2026-09-03\n" +
+      "- 2026-09-03 · ~~Office: Berlin~~ · superseded 2026-09-05\n" +
+      "- 2026-09-05 · Office: Lisbon · moved 2026-09-15\n" +
+      "- 2026-09-06 · Parking: level 2 · until 2026-09-20 · moved 2026-09-15\n" +
+      "- 2026-09-07 · Deploy steps:\n  ```\n  make ship\n  ```\n");
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Office: Lisbon", text: "Office: Porto" }, later)).toMatchObject({ ok: true });
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Parking: level 2", text: "Parking: level 3" }, later)).toMatchObject({ ok: false, code: "conflict" });
+    expect(updateMemory(BOT, { action: "supersede", oldText: "make ship", text: "Deploy with make release" }, later)).toMatchObject({ ok: true });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe(
+      "- 2026-09-01 · ~~Office: Lisbon~~ · superseded 2026-09-03\n" +
+      "- 2026-09-03 · ~~Office: Berlin~~ · superseded 2026-09-05\n" +
+      "- 2026-09-05 · ~~Office: Lisbon~~ · superseded 2026-09-25\n" +
+      "- 2026-09-06 · Parking: level 2 · until 2026-09-20 · moved 2026-09-15\n" +
+      "- 2026-09-07 · ~~Deploy steps:~~ · superseded 2026-09-25\n  ```\n  make ship\n  ```\n");
+    expect(readMemoryFile(BOT).text).toBe(
+      "- 2026-09-10 · ~~Office: Lisbon~~ · superseded 2026-09-12\n- 2026-09-25 · from chat · Office: Porto\n- 2026-09-25 · from chat · Deploy with make release\n");
+  });
+
+  it("supersede reaches an entry organize filed into a topic file, and refuses one two files hold", () => {
+    const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
+    writeMemoryFile(BOT, "- 2026-09-20 · Office: Lisbon\n");
+    writeMemoryTopic(BOT, "projects.md", "---\ntitle: projects\n---\n- 2026-09-01 · Project Heron ships on March 3.\n- 2026-09-02 · Kickoff in room 4\n");
+    writeMemoryTopic(BOT, "archive.md", "- 2026-08-01 · Kickoff in room 4 · moved 2026-09-01\n");
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Heron ships on March 3", text: "Project Heron ships on May 9." }, later)).toMatchObject({ ok: true });
+    expect(readMemoryTopic(BOT, "projects.md")).toBe("---\ntitle: projects\n---\n- 2026-09-01 · ~~Project Heron ships on March 3.~~ · superseded 2026-09-25\n- 2026-09-02 · Kickoff in room 4\n");
+    expect(readMemoryFile(BOT).text).toBe("- 2026-09-20 · Office: Lisbon\n- 2026-09-25 · from chat · Project Heron ships on May 9.\n");
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Kickoff in room 4", text: "Kickoff in room 7" }, later)).toMatchObject({ ok: false, code: "conflict" });
+  });
+
+  it("supersede in the archive keeps the entries that same call moves there", () => {
+    const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
+    writeMemoryFile(BOT, Array.from({ length: 200 }, (_, n) => `- 2026-09-${String(10 + (n % 10)).padStart(2, "0")} · Note ${n}\n`).join(""));
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Desk: 4B · moved 2026-09-15\n");
+    const result = updateMemory(BOT, { action: "supersede", oldText: "Desk: 4B", text: "Desk: 7C" }, later);
+    expect(result).toMatchObject({ ok: true, moved: ["- 2026-09-10 · Note 0"] });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe("- 2026-09-01 · ~~Desk: 4B~~ · superseded 2026-09-25\n- 2026-09-10 · Note 0 · moved 2026-09-25\n");
+  });
+
   it("rejects ambiguous, invalid and over-long memory changes without changing saved notes", () => {
     writeMemoryFile(BOT, "repeated repeated");
     for (const action of ["replace", "remove"] as const) {

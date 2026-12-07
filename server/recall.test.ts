@@ -208,13 +208,58 @@ describe("recall from memory files", () => {
     expect(block?.text).toContain("memory/archive.md (2026-09-01): Our contact at Mosaic Travel is Hedda Moreno.");
   });
 
-  it("puts the newer of two archived values first", () => {
+  it("brings back only the newest of two archived values, whatever their line order or wording", () => {
     writeMemoryTopic(BOT, "archive.md",
-      "- 2026-09-01 · Project Heron ships on March 3. · moved 2026-09-15\n" +
-      "- 2026-09-05 · Project Heron ships on May 9. · moved 2026-09-20\n");
-    expect(archivePassages(BOT, "When does Project Heron ship?").map((p) => p.snippet)).toEqual([
-      "Project Heron ships on May 9.", "Project Heron ships on March 3.",
-    ]);
+      "- 2026-09-05 · Project Heron ships on May 9. · moved 2026-09-20\n" +
+      "- 2026-09-01 · Project Heron ships on March 3, after the Heron design review in the big room. · moved 2026-09-15\n");
+    expect(archivePassages(BOT, "When does Project Heron ship?").map((p) => p.snippet)).toEqual(["Project Heron ships on May 9."]);
+  });
+
+  it("leaves out an archived value that MEMORY.md struck or answers with a newer entry", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Avery lives in Porto. · moved 2026-09-15\n" +
+      "- 2026-09-02 · Project Heron ships on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Our contact at Mosaic Travel is Hedda Moreno. · moved 2026-09-15\n");
+    writeMemoryFile(BOT,
+      "- 2026-09-02 · ~~Project Heron ships on March 3.~~ · superseded 2026-09-20\n" +
+      "- 2026-09-20 · Avery lives in Ghent now.\n" +
+      "- 2026-09-21 · Avery's birthday is on May 2.\n");
+    expect(archivePassages(BOT, "When does Project Heron ship?")).toEqual([]);
+    expect(archivePassages(BOT, "Which city does Avery live in?")).toEqual([]);
+    expect(archivePassages(BOT, "Who is our contact at Mosaic Travel?").map((p) => p.snippet)).toEqual(["Our contact at Mosaic Travel is Hedda Moreno."]);
+  });
+
+  it("matches a name with or without its possessive", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Avery on my team looks after billing. · moved 2026-09-15\n" +
+      "- 2026-09-02 · Bruno's usual lunch order is ramen. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Celia on my team looks after hiring. · moved 2026-09-15\n");
+    expect(archivePassages(BOT, "What is Avery's area on my team?").map((p) => p.snippet)).toEqual(["Avery on my team looks after billing."]);
+    expect(archivePassages(BOT, "What does Bruno usually order for lunch?").map((p) => p.snippet)).toEqual(["Bruno's usual lunch order is ramen."]);
+  });
+
+  it("stays quiet for everyday words that many archived entries share", () => {
+    writeMemoryTopic(BOT, "archive.md", Array.from({ length: 60 }, (_, n) => `- 2026-08-${String(1 + (n % 28)).padStart(2, "0")} · The project meeting for team ${n} moved to room ${100 + n}. · moved 2026-09-15\n`).join(""));
+    expect(archivePassages(BOT, "Can you tidy up the notes from the project meeting?")).toEqual([]);
+    expect(archivePassages(BOT, "Which room is the project meeting for team 7 in?").map((p) => p.snippet)).toEqual(["The project meeting for team 7 moved to room 107."]);
+  });
+
+  it("brings back a multi-line entry whole and cuts a long one around the words it matched", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Deploy steps for Kestrel:\n  ```\n  make kestrel-release\n  ```\n" +
+      `- 2026-09-02 · ${"Background on vendors. ".repeat(30)}Our contact at Mosaic Travel is Hedda Moreno. · moved 2026-09-15\n`);
+    expect(archivePassages(BOT, "Kestrel deploy steps").map((p) => p.snippet)).toEqual(["Deploy steps for Kestrel:\n```\nmake kestrel-release\n```"]);
+    const [long] = archivePassages(BOT, "Who is our contact at Mosaic Travel?");
+    expect(long!.snippet.length).toBeLessThanOrEqual(282);
+    expect(long!.snippet).toContain("Hedda Moreno");
+  });
+
+  it("puts archived entries after the topic notes the message names, so they never push one out", () => {
+    for (const name of ["heron", "heron-launch", "heron-team", "heron-budget"]) writeMemoryTopic(BOT, `${name}.md`, `---\ntitle: ${name}\n---\n- Heron shipping notes for ${name}\n`);
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Project Heron ships on March 3. · moved 2026-09-15\n");
+    const block = buildRecall({ botId: BOT, message: "When does Project Heron ship?", threadIds: [], label: () => "", author: () => "" });
+    expect(block?.notes).toBe(4);
+    expect(block?.text).not.toContain("memory/archive.md");
   });
 
   it("is null for a short message or nothing matching", () => {

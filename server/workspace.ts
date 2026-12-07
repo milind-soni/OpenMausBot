@@ -3,7 +3,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
-import { alwaysCore, isExpired, isMemoryDate, parseMemoryEntries, undatedLines, untilMark, withoutExpired, withoutSuperseded, type MemoryEntryLine } from "./memory-entries.ts";
+import { alwaysCore, isExpired, isMemoryDate, isRetired, parseMemoryEntries, undatedLines, untilMark, withoutExpired, withoutSuperseded, type MemoryEntryLine } from "./memory-entries.ts";
 import { parseTopicHeader, readTopicHead, renderTopicIndex } from "./memory-topics.ts";
 import { indexMemoryFile, indexedMemoryFiles, recallMemory, removeMemoryFile, type MemoryHit, type SearchMode } from "./message-db.ts";
 import { redactSecretsInText } from "./redact.ts";
@@ -364,7 +364,7 @@ export function editMemoryText(current: string, update: MemoryUpdate, opts: Memo
     const oldText = update.oldText!;
     const index = current.indexOf(oldText);
     if (index === -1 || current.indexOf(oldText, index + 1) !== -1) {
-      return { ok: false, code: "conflict", error: "oldText must match exactly once in the latest memory. Re-read MEMORY.md and retry with a current, unique passage." };
+      return { ok: false, code: "conflict", error: "oldText must match exactly once in the latest memory (supersede also looks in memory/archive.md and topic files; replace and remove change MEMORY.md only). Re-read MEMORY.md and retry with a current, unique passage." };
     }
     const span = lineSpan(current, index, oldText.length);
     const line = current.slice(span.start, span.end);
@@ -415,9 +415,10 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   const raw = readMemoryText(join(dir, "MEMORY.md"));
   const current = isMemorySeed(raw) ? "" : raw;
   const today = memoryDate(opts.now);
-  const archived = update.action === "supersede" && update.oldText !== undefined && !current.includes(update.oldText)
-    && struckInArchive(botId, update.oldText, today) !== null;
-  const edit = editMemoryText(current, archived ? { action: "append", text: update.text, ...(update.until ? { until: update.until } : {}) } : update, opts, botId);
+  const filed = update.action === "supersede" && !withoutSuperseded(current).includes(update.oldText!)
+    ? filedEntryNamed(botId, update.oldText!, today)
+    : null;
+  const edit = editMemoryText(current, filed ? { action: "append", text: update.text, ...(update.until ? { until: update.until } : {}) } : update, opts, botId);
   if (!edit.ok) return edit;
   const { next, entry } = edit;
   const room = makeRoom(next, today, entry);
@@ -425,24 +426,64 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
   writeMemoryFile(botId, room.text);
   // Struck only once the new value is saved: a failed write leaves both values, never neither.
-  const struck = archived ? struckInArchive(botId, update.oldText!, today) : null;
-  if (struck !== null) writeMemoryTopic(botId, ARCHIVE_TOPIC, struck);
+  if (filed) strikeFiled(botId, filed, today, room.moved.length > 0);
   const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text, botId)) : [];
   return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}) };
 }
 
-/** The archive with `oldText`'s entry struck through, when it names exactly one live single-line entry there. */
-function struckInArchive(botId: string, oldText: string, today: string): string | null {
-  const archive = readMemoryTopic(botId, ARCHIVE_TOPIC);
-  if (archive === null || oldText.includes("\n")) return null;
-  const index = archive.indexOf(oldText);
-  if (index === -1 || archive.indexOf(oldText, index + 1) !== -1) return null;
-  const line = archive.slice(0, index).split("\n").length - 1;
-  const entry = parseMemoryEntries(archive).find((candidate) => candidate.line === line && candidate.end === line + 1);
-  if (!entry || entry.struck) return null;
-  const lines = archive.split("\n");
-  lines[line] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}`;
-  return lines.join("\n");
+export interface ArchiveFile {
+  name: string;
+  /** Changes whenever the file's contents do. */
+  stamp: string;
+  read: () => string | null;
+}
+
+/** Where archived notes live. Ranking, supersede and tidy reach the archive only through this listing, in date order. */
+export function archiveFiles(botId: string): ArchiveFile[] {
+  try {
+    const stat = memoryEntryStat(join(workspaceDir(botId), "memory", ARCHIVE_TOPIC));
+    if (!stat.isFile()) return [];
+    return [{ name: ARCHIVE_TOPIC, stamp: `${stat.ino}:${stat.mtimeMs}:${stat.size}`, read: () => readMemoryTopic(botId, ARCHIVE_TOPIC) }];
+  } catch {
+    return [];
+  }
+}
+
+interface FiledEntry {
+  file: Pick<ArchiveFile, "name" | "read">;
+  text: string;
+  entry: MemoryEntryLine;
+}
+
+/** The one live entry in the archive or a topic file whose text holds `oldText`; null when none or several do. */
+function filedEntryNamed(botId: string, oldText: string, today: string): FiledEntry | null {
+  const archive = archiveFiles(botId);
+  const archived = new Set(archive.map((file) => file.name));
+  const topics = listMemoryTopics(botId).filter((topic) => !archived.has(topic.name))
+    .map((topic) => ({ name: topic.name, read: () => readMemoryTopic(botId, topic.name) }));
+  let found: FiledEntry | null = null;
+  for (const file of [...archive, ...topics]) {
+    const text = file.read();
+    if (text === null) continue;
+    const lines = text.split("\n");
+    for (const entry of parseMemoryEntries(text)) {
+      if (entry.struck || isExpired(entry, today) || isRetired(entry)) continue;
+      if (!lines.slice(entry.line, entry.end).join("\n").includes(oldText)) continue;
+      if (found) return null;
+      found = { file, text, entry };
+    }
+  }
+  return found;
+}
+
+function strikeFiled(botId: string, filed: FiledEntry, today: string, reread: boolean): void {
+  const text = reread ? filed.file.read() : filed.text;
+  if (text === null) return;
+  const lines = text.split("\n");
+  const { entry } = filed;
+  if (lines[entry.line]?.replace(/\r$/, "") !== entry.raw) return;
+  lines[entry.line] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}`;
+  writeMemoryTopic(botId, filed.file.name, lines.join("\n"));
 }
 
 function makeRoom(text: string, today: string, keep: string | undefined): { text: string; moved: string[] } {
