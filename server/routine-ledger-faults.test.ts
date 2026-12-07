@@ -78,7 +78,7 @@ afterEach(() => {
 describe("an occurrence's record", () => {
   it("follows the run from due to queued to running to ran, and the report says each step", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     expect(h.report()).toMatchObject({ unreadable: false, nextDueAt: START + HOUR, oldestUnconfirmed: null, lastConfirmed: null, due: { boot: NONE, day: NONE } });
 
     h.at(START + HOUR + 1_000);
@@ -105,7 +105,7 @@ describe("an occurrence's record", () => {
     const file = folder();
     let seen: ScheduleSection | undefined, onDisk = "";
     const h = harness(START, file, { startTurn: async () => { seen = h.manager.scheduleReport(); onDisk = readFileSync(ledgerPaths(file).ledger, "utf8"); } });
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     expect(seen).toMatchObject({ oldestUnconfirmed: null, lastConfirmed: { dueAt: START + HOUR, startedAt: START + HOUR, state: "running" } });
     expect(onDisk.trim().split("\n").map((line) => JSON.parse(line) as { o?: Occurrence }).findLast((line) => line.o)?.o).toMatchObject({ state: "running", attempts: 1 });
@@ -113,7 +113,7 @@ describe("an occurrence's record", () => {
 
   it("never holds a routine's name, prompt or output, in the file or in the report", async () => {
     const h = harness();
-    const routine = h.manager.create(every(60, { name: "Quarterly-Secret-Plan", prompt: "Email payroll-figures to the board" }));
+    const routine = await h.manager.create(every(60, { name: "Quarterly-Secret-Plan", prompt: "Email payroll-figures to the board" }));
     await h.tickAt(START + HOUR);
     h.event("thread-1", "item.completed", { itemType: "assistant_text", text: "Sent payroll-figures to board@example.com" });
     h.done("thread-1");
@@ -131,7 +131,7 @@ describe("an occurrence's record", () => {
 describe("a server killed in the middle of a run", () => {
   it("starts the occurrence again once, in the same conversation, and counts both starts on one record", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     const seq = h.report().seq;
 
@@ -154,7 +154,7 @@ describe("a server killed in the middle of a run", () => {
 
   it("fails the occurrence once, with its reason, when the second start is cut too, and never starts it a third time", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.kill();
     await h.tickAt(START + HOUR + MINUTE);
@@ -174,7 +174,7 @@ describe("a server killed in the middle of a run", () => {
   it("waits for another machine's lease to lapse before it starts a run that machine was running", async () => {
     const file = folder();
     const first = harness(START, file, { home: { machine: "machine-a" } });
-    first.manager.create(every(60));
+    await first.manager.create(every(60));
     await first.tickAt(START + HOUR);
     expect(first.records()[0]!.lease).toEqual({ machine: "machine-a", boot: expect.any(String), until: START + HOUR + LEASE_MS });
 
@@ -186,7 +186,7 @@ describe("a server killed in the middle of a run", () => {
     expect(copy.started).toEqual(["thread-1"]);
 
     const same = harness(START, folder(), { home: { machine: "machine-a" } });
-    same.manager.create(every(60));
+    await same.manager.create(every(60));
     await same.tickAt(START + HOUR);
     same.at(START + HOUR + 30_000);
     same.kill();
@@ -195,7 +195,7 @@ describe("a server killed in the middle of a run", () => {
 
   it("renews the lease while the run lives, and gives it up at a clean shutdown", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     const seq = h.report().seq;
     await h.passTo(START + HOUR + 10 * MINUTE);
@@ -209,7 +209,7 @@ describe("a server killed in the middle of a run", () => {
 describe("a computer asleep, or a server down, across due times", () => {
   it("runs the newest occurrence late and closes the ones before it on one row that counts them", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + 3 * HOUR + 20 * MINUTE);
     expect(h.started).toEqual(["thread-1"]);
     expect(h.runs().map((run) => [run.scheduledFor, run.status])).toEqual([[START + HOUR, "missed"], [START + 3 * HOUR, "running"]]);
@@ -226,7 +226,7 @@ describe("a computer asleep, or a server down, across due times", () => {
 
   it("shows the overdue occurrence as due after a boot until the scheduler starts it, and never moves past it in silence", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.done("thread-1");
     h.manager.close();
@@ -241,7 +241,7 @@ describe("a computer asleep, or a server down, across due times", () => {
   it("closes every occurrence on one row the owner is told about when even the newest is more than 12 hours old", async () => {
     const h = harness();
     const daily = { name: "Morning report", prompt: "Write the morning report", botId: "maus-1", schedule: { type: "interval" as const, everyMinutes: 1_440, anchorAt: START } };
-    h.manager.create(daily);
+    await h.manager.create(daily);
     await h.tickAt(START + 3 * DAY + 13 * HOUR);
     expect(h.started).toEqual([]);
     expect(h.runs()).toMatchObject([{ status: "missed", scheduledFor: START + DAY, error: "Missed 3 scheduled runs because this computer was asleep or OpenMausBot was not running",
@@ -251,7 +251,7 @@ describe("a computer asleep, or a server down, across due times", () => {
     expect(h.report()).toMatchObject({ nextDueAt: START + 4 * DAY, oldestUnconfirmed: null, lastConfirmed: { dueAt: START + 3 * DAY, startedAt: null, state: "missed" }, due: { boot: { ...NONE, missed: 3 } } });
 
     const once = harness();
-    once.manager.create({ ...daily, schedule: { type: "once" as const, at: START + HOUR } });
+    await once.manager.create({ ...daily, schedule: { type: "once" as const, at: START + HOUR } });
     await once.tickAt(START + 14 * HOUR);
     expect(once.runs()).toMatchObject([{ status: "missed", error: "Missed because this computer was asleep or OpenMausBot was not running until more than 12 hours after its time" }]);
     expect(once.runs()[0]).not.toHaveProperty("skipped");
@@ -260,7 +260,7 @@ describe("a computer asleep, or a server down, across due times", () => {
 
   it("says a Cloud home was asleep or restarting", async () => {
     const h = harness(START, folder(), { home: { cloud: true } });
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + 2 * HOUR + 20 * MINUTE);
     expect(h.runs()[0]).toMatchObject({ status: "missed", error: "Missed because this Cloud was asleep or restarting", skipped: { count: 1 } });
     expect(h.records().at(-1)).toMatchObject({ state: "missed", reason: "cloud-down" });
@@ -268,7 +268,7 @@ describe("a computer asleep, or a server down, across due times", () => {
 
   it("spreads the late starts of many routines out instead of starting them all in one second", async () => {
     const h = harness();
-    for (const index of [0, 1, 2, 3]) h.manager.create(every(60, { name: `Routine ${index}`, botId: `maus-${index}` }));
+    for (const index of [0, 1, 2, 3]) await h.manager.create(every(60, { name: `Routine ${index}`, botId: `maus-${index}` }));
     await h.tickAt(START + HOUR + 30 * MINUTE);
     expect(h.started).toHaveLength(1);
     expect(h.runs().map((run) => run.retryAt).sort()).toEqual([START + HOUR + 30 * MINUTE + CATCH_UP_STAGGER_MS, START + HOUR + 30 * MINUTE + 2 * CATCH_UP_STAGGER_MS, START + HOUR + 30 * MINUTE + 3 * CATCH_UP_STAGGER_MS, undefined]);
@@ -278,14 +278,14 @@ describe("a computer asleep, or a server down, across due times", () => {
     expect(h.report().oldestUnconfirmed).toBeNull();
 
     const onTime = harness();
-    for (const index of [0, 1]) onTime.manager.create(every(60, { botId: `maus-${index}` }));
+    for (const index of [0, 1]) await onTime.manager.create(every(60, { botId: `maus-${index}` }));
     await onTime.tickAt(START + HOUR);
     expect(onTime.started).toHaveLength(2);
   });
 
   it("counts occurrences that came due behind a run still at work on that run's row, the ones passed while asleep too", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     await h.tickAt(START + 4 * HOUR + 10 * MINUTE);
     expect(h.started).toEqual(["thread-1"]);
@@ -298,7 +298,7 @@ describe("a computer asleep, or a server down, across due times", () => {
 describe("a clock that is set back or forward", () => {
   it("never starts an occurrence that already ran when the clock goes back before it", async () => {
     const h = harness();
-    const routine = h.manager.create(every(60));
+    const routine = await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.done("thread-1");
 
@@ -319,7 +319,7 @@ describe("a clock that is set back or forward", () => {
 
   it("runs what a clock set forward brings due, and nothing twice when it is set back", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + DAY + HOUR + MINUTE);
     expect(h.runs().map((run) => [run.scheduledFor, run.status])).toEqual([[START + HOUR, "missed"], [START + DAY + HOUR, "running"]]);
     expect(h.runs()[0]!.skipped).toMatchObject({ count: 24, firstAt: START + HOUR, lastAt: START + DAY });
@@ -338,7 +338,7 @@ describe("a clock that is set back or forward", () => {
 describe("a clock that was days ahead", () => {
   it("does not let the span it closed swallow the occurrences that come after the clock is put right", async () => {
     const h = harness();
-    const routine = h.manager.create(every(60));
+    const routine = await h.manager.create(every(60));
     await h.tickAt(START + 3 * DAY + 5 * MINUTE);
     h.done("thread-1");
     expect(h.runs()[0]!.skipped).toMatchObject({ firstAt: START + HOUR, lastAt: START + 3 * DAY - HOUR });
@@ -355,7 +355,7 @@ describe("a clock that was days ahead", () => {
 
     // Asked about only when the occurrence is already due, with nothing saved since the clock went back.
     const late = harness();
-    late.manager.create(every(60));
+    await late.manager.create(every(60));
     await late.tickAt(START + 3 * DAY + 5 * MINUTE);
     late.done("thread-1");
     late.manager.close();
@@ -379,8 +379,8 @@ describe("a scheduler pass held up by another run's start", () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const h = harness(START, file, { startTurn: async (_botId, threadId) => { h.started.push(threadId); if (threadId === "thread-1") await gate; } });
-    h.manager.create(every(24 * 60, { anchorAt: undefined, schedule: { type: "interval" as const, everyMinutes: 1_440, anchorAt: START + HOUR } }));
-    h.manager.create(every(60, { name: "Half past", botId: "maus-2", schedule: { type: "interval" as const, everyMinutes: 60, anchorAt: START + 90 * MINUTE } }));
+    await h.manager.create(every(24 * 60, { anchorAt: undefined, schedule: { type: "interval" as const, everyMinutes: 1_440, anchorAt: START + HOUR } }));
+    await h.manager.create(every(60, { name: "Half past", botId: "maus-2", schedule: { type: "interval" as const, everyMinutes: 60, anchorAt: START + 90 * MINUTE } }));
     h.at(START + HOUR);
     const held = h.manager.tick();
     h.at(START + 3 * HOUR + 40 * MINUTE);
@@ -399,7 +399,7 @@ describe("a scheduler pass held up by another run's start", () => {
 describe("a restore from a backup", () => {
   async function ranThreeTimes() {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.done("thread-1");
     return h;
@@ -478,7 +478,7 @@ describe("two scheduler passes at once", () => {
     let release = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const h = harness(START, file, { startTurn: async (_botId, threadId) => { h.started.push(threadId); await gate; } });
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     h.at(START + HOUR);
     const passes = [h.manager.tick(), h.manager.tick(), h.manager.tick()];
     release();
@@ -491,7 +491,7 @@ describe("two scheduler passes at once", () => {
   it("start an occurrence once when two processes hold the same files", async () => {
     const file = folder();
     const first = harness(START, file);
-    first.manager.create(every(60));
+    await first.manager.create(every(60));
     const second = harness(START, file);
     await first.tickAt(START + HOUR);
     await second.tickAt(START + HOUR);
@@ -514,7 +514,7 @@ describe("two scheduler passes at once", () => {
 describe("a run whose turn is gone", () => {
   it("is started again once the host has said so for five minutes of passes, then failed with its reason", async () => {
     const h = harness();
-    h.manager.create(every(24 * 60));
+    await h.manager.create(every(24 * 60));
     await h.tickAt(START + DAY);
     h.live(false);
     await h.passTo(START + DAY + 4 * MINUTE);
@@ -538,7 +538,7 @@ describe("a run whose turn is gone", () => {
 
   it("is left alone while it waits on the person, while the host cannot tell, and across a sleep", async () => {
     const h = harness();
-    h.manager.create(every(24 * 60));
+    await h.manager.create(every(24 * 60));
     await h.tickAt(START + DAY);
     h.event("thread-1", "request.opened", { requestId: "ask-1", requestType: "question", tool: "ask", summary: "Which branch?" });
     h.live(false);
@@ -561,7 +561,7 @@ describe("a run whose turn is gone", () => {
 describe("a run that waits on the person for more than a day", () => {
   it("keeps showing as started, hides no occurrence that has not, and gives way to the next occurrence", async () => {
     const h = harness();
-    h.manager.create(every(24 * 60));
+    await h.manager.create(every(24 * 60));
     await h.tickAt(START + DAY);
     h.event("thread-1", "request.opened", { requestId: "ask-1", requestType: "question", tool: "ask", summary: "Which branch?" });
     await h.passTo(START + DAY + 23 * HOUR, HOUR);
@@ -578,7 +578,7 @@ describe("a run that waits on the person for more than a day", () => {
 describe("retries that run out", () => {
   it("fail the occurrence once after its one automatic retry, keep the routine on, and run the next occurrence", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.manager.failThread("thread-1", "The engine process exited");
     expect(h.runs()).toMatchObject([{ status: "queued", retried: "failed" }]);
@@ -596,7 +596,7 @@ describe("retries that run out", () => {
   it("does not count a start the bot refused as busy, and gives the occurrence up as missed after an hour of that", async () => {
     const file = folder();
     const h = harness(START, file, { startTurn: async () => { throw Object.assign(new Error("This conversation is busy"), { code: "thread_busy" }); } });
-    h.manager.create(every(24 * 60));
+    await h.manager.create(every(24 * 60));
     await h.tickAt(START + DAY);
     await h.passTo(START + DAY + 59 * MINUTE);
     expect(h.records()).toMatchObject([{ state: "queued", attempts: 0 }]);
@@ -620,7 +620,7 @@ describe("the files", () => {
   it("makes the ledger from a routines.json of 2,000 run rows written before there was one, losing none of them", async () => {
     const file = folder();
     const seed = harness(START - DAY, file);
-    const routine = seed.manager.create(every(5));
+    const routine = await seed.manager.create(every(5));
     seed.manager.close();
     for (const path of Object.values(ledgerPaths(file))) rmSync(path, { force: true });
     const saved = JSON.parse(readFileSync(file, "utf8")) as { routines: Array<Record<string, unknown>>; runs: RoutineRun[] };
@@ -651,7 +651,7 @@ describe("the files", () => {
 
   it("leaves routines.json as an earlier version reads it, and works again after that version ran without the ledger", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.done("thread-1");
     h.manager.close();
@@ -674,7 +674,7 @@ describe("the files", () => {
 
   it("writes nothing when a start finds nothing changed", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.done("thread-1");
     h.manager.close();
@@ -688,7 +688,7 @@ describe("the files", () => {
 
   it("keeps what can be read of a ledger with a torn or damaged line, and never lowers the sequence number when the ledger is lost", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.done("thread-1");
     const seq = h.report().seq, { ledger, mark } = ledgerPaths(h.file);
@@ -716,7 +716,7 @@ describe("the files", () => {
 
   it("says so in the report while routines.json cannot be read, with a sequence number that moved", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.done("thread-1");
     const seq = h.report().seq;
@@ -732,8 +732,8 @@ describe("the files", () => {
 
   it("holds a start back a few passes for a ledger that cannot be written, then runs without it, and never stops another run or a save", async () => {
     const h = harness();
-    const hourly = h.manager.create(every(60));
-    const other = h.manager.create(every(24 * 60, { name: "Weekly digest", botId: "maus-2" }));
+    const hourly = await h.manager.create(every(60));
+    const other = await h.manager.create(every(24 * 60, { name: "Weekly digest", botId: "maus-2" }));
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { ledger } = ledgerPaths(h.file);
     // A folder where the file should be: every append fails, on Windows as on any other system.
@@ -780,7 +780,7 @@ describe("the files", () => {
 
   it("makes an empty ledger again from the rows, and takes it for no restore", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.done("thread-1");
     h.bot("busy");

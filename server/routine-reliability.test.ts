@@ -56,7 +56,7 @@ afterEach(() => {
 describe("a routine whose runs fail", () => {
   it("stays on through three cloud-computer start failures in a row, and runs its next occurrence once the computer works", async () => {
     const h = harness();
-    h.manager.create(every(24 * 60));
+    await h.manager.create(every(24 * 60));
     for (const day of [1, 2, 3]) {
       await h.tickAt(START + day * 24 * HOUR);
       h.manager.failThread(`thread-${day}`, NO_START, { cause: "refused" });
@@ -76,7 +76,7 @@ describe("a routine whose runs fail", () => {
 
   it("spaces a frequent routine's tries instead of starting one every few minutes, on one row, and starts again by itself", async () => {
     const h = harness();
-    h.manager.create(every(5));
+    await h.manager.create(every(5));
     for (const turn of [1, 2, 3]) {
       await h.tickAt(START + turn * 5 * MINUTE);
       h.manager.failThread(`thread-${turn}`, NO_START, { cause: "refused" });
@@ -105,7 +105,7 @@ describe("a routine whose runs fail", () => {
 
   it("lets the person start a run by hand, or change the routine, while its tries are spaced out", async () => {
     const h = harness();
-    const routine = h.manager.create(every(5));
+    const routine = await h.manager.create(every(5));
     for (const turn of [1, 2, 3]) {
       await h.tickAt(START + turn * 5 * MINUTE);
       h.manager.failThread(`thread-${turn}`, NO_START, { cause: "refused" });
@@ -122,7 +122,7 @@ describe("a routine whose runs fail", () => {
 
   it("counts failures in a row from the saved rows, so a restart between two failures hides neither", async () => {
     const h = harness();
-    const routine = h.manager.create(every(60));
+    const routine = await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     h.manager.failThread("thread-1", "The bot did not complete this run", { cause: "refused" });
     expect(h.manager.health(100)).toEqual([{ routineId: routine.id, status: "failed", at: START + HOUR, consecutiveFailures: 1 }]);
@@ -144,7 +144,7 @@ describe("a routine whose runs fail", () => {
     const refusals = new Set<string>();
     h.options.refusedHandoff = (threadId) => (refusals.has(threadId) ? { text: SAID, partial: false, lendingRefused: true } : null);
     h.restart();
-    h.manager.create(every(24 * 60));
+    await h.manager.create(every(24 * 60));
     for (const day of [1, 2, 3, 4]) {
       await h.tickAt(START + day * 24 * HOUR);
       refusals.add(`thread-${day}`);
@@ -262,7 +262,7 @@ describe("routines an earlier version turned off after three cloud-computer star
 describe("a row that only counts skipped occurrences", () => {
   it("is no failure: one failed run and an overlap skip read as one failure in health, and the week counts real runs only", async () => {
     const h = harness();
-    const routine = h.manager.create(every(5));
+    const routine = await h.manager.create(every(5));
     await h.tickAt(START + 5 * MINUTE);
     await h.tickAt(START + 10 * MINUTE);
     h.manager.failThread("thread-1", "The bot did not complete this run", { cause: "refused" });
@@ -273,7 +273,7 @@ describe("a row that only counts skipped occurrences", () => {
 
   it("leaves a routine whose runs always overlap the next occurrence healthy: every run OK, newest result completed", async () => {
     const h = harness();
-    const routine = h.manager.create(every(5));
+    const routine = await h.manager.create(every(5));
     for (let turn = 1; turn <= 4; turn += 1) {
       await h.tickAt(START + (turn * 10 - 5) * MINUTE);
       await h.tickAt(START + turn * 10 * MINUTE);
@@ -288,7 +288,7 @@ describe("a row that only counts skipped occurrences", () => {
   it("still counts when the owner was told: a run that waited past the notice window is a result", async () => {
     const h = harness();
     h.options.hasPendingDelegations = () => true; h.options.handedOffWorkLive = () => true;
-    const routine = h.manager.create(every(5));
+    const routine = await h.manager.create(every(5));
     await h.tickAt(START + 5 * MINUTE);
     h.done("thread-1");
     for (let minute = 10; minute <= 40; minute += 5) await h.tickAt(START + minute * MINUTE);
@@ -301,7 +301,7 @@ describe("a row that only counts skipped occurrences", () => {
 describe("a spaced routine and a home that sleeps", () => {
   it("reports its next due time as the first occurrence after the spacing, so nothing wakes or waits for runs it will skip", async () => {
     const h = harness();
-    h.manager.create(every(5));
+    await h.manager.create(every(5));
     expect(h.manager.nextDueAt()).toBe(START + 5 * MINUTE);
     for (const turn of [1, 2, 3]) {
       await h.tickAt(START + turn * 5 * MINUTE);
@@ -322,8 +322,8 @@ describe("a spaced routine and a home that sleeps", () => {
 describe("deliberate pauses still hold", () => {
   it("keeps a routine the person paused off, and one held because its owner left off until the cause ends", async () => {
     const h = harness();
-    const paused = h.manager.create(every(60, { name: "Paused by hand" }));
-    const held = h.manager.create(every(60, { name: "Held" }));
+    const paused = await h.manager.create(every(60, { name: "Paused by hand" }));
+    const held = await h.manager.create(every(60, { name: "Held" }));
     h.manager.update(paused.id, { enabled: false });
     expect(h.manager.holdFor(["no_connections"])).toEqual(["no_connections"]);
     await h.tickAt(START + 2 * HOUR);
@@ -339,7 +339,7 @@ describe("deliberate pauses still hold", () => {
   it("lets a bot the person paused drop its scheduled runs quietly", async () => {
     const h = harness();
     h.options.pausedText = () => "Maus is paused, so it takes no new work."; h.options.held = () => true;
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     await h.tickAt(START + HOUR);
     expect(h.runs().map((run) => [run.status, run.error])).toEqual([["cancelled", "Maus is paused, so it takes no new work."]]);
     expect([h.started, h.failed]).toEqual([[], []]);
@@ -350,7 +350,7 @@ describe("deliberate pauses still hold", () => {
 describe("a run queued behind a busy bot", () => {
   it("ends as missed after an hour of that wait, with the reason, and the schedule carries on", async () => {
     const h = harness(); h.bot("busy");
-    h.manager.create(every(120));
+    await h.manager.create(every(120));
     const due = START + 2 * HOUR;
     await h.tickAt(due);
     await h.passTo(due + 59 * MINUTE);
@@ -370,7 +370,7 @@ describe("a run queued behind a busy bot", () => {
 
   it("counts only the time it was seen busy: not the time the process was down, nor the hours the computer slept", async () => {
     const h = harness(); h.bot("busy");
-    h.manager.create(every(24 * 60));
+    await h.manager.create(every(24 * 60));
     const due = START + 24 * HOUR;
     await h.tickAt(due);
     await h.passTo(due + 30 * MINUTE);
@@ -387,7 +387,7 @@ describe("a run queued behind a busy bot", () => {
 
   it("forgets the wait once the run starts: a run that waited, started, and is queued again hours later is not missed at once", async () => {
     const h = harness(); h.bot("busy");
-    h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
+    await h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
     await h.tickAt(START + HOUR);
     await h.passTo(START + HOUR + 50 * MINUTE);
     expect(h.runs()).toMatchObject([{ status: "queued", busyMs: 50 * MINUTE }]);
@@ -413,8 +413,8 @@ describe("a run queued behind a busy bot", () => {
 
   it("keeps an event's run and a run started by hand waiting as long as it takes: nothing comes after them", async () => {
     const h = harness(); h.bot("busy");
-    const routine = h.manager.create(every(24 * 60));
-    h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-1", runOn: "maus", deliveryId: "d1", receivedAt: START });
+    const routine = await h.manager.create(every(24 * 60));
+    await h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-1", runOn: "maus", deliveryId: "d1", receivedAt: START });
     h.manager.runNow(routine.id);
     await h.tickAt(START + MINUTE);
     await h.passTo(START + 3 * HOUR);
@@ -427,7 +427,7 @@ describe("a run queued behind a busy bot", () => {
 
   it("does not give up a run queued behind its own routine's earlier run", async () => {
     const h = harness();
-    h.manager.create(every(30, { overlap: "queue" }));
+    await h.manager.create(every(30, { overlap: "queue" }));
     await h.tickAt(START + 30 * MINUTE);
     await h.passTo(START + 150 * MINUTE);
     expect(h.runs().filter((run) => !run.skipped).map((run) => [run.status, run.busyMs])).toEqual([["running", undefined], ["queued", undefined]]);
@@ -444,7 +444,7 @@ describe("a run held until its cloud computer is ready", () => {
     let ready: (reason: string | null) => void = () => {};
     h.options.preparing = "Waiting for its cloud computer to wake and answer";
     h.options.prepareRun = () => { asked.push(1); return new Promise((resolve) => { ready = resolve; }); };
-    h.manager.create(every(24 * 60));
+    await h.manager.create(every(24 * 60));
     const due = START + 24 * HOUR;
     await h.tickAt(due);
     await h.passTo(due + 20 * MINUTE);
@@ -466,7 +466,7 @@ describe("a run held until its cloud computer is ready", () => {
     const h = harness();
     const reason = "The cloud computer did not answer in time, so this run did not start. The next scheduled run tries again.";
     h.options.prepareRun = () => Promise.resolve(reason);
-    h.manager.create(every(5));
+    await h.manager.create(every(5));
     for (const turn of [1, 2, 3, 4]) {
       await h.tickAt(START + turn * 5 * MINUTE);
       await new Promise((resolve) => setImmediate(resolve));
@@ -483,7 +483,7 @@ describe("a run held until its cloud computer is ready", () => {
 describe("occurrences that land while an earlier run of the routine is going", () => {
   it("leave one missed row for the whole run, with their count and first and last time, and are shown as already seen", async () => {
     const h = harness();
-    h.manager.create(every(5));
+    await h.manager.create(every(5));
     await h.tickAt(START + 5 * MINUTE);
     for (let minute = 10; minute <= 170; minute += 5) await h.tickAt(START + minute * MINUTE);
     const [running, skipped, ...rest] = h.runs();
@@ -507,7 +507,7 @@ describe("occurrences that land while an earlier run of the routine is going", (
   it("keeps the count across a restart", async () => {
     const h = harness();
     h.options.hasPendingDelegations = () => true;
-    h.manager.create(every(5));
+    await h.manager.create(every(5));
     await h.tickAt(START + 5 * MINUTE);
     h.done("thread-1");
     await h.tickAt(START + 10 * MINUTE);
@@ -520,7 +520,7 @@ describe("occurrences that land while an earlier run of the routine is going", (
 describe("the default run limit", () => {
   it("stops a run after three hours of work, fails it with the reason, and starts the next occurrence", async () => {
     const h = harness();
-    h.manager.create(every(240));
+    await h.manager.create(every(240));
     const due = START + 4 * HOUR;
     await h.tickAt(due);
     await h.passTo(due + 3 * HOUR - MINUTE);
@@ -538,7 +538,7 @@ describe("the default run limit", () => {
 
   it("does not fail a run for the hours the computer slept, or for a clock that jumped", async () => {
     const h = harness();
-    h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
+    await h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
     const due = START + HOUR;
     await h.tickAt(due);
     await h.passTo(due + 30 * MINUTE);
@@ -558,7 +558,7 @@ describe("the default run limit", () => {
     const h = harness();
     let handedOn = false;
     h.options.hasPendingDelegations = () => handedOn;
-    h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
+    await h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
     const due = START + HOUR;
     await h.tickAt(due);
     await h.passTo(due + HOUR);
@@ -582,7 +582,7 @@ describe("the default run limit", () => {
   it("keeps the work of a run that waits across a restart, and counts on when it goes back to work", async () => {
     const h = harness();
     h.options.hasPendingDelegations = () => true;
-    h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
+    await h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
     await h.tickAt(START + HOUR);
     await h.passTo(START + 3 * HOUR);
     h.done("thread-1");
@@ -597,7 +597,7 @@ describe("the default run limit", () => {
 
   it("does not count the time a run is queued, and starts its count afresh at each start", async () => {
     const h = harness(); h.bot("busy");
-    h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
+    await h.manager.create({ ...every(60), schedule: { type: "once", at: START + HOUR } });
     await h.tickAt(START + HOUR);
     await h.passTo(START + HOUR + 50 * MINUTE);
     h.bot("ready");
@@ -620,7 +620,7 @@ describe("the default run limit", () => {
     const goals: Array<{ threadId: string; outcome?: unknown }> = [];
     h.options.goalState = () => "ready"; h.options.createGoalTask = () => ({ threadId: "goal-thread-1" }); h.options.startGoal = async () => {};
     h.options.interruptGoal = async (_groupId, threadId, outcome) => { goals.push({ threadId, outcome }); };
-    h.manager.create({ ...every(60), name: "Team goal", target: "room-goal", botId: "chief-1", groupId: "room-1", schedule: { type: "once", at: START + HOUR } });
+    await h.manager.create({ ...every(60), name: "Team goal", target: "room-goal", botId: "chief-1", groupId: "room-1", schedule: { type: "once", at: START + HOUR } });
     await h.tickAt(START + HOUR);
     await h.passTo(START + 13 * HOUR - MINUTE);
     expect(h.runs()).toMatchObject([{ status: "running", target: "room-goal", workedMs: 12 * HOUR - MINUTE }]);
@@ -631,9 +631,9 @@ describe("the default run limit", () => {
 
   it("applies to an event's run and to a run started by hand, and gives way to a routine's own limit of up to a day", async () => {
     const h = harness();
-    const own = h.manager.create(every(24 * 60, { name: "Long build", timeoutMinutes: 1_440 }));
+    const own = await h.manager.create(every(24 * 60, { name: "Long build", timeoutMinutes: 1_440 }));
     expect(() => h.manager.update(own.id, { timeoutMinutes: 1_441 })).toThrow("from 5 to 1440 minutes");
-    h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-2", runOn: "maus", deliveryId: "d1", receivedAt: START });
+    await h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-2", runOn: "maus", deliveryId: "d1", receivedAt: START });
     await h.tickAt(START + MINUTE);
     h.manager.runNow(own.id);
     await h.tickAt(START + 2 * MINUTE);
@@ -650,7 +650,7 @@ describe("the default run limit", () => {
     const h = harness();
     h.options.now = () => Date.now();
     h.restart();
-    h.manager.create({ ...every(60), schedule: { type: "once", at: START + MINUTE } });
+    await h.manager.create({ ...every(60), schedule: { type: "once", at: START + MINUTE } });
     h.manager.start();
     await vi.advanceTimersByTimeAsync(MINUTE);
     expect(h.runs()).toMatchObject([{ status: "running" }]);
@@ -679,8 +679,8 @@ describe("a turn that does not stop", () => {
 
   it("holds the scheduler ten seconds, then the other routines fire", async () => {
     const { h, warn } = hung();
-    h.manager.create(every(240, { name: "Runs too long", timeoutMinutes: 30 }));
-    h.manager.create(every(270, { name: "Must still fire", botId: "maus-2" }));
+    await h.manager.create(every(240, { name: "Runs too long", timeoutMinutes: 30 }));
+    await h.manager.create(every(270, { name: "Must still fire", botId: "maus-2" }));
     vi.setSystemTime(START + 4 * HOUR); await h.manager.tick();
     expect(h.started).toEqual(["thread-1"]);
 
@@ -700,7 +700,7 @@ describe("a turn that does not stop", () => {
 
   it("starts no new run of that routine while the stop is outstanding, sends the stop again, and says so on the row", async () => {
     const { h, stops, pass } = hung();
-    const routine = h.manager.create(every(60, { timeoutMinutes: 30 }));
+    const routine = await h.manager.create(every(60, { timeoutMinutes: 30 }));
     vi.setSystemTime(START + HOUR); await h.manager.tick();
     vi.setSystemTime(START + HOUR + 30 * MINUTE); await pass();
     expect(h.runs()).toMatchObject([{ status: "failed", error: "Stopped after reaching the 30-minute run limit", attentionCode: "routines.server.stopPending",
@@ -727,7 +727,7 @@ describe("a turn that does not stop", () => {
 
   it("stops waiting after five minutes, starts the next run, and leaves the row saying the stop was never confirmed", async () => {
     const { h, pass } = hung();
-    h.manager.create(every(60, { timeoutMinutes: 55 }));
+    await h.manager.create(every(60, { timeoutMinutes: 55 }));
     vi.setSystemTime(START + HOUR); await h.manager.tick();
     vi.setSystemTime(START + HOUR + 55 * MINUTE); await pass();
     vi.setSystemTime(START + 2 * HOUR); await pass();
@@ -741,7 +741,7 @@ describe("a turn that does not stop", () => {
 
   it("does not keep a cancelled run's caller waiting either", async () => {
     const { h } = hung();
-    const routine = h.manager.create(every(60));
+    const routine = await h.manager.create(every(60));
     h.manager.runNow(routine.id); await h.manager.tick();
     const cancelled = h.manager.cancelRun(h.runs()[0]!.id, "Stopped by the person");
     await vi.advanceTimersByTimeAsync(SCHEDULER_STOP_WAIT_MS);
@@ -751,9 +751,9 @@ describe("a turn that does not stop", () => {
 
 describe("a routines.json that cannot be read", () => {
   const broken = '{"version":1,"routines":[{"id":"r1","name":"Fix new bugs","prompt":"Look for new bug rep';
-  const corrupt = () => {
+  const corrupt = async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     const good = readFileSync(h.file, "utf8");
     h.manager.close();
     writeFileSync(h.file, broken);
@@ -763,10 +763,10 @@ describe("a routines.json that cannot be read", () => {
   };
 
   it("is left as it is with a copy beside it, runs nothing, refuses changes, and is flagged for the app and the health report", async () => {
-    const { h, error } = corrupt();
+    const { h, error } = await corrupt();
     expect(h.manager.listRoutines()).toEqual([]);
     expect(h.manager.schedulerState()).toEqual({ unreadable: true, slowStops: 0 });
-    expect(() => h.manager.create(every(30))).toThrow("Saved routines could not be read");
+    await expect(h.manager.create(every(30))).rejects.toThrow("Saved routines could not be read");
     await h.tickAt(START + HOUR);
     h.manager.holdFor(["no_connections"]); h.manager.markAllSeen(); h.manager.stop(); h.manager.close();
     expect(readFileSync(h.file, "utf8")).toBe(broken);
@@ -782,7 +782,7 @@ describe("a routines.json that cannot be read", () => {
   });
 
   it("is read again until it works: its routines come back, the app is told, and the run that was due starts", async () => {
-    const { h, good, error } = corrupt();
+    const { h, good, error } = await corrupt();
     let readable = 0;
     h.options.onReadable = () => { readable += 1; };
     await h.tickAt(START + 20 * MINUTE);
@@ -797,14 +797,14 @@ describe("a routines.json that cannot be read", () => {
     expect(h.emitted.some((frame) => frame.kind === "routine")).toBe(true);
     expect(h.started).toEqual(["thread-1"]);
     expect(h.disk().runs).toMatchObject([{ status: "running" }]);
-    expect(h.manager.create(every(30, { name: "Another" }))).toMatchObject({ name: "Another" });
+    expect(await h.manager.create(every(30, { name: "Another" }))).toMatchObject({ name: "Another" });
   });
 
   it("does again what start does once it can be read: a routine that runs at startup runs, and the host is told after the routines are loaded", async () => {
     const h = harness();
     h.options.launchId = "launch-1";
     h.restart();
-    h.manager.create(every(24 * 60, { runOnStartup: true }));
+    await h.manager.create(every(24 * 60, { runOnStartup: true }));
     const good = readFileSync(h.file, "utf8");
     h.manager.close();
     writeFileSync(h.file, broken);
@@ -825,7 +825,7 @@ describe("a routines.json that cannot be read", () => {
   });
 
   it("loads nothing where the host starts the process afresh instead, so what settles at start sees the routines first", async () => {
-    const { h, good } = corrupt();
+    const { h, good } = await corrupt();
     let asked = 0, readable = 0;
     h.options.restartsToReload = () => { asked += 1; return true; };
     h.options.onReadable = () => { readable += 1; };
@@ -841,7 +841,7 @@ describe("a routines.json that cannot be read", () => {
 
   it("is looked at again every minute by the running scheduler, with nothing else due", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     const good = readFileSync(h.file, "utf8");
     h.manager.close();
     writeFileSync(h.file, broken);
@@ -859,9 +859,9 @@ describe("a routines.json that cannot be read", () => {
     h.manager.stop();
   });
 
-  it("saves through a temporary file and a rename, so a reader never sees half a file", () => {
+  it("saves through a temporary file and a rename, so a reader never sees half a file", async () => {
     const h = harness();
-    h.manager.create(every(60));
+    await h.manager.create(every(60));
     expect(readdirSync(dirname(h.file)).sort()).toEqual(["routines.json", "routines.ledger.jsonl", "routines.ledger.mark"]);
     expect(() => JSON.parse(readFileSync(h.file, "utf8"))).not.toThrow();
   });

@@ -1090,7 +1090,7 @@ export class RoutineRequestService {
     }
   }
 
-  undo(args: { botId: string; threadId: string; requestId: string }): UndoRoutineRequestResult {
+  async undo(args: { botId: string; threadId: string; requestId: string }): Promise<UndoRoutineRequestResult> {
     const message = this.store
       .messagesFor(args.threadId)
       .find((candidate) => candidate.card?.requestId === args.requestId && candidate.card.routineRequest);
@@ -1141,7 +1141,7 @@ export class RoutineRequestService {
           routineId = operation.routineId;
           const before = undo?.before;
           if (!before) return cannot("This change can't be undone here.");
-          restoredId = this.routines.create({
+          restoredId = (await this.routines.create({
             name: before.name,
             prompt: before.instructions,
             botId: owner,
@@ -1155,7 +1155,7 @@ export class RoutineRequestService {
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}),
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
-          }).id;
+          })).id;
           break;
         }
         default:
@@ -1297,7 +1297,7 @@ export class RoutineRequestService {
         const refusal = this.validateTarget(payload.botId, payload.operation.forBot);
         if (refusal) throw new RoutineRequestError(refusal, 404, { terminal: true });
       }
-      const resultId = this.apply(payload, message.id, fingerprint);
+      const resultId = await this.apply(payload, message.id, fingerprint);
       return await this.settleApplied(args.threadId, message.id, card, payload, resultId);
     } catch (error) {
       const status = error instanceof RoutineRequestError ? error.status : 400;
@@ -1379,14 +1379,14 @@ export class RoutineRequestService {
     await this.routines.forgetRoutineRequestReceipt(request);
   }
 
-  private apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string): string {
+  private async apply(payload: RoutineRequestCardData, messageId: string, fingerprint: string): Promise<string> {
     const operation = payload.operation;
     const confirmationAt = this.now();
     switch (operation.action) {
       case "create": {
         // Only a routine for the chat's own bot keeps the chat's computer; another bot works on its own setting.
         const botId = operation.forBot?.botId ?? payload.botId, computer = botId === payload.botId ? this.chatComputer?.(botId, payload.threadId) : undefined;
-        return this.routines.create({ ...inputFromDefinition(operation.routine, botId, confirmationAt), ...(computer ? { computer } : {}) }, {
+        return (await this.routines.create({ ...inputFromDefinition(operation.routine, botId, confirmationAt), ...(computer ? { computer } : {}) }, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,
@@ -1394,7 +1394,7 @@ export class RoutineRequestService {
           action: "create",
           fingerprintVersion: ROUTINE_REQUEST_FINGERPRINT_VERSION,
           fingerprint,
-        }).id;
+        })).id;
       }
       case "update": {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);

@@ -968,10 +968,10 @@ function actorKey(auth: RequestAuth & { kind: "session" }): string {
 }
 
 let routineWriterInFlight: string | undefined;
-function withRoutineWriter<T>(writer: string, work: () => T): T {
+async function withRoutineWriter<T>(writer: string, work: () => T | Promise<T>): Promise<T> {
   const previous = routineWriterInFlight;
   routineWriterInFlight = writer;
-  try { return work(); } finally { routineWriterInFlight = previous; }
+  try { return await work(); } finally { routineWriterInFlight = previous; }
 }
 function cloudOwnersRoutine(routineId: string | undefined): void {
   const routine = routineId ? routines?.listRoutines().find((candidate) => candidate.id === routineId) : undefined;
@@ -8770,7 +8770,7 @@ if (CLOUD_HOME && CLOUD_OWNER_KEY && cloudRoutineAuthors) {
   ownerOnlyCache.clear();
 }
 // Only now: an earlier owner key is the owner's once settled.
-routines.clearFrozenResultsThreads(); proactive.ensureWatch(); startFirstHour({ hooks: firstHourHooks, fresh: firstHourFresh, store, bus, cfg, dataDir: DATA_DIR, proactive, stopped: (threadId) => personStops.stopped(threadId, undefined), briefOn: () => proactive.briefOn(), ensureBrief: () => { proactive.ensureWatch(); }, composio, sessions, phones: () => phones.paired(), routines: () => routines, mainThread: botMainThread, threadBusy, startTurn, notify, wrote: markTaskContextExternallyUpdated, stale: shouldIgnoreProviderEvent, welcomeDone: async () => { await adminActorScope.exit(() => saveConfigDurable(welcomeDonePatch(cfg.onboarding))); Object.assign(cfg, loadConfig()); broadcast({ kind: "config", ...configStatus() }); } });
+routines.clearFrozenResultsThreads(); await proactive.ensureWatch(); startFirstHour({ hooks: firstHourHooks, fresh: firstHourFresh, store, bus, cfg, dataDir: DATA_DIR, proactive, stopped: (threadId) => personStops.stopped(threadId, undefined), briefOn: () => proactive.briefOn(), ensureBrief: async () => { await proactive.ensureWatch(); }, composio, sessions, phones: () => phones.paired(), routines: () => routines, mainThread: botMainThread, threadBusy, startTurn, notify, wrote: markTaskContextExternallyUpdated, stale: shouldIgnoreProviderEvent, welcomeDone: async () => { await adminActorScope.exit(() => saveConfigDurable(welcomeDonePatch(cfg.onboarding))); Object.assign(cfg, loadConfig()); broadcast({ kind: "config", ...configStatus() }); } });
 orgLibrary = new OrgLibrary({
   dataDir: DATA_DIR,
   store,
@@ -9287,7 +9287,7 @@ async function undoAppliedChange(res: ServerResponse, threadId: string, requestI
   if (!botId) return json(res, 400, { error: "this change has no valid owner" });
   let result: UndoResult = { claimed: false };
   if (card.routineRequest) {
-    const undone = routineRequests.undo({ botId, threadId, requestId });
+    const undone = await routineRequests.undo({ botId, threadId, requestId });
     if (undone.claimed && undone.state === "undone" && cloudRoutineAuthors) {
       if (undone.action === "create") cloudRoutineAuthors.remove(undone.routineId);
       else if (undone.action === "update") {
@@ -14365,7 +14365,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       const body = await readBody(req);
       const refused = routineBodyRefusal(body); if (refused) return json(res, refused.status, { error: refused.error });
       const writer = auth.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY;
-      const routine = withRoutineWriter(writer, () => routines!.create(teamRoutines.justMe(auth, body)));
+      const routine = await withRoutineWriter(writer, () => routines!.create(teamRoutines.justMe(auth, body)));
       if (cloudRoutineAuthors && cloudOwnerSession(auth)) cloudRoutineAuthors.record(routine.id, routine);
       cloudRoutineAuthors?.wrote(routine.id, writer);
       if (ownerOrAdmin(auth)) phones.routineAuthors?.record(routine.id, routine);
@@ -14396,7 +14396,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         : previous === CLOUD_OUTSIDE_KEY && !(body && typeof body === "object" && "prompt" in body) ? previous
         : auth.kind === "session" && (!cloudOwnerSession(auth) || (CLOUD_TEAM && previous === CLOUD_OUTSIDE_KEY)) ? actorKey(auth)
           : previous && !cloudOwnerPerson(previous) ? previous : CLOUD_NOBODY_KEY;
-      const routine = withRoutineWriter(writer, () => routines!.update(routineMatch![1], teamRoutines.justMe(auth, body, routineMatch![1])));
+      const routine = await withRoutineWriter(writer, () => routines!.update(routineMatch![1], teamRoutines.justMe(auth, body, routineMatch![1])));
       // Anyone else's edit, of any field, makes the routine no longer the owner's until the owner rewrites it; off a Cloud home the same for the desktop owner's phones.
       if (routine) phones.routineEdited(auth, routine, wasOwners || Boolean(body && typeof body === "object" && "prompt" in body));
       if (routine && cloudRoutineAuthors) {
@@ -15058,7 +15058,7 @@ server.listen(PORT, listenHost(server), async () => {
     if (companyShutdown) return;
   }
   // Only once every registry is initialized and the endpoint listens: earlier dispatch can hit uninitialized bindings.
-  moveFreeze.hold(() => { routines!.start(); botWaits.start(); checkBacks.start(); teamBoard.start(); proactive.start(); }, () => { routines!.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); proactive.stop(); });
+  moveFreeze.hold(() => { routines!.start(); botWaits.start(); checkBacks.start(); teamBoard.start(); proactive.start(); }, async () => { routines!.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); await proactive.stop(); });
   limitClock.start(); burst.recover(); handoffStatus.changed();
   moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
 });
@@ -15124,7 +15124,7 @@ const gracefulShutdown = createGracefulShutdown({
       cloudComputerPower.close(); boatRecovery.close();
       vps.closeAllVpsDesktopTunnels();
       watchdog.stop();
-      routines?.close(); await appTriggers.stop();
+      routines?.close(); await appTriggers.stop(); await proactive.stop();
       calendarCalls?.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop();
       memoryUpkeep.stop();
       cacheKeepWarm.dispose(); warmSummaries.dispose();

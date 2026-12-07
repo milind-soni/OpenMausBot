@@ -157,11 +157,11 @@ type ImportSource =
   | { kind: "package"; document: PackageDocument }
   | { kind: "manifest"; manifest: ParsedTeamManifest };
 
-export function importPackageDocument(
+export async function importPackageDocument(
   document: PackageDocument,
   options: PackageImportOptions,
   deps: PackageImportDeps,
-): ImportResult {
+): Promise<ImportResult> {
   const pkg = document.package;
   const library = !pkg.agents.length || !pkg.team;
   if (library && options.trust !== "org" && !deps.presets) throw new PackageImportError("no_bots", NO_BOTS_MESSAGE);
@@ -197,7 +197,7 @@ export function importPackageDocument(
     }
   }
   if (library) return importLibraryFile(document, deps.presets!);
-  return runImport({ kind: "package", document }, options, deps);
+  return await runImport({ kind: "package", document }, options, deps);
 }
 
 function importLibraryFile(document: PackageDocument, presets: PresetRegistry): PackageImportResult {
@@ -212,15 +212,15 @@ function importLibraryFile(document: PackageDocument, presets: PresetRegistry): 
   };
 }
 
-export function importTeamManifest(
+export async function importTeamManifest(
   manifest: ParsedTeamManifest,
   options: Omit<PackageImportOptions, "trust" | "org">,
   deps: PackageImportDeps,
-): PackageImportResult {
-  return runImport({ kind: "manifest", manifest }, { ...options, trust: "file" }, deps);
+): Promise<PackageImportResult> {
+  return await runImport({ kind: "manifest", manifest }, { ...options, trust: "file" }, deps);
 }
 
-function runImport(source: ImportSource, options: PackageImportOptions, deps: PackageImportDeps): PackageImportResult {
+async function runImport(source: ImportSource, options: PackageImportOptions, deps: PackageImportDeps): Promise<PackageImportResult> {
   const { store } = deps;
   const pkg = source.kind === "package" ? source.document.package : null;
   const name = pkg?.name ?? (source.kind === "manifest" ? source.manifest.team.name : "");
@@ -442,7 +442,7 @@ function runImport(source: ImportSource, options: PackageImportOptions, deps: Pa
         ...(routine.continuity && routine.room === undefined ? { continuity: true } : {}),
         ...(routine.runOnStartup ? { runOnStartup: true } : {}),
       };
-      const created = deps.routines.create(input);
+      const created = await deps.routines.create(input);
       createdRoutines.push(created);
       if (org) {
         const local = {

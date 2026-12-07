@@ -75,7 +75,7 @@ describe("the scheduler and a run that is being made ready", () => {
       },
       preparing: "Waiting for its cloud computer",
     });
-    const routine = (botId: string) => manager.create({ name: `${botId} sweep`, prompt: "Sweep", botId, schedule: { type: "interval", everyMinutes: 60, anchorAt: START } });
+    const routine = async (botId: string) => await manager.create({ name: `${botId} sweep`, prompt: "Sweep", botId, schedule: { type: "interval", everyMinutes: 60, anchorAt: START } });
     /** The routines' next scheduled occurrence comes due; answers the runs it made. */
     const due = async () => {
       const before = new Set(manager.listRuns().map((run) => run.id));
@@ -89,8 +89,8 @@ describe("the scheduler and a run that is being made ready", () => {
 
   it("does not hold up other bots' runs, shows why the held one waits, and starts it once ready", async () => {
     const h = harness();
-    h.routine("cloud-bot");
-    h.routine("other-bot");
+    await h.routine("cloud-bot");
+    await h.routine("other-bot");
     const held = (await h.due()).find((run) => run.botId === "cloud-bot")!;
     expect(h.started).toEqual(["other-bot"]);
     expect(runOf(h, held.id)).toMatchObject({ status: "queued", attention: "Waiting for its cloud computer" });
@@ -103,7 +103,7 @@ describe("the scheduler and a run that is being made ready", () => {
 
   it("fails the run with the reason, before any turn starts, and leaves the routine on", async () => {
     const h = harness();
-    const routine = h.routine("cloud-bot");
+    const routine = await h.routine("cloud-bot");
     const [held] = await h.due();
     h.release.get(held!.id)!("The cloud computer did not answer after a restart, so this run did not start.");
     await settle();
@@ -115,7 +115,7 @@ describe("the scheduler and a run that is being made ready", () => {
 
   it("never holds a run a person started by hand: its conversation opens at once", async () => {
     const h = harness();
-    const run = h.manager.runNow(h.routine("cloud-bot").id)!;
+    const run = h.manager.runNow((await h.routine("cloud-bot")).id)!;
     await h.manager.tick();
     expect(h.prepared).toEqual([]);
     expect(h.started).toEqual(["cloud-bot"]);
@@ -124,7 +124,7 @@ describe("the scheduler and a run that is being made ready", () => {
 
   it("stops the work for a held run that is cancelled, and never starts it", async () => {
     const h = harness();
-    h.routine("cloud-bot");
+    await h.routine("cloud-bot");
     const [held] = await h.due();
     expect(h.prepared[0]!.signal.aborted).toBe(false);
     await h.manager.cancelRun(held!.id);

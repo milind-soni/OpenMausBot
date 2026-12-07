@@ -24,7 +24,7 @@ export interface TeamRoutinesDeps extends RoutineHomeDeps {
   routines(): Pick<RoutineManager, "listRoutines" | "update" | "removeForBot"> | null;
   authors: Pick<ReturnType<typeof createCloudRoutineAuthors>, "forget" | "wrote" | "writer" | "remove"> | null;
   /** Runs `work` with `writer` as whoever opens the chats it makes (index.ts's withRoutineWriter). */
-  withWriter<T>(writer: string, work: () => T): T;
+  withWriter<T>(writer: string, work: () => T | Promise<T>): Promise<T>;
   tasks(botId: string): ReadonlyArray<Pick<TaskRecord, "threadId" | "title" | "askedAt" | "routineRunId">>;
   /** A new conversation with the bot, opened by (private to) this person. */
   openChat(botId: string, title: string, person: string): string | undefined;

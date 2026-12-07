@@ -119,7 +119,7 @@ describe("RoutineRequestService", () => {
   it("refuses instruction replacement after redaction without saving a card or changing other fields", async () => {
     const { routines, service, store } = harness();
     const prompt = "Review the queue.\n".repeat(180) + "Use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789.";
-    const saved = routines.create({ name: "Private instructions", prompt, botId: "bot-a", target: "bot", runOn: "maus", enabled: false,
+    const saved = await routines.create({ name: "Private instructions", prompt, botId: "bot-a", target: "bot", runOn: "maus", enabled: false,
       durationMinutes: 30, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
     const submit = (changes: unknown) => service.submit({ botId: "bot-a", threadId: "thread-a", proposal: { action: "update", routineId: saved.id, changes } });
     const before = structuredClone(routines.listRoutines());
@@ -138,7 +138,7 @@ describe("RoutineRequestService", () => {
 
     it("refuses a renamed duplicate before creating another approval card", async () => {
       const { service, routines, store } = harness();
-      const existing = routines.create(existingInput);
+      const existing = await routines.create(existingInput);
       await expect(service.propose({ botId: "bot-a", threadId: "thread-a", proposal: createProposal() }))
         .rejects.toMatchObject({ status: 409, message: expect.stringContaining(existing.id) });
       expect(store.messagesFor("thread-a")).toHaveLength(0);
@@ -167,7 +167,7 @@ describe("RoutineRequestService", () => {
       { attachments: [{ id: "context", name: "Context", path: "/fixture/context.txt", kind: "file", size: 20 }] },
     ])("does not confuse different execution settings with a duplicate: %j", async (patch) => {
       const { service, routines } = harness();
-      routines.create({ ...existingInput, ...patch });
+      await routines.create({ ...existingInput, ...patch });
       await expect(service.propose({ botId: "bot-a", threadId: "thread-a", proposal: createProposal() }))
         .resolves.toMatchObject({ requestId: expect.any(String) });
     });
@@ -178,7 +178,7 @@ describe("RoutineRequestService", () => {
       ["Read /work/A.txt", "Read /work/a.txt"],
     ])("preserves meaningful instruction text: %s / %s", async (existing, proposed) => {
       const { service, routines } = harness();
-      routines.create({ ...existingInput, prompt: existing });
+      await routines.create({ ...existingInput, prompt: existing });
       await expect(service.propose({ botId: "bot-a", threadId: "thread-a", proposal: createProposal({ instructions: proposed }) }))
         .resolves.toMatchObject({ requestId: expect.any(String) });
     });
@@ -186,7 +186,7 @@ describe("RoutineRequestService", () => {
     it("matches implicit interval starts without ignoring an explicitly chosen phase or restrictions", async () => {
       const { service, routines, clock } = harness();
       const anchorAt = clock.now;
-      routines.create({ ...existingInput, schedule: { type: "interval", everyMinutes: 60, anchorAt } });
+      await routines.create({ ...existingInput, schedule: { type: "interval", everyMinutes: 60, anchorAt } });
       clock.now += 30_000;
       const propose = (schedule: RoutineToolDefinitionInput["schedule"]) => service.propose({
         botId: "bot-a", threadId: "thread-a", proposal: createProposal({ schedule }),
@@ -202,7 +202,7 @@ describe("RoutineRequestService", () => {
 
     it("checks the target bot rather than the bot proposing work for a peer", async () => {
       const { service, routines } = harness();
-      routines.create({ ...existingInput, botId: "bot-b" });
+      await routines.create({ ...existingInput, botId: "bot-b" });
       const proposal = createProposal();
       if (proposal.action !== "create") throw new Error("Expected create");
       await expect(service.propose({ botId: "bot-a", threadId: "thread-a", proposal: {
@@ -478,7 +478,7 @@ describe("RoutineRequestService", () => {
       botId: "bot-a", threadId: "thread-a",
       proposal: createProposal({ runOnStartup: true, schedule: { type: "once", at: "2026-08-29T09:00:00Z" } }),
     })).rejects.toThrow("Only a repeating routine");
-    const once = routines.create({ botId: "bot-a", name: "Once", prompt: "Once.", schedule: { type: "once", at: Date.parse("2026-08-29T09:00:00Z") } });
+    const once = await routines.create({ botId: "bot-a", name: "Once", prompt: "Once.", schedule: { type: "once", at: Date.parse("2026-08-29T09:00:00Z") } });
     await expect(service.propose({ botId: "bot-a", threadId: "thread-a", proposal: { action: "update", routineId: once.id, changes: { runOnStartup: true } } }))
       .rejects.toThrow("Only a repeating routine");
   });
@@ -675,7 +675,7 @@ describe("RoutineRequestService", () => {
     const { service, routines, store } = harness();
     const secret = "sk-proj-existingroutineabcdefghijkl";
     const nameSecret = "sk-proj-existingnameabcdefghijkl";
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: `Existing ${nameSecret}`,
       prompt: `Use ${secret} and then prepare the brief.`,
@@ -923,7 +923,7 @@ describe("RoutineRequestService", () => {
   it("rejects a cadence-only update when preserved restrictions make the merged interval invalid", async () => {
     const now = Date.parse("2026-08-28T10:00:00Z");
     const { service, store, routines } = harness(now);
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Narrow check",
       prompt: "Check during a narrow window.",
@@ -977,7 +977,7 @@ describe("RoutineRequestService", () => {
     await expect(service.propose({ botId: "bot-a", threadId: "thread-a", proposal: {
       ...peerProposal, forBot: { botId: "bot-b", name: "Peer" },
     } })).rejects.toThrow("Target model unavailable");
-    const routine = routines.create({ botId: "bot-a", name: "Owned cloud", prompt: "Work",
+    const routine = await routines.create({ botId: "bot-a", name: "Owned cloud", prompt: "Work",
       runOn: "cloud", enabled: false, schedule: { type: "daily", time: "10:00", weekdays: [1] } });
     await service.propose({ botId: "bot-a", threadId: "thread-a", proposal: { action: "run_now", routineId: routine.id } });
     expect(checked).toEqual(["bot-a", "bot-b", "bot-a"]);
@@ -989,7 +989,7 @@ describe("RoutineRequestService", () => {
       checks += 1;
       return { ready: false, reason: "Cloud is offline" };
     });
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Cloud routine",
       prompt: "Use the cloud computer",
@@ -1030,7 +1030,7 @@ describe("RoutineRequestService", () => {
       mutateDuringCheck();
       return { ready: true };
     });
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Cloud routine",
       prompt: "Original instructions",
@@ -1119,7 +1119,7 @@ describe("RoutineRequestService", () => {
     // A crash after routines.json was atomically written but before the transcript card settled.
     const message = store.messagesFor("thread-a")[0]!;
     const card = message.card!;
-    const committed = routines.create({
+    const committed = await routines.create({
       botId: "bot-a",
       name: "Morning brief",
       prompt: "Summarize the overnight support queue.",
@@ -1182,7 +1182,7 @@ describe("RoutineRequestService", () => {
 
   it("applies update, pause, resume, run-now, and delete only to the owning bot", async () => {
     const { service, routines, store } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Old name",
       prompt: "Old instructions",
@@ -1273,7 +1273,7 @@ describe("RoutineRequestService", () => {
 
   it("captures and enforces the routine revision for every manage confirmation", async () => {
     const { service, routines, store } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Mutable routine",
       prompt: "Original instructions",
@@ -1307,7 +1307,7 @@ describe("RoutineRequestService", () => {
   it("keeps a pending manage confirmation valid across recurring scheduler progress", async () => {
     const { service, routines, clock } = harness();
     const anchorAt = clock.now + 5 * 60_000;
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Frequent check",
       prompt: "Check the queue",
@@ -1337,7 +1337,7 @@ describe("RoutineRequestService", () => {
   it("invalidates a pending confirmation when a one-time routine auto-disables", async () => {
     const { service, routines, clock } = harness();
     const scheduledAt = clock.now + 5 * 60_000;
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "One-time check",
       prompt: "Check once",
@@ -1363,7 +1363,7 @@ describe("RoutineRequestService", () => {
 
   it("settles manage cards whose requested mutation already committed before a crash", async () => {
     const { service, routines, store } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Before",
       prompt: "Original instructions",
@@ -1425,7 +1425,7 @@ describe("RoutineRequestService", () => {
 
   it("never mistakes an unrelated matching state for the card's committed operation", async () => {
     const { service, routines, store } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Before",
       prompt: "Safe instructions",
@@ -1449,7 +1449,7 @@ describe("RoutineRequestService", () => {
 
   it("rejects a malformed persisted action instead of falling through to delete", async () => {
     const { service, routines, store } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Keep me",
       prompt: "Never delete on malformed input",
@@ -1484,7 +1484,7 @@ describe("RoutineRequestService", () => {
 
   it("reports an already-committed malformed card as applied instead of cancelled", async () => {
     const { service, routines, store } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Before",
       prompt: "Keep the result truthful",
@@ -1541,7 +1541,7 @@ describe("RoutineRequestService", () => {
 
   it("shows no next run when an update leaves a paused routine paused", async () => {
     const { service, routines, store } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Paused routine",
       prompt: "Stay paused",
@@ -1565,7 +1565,7 @@ describe("RoutineRequestService", () => {
 
   it("refuses a one-time update that became stale while awaiting confirmation", async () => {
     const { service, routines, clock, store } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "One time",
       prompt: "Do it",
@@ -1595,7 +1595,7 @@ describe("RoutineRequestService", () => {
 
   it("never decides an expired routine card, even when its expiry condition reverses", async () => {
     const { service, routines, store, clock } = harness();
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "One time",
       prompt: "Do it",
@@ -1631,7 +1631,7 @@ describe("RoutineRequestService", () => {
   it("never resumes a one-time routine with no future occurrence", async () => {
     const { service, routines, clock } = harness();
     const future = clock.now + 60_000;
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "One time",
       prompt: "Do it",
@@ -1662,7 +1662,7 @@ describe("RoutineRequestService", () => {
   it("explains an ended interval accurately when a resume card becomes stale", async () => {
     const { service, routines, clock, store } = harness();
     const end = clock.now + 5 * 60_000;
-    const routine = routines.create({
+    const routine = await routines.create({
       botId: "bot-a",
       name: "Limited interval",
       prompt: "Do it while the interval is active.",
@@ -1786,13 +1786,13 @@ describe("cross-bot routine targeting", () => {
 
   it("manages the named bot's routine, not the proposer's", async () => {
     const { routines, service, store } = targetedHarness();
-    const peerRoutine = routines.create({
+    const peerRoutine = await routines.create({
       botId: forOps.forBot.botId,
       name: "Ops digest",
       prompt: "Summarize the section's operations.",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
-    const ownRoutine = routines.create({
+    const ownRoutine = await routines.create({
       botId: "bot-a",
       name: "Own digest",
       prompt: "Summarize my own work.",
@@ -1838,7 +1838,7 @@ describe("cross-bot routine targeting", () => {
 
   it("scopes a targeted action's routine lookup to the named bot", async () => {
     const { routines, service } = targetedHarness();
-    const ownRoutine = routines.create({
+    const ownRoutine = await routines.create({
       botId: "bot-a",
       name: "Own digest",
       prompt: "Summarize my own work.",
@@ -1853,7 +1853,7 @@ describe("cross-bot routine targeting", () => {
 
   it("refuses a targeted manage action at propose time when the target fails authorization", async () => {
     const { routines, service, store } = targetedHarness(() => "@Ops belongs to a different section");
-    const peerRoutine = routines.create({
+    const peerRoutine = await routines.create({
       botId: forOps.forBot.botId,
       name: "Ops digest",
       prompt: "Summarize the section's operations.",
@@ -1871,7 +1871,7 @@ describe("cross-bot routine targeting", () => {
   it("re-checks a targeted manage action at confirm time without touching the routine", async () => {
     let reachable = true;
     const { routines, service, store } = targetedHarness(() => (reachable ? null : "@Ops is no longer in this section"));
-    const peerRoutine = routines.create({
+    const peerRoutine = await routines.create({
       botId: forOps.forBot.botId,
       name: "Ops digest",
       prompt: "Summarize the section's operations.",
@@ -1897,7 +1897,7 @@ describe("cross-bot routine targeting", () => {
 
   it("expires a targeted manage action when the target's routine changes under it", async () => {
     const { routines, service } = targetedHarness();
-    const peerRoutine = routines.create({
+    const peerRoutine = await routines.create({
       botId: forOps.forBot.botId,
       name: "Ops digest",
       prompt: "Summarize the section's operations.",
@@ -1948,7 +1948,7 @@ describe("a bot's own routine changes", () => {
   const own = () => harness(undefined, undefined, undefined, rule);
   const openCards = (store: { messagesFor(threadId: string): RoutineRequestMessage[] }, threadId: string) =>
     store.messagesFor(threadId).filter((message) => message.card && !message.card.answered && !message.card.dismissed);
-  const undo = (service: RoutineRequestService, requestId: string, threadId = "ask-thread") =>
+  const undo = async (service: RoutineRequestService, requestId: string, threadId = "ask-thread") =>
     service.undo({ botId: "bot-a", threadId, requestId });
 
   it("creates, updates, pauses, resumes and deletes its own routine at Ask with no open card", async () => {
@@ -1982,7 +1982,7 @@ describe("a bot's own routine changes", () => {
     expect(routines.listRoutines().map((routine) => routine.botId).sort()).toEqual(["bot-a", "bot-b"]);
     expect(openCards(store, "ask-thread")).toHaveLength(0);
     expect(openCards(store, "guest-thread")).toHaveLength(0);
-    const peers = routines.create({ botId: "bot-b", name: "Peer digest", prompt: "Digest.", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const peers = await routines.create({ botId: "bot-b", name: "Peer digest", prompt: "Digest.", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     expect(await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action: "pause", routineId: peers.id, forBot: { botId: "bot-b", name: "Peer" } } }))
       .toMatchObject({ state: "applied" });
     expect(routines.listRoutines().find((routine) => routine.id === peers.id)?.enabled).toBe(false);
@@ -1991,8 +1991,8 @@ describe("a bot's own routine changes", () => {
   it("has no cap: a bot's 21st enabled routine and a resume past 20 apply like any other", async () => {
     const { service, routines, store } = own();
     const daily = { type: "daily" as const, time: "09:00", weekdays: [1] };
-    for (let index = 0; index < 20; index += 1) routines.create({ botId: "bot-a", name: `Own ${index}`, prompt: `Own ${index}.`, schedule: daily });
-    const paused = routines.create({ botId: "bot-a", name: "Paused", prompt: "Paused task.", enabled: false, schedule: daily });
+    for (let index = 0; index < 20; index += 1) await routines.create({ botId: "bot-a", name: `Own ${index}`, prompt: `Own ${index}.`, schedule: daily });
+    const paused = await routines.create({ botId: "bot-a", name: "Paused", prompt: "Paused task.", enabled: false, schedule: daily });
     expect(await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: createProposal({ instructions: "The 21st." }) }))
       .toMatchObject({ state: "applied", appliedBy: "self" });
     expect(await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action: "resume", routineId: paused.id } }))
@@ -2006,7 +2006,7 @@ describe("a bot's own routine changes", () => {
       opensCard ? { ok: false as const, status: 429, error: "confirm or cancel an existing proposal first" } : { ok: true as const });
     const { service, routines } = harness(undefined, undefined, canPersist, rule);
     for (let index = 0; index < 20; index += 1) {
-      routines.create({ botId: "bot-a", name: `Routine ${index}`, prompt: `Task ${index}.`, schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+      await routines.create({ botId: "bot-a", name: `Routine ${index}`, prompt: `Task ${index}.`, schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     }
     expect(await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: createProposal({ instructions: "Past twenty." }) }))
       .toMatchObject({ state: "applied" });
@@ -2027,12 +2027,12 @@ describe("a bot's own routine changes", () => {
     const routineId = (await submit(createProposal())).result!.resultId;
     const switchedOn = await submit({ action: "update", routineId, changes: { runOnStartup: true } });
     expect(routines.listRoutines()[0]?.runOnStartup).toBe(true);
-    expect(undo(service, switchedOn.requestId)).toMatchObject({ state: "undone", action: "update" });
+    expect(await undo(service, switchedOn.requestId)).toMatchObject({ state: "undone", action: "update" });
     expect(routines.listRoutines()[0]?.runOnStartup).toBeUndefined();
 
     const marked = (await submit(createProposal({ instructions: "Start with the app.", runOnStartup: true }))).result!.resultId;
     const deleted = await submit({ action: "delete", routineId: marked });
-    expect(undo(service, deleted.requestId)).toMatchObject({ state: "undone", action: "delete" });
+    expect(await undo(service, deleted.requestId)).toMatchObject({ state: "undone", action: "delete" });
     expect(routines.listRoutines().find((routine) => routine.prompt === "Start with the app.")?.runOnStartup).toBe(true);
   });
 
@@ -2040,12 +2040,12 @@ describe("a bot's own routine changes", () => {
     ["pause", false], ["pause", true], ["resume", false], ["resume", true],
   ] as const)("restores the previous enabled state after %s from %s", async (action, enabled) => {
     const { service, routines, clock } = own();
-    const saved = routines.create({ botId: "bot-a", name: "Status fixture", prompt: "Check the queue.", enabled,
+    const saved = await routines.create({ botId: "bot-a", name: "Status fixture", prompt: "Check the queue.", enabled,
       schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     clock.now += 1_000;
     const applied = await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action, routineId: saved.id } });
     expect(routines.listRoutines()[0]?.enabled).toBe(action === "resume");
-    expect(undo(service, applied.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, applied.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()[0]?.enabled).toBe(enabled);
   });
 
@@ -2054,25 +2054,25 @@ describe("a bot's own routine changes", () => {
     const enabled = action === "resume";
     const prompt = "Use token=fixture-private-value.";
     const attachments = [{ id: "context", name: "Context", path: "/fixture/context.txt", kind: "file" as const, size: 20 }];
-    const saved = routines.create({ botId: "bot-a", name: "Private status fixture", prompt, enabled, attachments,
+    const saved = await routines.create({ botId: "bot-a", name: "Private status fixture", prompt, enabled, attachments,
       schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     clock.now += 1_000;
     const applied = await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action, routineId: saved.id } });
     const receipt = store.messagesFor("ask-thread")[0]!.card!;
     expect(JSON.stringify(receipt)).not.toContain("fixture-private-value");
-    expect(undo(service, applied.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, applied.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()[0]).toMatchObject({ enabled, prompt, attachments });
   });
 
   it.each(["pause", "resume"] as const)("still undoes a legacy %s receipt without a before snapshot", async (action) => {
     const { service, routines, store, clock } = own();
     const enabled = action === "pause";
-    const saved = routines.create({ botId: "bot-a", name: "Legacy status fixture", prompt: "Check the queue.", enabled,
+    const saved = await routines.create({ botId: "bot-a", name: "Legacy status fixture", prompt: "Check the queue.", enabled,
       schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     clock.now += 1_000;
     const applied = await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action, routineId: saved.id } });
     delete store.messagesFor("ask-thread")[0]!.card!.routineRequest!.undo!.before;
-    expect(undo(service, applied.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, applied.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()[0]?.enabled).toBe(enabled);
   });
 
@@ -2083,7 +2083,7 @@ describe("a bot's own routine changes", () => {
     const name = field === "name" ? `${"x".repeat(65)} token=12345678` : "Status fixture";
     const prompt = field === "prompt" ? `${"x".repeat(19_985)} token=12345678` : "Check the queue.";
     const enabled = action === "resume";
-    const saved = routines.create({ botId: "bot-a", name, prompt, enabled,
+    const saved = await routines.create({ botId: "bot-a", name, prompt, enabled,
       schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     clock.now += 1_000;
     const applied = await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action, routineId: saved.id } });
@@ -2091,7 +2091,7 @@ describe("a bot's own routine changes", () => {
     expect(routineRequestCardDataSchema.safeParse(receipt).success).toBe(true);
     expect(JSON.stringify(receipt)).not.toContain("12345678");
     expect(receipt.undo.before.enabled).toBe(enabled);
-    expect(undo(service, applied.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, applied.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()[0]).toMatchObject({ name, prompt, enabled });
   });
 
@@ -2099,13 +2099,13 @@ describe("a bot's own routine changes", () => {
     const { service, routines, store, clock } = own();
     const enabled = action === "resume";
     const schedule = { type: "once" as const, at: clock.now + 60_000.5 };
-    const saved = routines.create({ botId: "bot-a", name: "Fractional time", prompt: "Check the queue.", enabled, schedule });
+    const saved = await routines.create({ botId: "bot-a", name: "Fractional time", prompt: "Check the queue.", enabled, schedule });
     clock.now += 1_000;
     const applied = await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action, routineId: saved.id } });
     const receipt = JSON.parse(JSON.stringify(store.messagesFor("ask-thread")[0]!.card!.routineRequest));
     expect(routineRequestCardDataSchema.safeParse(receipt).success).toBe(true);
     expect(receipt.undo.before.enabled).toBe(enabled);
-    expect(undo(service, applied.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, applied.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()[0]).toMatchObject({ enabled, schedule });
   });
 
@@ -2116,54 +2116,54 @@ describe("a bot's own routine changes", () => {
     const routineId = created.result!.resultId;
 
     const updated = await submit({ action: "update", routineId, changes: { name: "Renamed", schedule: { type: "interval", everyMinutes: 60 } } });
-    expect(undo(service, updated.requestId)).toMatchObject({ state: "undone", action: "update", routineId });
+    expect(await undo(service, updated.requestId)).toMatchObject({ state: "undone", action: "update", routineId });
     expect(routines.listRoutines()[0]).toMatchObject({ name: "Morning brief", schedule: { type: "daily", time: "09:00", weekdays: [1, 3] } });
-    expect(undo(service, updated.requestId)).toMatchObject({ state: "already_undone" });
+    expect(await undo(service, updated.requestId)).toMatchObject({ state: "already_undone" });
 
     const paused = await submit({ action: "pause", routineId });
-    expect(undo(service, paused.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, paused.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()[0]?.enabled).toBe(true);
     const pausedAgain = await submit({ action: "pause", routineId });
     const resumed = await submit({ action: "resume", routineId });
-    expect(undo(service, resumed.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, resumed.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()[0]?.enabled).toBe(false);
-    expect(undo(service, pausedAgain.requestId)).toMatchObject({ state: "invalid", stale: true, error: "Changed since, so it can't be undone here." });
+    expect(await undo(service, pausedAgain.requestId)).toMatchObject({ state: "invalid", stale: true, error: "Changed since, so it can't be undone here." });
     await submit({ action: "resume", routineId });
 
     const run = await submit({ action: "run_now", routineId });
     expect(run).toMatchObject({ state: "applied", appliedBy: "self", result: { action: "run_now" } });
     expect(openCards(store, "ask-thread")).toHaveLength(0);
     expect(routines.listRuns()).toHaveLength(1);
-    expect(undo(service, run.requestId)).toMatchObject({ state: "invalid", status: 409 });
+    expect(await undo(service, run.requestId)).toMatchObject({ state: "invalid", status: 409 });
 
     const stale = await submit({ action: "update", routineId, changes: { name: "Bot's name" } });
     clock.now += 1_000;
     routines.update(routineId, { name: "Person's name" });
-    expect(undo(service, stale.requestId)).toMatchObject({ state: "invalid", stale: true });
+    expect(await undo(service, stale.requestId)).toMatchObject({ state: "invalid", stale: true });
     expect(routines.listRoutines()[0]?.name).toBe("Person's name");
     expect(store.messagesFor("ask-thread").find((message) => message.card?.requestId === stale.requestId)?.card?.undone).toBeUndefined();
 
     const deleted = await submit({ action: "delete", routineId });
     expect(routines.listRoutines()).toHaveLength(0);
-    const restored = undo(service, deleted.requestId);
+    const restored = await undo(service, deleted.requestId);
     expect(restored).toMatchObject({ state: "undone", action: "delete", restoredId: expect.any(String) });
     expect(routines.listRoutines()).toEqual([expect.objectContaining({ name: "Person's name", prompt: "Summarize the overnight support queue.", botId: "bot-a", enabled: true })]);
 
-    expect(undo(service, created.requestId)).toMatchObject({ state: "invalid", stale: true });
+    expect(await undo(service, created.requestId)).toMatchObject({ state: "invalid", stale: true });
     expect(routines.listRoutines()).toHaveLength(1);
     const second = await submit(createProposal({ instructions: "A second routine." }));
-    expect(undo(service, second.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, second.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines().some((routine) => routine.id === second.result!.resultId)).toBe(false);
     expect(store.messagesFor("ask-thread").find((message) => message.card?.requestId === second.requestId)?.card).toMatchObject({ undone: true });
   });
 
   it("counts a room goal the bot leads as its own", async () => {
     const { service, routines } = own();
-    const goal = routines.create({ botId: "bot-a", target: "room-goal", groupId: "room-a", name: "Room goal", prompt: "Plan the week.", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const goal = await routines.create({ botId: "bot-a", target: "room-goal", groupId: "room-a", name: "Room goal", prompt: "Plan the week.", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     const paused = await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action: "pause", routineId: goal.id } });
     expect(paused).toMatchObject({ state: "applied", appliedBy: "self" });
     const deleted = await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: { action: "delete", routineId: goal.id } });
-    expect(undo(service, deleted.requestId)).toMatchObject({ state: "undone" });
+    expect(await undo(service, deleted.requestId)).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()).toEqual([expect.objectContaining({ target: "room-goal", groupId: "room-a", enabled: false, name: "Room goal" })]);
   });
 
@@ -2171,9 +2171,9 @@ describe("a bot's own routine changes", () => {
     const { service } = own();
     const proposed = await service.propose({ botId: "bot-a", threadId: "ask-thread", proposal: createProposal() });
     await service.resolve({ botId: "bot-a", threadId: "ask-thread", requestId: proposed.requestId, behavior: "allow" });
-    expect(undo(service, proposed.requestId)).toMatchObject({ state: "invalid", status: 409 });
+    expect(await undo(service, proposed.requestId)).toMatchObject({ state: "invalid", status: 409 });
     const applied = await service.submit({ botId: "bot-a", threadId: "ask-thread", proposal: createProposal({ instructions: "Another." }) });
-    expect(service.undo({ botId: "bot-b", threadId: "ask-thread", requestId: applied.requestId })).toMatchObject({ state: "invalid", status: 403 });
-    expect(undo(service, "missing")).toEqual({ claimed: false });
+    expect(await service.undo({ botId: "bot-b", threadId: "ask-thread", requestId: applied.requestId })).toMatchObject({ state: "invalid", status: 403 });
+    expect(await undo(service, "missing")).toEqual({ claimed: false });
   });
 });

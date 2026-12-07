@@ -47,7 +47,7 @@ function harness(options: { bot?: () => "ready" | "busy" | "missing"; turn?: () 
   let manager = make();
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
   const tick = async () => { await manager.tick(); await settle(); };
-  const watch = (extra: Partial<RoutineInput> = {}) => manager.create({
+  const watch = async (extra: Partial<RoutineInput> = {}) => await manager.create({
     name: "Keep an eye on my day", prompt: "Check my day.", botId: "chief",
     schedule: { type: "interval", everyMinutes: 15, anchorAt: now + 15 * MINUTE }, checks: ["calendar", "mail", "runs"], access: "read-and-draft", deliver: "brief", ...extra,
   });
@@ -69,7 +69,7 @@ const past = (h: ReturnType<typeof harness>, ms: number) => { h.advance(ms); ret
 describe("routines with checks", () => {
   it.each(["manual", "scheduled"])("drops a %s check that finishes after close without changing its receipt", async (mode) => {
     const h = harness();
-    const routine = h.watch();
+    const routine = await h.watch();
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push({ run: { prompt: "Late inbox result", key: "late-batch" } });
@@ -89,7 +89,7 @@ describe("routines with checks", () => {
 
   it("does not restart scheduling or accept a new manual run after close", async () => {
     const h = harness();
-    const routine = h.watch({ runOnStartup: true });
+    const routine = await h.watch({ runOnStartup: true });
     h.manager.close();
     const before = readFileSync(h.file, "utf8");
     try {
@@ -107,7 +107,7 @@ describe("routines with checks", () => {
     let open!: () => void;
     const pending = new Promise<void>((resolve) => { open = resolve; });
     const h = harness({ turn: () => pending });
-    const routine = h.watch({ checks: null });
+    const routine = await h.watch({ checks: null });
     const first = h.manager.runNow(routine.id)!;
     const second = h.manager.runNow(routine.id)!;
     await h.settle();
@@ -124,7 +124,7 @@ describe("routines with checks", () => {
 
   it.each(["run", "trouble", "quiet"])("rechecks an edited definition before using a pending %s result", async (result) => {
     const h = harness();
-    const routine = h.watch({ botId: "bot-a", checks: ["mail"], prompt: "Old mail instructions" });
+    const routine = await h.watch({ botId: "bot-a", checks: ["mail"], prompt: "Old mail instructions" });
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push(result === "run" ? { run: { prompt: "Private mail for bot A", key: "old-mail" } }
@@ -146,7 +146,7 @@ describe("routines with checks", () => {
 
   it("rechecks a pending manual run when its instructions change within the same millisecond", async () => {
     const h = harness();
-    const routine = h.watch();
+    const routine = await h.watch();
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push({ run: { prompt: "Old instructions", key: "old-batch" } }, { run: { prompt: "New instructions", key: "new-batch" } });
@@ -163,7 +163,7 @@ describe("routines with checks", () => {
 
   it("keeps a rechecked manual run's bot and access aligned with its current definition", async () => {
     const h = harness();
-    const routine = h.watch({ botId: "bot-a", checks: ["mail"] });
+    const routine = await h.watch({ botId: "bot-a", checks: ["mail"] });
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push({ run: { prompt: "Old mail", key: "old-batch" } }, { run: { prompt: "Current calendar", key: "new-batch" } });
@@ -183,7 +183,7 @@ describe("routines with checks", () => {
     { edit: true, botId: "bot-b" },
   ])("reports a checked manual run to $botId's main chat (bot edit: $edit)", async ({ edit, botId }) => {
     const h = harness({ resolveResultsThread: (routine) => ({ threadId: `${routine.botId}-main`, main: true }) });
-    const routine = h.watch({ botId: "bot-a", deliver: null });
+    const routine = await h.watch({ botId: "bot-a", deliver: null });
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
     h.answers.push({ run: { prompt: "Checked work", key: "batch-1" } });
@@ -204,7 +204,7 @@ describe("routines with checks", () => {
 
   it("a check that finds nothing starts no AI turn and leaves no run, only when it last checked", async () => {
     const h = harness();
-    const routine = h.watch();
+    const routine = await h.watch();
     await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
     expect(h.asked).toEqual([{ name: "Keep an eye on my day", manual: false }]);
     expect(h.manager.listRuns()).toEqual([]);
@@ -215,7 +215,7 @@ describe("routines with checks", () => {
 
   it("items that need the AI become one run with the checks' prompt, kept or released once it ends", async () => {
     const h = harness();
-    h.watch();
+    await h.watch();
     h.answers.push({ run: { prompt: "[Records from Gmail]\ntwo new emails", key: "batch-1" } });
     await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
     const [run] = h.manager.listRuns();
@@ -229,7 +229,7 @@ describe("routines with checks", () => {
 
   it("reports a check whose result cannot be written, releases its items and checks again later", async () => {
     const h = harness();
-    h.watch();
+    await h.watch();
     h.answers.push({ run: { prompt: "batch", key: "batch-1" } });
     let open!: () => void;
     h.gate.wait = new Promise((resolve) => { open = resolve; });
@@ -260,7 +260,7 @@ describe("routines with checks", () => {
 
   it("checks keep running while their run works, but hand the AI nothing until it ends", async () => {
     const h = harness();
-    h.watch();
+    await h.watch();
     h.answers.push({ run: { prompt: "batch", key: "batch-1" } });
     await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
     await past(h, 15 * MINUTE);
@@ -270,7 +270,7 @@ describe("routines with checks", () => {
 
   it("waits two minutes after start before the first check", async () => {
     const h = harness();
-    h.watch({ schedule: { type: "interval", everyMinutes: 15, anchorAt: h.now() + MINUTE } });
+    await h.watch({ schedule: { type: "interval", everyMinutes: 15, anchorAt: h.now() + MINUTE } });
     await past(h, MINUTE);
     expect(h.asked).toEqual([]);
     await past(h, CHECK_BOOT_HOLD_MS - MINUTE);
@@ -279,7 +279,7 @@ describe("routines with checks", () => {
 
   it("after a long sleep the missed checks merge into one, never a missed run", async () => {
     const h = harness();
-    h.watch();
+    await h.watch();
     await past(h, 13 * 60 * MINUTE);
     expect(h.asked).toHaveLength(1);
     expect(h.manager.listRuns()).toEqual([]);
@@ -290,7 +290,7 @@ describe("routines with checks", () => {
 
   it("only the next on-time job keeps the computer awake; a Cloud also wakes hourly, and it runs the checks then", async () => {
     const h = harness();
-    h.watch();
+    await h.watch();
     expect(h.manager.wakeHold()).toEqual({ hold: false });
     expect(h.manager.nextDueAt()).toBe(h.now() + CHECK_WAKE_MS);
     const reminder = h.now() + CHECK_BOOT_HOLD_MS + 40 * MINUTE;
@@ -310,7 +310,7 @@ describe("routines with checks", () => {
 
   it("a read that fails is never nothing new: the routine says why and keeps no checked time", async () => {
     const h = harness();
-    h.watch();
+    await h.watch();
     h.answers.push({ trouble: "Couldn't read Gmail. Reconnect it in Connected apps." });
     await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
     expect(h.manager.listRoutines()[0]).toMatchObject({ checkTrouble: "Couldn't read Gmail. Reconnect it in Connected apps." });
@@ -322,7 +322,7 @@ describe("routines with checks", () => {
 
   it("starts at most the day's runs, then holds the rest", async () => {
     const h = harness();
-    h.watch({ schedule: { type: "interval", everyMinutes: 5, anchorAt: h.now() + 5 * MINUTE } });
+    await h.watch({ schedule: { type: "interval", everyMinutes: 5, anchorAt: h.now() + 5 * MINUTE } });
     h.advance(CHECK_BOOT_HOLD_MS);
     for (let index = 0; index < CHECK_RUNS_PER_DAY; index++) {
       h.answers.push({ run: { prompt: `batch ${index}`, key: `batch-${index}` } });
@@ -336,7 +336,7 @@ describe("routines with checks", () => {
 
   it("after a failed run it backs off, longer each time, and tells the owner once per streak", async () => {
     const h = harness();
-    h.watch({ schedule: { type: "interval", everyMinutes: 5, anchorAt: h.now() + CHECK_BOOT_HOLD_MS + 5 * MINUTE } });
+    await h.watch({ schedule: { type: "interval", everyMinutes: 5, anchorAt: h.now() + CHECK_BOOT_HOLD_MS + 5 * MINUTE } });
     h.answers.push({ run: { prompt: "batch", key: "batch-1" } });
     await past(h, CHECK_BOOT_HOLD_MS + 5 * MINUTE);
     h.complete(h.manager.listRuns()[0]!, false, "The model refused the request");
@@ -361,7 +361,7 @@ describe("routines with checks", () => {
   it("a checked run waits for a busy bot without a notice, and never fails for being busy", async () => {
     let state: "ready" | "busy" = "busy";
     const h = harness({ bot: () => state });
-    h.watch();
+    await h.watch();
     h.answers.push({ run: { prompt: "batch", key: "batch-1" } });
     await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
     for (let index = 0; index < 8; index++) await past(h, 15 * MINUTE);
@@ -375,7 +375,7 @@ describe("routines with checks", () => {
 
   it("Run now checks first: nothing new completes quietly, found items fill the run", async () => {
     const h = harness();
-    const routine = h.watch();
+    const routine = await h.watch();
     h.advance(CHECK_BOOT_HOLD_MS);
     const quiet = h.manager.runNow(routine.id)!;
     await h.settle();
@@ -392,7 +392,7 @@ describe("routines with checks", () => {
 
   it("pausing the routine stops its checks, and a run found as it paused is released", async () => {
     const h = harness();
-    const routine = h.watch();
+    const routine = await h.watch();
     h.manager.update(routine.id, { enabled: false });
     await past(h, CHECK_BOOT_HOLD_MS + 60 * MINUTE);
     expect(h.asked).toEqual([]);
@@ -411,7 +411,7 @@ describe("routines with checks", () => {
 
   it("keeps checks, access and delivery across restarts, and an edit can remove them", async () => {
     const h = harness();
-    const routine = h.watch();
+    const routine = await h.watch();
     h.restart();
     expect(h.manager.listRoutines()[0]).toMatchObject({ checks: ["calendar", "mail", "runs"], access: "read-and-draft", deliver: "brief" });
     const saved = JSON.parse(readFileSync(h.file, "utf8")).routines[0];
@@ -422,10 +422,10 @@ describe("routines with checks", () => {
     expect(plain.deliver).toBeUndefined();
   });
 
-  it("refuses checks it does not know, and checks on a routine that runs once", () => {
+  it("refuses checks it does not know, and checks on a routine that runs once", async () => {
     const h = harness();
-    expect(() => h.watch({ checks: ["mail", "weather" as never] })).toThrow("Choose checks from calendar, mail and runs");
-    expect(() => h.watch({ schedule: { type: "once", at: h.now() + MINUTE } })).toThrow("Checks need a bot routine that repeats");
-    expect(() => h.watch({ access: "everything" as never })).toThrow("Choose read-and-draft access or none");
+    await expect(h.watch({ checks: ["mail", "weather" as never] })).rejects.toThrow("Choose checks from calendar, mail and runs");
+    await expect(h.watch({ schedule: { type: "once", at: h.now() + MINUTE } })).rejects.toThrow("Checks need a bot routine that repeats");
+    await expect(h.watch({ access: "everything" as never })).rejects.toThrow("Choose read-and-draft access or none");
   });
 });

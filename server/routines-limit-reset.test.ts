@@ -34,7 +34,7 @@ function harness() {
     manager, started, emitted, options,
     at: (next: number) => { now = next; },
     reset: (engine: string, at: number | null) => resets.set(engine, at),
-    create: (repeat: "once" | "every_reset" = "once", extra: Record<string, unknown> = {}) => manager.create({
+    create: async (repeat: "once" | "every_reset" = "once", extra: Record<string, unknown> = {}) => await manager.create({
       name: "Finish the report", prompt: "Finish the report.", botId: "scout", schedule: { type: "limit_reset", engine: "claude", repeat }, ...extra,
     }),
   };
@@ -44,28 +44,28 @@ describe("limit-reset routines", () => {
   it("run a minute after the engine's reset, and wait with no time while the reset is unknown", async () => {
     const h = harness();
     h.reset("claude", START + 2 * HOUR);
-    const known = h.create();
+    const known = await h.create();
     expect(known.schedule).toEqual({ type: "limit_reset", engine: "claude", repeat: "once", at: START + 2 * HOUR + 60_000 });
     expect(known.nextRunAt).toBe(START + 2 * HOUR + 60_000);
     h.reset("codex", null);
-    const unknown = h.manager.create({ name: "Later", prompt: "Do the rest.", botId: "scout", schedule: { type: "limit_reset", engine: "codex" } });
+    const unknown = await h.manager.create({ name: "Later", prompt: "Do the rest.", botId: "scout", schedule: { type: "limit_reset", engine: "codex" } });
     expect(unknown.schedule).toMatchObject({ engine: "codex", repeat: "once", at: null });
     expect(unknown.nextRunAt).toBeNull();
     await h.manager.tick();
     expect(h.started).toEqual([]);
   });
 
-  it("never takes its time from input", () => {
+  it("never takes its time from input", async () => {
     const h = harness();
     h.reset("claude", START + HOUR);
-    const routine = h.manager.create({ name: "x", prompt: "y", botId: "scout", schedule: { type: "limit_reset", engine: "claude", at: START + 1 } });
+    const routine = await h.manager.create({ name: "x", prompt: "y", botId: "scout", schedule: { type: "limit_reset", engine: "claude", at: START + 1 } });
     expect(routine.nextRunAt).toBe(START + HOUR + 60_000);
   });
 
-  it("moves its run when the reset moves, and picks up a time once one is known", () => {
+  it("moves its run when the reset moves, and picks up a time once one is known", async () => {
     const h = harness();
     h.reset("claude", null);
-    const routine = h.create();
+    const routine = await h.create();
     h.reset("claude", START + 3 * HOUR);
     expect(h.manager.retimeLimitResets()).toBe(1);
     expect(h.manager.listRoutines()[0]!.nextRunAt).toBe(START + 3 * HOUR + 60_000);
@@ -79,7 +79,7 @@ describe("limit-reset routines", () => {
   it("runs once in the conversation it came from, then is done", async () => {
     const h = harness();
     h.reset("claude", START + HOUR);
-    h.manager.create({ name: "Continue", prompt: "Continue where it stopped.", botId: "scout", schedule: { type: "limit_reset", engine: "claude" } },
+    await h.manager.create({ name: "Continue", prompt: "Continue where it stopped.", botId: "scout", schedule: { type: "limit_reset", engine: "claude" } },
       { requestId: "r1", messageId: "m1", botId: "scout", threadId: "talk-1", action: "create", fingerprintVersion: 1, fingerprint: "a".repeat(64) });
     h.at(START + HOUR + 59_000);
     await h.manager.tick();
@@ -98,7 +98,7 @@ describe("limit-reset routines", () => {
   it("every reset: runs again only for a later reset, never twice for the same one", async () => {
     const h = harness();
     h.reset("claude", START + HOUR);
-    h.create("every_reset");
+    await h.create("every_reset");
     h.at(START + HOUR + 2 * 60_000);
     await h.manager.tick();
     expect(h.started).toHaveLength(1);
@@ -120,37 +120,37 @@ describe("limit-reset routines", () => {
   it("still runs when the computer wakes long after the reset, which a fixed time would call missed", async () => {
     const h = harness();
     h.reset("claude", START + HOUR);
-    h.create();
+    await h.create();
     h.at(START + 20 * HOUR);
     await h.manager.tick();
     expect(h.started).toHaveLength(1);
     expect(h.manager.listRuns()[0]!.status).toBe("running");
   });
 
-  it("does not also run at startup when it runs once", () => {
+  it("does not also run at startup when it runs once", async () => {
     const h = harness();
-    expect(h.create("once", { runOnStartup: true }).runOnStartup).toBeUndefined();
-    expect(h.create("every_reset", { runOnStartup: true, prompt: "Other." }).runOnStartup).toBe(true);
+    expect((await h.create("once", { runOnStartup: true })).runOnStartup).toBeUndefined();
+    expect((await h.create("every_reset", { runOnStartup: true, prompt: "Other." })).runOnStartup).toBe(true);
   });
 
-  it("survives a restart with its engine and repeat", () => {
+  it("survives a restart with its engine and repeat", async () => {
     const h = harness();
     h.reset("claude", START + HOUR);
-    h.create("every_reset");
+    await h.create("every_reset");
     const again = new RoutineManager(h.options);
     expect(again.listRoutines()[0]!.schedule).toEqual({ type: "limit_reset", engine: "claude", repeat: "every_reset", at: START + HOUR + 60_000 });
   });
 
-  it("refuses an engine id that is not one", () => {
+  it("refuses an engine id that is not one", async () => {
     const h = harness();
-    expect(() => h.manager.create({ name: "x", prompt: "y", botId: "scout", schedule: { type: "limit_reset", engine: "../etc" } })).toThrow(/which AI/);
+    await expect(h.manager.create({ name: "x", prompt: "y", botId: "scout", schedule: { type: "limit_reset", engine: "../etc" } })).rejects.toThrow(/which AI/);
   });
 });
 
 describe("Move to after reset", () => {
   it("moves only the next run of a repeating schedule; the ones after keep their time", async () => {
     const h = harness();
-    const daily = h.manager.create({ name: "Brief", prompt: "Brief me.", botId: "scout", schedule: { type: "daily", time: "10:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
+    const daily = await h.manager.create({ name: "Brief", prompt: "Brief me.", botId: "scout", schedule: { type: "daily", time: "10:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
     expect(daily.nextRunAt).toBe(START + HOUR);
     const until = START + 3 * HOUR;
     expect(h.manager.deferNextRun(daily.id, until)!.nextRunAt).toBe(until);
@@ -167,7 +167,7 @@ describe("Move to after reset", () => {
     const h = harness();
     const reset = START + 60 * 60_000 + 30_000;
     h.reset("claude", reset);
-    const routine = h.create("every_reset");
+    const routine = await h.create("every_reset");
     expect(routine.nextRunAt).toBe(reset + 60_000);
     // A read at reset + 30 s already shows the next five-hour window.
     h.at(reset + 30_000);
@@ -189,7 +189,7 @@ describe("Move to after reset", () => {
     const h = harness();
     const reset = START + HOUR;
     h.reset("claude", reset);
-    h.create("once");
+    await h.create("once");
     h.at(reset + 10_000);
     h.reset("claude", START + 4 * 24 * HOUR);
     h.manager.retimeLimitResets();
@@ -203,7 +203,7 @@ describe("Move to after reset", () => {
     const h = harness();
     const reset = START + HOUR;
     h.reset("claude", reset);
-    h.create("every_reset");
+    await h.create("every_reset");
     h.at(reset + 3 * HOUR);
     h.reset("claude", reset + 5 * HOUR);
     expect(h.manager.retimeLimitResets()).toBe(0);
@@ -212,19 +212,19 @@ describe("Move to after reset", () => {
     expect(h.manager.listRoutines()[0]!.nextRunAt).toBe(reset + 5 * HOUR + 60_000);
   });
 
-  it("still moves an automation whose reset has not come yet", () => {
+  it("still moves an automation whose reset has not come yet", async () => {
     const h = harness();
     h.reset("claude", START + 2 * HOUR);
-    h.create("once");
+    await h.create("once");
     h.at(START + 2 * HOUR - 61_000);
     h.reset("claude", START + 3 * HOUR);
     expect(h.manager.retimeLimitResets()).toBe(1);
     expect(h.manager.listRoutines()[0]!.nextRunAt).toBe(START + 3 * HOUR + 60_000);
   });
 
-  it("moves a one-time schedule's time, and leaves a run already after the reset alone", () => {
+  it("moves a one-time schedule's time, and leaves a run already after the reset alone", async () => {
     const h = harness();
-    const once = h.manager.create({ name: "Once", prompt: "Do it.", botId: "scout", schedule: { type: "once", at: START + HOUR } });
+    const once = await h.manager.create({ name: "Once", prompt: "Do it.", botId: "scout", schedule: { type: "once", at: START + HOUR } });
     expect(h.manager.deferNextRun(once.id, START + 2 * HOUR)!.schedule).toEqual({ type: "once", at: START + 2 * HOUR });
     expect(h.manager.deferNextRun(once.id, START + HOUR)!.nextRunAt).toBe(START + 2 * HOUR);
     expect(h.manager.deferNextRun("missing", START)).toBeNull();
@@ -235,7 +235,7 @@ describe("a usage limit with a backup engine", () => {
   const run = (): RoutineRun => ({ id: "run-1", routineId: "r", routineName: "Brief", target: "bot", botId: "scout", runOn: "maus", scheduledFor: START,
     status: "running", manual: false, createdAt: START, threadId: "t" });
 
-  it("starts the run again at once, for the backup to take, instead of waiting for the reset", () => {
+  it("starts the run again at once, for the backup to take, instead of waiting for the reset", async () => {
     const waiting = run();
     expect(recoverRun(waiting, "This Claude account has reached its 5-hour limit", { limitResetsAt: START + 2 * HOUR }, START, [])).toMatchObject({ queued: true });
     expect(waiting.retryAt).toBe(START + 2 * HOUR + 60_000);

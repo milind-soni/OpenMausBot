@@ -57,7 +57,7 @@ export interface FirstHourHostDeps {
   stopped?(threadId: string): boolean;
   /** The brief is on: the proactive bot's briefing routine. */
   briefOn(): boolean;
-  ensureBrief(): void;
+  ensureBrief(): Promise<void>;
   composio: {
     configured(cfg: AppConfig): boolean;
     connectedServices(cfg: AppConfig): Promise<Record<string, { connected: boolean }>>;

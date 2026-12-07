@@ -28,7 +28,7 @@ function openRoutines(store: Store, options: { limitResetAt?: (engine: string) =
   });
 }
 
-function fixture(options: { limitResetAt?: (engine: string) => number | null } = {}) {
+async function fixture(options: { limitResetAt?: (engine: string) => number | null } = {}) {
   const store = new Store(selection);
   const routines = openRoutines(store, options);
   const chief = store.createBot({ name: "Mira", section: "Engineering", description: "Full instructions\n".repeat(400) }, { seedMessages: false });
@@ -61,8 +61,8 @@ function fixture(options: { limitResetAt?: (engine: string) => number | null } =
   });
   store.appendMessage(group.threadId, { role: "bot", kind: "text", text: "Room answer", from: { botId: scout.id, name: scout.name, color: scout.color }, peerPost: { unattended: true } });
   store.createGroupTask(group.id, "Second room task", false);
-  routines.create({ name: "Daily", prompt: "Report progress", botId: chief.id, enabled: true, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] } });
-  routines.create({ name: "Standup", prompt: "Discuss progress", target: "room-goal", groupId: group.id, botId: chief.id, enabled: true, schedule: { type: "interval", everyMinutes: 30, anchorAt: 0 } });
+  await routines.create({ name: "Daily", prompt: "Report progress", botId: chief.id, enabled: true, schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3, 4, 5] } });
+  await routines.create({ name: "Standup", prompt: "Discuss progress", target: "room-goal", groupId: group.id, botId: chief.id, enabled: true, schedule: { type: "interval", everyMinutes: 30, anchorAt: 0 } });
   return { store, routines, chief, scout, otherChief, archived, group };
 }
 
@@ -70,8 +70,8 @@ function portableBackup(store: Store, routines: RoutineManager, name: string) {
   return JSON.parse(JSON.stringify(createTeamBackup(store, routines.listRoutines(), name))) as ReturnType<typeof createTeamBackup>;
 }
 
-function restoredRoutine(store: Store, routines: RoutineManager, backup: ReturnType<typeof portableBackup>, name: string) {
-  const imported = importTeamBackup(store, routines, backup, selection());
+async function restoredRoutine(store: Store, routines: RoutineManager, backup: ReturnType<typeof portableBackup>, name: string) {
+  const imported = await importTeamBackup(store, routines, backup, selection());
   const owner = imported.bots.find((bot) => bot.name === "Mira 2")!;
   const routine = imported.routines.find((item) => item.name === name)!;
   return { owner, routine };
@@ -80,8 +80,8 @@ function restoredRoutine(store: Store, routines: RoutineManager, backup: ReturnT
 describe("additive portable team backups", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
-  it("keeps fixed goal-history codes through two export/import cycles, without restoring a live card", () => {
-    const { store, routines, chief } = fixture();
+  it("keeps fixed goal-history codes through two export/import cycles, without restoring a live card", async () => {
+    const { store, routines, chief } = await fixture();
     store.appendMessage(chief.threadId, { role: "bot", kind: "goal.run", text: "Goal completed: Model's outcome", goalRun: {
       runId: "history", goal: "Check the release", status: "completed", coordinatorBotId: chief.id, coordinatorName: chief.name,
       turnCount: 1, maxTurns: 13, detail: "Model's outcome", startedAt: 1,
@@ -92,7 +92,7 @@ describe("additive portable team backups", () => {
       const botIndex = backup.bots.findIndex((bot) => bot.key === botId);
       const saved = backup.bots[botIndex]!.tasks.flatMap((task) => task.messages).find((message) => message.text.includes("[Goal: completed]"))!;
       expect(saved).toMatchObject({ text: "Goal completed: Model's outcome\n[Goal: completed]\nCheck the release\nModel's outcome", textCode: "chat.notice.exportedGoal.completed", textParams: { before: "Goal completed: Model's outcome\n", content: "\nCheck the release\nModel's outcome" } });
-      const imported = importTeamBackup(store, routines, backup, selection()).bots[botIndex]!;
+      const imported = (await importTeamBackup(store, routines, backup, selection())).bots[botIndex]!;
       const restored = imported.tasks!.flatMap((task) => store.messagesFor(task.threadId)).find((message) => message.text?.includes("[Goal: completed]"))!;
       expect(restored).toMatchObject({ kind: "text", text: saved.text, textCode: saved.textCode, textParams: saved.textParams });
       expect(restored).not.toHaveProperty("goalRun");
@@ -100,14 +100,14 @@ describe("additive portable team backups", () => {
     }
   });
 
-  it("carries tool restrictions through backup and import without restoring execution grants", () => {
-    const { store, routines, chief, scout } = fixture();
+  it("carries tool restrictions through backup and import without restoring execution grants", async () => {
+    const { store, routines, chief, scout } = await fixture();
     const scope = { allow: ["native:read", "mcp:notes:read"], deny: ["mcp:notes:write"] };
     store.patchBot(chief.id, { toolScope: scope } as never);
     store.patchBot(scout.id, { toolScope: { allow: [] } } as never);
     const backup = createTeamBackup(store, routines.listRoutines(), "Selected tools");
     expect(backup.bots.find((bot) => bot.key === chief.id)).toHaveProperty("toolScope", scope);
-    const restored = importTeamBackup(store, routines, backup, selection());
+    const restored = await importTeamBackup(store, routines, backup, selection());
     expect(restored.bots.find((bot) => bot.name === "Mira 2")).toMatchObject({ toolScope: scope, computer: "off", composio: false, connectorTools: {} });
     expect(approvalModeFor(restored.bots.find((bot) => bot.name === "Mira 2")!)).toBe("full");
     expect(restored.bots.find((bot) => bot.name === "Scout 2")).toHaveProperty("toolScope", { allow: [] });
@@ -116,17 +116,17 @@ describe("additive portable team backups", () => {
     expect(() => parseTeamBackup(invalid)).toThrow();
   });
 
-  it("backs up and restores a silver bot in silver", () => {
-    const { store, routines } = fixture();
+  it("backs up and restores a silver bot in silver", async () => {
+    const { store, routines } = await fixture();
     const maus = store.createBot({ name: "MausBot", color: "silver" }, { seedMessages: false });
     const backup = createTeamBackup(store, routines.listRoutines(), "With MausBot");
     expect(backup.bots.find((bot) => bot.key === maus.id)?.color).toBe("silver");
-    const restored = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
+    const restored = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     expect(restored.bots.find((bot) => bot.name === "MausBot 2")?.color).toBe("silver");
   });
 
-  it("carries a bot's never-use-the-helper switch through backup and import, so its restored notes and chats stay off the helper", () => {
-    const { store, routines, chief, scout } = fixture();
+  it("carries a bot's never-use-the-helper switch through backup and import, so its restored notes and chats stay off the helper", async () => {
+    const { store, routines, chief, scout } = await fixture();
     store.patchBot(chief.id, { helperModel: false });
     store.patchBot(scout.id, { helperModel: true });
     // part of the bot's saved record: a restart reads it back
@@ -136,13 +136,13 @@ describe("additive portable team backups", () => {
     expect(backup.bots.find((bot) => bot.key === chief.id)).toHaveProperty("helperModel", false);
     expect(backup.bots.find((bot) => bot.key === scout.id)).not.toHaveProperty("helperModel");
     // through the file, as an import reads it
-    const restored = importTeamBackup(store, routines, parseTeamBackup(JSON.parse(JSON.stringify(backup))), selection());
+    const restored = await importTeamBackup(store, routines, parseTeamBackup(JSON.parse(JSON.stringify(backup))), selection());
     expect(restored.bots.find((bot) => bot.name === "Mira 2")).toHaveProperty("helperModel", false);
     expect(restored.bots.find((bot) => bot.name === "Scout 2")).not.toHaveProperty("helperModel");
     // a file that says true imports like any other, and changes nothing: allowed is what a new bot already is
     const saysTrue = structuredClone(backup) as unknown as { bots: Array<{ key: string; helperModel?: unknown }> };
     for (const entry of saysTrue.bots) entry.helperModel = true;
-    const again = importTeamBackup(store, routines, parseTeamBackup(saysTrue), selection());
+    const again = await importTeamBackup(store, routines, parseTeamBackup(saysTrue), selection());
     expect(again.bots).toHaveLength(backup.bots.length);
     for (const restoredBot of again.bots) expect(restoredBot, restoredBot.name).not.toHaveProperty("helperModel");
     // anything that is not true or false is still a malformed file
@@ -151,8 +151,8 @@ describe("additive portable team backups", () => {
     expect(() => parseTeamBackup(malformed)).toThrow();
   });
 
-  it("writes a hand-edited switch as never: what is not an absent switch or a strict true does not become allowed in a backup", () => {
-    const { store, routines, chief, scout } = fixture();
+  it("writes a hand-edited switch as never: what is not an absent switch or a strict true does not become allowed in a backup", async () => {
+    const { store, routines, chief, scout } = await fixture();
     store.patchBot(chief.id, { helperModel: "false" } as never);
     store.patchBot(scout.id, { helperModel: 0 } as never);
     const backup = createTeamBackup(store, routines.listRoutines(), "Hand-edited");
@@ -160,8 +160,8 @@ describe("additive portable team backups", () => {
     expect(backup.bots.find((bot) => bot.key === scout.id)).toHaveProperty("helperModel", false);
   });
 
-  it("carries each bot's memory, topic notes and daily logs, scrubbed on the way out and private on the way in", () => {
-    const { store, routines, chief, scout } = fixture();
+  it("carries each bot's memory, topic notes and daily logs, scrubbed on the way out and private on the way in", async () => {
+    const { store, routines, chief, scout } = await fixture();
     const now = new Date(2026, 8, 10, 12);
     updateMemory(chief.id, { action: "append", text: "The user's name is Ada" }, { source: 'chat "Setup"', now });
     writeMemoryTopic(chief.id, "deploys.md", "railway up from main\n");
@@ -179,7 +179,7 @@ describe("additive portable team backups", () => {
     expect(backup.bots.find((bot) => bot.key === scout.id)!.memory).toBeUndefined();
     expect(JSON.stringify(backup)).not.toContain(key);
 
-    const result = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
+    const result = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     const imported = result.bots.find((bot) => bot.name === "Mira 2")!;
     expect(readMemoryFile(imported.id).text).toBe(exported.file);
     expect(readMemoryTopic(imported.id, "deploys.md")).toBe("railway up from main\n");
@@ -200,41 +200,41 @@ describe("additive portable team backups", () => {
     expect(readMemoryFile(noMemory.id).text).toBe("");
   });
 
-  it("exports a disabled limit-reset routine and restores it paused on its new owner", () => {
-    const { store, routines, chief } = fixture();
-    const created = routines.create({
+  it("exports a disabled limit-reset routine and restores it paused on its new owner", async () => {
+    const { store, routines, chief } = await fixture();
+    const created = await routines.create({
       name: "After Claude resets", prompt: "Finish the report.", botId: chief.id, enabled: false,
       schedule: { type: "limit_reset", engine: "claude", repeat: "once" },
     });
     const backup = portableBackup(store, routines, "Limit reset once");
     const saved = backup.routines.find((routine) => routine.name === "After Claude resets")!;
     expect(saved.schedule).toEqual(created.schedule);
-    const { owner, routine } = restoredRoutine(store, routines, backup, "After Claude resets");
+    const { owner, routine } = await restoredRoutine(store, routines, backup, "After Claude resets");
     expect(routine.schedule).toEqual(created.schedule);
     expect(routine.botId).toBe(owner.id);
     expect(routine.enabled).toBe(false);
     expect(routine.nextRunAt).toBeNull();
   });
 
-  it("exports a disabled limit-reset routine that repeats every reset", () => {
-    const { store, routines, chief } = fixture();
-    const created = routines.create({
+  it("exports a disabled limit-reset routine that repeats every reset", async () => {
+    const { store, routines, chief } = await fixture();
+    const created = await routines.create({
       name: "Every Claude reset", prompt: "Pick up the next report.", botId: chief.id, enabled: false,
       schedule: { type: "limit_reset", engine: "claude", repeat: "every_reset" },
     });
     const backup = portableBackup(store, routines, "Limit reset repeat");
     const saved = backup.routines.find((routine) => routine.name === "Every Claude reset")!;
     expect(saved.schedule).toEqual(created.schedule);
-    const { owner, routine } = restoredRoutine(store, routines, backup, "Every Claude reset");
+    const { owner, routine } = await restoredRoutine(store, routines, backup, "Every Claude reset");
     expect(routine.schedule).toEqual(created.schedule);
     expect(routine.botId).toBe(owner.id);
     expect(routine.enabled).toBe(false);
     expect(routine.nextRunAt).toBeNull();
   });
 
-  it("preserves a known limit-reset time through backup and import with the same provider", () => {
-    const { store, routines, chief } = fixture({ limitResetAt: knownLimitResetAt });
-    const created = routines.create({
+  it("preserves a known limit-reset time through backup and import with the same provider", async () => {
+    const { store, routines, chief } = await fixture({ limitResetAt: knownLimitResetAt });
+    const created = await routines.create({
       name: "Known Claude reset", prompt: "Continue after the known reset.", botId: chief.id, enabled: false,
       schedule: { type: "limit_reset", engine: "claude", repeat: "once" },
     });
@@ -242,16 +242,16 @@ describe("additive portable team backups", () => {
     const backup = portableBackup(store, routines, "Known limit reset");
     const saved = backup.routines.find((routine) => routine.name === "Known Claude reset")!;
     expect(saved.schedule).toEqual(created.schedule);
-    const { owner, routine } = restoredRoutine(store, routines, backup, "Known Claude reset");
+    const { owner, routine } = await restoredRoutine(store, routines, backup, "Known Claude reset");
     expect(routine.schedule).toEqual(created.schedule);
     expect(routine.botId).toBe(owner.id);
     expect(routine.enabled).toBe(false);
     expect(routine.nextRunAt).toBeNull();
   });
 
-  it("keeps a limit-reset snapshot in the file and pauses the import when the destination has no reset time", () => {
-    const { store, routines, chief } = fixture({ limitResetAt: knownLimitResetAt });
-    const created = routines.create({
+  it("keeps a limit-reset snapshot in the file and pauses the import when the destination has no reset time", async () => {
+    const { store, routines, chief } = await fixture({ limitResetAt: knownLimitResetAt });
+    const created = await routines.create({
       name: "Snapshot Claude reset", prompt: "Keep the snapshot.", botId: chief.id, enabled: false,
       schedule: { type: "limit_reset", engine: "claude", repeat: "once" },
     });
@@ -260,16 +260,16 @@ describe("additive portable team backups", () => {
     expect(saved.schedule).toEqual(created.schedule);
     expect(saved.schedule).toEqual({ type: "limit_reset", engine: "claude", repeat: "once", at: KNOWN_RESET_AT + AFTER_RESET_MS });
     const destination = openRoutines(store, { file: join(DATA_DIR, "routines-no-reset.json") });
-    const { owner, routine } = restoredRoutine(store, destination, backup, "Snapshot Claude reset");
+    const { owner, routine } = await restoredRoutine(store, destination, backup, "Snapshot Claude reset");
     expect(routine.schedule).toEqual({ type: "limit_reset", engine: "claude", repeat: "once", at: null });
     expect(routine.botId).toBe(owner.id);
     expect(routine.enabled).toBe(false);
     expect(routine.nextRunAt).toBeNull();
   });
 
-  it("exports an enabled cron routine and restores it paused", () => {
-    const { store, routines, chief } = fixture();
-    const created = routines.create({
+  it("exports an enabled cron routine and restores it paused", async () => {
+    const { store, routines, chief } = await fixture();
+    const created = await routines.create({
       name: "Weekday cron", prompt: "Send the weekday brief.", botId: chief.id, enabled: true,
       schedule: { type: "cron", expression: "15 9 * * 1-5", timeZone: "Asia/Kuala_Lumpur" },
     });
@@ -277,18 +277,18 @@ describe("additive portable team backups", () => {
     const backup = portableBackup(store, routines, "Cron");
     const saved = backup.routines.find((routine) => routine.name === "Weekday cron")!;
     expect(saved.schedule).toEqual(created.schedule);
-    const { owner, routine } = restoredRoutine(store, routines, backup, "Weekday cron");
+    const { owner, routine } = await restoredRoutine(store, routines, backup, "Weekday cron");
     expect(routine.schedule).toEqual(created.schedule);
     expect(routine.botId).toBe(owner.id);
     expect(routine.enabled).toBe(false);
     expect(routine.nextRunAt).toBeNull();
   });
 
-  it("round-trips an interval's weekdays, window and end", () => {
-    const { store, routines, chief } = fixture();
+  it("round-trips an interval's weekdays, window and end", async () => {
+    const { store, routines, chief } = await fixture();
     const anchorAt = Date.UTC(2026, 7, 17, 8, 5);
     const endsAt = Date.UTC(2099, 0, 1);
-    const created = routines.create({
+    const created = await routines.create({
       name: "Support hours", prompt: "Check during support hours.", botId: chief.id, enabled: true,
       schedule: {
         type: "interval", everyMinutes: 30, anchorAt,
@@ -298,20 +298,20 @@ describe("additive portable team backups", () => {
     const backup = portableBackup(store, routines, "Constrained interval");
     const saved = backup.routines.find((routine) => routine.name === "Support hours")!;
     expect(saved.schedule).toEqual(created.schedule);
-    const { owner, routine } = restoredRoutine(store, routines, backup, "Support hours");
+    const { owner, routine } = await restoredRoutine(store, routines, backup, "Support hours");
     expect(routine.schedule).toEqual(created.schedule);
     expect(routine.botId).toBe(owner.id);
     expect(routine.enabled).toBe(false);
     expect(routine.nextRunAt).toBeNull();
   });
 
-  it("round-trips all bots, sections, Chiefs, rooms, tasks and branches without changing originals", () => {
-    const { store, routines, chief, scout, otherChief, archived, group } = fixture();
+  it("round-trips all bots, sections, Chiefs, rooms, tasks and branches without changing originals", async () => {
+    const { store, routines, chief, scout, otherChief, archived, group } = await fixture();
     const backup = createTeamBackup(store, routines.listRoutines(), "My team");
     const originalBots = structuredClone(store.bots);
     const originalGroups = structuredClone(store.groups);
     const originalRoutines = routines.listRoutines();
-    const result = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
+    const result = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     expect(result.bots).toHaveLength(4);
     expect(result.groups).toHaveLength(1);
     for (const bot of originalBots) expect(store.bot(bot.id)).toEqual(bot);
@@ -364,19 +364,19 @@ describe("additive portable team backups", () => {
     expect(reloaded.activePath(firstTask.threadId)).toEqual(store.activePath(firstTask.threadId));
     expect(reloaded.bot(importedChief.id)?.tasks).toEqual(importedChief.tasks);
     expect(reloaded.messagesFor(chief.threadId)).toEqual(store.messagesFor(chief.threadId));
-    const second = importTeamBackup(store, routines, backup, selection());
+    const second = await importTeamBackup(store, routines, backup, selection());
     expect(second.bots.find((bot) => bot.name === "Mira 3")).toMatchObject({ section: "Engineering 3", chiefOfStaff: true });
     expect(store.bot(importedChief.id)).toEqual(importedChief);
   });
 
-  it("carries connector grants in the private backup but lands imported bots grant-less", () => {
-    const { store, routines, chief } = fixture();
+  it("carries connector grants in the private backup but lands imported bots grant-less", async () => {
+    const { store, routines, chief } = await fixture();
     store.patchBot(chief.id, { connectorTools: { gmail: { tools: ["GMAIL_SEND_EMAIL", "GMAIL_SEND_EMAIL"] } } });
     const backup = createTeamBackup(store, routines.listRoutines(), "Granted team");
     expect(backup.bots.find((bot) => bot.key === chief.id)?.connectorTools).toEqual({
       gmail: { tools: ["GMAIL_SEND_EMAIL"] },
     });
-    const result = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
+    const result = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     const imported = result.bots.find((bot) => bot.name === "Mira 2")!;
     expect(imported.composio).toBe(false);
     expect(imported.connectorTools).toEqual({});
@@ -385,19 +385,19 @@ describe("additive portable team backups", () => {
     expect(() => parseTeamBackup(tampered)).toThrow();
   });
 
-  it("keeps a conversation that work from outside reached marked through backup and restore", () => {
-    const { store, routines, chief } = fixture();
+  it("keeps a conversation that work from outside reached marked through backup and restore", async () => {
+    const { store, routines, chief } = await fixture();
     const reached = store.createTask(chief.id, "Event chat", false)!.threadId;
     store.patchTask(chief.id, reached, { outside: true });
     const backup = createTeamBackup(store, routines.listRoutines(), "Marked");
-    const result = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
+    const result = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     const restored = result.bots.find((bot) => bot.name === "Mira 2")!.tasks!;
     expect(restored.find((task) => task.title === "Event chat")!.outside).toBe(true);
     expect(restored.find((task) => task.title === "First conversation")).not.toHaveProperty("outside");
   });
 
-  it("keeps first-message title markers armed-once through backup and restore", () => {
-    const { store, routines, chief, group } = fixture();
+  it("keeps first-message title markers armed-once through backup and restore", async () => {
+    const { store, routines, chief, group } = await fixture();
     const titled = store.createTask(chief.id, undefined, false)!.threadId;
     store.titleTaskFromFirstMessage(chief.id, "Audit the payroll export", titled);
     const channelTask = store.createGroupTask(group.id, undefined, false)!.threadId;
@@ -406,7 +406,7 @@ describe("additive portable team backups", () => {
     expect(backup.bots.find((bot) => bot.name === "Mira")!.tasks.find((task) => task.key === titled)!.titleFromFirstMessage).toBe(true);
     expect(backup.groups[0].tasks.find((task) => task.key === channelTask)!.titleFromFirstMessage).toBe(true);
 
-    const result = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
+    const result = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     const restoredBot = result.bots.find((bot) => bot.name === "Mira 2")!;
     const restored = restoredBot.tasks!.find((task) => task.title === "Audit the payroll export")!;
     expect(restored.titleFromFirstMessage).toBe(true);
@@ -424,8 +424,8 @@ describe("additive portable team backups", () => {
     expect(restoredBot.tasks!.find((task) => task.title === "First conversation")).not.toHaveProperty("titleFromFirstMessage");
   });
 
-  it("keeps a conversation's longer turn limit through backup and restore", () => {
-    const { store, routines, chief, scout, group } = fixture();
+  it("keeps a conversation's longer turn limit through backup and restore", async () => {
+    const { store, routines, chief, scout, group } = await fixture();
     const threadId = group.tasks!.find((task) => task.title === "Second room task")!.threadId;
     store.patchGroupTask(group.id, threadId, { turnTimeoutMinutes: 30 });
     const dm = store.createGroup("Direct", [chief.id, scout.id], true);
@@ -437,7 +437,7 @@ describe("additive portable team backups", () => {
     expect(backup.groups.find((candidate) => candidate.key === dm.id)!.tasks[0].turnTimeoutMinutes).toBe(45);
     expect(backup.bots.every((bot) => bot.tasks.every((task) => task.turnTimeoutMinutes === undefined))).toBe(true);
 
-    const result = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
+    const result = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     const restored = result.groups.find((candidate) => candidate.name.startsWith("Project room"))!;
     expect(restored.tasks!.find((task) => task.title === "Second room task")!.turnTimeoutMinutes).toBe(30);
     const restoredDm = result.groups.find((candidate) => candidate.name.startsWith("Direct"))!;
@@ -445,8 +445,8 @@ describe("additive portable team backups", () => {
     expect(restoredDm.dm).toBe(true);
   });
 
-  it.each(["unknown-version", "duplicate-bot", "cycle", "dangling-room", "dangling-task", "duplicate-chief", "oversized-soul"])("rejects %s before any writes", (corruption) => {
-    const { store, routines } = fixture();
+  it.each(["unknown-version", "duplicate-bot", "cycle", "dangling-room", "dangling-task", "duplicate-chief", "oversized-soul"])("rejects %s before any writes", async (corruption) => {
+    const { store, routines } = await fixture();
     const backup = createTeamBackup(store, routines.listRoutines(), "My team");
     const before = readFileSync(join(DATA_DIR, "bots.json"), "utf8");
     const groupsBefore = readFileSync(join(DATA_DIR, "groups.json"), "utf8");
@@ -458,29 +458,29 @@ describe("additive portable team backups", () => {
     if (corruption === "dangling-task") source.activeTask = "missing";
     if (corruption === "duplicate-chief") backup.bots.find((bot) => bot.name === "Scout")!.chiefOfStaff = true;
     if (corruption === "oversized-soul") source.soul = "🐭".repeat(6_001);
-    expect(() => importTeamBackup(store, routines, backup, selection())).toThrow("Invalid backup");
+    await expect(importTeamBackup(store, routines, backup, selection())).rejects.toThrow("Invalid backup");
     expect(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).toBe(before);
     expect(readFileSync(join(DATA_DIR, "groups.json"), "utf8")).toBe(groupsBefore);
   });
 
-  it("accepts legacy backups without soul and enforces its UTF-8 byte cap", () => {
-    const { store, routines } = fixture();
+  it("accepts legacy backups without soul and enforces its UTF-8 byte cap", async () => {
+    const { store, routines } = await fixture();
     const backup = createTeamBackup(store, routines.listRoutines(), "Legacy team");
     for (const bot of backup.bots) delete bot.soul;
-    expect(importTeamBackup(store, routines, backup, selection()).bots.every((bot) => bot.soul === "")).toBe(true);
+    expect((await importTeamBackup(store, routines, backup, selection())).bots.every((bot) => bot.soul === "")).toBe(true);
     backup.bots[0].soul = "🐭".repeat(6_000);
     expect(parseTeamBackup(backup).bots[0].soul).toBe(backup.bots[0].soul);
     backup.bots[0].soul += "!";
     expect(() => parseTeamBackup(backup)).toThrow("24000 bytes");
   });
 
-  it("strips injected permissions, IDs and live actions from untrusted files", () => {
-    const { store, routines, chief } = fixture();
+  it("strips injected permissions, IDs and live actions from untrusted files", async () => {
+    const { store, routines, chief } = await fixture();
     const backup = createTeamBackup(store, routines.listRoutines(), "My team");
     const source = backup.bots.find((bot) => bot.name === "Mira")!;
     Object.assign(source, { id: chief.id, threadId: chief.threadId, cwd: "/tmp", composio: true, approvalMode: "full", autoApprove: true, browser: true, computer: "local", resumeCursors: { fixture: "secret-session" } });
     Object.assign(source.tasks[0].messages[0], { kind: "options", queued: true, card: { requestId: "live-approval" }, attachments: [{ path: "/etc/passwd" }] });
-    const imported = importTeamBackup(store, routines, backup, selection()).bots.find((bot) => bot.name === "Mira 2")!;
+    const imported = (await importTeamBackup(store, routines, backup, selection())).bots.find((bot) => bot.name === "Mira 2")!;
     expect(imported.id).not.toBe(chief.id);
     expect(imported.threadId).not.toBe(chief.threadId);
     expect(imported.approvalMode).toBeUndefined();
@@ -488,28 +488,28 @@ describe("additive portable team backups", () => {
     expect(JSON.stringify(parseTeamBackup(backup))).not.toMatch(/live-approval|secret-session|\/etc\/passwd|approvalMode/);
   });
 
-  it("rolls back fresh bots, rooms and transcripts after a late failure", () => {
-    const { store, routines } = fixture();
+  it("rolls back fresh bots, rooms and transcripts after a late failure", async () => {
+    const { store, routines } = await fixture();
     const beforeSections = [...store.sections];
     const backup = createTeamBackup(store, routines.listRoutines(), "My team");
     const before = createTeamBackup(store, routines.listRoutines(), "My team");
     const write = vi.spyOn(routines, "create").mockImplementationOnce(() => { throw new Error("fixture disk failure"); });
-    expect(() => importTeamBackup(store, routines, backup, selection())).toThrow("fixture disk failure");
+    await expect(importTeamBackup(store, routines, backup, selection())).rejects.toThrow("fixture disk failure");
     write.mockRestore();
     const after = createTeamBackup(new Store(selection), routines.listRoutines(), "My team");
     expect({ ...after, exportedAt: 0 }).toEqual({ ...before, exportedAt: 0 });
     expect(new Store(selection).sections).toEqual(beforeSections);
   });
 
-  it("refuses to populate a thread that already has history", () => {
-    const { store, chief } = fixture();
+  it("refuses to populate a thread that already has history", async () => {
+    const { store, chief } = await fixture();
     const before = structuredClone(store.messagesFor(chief.threadId));
     expect(() => store.importTranscript(chief.threadId, [], null)).toThrow("existing conversation");
     expect(store.messagesFor(chief.threadId)).toEqual(before);
   });
 
-  it("also rolls back a creation that throws before returning its new record", () => {
-    const { store, routines } = fixture();
+  it("also rolls back a creation that throws before returning its new record", async () => {
+    const { store, routines } = await fixture();
     const beforeSections = [...store.sections];
     const backup = createTeamBackup(store, routines.listRoutines(), "My team");
     const before = structuredClone(store.bots);
@@ -518,18 +518,18 @@ describe("additive portable team backups", () => {
       create(...args);
       throw new Error("creation failed before returning");
     });
-    expect(() => importTeamBackup(store, routines, backup, selection())).toThrow("creation failed");
+    await expect(importTeamBackup(store, routines, backup, selection())).rejects.toThrow("creation failed");
     fail.mockRestore();
     expect(store.bots).toEqual(before);
     expect(new Store(selection).bots.map((bot) => bot.id)).toEqual(before.map((bot) => bot.id));
     expect(new Store(selection).sections).toEqual(beforeSections);
   });
 
-  it("keeps case-distinct sections and their Chiefs separate", () => {
-    const { store, routines } = fixture();
+  it("keeps case-distinct sections and their Chiefs separate", async () => {
+    const { store, routines } = await fixture();
     const second = store.createBot({ name: "Another chief", section: "engineering" }, { seedMessages: false });
     store.setChiefOfStaff(second.id);
-    const imported = importTeamBackup(store, routines, createTeamBackup(store, routines.listRoutines(), "My team"), selection());
+    const imported = await importTeamBackup(store, routines, createTeamBackup(store, routines.listRoutines(), "My team"), selection());
     const chief = imported.bots.find((bot) => bot.name === "Mira 2")!;
     const other = imported.bots.find((bot) => bot.name === "Another chief 2")!;
     expect(chief.chiefOfStaff).toBe(true);
@@ -540,8 +540,8 @@ describe("additive portable team backups", () => {
     expect(reloaded.bot(other.id)?.chiefOfStaff).toBe(true);
   });
 
-  it("backs a widget up as its text fallback and restores it as plain text, with the answer still a reply to it", () => {
-    const { store, routines, scout } = fixture();
+  it("backs a widget up as its text fallback and restores it as plain text, with the answer still a reply to it", async () => {
+    const { store, routines, scout } = await fixture();
     const shown = createAgentCard({ store, bot: scout, threadId: scout.threadId, input: { tool: "show_widget", widget: WIDGET_SAMPLES.spendTable } });
     if (!shown.ok) throw new Error(shown.error);
     store.appendMessage(scout.threadId, { role: "user", kind: "text", text: "Looks right", replyToId: shown.messageId });
@@ -550,15 +550,15 @@ describe("additive portable team backups", () => {
     const saved = backup.bots.find((bot) => bot.key === scout.id)!.tasks[0].messages;
     expect(saved.map((message) => [message.role, message.text])).toEqual([["bot", fallback], ["user", "Looks right"]]);
     expect(JSON.stringify(saved)).not.toContain("Table.Row");
-    const restored = importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
+    const restored = await importTeamBackup(store, routines, JSON.parse(JSON.stringify(backup)), selection());
     const [card, answer] = store.messagesFor(restored.bots.find((bot) => bot.name === "Scout 2")!.threadId);
     expect(card).toMatchObject({ role: "bot", kind: "text", text: fallback });
     expect(card).not.toHaveProperty("widget");
     expect(answer).toMatchObject({ role: "user", kind: "text", text: "Looks right", replyToId: card.id });
   });
 
-  it("backs up room history even when old deletions left dangling memberships and routines", () => {
-    const { store, routines, chief, scout, group } = fixture();
+  it("backs up room history even when old deletions left dangling memberships and routines", async () => {
+    const { store, routines, chief, scout, group } = await fixture();
     const dm = store.createGroup("Old direct message", [chief.id, scout.id], true);
     store.appendMessage(dm.threadId, { role: "bot", kind: "text", text: "Keep this old reply", from: { botId: chief.id, name: chief.name, color: chief.color } });
     store.deleteBot(chief.id);
@@ -569,7 +569,7 @@ describe("additive portable team backups", () => {
     expect(backup.routines).toEqual([]);
     expect(backup.groups.find((room) => room.key === group.id)).toMatchObject({ memberIds: [scout.id], defaultResponder: { kind: "mentions" } });
     expect(backup.groups.find((room) => room.key === dm.id)?.dm).toBe(false);
-    const restored = importTeamBackup(store, routines, backup, selection());
+    const restored = await importTeamBackup(store, routines, backup, selection());
     const restoredDm = restored.groups.find((room) => room.name === "Old direct message 2")!;
     expect(store.messagesFor(restoredDm.threadId)[0]).toMatchObject({ text: "Mira:\nKeep this old reply" });
     expect(store.group(group.id)?.memberIds).toEqual([chief.id, scout.id]);

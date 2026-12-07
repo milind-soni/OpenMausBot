@@ -30,19 +30,19 @@ function harness(file?: string) {
     startTurn: async (_botId, threadId) => { started.push(threadId); },
   };
   const manager = new RoutineManager(options);
-  const hourly = (name: string, enabled = true) => manager.create({ name, prompt: `Do ${name}`, botId: "maus-1", enabled,
+  const hourly = async (name: string, enabled = true) => await manager.create({ name, prompt: `Do ${name}`, botId: "maus-1", enabled,
     schedule: { type: "interval", everyMinutes: 60, anchorAt: START + HOUR } });
   const routine = (id: string) => manager.listRoutines().find((candidate) => candidate.id === id)!;
   return { manager, file, started, emitted, hourly, routine, setNow: (at: number) => { now = at; }, now: () => now };
 }
 
 describe("why routines wait while their owner has left", () => {
-  it("keeps the causes in one order, each once, and ignores anything else", () => {
+  it("keeps the causes in one order, each once, and ignores anything else", async () => {
     expect(holdCauses(["no_connections", "plan_cancelled", "no_connections", "bogus"])).toEqual(["plan_cancelled", "no_connections"]);
     expect(holdCauses("no_engine")).toEqual([]);
   });
 
-  it("holds the routines that are on for the first cause that began, and frees each once no cause holds it", () => {
+  it("holds the routines that are on for the first cause that began, and frees each once no cause holds it", async () => {
     const on = { enabled: true } as { enabled: boolean; heldFor?: "no_engine" | "no_connections" | "plan_cancelled" };
     const off = { enabled: false } as typeof on;
     expect(shiftHolds([on, off], [], ["no_engine", "no_connections"])).toMatchObject({ paused: [on], resumed: [], began: ["no_engine", "no_connections"] });
@@ -59,8 +59,8 @@ describe("why routines wait while their owner has left", () => {
 describe("routines pause while their owner has left, and come back by themselves", () => {
   it("turns off every routine that is on, cancels its queued run, and the list says why; nothing runs while it waits", async () => {
     const h = harness();
-    const daily = h.hourly("Clarity export");
-    const offAlready = h.hourly("Weekly digest", false);
+    const daily = await h.hourly("Clarity export");
+    const offAlready = await h.hourly("Weekly digest", false);
     const queued = h.manager.runNow(daily.id)!;
     expect(queued.status).toBe("queued");
 
@@ -81,7 +81,7 @@ describe("routines pause while their owner has left, and come back by themselves
 
   it("turns them back on from now once nothing holds them, without the runs they skipped", async () => {
     const h = harness();
-    const daily = h.hourly("Clarity export");
+    const daily = await h.hourly("Clarity export");
     h.manager.holdFor(["plan_cancelled"]);
     h.setNow(START + 5 * HOUR + 10 * 60_000);
     expect(h.manager.holdFor([])).toEqual([]);
@@ -95,9 +95,9 @@ describe("routines pause while their owner has left, and come back by themselves
     expect(h.started).toHaveLength(1);
   });
 
-  it("waits until every cause has ended, and says nothing new for a cause that paused nothing", () => {
+  it("waits until every cause has ended, and says nothing new for a cause that paused nothing", async () => {
     const h = harness();
-    const daily = h.hourly("Clarity export");
+    const daily = await h.hourly("Clarity export");
     h.manager.holdFor(["no_engine"]);
     expect(h.manager.holdFor(["no_engine", "no_connections"])).toEqual([]);
     expect(h.manager.holdFor(["no_connections"])).toEqual([]);
@@ -106,11 +106,11 @@ describe("routines pause while their owner has left, and come back by themselves
     expect(h.routine(daily.id)).toMatchObject({ enabled: true });
   });
 
-  it("keeps the person's own choice: a routine turned on or off by hand is never paused or resumed for that cause", () => {
+  it("keeps the person's own choice: a routine turned on or off by hand is never paused or resumed for that cause", async () => {
     const h = harness();
-    const turnedOn = h.hourly("Clarity export");
-    const turnedOff = h.hourly("Inbox sweep");
-    const offBefore = h.hourly("Old report", false);
+    const turnedOn = await h.hourly("Clarity export");
+    const turnedOff = await h.hourly("Inbox sweep");
+    const offBefore = await h.hourly("Old report", false);
     h.manager.holdFor(["plan_cancelled"]);
     h.manager.update(turnedOn.id, { enabled: true });
     h.manager.update(turnedOff.id, { enabled: false });
@@ -123,9 +123,9 @@ describe("routines pause while their owner has left, and come back by themselves
     expect(h.routine(offBefore.id).enabled).toBe(false);
   });
 
-  it("never turns back on a room's routine whose room was deleted while it waited", () => {
+  it("never turns back on a room's routine whose room was deleted while it waited", async () => {
     const h = harness();
-    const goal = h.manager.create({ name: "Weekly plan", prompt: "Plan the week", botId: "maus-1", target: "room-goal", groupId: "room-1",
+    const goal = await h.manager.create({ name: "Weekly plan", prompt: "Plan the week", botId: "maus-1", target: "room-goal", groupId: "room-1",
       schedule: { type: "interval", everyMinutes: 60, anchorAt: START + HOUR } });
     h.manager.holdFor(["no_engine"]);
     h.manager.disableForGroup("room-1");
@@ -134,9 +134,9 @@ describe("routines pause while their owner has left, and come back by themselves
     expect(h.routine(goal.id).enabled).toBe(false);
   });
 
-  it("leaves a one-time run whose time passed while it waited over, never late", () => {
+  it("leaves a one-time run whose time passed while it waited over, never late", async () => {
     const h = harness();
-    const once = h.manager.create({ name: "Send the recap", prompt: "Send it", botId: "maus-1", schedule: { type: "once", at: START + HOUR } });
+    const once = await h.manager.create({ name: "Send the recap", prompt: "Send it", botId: "maus-1", schedule: { type: "once", at: START + HOUR } });
     h.manager.holdFor(["no_engine"]);
     h.setNow(START + 3 * HOUR);
     h.manager.holdFor([]);
@@ -144,9 +144,9 @@ describe("routines pause while their owner has left, and come back by themselves
     expect(h.routine(once.id).heldFor).toBeUndefined();
   });
 
-  it("keeps what holds them across a restart, so the same causes pause nothing twice and a release still turns them on", () => {
+  it("keeps what holds them across a restart, so the same causes pause nothing twice and a release still turns them on", async () => {
     const h = harness();
-    const daily = h.hourly("Clarity export");
+    const daily = await h.hourly("Clarity export");
     h.manager.holdFor(["no_engine"]);
     expect(JSON.parse(readFileSync(h.file, "utf8")).holds).toEqual(["no_engine"]);
     const again = harness(h.file);

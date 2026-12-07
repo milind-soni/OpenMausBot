@@ -27,12 +27,12 @@ async function frozenCopy({ exportOnly = false } = {}) {
     startTurn: async (_bot, _thread, prompt) => { turns.push(prompt); } });
   const calls = new CalendarCallManager({ file: join(dir, "calendar-calls.json"), now, botExists: () => true, onDue: (call) => { kickoffs.push(call.name); } });
   const webhooks = new WebhookManager({ file: join(dir, "webhooks.json"), now, botState: () => "ready", enqueue: () => ({ runId: "x" }) } as never);
-  const startup = routines.create({ name: "At every start", prompt: "Say hello.", botId: "b1", runOnStartup: true,
+  const startup = await routines.create({ name: "At every start", prompt: "Say hello.", botId: "b1", runOnStartup: true,
     schedule: { type: "interval", everyMinutes: 1_440, anchorAt: clock + 2 * 24 * HOUR } });
-  const morning = routines.create({ name: "Morning", prompt: "Report.", botId: "b1", schedule: { type: "interval", everyMinutes: 1_440, anchorAt: clock + 30 * 60_000 } });
-  const paused = routines.create({ name: "Paused", prompt: "Wait.", botId: "b1", enabled: false, schedule: { type: "daily", time: "10:00", weekdays: [1] } });
-  const call = calls.create({ name: "Sync", botIds: ["b1"], schedule: { type: "once", at: clock + 30 * 60_000 }, durationMinutes: 120 });
-  const webhook = webhooks.create({ name: "Orders", prompt: "File it.", botId: "b1" }).webhook;
+  const morning = await routines.create({ name: "Morning", prompt: "Report.", botId: "b1", schedule: { type: "interval", everyMinutes: 1_440, anchorAt: clock + 30 * 60_000 } });
+  const paused = await routines.create({ name: "Paused", prompt: "Wait.", botId: "b1", enabled: false, schedule: { type: "daily", time: "10:00", weekdays: [1] } });
+  const call = await calls.create({ name: "Sync", botIds: ["b1"], schedule: { type: "once", at: clock + 30 * 60_000 }, durationMinutes: 120 });
+  const webhook = await webhooks.create({ name: "Orders", prompt: "File it.", botId: "b1" }).webhook;
   const appEvents = { switched: [] as Array<[string, unknown]>, list: () => [{ id: "e1", enabled: true }], update: async (id: string, patch: unknown) => { appEvents.switched.push([id, patch]); return null; } };
   const freeze = createMoveFreeze({ dataDir: dir, exportOnly });
   await freeze.freeze("https://omb-t-1.fly.dev");

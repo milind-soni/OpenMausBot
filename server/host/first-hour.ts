@@ -139,7 +139,7 @@ export interface FirstHourDeps {
   /** The Chief's brief is on. */
   briefOn(): boolean;
   /** An app it reads is in: the brief is made now if it was not yet. */
-  ensureBrief(): void;
+  ensureBrief(): Promise<void>;
   /** The newest morning brief card, which the recap's sorted count points to. */
   briefCard(): { threadId: string; messageId: string } | undefined;
   phones(): number;
@@ -437,7 +437,7 @@ export function createFirstHour(deps: FirstHourDeps) {
     const place = home();
     if (!place || deps.threadBusy(place.bot.id, place.threadId)) return;
     const looked = Boolean(state.firstLookAt || state.lookSkipped);
-    if (looked && !state.briefOnAt && state.apps?.length && !deps.briefOn()) deps.ensureBrief();
+    if (looked && !state.briefOnAt && state.apps?.length && !deps.briefOn()) await deps.ensureBrief();
     if (looked && !state.briefOnAt && state.apps?.length && deps.briefOn()) {
       say(place.bot, place.threadId, words().briefOn);
       mark({ briefOnAt: now() });

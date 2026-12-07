@@ -37,7 +37,7 @@ function setup(current: MeetingRecord, over: Partial<MeetingRouteDeps> = {}) {
   const routes = createMeetingRoutes({
     meetings: () => meetings, computerOwner: () => "b1", personName: () => "Milind", sendsFreely: () => false,
     outbound: () => ({ hold, beforeDispatch }), markOutside, folder: () => mkdtempSync(join(tmpdir(), "omb-meeting-folder-")), postNotes,
-    createRoutine: () => "Set up the routine.", dateLine: () => "Saturday, November 7, 2026", ...over,
+    createRoutine: async () => "Set up the routine.", dateLine: () => "Saturday, November 7, 2026", ...over,
   });
   const call = async (action: string, body: Record<string, unknown>) => {
     let out: { status: number; body: any } | undefined;

@@ -49,7 +49,7 @@ function setup(options: { start?: string; connected?: { gmail?: boolean; googlec
     store, dataDir: dir, now: () => now, chief: () => store.bot(world.chiefId), mainThread: (botId) => store.bot(botId)?.threadId, threadBusy: () => world.busy,
     person: () => world.person, language: () => world.language, timeZone: () => world.zone,
     apps: { reachable: () => true, connected: async () => ({ ...world.connected }), card: async (slug) => ({ label: slug === "gmail" ? "Gmail" : "Google Calendar", description: "" }) },
-    briefOn: () => world.briefOn, ensureBrief: () => { world.briefOn = true; }, briefCard: () => world.briefCard, phones: () => world.phones,
+    briefOn: () => world.briefOn, ensureBrief: async () => { world.briefOn = true; }, briefCard: () => world.briefCard, phones: () => world.phones,
     moving: () => world.moving, stopped: () => world.stopped,
     startTurn: async (_botId, text, opts) => {
       world.turns.push({ text, threadId: opts.threadId });
@@ -317,6 +317,7 @@ describe("a new Cloud's first hour", () => {
     expect(s.store.messagesFor(s.thread()).find((row) => row.id === gmail.id)!.connector).toMatchObject({ status: "connected", resumed: true });
     expect(s.world.pushed).toEqual(["Your first look is ready"]);
     fh.tick();
+    await settle();
     expect(s.texts().slice(-2)).toEqual(["This week: Standup Tue 10:00.", "Every morning at 8 I'll send you a brief of what needs you."]);
     const phone = s.rows().at(-1)!;
     expect(phone).toMatchObject({ serverCard: true, kind: "widget" });

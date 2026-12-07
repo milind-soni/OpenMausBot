@@ -65,11 +65,11 @@ const watchRun = (routine: Routine, fields: Partial<RoutineRun>): RoutineRun => 
 });
 
 /** An install from before MausBot owned the watch: its Chief made it, and MausBot joined later. */
-function existingInstall() {
+async function existingInstall() {
   const first = start();
   const clive = first.store.createBot({ name: "Clive" });
   first.store.setChiefOfStaff(clive.id);
-  const watch = first.proactive.ensureWatch()!;
+  const watch = (await first.proactive.ensureWatch())!;
   expect(watch.botId).toBe(clive.id);
   return { first, clive, watch };
 }
@@ -80,29 +80,29 @@ describe("MausBot keeps an eye on the day", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
-  it("on a new install, its MausBot is the Chief and gets the one watch, once", () => {
+  it("on a new install, its MausBot is the Chief and gets the one watch, once", async () => {
     const first = start();
     first.store.seedIfEmpty();
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
     expect(maus).toMatchObject({ chiefOfStaff: true, defaultBot: {} });
-    expect(first.proactive.ensureWatch()).toMatchObject({ name: WATCH_NAME, botId: maus.id, enabled: true });
+    expect(await first.proactive.ensureWatch()).toMatchObject({ name: WATCH_NAME, botId: maus.id, enabled: true });
     const again = start();
-    expect(again.proactive.ensureWatch()).toBeNull();
+    expect(await again.proactive.ensureWatch()).toBeNull();
     expect(again.briefing().map((routine) => routine.botId)).toEqual([maus.id]);
   });
 
-  it("on an install where MausBot comes later, the watch is made on MausBot, not the Chief", () => {
+  it("on an install where MausBot comes later, the watch is made on MausBot, not the Chief", async () => {
     const first = start();
     const clive = first.store.createBot({ name: "Clive" });
     first.store.setChiefOfStaff(clive.id);
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
     expect(proactiveOwner(first.store)?.id).toBe(maus.id);
-    expect(first.proactive.ensureWatch()!.botId).toBe(maus.id);
+    expect((await first.proactive.ensureWatch())!.botId).toBe(maus.id);
     expect(start().briefing()).toHaveLength(1);
   });
 
   it("on an existing install, the Chief's watch moves to MausBot once, exactly as the person left it", async () => {
-    const { first, clive, watch } = existingInstall();
+    const { first, clive, watch } = await existingInstall();
     await first.proactive.brief.report({ routine: watch, at: Date.now(), picked: [{ email: ada, why: "Ada needs the numbers.", needsReply: true }] });
     expect(briefCards(first.store, clive)).toHaveLength(1);
     first.routines.update(watch.id, { prompt: "Watch for Ada.", enabled: false });
@@ -113,7 +113,7 @@ describe("MausBot keeps an eye on the day", () => {
     const before = json("routines.json").routines.find((routine: Routine) => routine.id === watch.id);
 
     const after = start();
-    after.proactive.ensureWatch();
+    await after.proactive.ensureWatch();
     const [moved] = after.briefing();
     expect(after.briefing()).toHaveLength(1);
     expect(moved).toMatchObject({ id: watch.id, botId: maus.id, enabled: false, prompt: "Watch for Ada.", checks: ["calendar", "mail", "runs"], access: "read-and-draft",
@@ -127,7 +127,7 @@ describe("MausBot keeps an eye on the day", () => {
     expect(json(WATCH_FILE).handed).toEqual({ [watch.id]: maus.id });
 
     const settled = after.routines.listRoutines().find((routine) => routine.id === watch.id)!.updatedAt;
-    after.proactive.ensureWatch();
+    await after.proactive.ensureWatch();
     start().proactive.ensureWatch();
     expect(start().routines.listRoutines().find((routine) => routine.id === watch.id)!.updatedAt).toBe(settled);
 
@@ -137,17 +137,17 @@ describe("MausBot keeps an eye on the day", () => {
     expect(start().briefing().map((routine) => routine.botId)).toEqual([clive.id]);
   });
 
-  it("an install whose watch.json predates the handover still hands over once", () => {
-    const { first, watch } = existingInstall();
+  it("an install whose watch.json predates the handover still hands over once", async () => {
+    const { first, watch } = await existingInstall();
     writeFileSync(join(DATA_DIR, WATCH_FILE), JSON.stringify({ version: 1, routineId: watch.id, createdAt: 1 }));
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
     const after = start();
-    expect(after.proactive.ensureWatch()).toBeNull();
+    expect(await after.proactive.ensureWatch()).toBeNull();
     expect(after.briefing().map((routine) => [routine.id, routine.botId, routine.enabled])).toEqual([[watch.id, maus.id, true]]);
   });
 
   it("finishes a handover a restart cut short, without a second watch", async () => {
-    const { first, clive, watch } = existingInstall();
+    const { first, clive, watch } = await existingInstall();
     await first.proactive.brief.report({ routine: watch, at: Date.now(), picked: [{ email: ada, why: "Ada needs the numbers.", needsReply: true }] });
     expect(json(BRIEF_FILE).home.botId).toBe(clive.id);
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
@@ -156,67 +156,67 @@ describe("MausBot keeps an eye on the day", () => {
     const marker = readFileSync(join(DATA_DIR, WATCH_FILE), "utf8");
 
     const after = start();
-    after.proactive.ensureWatch();
+    await after.proactive.ensureWatch();
     expect(after.briefing().map((routine) => [routine.id, routine.botId, routine.enabled])).toEqual([[watch.id, maus.id, true]]);
     expect(json(BRIEF_FILE).home).toEqual({ botId: maus.id, threadId: maus.threadId });
     expect(readFileSync(join(DATA_DIR, WATCH_FILE), "utf8")).not.toBe(marker);
     expect(json(WATCH_FILE).handed[watch.id]).toBe(maus.id);
   });
 
-  it("never leaves two watches on: the Chief's is the one kept, MausBot's own is paused, and none is deleted", () => {
-    const { first, watch } = existingInstall();
+  it("never leaves two watches on: the Chief's is the one kept, MausBot's own is paused, and none is deleted", async () => {
+    const { first, watch } = await existingInstall();
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
-    const own = first.routines.create({ name: "MausBot's watch", prompt: "Watch.", botId: maus.id, enabled: true, checks: ["mail"], deliver: "brief",
+    const own = await first.routines.create({ name: "MausBot's watch", prompt: "Watch.", botId: maus.id, enabled: true, checks: ["mail"], deliver: "brief",
       schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 } });
     const after = start();
-    after.proactive.ensureWatch();
+    await after.proactive.ensureWatch();
     expect(after.briefing().map((routine) => [routine.id, routine.botId, routine.enabled]).sort()).toEqual([[own.id, maus.id, false], [watch.id, maus.id, true]].sort());
     expect(after.on().map((routine) => routine.id)).toEqual([watch.id]);
   });
 
-  it("keeps the person's pause: a paused watch moves paused, and nothing else is left on", () => {
-    const { first, watch } = existingInstall();
+  it("keeps the person's pause: a paused watch moves paused, and nothing else is left on", async () => {
+    const { first, watch } = await existingInstall();
     first.routines.update(watch.id, { enabled: false });
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
-    first.routines.create({ name: "MausBot's watch", prompt: "Watch.", botId: maus.id, enabled: true, checks: ["mail"], deliver: "brief",
+    await first.routines.create({ name: "MausBot's watch", prompt: "Watch.", botId: maus.id, enabled: true, checks: ["mail"], deliver: "brief",
       schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 } });
     const after = start();
-    after.proactive.ensureWatch();
+    await after.proactive.ensureWatch();
     expect(after.briefing().find((routine) => routine.id === watch.id)).toMatchObject({ botId: maus.id, enabled: false });
     expect(after.on()).toEqual([]);
   });
 
-  it("waits while a run of the watch is queued or working, then hands it over", () => {
-    const { first, clive, watch } = existingInstall();
+  it("waits while a run of the watch is queued or working, then hands it over", async () => {
+    const { first, clive, watch } = await existingInstall();
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
     const queued = watchRun(watch, { status: "queued" });
     withRuns([queued]);
     const busy = start();
-    busy.proactive.ensureWatch();
+    await busy.proactive.ensureWatch();
     expect(busy.briefing().map((routine) => routine.botId)).toEqual([clive.id]);
     const file = json("routines.json");
     writeFileSync(join(DATA_DIR, "routines.json"), JSON.stringify({ ...file, runs: file.runs.map((run: RoutineRun) => ({ ...run, status: "completed", finishedAt: Date.now() })) }));
     const idle = start();
-    idle.proactive.ensureWatch();
+    await idle.proactive.ensureWatch();
     expect(idle.briefing().map((routine) => routine.botId)).toEqual([maus.id]);
   });
 
-  it("hands nothing over on a computer whose bots moved to My Cloud", () => {
-    const { first, clive } = existingInstall();
+  it("hands nothing over on a computer whose bots moved to My Cloud", async () => {
+    const { first, clive } = await existingInstall();
     ensureDefaultBot(first.store, { dataDir: DATA_DIR });
     const frozen = start({ frozen: true });
-    expect(frozen.proactive.ensureWatch()).toBeNull();
+    expect(await frozen.proactive.ensureWatch()).toBeNull();
     expect(frozen.briefing().map((routine) => routine.botId)).toEqual([clive.id]);
   });
 
   it("posts the brief, its notification, the presence answer and the add-a-key card to MausBot hidden from the sidebar", async () => {
-    const { first, clive, watch } = existingInstall();
+    const { first, clive, watch } = await existingInstall();
     await first.proactive.brief.report({ routine: watch, at: Date.now(), picked: [{ email: { ...ada, id: "m0" }, why: "Earlier today.", needsReply: false }] });
     expect(briefCards(first.store, clive)).toHaveLength(1);
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
     first.store.patchBot(maus.id, { sidebarHidden: true, welcomed: true });
     const after = start();
-    after.proactive.ensureWatch();
+    await after.proactive.ensureWatch();
     const moved = after.briefing()[0]!;
     await after.proactive.brief.report({ routine: moved, at: Date.now(), picked: [{ email: ada, why: "Ada needs the numbers.", needsReply: true }] });
     const hidden = after.store.bot(maus.id)!;
@@ -238,13 +238,13 @@ describe("MausBot keeps an eye on the day", () => {
     const chief = first.store.bots.find((bot) => bot.chiefOfStaff)!;
     const member = ensureDefaultBot(first.store, { dataDir: DATA_DIR, person: "ada@example.test", team: "Acme" })!;
     expect(proactiveOwner(first.store)?.id).toBe(chief.id);
-    expect(first.proactive.ensureWatch()).toBeNull();
+    expect(await first.proactive.ensureWatch()).toBeNull();
     expect(first.briefing()).toEqual([]);
-    const restored = first.routines.create({ name: WATCH_NAME, prompt: "Watch.", botId: chief.id, enabled: true, checks: ["mail"], deliver: "brief",
+    const restored = await first.routines.create({ name: WATCH_NAME, prompt: "Watch.", botId: chief.id, enabled: true, checks: ["mail"], deliver: "brief",
       schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 } });
-    const own = first.routines.create({ name: "Ada's watch", prompt: "Watch.", botId: member.id, enabled: true, checks: ["mail", "calendar"], deliver: "brief",
+    const own = await first.routines.create({ name: "Ada's watch", prompt: "Watch.", botId: member.id, enabled: true, checks: ["mail", "calendar"], deliver: "brief",
       schedule: { type: "interval", everyMinutes: 15, anchorAt: Date.now() + 60_000 } });
-    expect(first.proactive.ensureWatch()).toBeNull();
+    expect(await first.proactive.ensureWatch()).toBeNull();
     expect(first.routines.listRoutines().find((routine) => routine.id === restored.id)?.botId).toBe(chief.id);
     expect(await first.proactive.checks.check(own, { manual: true })).toEqual({});
     expect(await first.proactive.checks.check(restored, { manual: true })).toEqual({});
@@ -257,10 +257,10 @@ describe("MausBot keeps an eye on the day", () => {
 
   it("moves to My Cloud with MausBot, untouched as it looks, once the person changed the watch, and is the only watch on there", async () => {
     // This computer: the watch was handed to a MausBot nobody has opened yet.
-    const { first, clive, watch } = existingInstall();
+    const { first, clive, watch } = await existingInstall();
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
     const here = start();
-    here.proactive.ensureWatch();
+    await here.proactive.ensureWatch();
     const deps = (place: ReturnType<typeof start>): MoveKindsDeps => ({ dataDir: DATA_DIR, store: place.store, routines: () => place.routines, calls: () => null, webhooks: () => null,
       appEvents: () => null, claudeCodeSkills: () => [], instanceExists: () => true, owner: () => OWNER, ownRoutine: () => {} } as unknown as MoveKindsDeps);
     const sources = (withRoutines: boolean): CloudSendSources => ({
@@ -290,7 +290,7 @@ describe("MausBot keeps an eye on the day", () => {
     const cloud = start();
     cloud.store.seedIfEmpty();
     const starter = ensureDefaultBot(cloud.store, { dataDir: DATA_DIR })!;
-    const own = cloud.proactive.ensureWatch()!;
+    const own = (await cloud.proactive.ensureWatch())!;
     expect(own.botId).toBe(starter.id);
     const take = async (key: string, record: unknown, runs?: unknown) => {
       let status = 0;
@@ -303,12 +303,12 @@ describe("MausBot keeps an eye on the day", () => {
     cloud.store.createBot({ name: "MausBot" }, { id: maus.id, seedMessages: false });
     expect(await take(`bot:${clive.id}`, cliveFields)).toBe(200);
     expect(await take(`bot:${maus.id}`, mausFields)).toBe(200);
-    cloud.proactive.ensureWatch();
+    await cloud.proactive.ensureWatch();
     expect(proactiveOwner(cloud.store)?.id).toBe(maus.id);
     expect(await take(`routine:${watch.id}`, routine.record, routine.runs)).toBe(200);
     cloud.routines.update(watch.id, { enabled: true });
-    cloud.proactive.ensureWatch();
-    cloud.proactive.ensureWatch();
+    await cloud.proactive.ensureWatch();
+    await cloud.proactive.ensureWatch();
 
     expect(cloud.on().map((one) => [one.id, one.botId, one.prompt])).toEqual([[watch.id, maus.id, "Watch for Ada."]]);
     expect(cloud.briefing().find((one) => one.id === own.id)).toMatchObject({ botId: starter.id, enabled: false });

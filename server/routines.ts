@@ -550,40 +550,54 @@ export class RoutineManager {
     return cloneRun(run);
   }
 
-  create(input: RoutineInput, request?: RoutineRequestCommitFor<"create">): Routine {
-    this.assertWritable();
-    if (request) {
-      const receipt = this.matchingRoutineRequestReceipt(request);
-      if (receipt) {
-        const committed = this.routines.find((routine) => routine.id === receipt.resultId);
-        if (committed) return this.routineWithHealth(committed);
-        throw new Error("This routine request was already applied");
+  async create(input: RoutineInput, request?: RoutineRequestCommitFor<"create">): Promise<Routine> {
+    return this.serializedCreate(async () => {
+      this.assertWritable();
+      if (request) {
+        const receipt = this.matchingRoutineRequestReceipt(request);
+        if (receipt) {
+          const committed = this.routines.find((routine) => routine.id === receipt.resultId);
+          if (committed) return this.routineWithHealth(committed);
+          throw new Error("This routine request was already applied");
+        }
       }
-    }
-    const at = this.now();
-    const clean = sanitizeInput(input, at);
-    clean.schedule = this.timedSchedule(clean.schedule);
-    if (this.targetState(clean) === "missing") throw new Error(this.missingTargetMessage(clean.target)); refuseKeptComputer(clean, this.options.teamComputer);
-    const nextRunAt = clean.enabled ? this.initialOccurrence(clean.schedule, at) : null;
-    if (clean.schedule.type === "interval" && clean.enabled && nextRunAt === null) {
-      throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
-    }
-    const routine: Routine = {
-      id: randomUUID(),
-      ...clean,
-      // Only a confirmed chat card supplies `request`: the calendar API cannot pick an arbitrary transcript.
-      sourceThreadId: request?.threadId,
-      nextRunAt,
-      createdAt: at,
-      updatedAt: at,
-    };
-    const discardResults = this.applyResultsInput(routine, input.resultsThreadId);
-    this.commitMutation(() => {
-      this.routines.unshift(routine);
-      if (request) this.rememberRoutineRequest(request, routine.id, at);
-    }, discardResults);
-    this.emitRoutine(routine);
-    return this.routineWithHealth(routine);
+      const at = this.now();
+      const clean = sanitizeInput(input, at);
+      clean.schedule = this.timedSchedule(clean.schedule);
+      if (this.targetState(clean) === "missing") throw new Error(this.missingTargetMessage(clean.target)); refuseKeptComputer(clean, this.options.teamComputer);
+      const nextRunAt = clean.enabled ? this.initialOccurrence(clean.schedule, at) : null;
+      if (clean.schedule.type === "interval" && clean.enabled && nextRunAt === null) {
+        throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
+      }
+      const routine: Routine = {
+        id: randomUUID(),
+        ...clean,
+        // Only a confirmed chat card supplies `request`: the calendar API cannot pick an arbitrary transcript.
+        sourceThreadId: request?.threadId,
+        nextRunAt,
+        createdAt: at,
+        updatedAt: at,
+      };
+      const discardResults = this.applyResultsInput(routine, input.resultsThreadId);
+      const before = {
+        routines: this.routines.map(cloneRoutine),
+        runs: this.runs.map(cloneRun),
+        receipts: this.routineRequestReceipts.map((r) => ({ ...r })),
+      };
+      try {
+        this.routines.unshift(routine);
+        if (request) this.rememberRoutineRequest(request, routine.id, at);
+        await this.saveDurable();
+      } catch (error) {
+        this.routines = before.routines;
+        this.runs = before.runs;
+        this.routineRequestReceipts = before.receipts;
+        try { discardResults?.(); } catch (cleanupError) { console.error("routine: could not discard uncommitted results thread", cleanupError); }
+        throw error;
+      }
+      this.emitRoutine(routine);
+      return this.routineWithHealth(routine);
+    });
   }
 
   /** Routines and runs another server holds, under their own ids: `apply` edits the lists, which are saved whole or not at all. */
@@ -1575,6 +1589,13 @@ export class RoutineManager {
       }
       return result;
     });
+  }
+
+  /** Serializes create through the existing FIFO promise chain so that concurrent calls never
+   *  both pass the idempotency check or interleave their saveDurable calls.
+   *  A rejection recovers the tail so future entries are not poisoned. */
+  private async serializedCreate<T>(fn: () => Promise<T>): Promise<T> {
+    return this.serialized(fn);
   }
 
   /** Lands at the end of the running save batch (server/save-batch.ts); what a caller rolls back on failure uses save. */ private saveLater() { saveSoon(this, () => this.save()); }

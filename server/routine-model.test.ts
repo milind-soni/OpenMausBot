@@ -32,9 +32,9 @@ function manager() {
 const daily = { type: "daily" as const, time: "09:00", weekdays: [1] };
 
 describe("a routine's own model", () => {
-  it("keeps the model it was given across an edit and a restart, and drops it on null", () => {
+  it("keeps the model it was given across an edit and a restart, and drops it on null", async () => {
     const { options, routines } = manager();
-    const routine = routines.create({ name: "Inbox sweep", prompt: "Sweep the inbox", botId: "maus-1", schedule: daily, modelSelection: { ...HAIKU, effort: "low" } });
+    const routine = await routines.create({ name: "Inbox sweep", prompt: "Sweep the inbox", botId: "maus-1", schedule: daily, modelSelection: { ...HAIKU, effort: "low" } });
     expect(routine.modelSelection).toEqual({ ...HAIKU, effort: "low" });
     expect(routines.update(routine.id, { prompt: "Sweep the inbox twice" })?.modelSelection).toEqual({ ...HAIKU, effort: "low" });
     expect(new RoutineManager(options).listRoutines()[0]!.modelSelection).toEqual({ ...HAIKU, effort: "low" });
@@ -42,22 +42,22 @@ describe("a routine's own model", () => {
     expect(new RoutineManager(options).listRoutines()[0]).not.toHaveProperty("modelSelection");
   });
 
-  it("refuses a model on a limit-reset routine, which stays on the model of the conversation it continues", () => {
+  it("refuses a model on a limit-reset routine, which stays on the model of the conversation it continues", async () => {
     const { routines } = manager();
     const schedule = { type: "limit_reset" as const, engine: "claude", repeat: "once" as const };
-    expect(() => routines.create({ name: "Continue", prompt: "Carry on", botId: "maus-1", schedule, modelSelection: HAIKU })).toThrow("continues its conversation");
-    const routine = routines.create({ name: "Continue", prompt: "Carry on", botId: "maus-1", schedule });
+    await expect(routines.create({ name: "Continue", prompt: "Carry on", botId: "maus-1", schedule, modelSelection: HAIKU })).rejects.toThrow("continues its conversation");
+    const routine = await routines.create({ name: "Continue", prompt: "Carry on", botId: "maus-1", schedule });
     expect(() => routines.update(routine.id, { modelSelection: HAIKU })).toThrow("continues its conversation");
   });
 
-  it("refuses a model with no engine or model id, with both an effort and a variant, or on a room goal", () => {
+  it("refuses a model with no engine or model id, with both an effort and a variant, or on a room goal", async () => {
     const { routines } = manager();
     const create = (modelSelection: unknown, target: "bot" | "room-goal" = "bot") =>
-      () => routines.create({ name: "Inbox sweep", prompt: "Sweep the inbox", botId: "maus-1", target, schedule: daily, modelSelection } as never);
-    expect(create({ model: "claude-haiku-4-5" })).toThrow(/Choose a model/);
-    expect(create({ instanceId: "claude", model: " " })).toThrow(/Choose a model/);
-    expect(create({ ...HAIKU, effort: "low", variant: "fast" })).toThrow(/Choose a model/);
-    expect(create(HAIKU, "room-goal")).toThrow(/Room goals run on their bots' own models/);
+      async () => await routines.create({ name: "Inbox sweep", prompt: "Sweep the inbox", botId: "maus-1", target, schedule: daily, modelSelection } as never);
+    await expect(create({ model: "claude-haiku-4-5" })()).rejects.toThrow(/Choose a model/);
+    await expect(create({ instanceId: "claude", model: " " })()).rejects.toThrow(/Choose a model/);
+    await expect(create({ ...HAIKU, effort: "low", variant: "fast" })()).rejects.toThrow(/Choose a model/);
+    await expect(create(HAIKU, "room-goal")()).rejects.toThrow(/Room goals run on their bots' own models/);
     expect(routines.listRoutines()).toEqual([]);
   });
 });

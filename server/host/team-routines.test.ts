@@ -27,7 +27,7 @@ function fixture(team = true) {
     ownBot: (botId) => (botId === "bobs-mausbot" ? bob : null),
     routines: () => null,
     authors: { forget: () => {}, wrote: (id, person) => { writers.set(id, person); }, writer: (id) => writers.get(id), remove: () => {} },
-    withWriter: (_writer, work) => work(),
+    withWriter: async (_writer, work) => await work(),
     tasks: () => tasks,
     openChat: (botId, title, person) => { opened.push([botId, title, person]); starters.set("new-chat", person); return "new-chat"; },
     threadRefusal: () => "On this Cloud you can only change conversations you started.",
@@ -102,7 +102,7 @@ describe("createTeamRoutines", () => {
   it("never falls back to the shared place when no private chat can be opened", () => {
     const starters = new Map<string, string>();
     const host = createTeamRoutines({ team: true, privateTo: (threadId) => starters.get(threadId) ?? null, task: () => undefined, routines: () => null, authors: null,
-      withWriter: (_writer, work) => work(), tasks: () => [], openChat: () => undefined, threadRefusal: () => null });
+      withWriter: async (_writer, work) => await work(), tasks: () => [], openChat: () => undefined, threadRefusal: () => null });
     expect(host.justMe(session(BOB), { botId: "scout", name: "Kumquat" })).toMatchObject({ resultsThreadId: RESULTS_JUST_ME });
   });
 });

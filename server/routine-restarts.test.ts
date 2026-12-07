@@ -51,7 +51,7 @@ const daily = { name: "Morning brief", prompt: "Brief me", botId: "maus-1", runO
 describe("a headless server's startup routines", () => {
   it("run at most once in OMB_STARTUP_ROUTINE_GAP_MS while the server crashes and starts again every minute", async () => {
     const s = server();
-    const routine = s.first.create(daily);
+    const routine = await s.first.create(daily);
     let last: RoutineManager | undefined;
     for (let minute = 0; minute < 60; minute++) {
       s.setNow(START + minute * MINUTE);
@@ -70,7 +70,7 @@ describe("a headless server's startup routines", () => {
   it("run at every start with OMB_STARTUP_ROUTINE_GAP_MS=0", async () => {
     vi.stubEnv("OMB_STARTUP_ROUTINE_GAP_MS", "0");
     const s = server();
-    s.first.create(daily);
+    await s.first.create(daily);
     for (let minute = 0; minute < 10; minute++) {
       s.setNow(START + minute * MINUTE);
       await s.boot();
@@ -81,7 +81,7 @@ describe("a headless server's startup routines", () => {
   it("still run once per desktop launch, whatever the gap", async () => {
     let launch = 0;
     const s = server(() => `launch-${++launch}`);
-    s.first.create(daily);
+    await s.first.create(daily);
     for (let minute = 0; minute < 3; minute++) {
       s.setNow(START + minute * MINUTE);
       await s.boot();
@@ -89,7 +89,7 @@ describe("a headless server's startup routines", () => {
     expect(s.started.filter((turn) => turn.trigger === "startup")).toHaveLength(3);
   });
 
-  it("decide from what the last start recorded", () => {
+  it("decide from what the last start recorded", async () => {
     expect(startupDecision("launch-a", "at:1", START)).toEqual({ run: true, marker: "launch-a" });
     expect(startupDecision(undefined, undefined, START)).toEqual({ run: true, marker: `at:${START}` });
     expect(startupDecision(undefined, "launch-a", START)).toEqual({ run: true, marker: `at:${START}` });
@@ -106,7 +106,7 @@ describe("a headless server's startup routines", () => {
 describe("runs a restart cut off", () => {
   it("start again one after another, OMB_ROUTINE_RESTART_STAGGER_MS apart, not all at once", async () => {
     const s = server();
-    for (let i = 0; i < 4; i++) s.first.runNow(s.first.create({ ...daily, name: `Brief ${i}`, runOnStartup: false }).id);
+    for (let i = 0; i < 4; i++) s.first.runNow((await s.first.create({ ...daily, name: `Brief ${i}`, runOnStartup: false })).id);
     await s.first.tick();
     expect(s.first.listRuns().filter((run) => run.status === "running")).toHaveLength(4);
     s.first.close();
@@ -117,7 +117,7 @@ describe("runs a restart cut off", () => {
     restarted.close();
   });
 
-  it("wait for another machine's lease when that is later", () => {
+  it("wait for another machine's lease when that is later", async () => {
     expect(restartRetryAt(START, 0, undefined)).toBe(START + ROUTINE_RETRY_MS);
     expect(restartRetryAt(START, 2, START + HOUR)).toBe(START + HOUR);
     expect(restartRetryAt(START, 2, undefined, 0)).toBe(START + ROUTINE_RETRY_MS);

@@ -64,7 +64,7 @@ describe("importing a whole team", () => {
   it("adds every part from a file: persona, picture, brief, Chief, rooms, paused routines, skills off, valueless connections, notes", async () => {
     const app = await installation({ servers: { crm: { type: "http", url: "https://existing.example.com", headers: { Authorization: "Bearer mine" }, enabled: true } } });
     const document: PackageDocument = app.parsePackageDocument(fixture("full-team.v2.json"));
-    const result = app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
+    const result = await app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     const byKey = new Map(result.bots.map((bot) => [bot.installedPackage!.agentKey, app.store.bot(bot.id)!]));
     const lead = byKey.get("lead")!;
@@ -118,7 +118,7 @@ describe("importing a whole team", () => {
     const exported = createBotPackageExport({ name: "Mine", groups: [], routines: [], bots: app.store.bots });
     const document: PackageDocument = app.parsePackageDocument(JSON.parse(JSON.stringify(exported)));
     expect(document.package.agents.map((agent) => [agent.name, agent.appearance?.color])).toEqual([["MausBot", "chrome"]]);
-    const result = app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
+    const result = await app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     expect(result.bots.map((bot) => app.store.bot(bot.id)?.color)).toEqual(["chrome"]);
   });
@@ -127,7 +127,7 @@ describe("importing a whole team", () => {
     const app = await installation();
     const document: PackageDocument = app.parsePackageDocument(fixture("full-team.v2.json"));
     document.package.routines!.find((routine) => routine.key === "daily-digest")!.runOnStartup = true;
-    const result = app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
+    const result = await app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     expect(result.routines).toEqual([
       expect.objectContaining({ name: "Daily digest", enabled: false, runOnStartup: true }),
@@ -140,7 +140,7 @@ describe("importing a whole team", () => {
     const raw = fixture("full-team.v2.json");
     raw.package.agents.find((agent: { key: string }) => agent.key === "scout").recordBrowserSteps = true;
     const document: PackageDocument = app.parsePackageDocument(raw);
-    const result = app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
+    const result = await app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     const byKey = new Map(result.bots.map((bot) => [bot.installedPackage!.agentKey, app.store.bot(bot.id)!]));
     expect(byKey.get("scout")!.recordBrowserSteps).toBe(true);
@@ -151,8 +151,8 @@ describe("importing a whole team", () => {
   it("imports the same file twice as two independent copies", async () => {
     const app = await installation();
     const document = app.parsePackageDocument(fixture("full-team.v2.json"));
-    const first = app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
-    const second = app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
+    const first = await app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
+    const second = await app.importer.importPackageDocument(document, { trust: "file", mode: "add" }, app.deps);
     if (first.alreadyAdded || second.alreadyAdded) throw new Error("file imports are never 'already added'");
     expect(second.section).toBe("Sales desk 2");
     expect(second.bots[0]!.name).toBe("Morgan 2");
@@ -162,7 +162,7 @@ describe("importing a whole team", () => {
 
   it("records a connection the organization's policy refuses and imports the rest", async () => {
     const app = await installation({ refuse: (name) => (name === "crm" ? "Not approved by Acme." : undefined) });
-    const result = app.importer.importPackageDocument(app.parsePackageDocument(fixture("full-team.v2.json")), { trust: "file", mode: "add" }, app.deps);
+    const result = await app.importer.importPackageDocument(app.parsePackageDocument(fixture("full-team.v2.json")), { trust: "file", mode: "add" }, app.deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     expect(result.skipped).toContainEqual({ part: "connections[crm]", reason: "connection_refused_by_policy" });
     expect(result.connections).toEqual([]);
@@ -175,8 +175,8 @@ describe("importing a whole team", () => {
     const app = await installation();
     const before = app.snapshot();
     const failing = { ...app.deps, sections: { writeBrief: () => { throw new Error("disk full"); } } };
-    expect(() => app.importer.importPackageDocument(app.parsePackageDocument(fixture("full-team.v2.json")), { trust: "file", mode: "add" }, failing))
-      .toThrow("disk full");
+    await expect(app.importer.importPackageDocument(app.parsePackageDocument(fixture("full-team.v2.json")), { trust: "file", mode: "add" }, failing))
+      .rejects.toThrow("disk full");
     expect(app.snapshot()).toBe(before);
     expect(app.sections.readSectionContext("Sales desk")).toBeNull();
   });
@@ -184,8 +184,8 @@ describe("importing a whole team", () => {
   it("refuses a library-only package with a pointer to the shelf, creating nothing", async () => {
     const app = await installation();
     const before = app.snapshot();
-    expect(() => app.importer.importPackageDocument(app.parsePackageDocument(fixture("library-only.v2.json")), { trust: "file", mode: "add" }, app.deps))
-      .toThrow(app.importer.NO_BOTS_MESSAGE);
+    await expect(app.importer.importPackageDocument(app.parsePackageDocument(fixture("library-only.v2.json")), { trust: "file", mode: "add" }, app.deps))
+      .rejects.toThrow(app.importer.NO_BOTS_MESSAGE);
     expect(app.snapshot()).toBe(before);
   });
 
@@ -193,7 +193,7 @@ describe("importing a whole team", () => {
     const app = await installation();
     const input = fixture("full-team.v2.json");
     input.package.routines[0].timeoutMinutes = 600;
-    const result = app.importer.importPackageDocument(app.parsePackageDocument(input), { trust: "file", mode: "add" }, app.deps);
+    const result = await app.importer.importPackageDocument(app.parsePackageDocument(input), { trust: "file", mode: "add" }, app.deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     expect(result.routines[0]!.timeoutMinutes).toBe(240);
     expect(result.skipped).toContainEqual({ part: "routines[daily-digest].timeoutMinutes", reason: "run_limit_adjusted" });
@@ -208,7 +208,7 @@ describe("importing a whole team", () => {
       publisher: { organizationId: "org-acme", slug: "acme", name: "Acme Partners" },
       installId: app.importer.orgInstallId("https://admin.example.com", "org-1", "pkg-1"),
     };
-    const result = app.importer.importPackageDocument(document, { trust: "org", mode: "add", org }, app.deps);
+    const result = await app.importer.importPackageDocument(document, { trust: "org", mode: "add", org }, app.deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     const scout = result.bots.find((bot) => bot.installedPackage?.agentKey === "scout")!;
     expect(app.skills.listSkills(scout.id)).toEqual([
@@ -218,12 +218,12 @@ describe("importing a whole team", () => {
     expect(scout.installedPackage).toMatchObject({ source: "org", installId: org.installId, ref: "acme/sales-desk", sha256: org.sha256, publisher: org.publisher });
     expect(result.routines.every((routine) => !routine.enabled)).toBe(true);
     const bots = app.store.bots.length;
-    expect(app.importer.importPackageDocument(document, { trust: "org", mode: "add", org }, app.deps)).toEqual({ alreadyAdded: true, installId: org.installId });
+    expect(await app.importer.importPackageDocument(document, { trust: "org", mode: "add", org }, app.deps)).toEqual({ alreadyAdded: true, installId: org.installId });
     expect(app.store.bots).toHaveLength(bots);
-    expect(() => app.importer.importPackageDocument(document, { trust: "org", mode: "add", org: { ...org, installId: "f".repeat(32) } }, app.deps))
-      .toThrow("install id");
-    expect(() => app.importer.importPackageDocument(document, { trust: "org", mode: "add", org: { ...org, publisher: { ...org.publisher, slug: "other" } } }, app.deps))
-      .toThrow("not published by the organization");
+    await expect(app.importer.importPackageDocument(document, { trust: "org", mode: "add", org: { ...org, installId: "f".repeat(32) } }, app.deps))
+      .rejects.toThrow("install id");
+    await expect(app.importer.importPackageDocument(document, { trust: "org", mode: "add", org: { ...org, publisher: { ...org.publisher, slug: "other" } } }, app.deps))
+      .rejects.toThrow("not published by the organization");
   });
 });
 
@@ -237,7 +237,7 @@ describe("importing past five bots, and the workspace's ceiling", () => {
 
   it("adds a whole team to a Cloud that already has five or more bots", async () => {
     const app = await withBots(5, 100);
-    const result = app.importer.importPackageDocument(team(app), { trust: "file", mode: "add" }, app.deps);
+    const result = await app.importer.importPackageDocument(team(app), { trust: "file", mode: "add" }, app.deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     expect(result.bots).toHaveLength(3);
     expect(app.store.bots).toHaveLength(8);
@@ -247,15 +247,15 @@ describe("importing past five bots, and the workspace's ceiling", () => {
     const app = await withBots(19, 100);
     const { parseTeamManifest } = await import("./team-manifest.ts");
     const manifest = parseTeamManifest({ format: "openmaus.team", version: 2, team: { name: "Desk", members: [{ key: "helper", name: "Helper", appearance: { color: "blue" } }] } });
-    app.importer.importTeamManifest(manifest, { mode: "add", cwd: null }, app.deps);
+    await app.importer.importTeamManifest(manifest, { mode: "add", cwd: null }, app.deps);
     expect(app.store.bots).toHaveLength(20);
   });
 
   it("refuses a team past the workspace's ceiling before writing anything, in words that name no plan", async () => {
     const app = await withBots(98, 100);
     const before = app.snapshot();
-    expect(() => app.importer.importPackageDocument(team(app), { trust: "file", mode: "add" }, app.deps))
-      .toThrow(expect.objectContaining({ code: "too_many_bots", status: 409, message: "This adds 3 bots, and this workspace is limited to 100 bots." }));
+    await expect(app.importer.importPackageDocument(team(app), { trust: "file", mode: "add" }, app.deps))
+      .rejects.toThrow(expect.objectContaining({ code: "too_many_bots", status: 409, message: "This adds 3 bots, and this workspace is limited to 100 bots." }));
     expect(app.snapshot()).toBe(before);
     expect(app.events).toEqual([]);
   });
@@ -264,7 +264,7 @@ describe("importing past five bots, and the workspace's ceiling", () => {
     const app = await withBots(5, 5);
     const library = app.parsePackageDocument(fixture("library-only.v2.json"));
     const presets = { register: vi.fn(() => ({ added: [], existing: [], skipped: [] })) };
-    expect(() => app.importer.importPackageDocument(library, { trust: "file", mode: "add" }, { ...app.deps, presets: presets as never })).not.toThrow();
+    await expect(app.importer.importPackageDocument(library, { trust: "file", mode: "add" }, { ...app.deps, presets: presets as never })).resolves.not.toThrow();
     expect(presets.register).toHaveBeenCalledOnce();
   });
 });

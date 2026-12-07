@@ -14,7 +14,7 @@ const HOUR = 60 * 60_000;
 type Line = { threadId: string; name: string };
 
 /** A Cloud home's routines and bots: the owner's Chief, a teammate's later one, and a bot that is no Chief. */
-function world(dataDir?: string) {
+async function world(dataDir?: string) {
   const dir = dataDir ?? mkdtempSync(join(tmpdir(), "omb-routine-holds-host-"));
   if (!dataDir) dirs.push(dir);
   let now = START;
@@ -32,7 +32,7 @@ function world(dataDir?: string) {
     store: { bots, appendMessage: (threadId: string, message: { tool?: { name: string } }) => { lines.push({ threadId, name: message.tool!.name }); return {}; } } as never,
     mcpServers: () => mcp, appsConnected: async () => apps,
   });
-  const routine = routines.create({ name: "Clarity export", prompt: "Export Clarity", botId: "ops", schedule: { type: "interval", everyMinutes: 60, anchorAt: START + HOUR } });
+  const routine = await routines.create({ name: "Clarity export", prompt: "Export Clarity", botId: "ops", schedule: { type: "interval", everyMinutes: 60, anchorAt: START + HOUR } });
   const state = () => routines.listRoutines().find((candidate) => candidate.id === routine.id)!;
   return {
     dir, host, routines, lines, state,
@@ -43,8 +43,8 @@ function world(dataDir?: string) {
 }
 
 describe("a Cloud home's routines wait while the owner has left", () => {
-  it("pauses when none of the owner's AI is signed in any more, with one quiet line in the owner's Chief's chat, and comes back on sign-in", () => {
-    const w = world();
+  it("pauses when none of the owner's AI is signed in any more, with one quiet line in the owner's Chief's chat, and comes back on sign-in", async () => {
+    const w = await world();
     w.make();
     w.host.engines(true);
     expect(w.state()).toMatchObject({ enabled: false, heldFor: "no_engine" });
@@ -59,8 +59,8 @@ describe("a Cloud home's routines wait while the owner has left", () => {
     expect(w.lines).toHaveLength(1);
   });
 
-  it("pauses while the plan is cancelled and keeps that across a restart, before the engines are read again", () => {
-    const w = world();
+  it("pauses while the plan is cancelled and keeps that across a restart, before the engines are read again", async () => {
+    const w = await world();
     w.make();
     w.host.engines(false);
     w.host.plan(true);
@@ -68,7 +68,7 @@ describe("a Cloud home's routines wait while the owner has left", () => {
     expect(w.lines.map((line) => line.name)).toEqual(["notice: Your routines are paused because the plan was cancelled. To keep one running until the plan ends, turn it back on in Routines."]);
     expect(JSON.parse(readFileSync(join(w.dir, "routine-holds.json"), "utf8"))).toEqual({ planCancelled: true });
 
-    const again = world(w.dir);
+    const again = await world(w.dir);
     again.make();
     again.host.review();
     expect(again.host.causes()).toEqual(["plan_cancelled"]);
@@ -77,8 +77,8 @@ describe("a Cloud home's routines wait while the owner has left", () => {
     expect(again.routines.listRoutines().every((routine) => routine.enabled)).toBe(true);
   });
 
-  it("remembers what it read before the routines exist and applies it once they do", () => {
-    const w = world();
+  it("remembers what it read before the routines exist and applies it once they do", async () => {
+    const w = await world();
     w.host.engines(true);
     expect(w.state().enabled).toBe(true);
     w.make();
@@ -88,7 +88,7 @@ describe("a Cloud home's routines wait while the owner has left", () => {
   });
 
   it("pauses once the last connected app or server is removed, never on a guess, and resumes when one is added", async () => {
-    const w = world();
+    const w = await world();
     w.make();
     w.setMcp(1);
     await w.host.connections("removed");
@@ -106,7 +106,7 @@ describe("a Cloud home's routines wait while the owner has left", () => {
   });
 
   it("notices an app connected some other way, reading again at most every 15 minutes while none was left", async () => {
-    const w = world();
+    const w = await world();
     w.make();
     w.setApps(false);
     await w.host.connections("removed");

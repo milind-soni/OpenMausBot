@@ -107,7 +107,7 @@ describe("the request service", () => {
     const card = store.messagesFor("thread-1")[0]!.card!;
     expect(card).toMatchObject({ autoApplied: true, answered: "allow" });
     expect(card.routineRequest!.undo!.schedule).toEqual({ type: "limit_reset", engine: "claude", repeat: "once" });
-    expect(service.undo({ botId: "scout", threadId: "thread-1", requestId: card.requestId! })).toMatchObject({ state: "undone" });
+    expect(await service.undo({ botId: "scout", threadId: "thread-1", requestId: card.requestId! })).toMatchObject({ state: "undone" });
     expect(routines.listRoutines()).toEqual([]);
   });
 
@@ -198,7 +198,7 @@ describe("the limit-reset routes", () => {
   it("lists each engine's limit and moves one automation past the reset", async () => {
     const { call, routines } = routes();
     expect((await call("GET", "/api/limit-resets"))!.body.engines).toEqual([expect.objectContaining({ engine: "claude", blocked: true, resetsAt: NOW + 2 * HOUR })]);
-    const routine = routines.create({ name: "Brief", prompt: "Brief me.", botId: "scout", schedule: { type: "once", at: NOW + HOUR } });
+    const routine = await routines.create({ name: "Brief", prompt: "Brief me.", botId: "scout", schedule: { type: "once", at: NOW + HOUR } });
     const moved = await call("POST", "/api/limit-resets/after-reset", { routineId: routine.id, engine: "claude" });
     expect(moved).toMatchObject({ status: 200, body: { routine: { nextRunAt: NOW + 2 * HOUR + 60_000 } } });
     expect(await call("POST", "/api/limit-resets/after-reset", { routineId: routine.id, engine: "codex" })).toMatchObject({ status: 409 });

@@ -20,7 +20,7 @@ const manager = new RoutineManager({
     }
   },
 });
-const routine = manager.create({
+const routine = await manager.create({
   name: "Fixture checks", prompt: "Check the fixture inbox", botId: "fixture-bot", checks: ["mail"],
   schedule: { type: "interval", everyMinutes: 15, anchorAt: now + 15 * 60_000 },
 });

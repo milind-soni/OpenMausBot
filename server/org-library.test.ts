@@ -179,7 +179,7 @@ describe("the catalog", () => {
     await library.settled();
     const readBlob = vi.spyOn(library, "readBlob");
     expect(library.list().packages[0]).toMatchObject({ blob: "unsupported", installed: null });
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 409, code: "newer_app_required", error: "Update OpenMausBot to add this package." });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 409, code: "newer_app_required", error: "Update OpenMausBot to add this package." });
     expect(readBlob).not.toHaveBeenCalled();
     expect(app.store.bots).toHaveLength(0);
   });
@@ -192,7 +192,7 @@ describe("the catalog", () => {
     library.applyRelay(relay(catalog([entry(TEAM_ID, team, { mode: "off" })])));
     await library.settled();
     expect(library.list().packages).toEqual([]);
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 404, code: "not_listed" });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 404, code: "not_listed" });
   });
 });
 
@@ -206,7 +206,7 @@ describe("release files", () => {
     await library.settled();
     expect(library.readBlob(team.sha256)).toBeNull();
     expect(library.list().packages[0]!.blob).toBe("unavailable");
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 503, code: "blob_unavailable" });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 503, code: "blob_unavailable" });
     expect(app.store.bots).toHaveLength(0);
     expect(app.posted.at(-1).packages).toEqual([{ packageId: TEAM_ID, release: "1.3.0", sha256: team.sha256, state: "failed", reason: "blob_unavailable" }]);
 
@@ -221,7 +221,7 @@ describe("release files", () => {
     app.writeBlob(forged.bytes);
     library.applyRelay(relay(catalog([entry(TEAM_ID, forged)])));
     await library.settled();
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 422, code: "invalid_package" });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 422, code: "invalid_package" });
     expect(app.store.bots).toHaveLength(0);
     expect(app.posted.at(-1).packages[0]).toMatchObject({ state: "failed", reason: "invalid_package" });
   });
@@ -241,14 +241,14 @@ describe("adding from the shelf past five bots", () => {
     const before = app.store.bots.length;
     app.posted.length = 0;
 
-    expect(library.add(TEAM_ID, deps())).toMatchObject({ ok: false, status: 409, code: "too_many_bots" });
+    expect(await library.add(TEAM_ID, deps())).toMatchObject({ ok: false, status: 409, code: "too_many_bots" });
     await library.settled();
     expect(app.store.bots).toHaveLength(before);
     expect(app.posted.flatMap((report: { packages: Array<{ state: string }> }) => report.packages).filter((row) => row.state === "failed")).toEqual([]);
     expect(app.readState().adding ?? {}).toEqual({});
 
     maxBots = 100;
-    const added = library.add(TEAM_ID, deps());
+    const added = await library.add(TEAM_ID, deps());
     expect(added).toMatchObject({ ok: true, status: 201 });
     expect(app.store.bots.length).toBe(before + 3);
   });
@@ -282,7 +282,7 @@ describe("adding from the shelf", () => {
     await library.settled();
     expect(library.list().packages[0]).toMatchObject({ blob: "ready", installed: null });
 
-    const outcome = library.add(TEAM_ID, app.importDeps);
+    const outcome = await library.add(TEAM_ID, app.importDeps);
     if (!outcome.ok || outcome.value.alreadyAdded) throw new Error(JSON.stringify(outcome));
     expect(outcome.status).toBe(201);
     const result = outcome.value.result;
@@ -356,11 +356,11 @@ describe("adding from the shelf", () => {
     const body = catalog([entry(TEAM_ID, team)]);
     library.applyRelay(relay(body));
     await library.settled();
-    const first = library.add(TEAM_ID, app.importDeps);
+    const first = await library.add(TEAM_ID, app.importDeps);
     expect(first).toMatchObject({ ok: true, status: 201 });
     const bots = app.store.bots.length;
     const installId = (first as any).value.result.installId;
-    expect(library.add(TEAM_ID, app.importDeps)).toEqual({ ok: true, status: 200, value: { alreadyAdded: true, installId } });
+    expect(await library.add(TEAM_ID, app.importDeps)).toEqual({ ok: true, status: 200, value: { alreadyAdded: true, installId } });
     expect(app.store.bots).toHaveLength(bots);
     const presets = app.readState().installs[installId].presets;
     expect(Object.keys(presets)).toEqual(["support"]);
@@ -371,7 +371,7 @@ describe("adding from the shelf", () => {
     library.applyRelay(relay(body));
     await library.settled();
     expect(app.readState().installs[installId]).toMatchObject({ packageId: TEAM_ID, status: "installed", section: "Sales desk", presets });
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 200, value: { alreadyAdded: true } });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 200, value: { alreadyAdded: true } });
     expect(app.store.bots).toHaveLength(bots);
     expect(app.store.groups).toHaveLength(1);
 
@@ -390,7 +390,7 @@ describe("adding from the shelf", () => {
     app.writeBlob(team.bytes);
     library.applyRelay(relay(catalog([entry(TEAM_ID, team)])));
     await library.settled();
-    const added = library.add(TEAM_ID, app.importDeps) as any;
+    const added = await library.add(TEAM_ID, app.importDeps) as any;
     const scout = added.value.result.bots.find((bot: any) => bot.installedPackage.agentKey === "scout");
     const daily = app.routines.packageStamps().find((routine) => routine.stamp.key === "daily-digest")!;
     app.routines.update(daily.routineId, { enabled: true });
@@ -423,7 +423,7 @@ describe("adding from the shelf", () => {
     app.writeBlob(team.bytes);
     library.applyRelay(relay(catalog([entry(TEAM_ID, team)])));
     await library.settled();
-    const added = library.add(TEAM_ID, app.importDeps) as any;
+    const added = await library.add(TEAM_ID, app.importDeps) as any;
     for (const id of app.store.groups.map((group) => group.id)) app.store.deleteGroup(id);
     const [first, ...rest] = added.value.result.bots;
     app.store.deleteBot(first.id);
@@ -437,7 +437,7 @@ describe("adding from the shelf", () => {
     expect(app.posted.at(-1).packages).toEqual([
       { packageId: TEAM_ID, release: "1.3.0", sha256: team.sha256, state: "removed", reason: "removed_locally" },
     ]);
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 201 });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 201 });
   });
 
   it("marks a team removed when only an offered skill it gave another bot is left", async () => {
@@ -448,7 +448,7 @@ describe("adding from the shelf", () => {
     app.writeBlob(team.bytes);
     library.applyRelay(relay(catalog([entry(TEAM_ID, team)])));
     await library.settled();
-    const added = library.add(TEAM_ID, app.importDeps) as any;
+    const added = await library.add(TEAM_ID, app.importDeps) as any;
     const installId = added.value.result.installId;
     expect(library.addOfferedSkill(own.id, installId, "objection-handling")).toMatchObject({ ok: true, status: 201 });
 
@@ -462,7 +462,7 @@ describe("adding from the shelf", () => {
       { packageId: TEAM_ID, release: "1.3.0", sha256: team.sha256, state: "removed", reason: "removed_locally" },
     ]);
     expect(app.skills.listSkills(own.id)).toEqual([expect.objectContaining({ name: "objection-handling", enabled: true })]);
-    const again = library.add(TEAM_ID, app.importDeps) as any;
+    const again = await library.add(TEAM_ID, app.importDeps) as any;
     expect(again).toMatchObject({ ok: true, status: 201 });
     expect(again.value.result.bots).toHaveLength(3);
     expect(app.readState().installs[installId]).toMatchObject({ status: "installed" });
@@ -476,7 +476,7 @@ describe("adding from the shelf", () => {
     app.writeBlob(team.bytes);
     library.applyRelay(relay(catalog([entry(TEAM_ID, team)])));
     await library.settled();
-    const added = library.add(TEAM_ID, app.importDeps) as any;
+    const added = await library.add(TEAM_ID, app.importDeps) as any;
     const installId = added.value.result.installId;
     library.addOfferedSkill(own.id, installId, "objection-handling");
     for (const id of app.store.groups.map((group) => group.id)) app.store.deleteGroup(id);
@@ -512,15 +512,15 @@ describe("adding from the shelf", () => {
     const deps = {
       ...app.importDeps,
       routines: {
-        create: (input: any) => {
+        create: async (input: any) => {
           crash ??= snapshot();
-          return app.routines.create(input);
+          return await app.routines.create(input);
         },
         remove: (id: string) => app.routines.remove(id),
         stampInstalledPackage: (id: string, stamp: any) => app.routines.stampInstalledPackage(id, stamp),
       },
     };
-    const installId = (library.add(TEAM_ID, deps) as any).value.result.installId;
+    const installId = (await library.add(TEAM_ID, deps) as any).value.result.installId;
     library.dispose();
 
     const crashed = await installation(crash!);
@@ -544,7 +544,7 @@ describe("adding from the shelf", () => {
     ]);
     expect(restarted.list().packages[0]!.installed).toBeNull();
 
-    const again = restarted.add(TEAM_ID, crashed.importDeps) as any;
+    const again = await restarted.add(TEAM_ID, crashed.importDeps) as any;
     expect(again).toMatchObject({ ok: true, status: 201, value: { result: { section: "Sales desk" } } });
     expect(crashed.store.bots).toHaveLength(3);
     expect(crashed.store.groups).toHaveLength(1);
@@ -569,7 +569,7 @@ describe("adding from the shelf", () => {
     const deps = {
       ...app.importDeps,
       routines: {
-        create: (input: any) => app.routines.create(input),
+        create: async (input: any) => await app.routines.create(input),
         remove: (id: string) => app.routines.remove(id),
         stampInstalledPackage: (id: string, stamp: any) => {
           const done = app.routines.stampInstalledPackage(id, stamp);
@@ -578,7 +578,7 @@ describe("adding from the shelf", () => {
         },
       },
     };
-    library.add(TEAM_ID, deps);
+    await library.add(TEAM_ID, deps);
     library.dispose();
 
     const crashed = await installation(crash!);
@@ -607,7 +607,7 @@ describe("adding from the shelf", () => {
       crash ??= snapshot();
       return changed;
     });
-    const installId = (library.add(TEAM_ID, app.importDeps) as any).value.result.installId;
+    const installId = (await library.add(TEAM_ID, app.importDeps) as any).value.result.installId;
     library.dispose();
 
     const crashed = await installation(crash!);
@@ -625,7 +625,7 @@ describe("adding from the shelf", () => {
     restarted.applyRelay(relay(body));
     await restarted.settled();
     expect(crashed.posted.at(-1).packages).toEqual([{ packageId: TEAM_ID, release: "1.3.0", sha256: team.sha256, state: "installed" }]);
-    expect(restarted.add(TEAM_ID, crashed.importDeps)).toMatchObject({ ok: true, status: 200, value: { alreadyAdded: true } });
+    await expect(restarted.add(TEAM_ID, crashed.importDeps)).resolves.toMatchObject({ ok: true, status: 200, value: { alreadyAdded: true } });
     expect(crashed.store.bots).toHaveLength(3);
     restarted.dispose();
   });
@@ -638,13 +638,13 @@ describe("adding from the shelf", () => {
     app.writeBlob(skills.bytes);
     library.applyRelay(relay(catalog([entry(LIBRARY_ID, skills)])));
     await library.settled();
-    const outcome = library.add(LIBRARY_ID, app.importDeps) as any;
+    const outcome = await library.add(LIBRARY_ID, app.importDeps) as any;
     expect(outcome).toMatchObject({ ok: true, status: 201 });
     expect(outcome.value.result.offeredSkills).toEqual(["objection-handling", "follow-up"]);
     expect(app.store.bots).toHaveLength(1);
     const installId = outcome.value.result.installId;
     expect(app.readState().installs[installId]).toMatchObject({ kind: "library", status: "installed", bots: {} });
-    expect(library.add(LIBRARY_ID, app.importDeps)).toEqual({ ok: true, status: 200, value: { alreadyAdded: true, installId } });
+    expect(await library.add(LIBRARY_ID, app.importDeps)).toEqual({ ok: true, status: 200, value: { alreadyAdded: true, installId } });
 
     expect(library.offeredSkills(bot.id)).toEqual({
       organization: { id: ORG, name: "Customer Co" },
@@ -680,7 +680,7 @@ describe("adding from the shelf", () => {
     const body = catalog([entry(LIBRARY_ID, skills)]);
     library.applyRelay(relay(body));
     await library.settled();
-    const installId = (library.add(LIBRARY_ID, app.importDeps) as any).value.result.installId;
+    const installId = (await library.add(LIBRARY_ID, app.importDeps) as any).value.result.installId;
     library.addOfferedSkill(bot.id, installId, "follow-up");
     library.dispose();
     unlinkSync(app.statePath);
@@ -706,7 +706,7 @@ describe("parts the person deleted (removedLocally)", () => {
     const body = catalog([entry(TEAM_ID, team)]);
     library.applyRelay(relay(body));
     await library.settled();
-    const installId: string = (library.add(TEAM_ID, app.importDeps) as any).value.result.installId;
+    const installId: string = (await library.add(TEAM_ID, app.importDeps) as any).value.result.installId;
     const bot = (key: string) => app.store.bots.find((candidate) => candidate.installedPackage?.agentKey === key)!;
     const install = () => app.readState().installs[installId];
     return { app, library, team, body, installId, bot, install };
@@ -784,7 +784,7 @@ describe("parts the person deleted (removedLocally)", () => {
     expect([...install().removedLocally].sort()).toEqual([
       "agent:lead", "agent:scout", "agent:writer", "room:desk", "routine:daily-digest", "routine:weekly-review",
     ]);
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 201 });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 201 });
     expect(install()).toMatchObject({ status: "installed", removedLocally: [] });
   });
 
@@ -810,7 +810,7 @@ describe("with no organization", () => {
     expect(library.list()).toEqual({ organization: null, packages: [] });
     expect(library.offeredSkills()).toEqual({ organization: null, skills: [] });
     expect(library.installStatuses()).toEqual(new Map());
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 404 });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: false, status: 404 });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(app.posted).toEqual([]);
     expect(existsSync(join(app.DATA_DIR, "org-library"))).toBe(false);
@@ -827,7 +827,7 @@ describe("presets from the shelf", () => {
     app.writeBlob(team.bytes);
     library.applyRelay(relay(catalog([entry(TEAM_ID, team)])));
     await library.settled();
-    const added = library.add(TEAM_ID, app.importDeps) as any;
+    const added = await library.add(TEAM_ID, app.importDeps) as any;
     const installId = added.value.result.installId;
     const [row] = app.importDeps.presets.list();
     const made = app.store.createBot({ name: "Sky" });
@@ -845,13 +845,13 @@ describe("presets from the shelf", () => {
     await library.settled();
     expect(app.readState().installs[installId].status).toBe("removed");
 
-    const again = library.add(TEAM_ID, app.importDeps) as any;
+    const again = await library.add(TEAM_ID, app.importDeps) as any;
     expect(again).toMatchObject({ ok: true, status: 201 });
     expect(again.value.result.bots).toHaveLength(3);
     expect(app.store.bot(made.id)).toBeTruthy();
     expect(app.importDeps.presets.list()).toEqual([expect.objectContaining({ id: row!.id, installId, key: "support" })]);
     expect(app.readState().installs[installId]).toMatchObject({ status: "installed", presets: { support: { presetId: row!.id } } });
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 200, value: { alreadyAdded: true } });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 200, value: { alreadyAdded: true } });
     expect(app.skills.skillPackageStamps(made.id)).toEqual([expect.objectContaining({ name: "objection-handling", enabled: true })]);
   });
 
@@ -863,7 +863,7 @@ describe("presets from the shelf", () => {
     app.writeBlob(skills.bytes);
     library.applyRelay(relay(catalog([entry(LIBRARY_ID, skills)])));
     await library.settled();
-    const installId = (library.add(LIBRARY_ID, app.importDeps) as any).value.result.installId;
+    const installId = (await library.add(LIBRARY_ID, app.importDeps) as any).value.result.installId;
     const indexed = app.readState().installs[installId];
     const [row] = app.importDeps.presets.list();
     const made = app.store.createBot({ name: "Sky" });
@@ -897,7 +897,7 @@ describe("presets from the shelf", () => {
     app.writeBlob(team.bytes);
     library.applyRelay(relay(catalog([entry(TEAM_ID, team)])));
     await library.settled();
-    const added = library.add(TEAM_ID, app.importDeps) as any;
+    const added = await library.add(TEAM_ID, app.importDeps) as any;
     const installId = added.value.result.installId;
     expect(library.installStatuses()).toEqual(new Map([[installId, "installed"]]));
     expect(await offered()).toEqual(["org:support"]);
@@ -912,7 +912,7 @@ describe("presets from the shelf", () => {
     expect(library.installStatuses()).toEqual(new Map([[installId, "removed"]]));
     expect(await offered()).toEqual([]);
 
-    expect(library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 201 });
+    expect(await library.add(TEAM_ID, app.importDeps)).toMatchObject({ ok: true, status: 201 });
     writeFileSync(app.statePath, removedOnDisk);
     expect(await offered()).toEqual(["org:support"]);
     unlinkSync(app.statePath);
@@ -932,7 +932,7 @@ describe("presets from the shelf", () => {
     const body = catalog([entry(LIBRARY_ID, skills)]);
     library.applyRelay(relay(body));
     await library.settled();
-    const outcome = library.add(LIBRARY_ID, app.importDeps) as any;
+    const outcome = await library.add(LIBRARY_ID, app.importDeps) as any;
     expect(outcome).toMatchObject({ ok: true, status: 201 });
     const installId = outcome.value.result.installId;
     const indexed = app.readState().installs[installId];
@@ -953,7 +953,7 @@ describe("presets from the shelf", () => {
     library.applyRelay(relay(body));
     await library.settled();
     expect(app.readState().installs[installId]).toEqual({ ...indexed, addedAt: expect.any(Number), updatedAt: expect.any(Number) });
-    expect(library.add(LIBRARY_ID, app.importDeps)).toEqual({ ok: true, status: 200, value: { alreadyAdded: true, installId } });
+    expect(await library.add(LIBRARY_ID, app.importDeps)).toEqual({ ok: true, status: 200, value: { alreadyAdded: true, installId } });
     expect(app.importDeps.presets.list()).toHaveLength(1);
     expect(library.offeredSkills().skills.map((skill) => skill.name)).toEqual(["objection-handling", "follow-up"]);
 
@@ -992,7 +992,7 @@ describe("a newer release of an added team", () => {
     app.writeBlob(first.bytes);
     library.applyRelay(relay(catalog([entry(TEAM_ID, first)])));
     await library.settled();
-    const added = library.add(TEAM_ID, app.importDeps) as any;
+    const added = await library.add(TEAM_ID, app.importDeps) as any;
     const botOf = (key: string) => app.store.bots.find((bot) => bot.installedPackage?.agentKey === key)!;
     const routineOf = (key: string) => app.routines.packageStamps().find((routine) => routine.stamp.key === key)!;
     const update = async (next = release("full-team.v2.json", NEXT), patch: Record<string, unknown> = {}, write = true) => {

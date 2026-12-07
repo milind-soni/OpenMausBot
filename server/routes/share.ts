@@ -115,11 +115,11 @@ export async function readImport(source: ImportSource, readers: ImportReaders): 
 
 /** Adds a template's bots alongside everything here: a bot template joins no department, a department arrives as a
  * new one. The answer has the shape `/api/teams/import` has, plus how many apps wait to be connected. */
-export function addTemplate(folder: ShareFolder, deps: PackageImportDeps, view: Pick<ShareRouteDeps, "publicBot" | "publicGroup" | "broadcast">) {
+export async function addTemplate(folder: ShareFolder, deps: PackageImportDeps, view: Pick<ShareRouteDeps, "publicBot" | "publicGroup" | "broadcast">) {
   let imported: PackageImportResult;
   let apps = 0;
   if (folder.kind === "package") {
-    const result = importPackageDocument(folder.document, { trust: "file", mode: "add", ...(folder.scope === "bot" ? { noDepartment: true } : {}) }, deps);
+    const result = await importPackageDocument(folder.document, { trust: "file", mode: "add", ...(folder.scope === "bot" ? { noDepartment: true } : {}) }, deps);
     if (result.alreadyAdded) throw new ShareError("This template is already added.", 409);
     imported = result;
     apps = folder.document.package.requirements.apps.length + (folder.document.package.connections?.length ?? 0);
@@ -130,7 +130,7 @@ export function addTemplate(folder: ShareFolder, deps: PackageImportDeps, view: 
     } catch (error) {
       throw new ShareError(error instanceof Error ? error.message : "This folder has no bot.md or team.md.");
     }
-    imported = importTeamManifest(manifest, { mode: "add" }, deps);
+    imported = await importTeamManifest(manifest, { mode: "add" }, deps);
   }
   const bots = imported.bots.map((bot) => view.publicBot(deps.store.bot(bot.id) ?? bot));
   const groups = imported.groups.map((group) => ({ ...view.publicGroup(deps.store.group(group.id) ?? group), messages: [] }));
@@ -228,7 +228,7 @@ export function createShareRoutes(deps: ShareRouteDeps): RouteHandler {
       try {
         const folder = await readImport(source, readers(auth));
         if (url.searchParams.get("preview") === "1") return json(res, 200, { details: host.preview(folder) });
-        return json(res, 201, addTemplate(folder, await deps.importDeps(auth), deps));
+        return json(res, 201, await addTemplate(folder, await deps.importDeps(auth), deps));
       } catch (error) {
         return answer(res, json, error);
       }
@@ -314,7 +314,7 @@ function within(root: string, path: string): boolean {
   }
 }
 
-const addedWords = (added: ReturnType<typeof addTemplate>) =>
+const addedWords = (added: Awaited<ReturnType<typeof addTemplate>>) =>
   `Added ${added.bots.map((bot) => bot.name).join(", ")}${added.section ? ` in a new department, ${added.section}` : ""}. Routines arrived paused${added.appsToConnect ? `, and ${added.appsToConnect} apps need the person's own accounts` : ""}.`;
 
 const PRIVATE_DETAILS = "Before anyone publishes it, read the files and take out anything personal: people's names, emails, phone numbers, client names, private links or facts only this person should know. Keep the instructions general. Edit the files in that folder directly; Publish re-reads them.";
@@ -369,7 +369,7 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
         }
         if (path && !deps.localFolders && !ctx.roots.some((root) => within(root, path))) return reply(403, "That folder isn't one you can read here.");
         const folder = await readImport(link ? { url: link } : { path }, toolReaders(ctx));
-        return reply(201, addedWords(addTemplate(folder, await deps.importDeps(null), deps)));
+        return reply(201, addedWords(await addTemplate(folder, await deps.importDeps(null), deps)));
       }
       if (body.action === "list_team_library" || body.action === "add_to_team_library" || body.action === "import_from_team_library") {
         if (!deps.library) return reply(404, "There is no team library here: a team's own templates are on a Team Cloud.");
@@ -389,7 +389,7 @@ export function createShareToolRoute(deps: Omit<ShareRouteDeps, "bots"> & { bots
         }
         const slug = typeof body.slug === "string" ? body.slug.trim() : "";
         if (!templates.has(slug)) return reply(404, `${team}'s library has no template ${slug.slice(0, 48) || "with that slug"}. Call share with action list_team_library to see them.`);
-        return reply(201, addedWords(addTemplate(await readImport({ library: slug }, toolReaders(ctx)), await deps.importDeps(null), deps)));
+        return reply(201, addedWords(await addTemplate(await readImport({ library: slug }, toolReaders(ctx)), await deps.importDeps(null), deps)));
       }
       if (body.action === "publish_to_repo") {
         const target = repoTarget({ repo: body.repo, folder: body.path, direct: body.direct });

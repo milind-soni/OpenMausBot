@@ -118,7 +118,7 @@ async function world(watched = false) {
   close = () => { recovery.close(); manager.close?.(); };
   const event = (threadId: string, body: Record<string, unknown>) =>
     manager.handleRuntimeEvent({ eventId: `event-${Math.random()}`, provider: "fake", threadId, createdAt: new Date(0).toISOString(), ...body } as RuntimeEvent);
-  const routine = manager.create({ name: "Fix bugs", prompt: "Fix the next bug on the cloud computer", botId: BOT, runOn: "cloud", schedule: { type: "interval", everyMinutes: 60, anchorAt: at } });
+  const routine = await manager.create({ name: "Fix bugs", prompt: "Fix the next bug on the cloud computer", botId: BOT, runOn: "cloud", schedule: { type: "interval", everyMinutes: 60, anchorAt: at } });
   const until = async (check: () => boolean, what: string, ms = 80_000) => {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 10))) if (check()) return;
     throw new Error(`timed out waiting for ${what}\n${logged.join("\n")}\n${JSON.stringify(manager.listRuns().map(({ status, error, attention }) => ({ status, error, attention })))}`);

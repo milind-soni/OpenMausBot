@@ -240,54 +240,121 @@ export function createProactive(deps: ProactiveDeps) {
   /** The proactive bot's default routine, once, when connected apps are there to read: pausing or deleting it is how it
    * is switched off, so it is never made again. Asked at start and every minute, since a Cloud's access arrives later,
    * and a MausBot can arrive after the routine was made. */
-  function ensureWatch(): Routine | null {
-    const manager = deps.routines();
-    const bot = owner();
-    if (deps.team || deps.frozen?.() || !manager || !bot) return null;
-    try {
-      handOver(manager, bot);
-    } catch (error) {
-      console.warn(`watch: not handed over yet: ${error instanceof Error ? error.message : String(error)}`);
-      return null;
-    }
-    if (!composio.configured(cfg) || watchRecord().createdAt) return null;
-    const existing = manager.listRoutines().find((routine) => routine.botId === bot.id && isWatch(routine));
-    const routine = existing ?? manager.create({
-      name: WATCH_NAME, prompt: WATCH_INSTRUCTIONS, botId: bot.id, enabled: true, timeoutMinutes: 15,
-      schedule: { type: "interval", everyMinutes: WATCH_EVERY_MINUTES, anchorAt: Date.now() + WATCH_EVERY_MINUTES * 60_000 },
-      checks: ["calendar", "mail", "runs"], access: "read-and-draft", deliver: "brief",
-    });
-    if (!existing) deps.owned(routine);
-    remember({ ...watchRecord(), routineId: routine.id, createdAt: Date.now(), handed: { ...watchRecord().handed, [routine.id]: bot.id } });
-    return routine;
+  async function ensureWatch(): Promise<Routine | null> {
+    // Coalesce concurrent calls: a duplicate default watch can never be created.
+    if (ensuringWatch) return ensuringWatch;
+    const promise = (async (): Promise<Routine | null> => {
+      const manager = deps.routines();
+      const bot = owner();
+      if (deps.team || deps.frozen?.() || !manager || !bot) return null;
+      try {
+        handOver(manager, bot);
+      } catch (error) {
+        console.warn(`watch: not handed over yet: ${error instanceof Error ? error.message : String(error)}`);
+        return null;
+      }
+      if (!composio.configured(cfg) || watchRecord().createdAt) return null;
+      const existing = manager.listRoutines().find((routine) => routine.botId === bot.id && isWatch(routine));
+      const routine = existing ?? await manager.create({
+        name: WATCH_NAME, prompt: WATCH_INSTRUCTIONS, botId: bot.id, enabled: true, timeoutMinutes: 15,
+        schedule: { type: "interval", everyMinutes: WATCH_EVERY_MINUTES, anchorAt: Date.now() + WATCH_EVERY_MINUTES * 60_000 },
+        checks: ["calendar", "mail", "runs"], access: "read-and-draft", deliver: "brief",
+      });
+      if (!existing) deps.owned(routine);
+      remember({ ...watchRecord(), routineId: routine.id, createdAt: Date.now(), handed: { ...watchRecord().handed, [routine.id]: bot.id } });
+      return routine;
+    })();
+    ensuringWatch = promise;
+    promise.finally(() => { if (ensuringWatch === promise) ensuringWatch = null; }).catch(() => {});
+    return promise;
   }
 
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let running = false;
+  let nextTimer: ReturnType<typeof setTimeout> | null = null;
+  let generation = 0;
+  let pendingWatch: Promise<void> | null = null;
+  /** Tracks whether start() was called while a pending watch was held, so the loop resumes after it settles. */
+  let restartRequested = false;
+  /** Tracks whether an ensureWatch() call is already in flight, to coalesce duplicates. */
+  let ensuringWatch: Promise<Routine | null> | null = null;
+
+  /** Launch one tick cycle: the timer callback assigns the full owned lifecycle promise (including its catch) to
+   * pendingWatch. No detached wrapper promise — the catch is part of the owned task. */
+  function launchTick(): void {
+    const gen = generation;
+    const task = (async () => {
+      try {
+        brief.tick();
+        await ensureWatch();
+      } catch {
+        console.warn("watch: scheduled check failed");
+      }
+    })();
+    pendingWatch = task;
+    task.finally(() => {
+      if (pendingWatch === task) pendingWatch = null;
+      if (running && gen === generation) {
+        nextTimer = setTimeout(() => {
+          nextTimer = null;
+          launchTick();
+        }, 60_000);
+        nextTimer.unref?.();
+      } else if (restartRequested && pendingWatch === null) {
+        // A stop();start() was called while the old task was held. Resume now that it settled.
+        restartRequested = false;
+        running = true;
+        generation++;
+        nextTimer = setTimeout(() => {
+          nextTimer = null;
+          launchTick();
+        }, 60_000);
+        nextTimer.unref?.();
+      }
+    }).catch(() => {
+      // observed once; a later tick may retry
+    });
+  }
+
   return {
     checks: routineChecks, fence, brief,
-    /** The brief is on: the proactive bot's briefing routine is. */
     briefOn: watching,
-    /** Only the owner dreams, and only while its brief is on: at most one model call a night, with no switch of its own. */
     dreamer: (): string | undefined => (watching() ? owner()?.id : undefined),
-    /** Not now on the add-a-key suggestion; the inbox connected now is remembered with it. */
     suggestionNotNow: (threadId: string, messageId: string, auth: RequestAuth) => {
       const address = checks.address();
       return suggestion.notNow(threadId, messageId, auth, address ? [address] : []);
     },
     ensureWatch,
-    /** A routine run's turn ended: a briefing run's answer becomes the brief's rows. */
     runSettled: (run: RoutineRun, turnId: string | undefined): void => void brief.consume(run, turnId).catch((error: unknown) => console.warn("brief: a run's answer was not kept", error)),
     start(): void {
-      if (timer || deps.team) return;
-      timer = setInterval(() => {
-        brief.tick();
-        try { ensureWatch(); } catch (error) { console.warn("watch: not made yet", error); }
+      if (running || deps.team) return;
+      if (pendingWatch !== null) {
+        // A stop();start() while held: preserve the running intent. The loop resumes after the old task settles.
+        restartRequested = true;
+        return;
+      }
+      running = true;
+      generation++;
+      nextTimer = setTimeout(() => {
+        nextTimer = null;
+        launchTick();
       }, 60_000);
-      timer.unref?.();
+      nextTimer.unref?.();
     },
-    stop(): void {
-      if (timer) clearInterval(timer);
-      timer = null;
+    async stop(): Promise<void> {
+      running = false;
+      restartRequested = false;
+      generation++;
+      if (nextTimer !== null) {
+        clearTimeout(nextTimer);
+        nextTimer = null;
+      }
+      if (pendingWatch !== null) {
+        try {
+          await pendingWatch;
+        } catch {
+          // observed once in tick()
+        }
+      }
     },
   };
 }

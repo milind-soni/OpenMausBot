@@ -68,7 +68,7 @@ function harness(extra: Partial<RoutineManagerOptions> = {}) {
     advance: async (ms: number) => { now += ms; await manager.tick(); },
     runs: () => manager.listRuns(),
     run: (id: string) => manager.listRuns().find((run) => run.id === id)!,
-    routine: (botId = "maus-1", name = "Inbox sweep") =>
+    routine: async (botId = "maus-1", name = "Inbox sweep") =>
       manager.create({ name, prompt: "Sweep the inbox", botId, schedule: { type: "daily", time: "09:00", weekdays: [3] } }),
     start: async (routineId: string) => {
       const run = manager.runNow(routineId)!;
@@ -150,7 +150,7 @@ describe("classifyRoutineFailure", () => {
 describe("an unattended run that fails for a passing reason", () => {
   it("starts again once in its own thread, tells the engine to check what it already did, and completes", async () => {
     const h = harness();
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     h.event("thread-1", { type: "item.started", itemType: "tool", itemId: "t1", title: "shell" });
     h.event("thread-1", { type: "item.completed", itemType: "assistant_text", text: "Half done" });
     h.fail("thread-1", ROUTING);
@@ -171,7 +171,7 @@ describe("an unattended run that fails for a passing reason", () => {
 
   it("fails the second time, and says it was retried", async () => {
     const h = harness();
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     h.fail("thread-1", ROUTING);
     await h.advance(16 * SECOND);
     h.fail("thread-1", ROUTING);
@@ -184,7 +184,7 @@ describe("an unattended run that fails for a passing reason", () => {
 
   it("waits a minute after a rate limit", async () => {
     const h = harness();
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     h.fail("thread-1", "Claude hit a rate limit (HTTP 429). Wait a minute, then run it again.");
     expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "rate_limited", retryAt: START + MINUTE });
     await h.advance(59 * SECOND);
@@ -195,7 +195,7 @@ describe("an unattended run that fails for a passing reason", () => {
 
   it("starts again once after its engine stalled, ignores the stalled turn's own end, and fails on a second stall", async () => {
     const h = harness();
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     const engineStall = "OpenCode sent nothing for 10 minutes with no tool running, so the turn was stopped as stuck.";
     h.fail("thread-1", engineStall, { stalled: true, stopReason: "rpc_error" });
     expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "stalled", attention: `Starting again shortly after the AI stalled: ${engineStall}` });
@@ -212,7 +212,7 @@ describe("an unattended run that fails for a passing reason", () => {
 
   it("never starts a run again that the turn watchdog stopped as stalled: its owner and Chief hear at once", async () => {
     const h = harness();
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     h.manager.failThread("thread-1", STALL, { cause: "stalled" });
     expect(h.run(run.id)).toMatchObject({ status: "failed", error: STALL });
     expect(h.run(run.id).retried).toBeUndefined();
@@ -223,7 +223,7 @@ describe("an unattended run that fails for a passing reason", () => {
 
   it("retries any other failure once, then fails it and tells of it once: a second failure is never retried", async () => {
     const h = harness();
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     h.fail("thread-1", CRASH);
     expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "failed", attention: `Starting again shortly after a failure: ${CRASH}` });
     expect(h.failed).toEqual([]);
@@ -246,7 +246,7 @@ describe("an unattended run that fails for a passing reason", () => {
     ["a tool call the person denied", (h) => h.fail("thread-1", DENIED, { stopReason: "tool_error" })],
   ])("never retries a run ended by %s", async (_what, end) => {
     const h = harness();
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     end(h);
     expect(h.run(run.id).status).toBe("failed");
     expect(h.run(run.id).retried).toBeUndefined();
@@ -257,7 +257,7 @@ describe("an unattended run that fails for a passing reason", () => {
   it("never retries a run whose start failed before its turn began", async () => {
     const dispatchErrors: Array<(message: string) => void> = [];
     const h = harness({ startTurn: async (_botId, _threadId, _prompt, _runOn, _trigger, onDispatchError) => { dispatchErrors.push(onDispatchError); } });
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     dispatchErrors[0]!(NO_HOURS);
     expect(h.run(run.id)).toMatchObject({ status: "failed", error: NO_HOURS });
     expect(h.run(run.id).retried).toBeUndefined();
@@ -268,7 +268,7 @@ describe("an unattended run that fails for a passing reason", () => {
   it("never retries a run the spend cap kept from starting", async () => {
     const h = harness();
     h.refuse(Object.assign(new Error("this workspace has reached its monthly spend limit of $20.00"), { status: 409, code: "spend_cap" }));
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     expect(h.run(run.id)).toMatchObject({ status: "failed", error: "this workspace has reached its monthly spend limit of $20.00" });
     h.refuse(null);
     await h.advance(MINUTE);
@@ -277,7 +277,7 @@ describe("an unattended run that fails for a passing reason", () => {
 
   it("never starts a room goal again by itself", async () => {
     const h = harness({ goalState: () => "ready", createGoalTask: () => ({ threadId: "goal-1" }), startGoal: async () => {} });
-    const routine = h.manager.create({ name: "Team goal", prompt: "Ship it", botId: "maus-1", target: "room-goal", groupId: "group-1",
+    const routine = await h.manager.create({ name: "Team goal", prompt: "Ship it", botId: "maus-1", target: "room-goal", groupId: "group-1",
       schedule: { type: "daily", time: "09:00", weekdays: [1] } });
     const run = await h.start(routine.id);
     h.manager.failThread("goal-1", "Claude is overloaded right now (HTTP 529).");
@@ -296,7 +296,7 @@ describe("an unattended run whose bot is busy when it starts", () => {
   it("waits in its own thread instead of failing, then runs once the bot is free", async () => {
     const h = harness();
     h.refuse(busy());
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     expect(h.run(run.id)).toMatchObject({ status: "queued", threadId: "thread-1", deferredAt: START, retryAt: START + ROUTINE_BUSY_RECHECK_MS,
       attention: `Waiting to start: ${BUSY}`, attentionCode: "routines.server.waitingToStart", attentionParams: { failure: BUSY } });
     expect(h.run(run.id).retried).toBeUndefined();
@@ -323,14 +323,14 @@ describe("an unattended run whose bot is busy when it starts", () => {
   it("stops waiting after an hour, and a refusal without a busy code fails at once", async () => {
     const h = harness();
     h.refuse(busy());
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     for (let waited = 0; waited < ROUTINE_BUSY_WAIT_MS; waited += ROUTINE_BUSY_RECHECK_MS) await h.advance(ROUTINE_BUSY_RECHECK_MS);
     expect(h.run(run.id)).toMatchObject({ status: "failed", error: `Did not start: still busy after 60 minutes (${BUSY})` });
     expect(h.failed).toHaveLength(1);
 
     const other = harness();
     other.refuse(Object.assign(new Error('provider instance "gone" is unavailable — pick another model in settings'), { status: 409 }));
-    const refused = await other.start(other.routine().id);
+    const refused = await other.start((await other.routine()).id);
     expect(other.run(refused.id)).toMatchObject({ status: "failed", error: 'provider instance "gone" is unavailable — pick another model in settings' });
   });
 });
@@ -338,7 +338,7 @@ describe("an unattended run whose bot is busy when it starts", () => {
 describe("an unattended run only its owner can fix", () => {
   it("fails a sign-in error at once, and tells the owner once per bot until one of its runs completes", async () => {
     const h = harness();
-    const first = await h.start(h.routine("maus-1", "Inbox sweep").id);
+    const first = await h.start((await h.routine("maus-1", "Inbox sweep")).id);
     h.fail("thread-1", SIGNED_OUT, { setup: true, stopReason: "auth_required" });
     expect(h.run(first.id)).toMatchObject({ status: "failed", error: `${SIGN_IN_ACTION} The AI said: “${SIGNED_OUT}”` });
     expect(h.run(first.id).retried).toBeUndefined();
@@ -346,9 +346,9 @@ describe("an unattended run only its owner can fix", () => {
     await h.advance(5 * MINUTE);
     expect(h.attempts).toHaveLength(1);
 
-    const second = await h.start(h.routine("maus-1", "Calendar check").id);
+    const second = await h.start((await h.routine("maus-1", "Calendar check")).id);
     h.fail(second.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
-    const elsewhere = await h.start(h.routine("maus-2", "Other bot").id);
+    const elsewhere = await h.start((await h.routine("maus-2", "Other bot")).id);
     h.fail(elsewhere.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
     expect(h.failed.map(({ alert }) => alert)).toEqual([{ detail: SIGN_IN_ACTION }, null, { detail: SIGN_IN_ACTION }]);
     expect(JSON.parse(readFileSync(h.options.file!, "utf8")).ownerNotices).toMatchObject([
@@ -370,7 +370,7 @@ describe("an unattended run only its owner can fix", () => {
   it("starts a signed-out run once more on the backup the person chose, and fails it as before when there is none", async () => {
     const scopes: unknown[] = [];
     const h = harness({ limitBackup: (botId, scope) => { scopes.push(scope); return botId === "maus-1"; } });
-    const run = await h.start(h.routine("maus-1").id);
+    const run = await h.start((await h.routine("maus-1")).id);
     h.fail(run.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
     expect(scopes).toEqual(["signed-out"]);
     expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "failed", attention: "Starting again on the backup AI: this bot's AI is signed out" });
@@ -378,7 +378,7 @@ describe("an unattended run only its owner can fix", () => {
     await h.advance(20 * SECOND);
     expect(h.attempts).toEqual([run.threadId, run.threadId]);
 
-    const other = await h.start(h.routine("maus-2").id);
+    const other = await h.start((await h.routine("maus-2")).id);
     h.fail(other.threadId!, SIGNED_OUT, { setup: true, stopReason: "auth_required" });
     expect(h.run(other.id)).toMatchObject({ status: "failed", error: `${SIGN_IN_ACTION} The AI said: “${SIGNED_OUT}”` });
   });
@@ -386,12 +386,12 @@ describe("an unattended run only its owner can fix", () => {
   it("fails an out-of-credit refusal at once with what to do, and the trial credit says to sign in", async () => {
     const h = harness();
     const credits = "Your xAI account is out of credits (xAI says: \"Your team has run out of credits\"). Add credits with xAI, then run it again.";
-    const run = await h.start(h.routine("maus-1").id);
+    const run = await h.start((await h.routine("maus-1")).id);
     h.fail("thread-1", credits, { stopReason: "rpc_error" });
     expect(h.run(run.id)).toMatchObject({ status: "failed", error: credits });
     expect(h.failed[0]!.alert).toEqual({ detail: "This bot's AI account is out of credit. Add credit with the provider, or choose another AI for this bot." });
 
-    const trial = await h.start(h.routine("maus-2").id);
+    const trial = await h.start((await h.routine("maus-2")).id);
     h.fail(trial.threadId!, TRIAL_CREDIT_REFUSED.used_up, { setup: true, trialCredit: "used_up" });
     expect(h.run(trial.id)).toMatchObject({ status: "failed", error: TRIAL_CREDIT_REFUSED.used_up });
     expect(h.failed[1]!.alert).toEqual({ detail: "The trial Claude credit can't run this. Sign in with your own Claude or ChatGPT account, or add an API key." });
@@ -401,7 +401,7 @@ describe("an unattended run only its owner can fix", () => {
     const h = harness();
     const resetsAt = START + 2 * 3_600_000;
     const limit = "This Claude account has reached its 5-hour limit, which resets soon. Until then, switch this bot to another AI or Claude account.";
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     h.fail("thread-1", limit, { stopReason: "quota", limitResetsAt: resetsAt });
     expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", retryAt: resetsAt + MINUTE, threadId: "thread-1",
       attention: expect.stringMatching(/^Waiting for the AI's usage limit to reset; this run starts again at /),
@@ -425,8 +425,8 @@ describe("an unattended run only its owner can fix", () => {
   it("lets a recurring routine's next scheduled run do the work a usage limit stopped, when it comes within one interval of the reset", async () => {
     const h = harness();
     const limit = "This Claude account has reached its 5-hour limit, which resets soon. Until then, switch this bot to another AI or Claude account.";
-    const hourly = h.manager.create({ name: "Price check", prompt: "Check the price", botId: "maus-1", schedule: { type: "interval", everyMinutes: 60, anchorAt: START } });
-    const daily = h.manager.create({ name: "Brief", prompt: "Write the brief", botId: "maus-2", schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
+    const hourly = await h.manager.create({ name: "Price check", prompt: "Check the price", botId: "maus-1", schedule: { type: "interval", everyMinutes: 60, anchorAt: START } });
+    const daily = await h.manager.create({ name: "Brief", prompt: "Write the brief", botId: "maus-2", schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
     await h.advance(60 * MINUTE);
     const scheduled = [hourly, daily].map((routine) => h.runs().find((run) => run.routineId === routine.id)!);
     for (const run of scheduled) {
@@ -443,8 +443,8 @@ describe("an unattended run only its owner can fix", () => {
     const h = harness();
     const limit = "This Claude account has reached its 5-hour limit.";
     const resetsAt = START + 3 * 3_600_000;
-    const mondays = h.manager.create({ name: "Weekly plan", prompt: "Plan the week", botId: "maus-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
-    const once = h.manager.create({ name: "Reminder", prompt: "Remind me", botId: "maus-2", schedule: { type: "once", at: START + 30 * MINUTE } });
+    const mondays = await h.manager.create({ name: "Weekly plan", prompt: "Plan the week", botId: "maus-1", schedule: { type: "daily", time: "09:00", weekdays: [1] } });
+    const once = await h.manager.create({ name: "Reminder", prompt: "Remind me", botId: "maus-2", schedule: { type: "once", at: START + 30 * MINUTE } });
     await h.advance(30 * MINUTE);
     const oneTime = h.runs().find((run) => run.routineId === once.id)!;
     h.fail(oneTime.threadId!, limit, { stopReason: "quota", limitResetsAt: resetsAt });
@@ -454,7 +454,7 @@ describe("an unattended run only its owner can fix", () => {
     expect(weekly).toMatchObject({ status: "running", triggerSource: "schedule" });
     h.fail(weekly.threadId!, limit, { stopReason: "quota", limitResetsAt: resetsAt });
     expect(h.run(weekly.id)).toMatchObject({ status: "queued", retried: "usage_limit", retryAt: resetsAt + MINUTE });
-    const hourly = h.manager.create({ name: "Price check", prompt: "Check the price", botId: "maus-3", schedule: { type: "interval", everyMinutes: 60, anchorAt: START } });
+    const hourly = await h.manager.create({ name: "Price check", prompt: "Check the price", botId: "maus-3", schedule: { type: "interval", everyMinutes: 60, anchorAt: START } });
     const manual = await h.start(hourly.id);
     h.fail(manual.threadId!, limit, { stopReason: "quota", limitResetsAt: resetsAt });
     expect(h.run(manual.id)).toMatchObject({ status: "queued", retried: "usage_limit", retryAt: resetsAt + MINUTE });
@@ -475,10 +475,10 @@ describe("an unattended run only its owner can fix", () => {
 
   it("fails a usage limit with no reset time, or one too far off, and tells the owner", async () => {
     const h = harness();
-    const run = await h.start(h.routine("maus-1").id);
+    const run = await h.start((await h.routine("maus-1")).id);
     h.fail("thread-1", "You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)", { stopReason: "quota" });
     expect(h.run(run.id).status).toBe("failed");
-    const far = await h.start(h.routine("maus-2").id);
+    const far = await h.start((await h.routine("maus-2")).id);
     h.fail(far.threadId!, "This Claude account has reached its weekly limit.", { stopReason: "quota", limitResetsAt: START + 13 * 3_600_000 });
     expect(h.run(far.id).status).toBe("failed");
     const action = "This bot's AI reached its usage limit. Its routines work again once it resets, or choose another AI for this bot now.";
@@ -490,7 +490,7 @@ describe("an unattended run only its owner can fix", () => {
 describe("a run that OpenMausBot's shutdown cuts off", () => {
   it("stays running through the shutdown, and the next start picks it up once in its own thread", async () => {
     const h = harness();
-    const run = await h.start(h.routine().id);
+    const run = await h.start((await h.routine()).id);
     h.manager.close();
     h.event("thread-1", { type: "turn.completed", ok: true, stopReason: "cancelled" });
     h.fail("thread-1", "The engine stopped without saying why (stop reason: interrupted).", { stopReason: "interrupted" });
@@ -524,7 +524,7 @@ describe("weekRuns", () => {
 
   it("rides on each routine the list shows", async () => {
     const h = harness();
-    const routine = h.routine();
+    const routine = await h.routine();
     const run = await h.start(routine.id);
     h.complete(run.threadId!);
     expect(h.manager.listRoutines()[0]).toMatchObject({ id: routine.id, weekRuns: { ok: 1, total: 1 } });
@@ -537,7 +537,7 @@ describe("a coded engine error on a run", () => {
     for (const [said, coded] of [["Weekly limit reached.", true], ["x".repeat(500), false]] as const) {
       const h = harness();
       const limit = claudeLimitError(null, said, 0, "UTC");
-      const run = await h.start(h.routine().id);
+      const run = await h.start((await h.routine()).id);
       h.fail("thread-1", limit.message, { text: limit.text });
       const stored = h.run(run.id);
       expect(stored.error).toBe(limit.message.slice(0, 500));

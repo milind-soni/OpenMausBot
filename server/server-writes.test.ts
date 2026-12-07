@@ -30,7 +30,7 @@ describe("bots.json saves", () => {
     vi.mocked(fs.renameSync).mockClear();
   });
 
-  it("are compact, and skip an unchanged save without reading the file back", () => {
+  it("are compact, and skip an unchanged save without reading the file back", async () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Pepper" });
     expect(bots()).not.toContain("\n");
@@ -44,7 +44,7 @@ describe("bots.json saves", () => {
     expect(reads("bots.json")).toBe(before);
   });
 
-  it("land once per batch, and the file holds every change when the batch returns", () => {
+  it("land once per batch, and the file holds every change when the batch returns", async () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Pepper" });
     const writes = writesOf("bots.json");
@@ -65,7 +65,7 @@ describe("bots.json saves", () => {
     expect(task.usage).toMatchObject({ input: 10, output: 5, turns: 1 });
   });
 
-  it("write a permission change at once, even inside a batch", () => {
+  it("write a permission change at once, even inside a batch", async () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Pepper" });
     batchSaves(() => {
@@ -74,7 +74,7 @@ describe("bots.json saves", () => {
     });
   });
 
-  it("keep a change whose batched save failed, and the next save writes it", () => {
+  it("keep a change whose batched save failed, and the next save writes it", async () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Pepper" });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -96,7 +96,7 @@ describe("routines.json saves", () => {
   const event = (threadId: string, rest: Record<string, unknown>) =>
     ({ eventId: `e-${Math.random()}`, provider: "claudeAgent", threadId, turnId: "turn-1", createdAt: new Date().toISOString(), ...rest }) as unknown as RuntimeEvent;
 
-  const setup = () => {
+  const setup = async () => {
     const file = join(dir, "routines.json");
     const options = {
       file,
@@ -105,7 +105,7 @@ describe("routines.json saves", () => {
       startTurn: async () => {},
     };
     const manager = new RoutineManager(options);
-    const routine = manager.create({ name: "Morning", prompt: "Summarise.", botId: "bot-1", enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
+    const routine = await manager.create({ name: "Morning", prompt: "Summarise.", botId: "bot-1", enabled: false, schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 } });
     vi.mocked(fs.renameSync).mockClear();
     const restart = () => new RoutineManager({ ...options, startTurn: async () => {} }).listRuns()[0];
     const onDisk = () => JSON.parse(readFileSync(file, "utf8")).runs[0];
@@ -116,7 +116,7 @@ describe("routines.json saves", () => {
   afterEach(() => vi.useRealTimers());
 
   it("write a manual run three times, and a restart after any step reads the status that step left", async () => {
-    const { file, manager, routine, restart, onDisk, deliver } = setup();
+    const { file, manager, routine, restart, onDisk, deliver } = await setup();
 
     const run = manager.runNow(routine.id)!;
     expect(restart()).toMatchObject({ id: run.id, status: "queued" });
@@ -151,8 +151,8 @@ describe("routines.json saves", () => {
     };
     const manager = new RoutineManager(options);
     const schedule = { type: "interval" as const, everyMinutes: 5, anchorAt: now };
-    const first = manager.create({ name: "First", prompt: "One.", botId: "bot-1", schedule });
-    const second = manager.create({ name: "Second", prompt: "Two.", botId: "bot-1", schedule });
+    const first = await manager.create({ name: "First", prompt: "One.", botId: "bot-1", schedule });
+    const second = await manager.create({ name: "Second", prompt: "Two.", botId: "bot-1", schedule });
     now = Math.max(first.nextRunAt!, second.nextRunAt!) + 30_000;
     await manager.tick();
     const restart = new RoutineManager({ ...options, startTurn: async () => {} }).listRuns();
@@ -170,7 +170,7 @@ describe("routines.json saves", () => {
   });
 
   it("save a long run's progress once per window, so a crash loses at most that window", async () => {
-    const { manager, routine, restart, onDisk, deliver } = setup();
+    const { manager, routine, restart, onDisk, deliver } = await setup();
     manager.runNow(routine.id);
     await manager.tick();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -203,7 +203,7 @@ describe("routines.json saves", () => {
   });
 
   it("write waiting progress when the scheduler stops for a backup or a move, and at once from shutdown on", async () => {
-    const { manager, routine, onDisk, deliver } = setup();
+    const { manager, routine, onDisk, deliver } = await setup();
     manager.runNow(routine.id);
     await manager.tick();
     deliver({ type: "item.completed", itemType: "assistant_text", text: "Half way." });
@@ -218,7 +218,7 @@ describe("routines.json saves", () => {
   });
 
   it("retry failed progress writes before stopping for a backup or shutdown", async () => {
-    const { manager, routine, onDisk, deliver } = setup();
+    const { manager, routine, onDisk, deliver } = await setup();
     manager.runNow(routine.id);
     await manager.tick();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

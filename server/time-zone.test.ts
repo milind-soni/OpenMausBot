@@ -27,12 +27,12 @@ function manager(dataDir: string, now: () => number) {
 }
 
 describe("the zone a Cloud home tells time in", () => {
-  it("takes only IANA zone names the runtime knows", () => {
+  it("takes only IANA zone names the runtime knows", async () => {
     for (const zone of ["UTC", "Asia/Kolkata", "Europe/London", "America/Argentina/Buenos_Aires", "Etc/GMT+5"]) expect(knownTimeZone(zone), zone).toBe(zone);
     for (const bad of ["+05:30", "IST", "Mars/Olympus_Mons", "../etc/passwd", "Asia/Kolkata\n", "", 330, null, "A".repeat(70)]) expect(knownTimeZone(bad), String(bad)).toBeNull();
   });
 
-  it("saves the owner's zone, runs in it, and takes it back after a restart", () => {
+  it("saves the owner's zone, runs in it, and takes it back after a restart", async () => {
     const dataDir = tempDir();
     const env: NodeJS.ProcessEnv = {};
     expect(adoptSavedTimeZone(dataDir, env)).toBeNull();
@@ -47,7 +47,7 @@ describe("the zone a Cloud home tells time in", () => {
     expect(restarted.TZ).toBe("Asia/Kolkata");
   });
 
-  it("moves this process's clock: a local hour reads in the new zone at once", () => {
+  it("moves this process's clock: a local hour reads in the new zone at once", async () => {
     vi.stubEnv("TZ", "UTC");
     const at = Date.parse("2026-10-18T12:00:00Z");
     expect(new Date(at).getHours()).toBe(12);
@@ -56,18 +56,18 @@ describe("the zone a Cloud home tells time in", () => {
     expect(new Date(at).getMinutes()).toBe(30);
   });
 
-  it("moves a daily time and an interval kept to some hours with the zone, and leaves cron, one-time and plain intervals", () => {
+  it("moves a daily time and an interval kept to some hours with the zone, and leaves cron, one-time and plain intervals", async () => {
     vi.stubEnv("TZ", "UTC");
     const dataDir = tempDir();
     const now = Date.parse("2026-10-18T12:00:00Z");
     const routines = manager(dataDir, () => now);
     const base = { prompt: "Say the time", botId: "bot-1" };
-    const daily = routines.create({ ...base, name: "Daily", schedule: { type: "daily", time: "18:35", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
-    const office = routines.create({ ...base, name: "Office hours", schedule: { type: "interval", everyMinutes: 60, anchorAt: now, window: { start: "09:00", end: "17:00" } } });
-    const cron = routines.create({ ...base, name: "Cron", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "Europe/London" } });
-    const once = routines.create({ ...base, name: "Once", schedule: { type: "once", at: now + 3_600_000 } });
-    const plain = routines.create({ ...base, name: "Plain", schedule: { type: "interval", everyMinutes: 30, anchorAt: now } });
-    const paused = routines.create({ ...base, name: "Paused", enabled: false, schedule: { type: "daily", time: "07:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
+    const daily = await routines.create({ ...base, name: "Daily", schedule: { type: "daily", time: "18:35", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
+    const office = await routines.create({ ...base, name: "Office hours", schedule: { type: "interval", everyMinutes: 60, anchorAt: now, window: { start: "09:00", end: "17:00" } } });
+    const cron = await routines.create({ ...base, name: "Cron", schedule: { type: "cron", expression: "0 9 * * *", timeZone: "Europe/London" } });
+    const once = await routines.create({ ...base, name: "Once", schedule: { type: "once", at: now + 3_600_000 } });
+    const plain = await routines.create({ ...base, name: "Plain", schedule: { type: "interval", everyMinutes: 30, anchorAt: now } });
+    const paused = await routines.create({ ...base, name: "Paused", enabled: false, schedule: { type: "daily", time: "07:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
     const before = new Map(routines.listRoutines().map((routine) => [routine.id, routine.nextRunAt]));
     expect(before.get(daily.id)).toBe(Date.parse("2026-10-18T18:35:00Z"));
 

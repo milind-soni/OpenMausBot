@@ -36,9 +36,9 @@ async function installation() {
     images: { save: () => "" },
     defaultSelection: () => ({ instanceId: "claude", model: "default-model" }),
   };
-  const move = (bot: Record<string, unknown>) => {
+  const move = async (bot: Record<string, unknown>) => {
     const parsed = parseGrokExport(`Here you go:\n\`\`\`json\n${JSON.stringify({ format: GROK_EXPORT_FORMAT, version: 1, bots: [bot] })}\n\`\`\``);
-    const result = importer.importPackageDocument(grokMovePlan(parsed[0]!, { timeZone: "UTC" }).document, { trust: "file", mode: "add" }, deps);
+    const result = await importer.importPackageDocument(grokMovePlan(parsed[0]!, { timeZone: "UTC" }).document, { trust: "file", mode: "add" }, deps);
     if (result.alreadyAdded) throw new Error("unexpected");
     return result;
   };
@@ -66,7 +66,7 @@ const DESK = {
 describe("a moved Bot, through the real package path", () => {
   it("becomes a bot with nothing switched on and no grants, whatever its text says", async () => {
     const app = await installation();
-    const result = app.move(DESK);
+    const result = await app.move(DESK);
     const bot = app.store.bot(result.bots[0]!.id)!;
     expect(bot).toMatchObject({ name: "Desk", title: "Front desk", composio: false, connectorTools: {} });
     expect(bot.soul).toContain("Answer the door.");
@@ -91,8 +91,8 @@ describe("a moved Bot, through the real package path", () => {
 
   it("a second Bot with the same skill and routine names does not collide", async () => {
     const app = await installation();
-    const first = app.move(DESK);
-    const second = app.move({ ...DESK, name: "Lobby", apps: [] });
+    const first = await app.move(DESK);
+    const second = await app.move({ ...DESK, name: "Lobby", apps: [] });
     expect(first.section).not.toBe(second.section);
     expect(app.store.bots.filter((bot) => ["Desk", "Lobby"].includes(bot.name)).map((bot) => bot.name).sort()).toEqual(["Desk", "Lobby"]);
     expect(app.routines.listRoutines().map((routine) => routine.name).sort()).toEqual(["Desk: Open up", "Lobby: Open up"]);

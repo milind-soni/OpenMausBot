@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 /** A cloud bot's routine whose computer answers each wake from `wakes`, in order: a reason it did not start, or null. */
-function harness(wakes: Array<string | null | "hang">, everyMinutes = 60, schedule?: RoutineScheduleInput) {
+async function harness(wakes: Array<string | null | "hang">, everyMinutes = 60, schedule?: RoutineScheduleInput) {
   const dir = mkdtempSync(join(tmpdir(), "omb-wake-retry-"));
   dirs.push(dir);
   const world = { at: START, started: [] as string[], prepared: [] as string[] };
@@ -54,13 +54,13 @@ function harness(wakes: Array<string | null | "hang">, everyMinutes = 60, schedu
     runs: () => h.manager.listRuns(),
   };
   managers.push(h.manager);
-  const routine = h.manager.create({ name: "Out of hours", prompt: "Check the inbox", botId: "cloud-bot", schedule: schedule ?? { type: "interval", everyMinutes, anchorAt: START } });
+  const routine = await h.manager.create({ name: "Out of hours", prompt: "Check the inbox", botId: "cloud-bot", schedule: schedule ?? { type: "interval", everyMinutes, anchorAt: START } });
   return { ...h, routine, due: routine.nextRunAt! };
 }
 
 describe("a scheduled run whose cloud computer did not wake", () => {
   it("stays queued, says when it tries again, and starts on the second try", async () => {
-    const h = harness([RUN_COMPUTER_LINES.noWake, null]);
+    const h = await harness([RUN_COMPUTER_LINES.noWake, null]);
     await h.passAt(h.due);
     expect(h.world.started).toEqual([]);
     const [run] = h.runs();
@@ -79,7 +79,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
   });
 
   it("never starts the same occurrence twice: later passes leave it alone, and the next occurrence is a run of its own", async () => {
-    const h = harness([RUN_COMPUTER_LINES.noWake, null, null]);
+    const h = await harness([RUN_COMPUTER_LINES.noWake, null, null]);
     await h.passAt(h.due);
     await h.passAt(h.due + WAKE_RETRY_AFTER_MS[0]!);
     for (const later of [1, 10, 25]) await h.passAt(h.due + WAKE_RETRY_AFTER_MS[0]! + later * MINUTE);
@@ -93,7 +93,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
   });
 
   it("keeps its retry across a restart and starts it once", async () => {
-    const h = harness([RUN_COMPUTER_LINES.noWake, null]);
+    const h = await harness([RUN_COMPUTER_LINES.noWake, null]);
     await h.passAt(h.due);
     const [before] = h.runs();
     h.restart();
@@ -105,7 +105,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
   });
 
   it("tries three more times at most, then fails saying the next scheduled run tries again", async () => {
-    const h = harness([RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake]);
+    const h = await harness([RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake]);
     await h.passAt(h.due);
     for (const after of WAKE_RETRY_AFTER_MS) await h.passAt(h.due + after);
     expect(h.world.prepared).toHaveLength(4);
@@ -117,7 +117,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
 
   it("gives up before the next occurrence is due, which takes over", async () => {
     // Every 15 minutes: one retry fits before the next occurrence, a second would not.
-    const h = harness([RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, null], 15);
+    const h = await harness([RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, null], 15);
     await h.passAt(h.due);
     expect(h.runs()).toMatchObject([{ status: "queued", retryAt: h.due + WAKE_RETRY_AFTER_MS[0]! }]);
     await h.passAt(h.due + WAKE_RETRY_AFTER_MS[0]!);
@@ -128,7 +128,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
   });
 
   it("gives way when a retry is still waiting for its computer as the next occurrence comes due", async () => {
-    const h = harness([RUN_COMPUTER_LINES.noWake, "hang", null], 15);
+    const h = await harness([RUN_COMPUTER_LINES.noWake, "hang", null], 15);
     await h.passAt(h.due);
     const [first] = h.runs();
     await h.passAt(first!.retryAt!);
@@ -144,7 +144,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
   it("never queues a try outside an interval schedule's hours, and gives one up that comes due outside them", async () => {
     const window = { type: "interval", everyMinutes: 15, anchorAt: START, window: { start: "08:00", end: "09:00" } } as const;
     // Three tries from 08:45: 08:50 and 08:57 are inside the window, 09:05 would not be.
-    const h = harness([RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, null], 15, window);
+    const h = await harness([RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, null], 15, window);
     const last = START + 45 * MINUTE;
     await h.passAt(last);
     const [run] = h.runs().filter((candidate) => candidate.scheduledFor === last);
@@ -156,7 +156,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
     expect(h.manager.hasActiveRuns()).toBe(false);
 
     // A try queued inside the window whose pass only comes after it ends is given up, not left waiting for tomorrow.
-    const late = harness([RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, null], 15, window);
+    const late = await harness([RUN_COMPUTER_LINES.noWake, RUN_COMPUTER_LINES.noWake, null], 15, window);
     await late.passAt(last);
     await late.passAt(START + 50 * MINUTE);
     expect(late.runs().find((candidate) => candidate.scheduledFor === last)).toMatchObject({ status: "queued", retryAt: START + 57 * MINUTE });
@@ -168,7 +168,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
 
   it("tries a once-only routine's run again, though the routine turned itself off when the run was made", async () => {
     const at = START + 30 * MINUTE;
-    const h = harness([RUN_COMPUTER_LINES.noWake, null], 60, { type: "once", at });
+    const h = await harness([RUN_COMPUTER_LINES.noWake, null], 60, { type: "once", at });
     await h.passAt(at);
     expect(h.manager.listRoutines()[0]).toMatchObject({ enabled: false, nextRunAt: null });
     expect(h.runs()).toMatchObject([{ status: "queued", retryAt: at + WAKE_RETRY_AFTER_MS[0]!, wakeRetries: 1 }]);
@@ -178,7 +178,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
   });
 
   it("gives up a try left waiting while the server slept past the next occurrence, which then runs in its place", async () => {
-    const h = harness([RUN_COMPUTER_LINES.noWake, null, null], 60, { type: "cron", expression: "0 * * * *", timeZone: "UTC" });
+    const h = await harness([RUN_COMPUTER_LINES.noWake, null, null], 60, { type: "cron", expression: "0 * * * *", timeZone: "UTC" });
     await h.passAt(h.due);
     const [first] = h.runs();
     expect(first).toMatchObject({ status: "queued", wakeRetryUntil: h.due + 60 * MINUTE });
@@ -190,7 +190,7 @@ describe("a scheduled run whose cloud computer did not wake", () => {
 
   it("fails at once for any other reason it did not start: those are not tried again", async () => {
     for (const reason of [RUN_COMPUTER_LINES.noAnswer, RUN_COMPUTER_LINES.afterRestart, RUN_COMPUTER_LINES.wakeRefused]) {
-      const h = harness([reason, null]);
+      const h = await harness([reason, null]);
       await h.passAt(h.due);
       await h.passAt(h.due + 30 * MINUTE);
       expect(h.world.prepared).toHaveLength(1);
@@ -206,7 +206,7 @@ describe("whether a run that did not wake is tried again", () => {
   const every = { type: "interval", everyMinutes: 60, anchorAt: START } as const;
   const hourly = { enabled: true, nextRunAt: START + 60 * MINUTE, schedule: every };
 
-  it("is not for a run its schedule did not start, a paused routine, or a routine with no time left before the next occurrence", () => {
+  it("is not for a run its schedule did not start, a paused routine, or a routine with no time left before the next occurrence", async () => {
     expect(wakeRetry(run(), RUN_COMPUTER_LINES.noWake, undefined, START + 4 * MINUTE)).toBe(RUN_COMPUTER_LINES.noWake);
     expect(wakeRetry(run(), RUN_COMPUTER_LINES.noWake, { enabled: false, nextRunAt: null, schedule: every }, START + 4 * MINUTE)).toBe(RUN_COMPUTER_LINES.noWake);
     expect(wakeRetry(run(), RUN_COMPUTER_LINES.noWake, { enabled: true, nextRunAt: START + 9 * MINUTE, schedule: every }, START + 4 * MINUTE)).toBe(RUN_COMPUTER_LINES.noWake);
@@ -214,20 +214,20 @@ describe("whether a run that did not wake is tried again", () => {
     expect(wakeRetry({ ...run(), startedAt: START + MINUTE, retried: "restarted" as const }, RUN_COMPUTER_LINES.noWake, hourly, START + 4 * MINUTE)).toBe(RUN_COMPUTER_LINES.noWake);
   });
 
-  it("waits at least a short gap after a try that ended late", () => {
+  it("waits at least a short gap after a try that ended late", async () => {
     const late = run();
     expect(wakeRetry(late, RUN_COMPUTER_LINES.noWake, hourly, START + 30 * MINUTE)).toBe(true);
     expect(late).toMatchObject({ retryAt: START + 32 * MINUTE, wakeRetries: 1 });
   });
 
-  it("gives way to the next occurrence only while the run has not started since", () => {
+  it("gives way to the next occurrence only while the run has not started since", async () => {
     expect(waitsToWakeAgain({ status: "queued", wakeRetries: 1 })).toBe(true);
     expect(waitsToWakeAgain({ status: "queued" })).toBe(false);
     expect(waitsToWakeAgain({ status: "queued", wakeRetries: 1, startedAt: START + 5 * MINUTE, retried: "restarted" })).toBe(false);
     expect(waitsToWakeAgain({ status: "running", wakeRetries: 1, startedAt: START + 5 * MINUTE })).toBe(false);
   });
 
-  it("ends a once-only routine's tries without promising a next run, and bounds them by how late a missed run still starts", () => {
+  it("ends a once-only routine's tries without promising a next run, and bounds them by how late a missed run still starts", async () => {
     const onceOnly = { enabled: false, nextRunAt: null, schedule: { type: "once", at: START } } as const;
     const first = run();
     expect(wakeRetry(first, RUN_COMPUTER_LINES.noWake, onceOnly, START + 4 * MINUTE)).toBe(true);
