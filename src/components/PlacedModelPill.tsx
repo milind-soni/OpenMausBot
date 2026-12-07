@@ -22,6 +22,7 @@ import type { Typeahead } from "@/lib/menu-keys";
 import { choiceIsSelected, modelChoices, modelSelectionForPick } from "@/lib/model-choices";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
 import { ownSelection, placedSelection, placeOfBot, readPlaceModels, usePlaceModels } from "@/lib/place-models";
+import { ownServerName } from "@/lib/places-together";
 import { modelName, simpleModelMenu } from "@/lib/simple-model-menu";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store";
@@ -43,7 +44,7 @@ type Where = NonNullable<ReturnType<typeof placeOfBot>>;
 const FULL_WIDTH = 420, FULL_HEIGHT = 600, COMPACT_MODEL_COUNT = 5;
 
 export function PlacedModelPill({ bot, quiet = false }: { bot: Bot; quiet?: boolean }) {
-  const where = placeOfBot(bot.id);
+  const where = placeOfBot(bot.id, ownServerName(bot.id));
   const engines = usePlaceModels(where?.key ?? null, bot.threadId, Boolean(bot.busy));
   const current = currentTaskBot(bot);
   const model = current.modelSelection?.model ?? "";
