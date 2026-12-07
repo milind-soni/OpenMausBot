@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { cn } from "@/lib/cn";
 
 /** The height a page in the reply takes at `width`, from the heights the server measured before it was shown: exact at
@@ -30,62 +30,78 @@ export function useRowWidth(row: RefObject<HTMLElement | null>, on: boolean): nu
   return width;
 }
 
-/** How long a page of unknown size may take no room before its placeholder shows at the starting height. */
-export const FIT_SLOW_MS = 1_000;
+/** The transcript's scroller around a row. */
+const scrollerOf = (el: HTMLElement | null): HTMLElement | null => el?.closest<HTMLElement>(".glass-scroller") ?? null;
 
-/** True once `waiting` has held for FIT_SLOW_MS. */
-export function useFitSlow(waiting: boolean): boolean {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    if (!waiting) { setSlow(false); return; }
-    const timer = setTimeout(() => setSlow(true), FIT_SLOW_MS);
-    return () => clearTimeout(timer);
-  }, [waiting]);
-  return slow;
+/** Room beside the reply column for the open button, so it never covers the page. */
+const GUTTER_PX = 52;
+
+/** Whether the reply column has room at its end for the open button. */
+export function useFitGutter(row: RefObject<HTMLElement | null>, on: boolean): boolean {
+  const [room, setRoom] = useState(false);
+  useLayoutEffect(() => {
+    const el = row.current, scroller = scrollerOf(el);
+    if (!on || !el || !scroller) return;
+    const check = () => {
+      const box = el.getBoundingClientRect(), outer = scroller.getBoundingClientRect();
+      setRoom(outer.right - box.right >= GUTTER_PX);
+    };
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const sized = new ResizeObserver(check);
+    sized.observe(scroller);
+    sized.observe(el);
+    return () => sized.disconnect();
+  }, [row, on]);
+  return room;
 }
 
-/** How long a page stays hidden behind its placeholder waiting to say its size, before it is shown anyway. */
-export const FIT_REVEAL_MS = 1_200;
-/** A placeholder waits this long before it shows, so a page that loads fast never flashes one. */
-export const FIT_SKELETON_DELAY_MS = 150;
-
-/** Whether the page is shown: once its frame has said its height (or after FIT_REVEAL_MS), on the next frame, so the
- * page fades in at its final size and nothing under it moves. */
-export function useFitReveal(frameKey: string | undefined, sized: boolean, start: boolean): boolean {
-  const [shown, setShown] = useState(start);
-  const [forKey, setForKey] = useState(frameKey);
-  if (forKey !== frameKey) {
-    setForKey(frameKey);
-    if (!start) setShown(false);
-  }
-  useEffect(() => {
-    if (shown || !frameKey) return;
-    if (sized) {
-      const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setShown(true)) : undefined;
-      if (raf === undefined) setShown(true);
-      return () => { if (raf !== undefined) cancelAnimationFrame(raf); };
-    }
-    const timer = setTimeout(() => setShown(true), FIT_REVEAL_MS);
-    return () => clearTimeout(timer);
-  }, [shown, sized, frameKey]);
-  return shown;
+/** A row whose height changes while it sits above what the person is reading moves the transcript by as much, so the
+ * reading place stays put (the scroller turns the browser's own anchoring off). A following transcript is left to
+ * bottom-follow. */
+export function useHoldReadingPlace(row: RefObject<HTMLElement | null>, height: number): void {
+  const last = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const was = last.current;
+    last.current = height;
+    const el = row.current, scroller = scrollerOf(el);
+    if (was === null || was === height || !el || !scroller) return;
+    const box = el.getBoundingClientRect(), outer = scroller.getBoundingClientRect();
+    const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 2 + Math.max(0, height - was);
+    // Only a row that ends above the top of the view moves what is read; at the end, bottom-follow keeps the end.
+    if (atEnd || box.bottom > outer.top + 1) return;
+    scroller.scrollTop += height - was;
+  }, [row, height]);
 }
 
-/** A quiet block where the page will be, at its height: it shows after FIT_SKELETON_DELAY_MS and breathes with opacity
- * only (no layout or paint work), still under reduced motion. */
-export function FitSkeleton({ hidden }: { hidden: boolean }) {
-  const [late, setLate] = useState(false);
-  useEffect(() => {
-    if (hidden) return;
-    const timer = setTimeout(() => setLate(true), FIT_SKELETON_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [hidden]);
-  return (
-    <div data-page-skeleton aria-hidden="true"
-      className={cn("pointer-events-none absolute inset-0 rounded-xl bg-ink/[0.045] transition-opacity duration-200 motion-reduce:transition-none",
-        late && !hidden ? "opacity-100 animate-pulse motion-reduce:animate-none" : "opacity-0")} />
+/** A page whose size nothing knows is shown once its frame says it; a page that never says (its View never started
+ * talking) is shown at its starting height once it has loaded and drawn: three frames after its load, never on a clock. */
+export function afterLoadDrawn(then: () => void): () => void {
+  let raf = 0, left = 3, stopped = false;
+  const step = () => {
+    if (stopped) return;
+    if (--left <= 0) return then();
+    raf = requestAnimationFrame(step);
+  };
+  if (typeof requestAnimationFrame !== "function") { then(); return () => {}; }
+  raf = requestAnimationFrame(step);
+  return () => { stopped = true; cancelAnimationFrame(raf); };
+}
+
+/** A quiet block at the page's height while its frame is away (the pool lent its slot to a row in view); it is drawn
+ * again before it is scrolled to. Opacity only, still under reduced motion. */
+export function FitSkeleton() {
+  return <div data-page-skeleton aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl bg-ink/[0.045]" />;
+}
+
+/** The page's frame fades in as it goes in, once; opacity only, so the fade costs no layout. */
+export const FIT_FRAME = "transition-opacity duration-75 ease-out motion-reduce:transition-none";
+
+/** The open button: in the gutter beside the page when there is room; else over its corner, shown to the keyboard only
+ * (a click anywhere on the page opens it). 36 px to touch. */
+export function fitOpenClass(gutter: boolean): string {
+  return cn(
+    "absolute top-0 inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-secondary transition-opacity duration-150 hover:bg-ink/[0.06] hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus motion-reduce:transition-none",
+    gutter ? "-end-11 opacity-0 group-hover/fit:opacity-100 pointer-coarse:opacity-100" : "end-1 top-1 bg-composer/90 opacity-0 pointer-events-none focus-visible:pointer-events-auto",
   );
 }
-
-/** The page's frame fades in over its placeholder; opacity only, so the fade costs no layout. */
-export const FIT_FRAME = "transition-opacity duration-200 ease-out motion-reduce:transition-none";

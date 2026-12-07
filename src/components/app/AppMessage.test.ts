@@ -126,28 +126,68 @@ describe("a page in the reply (fit)", () => {
     expect(renderToStaticMarkup(view(row(htmlPayload())))).toContain("Page made by Pepper");
   });
 
-  it("with nothing knowing its size, goes in once at the size its frame says, or shows its placeholder if that is slow", async () => {
-    await mount(row(htmlPayload({ fit: true, height: undefined })));
-    await handshake();
+  it("with nothing knowing its size, goes in once at the size its frame says, with no step and no clock", async () => {
+    // In a browser the page's helper starts talking while the page parses, before its load: frames wait until then.
+    const raf = window.requestAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"], shouldAdvanceTime: true });
+    try {
+      await mount(row(htmlPayload({ fit: true, height: undefined })));
+      await handshake();
+      vi.stubGlobal("requestAnimationFrame", raf);
+      // However long a talking page takes to say its size (a reply still streaming), the row never steps to a placeholder.
+      await act(async () => {
+        frame().dispatchEvent(new Event("load"));
+        for (let i = 0; i < 5; i++) await new Promise((resolve) => raf(() => resolve(null)));
+        vi.advanceTimersByTime(10_000);
+      });
+    } finally { vi.useRealTimers(); }
     expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("0px");
+    expect(find("[data-page-frame]")!.hasAttribute("inert")).toBe(true);
+    expect(find("[data-page-skeleton]")).toBeNull();
     await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 240 } });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
     expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("240px");
     expect(find("[data-page-frame]")!.className).toContain("opacity-100");
+    expect(find("[data-page-frame]")!.hasAttribute("inert")).toBe(false);
   });
 
-  it("opens at the height measured for its width, then fades the page in at its size once the page says it", async () => {
+  it("a page whose View never starts talking goes in at its starting height once its frame has loaded and drawn", async () => {
+    await mount(row(htmlPayload({ fit: true, height: undefined })));
+    await act(async () => {
+      frame().dispatchEvent(new Event("load"));
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    });
+    expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("160px");
+    expect(find("[data-page-frame]")!.className).toContain("opacity-100");
+  });
+
+  it("opens at the height measured for its width and shows the page at once, with no placeholder before it", async () => {
     const measured = htmlPayload({ fit: true, height: undefined, heights: [[320, 300], [728, 256]] });
     expect(renderToStaticMarkup(view(row(measured)))).toContain("height:256px");
     await mount(row(measured));
-    await handshake();
     expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("256px");
-    expect(find("[data-page-frame]")!.className).toContain("opacity-0");
-    expect(find("[data-page-skeleton]")).not.toBeNull();
+    expect(find("[data-page-frame]")!.className).toContain("opacity-100");
+    expect(find("[data-page-skeleton]")).toBeNull();
+    await handshake();
     await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 256 } });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
     expect(find<HTMLElement>("[data-app-box]")!.style.height).toBe("256px");
     expect(find("[data-page-frame]")!.className).toContain("opacity-100");
+  });
+
+  it("opens bigger on a click in the page the person made, never on the page's own say, and gives the keyboard back to its open button", async () => {
+    await mount(row(htmlPayload({ fit: true, height: 300 })));
+    await handshake();
+    const open = { jsonrpc: "2.0", method: "mausbot/notifications/open", params: {} };
+    await fromView(open);
+    expect(find("[data-page-fullscreen]")).toBeNull();
+    await engage();
+    await fromView(open);
+    expect(document.querySelector("[data-page-fullscreen]")).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.querySelector("[data-page-fullscreen]")).toBeNull();
+    expect(document.activeElement).toBe(find("[data-page-open]"));
   });
 
   it("grows to the page's own height past the card's cap, opens again at it, and paints on the chat's background", async () => {
