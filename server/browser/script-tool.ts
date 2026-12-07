@@ -9,7 +9,7 @@
 import { Host, Runtime, type Json } from "psychoscript";
 
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
-import { PAGE_MOVED } from "../browser-tool-shape.ts";
+import { isPageChangeLine, PAGE_MOVED } from "../browser-tool-shape.ts";
 import { TRUNCATION_MARK } from "../mcp-trim.ts";
 import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
 
@@ -213,12 +213,18 @@ export const SCRIPT_CALLS = { chrome: CHROME_CALLS, agentBrowser: AGENT_BROWSER_
 export const LOAD_WAIT_MS = 10_000;
 /** Actions whose answer can say they moved the tab (both engines follow a navigation only to its first paint). */
 const MAY_NAVIGATE = new Set(["click", "fill", "type", "press", "select", "check", "hover"]);
+/** Actions that most often open a page: when their answer could not say what they did to it, they wait as well. */
+const OFTEN_NAVIGATE = new Set(["click", "fill", "press"]);
 /** agent-browser's history moves answer without saying where they went: they always wait. Chrome's wait for load. */
 const HISTORY = new Set(["back", "forward", "reload"]);
 
 /** The load wait an action that opened a page ends with, or null when it opened none. */
 function loadWaitAfter(name: string, parts: string[], chrome: boolean, timeoutMs: number): Call | null {
-  const moved = (MAY_NAVIGATE.has(name) && parts.some((part) => part.includes(PAGE_MOVED))) || (!chrome && HISTORY.has(name));
+  const said = parts.some((part) => part.includes(PAGE_MOVED));
+  // The engine reads the page before and after an action to say what changed; a read that failed, as one racing a
+  // slow navigation can, leaves no line at all, and a page may then still be loading.
+  const silent = !parts.some((part) => part.split("\n").some(isPageChangeLine));
+  const moved = (MAY_NAVIGATE.has(name) && said) || (OFTEN_NAVIGATE.has(name) && silent) || (!chrome && HISTORY.has(name));
   if (!moved) return null;
   return chrome ? tool("wait", { load: "load", timeoutMs }) : tool("wait_for_load", { state: "load", waitTimeoutMs: timeoutMs });
 }

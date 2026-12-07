@@ -52,12 +52,17 @@ const AB_REPLIES: Record<string, Reply> = {
   agent_browser_tab_list: ok("{\"data\":{\"tabs\":[{\"active\":true,\"tabId\":\"t1\",\"url\":\"about:blank\"}]},\"error\":null,\"success\":true}"),
 };
 
+/** Each engine ends an action's answer with what it did to the page (describePageChange). */
+const ACTIONS = new Set(["agent_browser_click", "agent_browser_fill", "agent_browser_type", "agent_browser_press", "agent_browser_select", "agent_browser_check", "agent_browser_uncheck", "agent_browser_hover"]);
+const STAYED = "The visible text of the page did not change.";
+
 function engine(chrome: boolean, replies: Record<string, Reply> = {}) {
   const calls: Array<[string, Record<string, unknown>]> = [];
   const known = { ...(chrome ? CHROME_REPLIES : AB_REPLIES), ...replies };
   const call = async (name: string, args: Record<string, unknown>) => {
     calls.push([name, args]);
-    const reply = known[name] ?? ok(chrome ? "Done." : "{\"data\":{},\"error\":null,\"success\":true}");
+    const plain = chrome ? "Done." : "{\"data\":{},\"error\":null,\"success\":true}";
+    const reply = known[name] ?? (ACTIONS.has(name) ? ok(plain, STAYED) : ok(plain));
     if (reply instanceof Error) throw reply;
     return typeof reply === "function" ? reply(args) : reply;
   };
@@ -213,7 +218,7 @@ describe("a script's page functions as each engine's tool calls", () => {
 
 describe("a script's failures", () => {
   it("throws a failed step into the program, which may catch it and go on", async () => {
-    const { run, calls } = engine(true, { agent_browser_click: (args) => (args.selector === "#missing" ? fail("No element matches #missing.") : ok("Clicked.")) });
+    const { run, calls } = engine(true, { agent_browser_click: (args) => (args.selector === "#missing" ? fail("No element matches #missing.") : ok("Clicked.", STAYED)) });
     const { result, text } = await run(`
       let caught = "";
       try { await page.click("#missing"); } catch (error) { caught = error.message; }
@@ -344,7 +349,7 @@ describe("a script's time", () => {
   it("runs one step at a time in the order asked, and finishes a step the program did not wait for", async () => {
     let inFlight = 0;
     let most = 0;
-    const slow = async () => { most = Math.max(most, ++inFlight); await sleep(30); inFlight--; return ok("Clicked."); };
+    const slow = async () => { most = Math.max(most, ++inFlight); await sleep(30); inFlight--; return ok("Clicked.", STAYED); };
     const { run, calls } = engine(true, { agent_browser_click: slow, agent_browser_hover: slow });
     const { result, text } = await run(`await Promise.all([page.click("#a"), page.hover("#b"), page.click("#c")]);\npage.click("#d");\nreturn "left one running";`);
     expect(result.isError).toBeUndefined();
@@ -471,6 +476,13 @@ describe("an action that opens a page", () => {
     await chrome.run(`await page.click("#go");\nawait page.fill("#name", "Ada");\nawait page.back();`, { view: false });
     // Chrome's navigate already waits for the load.
     expect(chrome.calls.map(([name]) => name)).toEqual(["agent_browser_click", "agent_browser_wait", "agent_browser_fill", "agent_browser_navigate"]);
+  });
+
+  it("waits too when a click, fill or press could not say what it did to the page, as when its read raced a slow navigation", async () => {
+    const silent = ok("{\"data\":{\"clicked\":\"#go\"},\"error\":null,\"success\":true}");
+    const { calls, run } = engine(false, { agent_browser_click: silent, agent_browser_hover: ok("{\"data\":{},\"error\":null,\"success\":true}") });
+    await run(`await page.click("#go");\nawait page.hover("#menu");`, { view: false });
+    expect(calls.map(([name]) => name)).toEqual(["agent_browser_click", "agent_browser_wait_for_load", "agent_browser_hover"]);
   });
 
   it("holds the wait to the time the script has left, and says a page still loading instead of failing the action", async () => {

@@ -269,7 +269,8 @@ describe("the runtime router", () => {
       expect(refused.isError, engine).toBe(true);
       expect(refused.content[0]!.text).toContain(`The script stopped at line 2: Step 2 (open) failed: ${REDDIT_REFUSAL}`);
       expect(refused.content[0]!.text).toMatch(/Steps: 1 click \d+ms, 2 open \d+ms \(failed\)\./u);
-      expect(reached().slice(before).map((call) => call.name)).toEqual(["agent_browser_click", "agent_browser_snapshot", ...(engine === "chrome" ? [] : ["agent_browser_get_url"])]);
+      // This engine's answer says nothing of what the click did to the page, so the click waits for a load as well.
+      expect(reached().slice(before).map((call) => call.name)).toEqual(["agent_browser_click", engine === "chrome" ? "agent_browser_wait" : "agent_browser_wait_for_load", "agent_browser_snapshot", ...(engine === "chrome" ? [] : ["agent_browser_get_url"])]);
 
       const vetted = await run(`await page.click("#vetted");`);
       expect(vetted.content[0]!.text).toContain("Step 1 (click) failed: That element is off limits.");

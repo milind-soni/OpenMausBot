@@ -158,6 +158,14 @@ export function sanitizeUrl(href: string): string {
 
 /** How an action's answer starts the line saying it moved the tab to another address. */
 export const PAGE_MOVED = "The page is now ";
+const PAGE_UNCHANGED = "The visible text of the page did not change.";
+const TEXT_APPEARED = "Text that appeared on the page: ";
+const TEXT_DISAPPEARED = "Text that disappeared: ";
+
+/** Whether `line` is describePageChange's: an action whose answer has none could not tell what it did to the page. */
+export function isPageChangeLine(line: string): boolean {
+  return [PAGE_MOVED, PAGE_UNCHANGED, TEXT_APPEARED, TEXT_DISAPPEARED].some((start) => line.startsWith(start));
+}
 
 export function describePageChange(before: PageState, after: PageState): string {
   if (after.url !== before.url) {
@@ -168,10 +176,10 @@ export function describePageChange(before: PageState, after: PageState): string 
   const added = linesOnlyIn(next, previous);
   const removed = linesOnlyIn(previous, next);
   const title = after.title !== before.title ? ` The title is now ${JSON.stringify(after.title)}.` : "";
-  if (!added.length && !removed.length) return `The visible text of the page did not change.${title}`;
+  if (!added.length && !removed.length) return `${PAGE_UNCHANGED}${title}`;
   return [
-    added.length ? `Text that appeared on the page: ${listLines(added)}.` : "",
-    removed.length ? `Text that disappeared: ${listLines(removed)}.` : "",
+    added.length ? `${TEXT_APPEARED}${listLines(added)}.` : "",
+    removed.length ? `${TEXT_DISAPPEARED}${listLines(removed)}.` : "",
   ].filter(Boolean).join(" ") + title;
 }
 
