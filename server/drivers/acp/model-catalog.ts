@@ -17,6 +17,13 @@ export interface AcpModelCatalog {
   readonly readBeganAt: number | undefined;
 }
 
+const readBeganAtByInstance = new Map<string, () => number | undefined>();
+
+/** When the model read under way for `instanceId` began, or else when its last read began. */
+export function modelReadBeganAt(instanceId: string): number | undefined {
+  return readBeganAtByInstance.get(instanceId)?.();
+}
+
 export function acpModelCatalog(input: {
   instanceId: string;
   fixed: ModelCatalog;
@@ -62,14 +69,16 @@ export function acpModelCatalog(input: {
     try { writeStartupModelCache(instanceId, models, { observedAt }); } catch {}
   };
 
+  const readBeganAt = () => current?.beganAt ?? lastBeganAt;
+  readBeganAtByInstance.set(instanceId, readBeganAt);
   return {
+    get readBeganAt() { return readBeganAt(); },
     get models() { return models; },
     set models(catalog) { models = catalog; },
     get accountModels() { return accountModels; },
     set accountModels(ids) { accountModels = ids; },
     get unconfirmed() { return Boolean(resolve) && !readFromEngine; },
     get unreadable() { return Boolean(resolve) && !readFromEngine ? problem : undefined; },
-    get readBeganAt() { return current?.beganAt ?? lastBeganAt; },
     refresh(fresh = false) {
       if (current && (current.fresh || !fresh)) return current.done;
       const next = { fresh, beganAt: Date.now(), done: (current?.done ?? Promise.resolve()).then(() => read(fresh)) };

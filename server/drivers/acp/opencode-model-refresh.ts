@@ -6,6 +6,7 @@ import { writeFileAtomic } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { modelReadHasFailed, readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
+import { modelReadBeganAt } from "./model-catalog.ts";
 import { declareOpenCodeModels } from "./opencode-typed-model.ts";
 
 export interface LiveModelList {
@@ -193,7 +194,7 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
 
   /** When the read under way in the catalog began, if it began before `seen` was taken. */
   const beganBefore = (seen: number) => {
-    const began = instance.modelReadBeganAt?.();
+    const began = modelReadBeganAt(instanceId);
     return began !== undefined && began < seen ? began : seen;
   };
 
