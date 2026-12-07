@@ -21,6 +21,17 @@ export function pathForFile(file: File): string {
   return window.ogb?.getPathForFile?.(file) ?? "";
 }
 
+/** Pending composer images as a preview queue, in chip order. */
+export function composerImagePreviews(items: readonly Attachment[]): PreviewImage[] {
+  return items.flatMap((attachment) => {
+    if (attachment.kind !== "image") return [];
+    const image = previewImage(attachment.path, attachment.name);
+    if (image) return [image];
+    if (attachment.previewUrl) return [{ src: attachment.previewUrl, name: attachment.name }];
+    return [];
+  });
+}
+
 const THREAD_PANEL = "[data-thread-panel]";
 
 // The open thread panel under a point, or null for the main view. The drop overlay covers the
@@ -63,6 +74,8 @@ export function ComposerAttachments({
 }) {
   const [dragging, setDragging] = useState(false);
   const [preview, setPreview] = useState<PreviewImage | null>(null);
+  const previewImages = composerImagePreviews(items);
+  const previewIndex = preview ? previewImages.findIndex((image) => image.src === preview.src) : -1;
   // dragenter/dragleave fire once per element crossed, so the overlay tracks depth.
   const depth = useRef(0);
   // A drop past the images the message can still take is left out with a notice.
@@ -235,7 +248,14 @@ export function ComposerAttachments({
           )}
         </div>
       )}
-      {preview && <LazyAttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
+      {preview && (
+        <LazyAttachmentPreviewDialog
+          image={preview}
+          images={previewImages.length > 1 ? previewImages : undefined}
+          initialIndex={previewIndex >= 0 ? previewIndex : 0}
+          onClose={() => setPreview(null)}
+        />
+      )}
     </>
   );
 }
