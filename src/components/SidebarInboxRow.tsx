@@ -1,7 +1,3 @@
-// The Inbox at the top of the sidebar, on every plan and with no account. Simple's desktop and rail have an icon beside
-// Search, with a dot while something waits; elsewhere it is a row shaped like a bot's row, with what is for the person
-// as its count, its name bold while there is activity they haven't read, and a dot while any bot is at work. Both stay
-// when nothing waits.
 import { Inbox } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -32,7 +28,12 @@ function useInboxEntry(onOpened?: () => void) {
   return { count, activity, shown, label, open, toggle };
 }
 
-export function SidebarInboxButton({ className, running }: { className: string; running: boolean }) {
+export function SidebarInboxButton({ className, running, corner = false }: {
+  className: string;
+  running: boolean;
+  /** The framed window's 26px corner button: its dots sit at its edge, clear of the icon. */
+  corner?: boolean;
+}) {
   const entry = useInboxEntry();
   if (!entry) return null;
   const { count, activity, shown, label, open, toggle } = entry;
@@ -40,8 +41,8 @@ export function SidebarInboxButton({ className, running }: { className: string; 
     <button type="button" data-sidebar-inbox={count} data-inbox-activity={activity ? "" : undefined} aria-label={label} title={label} aria-pressed={open} onClick={toggle}
       className={cn("relative", className, open && "bg-ink/[0.06] text-ink")}>
       <Inbox size={16} aria-hidden="true" />
-      {(count > 0 || activity) && <span aria-hidden="true" data-inbox-count={count > 0 ? shown : undefined} className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-accent" />}
-      {running && <span data-inbox-running="" aria-hidden="true" className="absolute bottom-1 end-1 size-2 rounded-full border-[1.5px] border-panel bg-success" />}
+      {(count > 0 || activity) && <span aria-hidden="true" data-inbox-count={count > 0 ? shown : undefined} className={cn("absolute size-1.5 rounded-full ring-[1.5px] ring-panel", corner ? "end-0.5 top-0.5" : "end-1.5 top-1.5", count > 0 ? "bg-warning" : "bg-accent")} />}
+      {running && <span data-inbox-running="" aria-hidden="true" className={cn("absolute size-2 rounded-full border-[1.5px] border-panel bg-success", corner ? "bottom-0.5 end-0.5" : "bottom-1 end-1")} />}
     </button>
   );
 }

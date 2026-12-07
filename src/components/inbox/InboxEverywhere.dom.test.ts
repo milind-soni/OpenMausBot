@@ -112,6 +112,7 @@ describe("the Inbox row", () => {
     expect(inboxButton()!.getAttribute("aria-label")).toBe("Inbox, 1 waiting");
     expect(document.querySelector("[data-inbox-count]")?.getAttribute("data-inbox-count")).toBe("1");
     expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("");
+    expect(document.querySelector("[data-inbox-count]")!.className.split(" "), "waiting on you, as the row's count").toContain("bg-warning");
     setInboxView(placeView([]));
     await mount(createElement(SidebarInboxButton, { className: "size-9", running: false }));
     expect(document.querySelector("[data-inbox-count]")).toBeNull();
@@ -123,6 +124,17 @@ describe("the Inbox row", () => {
     await mount(createElement(SidebarInboxButton, { className: "size-9", running: true }));
     expect(document.querySelector("[data-inbox-running]")).not.toBeNull();
     expect(document.querySelector("[data-inbox-count]")).toBeNull();
+  });
+
+  it("sets both dots at the edge of the framed window's 26px corner button, clear of its icon", async () => {
+    setInboxView(placeView([approval]));
+    await mount(createElement(SidebarInboxButton, { className: "size-[26px]", running: true, corner: true }));
+    const count = document.querySelector("[data-inbox-count]")!.className.split(" ");
+    expect(count).toEqual(expect.arrayContaining(["end-0.5", "top-0.5", "ring-[1.5px]", "ring-panel"]));
+    expect(count).not.toContain("end-1.5");
+    const running = document.querySelector("[data-inbox-running]")!.className.split(" ");
+    expect(running).toEqual(expect.arrayContaining(["bottom-0.5", "end-0.5"]));
+    expect(running).not.toContain("bottom-1");
   });
 
   it("is a tile with the same count among the avatars", async () => {
