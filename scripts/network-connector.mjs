@@ -6,9 +6,9 @@
 // Security: it connects only to a site in its own `allow` list, which the team's IT can narrow at any time; the Cloud
 // can ask for anything, so its word is never taken.
 import { lookup } from "node:dns/promises";
-import { chmodSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -20,6 +20,8 @@ const LINK_REMOVED = 4003;
 /** This program's own code for a link whose Cloud left too much unread (see MAX_UNSENT). */
 const LINK_UNREAD = 1008;
 const CONNECT_MS = 10_000, PING_MS = 20_000, SILENT_MS = 60_000, ASLEEP_MS = 150_000, BACKOFF_MAX_MS = 60_000;
+/** Links this program ended itself whose connection is not closed yet: past this many it stops instead of dialling. */
+export const MAX_LINGERING = 3;
 /** What may wait to go to a Cloud that isn't reading it, past which the program stops rather than hold more: bytes, plus
  * MESSAGE_COST for each message (a short answer costs the runtime far more than its bytes). Honest traffic stays below
  * it: each stream's bytes wait for the Cloud's room, so at most a window per stream is unsent. */
@@ -43,8 +45,9 @@ export function unsentMeter(limit = MAX_UNSENT) {
 }
 
 const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
-/** A host the Cloud sent, safe to print: control and non-ASCII characters escaped, and never longer than a name. */
-export const shown = (text) => String(text).slice(0, 253).replace(/[^\x20-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+/** Text the Cloud sent (a host, a name, an error), safe to print: control and non-ASCII characters escaped, and never
+ * longer than `max` (a name's length unless said) once escaped. */
+export const shown = (text, max = 253) => String(text).slice(0, max).replace(/[^\x20-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`).slice(0, max);
 const stop = (line) => { console.error(line); process.exit(1); };
 
 /** Where `target` may be connected under the config's `allow` list: the host as matched for a listed name or address (an
@@ -68,7 +71,7 @@ export async function acceptTarget(allow, target, connectTo = connect, resolve =
   const to = await allowed(allow, { host, port }, resolve);
   if (!to) { log(`refused ${shown(host)}:${port}: not in this connector's allow list`); return { refused: "not-allowed" }; }
   return new Promise((done) => {
-    const socket = connectTo({ host: to, port });
+    const socket = connectTo({ host: to, port, allowHalfOpen: true });
     const timer = setTimeout(() => { socket.destroy(); done({ failed: "timeout" }); }, CONNECT_MS);
     socket.once("connect", () => { clearTimeout(timer); log(`open ${shown(host)}:${port}`); done({ socket }); });
     socket.once("error", (error) => { clearTimeout(timer); log(`failed ${shown(host)}:${port}: ${error.code ?? error.message}`); done({ failed: error.code === "ECONNREFUSED" ? "refused" : "unreachable" }); });
@@ -79,21 +82,42 @@ async function enrol(cloud, code) {
   // Never followed elsewhere: a redirect would carry the code to wherever it points.
   const response = await fetch(`${cloud}/api/network-connectors/enrol`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }), redirect: "manual" });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) stop(body.error ?? `The Cloud answered ${response.status}.`);
+  if (!response.ok) stop(body.error !== undefined ? shown(body.error, 500) : `The Cloud answered ${response.status}.`);
   return body;
 }
 
+/** Writes the config with its secret: to a new file only its owner can read, which then takes the old one's place, so
+ * the secret is never in a file with wider permissions, even for a moment. */
+export function saveConfig(file, config) {
+  const temp = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`);
+  try {
+    rmSync(temp, { force: true });
+    writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    stop(`Could not save ${file}: ${error.code ?? error.message}`);
+  }
+}
+
+let lingering = 0;
+/** Links this program ended itself (silence, unread answers) whose connection has not closed yet. */
+export const lingeringLinks = () => lingering;
+
 /** One link to the Cloud until it ends; resolves with its close code. */
-function link(config) {
+export function link(config, { silentMs = SILENT_MS, pingMs = PING_MS } = {}) {
   return new Promise((done) => {
     const url = `${config.cloud.replace(/^http/, "ws")}/api/network-connectors/${config.id}/link`;
     const ws = new WebSocket(url, { headers: { "x-omb-connector-secret": config.secret } });
     ws.binaryType = "arraybuffer";
-    let heard = Date.now(), opened = false, over = false;
+    let heard = Date.now(), opened = false, over = false, closed = false, counted = false;
     const fits = unsentMeter();
     const end = (code) => {
       if (over) return;
       over = true;
+      // Ended here before its connection closed: the runtime's WebSocket has no way to drop one whose close the Cloud
+      // never reads, so it is counted until it does close, and main() stops rather than keep piling them up.
+      if (!closed) { counted = true; lingering += 1; }
       clearInterval(timer);
       mux.close();
       done({ code, opened });
@@ -106,12 +130,12 @@ function link(config) {
     };
     const mux = createLinkMux({ send, accept: (target) => acceptTarget(config.allow, target) });
     const timer = setInterval(() => {
-      if (Date.now() - heard > SILENT_MS) { ws.close(); end(1006); return; }
+      if (Date.now() - heard > silentMs) { ws.close(); end(1006); return; }
       send(JSON.stringify({ t: "ping" }));
-    }, PING_MS);
+    }, pingMs);
     ws.onopen = () => {
       opened = true;
-      log(`connected to ${config.cloud} as "${config.name}"`);
+      log(`connected to ${config.cloud} as "${shown(config.name)}"`);
       send(JSON.stringify({ t: "about", reaches: config.allow, version: VERSION }));
     };
     ws.onmessage = (event) => {
@@ -121,7 +145,11 @@ function link(config) {
       mux.receive(Buffer.from(event.data));
     };
     ws.onerror = () => {};
-    ws.onclose = (event) => end(event.code);
+    ws.onclose = (event) => {
+      closed = true;
+      if (counted) { counted = false; lingering -= 1; }
+      end(event.code);
+    };
   });
 }
 
@@ -142,10 +170,8 @@ export async function main(argv = process.argv.slice(2)) {
     if (!cloud.startsWith("https://") && !/^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(cloud)) stop("Give your Cloud's https address: --cloud https://…");
     const enrolled = await enrol(cloud, values.code);
     config = { cloud, id: enrolled.id, secret: enrolled.secret, name: enrolled.name, allow: enrolled.sites };
-    writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    // `mode` applies only to a new file: one that was already there is narrowed too, since it now holds the secret.
-    if (process.platform !== "win32") chmodSync(file, 0o600);
-    log(`enrolled as "${config.name}"; saved ${file}. Edit its "allow" list to narrow what this connector reaches.`);
+    saveConfig(file, config);
+    log(`enrolled as "${shown(config.name)}"; saved ${file}. Edit its "allow" list to narrow what this connector reaches.`);
   }
   if (!config?.id || !config.secret) stop("Not enrolled yet: run with --cloud and --code from Team admin.");
   config.allow = (config.allow ?? []).map((raw) => parseNetworkSite(String(raw))).filter(Boolean).map(formatNetworkSite);
@@ -158,6 +184,7 @@ export async function main(argv = process.argv.slice(2)) {
     // each one (and what waits in it) open here: the program stops instead, and its service manager starts it afresh.
     if (ended.code === LINK_UNREAD) stop("The Cloud kept asking without reading this connector's answers, so it stopped rather than hold them. Start it again to reconnect.");
     if (!ended.opened && await refused(config)) stop("The Cloud refused this connector: it was removed, or its secret changed. Ask an admin for a new code.");
+    if (lingeringLinks() > MAX_LINGERING) stop("Earlier links to the Cloud never finished closing, so it stopped rather than keep them all open. Start it again to reconnect.");
     if (ended.code === LINK_ASLEEP) { log("the Cloud is asleep; trying again in a few minutes"); await new Promise((resolve) => setTimeout(resolve, ASLEEP_MS)); wait = 2_000; continue; }
     if (ended.opened) wait = 2_000;
     log(`link ended (${ended.code}); trying again in ${Math.round(wait / 1000)} s`);
