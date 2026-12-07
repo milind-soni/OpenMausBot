@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const fixture = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@/state/api", () => ({ api: fixture.api }));
 
-import { openExternalLink, safeHttpUrl } from "./app-links";
+import { openExternalLink, safeHttpUrl, teamAdminPage, teamPeoplePage } from "./app-links";
 
 describe("safeHttpUrl", () => {
   it("answers only a web address, so a server cannot hand the page a javascript: link", () => {
@@ -52,5 +52,28 @@ describe("opening a link from the desktop app", () => {
     for (const url of ["https://example.com/", `${LINK}data.csv`, `${LINK}?period=1`, "not a url"]) await openExternalLink(url);
     expect(fixture.api).not.toHaveBeenCalled();
     expect(opened).toEqual(["https://example.com/", `${LINK}data.csv`, `${LINK}?period=1`, "not a url"]);
+  });
+});
+
+describe("a link the server supplies", () => {
+  it("is not built from a Cloud address that is not a web address", () => {
+    for (const cloudPage of ["javascript:alert(1)", "data:text/html,<script></script>", "not a url"]) {
+      expect(teamPeoplePage({ id: "team-1", cloudPage })).toBeNull();
+      expect(teamAdminPage({ id: "team-1", cloudPage })).toBeNull();
+    }
+    expect(teamPeoplePage({ id: "team 1", cloudPage: "https://cloud.example/cloud/" })).toBe("https://cloud.example/cloud/team/team%201/people?do=invite");
+    expect(teamAdminPage({ id: "team-1", cloudPage: "https://cloud.example/cloud" })).toBe("https://cloud.example/cloud/team/team-1");
+  });
+
+  it("is not handed to window.open in a browser unless it is a web address", async () => {
+    const opened = vi.fn();
+    vi.stubGlobal("window", { open: opened });
+
+    await openExternalLink("javascript:alert(1)");
+    await openExternalLink("data:text/html,<script></script>");
+    await openExternalLink("https://example.com/key");
+
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveBeenCalledWith("https://example.com/key", "_blank", "noopener,noreferrer");
   });
 });

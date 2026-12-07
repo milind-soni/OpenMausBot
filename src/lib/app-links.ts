@@ -17,11 +17,17 @@ export const CLOUD_PLAN_URL = "https://cloud.openmausbot.com/cloud";
 export const TEAM_PEOPLE_PAGES = { invite: "people?do=invite", seats: "people?do=seats" } as const;
 /** `cloudPage`: the Admin's Cloud pages for this team's Cloud (`<admin origin>/cloud`), sent by the server. */
 export function teamPeoplePage(team: { id: string; cloudPage?: string } | null | undefined, open: keyof typeof TEAM_PEOPLE_PAGES = "invite"): string | null {
-  return team?.cloudPage ? `${team.cloudPage}/team/${encodeURIComponent(team.id)}/${TEAM_PEOPLE_PAGES[open]}` : null;
+  const base = serverBase(team?.cloudPage);
+  return base ? `${base}/team/${encodeURIComponent(team.id)}/${TEAM_PEOPLE_PAGES[open]}` : null;
 }
 /** The team's admin pages on MausBot Cloud: people, apps, usage, rules and settings. */
 export function teamAdminPage(team: { id: string; cloudPage?: string } | null | undefined): string | null {
-  return team?.cloudPage ? `${team.cloudPage}/team/${encodeURIComponent(team.id)}` : null;
+  const base = serverBase(team?.cloudPage);
+  return base ? `${base}/team/${encodeURIComponent(team.id)}` : null;
+}
+/** A server-supplied base address, kept as the server wrote it but only when it is a web address. */
+function serverBase(value: string | undefined): string | null {
+  return value && safeHttpUrl(value) ? value.replace(/\/+$/, "") : null;
 }
 export function withSource(url: string, source: string): string {
   const target = new URL(url);
@@ -64,7 +70,9 @@ export async function openExternalLink(url: string): Promise<void> {
     await window.ogb.openExternal(ownerPageId(url) ? await ownerPageOnce(url) : url);
     return;
   }
-  window.open(url, "_blank", "noopener,noreferrer");
+  // In a browser nothing checks this for us: the main process refuses a non-web address, `window.open` does not.
+  const safe = safeHttpUrl(url);
+  if (safe) window.open(safe, "_blank", "noopener,noreferrer");
 }
 
 /** An owner-only page's link, `/api/published-pages/<id>/`, opens only where the owner is signed in, and the system browser
