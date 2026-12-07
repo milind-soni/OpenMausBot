@@ -5,29 +5,70 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { loadMessageVideo } from "../AttachmentGallery";
 import { PREVIEW_ZOOM_MAX, wheelPixels, zoomAtPoint, type PreviewZoom } from "../preview-zoom";
-import { claimPlayer, mediaKey, readPlayback, rememberPlayback } from "./media-item";
+import { ensureVideo, lastStill, useVideoEntry } from "./media-element";
+import { mediaKey } from "./media-item";
 import type { MediaSurfaceProps } from "./media-surface";
 
 const FITTED: PreviewZoom = { scale: 1, x: 0, y: 0 };
 const STEP_ZOOM = 2.5;
+const SWIPE_PX = 56;
 
 /** The default surface of the media tab: an image you can zoom and pan, or a clip that carries on where it was. */
-export function MediaViewer({ item, full }: MediaSurfaceProps) {
+export function MediaViewer({ item, full, onNavigate, controller }: MediaSurfaceProps) {
   return item.kind === "image"
-    ? <ImageStage key={item.image.src} src={item.image.src} name={item.image.name} full={full} />
-    : <VideoStage key={mediaKey(item)} item={item} />;
+    ? <ImageStage key={item.image.src} src={item.image.src} name={item.image.name} full={full} onNavigate={onNavigate} />
+    : <VideoStage key={mediaKey(item)} item={item} active={controller.active} mountVideo={controller.mountVideo} />;
 }
 
-/** Zoom keeps the point under the pointer still; drag pans once zoomed; double click or Z toggles a close look. */
-export function ImageStage({ src, name, full }: { src: string; name: string; full: boolean }) {
+/** True when the browser already holds this picture, so it can be drawn in the first frame instead of fading in. */
+function cached(src: string): boolean {
+  if (typeof Image !== "function") return false;
+  const probe = new Image();
+  probe.src = src;
+  return probe.complete && probe.naturalWidth > 0;
+}
+
+/** Keeps a zoomed picture covering the stage (or centred where it is smaller), so it can never be dragged away. */
+export function clampZoom(zoom: PreviewZoom, img: HTMLElement | null, stage: HTMLElement | null): PreviewZoom {
+  if (zoom.scale <= 1 || !img || !stage) return FITTED;
+  const axis = (position: number, size: number, room: number, offset: number) => (size <= room
+    ? (room - size) / 2 - offset
+    : Math.min(-offset, Math.max(room - offset - size, position))) || 0;
+  return {
+    scale: zoom.scale,
+    x: axis(zoom.x, img.offsetWidth * zoom.scale, stage.clientWidth, img.offsetLeft),
+    y: axis(zoom.y, img.offsetHeight * zoom.scale, stage.clientHeight, img.offsetTop),
+  };
+}
+
+type Gesture =
+  | { kind: "pan"; id: number; x: number; y: number; from: PreviewZoom }
+  | { kind: "pinch"; distance: number; mid: { x: number; y: number }; from: PreviewZoom }
+  | { kind: "swipe"; id: number; x: number; y: number };
+
+/** Zoom keeps the point under the pointer (or between two fingers) still; drag pans once zoomed, held inside the stage;
+ * double click or Z toggles a close look; a sideways swipe at fit steps through the message's pictures. */
+export function ImageStage({ src, name, full, onNavigate }: { src: string; name: string; full: boolean; onNavigate?: (step: -1 | 1) => void }) {
   const stage = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLImageElement>(null);
-  const [zoom, setZoom] = useState(FITTED);
-  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const [zoom, setZoomRaw] = useState(FITTED);
+  // A picture the chat already showed paints in the first frame; only a new one fades in.
+  const [state, setState] = useState<"loading" | "ready" | "failed">(() => cached(src) ? "ready" : "loading");
+  const fades = useRef(state === "loading");
   const [attempt, setAttempt] = useState(0);
-  const drag = useRef<{ id: number; x: number; y: number; from: PreviewZoom } | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [swipe, setSwipe] = useState(0);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<Gesture | null>(null);
+  const setZoom = useCallback((next: PreviewZoom | ((current: PreviewZoom) => PreviewZoom)) => {
+    setZoomRaw((current) => clampZoom(typeof next === "function" ? next(current) : next, picture.current, stage.current));
+  }, []);
   // A new stage size (beside <-> full) refits: the old offsets were for the old box.
-  useLayoutEffect(() => setZoom(FITTED), [full]);
+  useLayoutEffect(() => setZoomRaw(FITTED), [full]);
+  useLayoutEffect(() => {
+    const img = picture.current;
+    if (img?.complete && img.naturalWidth > 0) setState("ready");
+  }, [src, attempt]);
 
   const pointIn = useCallback((clientX: number, clientY: number) => {
     const area = stage.current!.getBoundingClientRect();
@@ -38,7 +79,7 @@ export function ImageStage({ src, name, full }: { src: string; name: string; ful
   useEffect(() => {
     const area = stage.current;
     if (!area) return;
-    // React's wheel listener is passive; this one must stop the page (and pinch) zooming instead.
+    // React's wheel listener is passive; this one must stop the page (and trackpad pinch) zooming instead.
     const onWheel = (event: WheelEvent) => {
       if (!picture.current) return;
       event.preventDefault();
@@ -48,33 +89,79 @@ export function ImageStage({ src, name, full }: { src: string; name: string; ful
     };
     area.addEventListener("wheel", onWheel, { passive: false });
     return () => area.removeEventListener("wheel", onWheel);
-  }, [pointIn]);
+  }, [pointIn, setZoom]);
 
+  const scaleAround = (from: PreviewZoom, scale: number, at: { x: number; y: number }, to = at): PreviewZoom => {
+    const next = Math.min(PREVIEW_ZOOM_MAX, Math.max(1, scale));
+    if (next === 1) return FITTED;
+    const ratio = next / from.scale;
+    return { scale: next, x: to.x - (at.x - from.x) * ratio, y: to.y - (at.y - from.y) * ratio };
+  };
   const zoomTo = (scale: number, point?: { x: number; y: number }) => {
     const img = picture.current;
     if (!img) return;
     const at = point ?? { x: img.offsetWidth / 2, y: img.offsetHeight / 2 };
-    setZoom((current) => {
-      const next = Math.min(PREVIEW_ZOOM_MAX, Math.max(1, scale));
-      if (next === 1) return FITTED;
-      const ratio = next / current.scale;
-      return { scale: next, x: at.x - (at.x - current.x) * ratio, y: at.y - (at.y - current.y) * ratio };
-    });
+    setZoom((current) => scaleAround(current, scale, at));
   };
 
+  const pinchOf = () => {
+    const [a, b] = [...pointers.current.values()];
+    return { distance: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  };
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (zoom.scale === 1 || event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, from: zoom };
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (!picture.current) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.current.size === 2) {
+      const { distance, mid } = pinchOf();
+      gesture.current = { kind: "pinch", distance, mid: pointIn(mid.x, mid.y), from: zoom };
+      setSwipe(0);
+      setMoving(true);
+    } else if (pointers.current.size === 1) {
+      if (zoom.scale > 1) { gesture.current = { kind: "pan", id: event.pointerId, x: event.clientX, y: event.clientY, from: zoom }; setMoving(true); }
+      else if (event.pointerType !== "mouse" && onNavigate) gesture.current = { kind: "swipe", id: event.pointerId, x: event.clientX, y: event.clientY };
+    }
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const from = drag.current;
-    if (!from || from.id !== event.pointerId) return;
-    setZoom({ ...from.from, x: from.from.x + event.clientX - from.x, y: from.from.y + event.clientY - from.y });
+    if (!pointers.current.has(event.pointerId)) return;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const now = gesture.current;
+    if (!now) return;
+    if (now.kind === "pinch" && pointers.current.size >= 2) {
+      const { distance, mid } = pinchOf();
+      setZoom(scaleAround(now.from, now.from.scale * distance / now.distance, now.mid, pointIn(mid.x, mid.y)));
+    } else if (now.kind === "pan" && now.id === event.pointerId) {
+      setZoom({ ...now.from, x: now.from.x + event.clientX - now.x, y: now.from.y + event.clientY - now.y });
+    } else if (now.kind === "swipe" && now.id === event.pointerId) {
+      setSwipe(event.clientX - now.x);
+    }
   };
-  const endDrag = () => { drag.current = null; };
+  const endPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const now = gesture.current;
+    const at = pointers.current.get(event.pointerId);
+    pointers.current.delete(event.pointerId);
+    if (now?.kind === "swipe" && now.id === event.pointerId && at) {
+      const dx = at.x - now.x, dy = at.y - now.y;
+      setSwipe(0);
+      gesture.current = null;
+      if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) onNavigate?.(dx < 0 ? 1 : -1);
+      return;
+    }
+    if (now?.kind === "pinch" && pointers.current.size === 1) {
+      // One finger stays down: it carries on panning from here.
+      const [[id, point]] = [...pointers.current.entries()];
+      setZoomRaw((current) => {
+        gesture.current = current.scale > 1 ? { kind: "pan", id, x: point.x, y: point.y, from: current } : null;
+        return current.scale < 1.05 ? FITTED : current;
+      });
+      return;
+    }
+    if (pointers.current.size === 0) { gesture.current = null; setMoving(false); }
+  };
 
-  const style: CSSProperties | undefined = zoom.scale === 1 ? undefined
+  const style: CSSProperties | undefined = zoom.scale === 1
+    ? (swipe ? { transform: `translateX(${swipe}px)` } : undefined)
     : { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`, transformOrigin: "0 0" };
 
   return (
@@ -93,8 +180,8 @@ export function ImageStage({ src, name, full }: { src: string; name: string; ful
       onDoubleClick={(event) => zoomTo(zoom.scale > 1 ? 1 : STEP_ZOOM, pointIn(event.clientX, event.clientY))}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
+      onPointerUp={endPointer}
+      onPointerCancel={endPointer}
       className={cn(
         "relative flex size-full min-h-0 touch-none select-none items-center justify-center overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60",
         zoom.scale > 1 ? "cursor-grab active:cursor-grabbing" : "cursor-zoom-in",
@@ -109,7 +196,7 @@ export function ImageStage({ src, name, full }: { src: string; name: string; ful
         <div role="alert" className="flex flex-col items-center gap-3 text-ink-secondary">
           <ImageOff size={30} />
           <span className="text-[13px]">{t("attach.imageFailed")}</span>
-          <button type="button" className="ui-button inline-flex items-center gap-1.5 text-[12px]" onClick={() => { setState("loading"); setAttempt((n) => n + 1); }}>
+          <button type="button" className="ui-button inline-flex items-center gap-1.5 text-[12px]" onClick={() => { fades.current = true; setState("loading"); setAttempt((n) => n + 1); }}>
             <RotateCcw size={13} /> {t("chat.retry")}
           </button>
         </div>
@@ -120,15 +207,18 @@ export function ImageStage({ src, name, full }: { src: string; name: string; ful
           src={src}
           alt={name}
           draggable={false}
-          decoding="async"
+          decoding={state === "ready" ? "sync" : "async"}
           fetchPriority="high"
           onLoad={() => setState("ready")}
           onError={() => setState("failed")}
           style={style}
           className={cn(
-            "block max-h-full max-w-full object-contain transition-opacity duration-150 motion-reduce:transition-none",
+            "block max-h-full max-w-full object-contain",
+            fades.current && "transition-opacity duration-150 motion-reduce:transition-none",
             state === "ready" ? "opacity-100" : "opacity-0",
-            drag.current ? "" : "will-change-transform",
+            // Only while a gesture runs: a resting picture stays crisp at every zoom.
+            moving && "will-change-transform",
+            !moving && swipe === 0 && zoom.scale === 1 && "transition-transform duration-200 motion-reduce:transition-none",
           )}
         />
       )}
@@ -141,94 +231,49 @@ export function ImageStage({ src, name, full }: { src: string; name: string; ful
   );
 }
 
-/** A clip loads its first frame at once (metadata only), seeks to where it was in the chat and plays on if it was
- * playing. Its place is remembered on pause, on every few seconds of play and when it leaves, so the next copy (inline,
- * beside, full) takes over from there. */
-function VideoStage({ item }: { item: Extract<MediaSurfaceProps["item"], { kind: "video" }> }) {
+/** The clip's one <video> (media-element.ts) moved into this stage: a clip playing in the chat keeps playing here from
+ * the same frame, with no second download. Until it is in, the frame it left on (or the poster) shows. */
+function VideoStage({ item, active, mountVideo }: {
+  item: Extract<MediaSurfaceProps["item"], { kind: "video" }>;
+  active: boolean;
+  mountVideo: (container: HTMLElement) => () => void;
+}) {
   const key = mediaKey(item);
-  const [source, setSource] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const entry = useVideoEntry(key);
+  const slot = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
-  const video = useRef<HTMLVideoElement>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let made: string | null = null;
-    setError("");
-    loadMessageVideo(item.file, item.message, controller.signal).then((loaded) => {
-      if (controller.signal.aborted) return;
-      made = typeof loaded === "string" ? null : URL.createObjectURL(loaded);
-      setSource(made ?? (loaded as string));
-    }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : t("attach.videoUnavailable"));
-    });
-    return () => {
-      controller.abort();
-      if (made) URL.revokeObjectURL(made);
-    };
-  }, [item.file, item.message, attempt]);
+  useLayoutEffect(() => {
+    if (!active || !slot.current) return;
+    ensureVideo(key, item.file, item.message, loadMessageVideo);
+    return mountVideo(slot.current);
+  }, [key, item.file, item.message, active, mountVideo, attempt]);
 
-  useEffect(() => {
-    const element = video.current;
-    if (!element || !source) return;
-    const release = claimPlayer(key, element);
-    const save = () => rememberPlayback(key, { time: element.currentTime, playing: !element.paused && !element.ended });
-    let last = 0;
-    const onTime = () => { if (Math.abs(element.currentTime - last) >= 1) { last = element.currentTime; save(); } };
-    element.addEventListener("pause", save);
-    element.addEventListener("play", save);
-    element.addEventListener("seeked", save);
-    element.addEventListener("timeupdate", onTime);
-    return () => {
-      save();
-      element.removeEventListener("pause", save);
-      element.removeEventListener("play", save);
-      element.removeEventListener("seeked", save);
-      element.removeEventListener("timeupdate", onTime);
-      release();
-    };
-  }, [key, source]);
-
-  const resume = () => {
-    const element = video.current;
-    const at = readPlayback(key);
-    if (!element || !at) return;
-    if (at.time > 0 && at.time < (element.duration || Infinity)) element.currentTime = at.time;
-    if (at.playing) void element.play().catch(() => undefined);
-  };
-
-  if (error) {
+  const still = lastStill(key) ?? item.poster;
+  if (entry?.status === "error") {
     return (
       <div role="alert" data-media-stage="video" className="flex size-full flex-col items-center justify-center gap-3 p-4 text-center text-ink-secondary">
         <Film size={28} />
-        <span className="text-[13px]">{error}</span>
-        <button type="button" className="ui-button inline-flex items-center gap-1.5 text-[12px]" onClick={() => setAttempt((n) => n + 1)}>
-          <RotateCcw size={13} /> {t("chat.retry")}
-        </button>
+        <span className="text-[13px]">{entry.error}</span>
+        {entry.undecodable && entry.source ? (
+          <a href={entry.source} download={item.file.name} className="ui-button inline-flex items-center gap-1.5 text-[12px]">{t("attach.download")}</a>
+        ) : !entry.tooLarge && (
+          <button type="button" className="ui-button inline-flex items-center gap-1.5 text-[12px]" onClick={() => setAttempt((n) => n + 1)}>
+            <RotateCcw size={13} /> {t("chat.retry")}
+          </button>
+        )}
       </div>
     );
   }
   return (
-    <div data-media-stage="video" className="relative flex size-full min-h-0 items-center justify-center bg-black">
-      {!source && (
+    <div data-media-stage="video" className="relative flex size-full min-h-0 items-center justify-center overflow-hidden bg-black">
+      {still && <img src={still} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain" />}
+      {entry?.status !== "ready" && !still && (
         <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-[13px] text-white/70">
           <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" /> {t("attach.videoLoading")}
         </div>
       )}
-      {source && (
-        <video
-          ref={video}
-          src={source}
-          poster={item.poster}
-          controls
-          playsInline
-          preload="metadata"
-          aria-label={t("attach.previewVideo", { name: item.file.name })}
-          onLoadedMetadata={resume}
-          onError={() => setError(t("attach.videoUnavailable"))}
-          className="block max-h-full max-w-full outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-        />
-      )}
+      <div ref={slot} className="relative flex size-full min-h-0 items-center justify-center" />
     </div>
   );
 }

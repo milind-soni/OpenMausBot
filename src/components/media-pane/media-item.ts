@@ -34,22 +34,3 @@ export function readPlayback(key: string): Playback | undefined {
 export function forgetPlayback(): void {
   playback.clear();
 }
-
-/** The one clip playing in the pane pauses the same clip inline, and the other way round: two copies never talk over each
- * other. A clip announces itself when it starts; every other copy with the same key pauses. */
-const players = new Map<string, Set<HTMLVideoElement>>();
-
-export function claimPlayer(key: string, video: HTMLVideoElement): () => void {
-  let set = players.get(key);
-  if (!set) players.set(key, set = new Set());
-  set.add(video);
-  const onPlay = () => {
-    for (const other of players.get(key) ?? []) if (other !== video && !other.paused) other.pause();
-  };
-  video.addEventListener("play", onPlay);
-  return () => {
-    video.removeEventListener("play", onPlay);
-    set.delete(video);
-    if (!set.size) players.delete(key);
-  };
-}
