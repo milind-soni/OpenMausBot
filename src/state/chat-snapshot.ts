@@ -37,3 +37,24 @@ export async function readChatSnapshot(current: () => Pick<AppState, "selectedId
   noteSnapshotTails(snapshot.bots.filter((bot) => shortHeld(bot)));
   return snapshot;
 }
+
+export interface PeripheralSnapshotLoad<Key extends string = string> {
+  key: Key;
+  load: () => Promise<void>;
+}
+
+export function normalizeSnapshotFailure(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+export async function loadSnapshotBoundary<Key extends string>(
+  loadChat: () => Promise<void>,
+  peripherals: readonly PeripheralSnapshotLoad<Key>[],
+  onPeripheralFailure: (part: PeripheralSnapshotLoad<Key>, error: Error) => void,
+): Promise<boolean> {
+  const chat = Promise.resolve().then(loadChat);
+  for (const part of peripherals) {
+    void Promise.resolve().then(part.load).catch((error) => onPeripheralFailure(part, normalizeSnapshotFailure(error)));
+  }
+  return chat.then(() => true, () => false);
+}

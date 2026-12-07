@@ -50,3 +50,15 @@ export function takeFirstSnapshot(path: string): Promise<Body | null> | null {
 export function dropFirstSnapshot(): void {
   started = null;
 }
+
+/** Opens the live events once the started snapshot is in: from its cursor after `apply` has applied it, from nowhere
+ * (a stream that asks for a snapshot) when there is none, it has no cursor, or it could not be applied. */
+export function openAfterFirstSnapshot(alive: () => boolean, apply: () => Promise<boolean>, open: (since: string | null) => void): void {
+  const cursor = firstSnapshotCursor();
+  if (!cursor) return open(null);
+  void cursor.then(async (at) => {
+    if (!alive()) return;
+    if (at === null) dropFirstSnapshot();
+    open(at !== null && await apply() ? at : null);
+  });
+}
