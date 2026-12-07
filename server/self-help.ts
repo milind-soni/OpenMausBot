@@ -17,7 +17,9 @@ export function guideRoutes(guide: string | null): string | null {
 
 const PAGE_NAME = /^[a-z0-9-]+\.md$/;
 const ASKING = new Set(["what", "does", "where", "when", "which", "here", "there", "work", "works", "with", "this", "that", "from", "your", "have", "they", "their", "about", "should", "would", "could", "app"]);
-const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 3 && !ASKING.has(word));
+/** The routes table's own short names, kept though most short words are not. */
+const SHORT = new Set(["cli", "mcp", "vps"]);
+const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => (word.length > 3 || SHORT.has(word)) && !ASKING.has(word));
 const sameWord = (a: string, b: string) => a === b || a === `${b}s` || b === `${a}s`;
 const hits = (wanted: readonly string[], text: string) => {
   const have = words(text);

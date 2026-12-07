@@ -66,6 +66,12 @@ describe("about with a topic", () => {
     expect(routedPages(routes)).toEqual(expect.arrayContaining(["team-incidents.md", "image-generation.md", "meeting-notes.md", "byo-vps.md"]));
   });
 
+  it("keeps the short names the routes table uses", () => {
+    expect(routePage(routes, "VPS")).toBe("deploy-vps.md");
+    expect(routePage(routes, "mcp")).toBe("custom-mcp-servers.md");
+    expect(routePage(routes, "the CLI")).not.toBeNull();
+  });
+
   it("gives the opening of a matching section too long to pass on whole", () => {
     const page = `# Memory\nIntro.\n\n## Memory upkeep\nUpkeep tidies memory each night.\n\n${"Upkeep detail. ".repeat(600)}\n\n## Other\nUnrelated.`;
     const text = pageParts(page, "memory upkeep");
