@@ -66,6 +66,7 @@ describe("configuration boundaries", () => {
     expect(parseStoredConfig({ features: { teamBoard: true, threadTabs: true } }).features).toEqual({ threadTabs: true });
     expect(parseStoredConfig({ features: { allPlaces: true } }).features).toEqual({ allPlaces: true });
     expect(parseStoredConfig({ features: { placesWorkTogether: true } }).features).toEqual({ placesWorkTogether: true });
+    expect(parseStoredConfig({ features: { ownWorkers: true } }).features).toEqual({ ownWorkers: true });
     expect(parseConfigPatch({ features: { teamBoard: false } }).features).toEqual({});
   });
 

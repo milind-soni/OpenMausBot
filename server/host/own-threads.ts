@@ -23,6 +23,8 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
   modelName(selection: ModelSelection): string;
   /** Why an engine can't run now and how the person connects it (engine-hints.ts). */
   hint(instanceId: string): EngineHint;
+  /** Why the person this conversation acts for may not use `selection` (a Team Cloud tier), where workers pick their own models. */
+  tier?(threadId: string, selection: ModelSelection): string | null;
   /** Engines whose saved settings could not be read. */
   broken?(): ReadonlyArray<{ name: string; hint: EngineHint }>;
   /** The engines with a local model the Other engine offers listed there only, and the line that says where else it runs. */
@@ -37,7 +39,9 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
     const givesWay = deps.givesWay(selection, bot.modelSelection);
     return givesWay && `${deps.modelName(selection)} can't run now: ${givesWay === "signed-out" ? "it is signed out" : "its engine is unavailable"}.`;
   };
-  const refusal = (selection: ModelSelection, bot: BotRecord): string | null => deps.proposalRefusal(selection, bot) ?? cannotRun(selection, bot);
+  const tier = (selection: ModelSelection, threadId: string | undefined): string | null => threadId === undefined || !deps.tier ? null : deps.tier(threadId, selection);
+  const refusal = (selection: ModelSelection, bot: BotRecord, threadId?: string): string | null =>
+    deps.proposalRefusal(selection, bot) ?? tier(selection, threadId) ?? cannotRun(selection, bot);
   return {
     own,
     refusal,
@@ -90,7 +94,7 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
       if (!bot) return null;
       const current = deps.current(botId, threadId) ?? bot.modelSelection;
       const listed: { engines: readonly MenuEngine[]; also?: string } = deps.localOnce?.(deps.registry.instances()) ?? { engines: deps.registry.instances() };
-      const menu = modelMenu({ engines: listed.engines, current, pinned: [bot.modelSelection], refusal: (selection) => refusal(selection, bot),
+      const menu = modelMenu({ engines: listed.engines, current, pinned: [bot.modelSelection], refusal: (selection) => refusal(selection, bot, threadId),
         down: (engine) => deps.givesWay({ instanceId: engine.instanceId, model: engine.models.default }, bot.modelSelection) === "unavailable" ? deps.hint(engine.instanceId) : null,
         signedOut: (engine) => deps.givesWay({ instanceId: engine.instanceId, model: engine.models.default }, bot.modelSelection) === "signed-out" ? deps.hint(engine.instanceId) : null,
         broken: deps.broken?.() ?? [], search });

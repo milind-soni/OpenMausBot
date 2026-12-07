@@ -36,8 +36,8 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
     ? { asker, helper: { botId: bot.id, name: bot.name, color: bot.color }, threadId: ref.threadId, ...(handoff ? { id: handoff.id, sentAt: message.at, ...(ended ? { endedAt: handoff.at } : {}) } : {}) }
     : null;
   const exchangeLabel = bot ? t("chat.handoffExchange.open", { name: bot.name }) : "";
-  return (
-    <HandoffReply message={message} threadId={threadId}>
+  const workerReason = handoff && asker?.botId === ref.botId ? tool.output?.trim() : undefined;
+  const row = (
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
       {exchange ? (
         <button
@@ -67,6 +67,15 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
       )}
       {message.handoff && <HandoffStatusChip line={message.handoff} />}
       </span>
+  );
+  return (
+    <HandoffReply message={message} threadId={threadId}>
+      {workerReason ? (
+        <span className="flex min-w-0 max-w-full flex-col items-start gap-1">
+          {row}
+          <span data-worker-reason className="max-w-[min(38rem,100%)] truncate px-3 text-[12px] text-ink-secondary" title={workerReason}>{workerReason}</span>
+        </span>
+      ) : row}
     </HandoffReply>
   );
 }

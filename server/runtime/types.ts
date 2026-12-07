@@ -249,6 +249,8 @@ export interface EnqueueRequest {
   fanOut?: string;
   /** A new thread of the requester's own bot (tree.ts ownThread): the requesting turn is not an ancestor it refuses. */
   ownThread?: boolean;
+  /** With ownThread: a worker opening its own worker (features.ownWorkers), within this request's depth and budget. */
+  worker?: true;
 }
 
 export type EnqueueResult =
@@ -321,6 +323,9 @@ export interface EnvelopeNames {
   askTool?: string;
   /** The bot that gave the answer the turn carries, when a bot did (`answeredBy`). */
   answerer?: string;
+  /** The assignee is a worker its requester opened on itself to report back: its brief is all of its job. A coordinator
+   * may open workers of its own; a leaf opens none. */
+  worker?: "coordinator" | "leaf";
 }
 
 /** What the runtime needs from the server. No method may throw into the runtime: a throw is logged and read as "not now". */

@@ -16,6 +16,7 @@ import { conversationLanguage, serverLine } from "../server-lines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { answerableInWords } from "./ask-cards.ts";
 import { sentRow } from "./handoff-sent.ts";
+import { workerNotAsked } from "./own-workers.ts";
 
 export interface QuestionRoutingDeps {
   store: Pick<Store, "bot" | "tasks" | "messagesFor" | "patchMessage" | "appendMessage" | "taskByThread">;
@@ -59,8 +60,10 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
 
   /** At Full access a question asked with an ask tool in work handed on, which the person started, is answered at once
    * with this instead of a card; undefined shows the card. What only the person can give still reaches them, and so
-   * does every question in work an outside event started or in work that runs in their private chat. */
+   * does every question in work an outside event started or in work that runs in their private chat. A bot's own worker
+   * asks nobody at any level: its question goes back in its report. */
   function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string }): string | undefined {
+    if (store.taskByThread(input.botId, input.threadId)?.ownWorker) return workerNotAsked(store.bot(input.botId)?.name ?? "your requester");
     if (input.level !== "full" || personOnly(input.question)) return undefined;
     const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
     const requester = node?.parentId ? deps.node(node.parentId) : undefined;

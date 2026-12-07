@@ -415,13 +415,13 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     await w.host.release(awaited.node.id, { ok: true, text: "done" });
   });
 
-  it("lets a bot hand work to a new thread of its own only as an own thread, and every other way back stays refused", async () => {
+  it("lets a bot hand work to a new thread of its own only as an own thread, a worker open its own, and every other way back stays refused", async () => {
     const helping: Script = (node) => node.threadId.startsWith("chief-helper") || node.botId === "builder" ? "hold" : undefined;
     const w = world(helping);
     const helper: RoomAddress = { botId: "chief", threadId: "chief-helper-1" };
-    const own = (source: RoomAddress, parentId: string | undefined, target: RoomAddress, text = "Review the diff") => {
+    const own = (source: RoomAddress, parentId: string | undefined, target: RoomAddress, text = "Review the diff", worker = true) => {
       if (!parentId) begun(w, source, "gen-1");
-      return w.coordinator.enqueue(source, "gen-1", parentId, target, text, { ownThread: true });
+      return w.coordinator.enqueue(source, "gen-1", parentId, target, text, { ownThread: true, ...(worker ? { worker: true as const } : {}) });
     };
     expect(() => send(w, chief, "gen-1", undefined, helper, "Review the diff")).toThrow("Cannot assign work back to an ancestor; results return automatically");
     expect(() => own(chief, undefined, chief)).toThrow(/back to an ancestor/);
@@ -429,13 +429,21 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     send(w, chief, "gen-1", undefined, builder, "Build it");
     const first = own(chief, undefined, helper);
     expect(first).toMatchObject({ duplicate: false, node: { botId: "chief", threadId: "chief-helper-1", parentId: "gen-1", status: "queued" } });
-    expect(own(chief, undefined, { botId: "chief", threadId: "chief-helper-2" }).duplicate).toBe(false);
+    const sibling = { botId: "chief", threadId: "chief-helper-2" };
+    const second = own(chief, undefined, sibling, "Review the docs").node;
     w.coordinator.tick();
-    expect(() => own(helper, first.node.id, { botId: "chief", threadId: "chief-helper-3" })).toThrow(/back to an ancestor/);
+    expect(() => own(helper, first.node.id, { botId: "chief", threadId: "chief-helper-3" }, "Review the diff", false)).toThrow(/back to an ancestor/);
+    const nested = own(helper, first.node.id, { botId: "chief", threadId: "chief-helper-3" }).node;
+    expect(nested).toMatchObject({ rootId: "gen-1", parentId: first.node.id });
+    expect(() => own(helper, first.node.id, chief)).toThrow(/back to an ancestor/);
     const work = w.coordinator.children("gen-1").find(child => child.botId === "builder")!;
     expect(() => own(builder, work.id, { botId: "chief", threadId: "chief-helper-4" })).toThrow(/back to an ancestor/);
-    await w.host.release(first.node.id, { ok: true, text: "Looks right" });
-    expect(own(chief, undefined, { botId: "chief", threadId: "chief-helper-5" }).duplicate).toBe(false);
+    expect(w.coordinator.stopHandoff(first.node.id)).toBe("stopped");
+    expect(w.coordinator.node(nested.id)?.status).toBe("cancelled");
+    expect(w.coordinator.node(second.id)?.status).toBe("running");
+    expect(() => own(chief, undefined, { botId: "chief", threadId: "chief-helper-5" })).toThrow(/stopped/);
+    expect(own(sibling, second.id, { botId: "chief", threadId: "chief-helper-6" }).node.parentId).toBe(second.id);
+    await w.host.release(second.id, { ok: true, text: "Looks right" });
   });
 
   it("refuses a second assignment to a teammate that completed one, unless it is rework", async () => {

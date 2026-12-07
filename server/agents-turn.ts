@@ -6,6 +6,8 @@ import { AGENTS_PROXY_ENV } from "./agents-bridge-switch.ts";
 import { roleToolEnv } from "./chief-level.ts";
 import { TOOLS_OFF_ENV } from "../shared/tool-groups.ts";
 import type { TeammateSkillsMode } from "./config-switches.ts";
+import { OWN_WORKER_THREAD_ENV, OWN_WORKERS_ENV } from "./drivers/agents-own-workers.ts";
+import type { WorkerRole } from "./host/own-workers.ts";
 
 /** The facts of a conversation that decide its agents tools. A settings change may change them; a turn never does. */
 export interface AgentsConversation {
@@ -17,10 +19,12 @@ export interface AgentsConversation {
   teamComputer: boolean;
   /** Only bots or automation drive it (`botDrivenConversation`): no turn in it is a person's own message to pick a computer for. */
   botDriven?: boolean;
+  /** A worker its bot opened on itself: a coordinator may open its own, a leaf hands nothing on. */
+  worker?: WorkerRole;
   /** `x`: a research credential is held (a treg key or a plan's); `research`: research works for it too; `appHosting`:
    * the plan's included app hosting reaches this server; `teammateSkills`: the server's setting, "off" leaving the
    * Chief's teammates action out. */
-  host: { skillAuthoring: boolean; skillBurger?: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; speech?: boolean; x: boolean; research: boolean; imageGeneration: boolean; videoGeneration?: boolean; meetings?: boolean; appHosting?: boolean; localVm: boolean; board?: boolean; teammateSkills?: TeammateSkillsMode };
+  host: { skillAuthoring: boolean; skillBurger?: boolean; sharedComputers: boolean; cloudHome: boolean; team: boolean; voiceNotes: boolean; speech?: boolean; x: boolean; research: boolean; imageGeneration: boolean; videoGeneration?: boolean; meetings?: boolean; appHosting?: boolean; localVm: boolean; board?: boolean; teammateSkills?: TeammateSkillsMode; ownWorkers?: boolean };
 }
 
 /** What one turn may do. Its bearer carries this to the harness, which checks it on every call. */
@@ -61,6 +65,8 @@ export function agentsServerEnv(conversation: AgentsConversation, turn: AgentsTu
     OMB_COMPUTER_SELECTION: flag(!conversation.room && bot.computer !== "off" && !conversation.teamComputer && !conversation.botDriven),
     OMB_LOCAL_VM: flag(host.localVm),
     [TOOLS_OFF_ENV]: (bot.toolsOff ?? []).join(","),
+    ...(host.ownWorkers && !conversation.room && (!conversation.botDriven || conversation.worker === "coordinator") ? { [OWN_WORKERS_ENV]: "1" } : {}),
+    ...(conversation.worker === "leaf" || (conversation.worker === "coordinator" && !host.ownWorkers) ? { [OWN_WORKER_THREAD_ENV]: "1" } : {}),
   };
 }
 

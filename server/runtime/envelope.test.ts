@@ -31,6 +31,23 @@ describe("composeEnvelope: assignment with person lineage", () => {
     expect(envelope).toContain("This is your task, sent on Milind's behalf: do it with your own tools and permissions.");
   });
 
+  it("gives a bot's own worker its brief as the whole task, with no other part of the person's request and nobody to ask", () => {
+    for (const level of ["full", "auto"] as const) {
+      const worker = composeEnvelope(assignment({ level, levelSource: "own" }), { ...names, requester: "Chief (you)", askTool: "ask_user", worker: "leaf" });
+      expect(worker).not.toContain("Ship the CSV export and push it");
+      expect(worker).not.toContain("ask_user");
+      expect(opening(worker)).toContain("Your brief below is the whole of this task, a part you split off Milind's request: do only what it asks, with your own tools and permissions.");
+      expect(opening(worker)).toContain("Open no other worker and hand nothing on. Ask Milind nothing: if you truly cannot go on, end with `NEEDS INPUT:`, the question and `Default:` your pick; @Chief (you) answers and you carry on here.");
+      expect(worker).toContain("Brief from @Chief (you):\nAdd a CSV export to the reports page and push the branch.");
+    }
+  });
+
+  it("lets a coordinator split its brief across workers of its own, and only them", () => {
+    const coordinator = composeEnvelope(assignment({ level: "auto", levelSource: "own" }), { ...names, requester: "Chief (you)", worker: "coordinator" });
+    expect(opening(coordinator)).toContain("You may split this brief across workers of your own (start_thread with report_back) and answer their questions; hand nothing to anyone else. Ask Milind nothing:");
+    expect(opening(coordinator)).not.toContain("Open no other worker");
+  });
+
   it("states the level, where it came from, and that nothing it allows needs confirmation", () => {
     expect(envelope).toContain("Your level for this is Auto, passed down from the Chief: nothing it allows needs confirmation.");
     expect(composeEnvelope(assignment({ level: "edits", levelSource: "own" }), names))

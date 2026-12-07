@@ -90,6 +90,18 @@ describe("ThreadChip", () => {
     expect(sent({ name: "Scout" })).not.toContain("server English");
   });
 
+  it("shows why a bot picked a worker's model under the row it opened on itself, beside its status, and on no teammate's row", () => {
+    const why = "Fake · Haiku, low: A fast model fits a long log.";
+    const opened: Message = { id: "opened", role: "bot", kind: "activity", at: 3, from: { botId: "scout", name: "Scout", color: "green" },
+      tool: { name: "Opened thread #QA PR 245", ok: true, output: why }, threadRef: { botId: "scout", threadId: "qa-245", title: "QA PR 245" },
+      handoff: { id: "a1", state: "working", at: 4 } };
+    const markup = renderToStaticMarkup(createElement(ThreadChip, { message: opened }));
+    expect(markup).toMatch(/data-worker-reason="true"[^>]*title="Fake · Haiku, low: A fast model fits a long log\."[^>]*>Fake · Haiku, low: A fast model fits a long log\.</);
+    expect(markup).toContain("Opened thread #QA PR 245");
+    expect(renderToStaticMarkup(createElement(ThreadChip, { message: { ...opened, from: { botId: "ada", name: "Ada", color: "orange" } } }))).not.toContain(why);
+    expect(renderToStaticMarkup(createElement(ThreadChip, { message: { ...opened, handoff: undefined } }))).not.toContain(why);
+  });
+
   it("renders nothing without a thread reference", () => {
     expect(renderToStaticMarkup(createElement(ThreadChip, { message: { ...receipt(), threadRef: undefined } }))).toBe("");
   });

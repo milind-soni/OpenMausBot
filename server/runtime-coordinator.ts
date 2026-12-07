@@ -9,7 +9,7 @@ import { importLegacyDelegations, importLegacyHandoffs, type LegacyThreadResolve
 import { openRuntimeStore, type RuntimeStore } from "./runtime/store.ts";
 import { personOnly, requesterDecides, withDefault } from "./runtime/questions.ts";
 import { isStatusOnly, mayBeStatusOnly, statusReplyPrompt } from "./runtime/status-reply.ts";
-import { answersSender, childrenSince, clip, isTerminal, ownThread, path } from "./runtime/tree.ts";
+import { answersSender, childrenSince, clip, isTerminal, ownThread, path, waitsOnAncestor } from "./runtime/tree.ts";
 import type { Answerer, Assignee, Assignment, EndResult, Origin, Owner, Reply, Requester, RunInput, RunResult, StatusView, TurnRunner } from "./runtime/types.ts";
 import { STOPPED_BY_USER, TURN_CUT } from "./runtime/types.ts";
 import { resetClock } from "./limit-failover.ts";
@@ -58,9 +58,6 @@ const address = (a: Assignment): RoomAddress => {
 
 const sameSpeaker = (a: Assignment, source: RoomAddress): boolean =>
   a.assignee.destination.groupId === source.groupId && a.assignee.destination.threadId === source.threadId && a.assignee.botId === source.botId;
-
-const ancestorOf = (ancestor: RoomAddress, target: RoomAddress): boolean =>
-  ancestor.botId === target.botId && (!ancestor.groupId || !target.groupId || ancestor.groupId === target.groupId);
 
 const kindOf = (groupId: string | undefined, parent: Assignment | undefined): HandoffView["kind"] =>
   groupId !== undefined && parent?.assignee.destination.groupId === groupId ? "assignment" : "work";
@@ -310,9 +307,11 @@ export class RuntimeCoordinator implements Coordinator {
     const wanted: Reply = mode === "notify" ? "none" : options.reply ?? "resume";
     const reply: Reply = wanted === "none" ? "none" : root.reply === "poll" ? "poll" : wanted;
     // Same rule as the runtime's admit: only a reply that would wait on the ancestor's completion closes a wait cycle.
-    if (!answersSender(parent, mode, target) && reply === "resume" && (own ? lineage.slice(0, -1) : lineage).some(n => ancestorOf(address(n), target))) throw new Error(ANCESTOR);
-    if (this.stoppedFor(root, target.botId)) throw new Error(STOPPED_AGAIN);
+    if (!answersSender(parent, mode, target) && reply === "resume" && waitsOnAncestor(lineage, assignee, !own ? "none" : options.worker ? "chain" : "requester")) throw new Error(ANCESTOR);
     const siblings = this.store.children(parent.id);
+    if (own && options.worker ? siblings.some(c => c.assignee.botId === target.botId && c.outcome === "stopped" &&
+      (c.assignee.destination.threadId === target.threadId || (c.mode === mode && c.brief === brief)))
+      : this.stoppedFor(root, target.botId)) throw new Error(STOPPED_AGAIN);
     const existing = siblings.findLast(c => c.assignee.botId === target.botId && c.assignee.destination.groupId === target.groupId && c.brief === brief && c.mode === mode
       && (!own || c.assignee.destination.threadId === target.threadId));
     if (existing && !(rework && isTerminal(existing))) return { node: view(existing, parent), duplicate: true };
@@ -332,7 +331,7 @@ export class RuntimeCoordinator implements Coordinator {
       origin: parent.origin,
       requester,
       assignee, mode, reply, brief: text, rework,
-      ...(own ? { ownThread: true } : {}),
+      ...(own ? { ownThread: true, ...(options.worker ? { worker: true as const } : {}) } : {}),
       ...(options.doneWhen ? { doneWhen: options.doneWhen } : {}),
       levels: { own: level.level, ...(level.chief !== undefined ? { chief: level.chief } : {}) },
       ...(level.driverKind !== undefined ? { driverKind: level.driverKind } : {}),
@@ -744,7 +743,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...(result.failure ? { failure: result.failure } : {}), ...evidence(result) };
     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };
     const named = withDefault(question);
-    const decide = requesterDecides(a) && !result.privateQuestion && !personOnly(named.question) ? { decide: named.default ? { default: named.default } : {} } : {};
+    const decide = (requesterDecides(a) || (result.requesterDecides && a.requester.kind === "bot_turn" && a.origin.kind !== "outside")) && !result.privateQuestion && !personOnly(named.question) ? { decide: named.default ? { default: named.default } : {} } : {};
     return { kind: "needs_input", question, ...decide, ...evidence(result) };
   }
 
