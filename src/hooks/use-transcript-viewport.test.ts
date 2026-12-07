@@ -910,6 +910,20 @@ describe("following a reply and coming back to a conversation", () => {
     expect(scroller.scrollTop).toBe(300);
   });
 
+  it("lets go of the end for a Cite-card send from a reader still following but scrolled off it", () => {
+    const view = mount({ messages: rows(60) });
+    expect(view.current.following).toBe(true);
+    view.act(() => {
+      scroller.scrollTop = 300;
+      view.current.scrollHandlers.onScroll();
+    });
+    expect(view.current.following, "a scroll alone does not let go of the end").toBe(true);
+    keepReadingPlaceFor("cited-off-end");
+    view.rerender({ messages: [...rows(60), { id: "optimistic-cited-off-end", role: "user" }] });
+    expect(view.current.following).toBe(false);
+    expect(scroller.scrollTop).toBe(300);
+  });
+
   it("does not follow a message someone else sent while the reader is up the page", () => {
     const view = mount({ messages: rows(60) });
     readUpTo(view, 300);
