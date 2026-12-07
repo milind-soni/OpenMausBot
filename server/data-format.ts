@@ -109,6 +109,8 @@ export interface ReleasedDataFormat {
   version: string;
   writes: number;
   reads: number;
+  /** The last published release confirmed by prepare-release.yml when this version was prepared. */
+  published?: { version: string; writes: number; reads: number };
 }
 
 /**

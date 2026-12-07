@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialState, reducer, type Bot } from "@/state/store";
-import { forgetSidebarShowAllForTests } from "@/lib/sidebar-preferences";
+import { forgetSidebarCollapsedFoldersForTests, forgetSidebarShowAllForTests } from "@/lib/sidebar-preferences";
 
 vi.mock("./DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({}) }));
 vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => true }));
@@ -37,6 +37,7 @@ const unmount = async () => {
 beforeEach(() => {
   localStorage.clear();
   forgetSidebarShowAllForTests();
+  forgetSidebarCollapsedFoldersForTests();
 });
 afterEach(() => { document.body.innerHTML = ""; });
 
@@ -57,9 +58,7 @@ describe("collapsed folder unread badge with archived threads", () => {
       { threadId: "open-main", title: "Main chat", createdAt: 10, unread: false },
       { threadId: "filed-open", title: "New receipt", createdAt: 5, projectId: "taxes", unread: true },
     ]));
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[aria-label="Collapse Taxes threads"]')!.click();
-    });
+    expect(host.querySelector('[aria-label="Expand Taxes threads"]'), "the folder stays collapsed after a remount").not.toBeNull();
     expect(host.querySelector('[data-sidebar-folder-label="taxes"] [aria-label="Unread threads"]')).not.toBeNull();
     await unmount();
   });

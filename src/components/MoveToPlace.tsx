@@ -8,9 +8,10 @@ import { ipcErrorText } from "@/lib/cloud-send";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { movedToPlace, movesAlone, placeMoveLine, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveTarget, type PlaceMoveView } from "@/lib/place-move";
+import { HERE, movedToPlace, movesAlone, placeMoveLine, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveTarget, type PlaceMoveView } from "@/lib/place-move";
 import type { Bot } from "@/state/store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { MovedRow, useMoveBack } from "./MoveBack";
 
 type MenuItem = (icon: ReactNode, label: string, onClick?: () => void, opts?: { disabled?: boolean; hint?: string }) => ReactNode;
 
@@ -88,7 +89,8 @@ export function PlaceMoveLine({ move }: { move: PlaceMoveView }) {
   return <div role="status" data-place-move-line={move.state} data-place-move-bot={move.bot.id} className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary">
     {line.kind === "sending" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ArrowRightLeft size={14} aria-hidden="true" />}
     <span dir="auto" data-place-move-text="">{line.text}</span>
-    {line.kind === "done" && <button type="button" className={link} onClick={() => { void page?.open(move.to.key).catch(() => {}); }}>{t("placeMove.open", { place: move.to.name })}</button>}
+    {line.kind === "done" && (move.offHere?.webhooks.length || move.offHere?.tools.length) ? <span dir="auto" data-place-move-off-here="">{t("placeMove.line.offHere")}</span> : null}
+    {line.kind === "done" && move.to.key !== HERE && <button type="button" className={link} onClick={() => { void page?.open(move.to.key).catch(() => {}); }}>{t("placeMove.open", { place: move.to.name })}</button>}
     {move.state === "failed" && <button type="button" className={link} data-place-move-retry="" onClick={() => then(page?.retry())}>{t("cloudSend.strip.retry")}</button>}
     {line.kind === "failed" && move.detail && <CopyDetail text={`${line.text}\n${move.detail}`} />}
     {move.cancel && <button type="button" className="hover:text-ink" data-place-move-cancel="" onClick={() => then(page?.cancel(move.bot.id))}>{t(move.state === "refused" ? "cloudSend.strip.close" : "placeMove.cancel")}</button>}
@@ -103,16 +105,21 @@ export function PlaceMoveLines() {
   return <>{known.moves.map((move) => <PlaceMoveLine key={move.bot.id} move={move} />)}</>;
 }
 
-/** The rows the bots that moved to a server leave in the sidebar: each says where it lives, and opens that place. */
+/** The rows the bots that moved to a server leave in the sidebar: each says where it lives, and opens that place; its
+ * menu brings the bot back to this computer. */
 export function MovedToPlaceRows({ bots }: { bots: readonly Bot[] }) {
+  const back = useMoveBack();
   const moved = bots.flatMap((bot) => { const place = movedToPlace(bot); return place ? [{ bot, place }] : []; });
   if (!moved.length) return null;
   const page = bridge();
   return <div className="flex flex-col px-2 pb-1">
-    {moved.map(({ bot, place }) => <button key={bot.id} type="button" data-moved-to-place={place.key} disabled={!page} onClick={() => { void page?.open(place.key).catch(() => {}); }}
-      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-ink-secondary enabled:hover:bg-menu-hover enabled:hover:text-ink">
-      <ArrowRightLeft size={14} aria-hidden="true" className="shrink-0" />
-      <span className="truncate" dir="auto">{t("placeMove.movedOne", { bot: bot.name, place: place.name })}</span>
-    </button>)}
+    {moved.map(({ bot, place }) => <MovedRow key={bot.id} back={back} bots={[bot]}>
+      <button type="button" data-moved-to-place={place.key} disabled={!page} onClick={() => { void page?.open(place.key).catch(() => {}); }}
+        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-ink-secondary enabled:hover:bg-menu-hover enabled:hover:text-ink">
+        <ArrowRightLeft size={14} aria-hidden="true" className="shrink-0" />
+        <span className="truncate" dir="auto">{t("placeMove.movedOne", { bot: bot.name, place: place.name })}</span>
+      </button>
+    </MovedRow>)}
+    {back.dialog}
   </div>;
 }
