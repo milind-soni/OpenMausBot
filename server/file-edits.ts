@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { open, readFile, realpath, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { FILE_EDIT_LIMITS, isHandEditableName, type FileVersion } from "../shared/file-edit.ts";
 import { renameWithRetry, writeFileAtomic } from "./atomic.ts";
@@ -62,7 +62,8 @@ async function readCurrent(target: string, roots: readonly string[]): Promise<Cu
 async function replaceFile(current: CurrentFile, bytes: Buffer): Promise<void> {
   const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
   const folder = dirname(current.canonical);
-  const temp = join(folder, `.${basename(current.canonical)}.${randomUUID()}.tmp`);
+  // A fixed short name: the file's own name may already be as long as the folder allows.
+  const temp = join(folder, `.${randomUUID()}.tmp`);
   try {
     const staged = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, current.mode);
     try {

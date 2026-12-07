@@ -160,6 +160,14 @@ describe("hand edits of a bot's file", () => {
     expect(readdirSync(workspace)).toEqual(["big.md"]);
   });
 
+  it("saves a file whose name is as long as the folder allows", async () => {
+    const path = file(`${"a".repeat(240)}.md`, "long\n");
+    const store = edits();
+    const { sha } = await store.open(thread, path, [workspace]);
+    await store.save({ threadId: thread, target: path, roots: [workspace], text: "longer\n", base: sha, force: false });
+    expect(readFileSync(path, "utf8")).toBe("longer\n");
+  });
+
   it("keeps Windows line ends and a byte-order mark exactly as the text carries them", async () => {
     const path = file("windows.md", Buffer.from("﻿line one\r\nline two\r\n", "utf8"));
     const store = edits();
