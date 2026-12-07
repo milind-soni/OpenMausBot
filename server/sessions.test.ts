@@ -101,7 +101,7 @@ describe("a sign-in issued for a few minutes", () => {
     clock += 9 * 60_000;
     expect(registry.authenticate(token)?.id).toBe(issued.session.id);
     expect(registry.renew(issued.session.id)).toBe(false);
-    expect(new SessionRegistry({ file: file(), now: () => clock }).authenticate(token)?.fixedTerm).toBe(true);
+    expect(JSON.parse(readFileSync(file(), "utf8")).sessions.find((one: { id: string }) => one.id === issued.session.id)).toMatchObject({ fixedTerm: true, expiresAt: issued.session.expiresAt });
     clock += 60_001;
     expect(registry.authenticate(token)).toBeNull();
   });
