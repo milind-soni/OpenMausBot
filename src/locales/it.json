@@ -13457,5 +13457,11 @@
   "teamFiles.scopeAll": "Tutta l'Organizzazione",
   "teamFiles.departmentEmpty.title": "Nessun file in {department} per ora",
   "automations.departmentEmpty": "Ancora nessuna automazione per {department}.",
-  "automations.filterEmpty": "Nessuna automazione corrisponde a questo filtro."
+  "automations.filterEmpty": "Nessuna automazione corrisponde a questo filtro.",
+  "serverError.place.unsupportedAt": "Funziona nella pagina dedicata di {place}. Aprila dal menu del bot.",
+  "serverError.place.offlineAt": "{place} non è raggiungibile ora. Riprova tra poco.",
+  "serverError.place.signInAt": "Questo computer non ha effettuato l'accesso a {place}. Apri la pagina di {place} una volta, poi riprova.",
+  "together.openThereAt": "Apri nella pagina di {place}",
+  "together.inPlace.filesAt": "Per inviare file a un bot su {place}, aprilo nella pagina di {place}: il menu ⋯ nell'elenco.",
+  "together.inPlace.panelAt": "Impostazioni, file, computer e tutto il resto di {name}, oltre a questa conversazione, sono nella pagina dedicata di {place}."
 }
