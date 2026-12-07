@@ -3,7 +3,7 @@ import { isLiveReply } from "@/state/live-reply";
 import type { Message } from "@/state/store";
 import { requestPanelPage } from "./page-open";
 
-type OfferSource = Pick<Message, "id" | "role" | "kind" | "text" | "tool" | "publishedPage" | "template">;
+type OfferSource = Pick<Message, "id" | "role" | "kind" | "text" | "tool" | "publishedPage" | "template" | "steered">;
 
 function addNew(links: DevPreviewLink[], more: readonly DevPreviewLink[]): DevPreviewLink[] {
   const added = more.filter((link) => !links.some((known) => known.port === link.port));
@@ -16,7 +16,7 @@ export function devPreviewOffers(transcript: readonly OfferSource[]): Map<string
   const offers = new Map<string, DevPreviewLink[]>();
   let work: DevPreviewLink[] = [];
   for (const message of transcript) {
-    if (message.role === "user") { work = []; continue; }
+    if (message.role === "user") { if (!message.steered) work = []; continue; }
     if (message.tool?.output) work = addNew(work, devPreviewLinks(message.tool.output));
     if (message.kind !== "text" || isLiveReply(message) || message.publishedPage || message.template) continue;
     const links = addNew(devPreviewLinks(message.text ?? ""), work);

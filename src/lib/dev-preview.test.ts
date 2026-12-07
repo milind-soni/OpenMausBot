@@ -31,6 +31,12 @@ describe("devPreviewOffers", () => {
     expect(ports(offers)).toEqual({ [first.id]: [5173] });
   });
 
+  it("keeps what the work printed across a message that steers the running turn", () => {
+    const answer = reply("Ready.");
+    const steer = { ...user("use the blue theme"), steered: true } as Message;
+    expect(ports(devPreviewOffers([user("run it"), tool("Local: http://localhost:5173/"), steer, answer]))).toEqual({ [answer.id]: [5173] });
+  });
+
   it("offers each port once, under the newest reply that names it", () => {
     const older = reply("Running at http://localhost:5173/ and the API at http://localhost:8787/.");
     const newer = reply("Restarted: http://localhost:5173/");
