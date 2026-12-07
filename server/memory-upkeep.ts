@@ -13,9 +13,8 @@ import { isForgotten } from "./profile-learned.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { recordMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
-import { savedArchiveState, tidyArchive, type ArchiveTidyState } from "./memory-tidy-archive.ts";
 import type { SideJobTextOptions } from "./side-jobs.ts";
-import { appendMemoryArchive, ARCHIVE_TOPIC, archiveFiles, ensureWorkspace, listMemoryTopics, memoryDate, memoryEntry, memoryTopicIndex, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { appendMemoryArchive, ARCHIVE_TOPIC, ensureWorkspace, listMemoryTopics, memoryDate, memoryEntry, memoryTopicIndex, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 
 export { dreamConversations } from "./memory-dream.ts";
 
@@ -119,9 +118,6 @@ interface UpkeepState {
     lastCapture?: CaptureReport;
     core?: string[];
     topicCursor?: string;
-    archiveCursors?: ArchiveTidyState["cursors"];
-    archiveChecks?: ArchiveTidyState["checked"];
-    archiveSweeps?: ArchiveTidyState["sweeps"];
     lastDream?: DreamReport;
     lastModel?: MemoryModelRun;
     /** The last time a dream's model call answered: the next dream reads the chats after it. */
@@ -703,19 +699,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     }
     let topicExpired = 0;
     let topicDuplicates = 0;
+    let topicSuperseded = 0;
+    let topicDeferred = 0;
+    let topicChecks = 0;
+    let topicsDeferred = 0;
     let topicCursor = loaded().bots[botId]?.topicCursor;
     const deadline = Date.now() + MODEL_TIMEOUT_MS;
-    const saved = loaded().bots[botId];
-    const archive: ArchiveTidyState = { cursors: { ...saved?.archiveCursors }, checked: { ...saved?.archiveChecks }, sweeps: { ...saved?.archiveSweeps } };
-    const archived = await tidyArchive({
-      today, files: engine?.generateText ? archiveFiles(botId) : [], state: archive, memory: () => readRaw(botId, "MEMORY.md") ?? "", checksLeft: MAX_TOPIC_CHECKS, deadline,
-      ask: (prompt, remaining) => ask(botId, engine!, prompt, remaining), stopped: () => cancelled(started) || !upkeepEnabled(deps.bot(botId)),
-      locked: async (write) => writing(botId, write),
-      save: (file, text, before) => { writeMemoryTopic(botId, file.name, text); recordMemoryChange(botId, { path: `memory/${file.name}`, actor: "upkeep", via: "tidy", before, after: readRaw(botId, `memory/${file.name}`) }); },
-    });
-    if (archived.stopped) return stopped;
-    let [topicSuperseded, topicDeferred, topicChecks, topicsDeferred] = [archived.superseded, archived.deferred, archived.checks, archived.deferredChecks];
-    if (archived.answered) [contradictionsChecked, note] = [true, note?.startsWith("Contradictions are checked from") ? undefined : note];
     const topics = listMemoryTopics(botId).filter(topic => topic.name !== ARCHIVE_TOPIC).sort((a, b) => a.name.localeCompare(b.name));
     const cursorAt = topics.findIndex(topic => topic.name === topicCursor) + 1;
     for (const topic of [...topics.slice(cursorAt), ...topics.slice(0, cursorAt)]) {
@@ -769,7 +758,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       topicsDeferred,
       ...(note ? { note } : {}),
     };
-    record(botId, { lastTidy: report, topicCursor, ...savedArchiveState(archive) });
+    record(botId, { lastTidy: report, topicCursor });
     if (report.expired || report.duplicates || report.superseded || organized) log(`memory upkeep: tidied ${bot?.name ?? botId} — ${report.expired} expired, ${report.duplicates} duplicate(s), ${report.superseded} contradicted`);
     return report;
   }
