@@ -373,21 +373,22 @@ export class OrgLibrary {
     const applied = this.library;
     this.pending = this.pending.then(() => new Promise<void>((resolve) => {
       setImmediate(() => {
-        try {
-          if (this.library === applied) this.reconcile(applied);
-        } catch (error) {
-          console.error(`[org-library] could not apply the library: ${error instanceof Error ? error.message : String(error)}`);
-        }
-        resolve();
+        (async () => {
+          try {
+            if (this.library === applied) await this.reconcile(applied);
+          } catch (error) {
+            console.error(`[org-library] could not apply the library: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        })().then(resolve, resolve);
       });
     }));
     return { ok: true };
   }
 
-  private reconcile(applied: AppliedLibrary): void {
+  private async reconcile(applied: AppliedLibrary): Promise<void> {
     this.rebuild();
     const releases = this.releases();
-    if (releases) { handleWithdrawn(releases); applyUpdates(releases); }
+    if (releases) { await handleWithdrawn(releases); await applyUpdates(releases); }
     this.state.source = { adminOrigin: applied.adminOrigin, organizationId: applied.organizationId };
     this.state.appliedDigest = applied.digest;
     this.save();

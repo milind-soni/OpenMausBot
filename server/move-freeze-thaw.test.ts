@@ -76,7 +76,7 @@ it("lifted while another computer is home now, every automation is switched off 
     expect(copy.webhooks.list().map((webhook) => webhook.enabled)).toEqual([false]);
     expect(copy.appEvents.switched).toEqual([["e1", { enabled: false }]]);
     // Each stays where the person can switch it on by hand.
-    expect(copy.routines.update(copy.ids.morning, { enabled: true })?.enabled).toBe(true);
+    expect((await copy.routines.update(copy.ids.morning, { enabled: true }))?.enabled).toBe(true);
     expect(copy.calls.update(copy.ids.call, {}).nextRunAt).not.toBeNull();
   } finally { copy.close(); }
 });

@@ -115,7 +115,7 @@ describe("a routine whose runs fail", () => {
     h.manager.failThread("thread-4", NO_START, { cause: "refused" });
     await h.tickAt(START + 20 * MINUTE);
     expect(h.started).toHaveLength(4);
-    h.manager.update(routine.id, { prompt: "Look for new bug reports, fix them, and say what changed" });
+    await h.manager.update(routine.id, { prompt: "Look for new bug reports, fix them, and say what changed" });
     await h.tickAt(START + 25 * MINUTE);
     expect(h.started).toHaveLength(5);
   });
@@ -183,7 +183,7 @@ describe("routines an earlier version turned off after three cloud-computer star
     expect(h.manager.takeTurnedBackOn()).toEqual([]);
   });
 
-  it("are looked for once per install: a later start turns nothing back on, even one that matches", () => {
+  it("are looked for once per install: a later start turns nothing back on, even one that matches", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-routine-reliability-")); dirs.push(dir);
     const file = join(dir, "routines.json");
     writeFileSync(file, JSON.stringify({ version: 1, routines: [saved("switched-off")], runs: failures("switched-off") }));
@@ -197,7 +197,7 @@ describe("routines an earlier version turned off after three cloud-computer star
     h.manager = new RoutineManager(h.options);
     expect(h.routine()).toMatchObject({ enabled: false, nextRunAt: null, updatedAt: START + 3 * HOUR + 50 });
     expect(h.manager.takeTurnedBackOn()).toEqual([]);
-    h.manager.update("switched-off", { enabled: true });
+    await h.manager.update("switched-off", { enabled: true });
     expect(h.disk()).toMatchObject({ noStartOffsChecked: true });
   });
 
@@ -242,7 +242,7 @@ describe("routines an earlier version turned off after three cloud-computer star
     expect(h.started).toEqual(["thread-1"]);
     h.done("thread-1");
     expect(h.disk().routines[0]).toMatchObject({ enabled: true });
-    h.manager.update("switched-off", { enabled: false });
+    await h.manager.update("switched-off", { enabled: false });
     expect(h.restart().listRoutines()[0]).toMatchObject({ enabled: false, nextRunAt: null });
   });
 
@@ -324,7 +324,7 @@ describe("deliberate pauses still hold", () => {
     const h = harness();
     const paused = await h.manager.create(every(60, { name: "Paused by hand" }));
     const held = await h.manager.create(every(60, { name: "Held" }));
-    h.manager.update(paused.id, { enabled: false });
+    await h.manager.update(paused.id, { enabled: false });
     expect(h.manager.holdFor(["no_connections"])).toEqual(["no_connections"]);
     await h.tickAt(START + 2 * HOUR);
     expect(h.started).toEqual([]);
@@ -632,7 +632,7 @@ describe("the default run limit", () => {
   it("applies to an event's run and to a run started by hand, and gives way to a routine's own limit of up to a day", async () => {
     const h = harness();
     const own = await h.manager.create(every(24 * 60, { name: "Long build", timeoutMinutes: 1_440 }));
-    expect(() => h.manager.update(own.id, { timeoutMinutes: 1_441 })).toThrow("from 5 to 1440 minutes");
+    await expect(h.manager.update(own.id, { timeoutMinutes: 1_441 })).rejects.toThrow("from 5 to 1440 minutes");
     await h.manager.enqueueWebhook({ webhookId: "hook", webhookName: "New lead", prompt: "Handle it", botId: "maus-2", runOn: "maus", deliveryId: "d1", receivedAt: START });
     await h.tickAt(START + MINUTE);
     h.manager.runNow(own.id);

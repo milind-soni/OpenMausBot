@@ -1134,7 +1134,7 @@ export class RoutineRequestService {
           const patch = operation.action === "update"
             ? restorePatch(undo.before!, now)
             : { enabled: undo.before?.enabled ?? (operation.action === "pause") };
-          if (!this.routines.update(routineId, patch)) return stale;
+          if (!(await this.routines.update(routineId, patch))) return stale;
           break;
         }
         case "delete": {
@@ -1398,7 +1398,7 @@ export class RoutineRequestService {
       }
       case "update": {
         const current = verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
-        const updated = this.routines.update(
+        const updated = await this.routines.update(
           operation.routineId,
           updateFromChanges(operation.changes, confirmationAt, current.schedule),
           {
@@ -1417,7 +1417,7 @@ export class RoutineRequestService {
       case "pause":
       case "resume": {
         verifyManageSnapshot(operation, this.routines, operation.forBot?.botId ?? payload.botId);
-        const updated = this.routines.update(operation.routineId, { enabled: operation.action === "resume" }, {
+        const updated = await this.routines.update(operation.routineId, { enabled: operation.action === "resume" }, {
           requestId: payload.requestId,
           messageId,
           botId: payload.botId,

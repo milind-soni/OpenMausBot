@@ -111,7 +111,7 @@ export function createBotMoves(deps: BotMovesDeps) {
   ];
   async function switchTo(key: string, on: boolean): Promise<void> {
     const [kind, id] = key.split(":") as [string, string];
-    if (kind === "routine") deps.routines()?.update(id, { enabled: on });
+    if (kind === "routine") await deps.routines()?.update(id, { enabled: on });
     else if (kind === "webhook") deps.webhooks()?.update(id, { enabled: on });
     else if (kind === "app-event") await deps.appEvents()?.update(id, { enabled: on });
   }

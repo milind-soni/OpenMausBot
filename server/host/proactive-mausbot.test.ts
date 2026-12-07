@@ -105,7 +105,7 @@ describe("MausBot keeps an eye on the day", () => {
     const { first, clive, watch } = await existingInstall();
     await first.proactive.brief.report({ routine: watch, at: Date.now(), picked: [{ email: ada, why: "Ada needs the numbers.", needsReply: true }] });
     expect(briefCards(first.store, clive)).toHaveLength(1);
-    first.routines.update(watch.id, { prompt: "Watch for Ada.", enabled: false });
+    await first.routines.update(watch.id, { prompt: "Watch for Ada.", enabled: false });
     const checksState = JSON.stringify({ version: 1, routines: { [watch.id]: { mailCursor: 1_000, judged: ["m0", "m1"], runsCursor: 2_000 } } });
     writeFileSync(join(DATA_DIR, CHECKS_FILE), checksState);
     withRuns([watchRun(watch, {}), watchRun(watch, { checkKey: "key-2" })]);
@@ -132,8 +132,8 @@ describe("MausBot keeps an eye on the day", () => {
     expect(start().routines.listRoutines().find((routine) => routine.id === watch.id)!.updatedAt).toBe(settled);
 
     // Handed over once: put back on the Chief by the person, it stays there.
-    after.routines.update(watch.id, { botId: clive.id });
-    start().proactive.ensureWatch();
+    await after.routines.update(watch.id, { botId: clive.id });
+    await start().proactive.ensureWatch();
     expect(start().briefing().map((routine) => routine.botId)).toEqual([clive.id]);
   });
 
@@ -152,7 +152,7 @@ describe("MausBot keeps an eye on the day", () => {
     expect(json(BRIEF_FILE).home.botId).toBe(clive.id);
     const maus = ensureDefaultBot(first.store, { dataDir: DATA_DIR })!;
     // The routine was moved, and the server stopped before the brief and watch.json followed.
-    first.routines.update(watch.id, { botId: maus.id });
+    await first.routines.update(watch.id, { botId: maus.id });
     const marker = readFileSync(join(DATA_DIR, WATCH_FILE), "utf8");
 
     const after = start();
@@ -274,7 +274,7 @@ describe("MausBot keeps an eye on the day", () => {
     });
     const carries = (key: string, options: { move: boolean }) => cloudSendSummary(sources(true), options).items.some((item) => item.key === key);
     expect(carries(`bot:${maus.id}`, { move: true }), "the watch as the server made it is nobody's use").toBe(false);
-    here.routines.update(watch.id, { prompt: "Watch for Ada." });
+    await here.routines.update(watch.id, { prompt: "Watch for Ada." });
     expect(carries(`bot:${maus.id}`, { move: false }), "a send without the routines leaves it as it was").toBe(false);
     const carried = cloudSendSummary(sources(true), { move: true }).items;
     expect(carried.some((item) => item.key === `bot:${maus.id}`)).toBe(true);
@@ -306,7 +306,7 @@ describe("MausBot keeps an eye on the day", () => {
     await cloud.proactive.ensureWatch();
     expect(proactiveOwner(cloud.store)?.id).toBe(maus.id);
     expect(await take(`routine:${watch.id}`, routine.record, routine.runs)).toBe(200);
-    cloud.routines.update(watch.id, { enabled: true });
+    await cloud.routines.update(watch.id, { enabled: true });
     await cloud.proactive.ensureWatch();
     await cloud.proactive.ensureWatch();
 

@@ -251,7 +251,7 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
         const id = /^routine:([\w-]{1,128})$/u.exec(key)?.[1];
         const routine = id ? routines?.listRoutines().find((held) => held.id === id && held.botId === bot) : undefined;
         if (!routine || routine.enabled) continue;
-        if (routines!.update(routine.id, { enabled: true })) switched++;
+        if (await routines!.update(routine.id, { enabled: true })) switched++;
       }
       moves[bot] = { ...live.move, state: "done", doneAt: now() };
       save();

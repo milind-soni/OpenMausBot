@@ -306,7 +306,7 @@ describe("a clock that is set back or forward", () => {
     await h.manager.tick();
     expect(h.routine().nextRunAt).toBe(START + 2 * HOUR);
     // An edit made while the clock is back works the next run out again from the earlier time.
-    h.manager.update(routine.id, { schedule: { type: "interval", everyMinutes: 60, anchorAt: START + HOUR } });
+    await h.manager.update(routine.id, { schedule: { type: "interval", everyMinutes: 60, anchorAt: START + HOUR } });
     expect(h.routine().nextRunAt).toBe(START + HOUR);
     await h.tickAt(START + HOUR);
     expect(h.started).toEqual(["thread-1"]);
@@ -344,8 +344,8 @@ describe("a clock that was days ahead", () => {
     expect(h.runs()[0]!.skipped).toMatchObject({ firstAt: START + HOUR, lastAt: START + 3 * DAY - HOUR });
 
     h.at(START + 2 * HOUR + 10 * MINUTE);
-    h.manager.update(routine.id, { name: "Fix the newest bugs" });
-    h.manager.update(routine.id, { schedule: { type: "interval", everyMinutes: 60, anchorAt: START + 30 * MINUTE } });
+    await h.manager.update(routine.id, { name: "Fix the newest bugs" });
+    await h.manager.update(routine.id, { schedule: { type: "interval", everyMinutes: 60, anchorAt: START + 30 * MINUTE } });
     expect(h.routine().nextRunAt).toBe(START + 2 * HOUR + 30 * MINUTE);
     const span = h.records().find((record) => record.state === "missed")!;
     expect(span).toMatchObject({ dueAt: START + HOUR, cut: START + 2 * HOUR + 10 * MINUTE, endedAt: START + 2 * HOUR + 10 * MINUTE });

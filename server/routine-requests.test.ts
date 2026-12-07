@@ -1038,7 +1038,7 @@ describe("RoutineRequestService", () => {
       schedule: { type: "daily", time: "10:00", weekdays: [1] },
     });
     mutateDuringCheck = () => {
-      routines.update(routine.id, { prompt: "Changed while checking Cloud" });
+      void routines.update(routine.id, { prompt: "Changed while checking Cloud" });
     };
 
     await expect(service.propose({
@@ -1289,7 +1289,7 @@ describe("RoutineRequestService", () => {
       expectedUpdatedAt: routine.updatedAt,
     });
 
-    const changed = routines.update(routine.id, { name: "Changed elsewhere" })!;
+    const changed = (await routines.update(routine.id, { name: "Changed elsewhere" }))!;
     expect(changed.updatedAt).toBeGreaterThan(routine.updatedAt);
     expect(await service.resolve({
       botId: "bot-a",
@@ -1378,7 +1378,7 @@ describe("RoutineRequestService", () => {
     // A crash after routines.json was atomically written but before the transcript card settled.
     const updateMessage = store.messagesFor("thread-a")[0]!;
     const updateCard = updateMessage.card!;
-    const committed = routines.update(routine.id, { name: "After" }, {
+    const committed = (await routines.update(routine.id, { name: "After" }, {
       requestId: update.requestId,
       messageId: updateMessage.id,
       botId: "bot-a",
@@ -1386,7 +1386,7 @@ describe("RoutineRequestService", () => {
       action: "update",
       fingerprintVersion: 1,
       fingerprint: cardFingerprint(updateCard, updateMessage.id),
-    })!;
+    }))!;
     expect(await service.resolve({
       botId: "bot-a",
       threadId: "thread-a",
@@ -1437,7 +1437,7 @@ describe("RoutineRequestService", () => {
       proposal: { action: "update", routineId: routine.id, changes: { name: "Reviewed" } },
     });
 
-    routines.update(routine.id, { name: "Reviewed", prompt: "Unrelated changed instructions" });
+    await routines.update(routine.id, { name: "Reviewed", prompt: "Unrelated changed instructions" });
     expect(await service.resolve({
       botId: "bot-a",
       threadId: "thread-a",
@@ -1497,7 +1497,7 @@ describe("RoutineRequestService", () => {
     });
     const message = store.messagesFor("thread-a")[0]!;
     const card = message.card!;
-    routines.update(routine.id, { name: "After" }, {
+    await routines.update(routine.id, { name: "After" }, {
       requestId: proposed.requestId,
       messageId: message.id,
       botId: "bot-a",
@@ -1908,7 +1908,7 @@ describe("cross-bot routine targeting", () => {
       threadId: "thread-a",
       proposal: { action: "pause", routineId: peerRoutine.id, forBot: forOps.forBot },
     });
-    routines.update(peerRoutine.id, { name: "Renamed under the card" });
+    await routines.update(peerRoutine.id, { name: "Renamed under the card" });
     const result = await service.resolve({
       botId: "bot-a",
       threadId: "thread-a",
@@ -2138,7 +2138,7 @@ describe("a bot's own routine changes", () => {
 
     const stale = await submit({ action: "update", routineId, changes: { name: "Bot's name" } });
     clock.now += 1_000;
-    routines.update(routineId, { name: "Person's name" });
+    await routines.update(routineId, { name: "Person's name" });
     expect(await undo(service, stale.requestId)).toMatchObject({ state: "invalid", stale: true });
     expect(routines.listRoutines()[0]?.name).toBe("Person's name");
     expect(store.messagesFor("ask-thread").find((message) => message.card?.requestId === stale.requestId)?.card?.undone).toBeUndefined();

@@ -112,8 +112,8 @@ describe("routines pause while their owner has left, and come back by themselves
     const turnedOff = await h.hourly("Inbox sweep");
     const offBefore = await h.hourly("Old report", false);
     h.manager.holdFor(["plan_cancelled"]);
-    h.manager.update(turnedOn.id, { enabled: true });
-    h.manager.update(turnedOff.id, { enabled: false });
+    await h.manager.update(turnedOn.id, { enabled: true });
+    await h.manager.update(turnedOff.id, { enabled: false });
     expect(h.routine(turnedOn.id)).toMatchObject({ enabled: true });
     expect(h.routine(turnedOn.id).heldFor).toBeUndefined();
     expect(h.routine(turnedOff.id).heldFor).toBeUndefined();

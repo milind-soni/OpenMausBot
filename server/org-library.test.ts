@@ -393,7 +393,7 @@ describe("adding from the shelf", () => {
     const added = await library.add(TEAM_ID, app.importDeps) as any;
     const scout = added.value.result.bots.find((bot: any) => bot.installedPackage.agentKey === "scout");
     const daily = app.routines.packageStamps().find((routine) => routine.stamp.key === "daily-digest")!;
-    app.routines.update(daily.routineId, { enabled: true });
+    await app.routines.update(daily.routineId, { enabled: true });
 
     const withdrawn = entry(TEAM_ID, team, { release: null, withdrawnReleases: [{ version: "1.3.0", sha256: team.sha256 }] });
     library.applyRelay(relay(catalog([withdrawn])));
@@ -1036,7 +1036,7 @@ describe("a newer release of an added team", () => {
     app.store.patchBotProfile(lead.id, { soul: "My own instructions." });
     app.store.patchGroup(app.store.groups[0]!.id, { bulletin: "Our own room rules." });
     const daily = routineOf("daily-digest").routineId;
-    app.routines.update(daily, { prompt: "My own digest.", enabled: true });
+    await app.routines.update(daily, { prompt: "My own digest.", enabled: true });
     await update();
     const after = botOf("lead");
     expect(after.soul).toBe("My own instructions.");

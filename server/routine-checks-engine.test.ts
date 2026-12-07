@@ -132,7 +132,7 @@ describe("routines with checks", () => {
     h.answers.push({ run: { prompt: "Current calendar for bot B", key: "new-calendar" } });
     await past(h, CHECK_BOOT_HOLD_MS + 15 * MINUTE);
     expect(h.asked).toHaveLength(1);
-    h.manager.update(routine.id, { botId: "bot-b", checks: ["calendar"], prompt: "New calendar instructions" });
+    await h.manager.update(routine.id, { botId: "bot-b", checks: ["calendar"], prompt: "New calendar instructions" });
     open();
     await h.settle();
     expect(h.asked).toHaveLength(2);
@@ -152,7 +152,7 @@ describe("routines with checks", () => {
     h.answers.push({ run: { prompt: "Old instructions", key: "old-batch" } }, { run: { prompt: "New instructions", key: "new-batch" } });
     const manual = h.manager.runNow(routine.id)!;
     await h.tick();
-    h.manager.update(routine.id, { prompt: "New instructions" });
+    await h.manager.update(routine.id, { prompt: "New instructions" });
     open();
     await h.settle();
     expect(h.released).toEqual(["old-batch"]);
@@ -169,7 +169,7 @@ describe("routines with checks", () => {
     h.answers.push({ run: { prompt: "Old mail", key: "old-batch" } }, { run: { prompt: "Current calendar", key: "new-batch" } });
     const manual = h.manager.runNow(routine.id)!;
     await h.tick();
-    h.manager.update(routine.id, { botId: "bot-b", checks: ["calendar"], access: null, deliver: null });
+    await h.manager.update(routine.id, { botId: "bot-b", checks: ["calendar"], access: null, deliver: null });
     open();
     await h.settle();
     expect(h.manager.listRuns()).toEqual([expect.objectContaining({ id: manual.id, botId: "bot-b", checkKey: "new-batch" })]);
@@ -192,7 +192,7 @@ describe("routines with checks", () => {
     expect(manual.resultsThreadId).toBe("bot-a-main");
     expect(h.manager.listRoutines()[0]!.resultsThreadId).toBeUndefined();
     await h.tick();
-    if (edit) h.manager.update(routine.id, { botId });
+    if (edit) await h.manager.update(routine.id, { botId });
     open();
     await h.settle();
     const [run] = h.manager.listRuns();
@@ -393,16 +393,16 @@ describe("routines with checks", () => {
   it("pausing the routine stops its checks, and a run found as it paused is released", async () => {
     const h = harness();
     const routine = await h.watch();
-    h.manager.update(routine.id, { enabled: false });
+    await h.manager.update(routine.id, { enabled: false });
     await past(h, CHECK_BOOT_HOLD_MS + 60 * MINUTE);
     expect(h.asked).toEqual([]);
-    h.manager.update(routine.id, { enabled: true });
+    await h.manager.update(routine.id, { enabled: true });
     let answer!: () => void;
     h.gate.wait = new Promise<void>((resolve) => { answer = resolve; });
     h.answers.push({ run: { prompt: "batch", key: "batch-1" } });
     await past(h, 15 * MINUTE);
     expect(h.asked).toHaveLength(1);
-    h.manager.update(routine.id, { enabled: false });
+    await h.manager.update(routine.id, { enabled: false });
     answer();
     await h.settle();
     expect(h.manager.listRuns()).toEqual([]);
@@ -416,7 +416,7 @@ describe("routines with checks", () => {
     expect(h.manager.listRoutines()[0]).toMatchObject({ checks: ["calendar", "mail", "runs"], access: "read-and-draft", deliver: "brief" });
     const saved = JSON.parse(readFileSync(h.file, "utf8")).routines[0];
     expect(saved).toMatchObject({ checks: ["calendar", "mail", "runs"], access: "read-and-draft", deliver: "brief" });
-    const plain = h.manager.update(routine.id, { checks: null, access: null, deliver: null })!;
+    const plain = (await h.manager.update(routine.id, { checks: null, access: null, deliver: null }))!;
     expect(plain.checks).toBeUndefined();
     expect(plain.access).toBeUndefined();
     expect(plain.deliver).toBeUndefined();

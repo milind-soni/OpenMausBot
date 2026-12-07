@@ -603,77 +603,91 @@ export class RoutineManager {
   /** Routines and runs another server holds, under their own ids: `apply` edits the lists, which are saved whole or not at all. */
   adopt(apply: (held: { routines: Routine[]; runs: RoutineRun[] }) => Routine[]): void { this.assertWritable(); let changed: Routine[] = []; this.commitMutation(() => { changed = apply({ routines: this.routines, runs: this.runs }); }); for (const routine of changed) this.emitRoutine(routine); }
 
-  update(
+  async update(
     id: string,
     patch: Partial<RoutineInput>,
     request?: RoutineRequestCommitFor<"update" | "pause" | "resume">,
-  ): Routine | null {
-    this.assertWritable();
-    if (request) {
-      const receipt = this.matchingRoutineRequestReceipt(request);
-      if (receipt) {
-        const committed = this.routines.find((routine) => routine.id === receipt.resultId);
-        return committed ? this.routineWithHealth(committed) : null;
+  ): Promise<Routine | null> {
+    return this.serializedUpdate(async () => {
+      this.assertWritable();
+      if (request) {
+        const receipt = this.matchingRoutineRequestReceipt(request);
+        if (receipt) {
+          const committed = this.routines.find((routine) => routine.id === receipt.resultId);
+          return committed ? this.routineWithHealth(committed) : null;
+        }
       }
-    }
-    const routine = this.routines.find((r) => r.id === id);
-    if (!routine) return null;
-    const now = this.now();
-    const clean = sanitizeInput({
-      name: patch.name ?? routine.name,
-      prompt: patch.prompt ?? routine.prompt,
-      target: patch.target ?? routine.target,
-      botId: patch.botId ?? routine.botId,
-      groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId,
-      runOn: patch.runOn ?? routine.runOn,
-      enabled: patch.enabled ?? routine.enabled,
-      schedule: patch.schedule ? mergeScheduleUpdate(routine.schedule, patch.schedule) : routine.schedule,
-      durationMinutes: patch.durationMinutes ?? routine.durationMinutes,
-      timeoutMinutes: Object.hasOwn(patch, "timeoutMinutes") ? patch.timeoutMinutes : routine.timeoutMinutes,
-      attachments: patch.attachments ?? routine.attachments,
-      continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation,
-      modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
-      overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
-      runOnStartup: patch.runOnStartup ?? routine.runOnStartup,
-      checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks,
-      access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
-      deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
-    }, now);
-    clean.schedule = this.timedSchedule(clean.schedule, routine.id);
-    if (this.targetState(clean) === "missing") throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId) refuseKeptComputer(clean, this.options.teamComputer);
-    const scheduleChanged = JSON.stringify(clean.schedule) !== JSON.stringify(routine.schedule);
-    const enabledChanged = clean.enabled !== routine.enabled;
-    if (enabledChanged && clean.enabled && clean.schedule.type === "once" && clean.schedule.at <= now) throw new RoutineScheduleError("Its time has passed. Edit it to pick a new time.");
-    const nextRunAt = !clean.enabled ? null : scheduleChanged || enabledChanged
-      ? this.initialOccurrence(clean.schedule, now)
-      : routine.nextRunAt;
-    if (clean.schedule.type === "interval" && clean.enabled && nextRunAt === null) {
-      throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
-    }
-    const destination = { ...routine, ...clean };
-    if (destination.botId !== routine.botId) delete destination.resultsThreadId;
-    const discardResults = this.applyResultsInput(destination, patch.resultsThreadId);
-    let stopped: ReturnType<typeof cancelUnfinishedRuns> | undefined;
-    this.commitMutation(() => {
-      Object.assign(routine, clean, {
-        resultsThreadId: destination.resultsThreadId,
-        nextRunAt,
-        // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
-        updatedAt: Math.max(now, routine.updatedAt + 1),
-      });
-      if (patch.enabled !== undefined) delete routine.heldFor;
-      for (const key of ["continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "access", "deliver", "computer"] as const) if (!clean[key]) delete routine[key];
-      if (!clean.checks) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
-      if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) {
-        delete routine.timeoutMinutes;
+      const routine = this.routines.find((r) => r.id === id);
+      if (!routine) return null;
+      const now = this.now();
+      const clean = sanitizeInput({
+        name: patch.name ?? routine.name,
+        prompt: patch.prompt ?? routine.prompt,
+        target: patch.target ?? routine.target,
+        botId: patch.botId ?? routine.botId,
+        groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId,
+        runOn: patch.runOn ?? routine.runOn,
+        enabled: patch.enabled ?? routine.enabled,
+        schedule: patch.schedule ? mergeScheduleUpdate(routine.schedule, patch.schedule) : routine.schedule,
+        durationMinutes: patch.durationMinutes ?? routine.durationMinutes,
+        timeoutMinutes: Object.hasOwn(patch, "timeoutMinutes") ? patch.timeoutMinutes : routine.timeoutMinutes,
+        attachments: patch.attachments ?? routine.attachments,
+        continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation,
+        modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
+        overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
+        runOnStartup: patch.runOnStartup ?? routine.runOnStartup,
+        checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks,
+        access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
+        deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
+      }, now);
+      clean.schedule = this.timedSchedule(clean.schedule, routine.id);
+      if (this.targetState(clean) === "missing") throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId) refuseKeptComputer(clean, this.options.teamComputer);
+      const scheduleChanged = JSON.stringify(clean.schedule) !== JSON.stringify(routine.schedule);
+      const enabledChanged = clean.enabled !== routine.enabled;
+      if (enabledChanged && clean.enabled && clean.schedule.type === "once" && clean.schedule.at <= now) throw new RoutineScheduleError("Its time has passed. Edit it to pick a new time.");
+      const nextRunAt = !clean.enabled ? null : scheduleChanged || enabledChanged
+        ? this.initialOccurrence(clean.schedule, now)
+        : routine.nextRunAt;
+      if (clean.schedule.type === "interval" && clean.enabled && nextRunAt === null) {
+        throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
       }
-      if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
-      if (request) this.rememberRoutineRequest(request, routine.id, now);
-    }, discardResults);
-    for (const run of stopped?.cancelled ?? []) this.emitRun(run);
-    interruptRunTurns(stopped?.waited ?? [], this.options);
-    this.emitRoutine(routine);
-    return this.routineWithHealth(routine);
+      const destination = { ...routine, ...clean };
+      if (destination.botId !== routine.botId) delete destination.resultsThreadId;
+      const discardResults = this.applyResultsInput(destination, patch.resultsThreadId);
+      let stopped: ReturnType<typeof cancelUnfinishedRuns> | undefined;
+      const before = {
+        routines: this.routines.map(cloneRoutine),
+        runs: this.runs.map(cloneRun),
+        receipts: this.routineRequestReceipts.map((r) => ({ ...r })),
+      };
+      try {
+        Object.assign(routine, clean, {
+          resultsThreadId: destination.resultsThreadId,
+          nextRunAt,
+          // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
+          updatedAt: Math.max(now, routine.updatedAt + 1),
+        });
+        if (patch.enabled !== undefined) delete routine.heldFor;
+        for (const key of ["continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "access", "deliver", "computer"] as const) if (!clean[key]) delete routine[key];
+        if (!clean.checks) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
+        if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) {
+          delete routine.timeoutMinutes;
+        }
+        if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
+        if (request) this.rememberRoutineRequest(request, routine.id, now);
+        await this.saveDurable();
+      } catch (error) {
+        this.routines = before.routines;
+        this.runs = before.runs;
+        this.routineRequestReceipts = before.receipts;
+        try { discardResults?.(); } catch (cleanupError) { console.error("routine: could not discard uncommitted results thread", cleanupError); }
+        throw error;
+      }
+      for (const run of stopped?.cancelled ?? []) this.emitRun(run);
+      interruptRunTurns(stopped?.waited ?? [], this.options);
+      this.emitRoutine(routine);
+      return this.routineWithHealth(routine);
+    });
   }
 
   remove(id: string, request?: RoutineRequestCommitFor<"delete">): boolean {
@@ -1595,6 +1609,13 @@ export class RoutineManager {
    *  both pass the idempotency check or interleave their saveDurable calls.
    *  A rejection recovers the tail so future entries are not poisoned. */
   private async serializedCreate<T>(fn: () => Promise<T>): Promise<T> {
+    return this.serialized(fn);
+  }
+
+  /** Serializes update through the existing FIFO promise chain so that concurrent calls never
+   *  interleave their selection, snapshot, mutation and saveDurable.
+   *  A rejection recovers the tail so future entries are not poisoned. */
+  private async serializedUpdate<T>(fn: () => Promise<T>): Promise<T> {
     return this.serialized(fn);
   }
 

@@ -120,10 +120,10 @@ describe("a routine's own computer", () => {
   it("survives an unrelated edit and a restart, changes on an edit, and clears on null", async () => {
     const { options, routines } = manager();
     const routine = await routines.create({ ...base, computer: "local" });
-    expect(routines.update(routine.id, { prompt: "Sweep it twice" })?.computer).toBe("local");
+    expect((await routines.update(routine.id, { prompt: "Sweep it twice" }))?.computer).toBe("local");
     expect(new RoutineManager(options).listRoutines()[0]?.computer).toBe("local");
-    expect(routines.update(routine.id, { computer: "browser" })?.computer).toBe("browser");
-    expect(routines.update(routine.id, { computer: null })).not.toHaveProperty("computer");
+    expect((await routines.update(routine.id, { computer: "browser" }))?.computer).toBe("browser");
+    expect(await routines.update(routine.id, { computer: null })).not.toHaveProperty("computer");
     expect(new RoutineManager(options).listRoutines()[0]).not.toHaveProperty("computer");
   });
 
@@ -133,7 +133,7 @@ describe("a routine's own computer", () => {
     await expect(routines.create({ ...base, computer: "mainframe" as never })).rejects.toThrow("Choose a computer");
     expect(await routines.create({ ...base, runOn: "cloud", computer: "vm" })).not.toHaveProperty("computer");
     const routine = await routines.create({ ...base, computer: "vm" });
-    expect(routines.update(routine.id, { runOn: "cloud" })).not.toHaveProperty("computer");
+    expect(await routines.update(routine.id, { runOn: "cloud" })).not.toHaveProperty("computer");
   });
 
   it("is refused for a bot on its team's computer, which every turn of it uses, but a cloud one and other edits still save", async () => {
@@ -142,8 +142,8 @@ describe("a routine's own computer", () => {
     await expect(routines.create({ ...base, computer: "local" })).rejects.toThrow(TEAM_COMPUTER_REFUSAL);
     expect((await routines.create({ ...base, computer: "cloud" })).computer).toBe("cloud");
     const routine = await routines.create(base);
-    expect(() => routines.update(routine.id, { computer: "browser" })).toThrow(TEAM_COMPUTER_REFUSAL);
-    expect(routines.update(routine.id, { prompt: "Sweep it twice" })?.prompt).toBe("Sweep it twice");
+    await expect(routines.update(routine.id, { computer: "browser" })).rejects.toThrow(TEAM_COMPUTER_REFUSAL);
+    expect((await routines.update(routine.id, { prompt: "Sweep it twice" }))?.prompt).toBe("Sweep it twice");
     expect((await routines.create({ ...base, botId: "bot-b", computer: "vm" })).computer).toBe("vm");
   });
 
@@ -152,15 +152,15 @@ describe("a routine's own computer", () => {
     const { routines } = manager(team);
     const routine = await routines.create({ ...base, computer: "vm" });
     team.push("bot-a");
-    expect(routines.update(routine.id, { prompt: "Sweep it twice" })?.computer).toBe("vm");
-    expect(routines.update(routine.id, { computer: null })).not.toHaveProperty("computer");
+    expect((await routines.update(routine.id, { prompt: "Sweep it twice" }))?.computer).toBe("vm");
+    expect(await routines.update(routine.id, { computer: null })).not.toHaveProperty("computer");
   });
 
   it("refuses moving a routine with a kept computer to a bot on its team's computer, unless the move clears it", async () => {
     const { routines } = manager(["bot-a"]);
     const routine = await routines.create({ ...base, botId: "bot-b", computer: "vm" });
-    expect(() => routines.update(routine.id, { botId: "bot-a" })).toThrow(TEAM_COMPUTER_REFUSAL);
-    expect(routines.update(routine.id, { botId: "bot-a", computer: null })).not.toHaveProperty("computer");
+    await expect(routines.update(routine.id, { botId: "bot-a" })).rejects.toThrow(TEAM_COMPUTER_REFUSAL);
+    expect(await routines.update(routine.id, { botId: "bot-a", computer: null })).not.toHaveProperty("computer");
   });
 
   it("loads a kept computer and drops one that is unknown or on a room goal", async () => {

@@ -28,14 +28,14 @@ export interface ReleaseContext {
   now(): number;
 }
 
-export function handleWithdrawn(context: ReleaseContext): boolean {
+export async function handleWithdrawn(context: ReleaseContext): Promise<boolean> {
   let changed = false;
   for (const [installId, install] of Object.entries(context.installs)) {
     if (context.currentInstallId(install.packageId) !== installId) continue;
     if (install.status === "withdrawn" || (install.status === "removed" && install.withdrawnHandled === install.sha256)) continue;
     const entry = context.entries.find((candidate) => candidate.packageId === install.packageId);
     if (!entry?.withdrawnReleases.some((withdrawn) => withdrawn.sha256 === install.sha256)) continue;
-    switchOff(context.deps, installId);
+    await switchOff(context.deps, installId);
     if (install.status === "installed") install.status = "withdrawn";
     else install.withdrawnHandled = install.sha256;
     install.updatedAt = context.now();
@@ -44,7 +44,7 @@ export function handleWithdrawn(context: ReleaseContext): boolean {
   return changed;
 }
 
-function switchOff(deps: OrgLibraryDeps, installId: string): void {
+async function switchOff(deps: OrgLibraryDeps, installId: string): Promise<void> {
   for (const bot of deps.store.bots) {
     for (const skill of deps.skills.stamps(bot.id)) {
       if (skill.stamp.installId !== installId || !skill.enabled) continue;
@@ -65,7 +65,7 @@ function switchOff(deps: OrgLibraryDeps, installId: string): void {
   for (const routine of deps.routines.packageStamps()) {
     if (routine.stamp.installId !== installId || !routine.enabled) continue;
     try {
-      deps.routines.update(routine.routineId, { enabled: false });
+      await deps.routines.update(routine.routineId, { enabled: false });
     } catch (error) {
       console.warn(`[org-library] could not pause a routine: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -73,7 +73,7 @@ function switchOff(deps: OrgLibraryDeps, installId: string): void {
 }
 
 /** Brings each added team up to its catalog release; the ids of the installs it moved to a new release. */
-export function applyUpdates(context: ReleaseContext): string[] {
+export async function applyUpdates(context: ReleaseContext): Promise<string[]> {
   const updated: string[] = [];
   for (const [installId, install] of Object.entries(context.installs)) {
     if (context.currentInstallId(install.packageId) !== installId || install.status !== "installed" || install.kind !== "team") continue;
@@ -87,7 +87,7 @@ export function applyUpdates(context: ReleaseContext): string[] {
     try {
       update.bots();
       update.rooms();
-      update.routines();
+      await update.routines();
       update.brief();
     } catch (error) {
       // The parts written so far carry their new stamps, so the next catalog picks up from here.
@@ -217,7 +217,7 @@ class InstallUpdate {
     }
   }
 
-  routines(): void {
+  async routines(): Promise<void> {
     if (!this.deps.routines.stampInstalledPackage) return;
     const stamps = new Map(this.deps.routines.packageStamps().map((routine) => [routine.routineId, routine.stamp]));
     for (const released of this.pkg.routines ?? []) {
@@ -230,7 +230,7 @@ class InstallUpdate {
       const take = ROUTINE_UPDATED.filter((part) => takesRelease(stamp.parts[part], values[part], now[part]));
       if (!take.length) continue;
       const timeoutMinutes = released.timeoutMinutes === undefined ? undefined : Math.min(240, Math.max(5, released.timeoutMinutes));
-      const updated = this.deps.routines.update(id, {
+      const updated = await this.deps.routines.update(id, {
         ...(take.includes("name") ? { name: released.name } : {}),
         ...(take.includes("prompt") ? { prompt: released.prompt } : {}),
         ...(take.includes("schedule") ? {

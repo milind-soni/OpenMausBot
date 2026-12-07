@@ -13,6 +13,7 @@ import {
   nextOccurrence,
   RoutineManager,
   RoutineScheduleError,
+  type Routine,
   type RoutineManagerOptions,
   type RoutineRun,
   type RoutineSchedule,
@@ -201,8 +202,8 @@ describe("bounded scheduled overlap and run health", () => {
     expect(h.manager.listRuns().filter(run => run.skipped)).toMatchObject([{ status: "missed", skipped: { count: 9, firstAt: start + 10 * 60_000, lastAt: start + 50 * 60_000 } }]);
     expect(h.manager.listRoutines()[0]).toMatchObject({ skippedRuns: 9, overlap: "queue" });
     expect(new RoutineManager(h.options).listRoutines()[0]).toMatchObject({ skippedRuns: 9, overlap: "queue" });
-    expect(h.manager.update(routine.id, { name: "Renamed" })?.overlap).toBe("queue");
-    expect(h.manager.update(routine.id, { overlap: "skip" })?.overlap).toBeUndefined();
+    expect((await h.manager.update(routine.id, { name: "Renamed" }))?.overlap).toBe("queue");
+    expect((await h.manager.update(routine.id, { overlap: "skip" }))?.overlap).toBeUndefined();
     expect(new RoutineManager(h.options).listRoutines()[0].overlap).toBeUndefined();
   });
 
@@ -306,7 +307,7 @@ describe("bounded scheduled overlap and run health", () => {
     expect(h.manager.listRoutines()[0].failureStreak).toBe(1);
     h.manager.runNow(routine.id); await h.manager.tick();
     finish(h, "thread-2", false);
-    expect(h.manager.update(routine.id, { name: "Renamed" })?.failureStreak).toBe(2);
+    expect((await h.manager.update(routine.id, { name: "Renamed" }))?.failureStreak).toBe(2);
     let pending = true; h.options.hasPendingDelegations = () => pending;
     h.manager.runNow(routine.id); await h.manager.tick();
     finish(h, "thread-3", true);
@@ -391,7 +392,7 @@ describe("bounded scheduled overlap and run health", () => {
     await attempt(noStart);
     expect(h.manager.listRoutines()[0]).toMatchObject({ enabled: true, noStartStreak: 4 });
     expect(alerts.at(-1)).toBeNull();
-    h.manager.update(routine.id, { name: "Renamed" });
+    await h.manager.update(routine.id, { name: "Renamed" });
     expect(h.manager.listRoutines()[0]).not.toHaveProperty("noStartStreak");
   });
 
@@ -417,7 +418,7 @@ describe("bounded scheduled overlap and run health", () => {
       expect(saved.failureStreak).toBe(1);
       expect(saved.skippedRuns).toBeUndefined(); expect(saved.lastSkippedAt).toBeUndefined(); expect(saved.overlap).toBeUndefined();
     }
-    expect(() => h.manager.update(routine.id, { overlap: "invalid" as "queue" })).toThrow("skip or queue");
+    await expect(h.manager.update(routine.id, { overlap: "invalid" as "queue" })).rejects.toThrow("skip or queue");
   });
 });
 
@@ -495,8 +496,8 @@ describe("a run left waiting for the person", () => {
       h.interruptedTurns.push({ botId, threadId });
       await Promise.resolve();
       if (change === "deleted") h.manager.remove(routine.id);
-      else if (change === "paused") h.manager.update(routine.id, { enabled: false });
-      else h.manager.update(routine.id, { schedule: { type: "interval", everyMinutes: 240, anchorAt: monday } });
+      else if (change === "paused") await h.manager.update(routine.id, { enabled: false });
+      else await h.manager.update(routine.id, { schedule: { type: "interval", everyMinutes: 240, anchorAt: monday } });
     };
 
     h.setNow(first + minutes(120)); await h.manager.tick();
@@ -518,7 +519,7 @@ describe("a run left waiting for the person", () => {
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "waiting" });
 
     h.setNow(routine.nextRunAt! + minutes(30));
-    if (change === "paused") h.manager.update(routine.id, { enabled: false });
+    if (change === "paused") await h.manager.update(routine.id, { enabled: false });
     else h.manager.remove(routine.id);
     const why = change === "paused" ? "The routine was paused while this run waited for you" : "The routine was deleted while this run waited for you";
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "cancelled", error: why, finishedAt: routine.nextRunAt! + minutes(30), threadId: "thread-1" });
@@ -532,7 +533,7 @@ describe("a run left waiting for the person", () => {
     h.setNow(routine.nextRunAt!); await h.manager.tick();
     h.setNow(routine.nextRunAt! + minutes(2)); parkOnPerson(h, "thread-1");
     h.options.personTurn = (threadId) => threadId === "thread-1";
-    h.manager.update(routine.id, { enabled: false });
+    await h.manager.update(routine.id, { enabled: false });
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "cancelled", error: "The routine was paused while this run waited for you" });
     await Promise.resolve();
     expect(h.interruptedTurns).toEqual([]);
@@ -542,7 +543,7 @@ describe("a run left waiting for the person", () => {
     const h = harness(monday);
     const routine = await h.manager.create(daily);
     h.setNow(routine.nextRunAt!); await h.manager.tick();
-    h.manager.update(routine.id, { enabled: false });
+    await h.manager.update(routine.id, { enabled: false });
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
     expect(h.interruptedTurns).toEqual([]);
   });
@@ -779,15 +780,15 @@ describe("cron routines use the existing persistent scheduler", () => {
     const restored = new RoutineManager(h.options);
     expect(restored.listRoutines()[0]).toEqual(h.manager.listRoutines()[0]);
     h.setNow(Date.parse("2026-10-01T10:00:00Z"));
-    expect(restored.update(routine.id, { name: "Renamed overdue report" })?.nextRunAt).toBe(routine.nextRunAt);
+    expect((await restored.update(routine.id, { name: "Renamed overdue report" }))?.nextRunAt).toBe(routine.nextRunAt);
     expect(new RoutineManager(h.options).listRoutines()[0].nextRunAt).toBe(routine.nextRunAt);
   });
 
   it("recalculates only intentional expression or timezone changes", async () => {
     const h = harness(start);
     const routine = await h.manager.create(input());
-    expect(h.manager.update(routine.id, { schedule: { ...monthly, timeZone: "Asia/Kolkata" } })?.nextRunAt).toBe(Date.parse("2026-10-01T03:30:00Z"));
-    expect(h.manager.update(routine.id, { schedule: { ...monthly, expression: "0 9 2 * *", timeZone: "Asia/Kolkata" } })?.nextRunAt).toBe(Date.parse("2026-10-02T03:30:00Z"));
+    expect((await h.manager.update(routine.id, { schedule: { ...monthly, timeZone: "Asia/Kolkata" } }))?.nextRunAt).toBe(Date.parse("2026-10-01T03:30:00Z"));
+    expect((await h.manager.update(routine.id, { schedule: { ...monthly, expression: "0 9 2 * *", timeZone: "Asia/Kolkata" } }))?.nextRunAt).toBe(Date.parse("2026-10-02T03:30:00Z"));
   });
 
   it("does not dispatch early or depend on a model to check the day of month", async () => {
@@ -811,9 +812,9 @@ describe("cron routines use the existing persistent scheduler", () => {
     expect(h.manager.wakeHold()).toEqual({ hold: false });
     h.setNow(routine.nextRunAt! - 59 * 60_000);
     expect(h.manager.wakeHold()).toEqual({ hold: true, reason: "due", at: routine.nextRunAt });
-    h.manager.update(routine.id, { enabled: false });
+    await h.manager.update(routine.id, { enabled: false });
     expect(h.manager.wakeHold()).toEqual({ hold: false });
-    h.manager.update(routine.id, { enabled: true });
+    await h.manager.update(routine.id, { enabled: true });
     h.setNow(h.manager.listRoutines()[0].nextRunAt!);
     await h.manager.tick(); await h.manager.tick();
     expect(h.manager.listRuns()[0]).toMatchObject({ status: "running" });
@@ -904,12 +905,12 @@ describe("cron routines use the existing persistent scheduler", () => {
     const h = harness(start); h.setBot("busy");
     const routine = await h.manager.create(input());
     h.setNow(routine.nextRunAt!); await h.manager.tick();
-    expect(h.manager.update(routine.id, { enabled: false })).toMatchObject({ schedule: monthly, enabled: false, nextRunAt: null });
+    expect(await h.manager.update(routine.id, { enabled: false })).toMatchObject({ schedule: monthly, enabled: false, nextRunAt: null });
     expect(h.manager.listRuns()[0].status).toBe("cancelled");
     const restored = new RoutineManager(h.options);
     h.setNow(Date.parse("2026-11-15T12:00:00Z"));
     await restored.tick(); expect(h.started).toHaveLength(0);
-    expect(restored.update(routine.id, { enabled: true })?.nextRunAt).toBe(Date.parse("2026-12-01T09:00:00Z"));
+    expect((await restored.update(routine.id, { enabled: true }))?.nextRunAt).toBe(Date.parse("2026-12-01T09:00:00Z"));
   });
 
   it("rejects invalid schedules as validation errors without changing persisted work", async () => {
@@ -918,8 +919,7 @@ describe("cron routines use the existing persistent scheduler", () => {
     const before = readFileSync(h.options.file!, "utf8");
     for (const schedule of [{ ...monthly, expression: "0 9 31 2 *" }, { ...monthly, timeZone: "Mars/Olympus" }, { ...monthly, expression: "0 0 9 * * *" }]) {
       await expect(h.manager.create(input(schedule))).rejects.toThrow(RoutineScheduleError);
-      try { h.manager.update(routine.id, { schedule }); throw new Error("expected rejection"); }
-      catch (error) { expect(error).toMatchObject({ status: 400 }); }
+      await expect(h.manager.update(routine.id, { schedule })).rejects.toMatchObject({ status: 400 });
     }
     expect(readFileSync(h.options.file!, "utf8")).toBe(before);
   });
@@ -981,12 +981,12 @@ describe("persistent routine results destinations", () => {
     }
     const routine = await h.manager.create({ ...input(), resultsThreadId: "chosen" });
     const first = h.manager.runNow(routine.id)!;
-    expect(h.manager.update(routine.id, { name: "Renamed" })?.resultsThreadId).toBe("chosen");
-    expect(() => h.manager.update(routine.id, { resultsThreadId: "foreign" })).toThrow(/visible results thread/);
-    const updated = h.manager.update(routine.id, { resultsThreadId: null })!;
+    expect((await h.manager.update(routine.id, { name: "Renamed" }))?.resultsThreadId).toBe("chosen");
+    await expect(h.manager.update(routine.id, { resultsThreadId: "foreign" })).rejects.toThrow(/visible results thread/);
+    const updated = (await h.manager.update(routine.id, { resultsThreadId: null }))!;
     expect(updated.resultsThreadId).toBe("results-1");
     expect(h.manager.listRuns().find((run) => run.id === first.id)?.resultsThreadId).toBe("chosen");
-    expect(h.manager.update(routine.id, { botId: "maus-2" })?.resultsThreadId).toBeUndefined();
+    expect((await h.manager.update(routine.id, { botId: "maus-2" }))?.resultsThreadId).toBeUndefined();
   });
 
   it.each(["create", "update"])("discards only a newly allocated empty destination when %s cannot commit", async (action) => {
@@ -997,9 +997,9 @@ describe("persistent routine results destinations", () => {
     rmSync(h.options.file!, { force: true });
     mkdirSync(h.options.file!);
     if (routine) {
-      expect(() => h.manager.update(routine.id, { name: "Not saved", resultsThreadId: "chosen" })).toThrow();
+      await expect(h.manager.update(routine.id, { name: "Not saved", resultsThreadId: "chosen" })).rejects.toThrow();
       expect(discard).not.toHaveBeenCalled();
-      expect(() => h.manager.update(routine.id, { resultsThreadId: null })).toThrow();
+      await expect(h.manager.update(routine.id, { resultsThreadId: null })).rejects.toThrow();
       expect(h.manager.listRoutines()[0]?.resultsThreadId).toBe("chosen");
     } else {
       await expect(h.manager.create({ ...input(), resultsThreadId: null })).rejects.toThrow();
@@ -1114,7 +1114,7 @@ describe("persistent routine results destinations", () => {
     const routine = await h.manager.create(input(), request("create", "trusted-source"));
     expect(h.manager.runNow(routine.id)?.resultsThreadId).toBeUndefined();
     expect(h.created()).toBe(0);
-    const updated = h.manager.update(routine.id, { resultsThreadId: null })!;
+    const updated = (await h.manager.update(routine.id, { resultsThreadId: null }))!;
     const run = h.manager.runNow(routine.id, request("run_now", "invoking-source"))!;
     expect(run).toMatchObject({ resultsThreadId: updated.resultsThreadId, sourceThreadId: "invoking-source" });
     expect(h.manager.listRoutines()[0]).toMatchObject({ resultsThreadId: updated.resultsThreadId, sourceThreadId: "trusted-source" });
@@ -1149,8 +1149,8 @@ describe("persistent routine results destinations", () => {
     const second = h.manager.runNow(routine.id)!;
     expect([chosen, first, second].map((run) => run.resultsThreadId)).toEqual(["chosen", "first-chat", "later-chat"]);
     h.visible.set("chosen", "maus-1");
-    expect(h.manager.update(routine.id, { resultsThreadId: "chosen" })?.resultsThreadId).toBe("chosen");
-    expect(h.manager.update(routine.id, { resultsThreadId: null })?.resultsThreadId).toBeUndefined();
+    expect((await h.manager.update(routine.id, { resultsThreadId: "chosen" }))?.resultsThreadId).toBe("chosen");
+    expect((await h.manager.update(routine.id, { resultsThreadId: null }))?.resultsThreadId).toBeUndefined();
     expect(JSON.parse(readFileSync(h.options.file!, "utf8")).routines[0]).not.toHaveProperty("resultsThreadId");
     expect(h.created()).toBe(0);
   });
@@ -1168,14 +1168,14 @@ describe("persistent routine results destinations", () => {
     const destination = (manager: RoutineManager, id: string) => manager.listRoutines().find((routine) => routine.id === id)?.resultsThreadId;
     const booting = new RoutineManager(h.options);
     expect(destination(booting, frozen.id)).toBe("first-chat");
-    booting.update(chosen.id, { name: "Chosen report, renamed" });
+    await booting.update(chosen.id, { name: "Chosen report, renamed" });
     expect(JSON.parse(readFileSync(h.options.file!, "utf8"))).not.toHaveProperty("frozenResultsCleared");
     const upgraded = new RoutineManager(h.options);
     upgraded.clearFrozenResultsThreads();
     expect(destination(upgraded, frozen.id)).toBeUndefined();
     expect(destination(upgraded, chosen.id)).toBe("chosen");
     expect(JSON.parse(readFileSync(h.options.file!, "utf8")).frozenResultsCleared).toBe(true);
-    upgraded.update(frozen.id, { resultsThreadId: "first-chat" });
+    await upgraded.update(frozen.id, { resultsThreadId: "first-chat" });
     const later = new RoutineManager(h.options);
     later.clearFrozenResultsThreads();
     expect(destination(later, frozen.id)).toBe("first-chat");
@@ -1423,7 +1423,7 @@ describe("RoutineManager", () => {
     };
     const routine = await h.manager.create({ ...input, timeoutMinutes: 5 });
     expect(routine.timeoutMinutes).toBe(5);
-    expect(h.manager.update(routine.id, { timeoutMinutes: null })).not.toHaveProperty("timeoutMinutes");
+    expect(await h.manager.update(routine.id, { timeoutMinutes: null })).not.toHaveProperty("timeoutMinutes");
     expect(await h.manager.create({ ...input, name: "Unlimited" })).not.toHaveProperty("timeoutMinutes");
     await expect(h.manager.create({ ...input, timeoutMinutes: 4 })).rejects.toThrow(/5 to 1440/);
     expect((await h.manager.create({ ...input, name: "A long build", timeoutMinutes: 1_440 })).timeoutMinutes).toBe(1_440);
@@ -1530,7 +1530,7 @@ describe("RoutineManager", () => {
       },
     });
 
-    const legacyUpdate = h.manager.update(routine.id, {
+    const legacyUpdate = await h.manager.update(routine.id, {
       name: "Renamed on an older phone",
       schedule: { type: "interval", everyMinutes: 60, anchorAt },
     });
@@ -1543,7 +1543,7 @@ describe("RoutineManager", () => {
       endsAt,
     });
 
-    const cleared = h.manager.update(routine.id, {
+    const cleared = await h.manager.update(routine.id, {
       schedule: {
         type: "interval",
         everyMinutes: 60,
@@ -1588,12 +1588,12 @@ describe("RoutineManager", () => {
         endsAt: now + 10 * 60_000,
       },
     });
-    expect(() => h.manager.update(active.id, { schedule: expiredSchedule })).toThrow(
+    await expect(h.manager.update(active.id, { schedule: expiredSchedule })).rejects.toThrow(
       "This interval has no future runs. Choose a later end date or turn it off.",
     );
     expect(h.manager.listRoutines().find((routine) => routine.id === active.id)?.enabled).toBe(true);
 
-    const paused = h.manager.update(active.id, { enabled: false, schedule: expiredSchedule });
+    const paused = await h.manager.update(active.id, { enabled: false, schedule: expiredSchedule });
     expect(paused).toMatchObject({ enabled: false, nextRunAt: null, schedule: expiredSchedule });
   });
 
@@ -1823,7 +1823,7 @@ describe("RoutineManager", () => {
       fingerprintVersion: 1 as const,
       fingerprint: "a".repeat(64),
     };
-    h.manager.update(routine.id, { name: "After" }, request);
+    await h.manager.update(routine.id, { name: "After" }, request);
 
     const reloaded = new RoutineManager(h.options);
     expect(reloaded.routineRequestReceipt(request.requestId)).toMatchObject({
@@ -1836,10 +1836,10 @@ describe("RoutineManager", () => {
       botId: request.botId,
       threadId: request.threadId,
     }]);
-    expect(() => reloaded.update(routine.id, { name: "Never applied" }, {
+    await expect(reloaded.update(routine.id, { name: "Never applied" }, {
       ...request,
       fingerprint: "b".repeat(64),
-    })).toThrow(/does not match/);
+    })).rejects.toThrow(/does not match/);
     expect(reloaded.listRoutines()[0]!.name).toBe("After");
 
     await expect(reloaded.reconcileRoutineRequestReceipts([request])).resolves.toBe(0);
@@ -1978,7 +1978,7 @@ describe("RoutineManager", () => {
       fingerprintVersion: 1 as const,
       fingerprint: "d".repeat(64),
     };
-    h.manager.update(routine.id, { enabled: false }, request);
+    await h.manager.update(routine.id, { enabled: false }, request);
 
     expect(h.manager.forgetRoutineRequestReceiptsForThread("another-thread")).toBe(0);
     expect(h.manager.forgetRoutineRequestReceiptsForThread("thread-deleted")).toBe(1);
@@ -2101,7 +2101,7 @@ describe("RoutineManager", () => {
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
     h.setNow(routine.nextRunAt! + 60_000);
-    expect(h.manager.update(routine.id, { name: "Renamed", prompt: "Updated" })?.nextRunAt).toBe(routine.nextRunAt);
+    expect((await h.manager.update(routine.id, { name: "Renamed", prompt: "Updated" }))?.nextRunAt).toBe(routine.nextRunAt);
     await h.manager.tick();
     expect(h.manager.listRuns()[0]).toMatchObject({ scheduledFor: routine.nextRunAt, status: "running" });
     expect(h.started[0]?.prompt).toBe(routineTurn(routine.id, "Renamed", "Updated"));
@@ -2618,7 +2618,7 @@ describe("RoutineManager", () => {
     });
     expect(h.startedGoals).toHaveLength(0);
 
-    h.manager.update(routine.id, { target: "bot", groupId: null });
+    await h.manager.update(routine.id, { target: "bot", groupId: null });
     h.setGoal("ready");
     await h.manager.tick();
     const run = h.manager.listRuns()[0]!;
@@ -2695,7 +2695,7 @@ describe("RoutineManager", () => {
     h.setNow(routine.nextRunAt!);
     await h.manager.tick();
 
-    h.manager.update(routine.id, { enabled: false });
+    await h.manager.update(routine.id, { enabled: false });
     h.setBot("ready");
     await h.manager.tick();
 
@@ -2807,7 +2807,7 @@ describe("RoutineManager", () => {
     });
     h.setNow(routine.nextRunAt!);
     await h.manager.tick();
-    h.manager.update(routine.id, { name: "Edited brief", prompt: "Use the new instructions" });
+    await h.manager.update(routine.id, { name: "Edited brief", prompt: "Use the new instructions" });
 
     h.setBot("ready");
     await h.manager.tick();
@@ -2840,7 +2840,7 @@ describe("RoutineManager", () => {
     expect(h.manager.listRoutines()[0]?.attachments?.[0]?.path).toBe("/tmp/original.txt");
     h.setNow(routine.nextRunAt!);
     await h.manager.tick();
-    h.manager.update(routine.id, {
+    await h.manager.update(routine.id, {
       attachments: [{
         id: "replacement",
         kind: "file",
@@ -2916,7 +2916,7 @@ describe("RoutineManager", () => {
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
       attachments: [attachment],
     });
-    expect(() => h.manager.update(local.id, { runOn: "cloud" })).toThrow(/cloud file staging/i);
+    await expect(h.manager.update(local.id, { runOn: "cloud" })).rejects.toThrow(/cloud file staging/i);
     expect(h.manager.listRoutines()[0]).toMatchObject({ runOn: "maus", attachments: [attachment] });
   });
 
@@ -2937,10 +2937,10 @@ describe("RoutineManager", () => {
     })).rejects.toThrow(/do not support attachments/i);
 
     const routine = await h.manager.create(base);
-    const ownChat = h.manager.update(routine.id, { groupId: null });
+    const ownChat = await h.manager.update(routine.id, { groupId: null });
     expect(ownChat).toMatchObject({ target: "room-goal", botId: "chief-1" });
     expect(ownChat?.groupId).toBeUndefined();
-    const botRoutine = h.manager.update(routine.id, { target: "bot", groupId: null });
+    const botRoutine = await h.manager.update(routine.id, { target: "bot", groupId: null });
     expect(botRoutine).toMatchObject({ target: "bot", botId: "chief-1" });
     expect(botRoutine?.groupId).toBeUndefined();
   });
@@ -2981,7 +2981,7 @@ describe("RoutineManager", () => {
     });
     h.setNow(routine.nextRunAt!);
     await h.manager.tick();
-    h.manager.update(routine.id, { runOn: "maus" });
+    await h.manager.update(routine.id, { runOn: "maus" });
 
     h.setBot("ready");
     await h.manager.tick();
@@ -3887,7 +3887,7 @@ describe("run on startup", () => {
     booted.stop();
     expect(booted.listRuns()).toHaveLength(0);
     const repeating = await h.manager.create(daily({ runOnStartup: true }));
-    expect(h.manager.update(repeating.id, { schedule: { type: "once", at: start + 24 * 60 * 60_000 } })?.runOnStartup).toBeUndefined();
+    expect((await h.manager.update(repeating.id, { schedule: { type: "once", at: start + 24 * 60 * 60_000 } }))?.runOnStartup).toBeUndefined();
   });
 
   it("tries again on the next start when the startup runs could not be saved", async () => {
@@ -3913,9 +3913,9 @@ describe("run on startup", () => {
   it("saves the choice, keeps it across edits, and clears it when switched off", async () => {
     const h = harness(start);
     const routine = await h.manager.create(daily({ runOnStartup: true }));
-    expect(h.manager.update(routine.id, { name: "Renamed" })?.runOnStartup).toBe(true);
+    expect((await h.manager.update(routine.id, { name: "Renamed" }))?.runOnStartup).toBe(true);
     expect(new RoutineManager(h.options).listRoutines()[0].runOnStartup).toBe(true);
-    expect(h.manager.update(routine.id, { runOnStartup: false })?.runOnStartup).toBeUndefined();
+    expect((await h.manager.update(routine.id, { runOnStartup: false }))?.runOnStartup).toBeUndefined();
     expect(new RoutineManager(h.options).listRoutines()[0].runOnStartup).toBeUndefined();
   });
 });
@@ -4074,7 +4074,7 @@ describe("routine continuity", () => {
     const anchorAt = new Date(2026, 7, 17, 9, 0, 0).getTime();
     const routine = await h.manager.create({ name: "Private brief", prompt: "Write the brief", botId: "maus-1", schedule: everyHour(anchorAt), continuity: true });
     await runOnce(h, routine.id, anchorAt, "Private result from the old assignment.");
-    h.manager.update(routine.id, patch);
+    await h.manager.update(routine.id, patch);
     expect(await runOnce(h, routine.id, anchorAt + 60 * 60_000)).toBe(routineTurn(routine.id, "Private brief", "Write the brief"));
   });
 
@@ -4105,7 +4105,7 @@ describe("routine continuity", () => {
       continuity: true,
     });
     await runOnce(h, routine.id, anchorAt, "Carried once.");
-    h.manager.update(routine.id, { continuity: false });
+    await h.manager.update(routine.id, { continuity: false });
 
     const second = await runOnce(h, routine.id, anchorAt + 60 * 60_000);
 
@@ -4134,8 +4134,8 @@ describe("routine paths that cannot exist where the routine runs", () => {
     const warning = "This routine names C:\\Users\\Ada\\Reports\\weekly.xlsx, which cannot exist on the Linux computer that runs it. Change it to a path on that computer, or attach the file to the routine.";
     expect(routine.warning).toBe(warning);
     expect(h.manager.listRoutines()[0]!.warning).toBe(warning);
-    expect(h.manager.update(routine.id, { prompt: "Open /home/ada/weekly.xlsx and total column B." })?.warning).toBeUndefined();
-    h.manager.update(routine.id, { prompt: routine.prompt });
+    expect((await h.manager.update(routine.id, { prompt: "Open /home/ada/weekly.xlsx and total column B." }))?.warning).toBeUndefined();
+    await h.manager.update(routine.id, { prompt: routine.prompt });
     h.manager.runNow(routine.id);
     await h.manager.tick();
     expect(h.started[0]!.prompt).toContain("[OpenMausBot: this run is on a Linux computer, where C:\\Users\\Ada\\Reports\\weekly.xlsx cannot exist.");
@@ -4150,9 +4150,9 @@ describe("turning a schedule back on, and a deleted bot's schedules", () => {
   it("turns a paused schedule back on with its next occurrence", async () => {
     const h = harness(start);
     const routine = await h.manager.create({ name: "Daily", prompt: "Summarize", botId: "maus-1", schedule: { type: "daily", time: "09:00", weekdays: [0, 1, 2, 3, 4, 5, 6] } });
-    expect(h.manager.update(routine.id, { enabled: false })).toMatchObject({ enabled: false, nextRunAt: null });
+    expect(await h.manager.update(routine.id, { enabled: false })).toMatchObject({ enabled: false, nextRunAt: null });
     h.setNow(start + 3 * 60 * 60_000);
-    expect(h.manager.update(routine.id, { enabled: true })).toMatchObject({ enabled: true, nextRunAt: new Date(2026, 7, 18, 9, 0).getTime() });
+    expect(await h.manager.update(routine.id, { enabled: true })).toMatchObject({ enabled: true, nextRunAt: new Date(2026, 7, 18, 9, 0).getTime() });
   });
 
   it("refuses to turn a one-time schedule back on once its time has passed, instead of running it again and switching itself off", async () => {
@@ -4162,16 +4162,16 @@ describe("turning a schedule back on, and a deleted bot's schedules", () => {
     await h.manager.tick();
     expect(h.started).toHaveLength(1);
     expect(h.manager.listRoutines().find((routine) => routine.id === ran.id)).toMatchObject({ enabled: false });
-    expect(() => h.manager.update(ran.id, { enabled: true })).toThrow(RoutineScheduleError);
-    expect(() => h.manager.update(ran.id, { enabled: true })).toThrow("Its time has passed. Edit it to pick a new time.");
+    await expect(h.manager.update(ran.id, { enabled: true })).rejects.toThrow(RoutineScheduleError);
+    await expect(h.manager.update(ran.id, { enabled: true })).rejects.toThrow("Its time has passed. Edit it to pick a new time.");
     await h.manager.tick();
     expect(h.started).toHaveLength(1);
     // A new time turns it back on.
-    expect(h.manager.update(ran.id, { enabled: true, schedule: { type: "once", at: start + 60 * 60_000 } })).toMatchObject({ enabled: true, nextRunAt: start + 60 * 60_000 });
+    expect(await h.manager.update(ran.id, { enabled: true, schedule: { type: "once", at: start + 60 * 60_000 } })).toMatchObject({ enabled: true, nextRunAt: start + 60 * 60_000 });
     // Paused before its time and turned on again before it: fine.
     const later = await h.manager.create(once(start + 2 * 60 * 60_000));
-    h.manager.update(later.id, { enabled: false });
-    expect(h.manager.update(later.id, { enabled: true })).toMatchObject({ enabled: true, nextRunAt: start + 2 * 60 * 60_000 });
+    await h.manager.update(later.id, { enabled: false });
+    expect(await h.manager.update(later.id, { enabled: true })).toMatchObject({ enabled: true, nextRunAt: start + 2 * 60 * 60_000 });
   });
 
   it("removes a deleted bot's schedules, stops its unfinished runs and drops its run history, leaving other bots' alone", async () => {
@@ -4585,7 +4585,7 @@ describe("schedule automations that keep one conversation", () => {
 
     const other = harness();
     const on = await other.manager.create({ ...daily, sameConversation: true });
-    expect(other.manager.update(on.id, { sameConversation: false })?.sameConversation).toBeUndefined();
+    expect((await other.manager.update(on.id, { sameConversation: false }))?.sameConversation).toBeUndefined();
     expect(await twoRuns(other, on.id)).toEqual(["thread-1", "thread-2"]);
   });
 
@@ -5009,16 +5009,20 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
     let resolveWrite: () => void;
     const writeGate = new Promise<void>((resolve) => { resolveWrite = resolve; });
     const log: string[] = [];
+    let writeCount = 0;
+    h.options.writeDocument = async () => {
+      writeCount += 1;
+      // Pass through create and update writes; gate only the forget write
+      if (writeCount <= 2) return;
+      log.push("write-start");
+      await writeGate;
+      log.push("write-end");
+    };
 
     const routine = await h.manager.create({
       name: "Receipt test", prompt: "Test", botId: "maus-1",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
-    h.options.writeDocument = async () => {
-      log.push("write-start");
-      await writeGate;
-      log.push("write-end");
-    };
     const request = {
       requestId: "request-receipt-async",
       messageId: "message-async",
@@ -5028,7 +5032,7 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
       fingerprintVersion: 1 as const,
       fingerprint: "f".repeat(64),
     };
-    h.manager.update(routine.id, { name: "After" }, request);
+    await h.manager.update(routine.id, { name: "After" }, request);
 
     const forgetPromise = h.manager.forgetRoutineRequestReceipt(request);
     await vi.waitFor(() => expect(log).toContain("write-start"));
@@ -5043,12 +5047,18 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
 
   it("forgetRoutineRequestReceipt restores receipt and rejects on a failing writeDocument", async () => {
     const h = harness();
+    let writeCount = 0;
+    h.options.writeDocument = async () => {
+      writeCount += 1;
+      // Pass through create and update writes; fail only the forget write
+      if (writeCount <= 2) return;
+      throw new Error("disk full");
+    };
 
     const routine = await h.manager.create({
       name: "Receipt fail test", prompt: "Test", botId: "maus-1",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
-    h.options.writeDocument = async () => { throw new Error("disk full"); };
     const request = {
       requestId: "request-receipt-fail",
       messageId: "message-fail",
@@ -5058,7 +5068,7 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
       fingerprintVersion: 1 as const,
       fingerprint: "g".repeat(64),
     };
-    h.manager.update(routine.id, { name: "After" }, request);
+    await h.manager.update(routine.id, { name: "After" }, request);
 
     await expect(h.manager.forgetRoutineRequestReceipt(request)).rejects.toThrow("disk full");
     // Receipt is restored after the write fails
@@ -5070,16 +5080,20 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
     let resolveWrite: () => void;
     const writeGate = new Promise<void>((resolve) => { resolveWrite = resolve; });
     const log: string[] = [];
+    let writeCount = 0;
+    h.options.writeDocument = async () => {
+      writeCount += 1;
+      // Pass through create and update writes; gate only the reconcile write
+      if (writeCount <= 2) return;
+      log.push("write-start");
+      await writeGate;
+      log.push("write-end");
+    };
 
     const routine = await h.manager.create({
       name: "Reconcile test", prompt: "Test", botId: "maus-1",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
-    h.options.writeDocument = async () => {
-      log.push("write-start");
-      await writeGate;
-      log.push("write-end");
-    };
     const request = {
       requestId: "request-reconcile-async",
       messageId: "message-reconcile",
@@ -5089,7 +5103,7 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
       fingerprintVersion: 1 as const,
       fingerprint: "h".repeat(64),
     };
-    h.manager.update(routine.id, { name: "After" }, request);
+    await h.manager.update(routine.id, { name: "After" }, request);
 
     const reconcilePromise = h.manager.reconcileRoutineRequestReceipts([]);
     await vi.waitFor(() => expect(log).toContain("write-start"));
@@ -5104,12 +5118,18 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
 
   it("reconcileRoutineRequestReceipts restores receipts and rejects on a failing writeDocument", async () => {
     const h = harness();
+    let writeCount = 0;
+    h.options.writeDocument = async () => {
+      writeCount += 1;
+      // Pass through create and update writes; fail only the reconcile write
+      if (writeCount <= 2) return;
+      throw new Error("disk full");
+    };
 
     const routine = await h.manager.create({
       name: "Reconcile fail test", prompt: "Test", botId: "maus-1",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
-    h.options.writeDocument = async () => { throw new Error("disk full"); };
     const request = {
       requestId: "request-reconcile-fail",
       messageId: "message-reconcile-fail",
@@ -5119,7 +5139,7 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
       fingerprintVersion: 1 as const,
       fingerprint: "i".repeat(64),
     };
-    h.manager.update(routine.id, { name: "After" }, request);
+    await h.manager.update(routine.id, { name: "After" }, request);
 
     await expect(h.manager.reconcileRoutineRequestReceipts([])).rejects.toThrow("disk full");
     // Receipt is restored after the write fails
@@ -5148,11 +5168,6 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
 
   it("concurrent forget(A) and forget(B) do not splice wrong index", async () => {
     const h = harness();
-
-    const routine = await h.manager.create({
-      name: "Concurrent forget", prompt: "Test", botId: "maus-1",
-      schedule: { type: "daily", time: "09:00", weekdays: [1] },
-    });
     let resolveFirst: () => void;
     let resolveSecond: () => void;
     const firstGate = new Promise<void>((resolve) => { resolveFirst = resolve; });
@@ -5161,7 +5176,9 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
     let callCount = 0;
     h.options.writeDocument = async () => {
       callCount += 1;
-      if (callCount === 1) {
+      // Pass through create (1) and update A (2) and update B (3); gate forget A (4) and forget B (5)
+      if (callCount <= 3) return;
+      if (callCount === 4) {
         writeLog.push("first-write-start");
         await firstGate;
         writeLog.push("first-write-end");
@@ -5171,6 +5188,11 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
         writeLog.push("second-write-end");
       }
     };
+
+    const routine = await h.manager.create({
+      name: "Concurrent forget", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
     const requestA = {
       requestId: "forget-a", messageId: "msg-a", botId: "maus-1",
       threadId: "thread-1", action: "update" as const,
@@ -5181,8 +5203,8 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
       threadId: "thread-1", action: "update" as const,
       fingerprintVersion: 1 as const, fingerprint: "b".repeat(64),
     };
-    h.manager.update(routine.id, { name: "After A" }, requestA);
-    h.manager.update(routine.id, { name: "After B" }, requestB);
+    await h.manager.update(routine.id, { name: "After A" }, requestA);
+    await h.manager.update(routine.id, { name: "After B" }, requestB);
 
     expect(h.manager.routineRequestReceipt("forget-a")).not.toBeNull();
     expect(h.manager.routineRequestReceipt("forget-b")).not.toBeNull();
@@ -5211,11 +5233,6 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
 
   it("concurrent forget(A) commits, forget(B) fails, A forgotten, B restored, retry B succeeds", async () => {
     const h = harness();
-
-    const routine = await h.manager.create({
-      name: "Concurrent forget fail", prompt: "Test", botId: "maus-1",
-      schedule: { type: "daily", time: "09:00", weekdays: [1] },
-    });
     let resolveFirst: () => void;
     let resolveSecond: () => void;
     const firstGate = new Promise<void>((resolve) => { resolveFirst = resolve; });
@@ -5224,7 +5241,9 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
     let callCount = 0;
     h.options.writeDocument = async () => {
       callCount += 1;
-      if (callCount === 1) {
+      // Pass through create (1) and update A (2) and update B (3); gate forget A (4) and forget B (5)
+      if (callCount <= 3) return;
+      if (callCount === 4) {
         writeLog.push("first-write-start");
         await firstGate;
         writeLog.push("first-write-end");
@@ -5240,13 +5259,17 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
       threadId: "thread-1", action: "update" as const,
       fingerprintVersion: 1 as const, fingerprint: "c".repeat(64),
     };
+    const routine = await h.manager.create({
+      name: "Concurrent forget fail", prompt: "Test", botId: "maus-1",
+      schedule: { type: "daily", time: "09:00", weekdays: [1] },
+    });
     const requestB = {
       requestId: "forget-b-fail", messageId: "msg-b", botId: "maus-1",
       threadId: "thread-1", action: "update" as const,
       fingerprintVersion: 1 as const, fingerprint: "d".repeat(64),
     };
-    h.manager.update(routine.id, { name: "After A" }, requestA);
-    h.manager.update(routine.id, { name: "After B" }, requestB);
+    await h.manager.update(routine.id, { name: "After A" }, requestA);
+    await h.manager.update(routine.id, { name: "After B" }, requestB);
 
     expect(h.manager.routineRequestReceipt("forget-a-commit")).not.toBeNull();
     expect(h.manager.routineRequestReceipt("forget-b-fail")).not.toBeNull();
@@ -5282,19 +5305,23 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
 
   it("concurrent reconcile + forget do not interleave count/selection", async () => {
     const h = harness();
+    let resolveFirst: () => void;
+    const firstGate = new Promise<void>((resolve) => { resolveFirst = resolve; });
+    const writeLog: string[] = [];
+    let callCount = 0;
+    h.options.writeDocument = async () => {
+      callCount += 1;
+      // Pass through create (1) and update A (2) and update B (3); gate reconcile (4)
+      if (callCount <= 3) return;
+      writeLog.push("write-start");
+      await firstGate;
+      writeLog.push("write-end");
+    };
 
     const routine = await h.manager.create({
       name: "Concurrent reconcile", prompt: "Test", botId: "maus-1",
       schedule: { type: "daily", time: "09:00", weekdays: [1] },
     });
-    let resolveFirst: () => void;
-    const firstGate = new Promise<void>((resolve) => { resolveFirst = resolve; });
-    const writeLog: string[] = [];
-    h.options.writeDocument = async () => {
-      writeLog.push("write-start");
-      await firstGate;
-      writeLog.push("write-end");
-    };
     const requestA = {
       requestId: "reconcile-a", messageId: "msg-a", botId: "maus-1",
       threadId: "thread-1", action: "update" as const,
@@ -5305,8 +5332,8 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
       threadId: "thread-1", action: "update" as const,
       fingerprintVersion: 1 as const, fingerprint: "f".repeat(64),
     };
-    h.manager.update(routine.id, { name: "After A" }, requestA);
-    h.manager.update(routine.id, { name: "After B" }, requestB);
+    await h.manager.update(routine.id, { name: "After A" }, requestA);
+    await h.manager.update(routine.id, { name: "After B" }, requestB);
 
     expect(h.manager.routineRequestReceipt("reconcile-a")).not.toBeNull();
     expect(h.manager.routineRequestReceipt("reconcile-b")).not.toBeNull();
@@ -5332,5 +5359,413 @@ describe("routine request receipt durability (S4b2a-groupA)", () => {
     // Only A remains
     expect(h.manager.routineRequestReceipt("reconcile-a")).not.toBeNull();
     expect(h.manager.routineRequestReceipt("reconcile-b")).toBeNull();
+  });
+});
+
+describe("update durability", () => {
+  const start = Date.parse("2026-09-13T08:00:00Z");
+  const input = () => ({
+    name: "Durable update test", prompt: "Test prompt", botId: "maus-1",
+    schedule: { type: "interval" as const, everyMinutes: 60, anchorAt: start },
+  });
+
+  /** A deferred writer that the test controls explicitly: resolveWrite() makes the pending write
+   *  succeed, rejectWrite() makes it fail. Each call to writeDocument creates a fresh gate, so
+   *  resolveWrite/rejectWrite control the next pending write. No timing sleeps. */
+  function deferredWriter(): {
+    writeDocument: (doc: unknown) => Promise<void>;
+    resolveWrite: () => void;
+    rejectWrite: (reason: unknown) => void;
+    writeCount: () => number;
+  } {
+    let pending: { resolve: () => void; reject: (reason: unknown) => void } | null = null;
+    let count = 0;
+    return {
+      writeDocument: () => {
+        count++;
+        return new Promise<void>((resolve, reject) => {
+          pending = { resolve, reject };
+        });
+      },
+      resolveWrite: () => { pending?.resolve(); pending = null; },
+      rejectWrite: (reason: unknown) => { pending?.reject(reason); pending = null; },
+      writeCount: () => count,
+    };
+  }
+
+  it("1: update Promise, returned routine and routine/run emits remain pending/invisible until the write resolves; after resolve the updated result and emits appear", async () => {
+    const h = harness(start);
+    const emitted: unknown[] = [];
+    h.options.emit = (p) => emitted.push(p);
+
+    const routine = await h.manager.create(input());
+    const dw = deferredWriter();
+    h.options.writeDocument = dw.writeDocument;
+    const updatePromise = h.manager.update(routine.id, { name: "Updated name" });
+
+    await expect.poll(() => dw.writeCount(), { timeout: 5000 }).toBe(1);
+
+    const updateStatus = await Promise.race([
+      updatePromise.then(() => "resolved" as const),
+      new Promise<string>((r) => setTimeout(() => r("pending"), 50)),
+    ]);
+    expect(updateStatus).toBe("pending");
+
+    expect(h.manager.listRoutines()[0].name).toBe("Updated name");
+
+    const routineEmits = emitted.filter((e: unknown) => (e as Record<string, unknown>).kind === "routine");
+    expect(routineEmits).toHaveLength(1); // only the create emit
+
+    dw.resolveWrite();
+    const updated = await updatePromise;
+
+    expect(updated).not.toBeNull();
+    expect(updated!.name).toBe("Updated name");
+    expect(updated!.updatedAt).toBeGreaterThan(routine.updatedAt);
+
+    expect(h.manager.listRoutines()[0].name).toBe("Updated name");
+
+    const routineEmitsAfter = emitted.filter((e: unknown) => (e as Record<string, unknown>).kind === "routine");
+    expect(routineEmitsAfter).toHaveLength(2);
+    const lastRoutineEmit = routineEmitsAfter[1] as Record<string, unknown>;
+    expect((lastRoutineEmit.routine as Routine).name).toBe("Updated name");
+  });
+
+  it("2: rejected write rejects update, restores exact prior routine/runs/request-receipt state, performs results-thread cleanup where applicable, and emits nothing for the failed mutation", async () => {
+    const h = harness(start);
+    const emitted: unknown[] = [];
+    h.options.emit = (p) => emitted.push(p);
+
+    const routine = await h.manager.create(input());
+    const originalName = routine.name;
+    const originalUpdatedAt = routine.updatedAt;
+    const originalRuns = h.manager.listRuns().map((r) => ({ ...r }));
+
+    h.options.writeDocument = async () => { throw new Error("disk full"); };
+
+    await expect(h.manager.update(routine.id, { name: "Should not persist" })).rejects.toThrow("disk full");
+
+    expect(h.manager.listRoutines()[0].name).toBe(originalName);
+    expect(h.manager.listRoutines()[0].updatedAt).toBe(originalUpdatedAt);
+    expect(h.manager.listRuns()).toEqual(originalRuns);
+
+    const routineEmits = emitted.filter((e: unknown) => (e as Record<string, unknown>).kind === "routine");
+    expect(routineEmits).toHaveLength(1); // only the create emit
+
+    h.options.writeDocument = undefined as unknown as ((doc: unknown) => Promise<void>);
+    const retried = await h.manager.update(routine.id, { name: "Retried name" });
+    expect(retried!.name).toBe("Retried name");
+  });
+
+  it("2b: rejected write with request receipt restores receipt state", async () => {
+    const h = harness(start);
+    const routine = await h.manager.create(input());
+    const request = {
+      requestId: "update-fail-receipt",
+      messageId: "msg-update-fail",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "z".repeat(64),
+    };
+
+    await h.manager.update(routine.id, { name: "First update" }, request);
+    expect(h.manager.routineRequestReceipt("update-fail-receipt")).not.toBeNull();
+
+    h.options.writeDocument = async () => { throw new Error("disk full"); };
+    const idempotent = await h.manager.update(routine.id, { name: "Should not matter" }, request);
+    expect(idempotent).not.toBeNull();
+    expect(idempotent!.name).toBe("First update");
+    expect(h.manager.routineRequestReceipt("update-fail-receipt")).not.toBeNull();
+
+    h.options.writeDocument = async () => { throw new Error("disk full"); };
+    const request2 = {
+      requestId: "update-fail-receipt-2",
+      messageId: "msg-update-fail-2",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "y".repeat(64),
+    };
+    await expect(h.manager.update(routine.id, { name: "Should fail" }, request2)).rejects.toThrow("disk full");
+    expect(h.manager.routineRequestReceipt("update-fail-receipt-2")).toBeNull();
+    expect(h.manager.routineRequestReceipt("update-fail-receipt")).not.toBeNull();
+    expect(h.manager.listRoutines()[0].name).toBe("First update");
+  });
+
+  it("2c: rejected write with results-thread allocation discards the new thread", async () => {
+    const h = harness(start);
+    const visible = new Map([["chosen", "maus-1"]]);
+    h.options.isResultsThread = (botId, threadId) => visible.get(threadId) === botId;
+    h.options.resolveResultsThread = () => {
+      const id = `results-${Math.random()}`;
+      visible.set(id, "maus-1");
+      return { threadId: id };
+    };
+    const discard = vi.fn((_botId: string, threadId: string) => visible.delete(threadId));
+    h.options.discardResultsThread = discard;
+
+    const routine = await h.manager.create({ ...input(), resultsThreadId: "chosen" });
+    expect(routine.resultsThreadId).toBe("chosen");
+
+    h.options.writeDocument = async () => { throw new Error("disk full"); };
+    await expect(h.manager.update(routine.id, { resultsThreadId: null })).rejects.toThrow("disk full");
+
+    expect(discard).toHaveBeenCalledOnce();
+    expect(h.manager.listRoutines()[0].resultsThreadId).toBe("chosen");
+  });
+
+  it("3: two concurrent updates serialize selection/snapshot/mutation: first successful A remains after later failing B rejects; B rollback must not restore the pre-A snapshot; a subsequent read/reload reflects A", async () => {
+    const h = harness(start);
+    const emitted: unknown[] = [];
+    h.options.emit = (p) => emitted.push(p);
+
+    const routine = await h.manager.create(input());
+    const file = h.options.file!;
+    let gate: { resolve: () => void; reject: (reason: unknown) => void } | null = null;
+    let callCount = 0;
+    h.options.writeDocument = async (doc: unknown) => {
+      callCount++;
+      if (callCount === 1) {
+        const { writeFileSync } = await import("node:fs");
+        writeFileSync(file, JSON.stringify(doc));
+        await new Promise<void>((resolve, reject) => { gate = { resolve, reject }; });
+      } else if (callCount === 2) {
+        throw new Error("B disk full");
+      }
+    };
+
+    const updateAPromise = h.manager.update(routine.id, { name: "Update A name" });
+    await expect.poll(() => callCount, { timeout: 5000 }).toBe(1);
+
+    const updateBPromise = h.manager.update(routine.id, { durationMinutes: 120 });
+
+    const bStatus = await Promise.race([
+      updateBPromise.then(() => "resolved" as const),
+      new Promise<string>((r) => setTimeout(() => r("pending"), 50)),
+    ]);
+    expect(bStatus).toBe("pending");
+
+    expect(h.manager.listRoutines()[0].name).toBe("Update A name");
+
+    gate!.resolve();
+    const updateAResult = await updateAPromise;
+    expect(updateAResult!.name).toBe("Update A name");
+
+    await expect(updateBPromise).rejects.toThrow("B disk full");
+
+    expect(h.manager.listRoutines()[0].name).toBe("Update A name");
+    expect(h.manager.listRoutines()[0].durationMinutes).toBe(30); // default
+
+    const reloaded = new RoutineManager(h.options);
+    expect(reloaded.listRoutines()[0].name).toBe("Update A name");
+    expect(reloaded.listRoutines()[0].durationMinutes).toBe(30);
+
+    const routineEmits = emitted.filter((e: unknown) => (e as Record<string, unknown>).kind === "routine");
+    expect(routineEmits).toHaveLength(2); // create + A's update
+  });
+
+  it("3b: two concurrent updates with request receipts: first successful A remains after later failing B rejects; B rollback must not restore the pre-A receipt state", async () => {
+    const h = harness(start);
+
+    const routine = await h.manager.create(input());
+    const file = h.options.file!;
+    let gate: { resolve: () => void; reject: (reason: unknown) => void } | null = null;
+    let callCount = 0;
+    h.options.writeDocument = async (doc: unknown) => {
+      callCount++;
+      if (callCount === 1) {
+        const { writeFileSync } = await import("node:fs");
+        writeFileSync(file, JSON.stringify(doc));
+        await new Promise<void>((resolve, reject) => { gate = { resolve, reject }; });
+      } else if (callCount === 2) {
+        throw new Error("B disk full");
+      }
+    };
+
+    const requestA = {
+      requestId: "concurrent-a",
+      messageId: "msg-a",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "a".repeat(64),
+    };
+    const requestB = {
+      requestId: "concurrent-b",
+      messageId: "msg-b",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "b".repeat(64),
+    };
+
+    const updateAPromise = h.manager.update(routine.id, { name: "Update A" }, requestA);
+    await expect.poll(() => callCount, { timeout: 5000 }).toBe(1);
+
+    const updateBPromise = h.manager.update(routine.id, { durationMinutes: 120 }, requestB);
+
+    const bStatus = await Promise.race([
+      updateBPromise.then(() => "resolved" as const),
+      new Promise<string>((r) => setTimeout(() => r("pending"), 50)),
+    ]);
+    expect(bStatus).toBe("pending");
+
+    expect(h.manager.routineRequestReceipt("concurrent-a")).not.toBeNull();
+    expect(h.manager.routineRequestReceipt("concurrent-b")).toBeNull();
+
+    gate!.resolve();
+    await updateAPromise;
+    expect(h.manager.routineRequestReceipt("concurrent-a")).not.toBeNull();
+
+    await expect(updateBPromise).rejects.toThrow("B disk full");
+
+    expect(h.manager.routineRequestReceipt("concurrent-a")).not.toBeNull();
+    expect(h.manager.routineRequestReceipt("concurrent-b")).toBeNull();
+
+    expect(h.manager.listRoutines()[0].name).toBe("Update A");
+
+    const reloaded = new RoutineManager(h.options);
+    expect(reloaded.listRoutines()[0].name).toBe("Update A");
+    expect(reloaded.listRoutines()[0].durationMinutes).toBe(30);
+    expect(reloaded.routineRequestReceipt("concurrent-a")).not.toBeNull();
+    expect(reloaded.routineRequestReceipt("concurrent-b")).toBeNull();
+  });
+
+  it("4: duplicate request update while the first is queued/in flight waits for the original durable commit and returns the committed routine without a second write; failed original allows a later retry", async () => {
+    const h = harness(start);
+    const emitted: unknown[] = [];
+    h.options.emit = (p) => emitted.push(p);
+
+    const routine = await h.manager.create(input());
+    const dw = deferredWriter();
+    h.options.writeDocument = dw.writeDocument;
+    const request = {
+      requestId: "duplicate-request",
+      messageId: "msg-duplicate",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+    };
+
+    const updateAPromise = h.manager.update(routine.id, { name: "Original update" }, request);
+    await expect.poll(() => dw.writeCount(), { timeout: 5000 }).toBe(1);
+
+    const updateBPromise = h.manager.update(routine.id, { name: "Duplicate attempt" }, request);
+
+    const bStatus = await Promise.race([
+      updateBPromise.then(() => "resolved" as const),
+      new Promise<string>((r) => setTimeout(() => r("pending"), 50)),
+    ]);
+    expect(bStatus).toBe("pending");
+
+    dw.resolveWrite();
+    const aResult = await updateAPromise;
+    expect(aResult!.name).toBe("Original update");
+
+    const bResult = await updateBPromise;
+    expect(bResult!.name).toBe("Original update");
+
+    const routineEmits = emitted.filter((e: unknown) => (e as Record<string, unknown>).kind === "routine");
+    expect(routineEmits).toHaveLength(2); // create + one update emit
+
+    expect(h.manager.routineRequestReceipt("duplicate-request")).not.toBeNull();
+  });
+
+  it("4b: failed original update allows a later retry rather than returning an undurable receipt", async () => {
+    const h = harness(start);
+    const emitted: unknown[] = [];
+    h.options.emit = (p) => emitted.push(p);
+
+    const routine = await h.manager.create(input());
+    const file = h.options.file!;
+    let gate: { resolve: () => void; reject: (reason: unknown) => void } | null = null;
+    let callCount = 0;
+    h.options.writeDocument = async (doc: unknown) => {
+      callCount++;
+      if (callCount === 1) {
+        const { writeFileSync } = await import("node:fs");
+        writeFileSync(file, JSON.stringify(doc));
+        await new Promise<void>((_resolve, reject) => { gate = { resolve: _resolve, reject }; });
+      } else if (callCount === 2) {
+        const { writeFileSync } = await import("node:fs");
+        writeFileSync(file, JSON.stringify(doc));
+      }
+    };
+    const request = {
+      requestId: "retry-after-fail",
+      messageId: "msg-retry",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "ab".repeat(32),
+    };
+
+    const updateAPromise = h.manager.update(routine.id, { name: "Will fail" }, request);
+    await expect.poll(() => callCount, { timeout: 5000 }).toBe(1);
+
+    const updateBPromise = h.manager.update(routine.id, { name: "Retry attempt" }, request);
+
+    const bStatus = await Promise.race([
+      updateBPromise.then(() => "resolved" as const),
+      new Promise<string>((r) => setTimeout(() => r("pending"), 50)),
+    ]);
+    expect(bStatus).toBe("pending");
+
+    gate!.reject(new Error("disk full"));
+    await expect(updateAPromise).rejects.toThrow("disk full");
+
+    const bResult = await updateBPromise;
+    expect(bResult).not.toBeNull();
+    expect(bResult!.name).toBe("Retry attempt");
+
+    expect(h.manager.routineRequestReceipt("retry-after-fail")).not.toBeNull();
+
+    const routineEmits = emitted.filter((e: unknown) => (e as Record<string, unknown>).kind === "routine");
+    expect(routineEmits).toHaveLength(2); // create + B's successful update emit
+
+    const reloaded = new RoutineManager(h.options);
+    expect(reloaded.listRoutines()[0].name).toBe("Retry attempt");
+    expect(reloaded.routineRequestReceipt("retry-after-fail")).not.toBeNull();
+  });
+
+  it("4c: duplicate request update while the first is queued/in flight waits for the original durable commit and returns the committed routine without a second write (no deferred writer, just concurrent calls)", async () => {
+    const h = harness(start);
+    const emitted: unknown[] = [];
+    h.options.emit = (p) => emitted.push(p);
+
+    const routine = await h.manager.create(input());
+    const request = {
+      requestId: "concurrent-duplicate",
+      messageId: "msg-concurrent",
+      botId: "maus-1",
+      threadId: "thread-1",
+      action: "update" as const,
+      fingerprintVersion: 1 as const,
+      fingerprint: "c".repeat(64),
+    };
+
+    const [resultA, resultB] = await Promise.all([
+      h.manager.update(routine.id, { name: "Concurrent update" }, request),
+      h.manager.update(routine.id, { name: "Should be ignored" }, request),
+    ]);
+
+    expect(resultA!.name).toBe("Concurrent update");
+    expect(resultB!.name).toBe("Concurrent update");
+
+    const routineEmits = emitted.filter((e: unknown) => (e as Record<string, unknown>).kind === "routine");
+    expect(routineEmits).toHaveLength(2); // create + one update emit
+
+    expect(h.manager.routineRequestReceipt("concurrent-duplicate")).not.toBeNull();
+
+    const reloaded = new RoutineManager(h.options);
+    expect(reloaded.listRoutines()[0].name).toBe("Concurrent update");
   });
 });

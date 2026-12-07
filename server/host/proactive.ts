@@ -216,7 +216,7 @@ export function createProactive(deps: ProactiveDeps) {
    * the person edited, its checks' cursors and seen ids and its daily cap stay as they are. Never while one of its runs
    * is queued or working. A briefing routine newly on the bot, handed over or arrived with it, is the one: every other is
    * paused, never deleted, and the brief moves to the bot's chat. A restart between the steps finishes them. */
-  function handOver(manager: RoutineManager, bot: BotRecord): void {
+  async function handOver(manager: RoutineManager, bot: BotRecord): Promise<void> {
     const kept = watchRecord();
     const handed = { ...kept.handed };
     const watches = manager.listRoutines().filter(isWatch);
@@ -226,12 +226,12 @@ export function createProactive(deps: ProactiveDeps) {
     if (before.some((routine) => runs.some((run) => run.routineId === routine.id && ACTIVE.has(run.status)))) return;
     const placed = watches.filter((routine) => routine.botId === bot.id && handed[routine.id] !== bot.id).sort((a, b) => a.updatedAt - b.updatedAt);
     for (const routine of before) {
-      const moved = manager.update(routine.id, { botId: bot.id });
+      const moved = await manager.update(routine.id, { botId: bot.id });
       if (moved) placed.push(moved);
     }
     const watch = placed.at(-1);
     if (!watch) return;
-    for (const other of manager.listRoutines()) if (isWatch(other) && other.id !== watch.id && other.enabled) manager.update(other.id, { enabled: false });
+    for (const other of manager.listRoutines()) if (isWatch(other) && other.id !== watch.id && other.enabled) await manager.update(other.id, { enabled: false });
     brief.moveTo(bot.id);
     for (const routine of placed) handed[routine.id] = bot.id;
     remember({ ...kept, handed: Object.fromEntries(Object.entries(handed).slice(-MAX_HANDED)) });
@@ -248,7 +248,7 @@ export function createProactive(deps: ProactiveDeps) {
       const bot = owner();
       if (deps.team || deps.frozen?.() || !manager || !bot) return null;
       try {
-        handOver(manager, bot);
+        await handOver(manager, bot);
       } catch (error) {
         console.warn(`watch: not handed over yet: ${error instanceof Error ? error.message : String(error)}`);
         return null;
