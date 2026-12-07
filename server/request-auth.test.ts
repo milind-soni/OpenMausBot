@@ -103,6 +103,19 @@ describe("scopes", () => {
     }
   });
 
+  it("keys a Skill Burger's scope on its real name, so an encoded separator cannot open a sub-path to a client", () => {
+    for (const method of ["GET", "PATCH", "DELETE"] as const) expect(requiredScope(method, "/api/skill-burgers/deploy-prod"), method).toBe("client");
+    expect(requiredScope("POST", "/api/skill-burgers/deploy-prod/paths")).toBe("client");
+    for (const [method, path] of [
+      ["POST", "/api/skill-burgers/deploy-prod%2Fpaths"],
+      ["GET", "/api/skill-burgers/deploy-prod%2Fruns"],
+      ["GET", "/api/skill-burgers/deploy-prod%2Ffix"],
+      ["GET", "/api/skill-burgers/deploy%2Dprod%2Fruns"],
+      ["GET", "/api/skill-burgers/deploy-prod/runs"],
+      ["GET", "/api/skill-burgers/Deploy-Prod"],
+    ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
+  });
+
   it("lets a member reach a connection card's authorize, whose handler decides who may sign in, and nothing past it", () => {
     for (const [method, path] of [
       ["POST", "/api/bots/bot-1/connector-cards/card-1/authorize"],
@@ -486,8 +499,8 @@ describe("resolveRequestAuth", () => {
     ).auth?.kind).toBe("loopback");
   });
 
-  it("lets only the desktop's own page or main process read or press Update all's engines over loopback", () => {
-    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL("/api/updates/engines", "http://x"), loopbackMutationToken: "owner-token-123" };
+  it.each(["/api/updates/engines", "/api/updates/clis"])("lets only the desktop's own page or main process read or press %s over loopback", (path) => {
+    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL(path, "http://x"), loopbackMutationToken: "owner-token-123" };
     const owner = { "x-openmausbot-desktop-owner": "owner-token-123" };
     for (const method of ["GET", "POST"]) {
       const program = resolveRequestAuth(request({ host: "127.0.0.1:8799" }, method), options);

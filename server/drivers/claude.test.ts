@@ -1685,7 +1685,7 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" })).toBe(null);
   });
 
-  it("compacts at 1M by default only for the Claude Opus 5.5 (1M) pick", () => {
+  it("compacts at 1M by default only for the Claude Opus 5.5 (1M) and Claude Sonnet 5.5 (1M) picks", () => {
     expect(autoCompactWindow({}, "claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "nonsense" }, "claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({}, "claude-opus-5-5")).toBe("200000");
@@ -1693,7 +1693,11 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(autoCompactWindow({}, "claude/claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({}, "openrouter/anthropic/claude-opus-5-5[1m]")).toBe("1000000");
     expect(autoCompactWindow({}, "us.anthropic.claude-opus-5-5[1m]")).toBe("1000000");
+    expect(autoCompactWindow({}, "claude-sonnet-5-5[1m]")).toBe("1000000");
+    expect(autoCompactWindow({}, "claude-sonnet-5-5")).toBe("200000");
     expect(autoCompactWindow({}, "claude/claude-sonnet-5-5[1m]")).toBe("200000");
+    expect(autoCompactWindow({}, "us.anthropic.claude-sonnet-5-5[1m]")).toBe("200000");
+    expect(autoCompactWindow({}, "claude-haiku-5-5[1m]")).toBe("200000");
     expect(autoCompactWindow({}, "my-claude-opus-5-5[1m]")).toBe("200000");
     expect(autoCompactWindow({}, "omlx::claude-opus-5-5[1m]")).toBe("200000");
     expect(autoCompactWindow({}, null)).toBe("200000");
@@ -2509,13 +2513,16 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect((await instance.snapshot()).warning).toBeUndefined();
   });
 
-  it.each(["2.1.100", "2.1.129", "2.1.267"])("omits unconfirmed --autocompact before a snapshot on Claude %s", async (version) => {
-    const dump = join(scratch, "unsnapshotted.json");
-    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: version });
-    await instance.adapter.sendTurn({ threadId: "t-unsnapshotted", text: "hi" });
-    await recorder.until((e) => e.type === "turn.completed");
-    expect(JSON.parse(readFileSync(dump, "utf8")).argv).not.toContain("--autocompact");
-  });
+  it.each([["2.1.100", "1", false], ["2.1.129", "0", false], ["2.1.267", "0", false], ["2.1.267", "1", true]] as const)(
+    "before any snapshot, passes --autocompact on Claude %s only once its own --help lists it (FAKE_CLAUDE_AUTOCOMPACT=%s)", async (version, listed, passed) => {
+      // Version alone is insufficient: even some newer builds reject the flag. The turn reads --help itself, so its
+      // process is launched as the next turn's would be and stays warm for it.
+      const dump = join(scratch, "unsnapshotted.json");
+      await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_VERSION: version, FAKE_CLAUDE_AUTOCOMPACT: listed });
+      await instance.adapter.sendTurn({ threadId: "t-unsnapshotted", text: "hi" });
+      await recorder.until((e) => e.type === "turn.completed");
+      expect(JSON.parse(readFileSync(dump, "utf8")).argv.includes("--autocompact")).toBe(passed);
+    });
 
   it("reads --help once for snapshots that overlap", async () => {
     // The server's own engine read at start can overlap the app's first one.
@@ -2532,6 +2539,27 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     writeFileSync(release, "");
     expect(await both).toMatchObject([{ state: "available" }, { state: "available" }]);
     expect(readFileSync(probes, "utf8").match(/^help /gm)).toHaveLength(1);
+  });
+
+  it("waits for --help before the first launch, even one that shares the start-up read's version check", async () => {
+    // A conversation started ahead right after the app starts launched before the start-up --help landed: without
+    // --autocompact, its contract differed from its first turn's and the engine started ahead was thrown away.
+    const dump = join(scratch, "first-launch-help.json"), probes = join(scratch, "first-launch-probes.log");
+    const version = join(scratch, "release-first-version"), help = join(scratch, "release-first-help");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, FAKE_CLAUDE_PROBE_LOG: probes, FAKE_CLAUDE_HOLD_VERSION: version, FAKE_CLAUDE_HOLD_HELP: help });
+    const startup = instance.snapshot();
+    const sent = instance.adapter.sendTurn({ threadId: "t-first-launch-help", text: "hi" });
+    await vi.waitFor(() => expect(readFileSync(probes, "utf8")).toMatch(/^version /m), { timeout: 10_000 });
+    writeFileSync(version, "");
+    await vi.waitFor(() => expect(readFileSync(probes, "utf8")).toMatch(/^help /m), { timeout: 10_000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(existsSync(dump), "no launch before --help answers").toBe(false);
+    writeFileSync(help, "");
+    await sent;
+    await recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-first-launch-help");
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain("--autocompact");
+    expect(await startup).toMatchObject({ state: "available" });
+    expect(readFileSync(probes, "utf8").match(/^(version|help) /gm)).toEqual(["version ", "help "]);
   });
 
   it("keeps the last known sign-in when auth status times out, as it does behind an open Keychain prompt", async () => {

@@ -9,10 +9,11 @@ import { t } from "@/lib/i18n";
 import { botMoves, homeOf, livingPlaces, unreachable, type LivingPlace, type LivingPlaceKind, type PageOf } from "@/lib/lives-on";
 import { targetLine } from "@/lib/place-move";
 import { aiLabel, newBotDifference, newBotInOtherPlace, readNewBotChoice, usePlacesTogether, type NewBotChoice } from "@/lib/places-together";
+import { madeHere, makePlaceBot } from "@/lib/place-chat";
 import { isPlacedBot } from "@/lib/place-rows";
 import type { SavedServer, SavedServerStatus as ServerStatus } from "@/lib/saved-servers";
 import type { Bot, InstanceInfo } from "@/state/store";
-import { useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { engineReady, providerName } from "./EngineLibrary";
 import { MakeHomeConfirm } from "./MakeHomeLine";
@@ -133,7 +134,7 @@ function newBotDetail(place: LivingPlace, difference: string | null): string | n
 }
 
 /** A row in the place menus: icon, title, a 12px line, a check for the place it is about, dimmed while it can't be used. */
-function PlaceRow({ place, title, detail, checked, disabled, busy, onClick, data }: { place: LivingPlace; title: ReactNode; detail?: ReactNode; checked?: boolean; disabled?: boolean; busy?: boolean; onClick: () => void; data: Record<string, string> }) {
+export function PlaceRow({ place, title, detail, checked, disabled, busy, onClick, data }: { place: LivingPlace; title: ReactNode; detail?: ReactNode; checked?: boolean; disabled?: boolean; busy?: boolean; onClick: () => void; data: Record<string, string> }) {
   return (
     <button type="button" role={checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={checked} disabled={disabled || busy} aria-busy={busy || undefined} onClick={onClick} {...data}
       className={cn("flex w-full min-w-0 shrink-0 items-start gap-2 rounded-md px-2 py-1.5 text-start focus-visible:outline-none",
@@ -158,6 +159,7 @@ export function NewBotItems({ itemClass, advanced, onClose, onNewBot, onChoosing
   const opener = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const dispatch = useStoreDispatch();
   const hereAis = useStoreSelector((state) => state.instances.filter(readyForNewBot).map((instance) => aiLabel(instance.displayName, instance.driverKind, engineName)), (a, b) => a.join("\n") === b.join("\n"));
   const [choice, setChoice] = useState<NewBotChoice | null>(null);
   const joined = places.some((place) => place.make?.by === "together");
@@ -186,8 +188,14 @@ export function NewBotItems({ itemClass, advanced, onClose, onNewBot, onChoosing
     const there = ogb()?.environments?.newBotThere;
     if (!there) return;
     setBusy(place.key); setFailed(null);
-    // The window goes to that place: this page stays only if the switch didn't happen.
-    void there(how.id).then(onClose, (cause: unknown) => setFailed(ipcErrorText(cause) ?? t("livesOn.failed", { place: placeTitle(place) }))).finally(() => setBusy(null));
+    // The window goes to that place: this page stays only if the switch didn't happen. A server of the one list makes it
+    // without the window going anywhere, and it opens here.
+    const title = placeTitle(place);
+    void there(how.id).then((answer) => {
+      const here = madeHere(answer);
+      if (!here) return onClose();
+      return makePlaceBot(here, title, dispatch).then(onClose, (cause: unknown) => setFailed(ipcErrorText(cause) ?? t("places.newBotFailed", { place: title })));
+    }, (cause: unknown) => setFailed(ipcErrorText(cause) ?? t("livesOn.failed", { place: title }))).finally(() => setBusy(null));
   };
   if (choosing && many) return (
     <div ref={list} data-new-bot-places="" className="flex w-[288px] max-w-full flex-col gap-0.5 whitespace-normal"
