@@ -19,7 +19,7 @@ export type PreviewStreamHostSetup =
   | { readonly need: "libraries" | "container"; readonly command: string };
 
 /** The server's LIBRARIES_COMMAND and SANDBOX_STEPS_URL: a close reason is too short to carry the link. */
-export const PREVIEW_STREAM_LIBRARIES_COMMAND = "sudo openmausbot browser install --with-deps";
+export const PREVIEW_STREAM_LIBRARIES_COMMAND = "sudo env \"PATH=$PATH\" openmausbot browser install --with-deps";
 /** What a container's operator sets to run its browser without Chrome's own sandbox. */
 export const PREVIEW_STREAM_SANDBOX_OFF = "OMB_BROWSER_SANDBOX=0";
 export const PREVIEW_STREAM_SANDBOX_STEPS_URL =
@@ -581,4 +581,4 @@ export const previewStreamHostSetupMessage = (setup: PreviewStreamHostSetup) =>
     ? "This server's host blocks the sandbox its browser runs in. An administrator can allow it for one copy of Chrome with these steps, then try again:"
     : setup.need === "container"
     ? "Chrome's sandbox can't start in this server's container. Its operator can set this to run the browser without it and rely on the container's isolation, then restart OpenMausBot:"
-    : "This server's host is missing libraries its browser needs. Run this once on the host, then try again:";
+    : "This server's host is missing libraries its browser needs. Run this once on the host, as the user that runs OpenMausBot (it also puts a copy of the browser in root's home folder), then try again:";
