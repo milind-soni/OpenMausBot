@@ -8,6 +8,8 @@
 //  &movedCloud=1|2 (bots that live on My Cloud) &chief=1 (the bot shown is the Chief of Staff) &open=back-menu|back-confirm (Move to this computer on a moved row)
 //  &open=move-to (the bot menu's Move to, opened) &menuBot=<bot id> (whose menu open=menu opens) &moving=back (Rover coming back from Mac mini)
 //  &placed=1 (My Cloud's rows in the one list, Ivy among them) &open=placed-menu (Ivy's menu there, its Move to opened)
+//  &relay=1 (a second server, Studio, to carry a bot to) &moving=carried|carried-failed (Rover carried from Mac mini to Studio)
+//  &open=carry-confirm (Move to Studio on Rover's moved row) &open=carry-cloud-confirm (Move to Mac mini on Ivy's row on My Cloud)
 import { StrictMode, useEffect, useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import type { RailPlace, RailState } from "@/lib/places";
@@ -50,7 +52,8 @@ const BOTS: Bot[] = onCloud
 if (params.get("chief") === "1" && !onCloud) BOTS[0] = { ...BOTS[0]!, chiefOfStaff: true };
 
 const moveTarget = params.get("move"), movingAs = params.get("moving");
-const MINI_KEY = "s0a1b2c3d";
+const MINI_KEY = "s0a1b2c3d", STUDIO_KEY = "s1122aabb";
+const relay = params.get("relay") === "1";
 const moveView = (): PlaceMoveView[] => {
   const base = { bot: { id: "ledger", name: "Ledger" }, to: { key: MINI_KEY, name: "Mac mini" }, step: "copy", cancel: true };
   if (movingAs === "moving") return [{ ...base, state: "moving", progress: { done: 2, total: 5 } }];
@@ -60,6 +63,9 @@ const moveView = (): PlaceMoveView[] => {
   if (movingAs === "refused") return [{ ...base, state: "refused", code: "tooBig", error: "Ledger has 12 GB to carry (files, chat attachments and memory). A move carries up to 5 GB. Remove some files from its folder, then try again." }];
   if (movingAs === "done") return [{ ...base, state: "done", step: "done", cancel: false }];
   if (movingAs === "back") return [{ bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "This computer" }, from: { key: MINI_KEY, name: "Mac mini" }, step: "copy", cancel: true, state: "moving", progress: { done: 3, total: 5 } }];
+  const carried = { bot: { id: "rover", name: "Rover" }, to: { key: STUDIO_KEY, name: "Studio" }, from: { key: MINI_KEY, name: "Mac mini" }, step: "copy", cancel: true };
+  if (movingAs === "carried") return [{ ...carried, state: "moving", progress: { done: 3, total: 5 } }];
+  if (movingAs === "carried-failed") return [{ ...carried, state: "failed", code: "failed", detail: "fetch failed", error: "Rover couldn't move to Studio yet. It's still working on Mac mini. It tries again by itself." }];
   if (movingAs === "back-done") return [{ bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "This computer" }, from: { key: MINI_KEY, name: "Mac mini" }, step: "done", cancel: false, state: "done", offHere: { webhooks: ["Orders"], tools: [] } }];
   return [];
 };
@@ -110,9 +116,12 @@ Object.assign(window, { ogb: {
     notice: async () => null, onNotice: () => () => {}, moveChanges: async () => null, moveBots: async (ids: string[]) => { log("move", ids); return { available: true, moving: ids }; }, dismiss: async () => ({}),
   },
   ...(moveTarget && !onCloud ? { placeMove: {
-    state: async () => ({ on: true, places: [{ key: MINI_KEY, name: "Mac mini", state: moveTarget }], moves: moveView(), here: { name: "This computer" },
-      sources: [{ key: MINI_KEY, name: "Mac mini", state: moveTarget }, { key: "cloud", name: "My Cloud", state: "ready" }] }),
-    facts: async (botId: string, key: string) => (key === "computer"
+    state: async () => ({ on: true, places: [{ key: MINI_KEY, name: "Mac mini", state: moveTarget }, ...(relay ? [{ key: STUDIO_KEY, name: "Studio", state: "ready" }] : [])], moves: moveView(), here: { name: "This computer" },
+      sources: [{ key: MINI_KEY, name: "Mac mini", state: moveTarget }, ...(relay ? [{ key: STUDIO_KEY, name: "Studio", state: "ready" }] : []), { key: "cloud", name: "My Cloud", state: "ready" }] }),
+    facts: async (botId: string, key: string) => (botId === "ivy" || (botId === "rover" && key !== "computer")
+      ? { bot: { id: botId, name: botId === "ivy" ? "Ivy" : "Rover" }, to: { key, name: key === STUDIO_KEY ? "Studio" : key === "cloud" ? "My Cloud" : "Mac mini" },
+        from: botId === "ivy" ? { key: "cloud", name: "My Cloud" } : { key: MINI_KEY, name: "Mac mini" }, ai: key === STUDIO_KEY ? { name: "Codex", kind: "codex" } : null, folder: null, webhooks: 1 }
+      : key === "computer"
       ? { bot: { id: botId, name: "Rover" }, to: { key: "computer", name: "This computer" }, from: { key: MINI_KEY, name: "Mac mini" }, ai: null, folder: null, webhooks: 1 }
       : { bot: { id: botId, name: "Scout" }, to: { key: MINI_KEY, name: "Mac mini" }, ai: { name: "Claude", kind: "claudeAgent" }, folder: "~/code/flats" }),
     start: async (botId: string, key: string) => { log("move to place", botId, key); return { started: true }; },
@@ -182,5 +191,10 @@ window.setTimeout(() => {
   if (opened === "back-menu") window.setTimeout(() => click("[data-move-to-open]"), 250);
   if (opened === "back-confirm") window.setTimeout(() => click("[data-move-to-open]"), 250);
   if (opened === "back-confirm") window.setTimeout(() => click("[data-move-to=computer]"), 500);
+  if (opened === "carry-confirm") click("[data-moved-to-place] ~ [data-moved-row-actions]");
+  if (opened === "carry-cloud-confirm") click('[data-placed-actions="cloud:ivy"]');
+  if (opened === "carry-confirm" || opened === "carry-cloud-confirm") window.setTimeout(() => click("[data-move-to-open]"), 250);
+  if (opened === "carry-confirm") window.setTimeout(() => click(`[data-move-to=${STUDIO_KEY}]`), 500);
+  if (opened === "carry-cloud-confirm") window.setTimeout(() => click(`[data-move-to=${MINI_KEY}]`), 500);
   window.setTimeout(() => { document.documentElement.dataset.ready = "1"; }, 700);
 }, 1300);

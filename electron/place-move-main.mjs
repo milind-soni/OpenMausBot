@@ -128,9 +128,9 @@ export function moveFacts({ bot, instances, there, folder }) {
  * this window's own requests, with its sign-ins. `ownPlaces()`: own-places.mjs. `installation()`: this computer as
  * other places name it. `cloud()`: My Cloud while the Admin's last verified word is that it is this person's and
  * ready, with its owner's session for a move (`open`) and `done()` once no move needs that session; null otherwise.
- * `left(botId, fromKey)`: a bot this app moved left that place for good (to this computer, or carried on elsewhere). `publish()`: the moves changed, for the page. `blocked()`: every bot of this
- * computer is moving, or has moved, to one home: no bot moves alone then, and one on its way that has not reached its
- * switch stops.
+ * `left(botId, fromKey)`: a bot this app moved left that place for good (to this computer, or carried on elsewhere).
+ * `publish()`: the moves changed, for the page. `blocked()`: every bot of this computer is moving, or has moved, to one
+ * home: no bot moves alone then, and one on its way that has not reached its switch stops.
  */
 export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, now = Date.now, log = () => {},
   left = () => {}, t = nativeText.englishText.t, ...engineDeps }) {
