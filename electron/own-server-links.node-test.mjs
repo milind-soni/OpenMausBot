@@ -21,7 +21,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
  * and fakes of the places: My Cloud, and servers of the person's own at their saved addresses. */
 function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remote", name: "Box", origin: SERVER }], servers = { [SERVER]: { environmentId: ID_A } }, places, tunnels = null, lent = {} } = {}) {
   const the = {
-    flag, switch: true, cloud, entries, servers, tunnels, lent, clock: 1_000_000, localFails: false,
+    flag, list: true, switch: true, cloud, entries, servers, tunnels, lent, clock: 1_000_000, localFails: false,
     places: places ?? [{ key: KEY_A, kind: "own-server", name: "Box", environmentId: ID_A, state: "ready" }],
     /** The link switch of this computer's server: My Cloud's link, and one per server. */
     cloudLink: null, links: new Map(),
@@ -37,7 +37,7 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     switchedOff: () => !the.switch,
     chosen: () => the.switch,
     localRequest: async (route, init = {}) => {
-      if (route === "/api/config") { localCalls.push({ method: "GET", route }); if (the.flag === null) throw new Error("not answering"); return answer(200, { features: { placesWorkTogether: the.flag } }); }
+      if (route === "/api/config") { localCalls.push({ method: "GET", route }); if (the.flag === null) throw new Error("not answering"); return answer(200, { features: { placesWorkTogether: the.flag, allPlaces: the.list } }); }
       if (route === IDENTITY) return answer(200, { environmentId: SELF, label: "Sam's Mac" });
       const sent = init.body ? JSON.parse(init.body) : undefined;
       localCalls.push({ method: init.method ?? "GET", route, ...(sent ? { body: sent } : {}) });
@@ -74,7 +74,7 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     now: () => the.clock,
     servers: {
       own: () => ({
-        places: () => the.places,
+        places: () => (the.list ? the.places : null),
         place: (key) => { const place = the.places.find((one) => one.key === key && !one.off); const entry = place && the.entries[0]; return place && entry ? { id: entry.id, origin: entry.origin, name: place.name, environmentId: place.environmentId, state: place.state } : null; },
       }),
       environments: () => the.entries,
@@ -378,4 +378,36 @@ test("a link that needs pairing again is not paired while its place is not ready
   await h.look();
   assert.deepEqual(h.asked.slice(since), []);
   assert.equal(h.the.links.size, 1);
+});
+
+test("the one list's flag turned off ends a server's link: nothing it proved still holds", async (t) => {
+  const h = harness();
+  t.after(() => h.main.close());
+  await h.look();
+  assert.equal(h.the.links.size, 1);
+  h.the.list = false;
+  h.the.clock += 2 * 60_000;
+  await h.look();
+  assert.equal(h.the.links.size, 0);
+  // While the list is only not read yet (its flag on), a link is left as it is.
+  const again = harness();
+  t.after(() => again.main.close());
+  await again.look();
+  again.the.places = null;
+  again.the.clock += 2 * 60_000;
+  await again.look();
+  assert.equal(again.the.links.size, 1);
+});
+
+test("My Cloud's link is looked after before any server's, whose pairing may be slow", async (t) => {
+  const h = harness({ cloud: CLOUD });
+  t.after(() => h.main.close());
+  await h.look();
+  assert.ok(h.the.cloudLink && h.the.links.size === 1);
+  h.the.places = [{ ...h.the.places[0], off: true }];
+  h.the.cloud = null;
+  const before = h.localCalls.length;
+  await h.look();
+  const puts = h.localCalls.slice(before).filter((call) => call.method === "PUT").map((call) => call.body.peer);
+  assert.deepEqual(puts, ["cloud", KEY_A]);
 });

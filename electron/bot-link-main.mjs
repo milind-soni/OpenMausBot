@@ -186,10 +186,16 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
     // Only the person's own turn on, never the default's start: a Cloud the Admin says sleeps is left asleep for that.
     const justOn = choseOn === false && own && !off;
     choseOn = own;
-    if (serverLinks) {
-      if (justOn) serverLinks.retryNow();
-      try { await serverLinks.reconcile(state, { off }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
+    try { await cloudSide(state, { mine, off, justOn, heardAt, answered }); } finally {
+      // Servers of the person's own after My Cloud, whose ends and sleep words never wait on them.
+      if (serverLinks) {
+        if (justOn) serverLinks.retryNow();
+        try { await serverLinks.reconcile(state, { off }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
+        if (serverLinks.linked()) idle = false;
+      }
     }
+  }
+  async function cloudSide(state, { mine, off, justOn, heardAt, answered }) {
     if (state.on && state.role !== "dialer") return;
     // My Cloud's link is the first one (`origin`); links to servers of the person's own may be on without it.
     if (!state.on || !state.origin) {
@@ -200,7 +206,7 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
       }
       if (wanted() && !mine.signedOut && (justOn || !mine.asleep)) { if (justOn || (now() >= retryAt && await awakeNow() !== null)) await tryPair(justOn); }
       // Off, with nothing linked and nothing left to tell a Cloud: the timer has no more to do until something changes.
-      else idle = off && !(Array.isArray(state.ended) && state.ended.length) && !serverLinks?.linked();
+      else idle = off && !(Array.isArray(state.ended) && state.ended.length);
       return;
     }
     const otherCloud = Boolean(mine.origin && state.origin && mine.origin !== state.origin), otherAccount = Boolean(mine.account && state.account && mine.account !== state.account);

@@ -38,7 +38,7 @@ try {
   box = await startBox(home);
   fx = await launchOwnHomeFixture();
   const file = join(fx.desktopDataDir, "config.json");
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { placesWorkTogether: true } }));
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { allPlaces: true, placesWorkTogether: true } }));
   await fx.relaunch({ kill: false });
   const server = await fx.addServer("Box");
   const serverPort = Number(new URL(server.base).port);

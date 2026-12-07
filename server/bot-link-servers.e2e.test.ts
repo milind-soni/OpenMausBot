@@ -46,9 +46,9 @@ const tunnelOrigin = () => `http://127.0.0.1:${tunnelPort}`;
 
 beforeAll(async () => {
   fx = await launchOwnHomeFixture();
-  // The flag, on in this computer's own config, as its owner would set it; read when its server starts.
+  // The flags, on in this computer's own config, as its owner would set them; read when its server starts.
   const file = join(fx.desktopDataDir, "config.json");
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { placesWorkTogether: true } }));
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), features: { allPlaces: true, placesWorkTogether: true } }));
   await fx.relaunch({ kill: false });
   box = await fx.addServer("Box");
   boxId = ((await (await fetch(`${box.base}${IDENTITY}`)).json()) as { environmentId: string }).environmentId;

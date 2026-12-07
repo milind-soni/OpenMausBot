@@ -17,7 +17,8 @@
 //   and with no sign-in, that the server there is the one linked.
 // - An ended link says nothing at that address over the link's own sign-in (server/routes/bot-link.ts): main tells the
 //   server itself, over this window's sign-in, and only once it answered with no sign-in as the one linked.
-// - With the flag off nothing here asks any server anything, or sends this computer's server anything new.
+// - With the flag off nothing here asks any server anything, or sends this computer's server anything new; the one
+//   exception is a link made while it was on, which is ended and its server told as above.
 import { BACKGROUND_HEADERS } from "./cloud-power.mjs";
 
 const PAIR = "/api/bot-link/pair";
@@ -56,7 +57,7 @@ const keyOf = (link) => `s${link.key}`;
  * requests, with its sign-ins. `look()`: asks for a look soon (a tunnel came up).
  */
 export function createOwnServerLinks({ localRequest, local, computer, own, environments, tunnels = () => null, lentAs = () => null, fetch: fetchImpl, look = () => {}, log = () => {}, now = Date.now }) {
-  let flag = null, flagAt = -Infinity, flagWas = null;
+  let flag = null, flagAt = -Infinity, flagWas = null, listOn = null;
   /** The server links as this computer's server last told them. */
   let known = [];
   /** Keys the one list listed in this run: one it stops listing is no longer the person's own, or no longer the same. */
@@ -71,7 +72,7 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     flagAt = now();
     try {
       const response = await localRequest("/api/config", { signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
-      if (response?.ok) { const config = await response.json(); if (record(config)) flag = config.features?.placesWorkTogether === true; }
+      if (response?.ok) { const config = await response.json(); if (record(config)) { flag = config.features?.placesWorkTogether === true; listOn = config.features?.allPlaces === true; } }
     } catch {}
     // Turned on again: every server is asked again now.
     if (flag === true && flagWas === false) retryAt.clear();
@@ -161,6 +162,8 @@ export function createOwnServerLinks({ localRequest, local, computer, own, envir
     // Unknown (this computer's server did not answer just now): left as it is.
     if (on === null) return;
     if (!on) { for (const link of known) await end(link, "the flag is off"); return; }
+    // The one list is what proves a server is the person's own: with its flag off, nothing it proved still holds.
+    if (listOn === false) { for (const link of known) await end(link, "the list of places is off"); return; }
     if (Array.isArray(places)) for (const place of places) if (typeof place?.key === "string") listed.add(place.key);
     const byKey = new Map((places ?? []).map((place) => [place.key, place]));
     const linkedKeys = new Set();
