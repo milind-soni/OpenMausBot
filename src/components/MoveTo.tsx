@@ -122,7 +122,7 @@ export function useRowMove(bot: Bot): PlaceMoveView | null {
 export function RowMoveText({ text }: { text: string }) {
   return <span data-row-move-text="" className="flex min-w-0 items-center gap-1.5 text-ink-secondary">
     <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
-    <span className="min-w-0 truncate" dir="auto">{text}</span>
+    <span className="min-w-0 truncate" dir="auto" title={text}>{text}</span>
   </span>;
 }
 

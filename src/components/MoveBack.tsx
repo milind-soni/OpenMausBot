@@ -106,7 +106,7 @@ export function MovedRow({ back, bot, label, data, onOpen, disabled }: {
   const row = <button type="button" {...data} disabled={disabled} onClick={onOpen}
     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-ink-secondary enabled:hover:bg-menu-hover enabled:hover:text-ink">
     {sending ? <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" /> : <ArrowRightLeft size={14} aria-hidden="true" className="shrink-0" />}
-    <span className="truncate" dir="auto" data-moved-row-text="">{sending ?? label}</span>
+    <span className="truncate" dir="auto" title={sending ?? undefined} data-moved-row-text="">{sending ?? label}</span>
   </button>;
   if (!actions.length && !rows.length) return <>{row}<RowMoveNote move={move} /></>;
   const named = t("sidebar.bot.actions", { name: bot.name });
