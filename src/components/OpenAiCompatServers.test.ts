@@ -2,7 +2,7 @@ import { Children, createElement, isValidElement, type ReactElement, type ReactN
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as store from "@/state/store";
-import { BuiltInReplyWait, modelIds, originChanged, OtherOpenAiCompatServers, LmStudioServer, lmStudioBaseUrl } from "./OpenAiCompatServers";
+import { BuiltInReplyWait, localModelServer, modelIds, originChanged, OtherOpenAiCompatServers, LmStudioServer, lmStudioBaseUrl } from "./OpenAiCompatServers";
 
 const fixture = vi.hoisted(() => ({ counting: false, values: [] as unknown[], index: 0, api: vi.fn(), track: vi.fn(), advanced: false }));
 vi.mock("react", async (original) => {
@@ -218,6 +218,79 @@ describe("how long a server may take to reply", () => {
     fixture.values = [];
     const html = JSON.stringify(waitSelect(45).props.children);
     expect(html).toContain("Wait 45 min");
+  });
+});
+
+describe("how many requests a local server may take at once", () => {
+  type Props = { children?: ReactNode; servers?: unknown; value?: unknown; onChange?: (event: { target: { value: string } }) => void; onPick?: unknown; "aria-label"?: string };
+  const nodes = (tree: ReactNode): Array<ReactElement<Props>> =>
+    Children.toArray(tree).flatMap((child) => isValidElement<Props>(child) ? [child, ...nodes(child.props.children)] : []);
+  const concurrencyPicker = (tree: ReactNode) => {
+    for (const node of nodes(tree)) {
+      if (node.props.onPick === undefined) continue;
+      const select = (node.type as (props: Props) => ReactElement<Props>)(node.props);
+      if (String(select.props["aria-label"] ?? "").includes("at once")) return select;
+    }
+    throw new Error("missing concurrency picker");
+  };
+  function concurrencySelect(extra: Record<string, unknown> = {}) {
+    vi.stubGlobal("window", {});
+    const servers = [instance("openai-compat-1", "Ollama", { url: "http://127.0.0.1:11434/v1", ...extra })];
+    vi.spyOn(store, "useStore").mockReturnValue({
+      state: { ...store.initialState, instances: servers }, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn(),
+    });
+    const added = nodes(OtherOpenAiCompatServers()).find((node) => node.props.servers !== undefined)!;
+    fixture.counting = true;
+    fixture.index = 0;
+    try {
+      return concurrencyPicker((added.type as (props: Props) => ReactNode)(added.props));
+    } finally {
+      fixture.counting = false;
+    }
+  }
+
+  it("marks a private address or an opted-in tunnel as a local model server", () => {
+    expect(localModelServer(instance("openai-compat-1", "Ollama", { url: "http://127.0.0.1:11434/v1" }))).toBe(true);
+    expect(localModelServer(instance("openai-compat-2", "Tunnel", { url: "https://tunnel.example.test/v1", local: true }))).toBe(true);
+    expect(localModelServer(instance("openai-compat-3", "OpenRouter", { url: "https://openrouter.ai/api/v1" }))).toBe(false);
+  });
+
+  it("saves how many at once for a local server, and Default clears them", async () => {
+    fixture.values = [];
+    fixture.api.mockReset();
+    fixture.api.mockResolvedValue({ instances: [] });
+    const select = concurrencySelect();
+    expect(select.props.value).toBe("");
+    select.props.onChange!({ target: { value: "4" } });
+    await Promise.resolve();
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/openai-compat-1", { method: "PATCH", body: JSON.stringify({ localConcurrency: 4 }) });
+    fixture.values = [];
+    concurrencySelect({ localConcurrency: 4 }).props.onChange!({ target: { value: "" } });
+    await Promise.resolve();
+    expect(fixture.api).toHaveBeenLastCalledWith("/api/instances/openai-compat-1", { method: "PATCH", body: JSON.stringify({ localConcurrency: null }) });
+  });
+
+  it("hides the control for a remote server that is not marked local", () => {
+    fixture.values = [];
+    vi.stubGlobal("window", {});
+    const servers = [instance("openai-compat-1", "OpenRouter", { url: "https://openrouter.ai/api/v1" })];
+    vi.spyOn(store, "useStore").mockReturnValue({
+      state: { ...store.initialState, instances: servers }, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn(),
+    });
+    const added = nodes(OtherOpenAiCompatServers()).find((node) => node.props.servers !== undefined)!;
+    fixture.counting = true;
+    fixture.index = 0;
+    try {
+      const tree = (added.type as (props: Props) => ReactNode)(added.props);
+      const labels = nodes(tree).flatMap((node) => {
+        if (node.props.onPick === undefined) return [];
+        const rendered = (node.type as (props: Props) => ReactElement<Props>)(node.props);
+        return [String(rendered.props["aria-label"] ?? "")];
+      });
+      expect(labels.some((label) => label.includes("at once"))).toBe(false);
+    } finally {
+      fixture.counting = false;
+    }
   });
 });
 

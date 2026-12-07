@@ -112,11 +112,16 @@ export async function endpointModelsReadable(config: { url: string; key: string;
 
 export function openAiCompatSummaryFields(entry: InstanceConfig | undefined): Record<string, unknown> {
   if (!entry || entry.driver !== "openai-compat") return {};
-  const config = entry.config as { replyWaitMinutes?: unknown; customHeaders?: unknown } | undefined;
+  const config = entry.config as {
+    replyWaitMinutes?: unknown; localConcurrency?: unknown; local?: unknown; customHeaders?: unknown;
+  } | undefined;
   const replyWaitMinutes = typeof config?.replyWaitMinutes === "number" ? config.replyWaitMinutes : undefined;
+  const localConcurrency = typeof config?.localConcurrency === "number" ? config.localConcurrency : undefined;
   const customHeaders = config?.customHeaders !== undefined ? summarizeCustomHeaders(config.customHeaders) : undefined;
   return {
     ...(replyWaitMinutes !== undefined ? { replyWaitMinutes } : {}),
+    ...(localConcurrency !== undefined ? { localConcurrency } : {}),
+    ...(config?.local === true ? { local: true } : {}),
     ...(customHeaders ? { customHeaders } : {}),
   };
 }

@@ -10891,7 +10891,6 @@
   "serverError.inbox.missing": "Não há uma caixa de entrada aqui.",
   "serverError.inbox.lineMissing": "Essa mensagem não está na sua caixa de entrada.",
   "serverError.inbox.answerRequired": "Este pedido aguarda sua resposta. Responda ou feche o pedido onde ele aparece.",
-  "serverError.instance.settingsInvalid": "Informe um caminho válido para a CLI, um nome de conta, uma pasta de configuração, uma opção booleana de ferramentas ou um tempo de espera pela resposta de 1 a 60 minutos.",
   "serverError.instance.replyWaitUnsupported": "O tempo de espera pela resposta só está disponível para servidores compatíveis com OpenAI.",
   "serverError.instance.modelsUnsupported": "Os IDs de modelo só podem ser alterados em servidores compatíveis com OpenAI adicionados.",
   "serverError.instance.defaultModelRemoved": "{model} é o modelo padrão. Escolha outro modelo padrão antes de removê-lo deste servidor.",

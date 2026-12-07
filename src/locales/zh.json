@@ -10554,7 +10554,6 @@
   "serverError.inbox.missing": "这里没有收件箱。",
   "serverError.inbox.lineMissing": "那条内容不在你的收件箱里。",
   "serverError.inbox.answerRequired": "这里在等你的回答：请在它询问的地方回答，或关闭它。",
-  "serverError.instance.settingsInvalid": "请提供有效的 CLI 路径、账号名称、配置目录、布尔型的工具设置，或 1 到 60 分钟的回复等待时间。",
   "serverError.instance.replyWaitUnsupported": "回复等待仅适用于 OpenAI 兼容的服务器。",
   "serverError.instance.modelsUnsupported": "只有添加的兼容 OpenAI 的服务器才能更改模型 ID。",
   "serverError.instance.defaultModelRemoved": "{model} 是默认模型。请先另选一个默认模型，再把它从这个服务器上移除。",

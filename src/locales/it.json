@@ -10580,7 +10580,6 @@
   "serverError.inbox.missing": "Non c'è alcuna cartella di posta in arrivo qui.",
   "serverError.inbox.lineMissing": "Quella riga non è nella tua posta in arrivo.",
   "serverError.inbox.answerRequired": "Questo elemento attende una tua risposta: rispondi o chiudilo dove richiesto.",
-  "serverError.instance.settingsInvalid": "Inserisci un percorso CLI valido, un nome account, una cartella di configurazione, un'impostazione booleana per gli strumenti o un'attesa di risposta da 1 a 60 minuti.",
   "serverError.instance.replyWaitUnsupported": "L'attesa di risposta è disponibile solo per server compatibili con OpenAI.",
   "serverError.instance.modelsUnsupported": "Gli ID dei modelli possono essere modificati solo per i server aggiunti compatibili con OpenAI.",
   "serverError.instance.defaultModelRemoved": "{model} è il modello predefinito. Scegli un altro modello predefinito prima di rimuoverlo da questo server.",
