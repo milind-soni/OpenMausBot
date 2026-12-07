@@ -380,7 +380,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     async function bothMoveBots() {
       const self = carried ? resolve(COMPUTER) : null;
       if (carried && !self) throw noAnswer(COMPUTER);
-      const [leaving, arriving, mineToo] = await Promise.all([source.read(ENVIRONMENT).then(answer), target().read(ENVIRONMENT).then(answer), self ? self.read(ENVIRONMENT).then(answer) : null]);
+      const [leaving, arriving, mineToo] = await Promise.all([source.read(ENVIRONMENT).then(answer), target().read(ENVIRONMENT).then(answer), self ? Promise.resolve(self.read(ENVIRONMENT)).then(answer) : null]);
       if (!leaving.ok) throw noAnswer(fromKey, leaving.status);
       if (!arriving.ok) throw noAnswer(toKey, arriving.status);
       if (arriving.body?.environmentId !== move.to.environmentId) throw refuse("changed", at(toKey));
@@ -676,8 +676,11 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
     return asked.find((key) => !resolve(key)) ?? null;
   };
   const reachable = (move) => unreached(move) === null;
-  /** The words for the place that can't be reached now. */
-  const unreachedWords = (move) => { const key = unreached(move); return key && key !== COMPUTER ? { place: wordsOf(move, key).place } : undefined; };
+  /** The words for the place that can't be reached now; at a switch the place it leaves has made, the place it goes to. */
+  const unreachedWords = (move) => {
+    const key = unreached(move) ?? (leavesFar(move) && move.teamDone === true && move.arrived !== true ? move.to.key : null);
+    return key && key !== COMPUTER ? { place: wordsOf(move, key).place } : undefined;
+  };
 
   const failedLine = (code, move, params) => (code === "signed_out" ? t("native.placeMove.signedOut", { ...farWords(move), ...params })
     : code === "unreachable" ? t("native.placeMove.unreachable", { ...farWords(move), ...params })
