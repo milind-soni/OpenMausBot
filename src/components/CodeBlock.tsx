@@ -211,6 +211,8 @@ export interface CodeBlockProps {
   initialWrap?: boolean;
   /** The fence is still being written: no colouring and no actions until it closes. */
   open?: boolean;
+  /** False where the file itself is saved from elsewhere, so the block offers no snippet download of its own. */
+  saveable?: boolean;
 }
 
 const PLATE_BUTTON = "inline-flex size-7 touch:size-11 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
@@ -238,7 +240,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
   );
 }
 
-export function CodeBlock({ code, lang, initialWrap = false, open = false }: CodeBlockProps) {
+export function CodeBlock({ code, lang, initialWrap = false, open = false, saveable = true }: CodeBlockProps) {
   const simple = !useAdvancedMode();
   const frame = useRef<HTMLDivElement>(null);
   // A long chat can hold dozens of blocks: coloured ones are thousands of spans to style and lay out on every switch,
@@ -304,7 +306,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
       <div ref={frame} dir="ltr" data-look="code-block" className="chat-code-block group/code relative my-2.5 overflow-hidden rounded-xl bg-ink/[0.04]">
         {!open && <CodePlate copied={copied} onCopy={copy} copyLabel={t("code.copyTitle")} items={[
           { key: "wrap", label: t("code.wrapLines"), icon: <WrapText size={14} aria-hidden="true" />, active: wrapLines, onSelect: () => setWrapLines((wrap) => !wrap) },
-          { key: "save", label: t("code.saveAsFile"), icon: <Download size={14} aria-hidden="true" />, onSelect: download },
+          ...(saveable ? [{ key: "save", label: t("code.saveAsFile"), icon: <Download size={14} aria-hidden="true" />, onSelect: download }] : []),
           { key: "about", label: t("code.caption", { language: displayLanguage, lines: formatLineCount(lineCount) }), disabled: true, separatorBefore: true, onSelect: () => {} },
         ]} />}
         {body("leading-5 [&_pre]:px-3 [&_pre]:py-2", "text-ink-secondary")}
@@ -341,7 +343,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
             <WrapText size={12} aria-hidden="true" />
             <span>{wrapLines ? t("code.unwrap") : t("code.wrap")}</span>
           </button>
-          <button
+          {saveable && <button
             type="button"
             onClick={download}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink transition-colors"
@@ -350,7 +352,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
           >
             <Download size={12} aria-hidden="true" />
             <span>{t("code.save")}</span>
-          </button>
+          </button>}
           <button
             type="button"
             onClick={copy}
