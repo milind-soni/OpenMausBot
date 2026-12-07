@@ -30,6 +30,8 @@ const CARD_TITLE_HEIGHT = 44;
 const FIT_MAX_HEIGHT = 20_000;
 /** The height a page in the reply loads at, unseen, when the bot gave none: it is shown once its frame says its own. */
 const FIT_START_HEIGHT = 160;
+/** How long a loaded page that has not said its size is waited for before it goes in at FIT_START_HEIGHT. */
+const FIT_QUIET_MS = 800;
 const DOC_REUSE_MS = 60_000;
 
 const heights = new Map<string, number>();
@@ -215,21 +217,19 @@ function AppRow({ botId, botName, threadId, groupId, message, payload, pool, roo
     if (fit && docKey && width) fitHeights.set(fitHeightKey(docKey, width, currentFitLook()), next);
     if (mounted.current) { setHeight(next); setReportedKey(`${message.id}:${rev}`); }
   }, [message.id, rev, fit, docKey]);
-  // A page that never says its size (its View never started talking) still goes in, at its starting height, once loaded
-  // and drawn. One that is talking says its size itself.
+  // A page that never says its size still goes in, at its starting height, once loaded, drawn and quiet for
+  // FIT_QUIET_MS: its helper often says the size just after the load, and going in early would show it at the starting
+  // height and then move everything below it a second time.
   // Each load counts afresh: a frame that loads again (its page went somewhere) starts the count again.
   const [loadedAt, setLoadedAt] = useState<{ key: string; n: number } | null>(null);
-  const speaks = useRef<() => boolean>(() => false);
-  const onLoaded = useCallback((talking: () => boolean) => { speaks.current = talking; setLoadedAt((was) => ({ key: sizeKey, n: (was?.n ?? 0) + 1 })); }, [sizeKey]);
+  const onLoaded = useCallback(() => { setLoadedAt((was) => ({ key: sizeKey, n: (was?.n ?? 0) + 1 })); }, [sizeKey]);
   useEffect(() => {
     if (!fit || sizeKnown || loadedAt?.key !== sizeKey) return;
-    let stop = afterLoadDrawn(() => {
-      if (!mounted.current) return;
-      if (!speaks.current()) return setReportedKey(sizeKey);
-      // Talking but not said its size: three more frames, then in at its starting height all the same.
-      stop = afterLoadDrawn(() => { if (mounted.current) setReportedKey(sizeKey); });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = afterLoadDrawn(() => {
+      timer = setTimeout(() => { if (mounted.current) setReportedKey(sizeKey); }, FIT_QUIET_MS);
     });
-    return () => stop();
+    return () => { stop(); clearTimeout(timer); };
   }, [fit, sizeKnown, loadedAt, sizeKey]);
   const arrived = Boolean(wanted) && loaded?.key === wanted;
   const onHeading = useCallback((next: boolean | null) => {

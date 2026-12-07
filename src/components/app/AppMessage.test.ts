@@ -185,16 +185,28 @@ describe("a page in the reply (fit)", () => {
     expect(find("[data-page-frame]")!.hasAttribute("inert")).toBe(false);
   });
 
-  it("a page whose View never starts talking goes in at its starting height once its frame has loaded and drawn", async () => {
-    await mount(row(htmlPayload({ fit: true, height: undefined })));
-    await act(async () => { frame().dispatchEvent(new Event("load")); });
-    await frames(5);
+  it("a page that never says its size goes in at its starting height once loaded, drawn and quiet for a while", async () => {
+    const queued: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => queued.push(callback));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const draw = (n: number) => act(async () => { for (let i = 0; i < n; i++) for (const callback of queued.splice(0)) callback(0); });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      await mount(row(htmlPayload({ fit: true, height: undefined })));
+      await handshake();
+      queued.splice(0);
+      await act(async () => { frame().dispatchEvent(new Event("load")); });
+      await draw(5);
+      expect(box()).toBe("0px");
+      await act(async () => { vi.advanceTimersByTime(799); });
+      expect(box()).toBe("0px");
+      await act(async () => { vi.advanceTimersByTime(1); });
+    } finally { vi.useRealTimers(); }
     expect(box()).toBe("160px");
     expect(find("[data-page-frame]")!.className).toContain("opacity-100");
   });
 
-  it("a page whose View started talking but never says its size goes in too, three frames after the first three", async () => {
-    // Frames drawn one at a time, by the test.
+  it("a size said just after the load goes in once at that size, never first at the starting height", async () => {
     const queued: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => queued.push(callback));
     vi.stubGlobal("cancelAnimationFrame", () => {});
@@ -203,11 +215,12 @@ describe("a page in the reply (fit)", () => {
     await handshake();
     queued.splice(0);
     await act(async () => { frame().dispatchEvent(new Event("load")); });
-    await draw(5);
-    expect(box()).toBe("0px");
-    await draw(1);
-    expect(box()).toBe("160px");
-    expect(find("[data-page-frame]")!.className).toContain("opacity-100");
+    const seen: string[] = [];
+    for (let i = 0; i < 8; i++) { await draw(1); seen.push(box()); }
+    await fromView({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 256 } });
+    await draw(2);
+    seen.push(box());
+    expect(seen.filter((height) => height !== "0px")).toEqual(["256px"]);
   });
 
   it("opens again at the height it said in this browser, for the same width, theme and text size only", async () => {
