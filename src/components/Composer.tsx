@@ -591,13 +591,14 @@ export function Composer({
       dispatch({ type: "error", message: t("composer.error.noImages") });
       return;
     }
-    // A goal carries no browser picks, so each picked picture waits beside its pick for the next message.
-    const leftPictures = bot && !group && effectiveChannelMode === "goal" ? attachments.filter((each) => each.kind === "image" && pictureStillPicked(threadId, each.name)) : [];
+    const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
+    // A goal, or the first message of a new conversation, carries none of this one's browser picks, so each picked picture
+    // waits beside its pick for the next message here.
+    const leftPictures = bot && !group && (effectiveChannelMode === "goal" || sentThread !== threadId) ? attachments.filter((each) => each.kind === "image" && pictureStillPicked(threadId, each.name)) : [];
     const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), attachments.filter((each) => !leftPictures.includes(each)));
     if (!composed && !commentsQueued) return;
     stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
-    const sentThread = freshPrompt && startedThread && bot ? newChatThreadId(bot.id) : threadId, sentDraftId = sentThread === threadId ? draftId : `bot:${bot?.id ?? ""}:${sentThread}`;
     const dataContext = dataContextFor(body, store.state().computerOpen ? store.state().dataView : null, !group && bot ? { botId: bot.id, threadId: sentThread } : undefined);
     const sentDraft: ComposerDraftSnapshot = {
       draftId: sentDraftId,
@@ -605,7 +606,7 @@ export function Composer({
       sendId: restoredSendId(sentDraftId) ?? randomUuid(),
       text: freshPrompt || text,
       requestText: body,
-      attachments: [...attachments],
+      attachments: sentThread === threadId ? [...attachments] : attachments.filter((each) => !leftPictures.includes(each)),
       reply: sentThread === threadId ? replyTo ?? null : null,
       replyToId: sentThread === threadId ? replyTo?.id : undefined,
       threadId: sentThread,

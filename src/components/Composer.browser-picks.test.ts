@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 import { getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
 import { addBrowserPick, browserPicksFor, removeBrowserPick } from "@/lib/browser-picks";
+import { newChatThreadId } from "@/state/new-chat";
 
 const dispatch = vi.hoisted(() => vi.fn());
 const ENGINE = "claude-browser-picks";
@@ -81,4 +82,11 @@ describe("a browser pick and its picture", () => {
     expect(getDraftAttachments(localStorage, draftId)).toEqual([picture]);
   });
 
+  it("both stay in this conversation's message box when /new starts another", () => {
+    const sent = sendWith("/new fix this");
+    expect(sent).toEqual(expect.objectContaining({ threadId: newChatThreadId(bot.id), text: "fix this" }));
+    expect(sent.pointed).toBeUndefined();
+    expect(browserPicksFor(bot.threadId)).toHaveLength(1);
+    expect(getDraftAttachments(localStorage, draftId)).toEqual([picture]);
+  });
 });
