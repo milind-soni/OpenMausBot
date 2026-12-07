@@ -67,6 +67,30 @@ function loadRowsByOwner(dataDir: string, part: RegistryPart): Map<string, unkno
 
 /** `dataDir`'s registry, each part read when first asked for and then kept. When any bot or non-DM room record lacks
  * inline `tasks` or carries `threadsIn`, its threads are materialized read-only from `registry.db` in `seq` order. */
+function dbIsFlipped(dbPath: string): boolean {
+  if (!existsSync(dbPath)) return false;
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true, timeout: 1000 });
+    const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+    if (version >= 3) return true;
+    const hasMeta = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'registry_meta'").get();
+    if (!hasMeta) return false;
+    const row = db.prepare("SELECT value FROM registry_meta WHERE key = 'layout'").get() as { value?: unknown } | undefined;
+    if (typeof row?.value !== "string") return false;
+    let layout = row.value;
+    try {
+      const decoded = JSON.parse(row.value);
+      if (typeof decoded === "string") layout = decoded;
+    } catch {}
+    return layout !== "json";
+  } catch {
+    return false;
+  } finally {
+    try { db?.close(); } catch {}
+  }
+}
+
 export function readRegistryFolder(dataDir: string, { read = (file) => readFileSync(file, "utf8"), at = {} }: RegistryFolderOptions = {}): RegistryFolder {
   const rawTexts = new Map<RegistryPart, string>();
   const texts = new Map<RegistryPart, string>();
@@ -91,13 +115,13 @@ export function readRegistryFolder(dataDir: string, { read = (file) => readFileS
       return;
     }
     // At least one record needs its threads from registry.db (or has `threadsIn` to strip).
-    // If registry.db does not exist and no record explicitly declared `threadsIn`, keep the file as-is so legacy or
-    // hand-crafted fixtures missing `tasks` on an unflipped folder behave identically to before.
+    // On an unflipped folder (no `threadsIn` and registry.db is absent or still layout="json"), JSON remains
+    // authoritative so hand edits or legacy fixtures missing optional `tasks` are not overwritten by stale rows.
     const hasThreadsIn = value.some(
       (item) => item && typeof item === "object" && !Array.isArray(item) && "threadsIn" in item && (item as Record<string, unknown>).threadsIn !== undefined,
     );
     const dbPath = join(dataDir, REGISTRY_DB);
-    if (!hasThreadsIn && !existsSync(dbPath)) {
+    if (!hasThreadsIn && !dbIsFlipped(dbPath)) {
       parsed.set(part, value);
       texts.set(part, raw);
       wasMaterialized.set(part, false);
@@ -122,19 +146,18 @@ export function readRegistryFolder(dataDir: string, { read = (file) => readFileS
       let cached = texts.get(part);
       if (cached !== undefined) return cached;
       const raw = rawText(part);
-      // Fast path when registry.db is absent and raw JSON has no `threadsIn` marker: return raw text without parsing,
+      // Fast path when the folder is unflipped and raw JSON has no `threadsIn` marker: return raw text without parsing,
       // preserving every caller's own parse-error behavior on malformed JSON.
-      if (!raw.includes('"threadsIn"') && !existsSync(join(dataDir, REGISTRY_DB))) {
+      if (!raw.includes('"threadsIn"') && !dbIsFlipped(join(dataDir, REGISTRY_DB))) {
         texts.set(part, raw);
         wasMaterialized.set(part, false);
         return raw;
       }
+      // Malformed roster JSON still returns raw text from text() so callers that parse later keep their exact error
+      // rules, whereas database-row parse failures or a missing/unreadable registry.db surface loudly.
       try {
-        resolvePart(part);
-        return texts.get(part)!;
+        JSON.parse(raw);
       } catch (error) {
-        // Malformed JSON still returns raw text from text() so callers that parse later keep their exact error rules,
-        // whereas missing/unreadable registry.db for a flipped `threadsIn` record surfaces loudly.
         if (error instanceof SyntaxError) {
           texts.set(part, raw);
           wasMaterialized.set(part, false);
@@ -142,6 +165,8 @@ export function readRegistryFolder(dataDir: string, { read = (file) => readFileS
         }
         throw error;
       }
+      resolvePart(part);
+      return texts.get(part)!;
     },
     records(part) {
       resolvePart(part);

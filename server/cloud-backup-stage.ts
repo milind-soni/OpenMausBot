@@ -74,21 +74,42 @@ function sameStamp(a: FileStamp, b: FileStamp): boolean {
   return a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
 }
 
-function readGenerationFile(path: string): string | null {
-  if (!existsSync(path)) return null;
-  return readFileSync(path, "utf8").trim();
+interface GenerationRecord {
+  raw: string;
+  generation: string | null;
+  database: string | null;
 }
 
-function inspectDbForFlip(dbPath: string): { flipped: boolean; generation: string | null } {
-  if (!existsSync(dbPath)) return { flipped: false, generation: null };
+function readGenerationFile(path: string): GenerationRecord | null {
+  if (!existsSync(path)) return null;
+  const raw = readFileSync(path, "utf8").trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const rec = parsed as { generation?: unknown; database?: unknown };
+      const generation = typeof rec.generation === "number" || typeof rec.generation === "string" ? String(rec.generation) : null;
+      const database = typeof rec.database === "string" ? rec.database : null;
+      return { raw, generation, database };
+    }
+    if (typeof parsed === "number" || typeof parsed === "string") {
+      return { raw, generation: String(parsed), database: null };
+    }
+  } catch {}
+  return { raw, generation: raw, database: null };
+}
+
+function inspectDbForFlip(dbPath: string): { flipped: boolean; generation: string | null; database: string | null } {
+  if (!existsSync(dbPath)) return { flipped: false, generation: null, database: null };
   let db: DatabaseSync | null = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true, timeout: 1000 });
     const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
     let layout: string | null = null;
     let generation: string | null = null;
+    let database: string | null = null;
     try {
-      for (const row of db.prepare("SELECT key, value FROM registry_meta WHERE key IN ('layout', 'generation')").all() as { key: string; value: string }[]) {
+      for (const row of db.prepare("SELECT key, value FROM registry_meta WHERE key IN ('layout', 'generation', 'database_id', 'database')").all() as { key: string; value: string }[]) {
         let decoded = row.value;
         try {
           const parsed = JSON.parse(row.value);
@@ -96,11 +117,12 @@ function inspectDbForFlip(dbPath: string): { flipped: boolean; generation: strin
         } catch {}
         if (row.key === "layout") layout = decoded;
         if (row.key === "generation") generation = decoded;
+        if (row.key === "database_id" || row.key === "database") database = decoded;
       }
     } catch {}
-    return { flipped: version >= 3 || (layout !== null && layout !== "json"), generation };
+    return { flipped: version >= 3 || (layout !== null && layout !== "json"), generation, database };
   } catch {
-    return { flipped: false, generation: null };
+    return { flipped: false, generation: null, database: null };
   } finally {
     try { db?.close(); } catch {}
   }
@@ -197,26 +219,37 @@ async function stageMatchedRegistrySet(options: {
       // Verify nothing moved during the snapshot+copy window and the staged files agree on generation.
       const genAfter = readGenerationFile(genPath);
       const stampsAfter = extraNames.map((name) => stampOf(join(dataDir, name)));
-      const stable = genBefore === genAfter && stampsBefore.every((s, i) => sameStamp(s, stampsAfter[i]!));
+      const stable = genBefore?.raw === genAfter?.raw && stampsBefore.every((s, i) => sameStamp(s, stampsAfter[i]!));
       if (!stable) {
         lastReason = "registry files or generation changed during snapshot";
       } else {
         const stagedDb = inspectDbForFlip(dbPartial);
-        const expectedGen = genBefore ?? stagedDb.generation;
+        const expectedGen = genBefore?.generation ?? stagedDb.generation;
         let genMatches = true;
-        if (genBefore !== null && stagedDb.generation !== null && stagedDb.generation !== genBefore) {
-          genMatches = false;
-          lastReason = `staged registry.db generation (${stagedDb.generation}) does not match registry.generation (${genBefore})`;
+        if (genBefore !== null) {
+          if (genBefore.generation === null || stagedDb.generation !== genBefore.generation) {
+            genMatches = false;
+            lastReason = `staged registry.db generation (${stagedDb.generation}) does not match registry.generation (${genBefore.generation})`;
+          } else if (genBefore.database !== null && stagedDb.database !== null && stagedDb.database !== genBefore.database) {
+            genMatches = false;
+            lastReason = `staged registry.db database (${stagedDb.database}) does not match registry.generation (${genBefore.database})`;
+          }
         }
         if (genMatches && expectedGen !== null) {
+          const expectedNum = Number(expectedGen);
+          const expectedIsNum = Number.isFinite(expectedNum) && expectedGen.trim() !== "";
           for (const jsonName of REGISTRY_JSON_FILES) {
             const stagedJson = join(stage, `${jsonName}.partial`);
             if (!existsSync(stagedJson)) continue;
             const { generations } = jsonRecordsGenerations(stagedJson);
             for (const g of generations) {
-              if (g !== expectedGen) {
+              // Row-only commits advance the database generation without rewriting JSON, so record generations may
+              // precede the snapshot generation, but must never be ahead of it.
+              const gNum = Number(g);
+              const valid = expectedIsNum && Number.isFinite(gNum) && g.trim() !== "" ? gNum <= expectedNum : g === expectedGen;
+              if (!valid) {
                 genMatches = false;
-                lastReason = `staged ${jsonName} threadsIn.generation (${g}) does not match generation (${expectedGen})`;
+                lastReason = `staged ${jsonName} threadsIn.generation (${g}) is ahead of generation (${expectedGen})`;
                 break;
               }
             }
