@@ -2,8 +2,7 @@
 // and the one line under it, and the call that turns one place off or back on by itself.
 import { intlLocale, t } from "./i18n";
 import { relativeTime } from "./memory";
-import type { PlacesTogetherState } from "./places-together";
-import type { CommandsBetween } from "../../electron/place-commands.mjs";
+import type { CommandsBetween, PlacesTogetherState } from "./places-together";
 
 export type OwnPlace = NonNullable<PlacesTogetherState["places"]>[number];
 export type { CommandsBetween };
