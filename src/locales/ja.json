@@ -8826,7 +8826,7 @@
   "grokMove.connector.useHere": "ここで使う",
   "grokMove.connector.turnOff": "オフにする",
   "grokMove.connector.linkLabel": "あなたの MCP リンク",
-  "grokMove.connector.group": "あなたのエージェント",
+  "grokMove.connector.group": "MCP",
   "grokMove.connector.recent": "エージェントからのタスク",
   "grokMove.connector.working": "作業中",
   "grokMove.connector.needsYou": "対応が必要",

@@ -4,6 +4,7 @@ import { AdminOnly } from "../../AdminOnly";
 import { AttachmentStorageSettings } from "../../AttachmentStorageSettings";
 import { AccessOverview } from "../../bot-access/AccessOverview";
 import { CompanyBackupSettings } from "../../CompanyBackupSettings";
+import { GrokConnectorPart } from "../../GrokConnector";
 import { ImportSettings } from "../../ImportSettings";
 import { PeopleSection } from "../../PeopleSection";
 import { SettingsGroup, SettingsRows } from "../../SettingsPrimitives";
@@ -27,6 +28,7 @@ export function SpendingPage() {
 export function ImportExportPage() {
   return <AdminOnly>
     <WorkspaceBackupSettings layout={({ importRow, exportRow }) => <>
+      <GrokConnectorPart />
       <SettingsGroup label={t("settings.data.bringIn")} block="bring-in">
         <ImportSettings>{importRow}</ImportSettings>
       </SettingsGroup>

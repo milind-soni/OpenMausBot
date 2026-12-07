@@ -24,7 +24,6 @@ import { ImageGenerationSettings } from "../../ImageGenerationSettings";
 import { VideoGenerationSettings } from "../../VideoGenerationSettings";
 import { LicenceCard } from "../../LicenceCard";
 import { LocalComputerSection } from "../../LocalComputerSection";
-import { GrokConnectorPart } from "../../GrokConnector";
 import { McpCallTimeoutSettings } from "../../McpCallTimeoutSettings";
 import { DefaultBotSettings } from "../../NewBotDialog";
 import { PlaceLookRows } from "../../PlaceLookCard";
@@ -158,7 +157,6 @@ export function AiPage() {
       <AdvancedSection anchor="routing"><DecisionModelSettings /></AdvancedSection>
       <AdvancedSection anchor="images"><ImageGenerationSettings /></AdvancedSection>
       <AdvancedSection anchor="videos"><VideoGenerationSettings /></AdvancedSection>
-      <GrokConnectorPart />
     </AdminOnly>
   </>;
 }
