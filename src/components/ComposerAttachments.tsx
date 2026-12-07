@@ -21,15 +21,22 @@ export function pathForFile(file: File): string {
   return window.ogb?.getPathForFile?.(file) ?? "";
 }
 
-/** Pending composer images as a preview queue, in chip order. */
-export function composerImagePreviews(items: readonly Attachment[]): PreviewImage[] {
+export type ComposerPreviewImage = PreviewImage & { id: string };
+
+/** Pending composer images as a preview queue, in chip order, keyed by attachment id. */
+export function composerImagePreviews(items: readonly Attachment[]): ComposerPreviewImage[] {
   return items.flatMap((attachment) => {
     if (attachment.kind !== "image") return [];
     const image = previewImage(attachment.path, attachment.name);
-    if (image) return [image];
-    if (attachment.previewUrl) return [{ src: attachment.previewUrl, name: attachment.name }];
+    if (image) return [{ ...image, id: attachment.id }];
+    if (attachment.previewUrl) return [{ src: attachment.previewUrl, name: attachment.name, id: attachment.id }];
     return [];
   });
+}
+
+/** Index of `id` in a frozen preview queue, or -1 when that chip is not in it. */
+export function composerPreviewIndex(images: readonly ComposerPreviewImage[], id: string): number {
+  return images.findIndex((image) => image.id === id);
 }
 
 const THREAD_PANEL = "[data-thread-panel]";
@@ -73,9 +80,21 @@ export function ComposerAttachments({
   uploadImage: (file: File) => Promise<Attachment | null>;
 }) {
   const [dragging, setDragging] = useState(false);
-  const [preview, setPreview] = useState<PreviewImage | null>(null);
-  const previewImages = composerImagePreviews(items);
-  const previewIndex = preview ? previewImages.findIndex((image) => image.src === preview.src) : -1;
+  // Snapshot at open so a failed upload dropping another chip does not shift the dialog.
+  const [previewQueue, setPreviewQueue] = useState<ComposerPreviewImage[] | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewIndex = previewQueue && previewId ? composerPreviewIndex(previewQueue, previewId) : -1;
+  const preview = previewIndex >= 0 ? previewQueue![previewIndex]! : null;
+  const openPreview = (id: string) => {
+    const images = composerImagePreviews(items);
+    if (composerPreviewIndex(images, id) < 0) return;
+    setPreviewQueue(images);
+    setPreviewId(id);
+  };
+  const closePreview = () => {
+    setPreviewQueue(null);
+    setPreviewId(null);
+  };
   // dragenter/dragleave fire once per element crossed, so the overlay tracks depth.
   const depth = useRef(0);
   // A drop past the images the message can still take is left out with a notice.
@@ -207,11 +226,7 @@ export function ComposerAttachments({
               <Chip key={a.id} label="IMAGE" title={a.name} onRemove={() => onRemove(a.id)}>
                 <button
                   type="button"
-                  onClick={() => {
-                    const image = previewImage(a.path, a.name);
-                    const src = image?.src ?? a.previewUrl;
-                    if (src) setPreview(image ?? { src, name: a.name });
-                  }}
+                  onClick={() => openPreview(a.id)}
                   disabled={!attachmentImageUrl(a.path) && !a.previewUrl}
                   aria-busy={a.uploading || undefined}
                   className="relative flex h-[76px] w-full items-center justify-center overflow-hidden rounded-lg bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 disabled:cursor-default"
@@ -248,12 +263,12 @@ export function ComposerAttachments({
           )}
         </div>
       )}
-      {preview && (
+      {preview && previewQueue && (
         <LazyAttachmentPreviewDialog
           image={preview}
-          images={previewImages.length > 1 ? previewImages : undefined}
-          initialIndex={previewIndex >= 0 ? previewIndex : 0}
-          onClose={() => setPreview(null)}
+          images={previewQueue.length > 1 ? previewQueue : undefined}
+          initialIndex={previewIndex}
+          onClose={closePreview}
         />
       )}
     </>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Attachment } from "@/lib/composer-attachments";
-import { composerImagePreviews } from "./ComposerAttachments";
+import { composerImagePreviews, composerPreviewIndex } from "./ComposerAttachments";
 import { previewKeyAction, wrappedImageIndex } from "./AttachmentPreview";
 
 describe("composer image preview queue", () => {
@@ -14,6 +14,30 @@ describe("composer image preview queue", () => {
       { kind: "image", id: "i3", name: "c.png", path: "/tmp/c.png", size: 20, previewUrl: "blob:c" },
     ] as Attachment[];
     expect(composerImagePreviews(items).map((image) => image.name)).toEqual(["a.png", "c.png"]);
+  });
+
+  it("selects a duplicate path by attachment id, not the first matching src", () => {
+    const items = [
+      { kind: "image", id: "first", name: "same.png", path: "/tmp/same.png", size: 20 },
+      { kind: "image", id: "mid", name: "other.png", path: "/tmp/other.png", size: 20 },
+      { kind: "image", id: "again", name: "same.png", path: "/tmp/same.png", size: 20 },
+    ] as Attachment[];
+    const images = composerImagePreviews(items);
+    expect(images.map((image) => image.id)).toEqual(["first", "mid", "again"]);
+    expect(composerPreviewIndex(images, "again")).toBe(2);
+    expect(images[0]!.src).toBe(images[2]!.src);
+  });
+
+  it("keeps the open index when an earlier chip leaves a frozen queue", () => {
+    const open = composerImagePreviews([
+      { kind: "image", id: "a", name: "a.png", path: "/tmp/a.png", size: 1 },
+      { kind: "image", id: "b", name: "b.png", path: "/tmp/b.png", size: 1 },
+      { kind: "image", id: "c", name: "c.png", path: "/tmp/c.png", size: 1 },
+    ] as Attachment[]);
+    expect(composerPreviewIndex(open, "b")).toBe(1);
+    const afterFail = open.filter((image) => image.id !== "a");
+    expect(composerPreviewIndex(open, "b")).toBe(1);
+    expect(composerPreviewIndex(afterFail, "b")).toBe(0);
   });
 
   it("lets arrow keys move between several composer images", () => {
