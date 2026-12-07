@@ -64,6 +64,17 @@ it("makes a first run's starter bot on the engine a new bot gets", async () => {
   expect(bots[0].modelSelection).toMatchObject({ instanceId: "claude", model: expect.stringMatching(/.+/) });
 });
 
+it("writes the listening port for local MCP clients", async () => {
+  const home = freshHome();
+  const server = await boot(home);
+  const port = Number(readFileSync(join(home, "server-port"), "utf8").trim());
+  expect(Number.isInteger(port)).toBe(true);
+  expect(port).toBeGreaterThan(0);
+  const health = await fetch(`http://127.0.0.1:${port}/api/health`);
+  expect(health.ok).toBe(true);
+  await server.stop();
+});
+
 it("answers on a later start while an engine CLI is still being probed, and runs turns once it has answered", async () => {
   const home = freshHome();
   const first = await boot(home);

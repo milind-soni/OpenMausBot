@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // scripts/mcp-server.ts snapshots process.env at import time: scrub ambient OMB_* / OPENMAUSBOT_* values first.
@@ -766,6 +769,41 @@ describe("connection security and discovery", () => {
   it("requires an explicit destination before sending a bearer token", async () => {
     process.env.OPENMAUSBOT_TOKEN = "proxy-token";
     await expect(resolveBaseUrl()).rejects.toThrow("OPENMAUSBOT_URL or OMB_PORT");
+  });
+
+  it("refuses a stale local port file without sending the token", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "omb-mcp-port-"));
+    try {
+      writeFileSync(join(directory, "server-port"), "18799\n", { mode: 0o600 });
+      process.env.OMB_DATA_DIR = directory;
+      process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+      globalThis.fetch = vi.fn(async (_url: any, options: any) => {
+        expect(new Headers(options.headers).has("Authorization")).toBe(false);
+        return jsonResponse({ app: "not-openmausbot" });
+      }) as any;
+      await expect(resolveBaseUrl()).rejects.toThrow("did not answer as OpenMausBot");
+    } finally {
+      delete process.env.OMB_DATA_DIR;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("discovers the port file's server without sending the token first", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "omb-mcp-port-"));
+    try {
+      writeFileSync(join(directory, "server-port"), "18799\n", { mode: 0o600 });
+      process.env.OMB_DATA_DIR = directory;
+      process.env.OPENMAUSBOT_TOKEN = "proxy-token";
+      globalThis.fetch = vi.fn(async (url: any, options: any) => {
+        expect(String(url)).toBe("http://127.0.0.1:18799/api/health");
+        expect(new Headers(options.headers).has("Authorization")).toBe(false);
+        return jsonResponse({ app: "openmausbot" });
+      }) as any;
+      await expect(resolveBaseUrl()).resolves.toBe("http://127.0.0.1:18799");
+    } finally {
+      delete process.env.OMB_DATA_DIR;
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("validates direct tool arguments", () => {

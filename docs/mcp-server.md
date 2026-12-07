@@ -115,7 +115,9 @@ Set `OMB_PORT` to force one local port, or `OPENMAUSBOT_URL` to use an explicit 
 accepted only for loopback and private networks (LAN addresses, Tailscale, `*.local`); anything else needs HTTPS. An optional
 `OPENMAUSBOT_TOKEN` is sent as a bearer token for authenticated reverse proxies. When a token is set, an
 explicit `OPENMAUSBOT_URL` or `OMB_PORT` is required so the credential is never sent while probing unrelated
-local ports. `OPENMAUSBOT_MCP_TIMEOUT_MS` can set an HTTP timeout between 1,000 and 120,000 milliseconds.
+local ports, except on the computer running the app: there the client reads the owner-only `server-port` file
+in the data folder, checks that address's `/api/health` without the token, and only then uses the token.
+`OPENMAUSBOT_MCP_TIMEOUT_MS` can set an HTTP timeout between 1,000 and 120,000 milliseconds.
 In packaged builds, `OPENMAUSBOT_TOKEN` is required for mutating tools as
 described above; it is not a generic reverse-proxy secret.
 

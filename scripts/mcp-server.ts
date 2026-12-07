@@ -2,7 +2,7 @@
 // Model Context Protocol (MCP) server for OpenMausBot over JSON-RPC 2.0 stdio,
 // for external agents (Hermes, Claude Desktop, Cursor, etc.).
 import { allowedServerOrigin, EXAMPLE_ADDRESS } from "../electron/server-address.mjs";
-import { isRecord, projectMessage, sendReceipt } from "./mcp-message-projection.ts";
+import { isRecord, projectMessage, sendReceipt } from "./mcp-message-projection.ts"; import { discoverBaseUrlFromPortFile } from "./mcp-server-discovery.ts";
 import { readStdioLines } from "../server/stdio-lines.ts";
 
 /** A server's base URL: https anywhere, http only on loopback or a private network (LAN, Tailscale). */
@@ -66,10 +66,10 @@ export class OpenMausBotApiError extends Error {
   }
 }
 
-async function fetchJson(url: string, options: RequestInit = {}): Promise<any> {
+async function fetchJson(url: string, options: RequestInit = {}, authenticated = true): Promise<any> {
   const timeout = AbortSignal.timeout(requestTimeoutMs());
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const headers = requestHeaders(options);
+  const headers = authenticated ? requestHeaders(options) : new Headers(options.headers);
   const response = await fetch(url, { ...options, signal, headers });
   if (!response.ok) {
     const text = await response.text().catch(() => "");
@@ -87,14 +87,14 @@ async function fetchJson(url: string, options: RequestInit = {}): Promise<any> {
   }
 }
 
-export async function probeBaseUrls(candidates: string[]): Promise<string> {
+export async function probeBaseUrls(candidates: string[], options: { authenticated?: boolean } = {}): Promise<string> {
   const failures: string[] = [];
   for (const unvalidated of candidates) {
     const candidate = validateBaseUrl(unvalidated);
     try {
       const health = await fetchJson(`${candidate}/api/health`, {
         signal: AbortSignal.timeout(Math.min(requestTimeoutMs(), 2_000)),
-      });
+      }, options.authenticated !== false);
       if (health?.app !== "openmausbot") {
         failures.push(`${candidate} answered, but it was not OpenMausBot`);
         continue;
@@ -110,7 +110,7 @@ export async function probeBaseUrls(candidates: string[]): Promise<string> {
 export async function resolveBaseUrl(): Promise<string> {
   if (discoveredBaseUrl) return discoveredBaseUrl;
   if (process.env.OPENMAUSBOT_TOKEN?.trim() && !configuredUrl) {
-    throw new Error("Set OPENMAUSBOT_URL or OMB_PORT when using OPENMAUSBOT_TOKEN so credentials are never sent during port discovery");
+    return (discoveredBaseUrl = await discoverBaseUrlFromPortFile((url) => probeBaseUrls([url], { authenticated: false })));
   }
   discoveredBaseUrl = await probeBaseUrls(DISCOVERY_URLS);
   return discoveredBaseUrl;
