@@ -282,7 +282,7 @@ export function PageToolbar({ version, point, share, save, ready, fullScreen, ro
           aria-label={t("chat.preview.openTab")} title={share.url ? t("chat.preview.openTab") : t("chat.preview.openTabNeedsLink")}>
           <ArrowUpRight size={15} />
         </button>
-        <button type="button" className={TOOL} onClick={fullScreen.toggle} aria-pressed={fullScreen.open}
+        <button type="button" className={TOOL} onClick={fullScreen.toggle} aria-pressed={fullScreen.open} {...(fullScreen.open ? { "data-page-close": "" } : {})}
           aria-label={fullScreenLabel(fullScreen)} title={fullScreenLabel(fullScreen)}>
           {fullScreen.open ? <X size={16} /> : <Maximize2 size={14} />}
         </button>
@@ -392,23 +392,34 @@ export function PageFullScreen(props: PageToolsProps & {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [point, close, pane]);
-  useEffect(() => { closer.current?.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus(); }, []);
+  // The keyboard lands on the way out, not on whichever toggle happens to be on.
+  useEffect(() => { closer.current?.querySelector<HTMLButtonElement>("[data-page-close]")?.focus(); }, []);
+  const dialog = useRef<HTMLDivElement | null>(null);
+  // Over the whole window, Tab stays in the page's dialog: off its last stop it comes back to its first, and back.
+  const wrap = (to: "first" | "last") => {
+    const stops = Array.from(dialog.current?.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input, select, textarea, iframe, [tabindex]:not([tabindex='-1'])") ?? [])
+      .filter((element) => !element.hasAttribute("data-focus-wrap"));
+    (to === "first" ? stops[0] : stops.at(-1))?.focus();
+  };
   return createPortal(
-    <div {...(pane ? { role: "region", "data-page-pane": props.doc.messageId } : { role: "dialog", "aria-modal": true })}
+    <div ref={dialog} {...(pane ? { role: "region", "data-page-pane": props.doc.messageId } : { role: "dialog", "aria-modal": true })}
       aria-label={props.title} data-page-fullscreen={props.doc.messageId}
       className={cn(pane ? "absolute inset-x-0 top-0 z-[1] bottom-[var(--page-pane-bottom,0px)] pt-[var(--glass-top,0px)]" : "fixed inset-0 z-50",
         "flex flex-col bg-panel")}>
+      {!pane && <span tabIndex={0} data-focus-wrap="start" aria-hidden="true" onFocus={() => wrap("last")} />}
       <div ref={closer} className="flex flex-col gap-2 border-b border-hairline/40 px-4 pb-3 pt-3">
         <div className="truncate text-[15px] font-semibold text-ink" title={props.title}><bdi dir="auto">{props.title}</bdi></div>
         <PageToolbar {...props} />
         <PageNotes version={props.version} point={point} share={props.share} save={props.save} room={props.room} />
       </div>
-      <div className={cn("relative min-h-0 flex-1 bg-app", point.pointing && "ring-2 ring-inset ring-accent/60")}>
+      {/* The ground the page had where it came from: the chat's for a page in the reply, the card's for a card. */}
+      <div className={cn("relative min-h-0 flex-1", props.onChat ? "bg-app" : "bg-composer", point.pointing && "ring-2 ring-inset ring-accent/60")}>
         <AppFrame doc={props.doc} botId={props.botId} threadId={props.threadId} title={props.title} height={600} handle={props.handle}
           onHeight={() => {}} onProblem={() => {}} onTeardownRequested={close} fill onEscape={escape} {...(props.onChat ? { onChat: true } : {})}
           {...(props.onSelection ? { onSelection: props.onSelection } : {})}
           {...(props.onDraft ? { onDraft: props.onDraft } : {})} />
       </div>
+      {!pane && <span tabIndex={0} data-focus-wrap="end" aria-hidden="true" onFocus={() => wrap("first")} />}
     </div>,
     pane ?? document.body,
   );
