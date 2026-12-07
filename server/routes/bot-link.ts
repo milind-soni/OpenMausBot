@@ -336,7 +336,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
         req.resume();
         const computer = url.searchParams.get("computer") ?? undefined;
         // A one-time pairing for it that was never used ends too.
-        if (computer) unmint(computer); else for (const serverId of [...minted.keys()]) unmint(serverId);
+        if (computer) unmint(computer); else for (const serverId of minted.keys()) unmint(serverId);
         link.unpair(computer && computer.length <= 200 ? computer : undefined);
         return json(res, 200, { ok: true });
       }
