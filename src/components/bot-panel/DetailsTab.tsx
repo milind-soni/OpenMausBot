@@ -1,6 +1,5 @@
 import { Sparkles } from "lucide-react";
 
-import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { currentTaskBot, type Bot } from "@/state/store";
 import { EffortRow, ModelPicker } from "../ModelPicker";
@@ -25,19 +24,17 @@ export function useShownThread(bot: Bot): Bot {
 
 export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning" }) {
   const thread = useShownThread(bot);
+  if (show === "reasoning") return <EffortRow bot={thread} threadId={thread.threadId} className="px-1 [&>*:first-child]:mt-0" />;
   return (
-      <section data-panel-card="model">
-        {show === "model" && <div data-panel-row="model" className={cn(rowCls, "rounded-[8px]")}>
-          <ModelPicker
-            key={thread.threadId}
-            bot={thread}
-            contained
-            threadId={thread.threadId}
-            label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
-          />
-        </div>}
-        {show === "reasoning" && <EffortRow bot={thread} threadId={thread.threadId} className="px-1 [&>*:first-child]:mt-0" />}
-      </section>
+    <div data-panel-row="model" className={rowCls}>
+      <ModelPicker
+        key={thread.threadId}
+        bot={thread}
+        contained
+        threadId={thread.threadId}
+        label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
+      />
+    </div>
   );
 }
 

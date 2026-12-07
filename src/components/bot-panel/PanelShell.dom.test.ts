@@ -71,7 +71,7 @@ const press = (element: Element | null, key: string) => {
   flushSync(() => element.dispatchEvent(event));
   return event;
 };
-const menu = () => host.querySelector('[role="menu"]');
+const menu = () => document.querySelector('[role="menu"]');
 const moreButton = () => host.querySelector("[data-panel-more]")?.closest("button") ?? null;
 const menuKeys = () => [...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
 const openSettings = () => {
@@ -103,6 +103,7 @@ afterEach(() => {
   window.removeEventListener("keydown", onWindowKey);
   flushSync(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   // A link without a page lands where its section does, so no test sees another's page.
   openBotSettings(vi.fn(), "overview");
 });
@@ -254,6 +255,93 @@ describe("the panel's top", () => {
     expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.className).not.toContain("bg-menu-active");
   });
 
+  it.each([
+    ["ltr", { left: 60, right: 94 }, 60],
+    ["rtl", { left: 900, right: 934 }, 934 - 288],
+  ] as const)("opens the ⋯ menu from its start edge into the panel in %s, under the button", async (dir, edges, left) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(288);
+    host.dir = dir;
+    host.style.direction = dir;
+    render(null);
+    await settle();
+    vi.spyOn(moreButton()!, "getBoundingClientRect").mockReturnValue({ ...edges, top: 13, bottom: 47, width: 34, height: 34, x: edges.left, y: 13, toJSON: () => ({}) });
+    click(moreButton());
+    await settle();
+    const sheet = menu() as HTMLElement;
+    expect(sheet.getAttribute("data-sidebar-popover-menu")).toBe("anchored");
+    expect(sheet.style.left).toBe(`${left}px`);
+    expect(sheet.style.top).toBe("53px");
+    press(moreButton(), "Escape");
+  });
+
+  it.each([
+    ["ltr", { left: 950, right: 984 }, 984 - 288],
+    ["rtl", { left: 40, right: 74 }, 40],
+  ] as const)("opens an inner page's ⋯ menu from its end edge into the panel in %s, under the button", async (dir, edges, left) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(288);
+    host.dir = dir;
+    host.style.direction = dir;
+    openBotSettings(fixture.dispatch, "skills");
+    render("skills");
+    await settle();
+    vi.spyOn(moreButton()!, "getBoundingClientRect").mockReturnValue({ ...edges, top: 13, bottom: 47, width: 32, height: 32, x: edges.left, y: 13, toJSON: () => ({}) });
+    click(moreButton());
+    await settle();
+    expect((menu() as HTMLElement).style.left).toBe(`${left}px`);
+    expect((menu() as HTMLElement).style.top).toBe("53px");
+    press(moreButton(), "Escape");
+  });
+
+  it("draws the home ⋯ round and raised when open, and an inner page's ⋯ square with a quiet fill when open", async () => {
+    render(null);
+    await settle();
+    expect(moreButton()!.className).toContain("rounded-full");
+    openSettings();
+    const trigger = moreButton()!;
+    expect(trigger.className).toContain("rounded-lg");
+    expect(trigger.className).not.toContain("rounded-full");
+    click(trigger);
+    expect(trigger.querySelector("[data-panel-more]")!.className).toContain("bg-ink/[0.08]");
+    press(trigger, "Escape");
+  });
+
+  it("names the icon-only New thread and New routine in the page header", async () => {
+    openBotSettings(fixture.dispatch, "overview", { page: "threads" });
+    render("overview");
+    await settle();
+    const thread = host.querySelector("[data-panel-page-header] [data-conversations-new]")!;
+    expect([thread.getAttribute("aria-label"), thread.getAttribute("title"), thread.textContent]).toEqual(["New thread", "New thread", ""]);
+    flushSync(() => root.unmount());
+    root = createRoot(host);
+    openBotSettings(fixture.dispatch, "overview", { page: "routines" });
+    render("overview");
+    await settle();
+    const routine = host.querySelector('[data-panel-page-header] [data-panel-action="new-routine"]')!;
+    expect([routine.getAttribute("aria-label"), routine.getAttribute("title"), routine.textContent]).toEqual(["New routine", "New routine", ""]);
+  });
+
+  it("opens the ⋯ menu from the keyboard on its first item, closes it on Tab, and gives focus back to ⋯", async () => {
+    render(null);
+    await settle();
+    moreButton()!.focus();
+    press(moreButton(), "ArrowDown");
+    await settle();
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement?.getAttribute("data-menu-key")).toBe("bot-settings");
+    press(document.activeElement, "Tab");
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(moreButton());
+  });
+
+  it("closes an open ⋯ menu when the panel moves to another thread", async () => {
+    render(null);
+    await settle();
+    click(moreButton());
+    expect(menu()).not.toBeNull();
+    flushSync(() => root.render(createElement("aside", { role: "dialog" }, createElement(BotPanel, { bot: { ...bot, threadId: "thread-other" }, derived, linkedSection: null, onClose }))));
+    expect(menu()).toBeNull();
+  });
+
   it("puts the name right under the avatar, with no call button beside it", async () => {
     render(null);
     await settle();
@@ -382,6 +470,30 @@ describe("Escape in the bot panel", () => {
     press(moreButton(), "Escape");
     expect([tab(), page()]).toEqual(["details", null]);
     expect(dialogCloses).not.toHaveBeenCalled();
+  });
+
+  it("keeps focus in the panel after Bot settings opens from ⋯ and after Back, so Escape goes back, then closes", async () => {
+    render(null);
+    await settle();
+    moreButton()!.focus();
+    openSettings();
+    await settle();
+    expect(page()).toBe("settings");
+    expect(document.activeElement?.hasAttribute("data-panel-back")).toBe(true);
+    press(document.activeElement, "Escape");
+    await settle();
+    expect(page()).toBeNull();
+    expect(document.activeElement?.hasAttribute("data-panel-close")).toBe(true);
+    expect(dialogCloses).not.toHaveBeenCalled();
+
+    openSettings();
+    await settle();
+    click(document.activeElement);
+    await settle();
+    expect(page()).toBeNull();
+    expect(host.contains(document.activeElement)).toBe(true);
+    press(document.activeElement, "Escape");
+    expect(dialogCloses).toHaveBeenCalledTimes(1);
   });
 });
 

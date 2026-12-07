@@ -290,7 +290,7 @@ function ThreadLine({ task, current, now, onSelect }: { task: PanelThread; curre
       data-conversation={task.threadId}
       aria-current={current || undefined}
       onClick={() => onSelect(task)}
-      className={cn(rowCls, "min-h-0 w-full py-2 text-start hover:bg-ink/[0.03]")}
+      className={cn(rowCls, "min-h-0 w-full py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}
     >
       <RowIcon icon={MessageSquare} />
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -333,7 +333,7 @@ export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: Sim
             <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now} onSelect={select} />
           ))}
         </div>
-        {conversations.length + ended.length + archived.length > shown.length && <ShowMoreRow data-panel-page="threads" onClick={() => onOpen("threads")} />}
+        {conversations.length + ended.length + archived.length > 0 && <ShowMoreRow data-panel-page="threads" onClick={() => onOpen("threads")} />}
       </div>
     </section>
   );

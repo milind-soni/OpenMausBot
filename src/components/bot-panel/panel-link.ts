@@ -62,5 +62,7 @@ export function linkTarget(section: BotSettingsSection, link: PanelLink | null):
   if (popup) return { tab: "details", page: "settings", popup };
   const page = ours?.page && (SIMPLE_ALIAS[ours.page] ?? ours.page);
   if (page && isSimplePage(page)) return { tab: PAGES[page].home, page };
-  return ours?.anchor ? { ...sectionTarget(section), anchor: ours.anchor } : sectionTarget(section);
+  if (!ours?.anchor) return sectionTarget(section);
+  const { tab, page: home } = sectionTarget(section);
+  return { tab, page: home, anchor: ours.anchor };
 }

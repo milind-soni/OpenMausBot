@@ -25,6 +25,7 @@ const fixture = vi.hoisted(() => {
     index: 0,
     own: 0,
     dispatch: (() => {}) as (...args: unknown[]) => void,
+    holdPanel: vi.fn(),
     api: (() => Promise.resolve({})) as (...args: unknown[]) => Promise<unknown>,
     storeState: {} as Record<string, unknown>,
     skills: {
@@ -113,6 +114,10 @@ vi.mock("./bot-settings/useBotApps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./bot-settings/useBotApps")>()),
   useBotApps: () => fixture.apps,
 }));
+vi.mock("./bot-panel/side-panel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./bot-panel/side-panel")>()),
+  holdSidePanelForHandoff: () => fixture.holdPanel(),
+}));
 vi.mock("@/state/store", async (importOriginal) => {
   const store = await importOriginal<typeof import("@/state/store")>();
   return {
@@ -145,7 +150,7 @@ const { NewRoutineButton, RoutinesCard, RoutinesPage } = await import("./bot-pan
 const { BrowserLogins } = await import("./bot-panel/browser-logins");
 const { PAGES, sectionTarget } = await import("./bot-panel/page-registry");
 const { openBotSettings } = await import("./bot-panel/panel-link");
-const { NavRow, PageHeader, PageIntro, SettingsGroup } = await import("./bot-panel/rows");
+const { Card, CardLabel, ListHeading, NavRow, PageHeader, PageIntro, SettingsGroup } = await import("./bot-panel/rows");
 const { BackupAis } = await import("./bot-panel/BackupAis");
 const { DefaultBotHideNavRow } = await import("./DefaultBotControls");
 const { VisibilitySection } = await import("./bot-settings/VisibilitySection");
@@ -768,9 +773,23 @@ describe("the Details tab", () => {
     expect(asleep.html).toContain(">Harsette - Orchestrator&#x27;s computer<");
     expect(asleep.html).toContain(">Asleep<");
     expect(card(makeBot({ busy: true })).html).toContain(">Working<");
+    expect(ofType(asleep, ListHeading)!.props.children).toBe("Computer");
+    expect(ofType(asleep, CardLabel)).toBeUndefined();
+    expect(row.props.className).toContain("text-start");
+    expect(asleep.html).toContain("bg-inset");
     click(row);
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleSettings", open: false });
     expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "toggleComputer", open: true });
+  });
+
+  it("holds the closing panel for the computer only when the computer is not already open", () => {
+    const row = () => find(capture(() => ComputerCard({ bot: makeBot() })), "data-panel-action", "open-computer");
+    fixture.holdPanel.mockClear();
+    click(row());
+    expect(fixture.holdPanel).toHaveBeenCalledOnce();
+    fixture.storeState = { ...fixture.storeState, computerOpen: true };
+    click(row());
+    expect(fixture.holdPanel).toHaveBeenCalledOnce();
   });
 
   describe("the Model and Reasoning rows, on Bot settings", () => {
@@ -873,11 +892,12 @@ describe("the Details tab", () => {
     expect(editorOf(routinesCard(makeBot()))!.props).toMatchObject({ lockedBotId: "scout", routine: undefined });
   });
 
-  it("lists the first three routines, each its name and schedule on one line and a switch, and Show more opens the Routines page", () => {
+  it("lists the first three routines, each its name and schedule on one line and a switch, and Show more opens the Routines page, even with one routine", () => {
     fixture.derived.botRoutines = [routine(), routine({ id: "r2", name: "Inbox sweep", enabled: false }), routine({ id: "r3", name: "Weekly recap" }), routine({ id: "r4", name: "Fourth" })];
     const rendered = routinesCard(makeBot());
     expect([...rendered.html.matchAll(/data-panel-routine="(\w+)"/g)].map((match) => match[1])).toEqual(["r1", "r2", "r3"]);
     expect(rendered.html).toContain(">Morning brief<");
+    expect(rendered.html).toMatch(/data-panel-routine="r1" class="[^"]*hover:bg-ink\/\[0\.03\]/);
     expect(rendered.html).toContain(">Routines<");
     expect(rendered.html).not.toContain(">Fourth<");
     expect(switches(rendered.html)).toBe(3);
@@ -886,7 +906,21 @@ describe("the Details tab", () => {
     click(find(rendered, "data-panel-page", "routines"));
     expect(onOpen).toHaveBeenLastCalledWith("routines");
     fixture.derived.botRoutines = [routine()];
-    expect(has(routinesCard(makeBot()), "data-panel-page", "routines")).toBe(false);
+    onOpen.mockClear();
+    click(find(routinesCard(makeBot()), "data-panel-page", "routines"));
+    expect(onOpen).toHaveBeenCalledWith("routines");
+  });
+
+  it("shows why routines are missing instead of No routines yet when they failed to load or could not be read", () => {
+    fixture.storeState = { ...fixture.storeState, routinesLoadState: "error" };
+    const failed = routinesCard(makeBot());
+    expect(failed.html).not.toContain(">No routines yet<");
+    expect(failed.html).toContain('data-panel-routines-failed="error"');
+    expect(failed.html).toContain("Couldn&#x27;t refresh routines.");
+    click(find(failed, "data-panel-page", "routines"));
+    expect(onOpen).toHaveBeenLastCalledWith("routines");
+    fixture.storeState = { ...fixture.storeState, routinesLoadState: "ready", config: { routinesUnreadable: true } };
+    expect(routinesCard(makeBot()).html).toContain('data-panel-routines-failed="unreadable"');
   });
 
   it("pauses and resumes a routine from its switch, and opens its editor from its row", () => {
@@ -901,7 +935,7 @@ describe("the Details tab", () => {
 
   it("leaves this thread's actions to the panel's ⋯ menu, after Bot settings and before Publish, Copy and Download, with Find first", () => {
     const onSettings = vi.fn();
-    const rendered = capture(() => PanelMoreMenu({ bot: makeBot(), className: "", settingsOpen: false, onSettings }));
+    const rendered = draw(capture(() => PanelMoreMenu({ bot: makeBot(), className: "", settingsOpen: false, onSettings })).nodes[0]!);
     const items = rendered.nodes[0]!.props.items as Array<{ key: string; label: string; separatorBefore?: boolean; onSelect: () => void }>;
     expect(items.map((item) => item.key)).toEqual(["bot-settings", "find", "start-fresh", "activity", "inspector", "publish", "copy", "download"]);
     expect(items.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["find", "publish"]);
@@ -1021,6 +1055,19 @@ describe("the Bot settings page", () => {
     expect(ofType(apps, BrowserLogins)!.props).toMatchObject({ browserEnabled: true });
     expect(ofType(opened(makeBot(), "check-work"), CheckWorkSetting)!.props).toMatchObject({ bare: true });
     expect(ofType(opened(makeBot(), "connect"), BotApiCard)!.props).toMatchObject({ webhooksLink: true });
+  });
+
+  it("puts the Model row and memory, skills and folder straight in their cards, so a line divides each row", () => {
+    fixture.storeState = { ...fixture.storeState, instances: [engine()] };
+    const model = opened(makeBot(), "model");
+    const card = model.nodes.find((node) => node.type === Card && node.props.children?.type === ModelRows);
+    expect(card?.props.children.props.show).toBe("model");
+    const row = capture(() => ModelRows({ bot: makeBot(), show: "model" })).html;
+    expect(row).toMatch(/^<div data-panel-row="model" class="[^"]*">/);
+    expect(row).not.toContain("<section");
+    expect(row).not.toContain("rounded-[8px]");
+    expect(keeps(makeBot()).html).toMatch(/^<button[^>]*data-panel-page="memory"/);
+    expect(keeps(makeBot()).html).not.toContain("<section");
   });
 
   it("lists what the bot may do without asking under Before it acts, each with a button that takes it off", () => {

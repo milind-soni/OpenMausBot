@@ -137,6 +137,8 @@ describe("a bot's conversations in its panel", () => {
     expect(listed()).toEqual(["hiring", "launch", "who"]);
     expect(row("who").getAttribute("aria-current")).toBe("true");
     expect(row("launch").getAttribute("aria-current")).toBeNull();
+    expect(row("who").className).toContain("bg-ink/[0.06]");
+    expect(row("launch").className).not.toContain("bg-ink/[0.06]");
     expect(listed()).not.toContain("run");
     expect(host.querySelector('[data-panel-card="conversations"] [data-card-label]')!.textContent).toBe("Threads");
     const more = host.querySelector('[data-panel-page="threads"]')!;
@@ -173,12 +175,14 @@ describe("a bot's conversations in its panel", () => {
     expect(fixture.api).not.toHaveBeenCalled();
   });
 
-  it("lists the only thread with no Show more, and search opens the page on its field", () => {
+  it("lists the only thread with Show more into the Threads page, and search opens the page on its field", () => {
     const opened: string[] = [];
     render(research({ tasks: [task("who", "Who am I?", 2)] }), (page) => opened.push(page));
     expect(host.querySelector("[data-conversations-new]")).not.toBeNull();
     expect(listed()).toEqual(["who"]);
-    expect(host.querySelector('[data-panel-page="threads"]')).toBeNull();
+    click(host.querySelector('[data-panel-page="threads"]'));
+    expect(opened).toEqual(["threads"]);
+    opened.length = 0;
     click(host.querySelector("[data-conversations-search]"));
     expect(opened).toEqual(["threads"]);
     page(research({ tasks: [task("who", "Who am I?", 2)] }));
@@ -222,6 +226,7 @@ describe("a bot's conversations in its panel", () => {
     expect(row("launch").querySelector("[data-thread-status] time")).not.toBeNull();
     page(research({ tasks: tasks.map((task) => task.threadId === "launch" ? { ...task, activity: "waiting-on-you" as const } : task) }));
     expect(row("launch").querySelector("[data-thread-status]")!.textContent).toBe("Waiting");
+    expect(row("launch").textContent!.match(/Waiting/g)).toHaveLength(1);
   });
 
   it("marks the bot's main thread on the page with the same star as the sidebar's thread list, and no other row", () => {
