@@ -181,16 +181,22 @@ export function createFileEdits({ dir, now = Date.now }: { dir: string; now?: ()
         if (current.canonical !== first.canonical) throw editError(409, "file_changed", "the file moved while it was being saved");
         if (!force && current.sha !== base) throw editError(409, "file_changed", "the file changed since you opened it");
         const log = readLog(threadId, current.canonical);
-        if (current.sha === sha256(bytes)) return { sha: current.sha, versions: newestFirst(log) };
-        if (log.versions.at(-1)?.sha !== current.sha) {
-          keep(threadId, log, "before", current.bytes, current.sha);
-          writeLog(threadId, log);
-        }
-        await replaceFile(current, bytes);
         const sha = sha256(bytes);
+        if (current.sha === sha) {
+          // The file already holds this text. When a save wrote it but failed before keeping its version, finish that now;
+          // otherwise there is nothing to keep.
+          if (!log.versions.length || log.versions.at(-1)!.sha === sha) return { sha, versions: newestFirst(log) };
+        } else {
+          if (log.versions.at(-1)?.sha !== current.sha) {
+            keep(threadId, log, "before", current.bytes, current.sha);
+            writeLog(threadId, log);
+          }
+          await replaceFile(current, bytes);
+        }
+        // Telling the bot comes before keeping the version, so a save that fails between them is finished on its retry.
+        writeUntold(threadId, { ...readUntold(threadId), [current.canonical]: { shown: target, at: now() } });
         keep(threadId, log, "you", bytes, sha);
         writeLog(threadId, log);
-        writeUntold(threadId, { ...readUntold(threadId), [current.canonical]: { shown: target, at: now() } });
         return { sha, versions: newestFirst(log) };
       });
     },

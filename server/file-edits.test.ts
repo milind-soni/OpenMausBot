@@ -84,6 +84,30 @@ describe("hand edits of a bot's file", () => {
     expect(readFileSync(path, "utf8")).toBe("the bot wrote this meanwhile\n");
   });
 
+  it("finishes keeping the version and telling the bot when a save wrote the file but failed after it", async () => {
+    const path = file("half.md", "one\n");
+    let failOnce = false;
+    // The clock is read while the save keeps its records; fail the first record kept after the file was written.
+    const store = createFileEdits({ dir: dataDir, now: () => {
+      if (failOnce && readFileSync(path, "utf8") === "mine\n") { failOnce = false; throw new Error("disk full"); }
+      return now();
+    } });
+    const { sha } = await store.open(thread, path, [workspace]);
+    failOnce = true;
+    await expect(store.save({ threadId: thread, target: path, roots: [workspace], text: "mine\n", base: sha, force: false })).rejects.toThrow("disk full");
+    expect(readFileSync(path, "utf8")).toBe("mine\n");
+
+    // The person's retry meets the file they wrote, and saves theirs anyway.
+    expect(await rejection(store.save({ threadId: thread, target: path, roots: [workspace], text: "mine\n", base: sha, force: false }))).toMatchObject({ status: 409 });
+    const retried = await store.save({ threadId: thread, target: path, roots: [workspace], text: "mine\n", base: sha, force: true });
+    expect(retried.versions.map((version) => version.by)).toEqual(["you", "before"]);
+    expect(retried.versions[0]!.sha).toBe(retried.sha);
+    expect(store.untoldBlock(thread)?.block).toContain(path);
+
+    // A save of the same text again keeps no second copy.
+    expect((await store.save({ threadId: thread, target: path, roots: [workspace], text: "mine\n", base: retried.sha, force: false })).versions).toHaveLength(2);
+  });
+
   it("lets only one of two saves from the same starting point through", async () => {
     const path = file("race.md", "start\n");
     const store = edits();
