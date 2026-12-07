@@ -26,7 +26,7 @@ import {
   type OpenCodeRefreshSchedule,
 } from "./opencode-model-refresh.ts";
 import { openCodePromptUnreachedModel } from "./opencode-unreached.ts";
-import { modelReadFailed, unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
+import { carryModelReadMarks, modelReadFailed, unconfirmedModelCatalog } from "../../startup-model-catalog.ts";
 import { parseOpenCodeLogLine } from "./quiet-status.ts";
 import type { ModelCatalog, ModelVariantOption, ProviderDriver, ProviderErrorCode } from "../../contracts.ts";
 import { execCliBoxed } from "../../procs.ts";
@@ -810,7 +810,9 @@ const support = (
         await refreshLiveModelLists(environment, { lists: sources.liveLists, fetch: sources.fetch, now: sources.now });
         declareLiveOpenCodeModels(environment, sources.liveLists);
         catalog = await loadCatalog(environment, config.cli, { refresh: fresh === true, allowEnv });
-        return mergeLocalInject(catalog, environment);
+        const merged = await mergeLocalInject(catalog, environment);
+        carryModelReadMarks(catalog, merged);
+        return merged;
       } finally {
         generation++;
         priceCatalog = catalog;

@@ -11,7 +11,7 @@ import { ProviderRegistry } from "./harness/registry.ts";
 import * as procs from "./procs.ts";
 import { holdUntilFirstEngineRead, holdUntilStartupRead } from "./first-engine-read.ts";
 import { CodexDriver } from "./drivers/codex.ts";
-import { openStartupModelCatalog, readStartupModelCache, startupRefreshNow, startupRefreshTurn, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
+import { openStartupModelCatalog, readStartupModelCache, startupRefreshNow, startupRefreshTurn, readStartupModelCacheEntry, STARTUP_MODEL_CACHE_FRESH_MS, carryModelReadMarks, modelReadFailed, modelReadHasFailed, unconfirmedModelCatalog, writeStartupModelCache } from "./startup-model-catalog.ts";
 
 /** A box above the small line, whatever machine runs the tests: the small box's own paths are tested with explicit sizes. */
 vi.mock("./box-memory.ts", async (original) => ({
@@ -501,6 +501,99 @@ describe("startup model catalogs", () => {
       release();
       await registry.disposeAll();
       rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("reads once, and returns, when opencode.json is edited after a deferred start-up read has finished", async () => {
+    seedBots();
+    const instanceId = "opencode-live-after-startup";
+    const staleAt = Math.floor(Date.now() / 1000) * 1000 - STARTUP_MODEL_CACHE_FRESH_MS - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt: staleAt });
+    const modelId = "bailian/qwen4-max";
+    const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
+    let offered = CACHED;
+    const loadCatalog = vi.fn(async () => offered);
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-after-startup-"));
+    const registry = new ProviderRegistry([driver]);
+    const release = holdUntilFirstEngineRead();
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = staleAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      expect(instance.startupModelRefresh).toEqual(expect.any(Promise));
+      release();
+      await instance.startupModelRefresh;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = async () => (await registry.describe({ reuse: { ms: 60_000, changed() {} } })).find((row) => row.instanceId === instanceId)?.models;
+      const before = loadCatalog.mock.calls.length;
+      offered = withNew;
+      writeFileSync(configPath, JSON.stringify({ provider: { bailian: { models: { "qwen4-max": {} } } } }));
+      const rows = listed();
+      const timeout = new Promise((resolve) => setTimeout(() => resolve("timeout"), 2_000));
+      expect(await Promise.race([rows.then(() => "listed"), timeout])).toBe("listed");
+      expect((await rows)?.options.map(({ id }) => id)).toContain(modelId);
+      expect(loadCatalog.mock.calls.length - before).toBe(1);
+    } finally {
+      release();
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a future-dated opencode.json once, not again on every list", async () => {
+    seedBots();
+    const instanceId = "opencode-live-future";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const loadCatalog = vi.fn(async () => CACHED);
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-future-"));
+    const registry = new ProviderRegistry([driver]);
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = () => registry.describe({ reuse: { ms: 60_000, changed() {} } });
+      const future = Date.now() / 1000 + 3_600;
+      utimesSync(configPath, future, future);
+      await listed();
+      await listed();
+      await listed();
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+    } finally {
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a failed read's mark on the copy the local-model merge makes of it", async () => {
+    const { mergeLocalInject } = await import("./drivers/local-inject.ts");
+    const failed: ModelCatalog = { ...CACHED };
+    modelReadFailed(failed);
+    unconfirmedModelCatalog(failed);
+    const previous = process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT;
+    process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT = "1";
+    try {
+      const merged = await mergeLocalInject(failed, { ...process.env, OPENMAUSBOT_PROBE_LOCAL_INJECT: "1" }, async () => new Response("{}", { status: 503 }));
+      expect(merged).not.toBe(failed);
+      carryModelReadMarks(failed, merged);
+      expect(modelReadHasFailed(merged)).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT;
+      else process.env.OPENMAUSBOT_PROBE_LOCAL_INJECT = previous;
     }
   });
 

@@ -178,6 +178,8 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
   /** The read under way, and the config mtime seen when it began. */
   let inflight: { done: Promise<void>; seen: number } | null = null;
   let retryAt = 0;
+  /** The start-up read's settled promise stays on the instance, so it is waited for and judged only once. */
+  let startupAwaited = false;
 
   const mtime = () => schedule.configMtimeMs?.() ?? Number.NEGATIVE_INFINITY;
 
@@ -205,10 +207,18 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     entry.done = (async () => {
       let confirmed = false;
       try {
+        const calledAt = Date.now();
+        const before = modelReadBeganAt(instanceId);
         const pending = instance.refreshModels?.();
+        const began = modelReadBeganAt(instanceId);
+        // A read this call started began at or after the call; one already under way began before it.
+        const startedHere = began !== undefined && began !== before && began >= calledAt;
         entry.seen = beganBefore(seen);
         await pending;
         confirmed = !modelReadHasFailed(instance.models);
+        // A read started here, with the file unchanged until it returned, read this file even if the file is dated
+        // ahead of the clock. Without this, a future-dated file would be read again on every list.
+        if (confirmed && startedHere && mtime() === seen) entry.seen = Math.max(entry.seen, seen);
       } catch {}
       if (inflight === entry) inflight = null;
       if (confirmed) {
@@ -222,33 +232,35 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
 
   /** Awaits `running`. When it began before `edited`, its catalog does not cover that edit: checks again, which reads
    * once more unless the retry wait after a failed read is running. */
-  const followUp = async (running: { done: Promise<void>; seen: number }, edited: number): Promise<void> => {
+  const followUp = async (running: { done: Promise<void>; seen: number }, edited: number, again: boolean): Promise<void> => {
     await running.done;
-    if (running.seen < edited && !disposed) return refreshIfEdited();
+    if (again && running.seen < edited && !disposed) return refreshIfEdited(false);
   };
 
-  const refreshIfEdited = async (): Promise<void> => {
+  /** `again`: this call may follow up once on a read that began before the edit. So one list starts at most two reads. */
+  const refreshIfEdited = async (again = true): Promise<void> => {
     if (disposed) return;
     const edited = mtime();
     syncCovered();
     if (covered !== null && !(edited > covered)) return;
     if (now() < retryAt) return;
     const running = inflight;
-    if (running) return followUp(running, edited);
-    if (instance.startupModelRefresh) {
+    if (running) return followUp(running, edited, again);
+    if (!startupAwaited && instance.startupModelRefresh) {
       // The start-up read is not in `inflight`: judge it by when it began.
+      startupAwaited = true;
       const startupSeen = beganBefore(edited);
       await instance.startupModelRefresh.catch(() => {});
       if (disposed) return;
       // The start-up read may have saved a newer list.
       syncCovered();
       if (covered !== null && !(edited > covered)) return;
-      if (startupSeen < edited) return refreshIfEdited();
+      if (startupSeen < edited && again) return refreshIfEdited(false);
       const started = inflight;
-      if (started) return followUp(started, edited);
+      if (started) return followUp(started, edited, again);
     }
     if (now() < retryAt) return;
-    return followUp(read(mtime()), edited);
+    return followUp(read(mtime()), edited, again);
   };
 
   const refreshWhenDue = () => {

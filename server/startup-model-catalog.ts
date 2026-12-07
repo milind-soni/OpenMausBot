@@ -100,6 +100,13 @@ export function modelReadHasFailed(catalog: ModelCatalog): boolean {
   return failedReads.has(catalog);
 }
 
+/** Keeps the failed and unconfirmed marks of `from` on `to`, for a copy made of a read's list (a merge, a spread). */
+export function carryModelReadMarks(from: ModelCatalog, to: ModelCatalog): void {
+  if (from === to) return;
+  if (failedReads.has(from)) failedReads.add(to);
+  if (unconfirmed.has(from)) unconfirmed.add(to);
+}
+
 export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;

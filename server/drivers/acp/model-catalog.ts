@@ -1,5 +1,5 @@
 import type { ModelCatalog, ModelListProblem } from "../../contracts.ts";
-import { modelReadFailed, readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
+import { carryModelReadMarks, modelReadFailed, readStartupModelCacheEntry, unconfirmedModelCatalog, writeStartupModelCache } from "../../startup-model-catalog.ts";
 import { discoveryCutShort } from "./custom-model-catalog.ts";
 
 export interface AcpModelCatalog {
@@ -53,6 +53,7 @@ export function acpModelCatalog(input: {
         // next start instead of standing for hours.
         const cut = discoveryCutShort(resolved);
         models = cut ? withEarlierVariants(resolved, models) : resolved;
+        carryModelReadMarks(resolved, models);
         if (cut) unconfirmedModelCatalog(models);
         readFromEngine = true;
         accountModels = idsOf(resolved);
