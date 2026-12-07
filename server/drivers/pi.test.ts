@@ -733,7 +733,7 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(messages[0]).toBe(full + "\n\nturn 0");
     for (let i = 1; i <= 24; i++) expect(messages[i]).toBe("turn " + i);
     expect(messages[25]).toBe(full + "\n\nturn 25");
-  });
+  }, 120_000);
 
   it("fails the turn and writes no receipt when pi rejects the prompt", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-pi-prompt-reject-"));

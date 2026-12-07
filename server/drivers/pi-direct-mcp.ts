@@ -51,7 +51,8 @@ const DEFAULT_STARTUP_MS = 8_000;
 const TOOL_TIMEOUT_MS = AGENTS_TOOL_TIMEOUT_SECONDS * 1000;
 const MAX_LIST_PAGES = 100;
 
-type RpcHandler = (frame: Json) => Promise<unknown | undefined>;
+/** `signal` ends when the call is cancelled, times out or the client is disposed, so a request the handler makes stops with it. */
+type RpcHandler = (frame: Json, signal?: AbortSignal) => Promise<unknown | undefined>;
 
 class DirectPiRpcRefused extends Error {}
 
@@ -66,6 +67,8 @@ export class DirectPiMcp implements PiMcpClient {
   private readonly truncateText: (text: string) => string;
   private nextId = 1;
   private disposed = false;
+  /** One per call still running: disposing aborts them all, as ending a stdio server's process ends its requests. */
+  private readonly inFlight = new Set<AbortController>();
 
   constructor(handle: RpcHandler, startupMs: number, truncateText: (text: string) => string) {
     this.handle = handle;
@@ -77,6 +80,8 @@ export class DirectPiMcp implements PiMcpClient {
     if (this.disposed) throw new Error("MCP client disposed");
     if (signal?.aborted) throw new Error("MCP call aborted");
     const id = this.nextId++;
+    const controller = new AbortController();
+    this.inFlight.add(controller);
     const reply = await new Promise<unknown>((resolve, reject) => {
       let settled = false;
       const finish = (error?: Error, value?: unknown) => {
@@ -84,14 +89,18 @@ export class DirectPiMcp implements PiMcpClient {
         settled = true;
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
-        if (error) reject(error);
+        controller.signal.removeEventListener("abort", onAbort);
+        this.inFlight.delete(controller);
+        // A call given up on is ended, like the stdio client's notifications/cancelled.
+        if (error) { controller.abort(error); reject(error); }
         else resolve(value);
       };
       const onAbort = () => finish(new Error("MCP call aborted"));
       const timer = setTimeout(() => finish(new Error(`MCP ${method} timed out`)), Math.max(1, timeoutMs));
       timer.unref();
       signal?.addEventListener("abort", onAbort, { once: true });
-      void this.handle({ jsonrpc: "2.0", id, method, params } as Json).then(
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+      void this.handle({ jsonrpc: "2.0", id, method, params } as Json, controller.signal).then(
         (value) => finish(undefined, value),
         (error: unknown) => finish(error instanceof Error ? error : new Error(String(error))),
       );
@@ -151,6 +160,8 @@ export class DirectPiMcp implements PiMcpClient {
 
   dispose(): void {
     this.disposed = true;
+    for (const controller of this.inFlight) controller.abort(new Error("MCP client disposed"));
+    this.inFlight.clear();
   }
 }
 
@@ -183,7 +194,7 @@ export function tryCreateDirectPiMcp(
       schemaProfile: env[TOOL_SCHEMA_PROFILE_ENV],
       textOnly: textOnlyToolsFromEnv(env),
     };
-    return new DirectPiMcp((frame) => harnessMcpRequest(frame, connection), startupMs, truncateText);
+    return new DirectPiMcp((frame, signal) => harnessMcpRequest(frame, connection, signal), startupMs, truncateText);
   }
   return null;
 }

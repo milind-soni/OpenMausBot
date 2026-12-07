@@ -90,6 +90,8 @@ function chatToolName(server: string, tool: string): string {
 }
 const STARTUP_MS = 8_000;
 export const CONFIGURED_STARTS_AT_ONCE = 8;
+/** On a conversation's first turn in the background, how long the first request waits for servers still starting. */
+export const FIRST_TURN_START_GRACE_MS = 3_000;
 /** A small Cloud home that is busy can take this long to load Node and a server's own imports. */
 const CLOUD_STARTUP_MS = 30_000;
 /** Windows starts each of the app's built-ins as its own Electron process, all at once, and scans each new executable first. */
@@ -107,6 +109,13 @@ const OPTIONAL_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", 
 const CORE_BUILT_INS: ReadonlySet<string> = new Set(["computer", "browser", "composio", OWN_APPS_SERVER]);
 /** Optional built-in stdio proxies eligible for cached lazy spawn (spawned only on first tools/call). */
 const LAZY_BUILT_INS: ReadonlySet<string> = new Set(["composio", OWN_APPS_SERVER]);
+
+/** Resolves once `work` settles, `ms` pass or `signal` aborts, whichever comes first. */
+async function settledWithin(work: Promise<unknown>, ms: number, signal: AbortSignal): Promise<void> {
+  let timer: NodeJS.Timeout | undefined, stop: (() => void) | undefined;
+  const bound = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); stop = () => resolve(); signal.addEventListener("abort", stop, { once: true }); });
+  try { await Promise.race([work, bound]); } finally { clearTimeout(timer); if (stop) signal.removeEventListener("abort", stop); }
+}
 
 /** How long a server that runs a command gets to start here: one of the app's own (`builtIn`) or one the person configured. */
 export function mcpStartupMs(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform, builtIn = true): number {
@@ -131,6 +140,9 @@ export interface ChatToolMountOptions {
   /** Started before the first request even with `background`: servers the conversation listed before, since a tool list
    * that changes mid-conversation makes the model read the whole prompt again. */
   waitFor?: ReadonlySet<string>;
+  /** With `background`: how long setup also gives every other server to start, on a conversation's first turn, so what
+   * starts quickly is in the first request; one still starting after it joins later, with its own startup budget. */
+  graceMs?: number;
   /** Ordered non-core servers listed on an earlier turn, kept in pinned order ahead of `rank` for prefix-cache stability. */
   pinned?: readonly string[];
   onSettled?: (server: string) => void;
@@ -798,6 +810,8 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
       (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; }).then(() => options.onSettled?.(servers[index]![0])));
     await Promise.all(settled.filter((_, index) => waitAll || waited(index)));
+    const rest = settled.filter((_, index) => !(waitAll || waited(index)));
+    if (rest.length && options.graceMs) await settledWithin(Promise.all(rest), options.graceMs, signal);
     await absorb();
     await layout(toolLimit);
     if (signal.aborted || closed) throw aborted();

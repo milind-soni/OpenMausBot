@@ -34,7 +34,8 @@ const REQUEST_TIMED_OUT = "MCP request timed out; execution outcome may be uncer
 const SERVER_TOOLS_MAX = 2_000;
 const MAX_PAGES = 100;
 
-type RpcHandler = (frame: Json) => Promise<unknown | undefined>;
+/** `signal` ends when the call is cancelled or the client closes, so a request the handler makes stops with it. */
+type RpcHandler = (frame: Json, signal?: AbortSignal) => Promise<unknown | undefined>;
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -54,6 +55,8 @@ export class InProcessMcpClient implements ChatMcpTransport {
   private readonly handle: RpcHandler;
   private nextId = 1;
   private closed = false;
+  /** One per call still running: closing aborts them all, as ending a stdio server's process ends its requests. */
+  private readonly inFlight = new Set<AbortController>();
   startupPhase?: string;
 
   constructor(handle: RpcHandler) {
@@ -62,6 +65,8 @@ export class InProcessMcpClient implements ChatMcpTransport {
 
   async close(): Promise<void> {
     this.closed = true;
+    for (const controller of this.inFlight) controller.abort(aborted());
+    this.inFlight.clear();
   }
 
   async call(
@@ -77,10 +82,13 @@ export class InProcessMcpClient implements ChatMcpTransport {
     const started = performance.now();
     const timedOut = startupMs === undefined ? REQUEST_TIMED_OUT : STARTUP_TIMED_OUT;
     let matched = false;
+    // In `inFlight` until the handler settles: a timeout that closes the client, or a later close, still ends the request.
+    const controller = new AbortController();
     try {
       if (signal.aborted) throw aborted();
       if (this.closed) throw new Error("MCP session closed");
       if (timeout <= 0) throw new Error(timedOut);
+      this.inFlight.add(controller);
       const reply = await new Promise<unknown>((resolve, reject) => {
         let settled = false;
         const finish = (error?: Error, value?: unknown) => {
@@ -88,17 +96,19 @@ export class InProcessMcpClient implements ChatMcpTransport {
           settled = true;
           clearTimeout(timer);
           signal.removeEventListener("abort", onAbort);
+          controller.signal.removeEventListener("abort", onAbort);
           if (error) reject(error);
           else resolve(value);
         };
-        const onAbort = () => finish(aborted());
+        const onAbort = () => { controller.abort(aborted()); finish(aborted()); };
         const timer = setTimeout(() => finish(new Error(timedOut)), timeout);
         timer.unref();
         signal.addEventListener("abort", onAbort, { once: true });
-        void this.handle({ jsonrpc: "2.0", id, method, params } as Json).then(
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+        void this.handle({ jsonrpc: "2.0", id, method, params } as Json, controller.signal).then(
           (value) => finish(undefined, value),
           (error: unknown) => finish(error instanceof Error ? error : new Error(String(error))),
-        );
+        ).finally(() => this.inFlight.delete(controller));
       });
       if (!object(reply) || reply.jsonrpc !== "2.0") throw new Error("MCP server returned an invalid RPC envelope");
       matched = true;
@@ -182,7 +192,7 @@ export function tryCreateDirectMcpClient(
       schemaProfile: env[TOOL_SCHEMA_PROFILE_ENV],
       textOnly: textOnlyToolsFromEnv(env),
     };
-    return new InProcessMcpClient((frame) => harnessMcpRequest(frame, connection));
+    return new InProcessMcpClient((frame, signal) => harnessMcpRequest(frame, connection, signal));
   }
   return null;
 }

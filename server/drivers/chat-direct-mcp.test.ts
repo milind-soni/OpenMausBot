@@ -48,6 +48,34 @@ async function startStubHarness() {
   return { url: `http://127.0.0.1:${address.port}`, seen };
 }
 
+/** A browser endpoint that never answers a tools/call: says when one arrives and when its caller hangs up. */
+async function startHangingBrowser() {
+  let received!: () => void, disconnected!: () => void;
+  const arrivals: Array<Promise<void>> = [], hangups: Array<Promise<void>> = [];
+  const next = () => {
+    arrivals.push(new Promise<void>((resolve) => { received = resolve; }));
+    hangups.push(new Promise<void>((resolve) => { disconnected = resolve; }));
+  };
+  next();
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk.toString();
+    const done = disconnected;
+    res.on("close", () => { if (!res.writableEnded) done(); });
+    received();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("stub browser did not bind");
+  cleanups.push(() => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())); });
+  return {
+    env: { OMB_HARNESS_URL: `http://127.0.0.1:${address.port}`, OMB_MCP_TOKEN_BROWSER: "browser-token" },
+    /** The next call's arrival and hang-up, in order. */
+    call: () => { const pair = { arrived: arrivals.at(-1)!, hungUp: hangups.at(-1)! }; return pair; },
+    next,
+  };
+}
+
 describe("in-process direct MCP transport for built-in proxies", () => {
   it("matches only OpenMausBot's own agents and harnessMcp proxies", () => {
     expect(tryCreateDirectMcpClient({ command: process.execPath, args: [SPAWNED_PROXIES.agents], env: {} }, {})).toBeInstanceOf(InProcessMcpClient);
@@ -136,5 +164,36 @@ describe("in-process direct MCP transport for built-in proxies", () => {
     expect(await client.call("tools/call", { name: "ok" }, controller.signal, 1_000, true)).toEqual({ content: [{ type: "text", text: "ok" }] });
     expect(calls).toBeGreaterThanOrEqual(6);
     await client.close();
+  });
+
+  it("ends the browser request when the call is cancelled or the client closes, so the endpoint stops the action", async () => {
+    const browser = await startHangingBrowser();
+    const client = tryCreateDirectMcpClient({ command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: {} }, browser.env);
+    expect(client).toBeInstanceOf(InProcessMcpClient);
+    // Stop: the call's own signal.
+    const stop = new AbortController();
+    const first = browser.call();
+    const stopped = client!.call("tools/call", { name: "agent_browser_click", arguments: {} }, stop.signal, 60_000, false, undefined, true);
+    await first.arrived;
+    stop.abort();
+    await expect(stopped).rejects.toThrow("MCP operation cancelled");
+    await first.hungUp;
+    // The turn ending: closing the client ends every call still running.
+    const other = tryCreateDirectMcpClient({ command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: {} }, browser.env)!;
+    browser.next();
+    const second = browser.call();
+    const running = other.call("tools/call", { name: "agent_browser_open", arguments: {} }, new AbortController().signal, 60_000, false, undefined, true);
+    await second.arrived;
+    await other.close();
+    await expect(running).rejects.toThrow("MCP operation cancelled");
+    await second.hungUp;
+    // A read kept running past its own timeout still ends when the client closes.
+    const kept = tryCreateDirectMcpClient({ command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: {} }, browser.env)!;
+    browser.next();
+    const third = browser.call();
+    await expect(kept.call("tools/call", { name: "agent_browser_snapshot", arguments: {} }, new AbortController().signal, 1, false, undefined, true)).rejects.toThrow("MCP request timed out");
+    await third.arrived;
+    await kept.close();
+    await third.hungUp;
   });
 });

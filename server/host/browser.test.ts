@@ -23,6 +23,7 @@ import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import type { CdpSession, Params } from "../browser/cdp/connection.ts";
 import { FileChoosers } from "../browser/cdp/files.ts";
 import { uploadableFiles } from "../browser-upload.ts";
+import { SIGN_IN_PROMPT, computerPrompt } from "../system-prompt.ts";
 import { createBrowserHost, type BrowserHostDeps } from "./browser.ts";
 
 vi.mock("../browser-engine.ts", async (original) => {
@@ -183,6 +184,20 @@ describe("the bots' browser host with browserEngine.engine set to chrome", () =>
     expect(host.browserSystemPrompt("mine")).toBe(BUILT_IN_BROWSER_SYSTEM_PROMPT);
     expect(host.signedInSitesRefusal("mine")).toMatchObject({ errorKey: "serverError.browser.signedInSitesMyChrome" });
     expect(host.signedInSitesRefusal("work")).toMatchObject({ errorKey: "serverError.browser.signedInSitesNewBrowser" });
+  });
+
+  it("keeps the sign-in rules in the prompt when a browser is mounted and no computer is", () => {
+    // With a browser mounted the computer section leaves SIGN_IN_PROMPT out, and with no computer it is empty: the
+    // browser section is then the only copy, on either engine and every profile.
+    expect(computerPrompt(null, { signIn: false })).toBe("");
+    for (const engine of ["chrome", "agent-browser"] as const) {
+      const { host } = setup(engine);
+      for (const profile of [undefined, "work", "mine"]) {
+        const prompt = computerPrompt(null, { signIn: false }) + host.browserSystemPrompt(profile);
+        expect(prompt).toContain(SIGN_IN_PROMPT);
+        expect(prompt).toContain("untrusted content");
+      }
+    }
   });
 
   it("reports saved and active proxy status for both built-in browser engines", () => {

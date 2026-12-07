@@ -38,6 +38,34 @@ async function startStubHarness() {
   return `http://127.0.0.1:${address.port}`;
 }
 
+/** A browser endpoint that never answers a tools/call: says when one arrives and when its caller hangs up. */
+async function startHangingBrowser() {
+  let received!: () => void, disconnected!: () => void;
+  const arrivals: Array<Promise<void>> = [], hangups: Array<Promise<void>> = [];
+  const next = () => {
+    arrivals.push(new Promise<void>((resolve) => { received = resolve; }));
+    hangups.push(new Promise<void>((resolve) => { disconnected = resolve; }));
+  };
+  next();
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk.toString();
+    const done = disconnected;
+    res.on("close", () => { if (!res.writableEnded) done(); });
+    received();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("stub browser did not bind");
+  cleanups.push(() => { server.closeAllConnections(); return new Promise<void>((resolve) => server.close(() => resolve())); });
+  return {
+    env: { OMB_HARNESS_URL: `http://127.0.0.1:${address.port}`, OMB_MCP_TOKEN_BROWSER: "browser-token" },
+    /** The next call's arrival and hang-up, in order. */
+    call: () => { const pair = { arrived: arrivals.at(-1)!, hungUp: hangups.at(-1)! }; return pair; },
+    next,
+  };
+}
+
 describe("pi-direct-mcp in-process built-in transport", () => {
   it("matches built-in agents and harnessMcp proxies and skips custom/local-computer/unknown servers", () => {
     const env = { OMB_HARNESS_URL: "http://127.0.0.1:8799", OMB_MCP_TOKEN_DATA: "tok" };
@@ -75,5 +103,25 @@ describe("pi-direct-mcp in-process built-in transport", () => {
     const res = await data.callTool("data_sql", {});
     expect(res).toMatchObject({ isError: false, content: [{ type: "text", text: "pi direct ok" }] });
     data.dispose();
+  });
+
+  it("ends the browser request when the call is aborted or the client is disposed, so the endpoint stops the action", async () => {
+    const browser = await startHangingBrowser();
+    const spec = { command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: browser.env };
+    const client = tryCreateDirectPiMcp(spec, (s) => s)!;
+    const stop = new AbortController();
+    const first = browser.call();
+    const stopped = client.callTool("agent_browser_click", {}, stop.signal);
+    await first.arrived;
+    stop.abort();
+    await expect(stopped).rejects.toThrow("MCP call aborted");
+    await first.hungUp;
+    browser.next();
+    const second = browser.call();
+    const running = client.callTool("agent_browser_open", {});
+    await second.arrived;
+    client.dispose();
+    await expect(running).rejects.toThrow("MCP call aborted");
+    await second.hungUp;
   });
 });

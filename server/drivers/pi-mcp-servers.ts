@@ -20,16 +20,13 @@ export const PI_LISTED_CHARS_MAX = 24_000;
 /** The registered name of the extension's tool search call (server "mcp", tool call_tool). */
 const SEARCH_CALL = `mcp_${CALL_TOOL}`;
 
-export type PiToolMenu = MenuOptions & { preload?: readonly string[] };
-
 /** How the extension lists a turn's MCP tools: Pi has no tool search of its own and its provider may refuse more than 128
  * tools, so past that or a tight share of the context the extension searches the rest. */
-export function piToolMenu(turn: SendTurnInput, contextWindow: number | undefined): PiToolMenu {
+export function piToolMenu(turn: SendTurnInput, contextWindow: number | undefined): MenuOptions {
   return {
     limit: CHAT_TOOL_LIMIT - PI_OWN_TOOLS,
     contextWindow: contextWindow ?? modelContextWindow(turn.model),
     maxChars: PI_LISTED_CHARS_MAX,
-    ...(turn.preloadBrowserTools ? { preload: ["browser"] } : {}),
     rank: conversationServerRank(turn.botId, turn.threadId),
   };
 }

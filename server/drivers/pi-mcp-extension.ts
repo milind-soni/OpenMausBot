@@ -27,10 +27,9 @@ interface McpServerDef {
 
 /** The server the tool search's own tools are named under. */
 const SEARCH_SERVER = "mcp";
-/** Built-ins always listed up front, lower first: the agents server and computer. Other built-ins (browser when idle,
- * composio, own_apps, device, email, data) compete under the menu's character budget and fall back to mcp_search_tools,
- * unless explicitly preloaded for the turn (e.g. `preload: ["browser"]`). */
-const PI_CORE_SERVERS: Readonly<Record<string, number>> = { agents: 0, computer: 1 };
+/** Built-ins always listed up front, lower first: the agents server, then the computer, then the browser. Other built-ins
+ * (composio, own_apps, device, email, data) compete under the menu's character budget and fall back to mcp_search_tools. */
+const PI_CORE_SERVERS: Readonly<Record<string, number>> = { agents: 0, computer: 1, browser: 2 };
 
 interface McpConfig {
   mcpServers?: Record<string, McpServerDef>;
@@ -40,7 +39,7 @@ interface McpConfig {
   /** Register the ask_user tool: the driver sets it when the turn may ask. */
   askUser?: boolean;
   /** Lists the tools that fit up front and reaches the rest through one tool search; without it every tool is listed. */
-  menu?: MenuOptions & { preload?: readonly string[] };
+  menu?: MenuOptions;
 }
 
 interface McpTool {
@@ -770,9 +769,8 @@ export default async function (pi: PiExtensionApi): Promise<void> {
     });
     return [{ mount: { serverName, def, client: mount.client }, tools }];
   });
-  const preloadSet = new Set(config.menu?.preload ?? []);
   const menu = config.menu ? planToolMenu(offered.map(({ mount, tools }) => ({ name: mount.serverName, tools: tools.map((tool) => JSON.stringify(tool).length),
-    core: mount.def.scope === "custom" ? undefined : PI_CORE_SERVERS[mount.serverName] ?? (preloadSet.has(mount.serverName) ? 2 : undefined) })), config.menu) : undefined;
+    core: mount.def.scope === "custom" ? undefined : PI_CORE_SERVERS[mount.serverName] })), config.menu) : undefined;
   const kept = new Set<PiMcpClient>();
   const searched: Array<{ mount: Mounted; tool: McpTool }> = [];
 
