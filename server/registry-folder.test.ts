@@ -19,6 +19,7 @@ const RAW_LAYOUT_TEST_ALLOWLIST = new Set([
   "server/bots-text.test.ts",
   "server/owned-file.test.ts",
   "server/registry-bytes.test.ts",
+  "server/registry-c1-backups.test.ts",
   "server/registry-folder.test.ts",
   "server/registry-rollback-matrix.test.ts",
   "server/registry-rows-faults.test.ts",
