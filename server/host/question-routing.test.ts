@@ -92,6 +92,12 @@ describe("at Full access a question asked with an ask tool", () => {
     }
   });
 
+  it("reaches the person from a worker thread they write in themselves, where no requester waits", () => {
+    const w = world();
+    w.node({ status: "running", threadId: "worker", parentId: undefined, origin: { kind: "user", request: "One more thing about the logs" } });
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "worker", level: "ask", question: "Skip the second opinion, or wait for another model?" })).toBeUndefined();
+  });
+
   it("still reaches the person when only they can give it, below Full access, in their own chat, in work an outside event started, and in work in their private chat", () => {
     const w = world();
     w.node({ status: "running" });

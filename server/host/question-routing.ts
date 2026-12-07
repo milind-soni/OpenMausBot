@@ -61,11 +61,11 @@ export function createQuestionRouting(deps: QuestionRoutingDeps) {
   /** At Full access a question asked with an ask tool in work handed on, which the person started, is answered at once
    * with this instead of a card; undefined shows the card. What only the person can give still reaches them, and so
    * does every question in work an outside event started or in work that runs in their private chat. A bot's own worker
-   * asks nobody at any level: its question goes back in its report. */
+   * asks nobody at any level while it works on its requester's assignment: its question goes back in its report. */
   function notAsked(input: { botId: string; threadId: string; level: ApprovalMode; question: string }): string | undefined {
-    if (store.taskByThread(input.botId, input.threadId)?.ownWorker) return workerNotAsked(store.bot(input.botId)?.name ?? "your requester");
-    if (input.level !== "full" || personOnly(input.question)) return undefined;
     const node = deps.active().find((n) => n.threadId === input.threadId && n.botId === input.botId && n.status === "running" && n.parentId !== undefined);
+    if (node && store.taskByThread(input.botId, input.threadId)?.ownWorker) return workerNotAsked(store.bot(input.botId)?.name ?? "your requester");
+    if (input.level !== "full" || personOnly(input.question)) return undefined;
     const requester = node?.parentId ? deps.node(node.parentId) : undefined;
     if (!node || !requester || node.origin?.kind === "outside" || deps.keptPrivate(node, requester)) return undefined;
     return `Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @${store.bot(requester.botId)?.name ?? "your requester"} decides.`;
