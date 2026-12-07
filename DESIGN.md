@@ -302,7 +302,10 @@ element's job and never a pixel value:
   and the strip under it sit on solid canvas, and nothing shows below it.
   Starting that canvas at the composer's top edge cut messages off in a
   straight line and squared off its corners. The phone row, whose + stands
-  apart from the pill in both modes, keeps canvas from its top edge.
+  apart from the pill in both modes, keeps canvas from its top edge. Aurora has
+  no canvas there: on its field the canvas read as a box behind the composer, so
+  the transcript fades out over the gap above the composer instead (a mask on
+  the scroller), and nothing scrolls beside or under it.
 - **Borders are 1px `hairline`.** Panes meet on a 0.5px `edge`. An element in
   the page gets a border or a tint, not both, and no shadow. Floating surfaces
   take their surface class, which already balances all three. One exception:
