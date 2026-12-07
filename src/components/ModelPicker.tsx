@@ -35,7 +35,7 @@ import { useAiSwitch } from "@/lib/ai-switch";
 import { usePickerPane } from "@/lib/model-picker-pane";
 import { AdvancedModelTrigger, SimpleModelTrigger } from "./ModelPickerTrigger";
 import { UsageMenuRows } from "./EngineUsage";
-import { ComposerModelSteps, ComposerModelTrigger, composerPopoverClass, useComposerSteps, type ComposerSlot, type ComposerStep } from "./ComposerModelMenu";
+import { COMPOSER_POPOVER_CLASS, COMPOSER_POPOVER_WIDTH, ComposerModelSteps, ComposerModelTrigger, useComposerSteps, type ComposerSlot, type ComposerStep } from "./ComposerModelMenu";
 import { Select } from "./Select";
 
 const COMPACT_MODEL_COUNT = 5;
@@ -239,7 +239,7 @@ export function ModelPicker({
 
   const floating = typeof document !== "undefined";
   const simpleView = !advanced && !fullView;
-  const popoverWidth = simpleView ? SIMPLE_POPOVER_WIDTH : POPOVER_WIDTH;
+  const popoverWidth = !simpleView ? POPOVER_WIDTH : composer ? COMPOSER_POPOVER_WIDTH : SIMPLE_POPOVER_WIDTH;
   useLayoutEffect(() => {
     if (!open) return;
     const place = (event?: Event) => {
@@ -898,7 +898,7 @@ export function ModelPicker({
       {...motion.exitProps}
       onKeyDown={onMenuKey}
       onPointerMove={modelMenuPointerMove}
-      style={composer ? undefined : floating ? {
+      style={floating ? {
         position: "fixed",
         left: placement?.left ?? 0,
         top: placement?.top,
@@ -908,7 +908,7 @@ export function ModelPicker({
         transformOrigin: placement?.origin,
         visibility: placement ? undefined : "hidden",
       } : { width: popoverWidth }}
-      className={cn(composer ? composerPopoverClass(fullView) : "menu-surface z-[80] flex flex-col overflow-hidden", motion.className)}
+      className={cn(composer ? COMPOSER_POPOVER_CLASS :"menu-surface z-[80] flex flex-col overflow-hidden", motion.className)}
     >
       <UsageMenuRows engine={selection.instanceId} />
       {composer ? (
@@ -930,7 +930,7 @@ export function ModelPicker({
       ) : (
         trigger
       )}
-      {menu && floating && !composer ? createPortal(menu, document.body) : menu}
+      {menu && floating ? createPortal(menu, document.body) : menu}
       <ConfirmDialog
         open={pendingSwitch !== null}
         title={t("model.providerSwitch.title")}

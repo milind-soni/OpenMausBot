@@ -148,7 +148,8 @@ describe("the Simple composer in a bot chat", () => {
 
     pill.focus();
     click(pill);
-    const panel = () => container.querySelector<HTMLElement>("[data-model-picker-content]");
+    const panel = () => document.body.querySelector<HTMLElement>("[data-model-picker-content]");
+    expect(container.querySelector("[data-model-picker-content]")).toBeNull();
     expect(pill.getAttribute("aria-expanded")).toBe("true");
     expect([...panel()!.querySelectorAll("[data-composer-step]")].map((row) => row.textContent)).toEqual(["ModelFake 5", "ReasoningAuto"]);
     expect(panel()!.querySelector("[data-context-meter]")!.getAttribute("data-context-meter")).toBe("90");

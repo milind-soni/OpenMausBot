@@ -24,10 +24,8 @@ export interface ComposerSlot {
 
 const STEP_BODY = "flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain p-1.5";
 
-export function composerPopoverClass(wide: boolean): string {
-  return cn(MENU_SHEET, "absolute bottom-full end-0 z-50 mb-2 max-h-[min(36rem,calc(100dvh-8rem))] max-w-[calc(100vw-1.5rem)] origin-bottom-right gap-0 overflow-hidden p-0 outline-none rtl:origin-bottom-left",
-    wide ? "w-[420px]" : "w-72");
-}
+export const COMPOSER_POPOVER_WIDTH = 288;
+export const COMPOSER_POPOVER_CLASS = cn(MENU_SHEET, "z-[80] gap-0 overflow-hidden p-0 outline-none");
 
 export function useComposerSteps() {
   const [state, setState] = useState<{ at: ComposerStep; moved: "forward" | "back" | null }>({ at: "root", moved: null });
