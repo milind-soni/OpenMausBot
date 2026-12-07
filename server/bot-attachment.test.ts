@@ -147,6 +147,19 @@ describe("saveBotAttachment", () => {
     expect(saved.attachment).toMatchObject({ kind: "file", name: "notes.txt" });
   });
 
+  it("takes a script as plain text under its own name, and still refuses what a browser or the system would run", async () => {
+    writeFileSync(join(WORK, "route.py"), "def load(path):\n    return path\n");
+    const saved = await saveBotAttachment({ path: "route.py", roots: [WORK] });
+    expect(saved.attachment).toMatchObject({ kind: "file", name: "route.py", mime: "text/plain" });
+    expect(saved.attachment.path).toMatch(/\.txt$/);
+    const named = await saveBotAttachment({ path: "route.py", name: "customer-loader", roots: [WORK] });
+    expect(named.attachment).toMatchObject({ name: "customer-loader.py" });
+    for (const name of ["page.html", "run.exe", "setup.ps1", "go.bat", "card.svg"]) {
+      writeFileSync(join(WORK, name), "x");
+      await expect(saveBotAttachment({ path: name, roots: [WORK] }), name).rejects.toMatchObject({ status: 415 });
+    }
+  });
+
   it("names what is supported when the type is not", async () => {
     for (const name of ["page.html", "logo.svg", "run.exe", "bundle.cab", "data.tar.zst", "noextension"]) {
       writeFileSync(join(WORK, name), "x");
