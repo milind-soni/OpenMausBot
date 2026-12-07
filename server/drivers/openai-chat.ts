@@ -33,7 +33,7 @@ import { toolSchemaProfileFor } from "../tool-schema-profile.ts";
 import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel } from "./openai-chat-fetch.ts";
-import { createContextRoom, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { localServerTurn } from "./local-server-queue.ts";
+import { createContextRoom, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { localServerTurn } from "./local-server-queue.ts"; import { localServerSlots } from "./local-server-slots.ts";
 import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -131,7 +131,7 @@ interface RuntimeOptions<Config> {
    * to fix a failed call instead of ending the turn on it. */
   localModel?: boolean;
   /** Slots the local server serves at once (its config's `localConcurrency`): `localServerTurn` waits for one of
-   * them instead of the single default slot. */
+   * them. Unset, the slots the server reports (local-server-slots.ts) apply, one until it has answered. */
   localConcurrency?: number;
 }
 const usageFrom = (usage: CompletionJson["usage"]): Usage | null => {
@@ -219,7 +219,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     tools: ChatToolDefinition[] = [],
     variant?: string, threadId?: string, { onUsage, maxOutputTokens, headerContext }: Pick<TextGenerationOptions, "onUsage" | "maxOutputTokens"> & { headerContext?: RuntimeHeaderContext } = {},
   ): Promise<Completion> => {
-    const release = options.localModel ? await localServerTurn(options.apiUrl, signal, options.localConcurrency) : undefined;
+    const release = options.localModel ? await localServerTurn(options.apiUrl, signal, options.localConcurrency ?? localServerSlots(options.apiUrl, options.apiKey)) : undefined;
     const timeoutController = new AbortController();
     let idleTimer: NodeJS.Timeout | null = null;
     const resetIdleTimer = () => {

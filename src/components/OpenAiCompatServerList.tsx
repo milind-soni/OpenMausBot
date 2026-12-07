@@ -19,8 +19,6 @@ export function modelIds(text: string): string[] {
 const INPUT = cn(KEY_FIELD, "font-sans");
 /** A slow computer can take minutes before a local model's first words, so the wait is the person's call. */
 export const REPLY_WAIT_CHOICES = [5, 10, 20, 30, 60] as const;
-/** How many requests a local model may take at once; one is the safe default for llama.cpp's shared KV cache. */
-export const LOCAL_CONCURRENCY_CHOICES = [1, 2, 4, 8, 16, 32] as const;
 const EDIT_LABEL = "flex flex-col gap-1 text-[12px] leading-4 text-ink-secondary";
 const ICON_BUTTON = "ui-icon-button shrink-0 hover:text-ink";
 /** Google's Gemini API speaks the OpenAI protocol here; the key comes from Google AI Studio. */
@@ -31,31 +29,13 @@ const GEMINI_KEY_URL = "https://aistudio.google.com/api-keys";
 const MODEL_ID_LIMITS = { count: 64, length: 200 } as const;
 const withinModelIdLimits = (ids: string[]) => ids.length <= MODEL_ID_LIMITS.count && ids.every((id) => id.length <= MODEL_ID_LIMITS.length);
 
-const saveSettings = (instanceId: string, settings: {
-  replyWaitMinutes?: number | null; localConcurrency?: number | null; models?: string[]; url?: string; apiKey?: string;
-}): Promise<{ instances?: unknown; warning?: unknown }> =>
+const saveSettings = (instanceId: string, settings: { replyWaitMinutes?: number | null; models?: string[]; url?: string; apiKey?: string }): Promise<{ instances?: unknown; warning?: unknown }> =>
   api(`/api/instances/${encodeURIComponent(instanceId)}`, { method: "PATCH", body: JSON.stringify(settings) });
 
 /** The server keeps a saved key only for the origin (scheme, host and port) it was entered for
  * (server/openai-compat-endpoints.ts), so https to http counts as a change. */
 export function originChanged(saved: string | undefined, next: string): boolean {
   try { return !saved || new URL(next.trim()).origin !== new URL(saved).origin; } catch { return false; }
-}
-
-function onThisNetwork(url: string): boolean {
-  let host: string;
-  try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
-  return host === "localhost" || host === "::1" || (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) && host.startsWith("127."))
-    || host.endsWith(".local")
-    || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
-    || /^f[cd][0-9a-f]{2}:/i.test(host);
-}
-
-/** Whether this OpenAI-compatible server gets the local-model queue: an address on this network, or an opt-in tunnel mark. */
-export function localModelServer(server: InstanceInfo, url?: string): boolean {
-  if (server.local === true) return true;
-  const address = url ?? server.url;
-  return Boolean(address && onThisNetwork(address));
 }
 
 function ReplyWaitSelect({ server, disabled, onPick }: { server: InstanceInfo; disabled: boolean; onPick: (minutes: number | null) => void }) {
@@ -77,40 +57,19 @@ function ReplyWaitSelect({ server, disabled, onPick }: { server: InstanceInfo; d
   );
 }
 
-function LocalConcurrencySelect({ server, disabled, onPick }: { server: InstanceInfo; disabled: boolean; onPick: (atOnce: number | null) => void }) {
-  return (
-    <Select
-      size="sm"
-      className="shrink-0"
-      value={server.localConcurrency ?? ""}
-      onChange={(event) => onPick(event.target.value ? Number(event.target.value) : null)}
-      disabled={disabled}
-      aria-label={t("apiInstances.localConcurrencyFor", { name: server.displayName })}
-      title={t("apiInstances.localConcurrencyHint")}
-    >
-      <option value="">{t("apiInstances.localConcurrencyDefault")}</option>
-      {[...new Set([...LOCAL_CONCURRENCY_CHOICES, ...(server.localConcurrency ? [server.localConcurrency] : [])])].sort((a, b) => a - b).map((atOnce) => (
-        <option key={atOnce} value={atOnce}>{t("apiInstances.localConcurrencyCount", { count: String(atOnce) })}</option>
-      ))}
-    </Select>
-  );
-}
-
 /** The built-in server whose base URL is set above, often a local Ollama: the same wait as an added server. */
 export function BuiltInReplyWait() {
   const { dispatch, refreshInstances } = useStoreActions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const server = useStoreSelector((state) => state.instances.find((instance) => instance.instanceId === "openaiCompat" && instance.driverKind === "openai-compat"));
-  const workspaceUrl = useStoreSelector((state) => state.config?.openaiCompat?.url);
-  const address = server?.url || workspaceUrl;
-  if (!server || !address) return null;
-  const local = localModelServer(server, address);
-  const pick = (settings: { replyWaitMinutes?: number | null; localConcurrency?: number | null }) => {
+  const hasUrl = useStoreSelector((state) => Boolean(state.config?.openaiCompat?.url));
+  if (!server || !hasUrl) return null;
+  const pick = (minutes: number | null) => {
     if (busy) return;
     setBusy(true);
     setError(null);
-    void saveSettings(server.instanceId, settings)
+    void saveSettings(server.instanceId, { replyWaitMinutes: minutes })
       .then(async ({ instances }) => {
         if (Array.isArray(instances)) dispatch({ type: "instances", instances: instances as InstanceInfo[] });
         else await refreshInstances({ reportErrors: true });
@@ -120,12 +79,8 @@ export function BuiltInReplyWait() {
   };
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <ReplyWaitSelect server={server} disabled={busy} onPick={(minutes) => pick({ replyWaitMinutes: minutes })} />
-        {local && <LocalConcurrencySelect server={server} disabled={busy} onPick={(atOnce) => pick({ localConcurrency: atOnce })} />}
-      </div>
+      <ReplyWaitSelect server={server} disabled={busy} onPick={pick} />
       <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.replyWaitHint")}</p>
-      {local && <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.localConcurrencyHint")}</p>}
       {error && <div role="alert" className="text-[12px] leading-4 text-danger">{error}</div>}
     </div>
   );
@@ -207,13 +162,6 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
               disabled={busy !== null}
               onPick={(minutes) => run("other", () => saveSettings(server.instanceId, { replyWaitMinutes: minutes }))}
             />
-            {localModelServer(server) && (
-              <LocalConcurrencySelect
-                server={server}
-                disabled={busy !== null}
-                onPick={(atOnce) => run("other", () => saveSettings(server.instanceId, { localConcurrency: atOnce }))}
-              />
-            )}
             <button
               type="button"
               onClick={() => {

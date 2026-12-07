@@ -112,16 +112,11 @@ export async function endpointModelsReadable(config: { url: string; key: string;
 
 export function openAiCompatSummaryFields(entry: InstanceConfig | undefined): Record<string, unknown> {
   if (!entry || entry.driver !== "openai-compat") return {};
-  const config = entry.config as {
-    replyWaitMinutes?: unknown; localConcurrency?: unknown; local?: unknown; customHeaders?: unknown;
-  } | undefined;
+  const config = entry.config as { replyWaitMinutes?: unknown; customHeaders?: unknown } | undefined;
   const replyWaitMinutes = typeof config?.replyWaitMinutes === "number" ? config.replyWaitMinutes : undefined;
-  const localConcurrency = typeof config?.localConcurrency === "number" ? config.localConcurrency : undefined;
   const customHeaders = config?.customHeaders !== undefined ? summarizeCustomHeaders(config.customHeaders) : undefined;
   return {
     ...(replyWaitMinutes !== undefined ? { replyWaitMinutes } : {}),
-    ...(localConcurrency !== undefined ? { localConcurrency } : {}),
-    ...(config?.local === true ? { local: true } : {}),
     ...(customHeaders ? { customHeaders } : {}),
   };
 }
@@ -132,11 +127,10 @@ export function withEndpointUrls(described: unknown, configs: InstanceConfigMap)
     const entry = instance.instanceId ? configs[instance.instanceId] : undefined;
     if (!entry) return instance;
     const compat = openAiCompatSummaryFields(entry);
-    const url = entry.driver === "openai-compat" ? endpointDisplayUrl(entry.config) : undefined;
     if (!isAddedEndpoint(instance.instanceId!, entry)) {
-      if (!Object.keys(compat).length && !url) return instance;
-      return { ...instance, ...compat, ...(url ? { url } : {}) };
+      return Object.keys(compat).length ? { ...instance, ...compat } : instance;
     }
+    const url = endpointDisplayUrl(entry.config);
     const managedModels = (entry.config as { managedModels?: unknown } | undefined)?.managedModels;
     const placeholderKey = (entry.config as { key?: unknown } | undefined)?.key === OLLAMA_PLACEHOLDER_KEY;
     return { ...instance, ...compat, ...(url ? { url } : {}), ...(Array.isArray(managedModels) ? { managedModels } : {}), ...(placeholderKey ? { placeholderKey } : {}) };

@@ -10588,6 +10588,7 @@
   "serverError.inbox.missing": "ไม่มีกล่องข้อความนี้",
   "serverError.inbox.lineMissing": "ไม่มีรายการนั้นในกล่องข้อความของคุณ",
   "serverError.inbox.answerRequired": "รายการนี้รอคำตอบจากคุณ ตอบหรือปิดรายการตรงจุดที่มีคำถาม",
+  "serverError.instance.settingsInvalid": "ระบุเส้นทาง CLI ชื่อบัญชี โฟลเดอร์การตั้งค่า ตัวเลือกเครื่องมือแบบ true/false หรือเวลารอคำตอบ 1 ถึง 60 นาทีให้ถูกต้อง",
   "serverError.instance.replyWaitUnsupported": "เวลารอคำตอบใช้ได้เฉพาะกับเซิร์ฟเวอร์ที่รองรับ OpenAI",
   "serverError.instance.modelsUnsupported": "เปลี่ยน ID โมเดลได้เฉพาะเซิร์ฟเวอร์ที่รองรับ OpenAI ซึ่งเพิ่มเข้ามาเท่านั้น",
   "serverError.instance.defaultModelRemoved": "{model} เป็นโมเดลเริ่มต้น เลือกโมเดลเริ่มต้นตัวอื่นก่อนนำโมเดลนี้ออกจากเซิร์ฟเวอร์",

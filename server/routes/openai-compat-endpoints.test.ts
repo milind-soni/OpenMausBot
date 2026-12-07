@@ -6,7 +6,7 @@ import { OpenAICompatDriver } from "../drivers/openai-compat.ts";
 import type { AppConfig } from "../config.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
-import { endpointBaseUrl, endpointDisplayUrl, endpointModelsReadable, withEndpointUrls } from "../openai-compat-endpoints.ts";
+import { endpointBaseUrl, endpointDisplayUrl, endpointModelsReadable } from "../openai-compat-endpoints.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
 import { createInstanceRoutes, type InstanceRouteDeps } from "./instances.ts";
 import { dispatchRoutes } from "./table.ts";
@@ -366,13 +366,5 @@ describe("base URL handling", () => {
     expect(endpointDisplayUrl({ url: "https://user:pw@a.example/v1?key=s#f" })).toBe("https://a.example/v1");
     expect(endpointDisplayUrl({ url: "not a url" })).toBeUndefined();
     expect(endpointDisplayUrl({})).toBeUndefined();
-  });
-
-  it("surfaces the built-in openai-compat instance URL for locality checks", () => {
-    const described = withEndpointUrls(
-      [{ instanceId: "openaiCompat", driverKind: "openai-compat", displayName: "Other" }],
-      { openaiCompat: { driver: "openai-compat", config: { url: "http://127.0.0.1:11434/v1" } } },
-    ) as Array<{ url?: string }>;
-    expect(described[0]?.url).toBe("http://127.0.0.1:11434/v1");
   });
 });

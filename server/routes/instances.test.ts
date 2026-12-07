@@ -373,28 +373,6 @@ describe("a server's reply wait", () => {
     expect(persisted).toHaveLength(2);
   });
 
-  it("saves how many requests a local OpenAI-compatible server may take at once, clears with null, and refuses other engines or bad values", async () => {
-    const persisted: Array<Record<string, { driver: string; config?: Record<string, unknown> }>> = [];
-    const cfg = { instances: { a: { driver: "fake" }, "openai-compat-1": { driver: "openai-compat", config: { url: "http://127.0.0.1:11434/v1", key: "k" } } } };
-    const { call, base } = await serve({
-      cfg: cfg as unknown as AppConfig,
-      persistProviderInstance: async (_id: string, instances: typeof persisted[number]) => {
-        persisted.push(structuredClone(instances));
-        (cfg as { instances: unknown }).instances = instances;
-      },
-    });
-    await call("PATCH", "/api/instances/openai-compat-1", { localConcurrency: 4 });
-    expect(persisted.at(-1)!["openai-compat-1"]!.config).toEqual({ url: "http://127.0.0.1:11434/v1", key: "k", localConcurrency: 4 });
-    await call("PATCH", "/api/instances/openai-compat-1", { localConcurrency: null });
-    expect(persisted.at(-1)!["openai-compat-1"]!.config).toEqual({ url: "http://127.0.0.1:11434/v1", key: "k" });
-    const status = async (id: string, body: unknown) => (await fetch(`${base}/api/instances/${id}`, {
-      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-    })).status;
-    expect(await status("a", { localConcurrency: 4 })).toBe(400);
-    for (const bad of [0, 33, 2.5, "4"]) expect(await status("openai-compat-1", { localConcurrency: bad })).toBe(400);
-    expect(persisted).toHaveLength(2);
-  });
-
   it("saves minutes for the built-in OpenAI-compatible server, such as a local Ollama set by its base URL", async () => {
     const persisted: Array<Record<string, { driver: string; config?: Record<string, unknown> }>> = [];
     const cfg = { openaiCompat: { url: "http://127.0.0.1:11434/v1" } };

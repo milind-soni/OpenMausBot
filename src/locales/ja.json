@@ -10868,6 +10868,7 @@
   "serverError.inbox.missing": "ここには受信トレイがありません。",
   "serverError.inbox.lineMissing": "その項目は受信トレイにありません。",
   "serverError.inbox.answerRequired": "これはあなたの回答を待っています。表示されている場所で回答するか、閉じてください。",
+  "serverError.instance.settingsInvalid": "有効な CLI パス、アカウント名、設定ディレクトリ、ツール設定（オン/オフ）、または 1〜60 分の返信待ち時間を指定してください。",
   "serverError.instance.replyWaitUnsupported": "返信待ち時間は OpenAI 互換サーバーでのみ利用できます。",
   "serverError.instance.modelsUnsupported": "モデル ID を変更できるのは、追加した OpenAI 互換サーバーのみです。",
   "serverError.instance.defaultModelRemoved": "{model} は既定のモデルです。このサーバーから削除する前に、別の既定のモデルを選んでください。",

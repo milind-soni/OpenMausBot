@@ -10748,6 +10748,7 @@
   "serverError.inbox.missing": "Tidak ada kotak masuk di sini.",
   "serverError.inbox.lineMissing": "Baris tersebut tidak ada di kotak masuk Anda.",
   "serverError.inbox.answerRequired": "Ini menunggu jawaban Anda: jawab atau tutup di tempat pertanyaannya muncul.",
+  "serverError.instance.settingsInvalid": "Berikan jalur CLI, nama akun, direktori konfigurasi, atau pengaturan alat boolean yang valid, atau waktu tunggu balasan 1 hingga 60 menit.",
   "serverError.instance.replyWaitUnsupported": "Waktu tunggu balasan hanya tersedia untuk server yang kompatibel dengan OpenAI.",
   "serverError.instance.modelsUnsupported": "ID model hanya dapat diubah untuk server tambahan yang kompatibel dengan OpenAI.",
   "serverError.instance.defaultModelRemoved": "{model} adalah model bawaan. Pilih model bawaan lain sebelum menghapusnya dari server ini.",

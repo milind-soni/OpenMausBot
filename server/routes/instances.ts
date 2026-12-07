@@ -604,11 +604,6 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           const { replyWaitMinutes: _previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
           entry.config = body.replyWaitMinutes === null ? rest : { ...rest, replyWaitMinutes: body.replyWaitMinutes };
         }
-        if (body.localConcurrency !== undefined) {
-          if (entry.driver !== "openai-compat") return json(res, 400, { ...userError("serverError.instance.localConcurrencyUnsupported") });
-          const { localConcurrency: _previous, ...rest } = (entry.config ?? {}) as Record<string, unknown>;
-          entry.config = body.localConcurrency === null ? rest : { ...rest, localConcurrency: body.localConcurrency };
-        }
         if (body.url !== undefined || body.apiKey !== undefined) {
           if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner or an admin can change a server's address or key." });
           if (!isAddedEndpoint(instanceId, entry)) return json(res, 400, { error: "The base URL and key can be changed here for added OpenAI-compatible servers only." });

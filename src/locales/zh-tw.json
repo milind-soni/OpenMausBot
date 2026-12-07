@@ -9400,6 +9400,7 @@
   "serverError.inbox.missing": "這裡沒有收件匣。",
   "serverError.inbox.lineMissing": "那一行不在你的收件匣中。",
   "serverError.inbox.answerRequired": "這正在等你回答：請在提出問題的地方回答或關閉它。",
+  "serverError.instance.settingsInvalid": "請提供有效的 CLI 路徑、帳號名稱、設定目錄、布林值工具設定，或 1 到 60 分鐘的回覆等待時間。",
   "serverError.instance.replyWaitUnsupported": "回覆等待時間只適用於與 OpenAI 相容的伺服器。",
   "serverError.postiz.adminOnly": "只有擁有者或管理員可以管理 Postiz 連線。",
   "serverError.postiz.keyAlone": "請只貼上 Postiz API 金鑰。",

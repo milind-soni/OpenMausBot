@@ -1407,16 +1407,6 @@ describe("how long a turn waits for a reply", () => {
   });
 });
 
-describe("how many requests a local server may take at once", () => {
-  it("accepts 1 to 32 whole numbers and refuses anything else", () => {
-    expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:11434/v1", localConcurrency: 4 })).toMatchObject({ localConcurrency: 4 });
-    expect(OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:11434/v1" })).not.toHaveProperty("localConcurrency");
-    for (const bad of [0, 33, 2.5, "4", null]) {
-      expect(() => OpenAICompatDriver.decodeConfig({ url: "http://127.0.0.1:11434/v1", localConcurrency: bad })).toThrow(/localConcurrency/);
-    }
-  });
-});
-
 describe("opt-in custom OpenAI-compatible request headers", () => {
   it("preserves standard headers when disabled and injects per-thread/bot/turn/provider headers consistently across threads, compaction, retries, non-streaming, and secret scrubbing", async () => {
     const seenRequests: Array<{ url: string; redirect?: RequestInit["redirect"]; headers: Record<string, string>; body: Record<string, unknown> }> = [];
