@@ -608,8 +608,7 @@ export function Composer({
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
     if (group) {
-      if (fromCiteCard) keepReadingPlaceFor(sentDraft.sendId);
-      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId, { files: false });
+      const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId, { files: false }); if (fromCiteCard) keepReadingPlaceFor(sentDraft.sendId);
       (onSendGroup ?? dispatch)({
         type: "sendGroup",
         groupId: group.id,
@@ -629,8 +628,7 @@ export function Composer({
       const sending: ComposerDraftSnapshot = {
         ...sentDraft, ...(pointed ? { pointed, commentIds: points!.commentIds } : {}),
         sendId: restoredSendId(sentDraftId) === undefined ? sentDraft.sendId : restoredSendIdFor(sentDraftId, points?.commentIds ?? []) ?? randomUuid(),
-      };
-      if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
+      }; if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
