@@ -203,12 +203,15 @@ describe("thinking shimmer box", () => {
     expect(copy).toContain("content: attr(data-text) / \"\"");
   });
 
-  it("moves the sheen by transform alone, in steps, so a turn does not redraw the page every display frame", () => {
+  it("sweeps the sheen smoothly by transform alone, on promoted layers, so the compositor runs it", () => {
     for (const name of ["sheen-band", "sheen-letters"]) {
-      const frames = css.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? "";
+      const frames = css.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\r?\\n\\}`))?.[1] ?? "";
       const properties = [...frames.matchAll(/([a-z-]+):/g)].map((match) => match[1]);
       expect(new Set(properties)).toEqual(new Set(["transform", "animation-timing-function"]));
-      expect(frames).toMatch(/steps\(\d+/);
+      expect(frames).not.toMatch(/steps\(/);
+    }
+    for (const layer of [/\.thinking-sheen > span \{[^}]*\}/, /\.thinking-sheen > span::before \{[^}]*\}/]) {
+      expect(css.match(layer)?.[0]).toContain("will-change: transform");
     }
   });
 
