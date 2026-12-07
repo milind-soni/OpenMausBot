@@ -1,5 +1,7 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
 
+import type { MediaPaneItem } from "@/components/media-pane/media-item";
+
 import { useOptionalStoreRef } from "@/state/store-ref";
 import { closeAppPreview } from "./app-preview";
 import { closeSidePanels } from "./page-open";
@@ -8,13 +10,16 @@ import { SIDEBAR_AND_PANEL_FIT } from "./use-media-query";
 
 /** A file from a message, shown beside the chat. Renderer-only: nothing about it is stored or sent anywhere. */
 export interface FilePreview {
-  kind: "html" | "markdown" | "text" | "code" | "word" | "sheet" | "pdf" | "table" | "changes";
+  kind: "html" | "markdown" | "text" | "code" | "word" | "sheet" | "pdf" | "table" | "changes" | "image" | "video";
   path: string;
   shownPath?: string;
   name: string;
   message: { threadId: string; messageId: string };
   /** For "changes": the person's file this one is an edit of, in the message that attached it. */
   original?: { path: string; name: string; messageId: string };
+  /** For "image" and "video": what the media tab shows, and whether it opens filling the window. */
+  media?: MediaPaneItem;
+  full?: boolean;
   /** What opened it, to take focus back when the person closes the pane. */
   opener: HTMLElement | null;
 }
@@ -42,7 +47,7 @@ export const closeFilePreview = (): void => set(null);
 /** The chat moved from one conversation to another: keeps the open file for the one it left, and shows the one the
  * other had open when the person left it, if any and if `show`; otherwise that one stays kept for a later return. */
 export function moveFilePreview(from: string | undefined, to: string | undefined, show: boolean): void {
-  if (current && from !== undefined) leftOpen.set(from, { ...current, opener: null });
+  if (current && from !== undefined) leftOpen.set(from, { ...current, opener: null, full: false });
   let kept: FilePreview | null = null;
   if (show && to !== undefined) {
     kept = leftOpen.get(to) ?? null;

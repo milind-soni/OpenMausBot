@@ -52,6 +52,8 @@ const WhatChangedContent = lazy(() => import("./WhatChangedView"));
 const PdfViewer = lazy(() => import("./file-viewers/PdfViewer"));
 const WordViewer = lazy(() => import("./file-viewers/WordViewer"));
 const SpreadsheetViewer = lazy(() => import("./file-viewers/SpreadsheetViewer"));
+const MediaPaneContent = lazy(async () => ({ default: (await import("./media-pane/MediaPaneContent")).MediaPaneContent }));
+const noop = () => undefined;
 
 // React 19 caches a rejected lazy import until the page reloads; without a boundary it would replace the whole message.
 class MarkdownPreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -112,7 +114,8 @@ export function useHtmlPreview(path: string, name: string, message?: MessageAtta
 }
 
 /** A file's preview, in the dialog or in the pane beside the chat, which it fills. */
-export function FilePreviewContent({ kind, path, shownPath = path, name, message, original, fill = false }: Pick<FilePreview, "kind" | "path" | "shownPath" | "name" | "message" | "original"> & { fill?: boolean }) {
+export function FilePreviewContent({ kind, path, shownPath = path, name, message, original, media, full, onClose, fill = false }: Pick<FilePreview, "kind" | "path" | "shownPath" | "name" | "message" | "original" | "media" | "full"> & { fill?: boolean; onClose?: () => void }) {
+  if ((kind === "image" || kind === "video") && media) return <Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center"><LoaderCircle size={16} className="animate-spin text-ink-secondary" /></div>}><MediaPaneContent item={media} startFull={full} onClose={onClose ?? noop} /></Suspense>;
   const key = `${message.threadId}:${message.messageId}:${path}`;
   if (kind === "changes") return original ? <MarkdownPreviewBoundary><Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("changes.loading")}</div>}><WhatChangedContent key={`${key}:${original.path}`} edited={{ path, name, message }} original={{ path: original.path, name: original.name, message: { threadId: message.threadId, messageId: original.messageId } }} fill={fill} /></Suspense></MarkdownPreviewBoundary> : null;
   if (kind === "html") return <HtmlFileContent key={key} path={path} shownPath={shownPath} name={name} message={message} fill={fill} />;
