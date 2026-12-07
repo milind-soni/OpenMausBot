@@ -31,9 +31,12 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  *   now?(): number,
  *   timers?: { set(work: () => void, ms: number): unknown, clear(timer: unknown): void },
  *   log?(line: string): void,
+ *   installation?(): Promise<string | null>,
  * }} deps `ready`: My Cloud is there to move to. `lease`: one computer at a time runs the heavy part of a move there.
+ * `installation`: this computer as My Cloud names it, so a bot that came back from My Cloud goes there again onto the line
+ * it left, held as coming back and made live at the switch, never live in neither place.
  */
-export function createBotMove({ journal, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {} }) {
+export function createBotMove({ journal, local, send, session, lease = null, ready, lend, onChange = () => {}, sleep = nap, now, timers, log = () => {}, installation = async () => null }) {
   const moves = () => parseTeamMoves(journal.read()).moves;
   const note = (id, change) => {
     const kept = parseTeamMoves(journal.read());
@@ -64,6 +67,23 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       token = asked.body.scope;
       return token;
     };
+    const label = async () => String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim().slice(0, 80) || "this computer";
+    const self = async () => { const mine = await installation(); return { id: mine ? `computer-${mine}` : null }; };
+    /** A bot that came back here from My Cloud left its line there: that line is held as coming back before anything is
+     * copied, so the copy brings it up to date rather than writing into a line that stays hidden. */
+    async function holdLines() {
+      const { id: team } = await self();
+      if (!team) return;
+      const there = await session(), name = await label(), returning = new Set(list(current().returning));
+      for (const id of ids()) {
+        const held = await there.call("POST", `/api/bot-moves/${id}`, { v: 1, state: "returning", team: { id: team, name } });
+        if (held.ok && held.body?.movedTo?.back) returning.add(id);
+        // No line there to hold (or a release from before lines were held): the bot goes as it always did. Any other answer
+        // is My Cloud not answering, and the move tries again rather than go on without the line.
+        else if (!held.ok && ![400, 404, 409].includes(held.status)) throw Object.assign(new Error(held.body?.error ?? "My Cloud did not answer."), { status: held.status });
+      }
+      note(move.bot.id, { returning: returning.size ? [...returning] : undefined });
+    }
     return {
       engine: {
         move: async (options) => send.move({ final: options?.final === true, scope: await scope() }),
@@ -98,6 +118,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
             log(`bot move: waiting for ${other.name || "another computer"} to finish moving to My Cloud`);
             await sleep(QUEUE_POLL_MS);
           }
+          await holdLines();
           return { name: move.bot.name };
         },
         /** My Cloud switches on what was on here, and keeps which computer the bots came from. */
@@ -110,7 +131,11 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
             const answer = await there.call(change.method, change.route, change.body);
             if (!answer.ok && answer.status !== 404) throw Object.assign(new Error(answer.body?.error ?? "My Cloud did not switch on an automation."), { status: answer.status });
           }
-          const computer = String((await local.call("GET", "/api/cloud-connections").catch(() => null))?.body?.computer?.label ?? "").trim() || "this computer";
+          const computer = await label();
+          for (const id of list(current().returning)) {
+            const live = await there.call("POST", `/api/bot-moves/${id}`, { v: 1, state: "arrived", team: { id: (await self()).id, name: computer }, on: [] });
+            if (!live.ok) throw Object.assign(new Error(live.body?.error ?? "My Cloud did not take the bot back."), { status: live.status });
+          }
           const webhooks = held.flatMap((key) => (key.startsWith("webhook:") ? [key.slice("webhook:".length)] : []));
           const arrived = await there.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks });
           if (!arrived.ok) throw Object.assign(new Error(arrived.body?.error ?? "My Cloud did not finish the move."), { status: arrived.status });
@@ -167,12 +192,24 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
       for (const move of moves().filter((entry) => entry.phase === "done" && entry.account === account)) {
         for (const bot of list(move.bots)) {
           const answer = await local.call("POST", `/api/bot-moves/${bot.id}`, { v: 1, state: "back", team: MY_CLOUD }).catch(() => null);
+          // Refused: its line here no longer says My Cloud (it came back and went elsewhere), so My Cloud ending is not its.
+          if (answer?.status === 409) continue;
           if (!answer?.ok) { log(`bot move: ${bot.name} comes back later`); return; }
         }
         const left = parseTeamMoves(journal.read());
         journal.write({ ...left, moves: left.moves.filter((entry) => entry.bot.id !== move.bot.id) });
       }
       onChange();
+    },
+    /** The bot came back here from My Cloud by a move of its own: no move of this kind says it lives there any more. */
+    forget(botId) {
+      const kept = parseTeamMoves(journal.read());
+      const left = kept.moves.flatMap((entry) => {
+        if (entry.phase !== "done" || !list(entry.bots).some((bot) => bot.id === botId)) return [entry];
+        const bots = list(entry.bots).filter((bot) => bot.id !== botId);
+        return bots.length ? [{ ...entry, bots }] : [];
+      });
+      if (left.length !== kept.moves.length || left.some((entry, at) => entry !== kept.moves[at])) journal.write({ ...kept, moves: left });
     },
     close: () => engine.close(),
   };
