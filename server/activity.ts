@@ -91,6 +91,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   set_main_thread: "activity.tool.team.setMainThread",
   chat_folders: "activity.tool.team.chatFolders",
   coordinate_bots: "activity.tool.team.coordinateBots",
+  handoff: "activity.tool.team.handoff",
   create_bot: "activity.tool.team.createBot",
   create_room: "activity.tool.team.createRoom",
   create_trigger: "activity.tool.team.createTrigger",

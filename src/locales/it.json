@@ -553,6 +553,7 @@
   "server.teammates.failed": "{bot}: non riuscito: {detail}",
   "server.teammates.cancelled": "{bot}: annullato: {detail}",
   "server.teammates.stopped": "{bot} — interrotto",
+  "activity.tool.team.handoff": "Passaggio di consegne",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "Compagno di squadra",
   "server.teammates.room": "Stanza",

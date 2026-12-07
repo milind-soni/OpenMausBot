@@ -8,6 +8,15 @@ import { request } from "../scripts/mcp-server.ts";
 
 async function team() {
   const session = await launchVerificationServer({ ...process.env }, undefined, undefined, undefined, undefined, { scripted: true });
+  try {
+    return await setUp(session);
+  } catch (error) {
+    await session.close();
+    throw error;
+  }
+}
+
+async function setUp(session: Awaited<ReturnType<typeof launchVerificationServer>>) {
   const cli = (...args: string[]) => runControlOmb(args, { env: { OPENMAUSBOT_URL: session.info.url } }) as Promise<any>;
   const api = (path: string, init?: { method: string; body: unknown }) =>
     request(path, init ? { method: init.method, body: JSON.stringify(init.body) } : {}, session.info.url) as Promise<any>;

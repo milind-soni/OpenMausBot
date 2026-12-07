@@ -525,6 +525,7 @@
   "server.teammates.failed": "{bot}：失敗：{detail}",
   "server.teammates.cancelled": "{bot}：キャンセル：{detail}",
   "server.teammates.stopped": "{bot} — 停止しました",
+  "activity.tool.team.handoff": "引き継ぎ",
   "server.teammates.other": "{bot}：{status}：{detail}",
   "server.teammates.teammate": "チームメイト",
   "server.teammates.room": "ルーム",

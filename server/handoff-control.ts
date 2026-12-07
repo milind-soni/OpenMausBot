@@ -22,6 +22,8 @@ export interface HandoffControlDeps {
   node(id: string): HandoffView | undefined;
   name(botId: string): string | undefined;
   stop(id: string): "stopped" | "ended" | undefined;
+  /** The unfinished assignments that run in this thread, read from the coordinator's saved rows. */
+  openIn(threadId: string): HandoffView[];
   followUp(call: CoordinateBotsCall): Promise<HandoffControlAnswer>;
 }
 
@@ -41,16 +43,11 @@ export function startedBy(node: HandoffView | undefined, parent: HandoffView | u
     && parent.threadId === fromThreadId && parent.botId === senderId && node.threadId !== fromThreadId);
 }
 
-/** One follow-up per ended hand-off until that follow-up settles, across requests. */
+/** One live follow-up per teammate thread a hand-off ran in: the coordinator's saved rows hold it across restarts and
+ * across follow-ups to a follow-up, and `sending` holds it while a follow-up is on its way. */
 export function createHandoffControl() {
-  const followedBy = new Map<string, string | null>();
+  const sending = new Set<string>();
   return async (deps: HandoffControlDeps, req: HandoffControlRequest): Promise<HandoffControlAnswer> => {
-    const followUpLive = (id: string): string | null | undefined => {
-      const followUp = followedBy.get(id);
-      if (followUp === undefined || followUp === null) return followUp;
-      const status = deps.node(followUp)?.status;
-      return status && !TERMINAL.has(status) ? followUp : undefined;
-    };
     const outside = deps.outside(req.fromThreadId);
     if (outside) return { status: 403, body: { error: outside } };
     const node = deps.node(req.id);
@@ -69,15 +66,20 @@ export function createHandoffControl() {
     if (!TERMINAL.has(own.status)) {
       return { status: 409, body: { error: `that hand-off is still ${own.status}; send its teammate a message with coordinate_bots to change its course, or stop it` } };
     }
-    const live = followUpLive(own.id);
-    if (live !== undefined) {
-      return { status: 409, body: { error: live ? `a follow-up to that hand-off is still open (${live}); stop that one, or continue it once it ends` : "a follow-up to that hand-off is being sent now" } };
+    const openThere = () => deps.openIn(own.threadId).filter(other => other.botId === own.botId && !TERMINAL.has(other.status)).map(other => other.id);
+    if (sending.has(own.threadId)) return { status: 409, body: { error: "a follow-up to that hand-off is being sent now" } };
+    const live = openThere()[0];
+    if (live) return { status: 409, body: { error: `a follow-up to that hand-off is still open (${live}); stop that one, or continue it once it ends` } };
+    sending.add(own.threadId);
+    let answer: HandoffControlAnswer;
+    try {
+      answer = await deps.followUp({ botIds: [own.botId], message, rework: true, thread: own.threadId, reply: "resume", consult: false, continues: own.id })
+        .catch((error: unknown): HandoffControlAnswer => ({ status: 502, body: { error: `the follow-up was not sent (${error instanceof Error ? error.message : String(error)}); try again` } }));
+      const accepted = answer.status === 200 ? undefined : openThere()[0];
+      if (accepted) return { status: 200, body: { receipts: [{ botId: own.botId, outcome: "queued", requestId: accepted }], message: `The follow-up was accepted as ${accepted} and is under way, though sending it reported a problem afterwards: ${String(answer.body.error ?? "")}` } };
+    } finally {
+      sending.delete(own.threadId);
     }
-    followedBy.set(own.id, null);
-    const answer = await deps.followUp({ botIds: [own.botId], message, rework: true, thread: own.threadId, reply: "resume", consult: false, continues: own.id });
-    const sent = (answer.body.receipts as Array<{ requestId?: string }> | undefined)?.find(receipt => receipt.requestId)?.requestId;
-    if (answer.status === 200 && sent) followedBy.set(own.id, sent);
-    else followedBy.delete(own.id);
     if (answer.status !== 200 && String(answer.body.error ?? "").includes(STOPPED_AGAIN)) {
       const who = deps.name(own.botId) ?? "Your teammate";
       return { status: 409, body: { error: `Not sent: the person's message reached you while you were still answering the stop. Tell them, in these words: "${who} is stopped. Ask me again now and ${who} carries on."` } };

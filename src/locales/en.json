@@ -10149,6 +10149,7 @@
   "activity.tool.team.setMainThread": "Set main thread",
   "activity.tool.team.chatFolders": "Chat folders",
   "activity.tool.team.coordinateBots": "Coordinate bots",
+  "activity.tool.team.handoff": "Handoff",
   "activity.tool.team.createBot": "Create bot",
   "activity.tool.team.createRoom": "Create room",
   "activity.tool.team.createTrigger": "Create trigger",

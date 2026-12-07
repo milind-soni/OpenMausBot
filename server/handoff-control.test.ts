@@ -37,19 +37,23 @@ function world(script: Script = () => undefined) {
   const followUps: CoordinateBotsCall[] = [];
   let generation = "gen-1";
   const outsideThreads = new Set<string>();
-  const handle = createHandoffControl();
+  let handle = createHandoffControl();
+  let afterEnqueue: ((requestId: string) => HandoffControlAnswer | undefined) | undefined;
+  let beforeEnqueue: (() => void) | undefined;
   const deps = () => ({
     outside: (threadId: string) => outsideThreads.has(threadId) ? "outside work stays here" : undefined,
     node: (id: string) => coordinator.node(id),
     name: (botId: string) => botId === "builder" ? "Builder" : undefined,
     stop: (id: string) => coordinator.stopHandoff(id),
+    openIn: (threadId: string) => coordinator.inThread(threadId, { open: true }),
     followUp: async (call: CoordinateBotsCall): Promise<HandoffControlAnswer> => {
       followUps.push(call);
       await flush();
+      beforeEnqueue?.();
       const target = call.botIds[0] === tester.botId ? tester : builder;
       try {
         const { node } = coordinator.enqueue(chief, generation, undefined, { botId: target.botId, threadId: call.thread }, call.message, { rework: true });
-        return { status: 200, body: { receipts: [{ botId: target.botId, outcome: "queued", requestId: node.id }] } };
+        return afterEnqueue?.(node.id) ?? { status: 200, body: { receipts: [{ botId: target.botId, outcome: "queued", requestId: node.id }] } };
       } catch (error) {
         return { status: 409, body: { error: (error as Error).message } };
       }
@@ -64,7 +68,10 @@ function world(script: Script = () => undefined) {
     coordinator.beginTurn({ id, address: chief, brief: text, level: "ask", origin: { kind: "user", request: text } });
     generation = id;
   };
-  return { coordinator, runs, held, followUps, send, control, asChief, personAsks, markOutside: (threadId: string) => outsideThreads.add(threadId) };
+  return { coordinator, runs, held, followUps, send, control, asChief, personAsks, markOutside: (threadId: string) => outsideThreads.add(threadId),
+    restartControl: () => { handle = createHandoffControl(); },
+    failBeforeEnqueue: (error: Error | undefined) => { beforeEnqueue = error ? () => { throw error; } : undefined; },
+    failAfterEnqueue: (answer: HandoffControlAnswer | undefined) => { afterEnqueue = answer ? () => answer : undefined; } };
 }
 
 describe("handoff control: stop", () => {
@@ -186,5 +193,52 @@ describe("handoff control: continue", () => {
     expect((await w.asChief("continue", t.id, "Test XML")).status).toBe(200);
     expect(w.followUps).toHaveLength(2);
   });
-});
 
+  it("refuses a second live follow-up in a teammate's thread after a restart and through a follow-up to a follow-up", async () => {
+    let turns = 0;
+    const w = world(() => turns++ === 0 ? undefined : "hold");
+    const t = w.send(tester, "Test it");
+    w.coordinator.tick(); await flush();
+
+    const first = await w.asChief("continue", t.id, "Test CSV");
+    const b = (first.body.receipts as Array<{ requestId: string }>)[0]!.requestId;
+    w.restartControl();
+    expect((await w.asChief("continue", t.id, "Test JSON")).body.error).toMatch(`still open (${b})`);
+
+    w.coordinator.tick();
+    w.held.get(b)!({ ok: true, text: "CSV tested" });
+    await flush(); await flush();
+    const second = await w.asChief("continue", b, "Now JSON");
+    expect(second.status).toBe(200);
+    const c = (second.body.receipts as Array<{ requestId: string }>)[0]!.requestId;
+    expect((await w.asChief("continue", t.id, "Test XML")).body.error).toMatch(`still open (${c})`);
+    expect(w.followUps).toHaveLength(2);
+  });
+
+  it("lets the hand-off be continued again when sending the follow-up failed before it was accepted", async () => {
+    const w = world();
+    const t = w.send(tester, "Test it");
+    w.coordinator.tick(); await flush();
+    w.failBeforeEnqueue(new Error("registry save failed"));
+    const failed = await w.asChief("continue", t.id, "Test CSV");
+    expect(failed).toEqual({ status: 502, body: { error: "the follow-up was not sent (registry save failed); try again" } });
+    w.failBeforeEnqueue(undefined);
+    expect((await w.asChief("continue", t.id, "Test CSV")).status).toBe(200);
+  });
+
+  it("reports a follow-up accepted before sending failed, and holds the thread for it", async () => {
+    const w = world(() => "hold");
+    const t = w.send(tester, "Test it");
+    w.coordinator.tick();
+    w.held.get(t.id)!({ ok: true, text: "tested" });
+    await flush(); await flush();
+    w.failAfterEnqueue({ status: 409, body: { error: "could not reopen the thread" } });
+    const answer = await w.asChief("continue", t.id, "Test CSV");
+    expect(answer.status).toBe(200);
+    const accepted = (answer.body.receipts as Array<{ requestId: string }>)[0]!.requestId;
+    expect(w.coordinator.node(accepted)?.status).toBe("queued");
+    expect(answer.body.message).toMatch("could not reopen the thread");
+    w.failAfterEnqueue(undefined);
+    expect((await w.asChief("continue", t.id, "Test JSON")).body.error).toMatch(`still open (${accepted})`);
+  });
+});

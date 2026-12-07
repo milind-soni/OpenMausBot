@@ -224,7 +224,7 @@
     },
     {
       "name": "handoff",
-      "description": "Use when asked to stop, cancel or halt a hand-off (stop), or to carry on a stopped or finished one (continue).",
+      "description": "Use when asked to stop, cancel or halt a hand-off (stop), or to carry on a stopped or finished one (continue, with follow_up).",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -240,7 +240,8 @@
             "type": "string"
           },
           "follow_up": {
-            "type": "string"
+            "type": "string",
+            "description": "Required for continue: what the teammate does next."
           }
         },
         "required": [
