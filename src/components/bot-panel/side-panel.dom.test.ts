@@ -167,6 +167,16 @@ describe("the panel's way in", () => {
     expect(sidePanelCls(true, "bot"), "a floating panel is pinned right in both directions").not.toContain("--side-panel-toward");
   });
 
+  it("draws Simple's panels flat beside the chat, and Advanced's or a floating one raised", () => {
+    for (const kind of ["bot", "room"] as const) {
+      expect(sidePanelCls(false, kind)).toContain("bg-app");
+      expect(sidePanelCls(false, kind)).not.toContain("bg-panel");
+      expect(sidePanelCls(true, kind)).toContain("bg-panel");
+    }
+    expect(sidePanelCls(false, "advanced")).toContain("bg-panel");
+    expect(sidePanelCls(true, "advanced")).toContain("bg-panel");
+  });
+
   it("moves only on the compositor", () => {
     const css = readFileSync(join(process.cwd(), "src", "styles.css"), "utf8");
     const frames = css.match(/@keyframes panel-beside-in \{([^}]*\})*?\s*\}/)?.[0] ?? "";
