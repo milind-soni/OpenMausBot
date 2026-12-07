@@ -209,7 +209,14 @@ const helperSource = (room: boolean) => `(function () {
   var watchSize = function (heading) {
     var last = -1;
     var queued = false;
-    var later = typeof requestAnimationFrame === "function" ? requestAnimationFrame : function (fn) { return setTimeout(fn, 16); };
+    // The next frame, or 50ms on, whichever comes first: a browser draws no frames in a frame kept out of sight (a page
+    // in the reply waits unseen for its size), so a frame alone would hold the size back until the page is shown.
+    var later = function (fn) {
+      var done = false;
+      var go = function () { if (!done) { done = true; fn(); } };
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(go);
+      setTimeout(go, 50);
+    };
     // The first size goes as soon as the page is laid out with its styles, images and fonts in (not waiting for load),
     // so the host can show the page as early as it is drawn.
     var fontsIn = !document.fonts;

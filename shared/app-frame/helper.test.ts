@@ -26,6 +26,8 @@ interface Scene {
 
 function boot(engaged = true, options: {
   scene?: Scene; start?: number; loaded?: boolean; room?: boolean; can?: Partial<AppDocument["can"]>; rpc?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  /** A frame kept out of sight: the browser draws no frames in it, so requestAnimationFrame never calls back. */
+  unseen?: boolean;
 } = {}) {
   const room = options.room === true;
   const page = new Window();
@@ -113,7 +115,7 @@ function boot(engaged = true, options: {
   }
   // The helper's free names, bound to this fake frame: it runs exactly as written.
   const run = new Function("window", "document", "ResizeObserver", "requestAnimationFrame", room ? APP_ROOM_HELPER_SOURCE : APP_HELPER_SOURCE);
-  run(frame, document, scene ? FakeResizeObserver : undefined, (callback: () => void) => task(callback));
+  run(frame, document, scene ? FakeResizeObserver : undefined, options.unseen ? () => 0 : (callback: () => void) => task(callback));
   return {
     bridge, seen, frame, root,
     load: () => { options.loaded = true; for (const listener of loads) listener(); },
@@ -158,6 +160,12 @@ describe("the bot-page helper", () => {
     page.bridge.contextChanged({ theme: "light" });
     await expect.poll(() => page.mausbot().theme).toBe("light");
     expect(page.root.style.colorScheme).toBe("light");
+  });
+
+  it("says its size from a frame kept out of sight, where the browser draws no frames", async () => {
+    const page = boot(true, { unseen: true });
+    await expect.poll(() => page.bridge.initialized).toBe(true);
+    await expect.poll(() => page.seen.heights.length, { timeout: 2_000 }).toBeGreaterThan(0);
   });
 
   it("drops a variable the new theme no longer sets, and keeps the set when a change carries no styles", async () => {
