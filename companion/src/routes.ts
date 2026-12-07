@@ -156,6 +156,15 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/team-memory$/ },
   { method: "PATCH", path: /^\/api\/team-memory\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/team-memory\/[\w-]+$/ },
+  // The Vault: names, sites and who may use each item; answers never carry a
+  // secret's value or a login's password (summarizeSecret/summarizeLogin).
+  { method: "GET", path: /^\/api\/vault$/ },
+  { method: "POST", path: /^\/api\/vault\/secrets$/ },
+  { method: "PATCH", path: /^\/api\/vault\/secrets\/[\w-]+$/ },
+  { method: "DELETE", path: /^\/api\/vault\/secrets\/[\w-]+$/ },
+  { method: "POST", path: /^\/api\/logins$/ },
+  { method: "PATCH", path: /^\/api\/logins\/[\w-]+$/ },
+  { method: "DELETE", path: /^\/api\/logins\/[\w-]+$/ },
   // The harness rejects fields outside identity, soul (byte-capped), avatar,
   // notifications and voice preferences.
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/profile$/ },

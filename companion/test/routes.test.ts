@@ -150,6 +150,13 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/secret-cards/msg_2/save"],
     ["POST", "/api/bots/bot_123/sign-in-cards/msg_3/done"],
     ["POST", "/api/bots/bot_123/sign-in-cards/msg_3/cancel"],
+    ["GET", "/api/vault"],
+    ["POST", "/api/vault/secrets"],
+    ["PATCH", "/api/vault/secrets/sec_1"],
+    ["DELETE", "/api/vault/secrets/sec_1"],
+    ["POST", "/api/logins"],
+    ["PATCH", "/api/logins/login_1"],
+    ["DELETE", "/api/logins/login_1"],
   ];
 
   for (const [method, path] of calls) {
@@ -158,6 +165,11 @@ describe("what the app may do", () => {
 });
 
 describe("what it may not", () => {
+  it("never opens a password manager's items or a login's fill to a phone", () => {
+    expect(ask("PATCH", "/api/logins/1password/items/v/i")).not.toBeNull();
+    expect(ask("GET", "/api/vault/secrets/sec_1")).not.toBeNull();
+  });
+
   it("does not list phones to a phone", () => {
     expect(ask("GET", "/api/phones")?.status).toBe(404);
     expect(ask("DELETE", "/api/phones/companion%3Ad1")?.status).toBe(404);
