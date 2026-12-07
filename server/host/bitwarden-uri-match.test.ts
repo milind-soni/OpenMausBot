@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BITWARDEN_DEFAULT_URI_MATCH, BITWARDEN_URI_MATCH, bitwardenItemMatches, bitwardenUriMatches, type BitwardenUriRule } from "./bitwarden-uri-match.ts";
+import { BITWARDEN_DEFAULT_URI_MATCH, BITWARDEN_URI_MATCH, bitwardenItemMatches, bitwardenUriMatches, bitwardenUriRules, type BitwardenUriRule } from "./bitwarden-uri-match.ts";
 
 const rule = (uri: string, match: number | null = null): BitwardenUriRule => ({ uri, match });
 
@@ -87,5 +87,38 @@ describe("Bitwarden URI match detection", () => {
     expect(bitwardenItemMatches(uris, "https://other.test/only")).toBe(true);
     expect(bitwardenItemMatches(uris, "https://other.test/else")).toBe(false);
     expect(bitwardenItemMatches([rule(String.raw`^https://example\.com/login$`, BITWARDEN_URI_MATCH.regularExpression), rule("https://example.com", BITWARDEN_URI_MATCH.never)], "https://example.com/login")).toBe(true);
+  });
+});
+
+describe("Bitwarden URI match fail-closed edges", () => {
+  it("does not treat a malformed match as the base-domain default", () => {
+    const [saved] = bitwardenUriRules([{ uri: "https://example.com/login", match: "5" }]);
+    expect(saved?.match).toBe(-1);
+    expect(bitwardenUriMatches(saved!, "https://example.com/login")).toBe(false);
+    expect(bitwardenUriMatches(saved!, "https://accounts.example.com/app")).toBe(false);
+  });
+
+  it("does not turn a non-web scheme into a web login", () => {
+    const saved = rule("mailto:user@example.com");
+    expect(bitwardenUriMatches(saved, "https://example.com/login")).toBe(false);
+    expect(bitwardenUriMatches(rule("tel:123"), "https://tel/")).toBe(false);
+  });
+
+  it("keeps spaces in exact, starts-with, and regular-expression rules", () => {
+    expect(bitwardenUriMatches(rule("https://example.com/login ", BITWARDEN_URI_MATCH.exact), "https://example.com/login")).toBe(false);
+    expect(bitwardenUriMatches(rule("https://example.com/login ", BITWARDEN_URI_MATCH.exact), "https://example.com/login ")).toBe(true);
+    expect(bitwardenUriMatches(rule("https://example.com/path ", BITWARDEN_URI_MATCH.startsWith), "https://example.com/path/page")).toBe(false);
+    expect(bitwardenUriMatches(rule("https://example.com/path ", BITWARDEN_URI_MATCH.startsWith), "https://example.com/path more")).toBe(true);
+  });
+
+  it("treats a DNS root dot with a port as the same host", () => {
+    const saved = rule("https://example.com.:8443/login", BITWARDEN_URI_MATCH.host);
+    expect(bitwardenUriMatches(saved, "https://example.com:8443/other")).toBe(true);
+  });
+
+  it("still matches host mode when the page URL is longer than a saved URI may be", () => {
+    const saved = rule("https://example.com/login", BITWARDEN_URI_MATCH.host);
+    const page = `https://example.com/login?${"q".repeat(3000)}`;
+    expect(bitwardenUriMatches(saved, page)).toBe(true);
   });
 });

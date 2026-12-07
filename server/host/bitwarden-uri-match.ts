@@ -36,14 +36,41 @@ function modeOf(match: number | null, defaultMatch: number): number {
   return match ?? defaultMatch;
 }
 
-/** An http(s) URL. A URI with no scheme is http, as Bitwarden assumes. Null for anything else. */
+const SAVED_URI_LIMIT = 2048;
+
+function isHttp(url: URL): boolean {
+  return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname) && !url.username && !url.password;
+}
+
+/** A host:port with no scheme, such as `example.com:8443` or `localhost:3000`. `tel:123` is not. */
+function bareHostPort(scheme: string, rest: string): boolean {
+  if (!/^\d+(?:[/?#]|$)/.test(rest)) return false;
+  const host = scheme.toLowerCase();
+  return host === "localhost" || host.includes(".");
+}
+
+/** An http(s) URL. A URI with no scheme is http, as Bitwarden assumes. Null for another scheme, userinfo, or junk.
+ */
 function httpUrl(raw: string): URL | null {
   const text = raw.trim();
-  if (!text || text.length > 2048) return null;
+  if (!text) return null;
   try {
-    const url = new URL(text.includes("://") ? text : `http://${text}`);
-    if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) return null;
-    return url;
+    if (text.includes("://")) {
+      const url = new URL(text);
+      return isHttp(url) ? url : null;
+    }
+    const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$/s.exec(text);
+    if (scheme) {
+      const name = scheme[1]!.toLowerCase();
+      const rest = scheme[2]!;
+      if (name === "http" || name === "https") {
+        const url = new URL(text);
+        return isHttp(url) ? url : null;
+      }
+      if (!bareHostPort(name, rest)) return null;
+    }
+    const url = new URL(`http://${text}`);
+    return isHttp(url) ? url : null;
   } catch {
     return null;
   }
@@ -57,20 +84,32 @@ function registrableDomain(raw: string): string | null {
   return domain || null;
 }
 
-/** Hostname plus a non-default port, as `URL.host` reports it. */
+/** Hostname plus a non-default port. The DNS root dot is stripped from the hostname, not from `host:port`. */
 function hostPort(raw: string): string | null {
   const url = httpUrl(raw);
-  const host = url?.host ? plainHost(url.host) : "";
-  return host || null;
+  if (!url) return null;
+  const hostname = plainHost(url.hostname);
+  if (!hostname) return null;
+  return url.port ? `${hostname}:${url.port}` : hostname;
 }
 
-export function bitwardenUriRules(uris: ReadonlyArray<{ uri?: string | null; match?: number | null }> | null | undefined): BitwardenUriRule[] {
+/** Stored match that is present but not an integer. It matches nothing and does not use the account default. */
+const INVALID_MATCH = -1;
+
+function storedMatch(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number" && Number.isInteger(value)) return value;
+  return INVALID_MATCH;
+}
+
+export function bitwardenUriRules(uris: ReadonlyArray<{ uri?: string | null; match?: unknown }> | null | undefined): BitwardenUriRule[] {
   const rules: BitwardenUriRule[] = [];
   for (const uri of uris ?? []) {
     if (typeof uri?.uri !== "string") continue;
-    const text = uri.uri.trim();
-    if (!text || text.length > 2048) continue;
-    rules.push({ uri: text, match: typeof uri.match === "number" ? uri.match : null });
+    const raw = uri.uri;
+    if (!raw.trim() || raw.length > SAVED_URI_LIMIT) continue;
+    // Keep the saved text. Exact, starts-with, and regular-expression rules can depend on spaces.
+    rules.push({ uri: raw, match: storedMatch(uri.match) });
   }
   return rules;
 }

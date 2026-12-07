@@ -359,8 +359,12 @@ export class BitwardenLogins implements VaultProvider {
     ];
   }
 
+  hasAutofillLogins(): boolean {
+    return Boolean(this.credentials()) && this.logins.length > 0;
+  }
+
   candidatesForPage(pageUrl: string, bots: string | readonly string[]): FillCandidate[] {
-    if (!loginUsableBy({ bots: "all" }, bots)) return [];
+    if (!this.credentials() || !loginUsableBy({ bots: "all" }, bots)) return [];
     const seen = new Set<string>();
     const found: FillCandidate[] = [];
     for (const entry of this.logins) {

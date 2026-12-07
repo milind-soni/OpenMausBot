@@ -84,8 +84,8 @@ describe("Bitwarden through its command line tool", () => {
   it("fills a login on its site with its password and 2FA key, read from Bitwarden at fill time", async () => {
     const { vault, fake } = setup();
     await vault.refresh();
-    expect(linkedCandidates(vault, "evil-github.com.example", "pepper")).toEqual([]);
-    const [candidate] = linkedCandidates(vault, "github.com", "pepper");
+    expect(linkedCandidates(vault, "evil-github.com.example", "pepper", "https://evil-github.com.example/")).toEqual([]);
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     expect(candidate).toMatchObject({ site: "github.com", username: "deploy-bot", source: "bitwarden" });
     fake.calls.length = 0;
     expect(await candidate!.secrets()).toEqual({ password: GITHUB_PASSWORD, totp: parseTotpKey(TOTP) });
@@ -264,6 +264,26 @@ describe("Bitwarden through its command line tool", () => {
     expect(usernamesOn(vault, "https://example.com/ok")).toEqual(["ada"]);
     expect(usernamesOn(vault, "https://example.com/no")).toEqual([]);
     expect(usernamesOn(vault, "https://www.other.example.net/home")).toEqual(["bea"]);
+  });
+
+  it("does not offer a login whose stored match is not a number, and does not list it as a secret", async () => {
+    const vault = await vaultOf([{ id: "i-bad-match", name: "Bad match", type: 1, login: { uris: [{ uri: "https://example.com/login", match: "5" as unknown as number }], username: "ada", password: "fake-pass" } }]);
+    expect(usernamesOn(vault, "https://example.com/login")).toEqual([]);
+    expect(linkedSecrets(vault).map((secret) => secret.name)).not.toContain("Bad match");
+  });
+
+  it("offers no Bitwarden login when the page URL is missing", async () => {
+    const vault = await vaultOf([{ id: "i-exact", name: "Exact", type: 1, login: { uris: [{ uri: "https://example.com/login", match: 3 }], username: "ada", password: "fake-pass" } }]);
+    expect(linkedCandidates(vault, "example.com", "pepper")).toEqual([]);
+    expect(usernamesOn(vault, "https://example.com/login")).toEqual(["ada"]);
+  });
+
+  it("offers no cached Bitwarden login after the saved credentials are gone", async () => {
+    const { vault, setSaved } = setup();
+    await vault.refresh();
+    expect(usernamesOn(vault, "https://github.com/login")).toContain("deploy-bot");
+    setSaved(null);
+    expect(usernamesOn(vault, "https://github.com/login")).toEqual([]);
   });
 
   it("offers one login when any of its URIs matches, and not where none do", async () => {

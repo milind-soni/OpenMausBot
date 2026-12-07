@@ -29,6 +29,8 @@ export interface VaultProvider {
   resolve?(reference: string): { secret: LinkedSecret; field?: string } | null;
   /** Logins whose saved URIs match this page address. When present, host matching is not used for that call. */
   candidatesForPage?(pageUrl: string, bots: string | readonly string[]): FillCandidate[];
+  /** True when a login can be filled on some page, including a regex-only login with no Settings site row. */
+  hasAutofillLogins?(): boolean;
 }
 
 function logins(provider: VaultProvider, bots: string | readonly string[]): LoginSummary[] {
@@ -40,7 +42,9 @@ export function linkedSites(provider: VaultProvider, bots: string | readonly str
 }
 
 export function linkedCandidates(provider: VaultProvider, pageHost: string, bots: string | readonly string[], pageUrl?: string): FillCandidate[] {
-  if (pageUrl && provider.candidatesForPage) {
+  if (provider.candidatesForPage) {
+    // Host matching would offer a path-specific Bitwarden URI anywhere on that host.
+    if (!pageUrl) return [];
     return provider.candidatesForPage(pageUrl, bots).filter((login) => login.bots !== undefined && loginUsableBy({ bots: login.bots }, bots));
   }
   return logins(provider, bots).filter((login) => loginMatchesHost(login, pageHost)).map((login) => ({
