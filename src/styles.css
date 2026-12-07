@@ -2289,6 +2289,15 @@ body {
 .chat-column {
   margin-inline: auto;
   max-width: var(--chat-column-max);
+  container-type: inline-size;
+  container-name: chat-column;
+}
+/* A thread beside the chat is narrower than Simple's 82px gutter, which would pin Wide and Full back to Standard. */
+@container chat-column (max-width: 720px) {
+  :root[data-chat-width="wide"] [data-chat-bubble="simple"],
+  :root[data-chat-width="full"] [data-chat-bubble="simple"] {
+    --chat-bubble-inset: 4%;
+  }
 }
 .chat-column-dock {
   margin-inline: auto;
