@@ -12,6 +12,24 @@ const keepEnabled = (): boolean => process.env.OMB_PI_SESSION_KEEP !== "0";
 /** A process started ahead is not taken once it has waited this much past its own wait by the wall clock (a sleep). */
 const SPARE_LATE_MS = 5_000;
 
+/** The names of what changed between two launch contracts (pi-launch.ts), never the values. */
+export function contractDiff(previous: string, next: string): string[] {
+  let before: Record<string, unknown>, after: Record<string, unknown>;
+  try {
+    before = JSON.parse(previous) as Record<string, unknown>;
+    after = JSON.parse(next) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap((field) => {
+    const was = before[field], now = after[field];
+    if (JSON.stringify(was) === JSON.stringify(now)) return [];
+    if (!was || !now || typeof was !== "object" || typeof now !== "object") return [field];
+    const old = was as Record<string, unknown>, current = now as Record<string, unknown>;
+    return [...new Set([...Object.keys(old), ...Object.keys(current)])].filter((name) => old[name] !== current[name]).map((name) => `${field}:${name}`);
+  });
+}
+
 export function piWarmProcesses(instanceId: string) {
   const policy = sessionIdlePolicy("PI");
   const kept = new Map<string, { proc: PiProcess; timer: ReturnType<typeof setTimeout> }>();
@@ -25,18 +43,18 @@ export function piWarmProcesses(instanceId: string) {
     return stopped;
   };
 
-  const forget = (threadId: string, why: string): PiProcess | null => {
+  const forget = (threadId: string, why: string, contractChanged: string[] = []): PiProcess | null => {
     const entry = kept.get(threadId);
     if (!entry) return null;
     kept.delete(threadId);
     stopIdleClose(idleKey(threadId), entry.timer);
     entry.proc.exitedIdle = null;
-    appendNative(threadId, { dir: "out", source: "pi.session", msg: { close: why } });
+    appendNative(threadId, { dir: "out", source: "pi.session", msg: { close: why, ...(contractChanged.length ? { contractChanged } : {}) } });
     return entry.proc;
   };
 
-  const close = async (threadId: string, why: string): Promise<void> => {
-    const proc = forget(threadId, why);
+  const close = async (threadId: string, why: string, contractChanged?: string[]): Promise<void> => {
+    const proc = forget(threadId, why, contractChanged);
     if (proc) await end(proc);
   };
 
@@ -80,7 +98,8 @@ export function piWarmProcesses(instanceId: string) {
         appendNative(threadId, { dir: "out", source: "pi.session", msg: { took: proc.turns === 0 ? "prestarted" : "kept" } });
         return proc;
       }
-      await close(threadId, !proc.alive ? "exited" : late ? "never used" : proc.contract !== contract ? "launch contract changed" : "another session");
+      const changed = proc.contract !== contract ? contractDiff(proc.contract, contract) : [];
+      await close(threadId, !proc.alive ? "exited" : late ? "never used" : changed.length ? "launch contract changed" : "another session", changed);
       return null;
     },
 

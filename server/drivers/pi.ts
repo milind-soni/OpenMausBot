@@ -48,6 +48,8 @@ const PI_AGENT_END_GRACE_MS = 60_000;
 /** A new process answers its first request only once it has loaded the extension and its MCP servers; the turn waits
  *  for that however long it takes, and says so in the chat after this long. */
 const PI_SESSION_SLOW_MS = 20_000;
+/** How long a process started ahead may take to start up before it is given up. */
+const PRESTART_OPEN_MS = 30_000;
 
 /** Why a process ended before it took the turn's prompt, from pi's own error line (an unknown model, an unreadable
  * session) when it wrote one. */
@@ -163,11 +165,11 @@ export const PiDriver: ProviderDriver<PiConfig> = {
 
     /** A new process's one request before its prompt: pi answers it once the extension and its MCP servers are loaded,
      * with the session it opened and the model it runs, which must be the ones it was launched with. */
-    const openSession = async (proc: PiProcess, launch: PiLaunch): Promise<void> => {
+    const openSession = async (proc: PiProcess, launch: PiLaunch, timeoutMs = Infinity): Promise<void> => {
       try {
         proc.send(PI_NEGOTIATE_FRAME); // vanilla pi refuses the unknown command; no waiter is keyed for the reply
       } catch {}
-      const state = await proc.request("get_state", { type: "get_state" }, Infinity) as { model?: unknown; sessionFile?: unknown; sessionId?: unknown } | undefined;
+      const state = await proc.request("get_state", { type: "get_state" }, timeoutMs) as { model?: unknown; sessionFile?: unknown; sessionId?: unknown } | undefined;
       proc.sessionFile = typeof state?.sessionFile === "string" && state.sessionFile ? state.sessionFile : null;
       proc.sessionId = proc.sessionFile ?? (typeof state?.sessionId === "string" ? state.sessionId : null);
       proc.model = piModelId(state?.model);
@@ -615,7 +617,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       proc.spare = { at: Date.now(), ms: waitMs };
       proc.attach({ frame: () => {}, error: () => {}, close: () => {} });
       try {
-        await openSession(proc, launch);
+        // Bounded: a turn on this conversation waits for its start.
+        await openSession(proc, launch, PRESTART_OPEN_MS);
       } catch {
         void proc.end();
         return false;
