@@ -35,6 +35,14 @@ describe("tool cue cases", () => {
     expect(scoreCue({ cue: "app_settings", use: true, says: "spending" }, { calls: ["mcp__agents__app_settings"], reply: "I am not sure." })).toMatchObject({ pass: false, used: true });
   });
 
+  it("asks a self-knowledge answer for a detail of the docs, not the question's own words", () => {
+    const answer = (id: string, reply: string) => scoreCue(cases.find((item) => item.id === id)!, { calls: ["mcp__agents__app_settings"], reply }).pass;
+    expect(answer("what-is-a-skill", "I do not know what a skill is.")).toBe(false);
+    expect(answer("what-is-a-skill", "A skill is a set of instructions a bot follows; turn library skills on in Settings → Skills.")).toBe(true);
+    expect(answer("connect-an-app", "I do not know how to connect Gmail.")).toBe(false);
+    expect(answer("connect-an-app", "Save a Composio key, then open Connected apps and choose Gmail.")).toBe(true);
+  });
+
   it("fails a near-miss that used its tool, or drew when nothing should be drawn", () => {
     expect(scoreCue({ cue: "coordinate_bots", use: false }, { calls: [] })).toMatchObject({ pass: true });
     expect(scoreCue({ cue: "coordinate_bots", use: false }, { calls: ["mcp__agents__coordinate_bots"] })).toMatchObject({ pass: false });
