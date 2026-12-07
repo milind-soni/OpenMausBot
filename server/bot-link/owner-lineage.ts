@@ -47,6 +47,14 @@ export interface OwnerLineageDeps {
 const outsideRun = (run: Run | null | undefined): boolean => Boolean(run) && outsideEvent(run!);
 const ownersWait = (run: Run | null | undefined): boolean => Boolean(run) && run!.triggerSource === "webhook" && !outsideEvent(run!);
 
+/** Whether the rules for what is sent hold: where the person's places work together here (`flag`), and on a server its
+ * owner's app had link My Cloud itself (link.ts `dials`, `dialed`), whatever that server's own flag reads. Security: a
+ * record that can't be read counts as such a link. */
+export function heldToOwner(flag: boolean, dials: () => ReadonlyArray<{ dialed?: boolean }>): boolean {
+  if (flag) return true;
+  try { return dials().some((one) => one.dialed === true); } catch { return true; }
+}
+
 export function createOwnerLineage(deps: OwnerLineageDeps) {
   const placeWide = (): string | null => (deps.single() ? null : LINK_OTHERS_SIGN_IN);
   return {

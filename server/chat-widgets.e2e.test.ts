@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { widgetActions, type WidgetRoot } from "../shared/widget.ts";
 import { WIDGET_SAMPLES } from "../shared/widget-samples.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
@@ -149,6 +150,71 @@ it("shows, replaces and answers a widget on a bot's own conversation, once per p
     const evidencePath = `${fixture.info.logPath}.chat-widgets.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
     console.info(JSON.stringify({ evidencePath, logPath: fixture.info.logPath }));
+    await fixture.close();
+    await removeTempDir(gates);
+  }
+}, 90_000);
+
+it("queues a widget press as its own turn while the bot is busy, with its full payload", async () => {
+  const gates = mkdtempSync(join(tmpdir(), "omb-widget-press-own-turn-"));
+  const gate = join(gates, "finish");
+  const fixture = await launchVerificationServer({ FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_VERSION: "2.1.270" });
+  const api = async (method: string, path: string, body?: unknown, expected = 200, token?: string) => {
+    const response = await fetch(fixture.info.url + path, {
+      method, headers: { "content-type": "application/json", origin: fixture.info.url,
+        ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const result = await response.json() as any;
+    expect(response.status, JSON.stringify(result)).toBe(expected);
+    return result;
+  };
+  const control = (...args: string[]) => runControlOmb([...args, "--url", fixture.info.url]) as Promise<any>;
+  const dump = () => JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
+  const turnPrompt = (): string => {
+    const content = dump().prompt?.message?.content;
+    return Array.isArray(content) ? content.map((block: { text?: string }) => block.text ?? "").join("\n") : String(content ?? "");
+  };
+  try {
+    const bot = (await api("POST", "/api/bots", { name: "Busy press" }, 201)).bot;
+    const settled = () => expect.poll(async () => (await api("GET", "/api/bots?messages=0")).bots.find((candidate: any) => candidate.id === bot.id).busy,
+      { timeout: 15_000 }).toBe(false);
+    const messages = async () => (await api("GET", `/api/threads/${bot.threadId}/messages`)).messages as any[];
+
+    await control("send", "--bot", bot.id, "--task", bot.threadId, "--text", "Show a card");
+    let token = "";
+    await expect.poll(() => {
+      try { token = dump().mcpConfig.mcpServers.agents.env.OMB_COMMS_TOKEN; }
+      catch { return false; }
+      return Boolean(token);
+    }, { timeout: 15_000 }).toBe(true);
+    const shown = await api("POST", "/api/internal/options-card", { tool: "show_widget", widget: WIDGET_SAMPLES.routineForm }, 201, token);
+    writeFileSync(gate, "finish");
+    await settled();
+    unlinkSync(gate);
+
+    const row = (await messages()).find((message) => message.id === shown.messageId);
+    const confirm = widgetActions(row.widget.root as WidgetRoot).find((entry) => entry.tone === "confirm")!;
+    await control("send", "--bot", bot.id, "--task", bot.threadId, "--text", "Hold this turn");
+    await expect.poll(turnPrompt, { timeout: 15_000 }).toContain("Hold this turn");
+
+    const press = await api("POST", `/api/bots/${bot.id}/messages`, {
+      threadId: bot.threadId,
+      sendId: "widget-press-busy-012345",
+      widgetAction: { messageId: shown.messageId, ref: confirm.ref, rev: row.widget.rev ?? 0,
+        values: { days: "mon,tue,wed,thu,fri,sat,sun", starts: "2026-10-14", at: "09:00", report: "discord:releases", stopOnRed: false } },
+    }, 202);
+    expect(press).toMatchObject({ ok: true, queued: true, queueId: expect.any(String) });
+    expect(press).not.toHaveProperty("steered");
+
+    writeFileSync(gate, "finish");
+    await expect.poll(turnPrompt, { timeout: 20_000 }).toContain('pressed: "Create routine"');
+    const prompt = turnPrompt();
+    expect(prompt).toContain('payload: {"name":"release-check"}');
+    expect(prompt).toContain("Current message:\nCreate routine");
+    expect(prompt).not.toContain("your session has not seen yet");
+    await settled();
+  } finally {
     await fixture.close();
     await removeTempDir(gates);
   }
