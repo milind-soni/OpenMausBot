@@ -5,7 +5,8 @@ import { MentionText } from "./MentionText";
 
 const TEXT_LAYOUT = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-feature-settings", "font-variation-settings",
   "letter-spacing", "word-spacing", "line-height", "text-indent", "tab-size", "padding-top", "padding-right", "padding-bottom", "padding-left"] as const;
-const ROOT_TEXT_SETTINGS = ["data-skin", "data-font", "data-chat-text-size"];
+// A theme can bring its own font (data-theme with --font-sans on the root), so it counts too.
+const ROOT_TEXT_SETTINGS = ["data-skin", "data-theme", "data-font", "data-chat-text-size"];
 const MAX_LINES = 6;
 
 /** True when `after` is `before` with one run of text inserted and nothing removed, so the field cannot have lost a line. */
