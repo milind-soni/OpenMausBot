@@ -19,6 +19,7 @@ import {
   type RemoteVoiceProvider,
 } from "@/lib/local-voice";
 import { t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { cn } from "@/lib/cn";
 import { voiceKeyDraftValue, type VoiceKeyDraft } from "@/lib/voice-key-draft";
@@ -28,6 +29,13 @@ import { Switch } from "./SettingsPrimitives";
 import { KeysLink } from "./keys/KeysLink";
 import { VOICE_PLAYBACK_RATES } from "../../shared/voice-playback";
 import { imeComposing } from "@/lib/send-key";
+
+const fishModelLabel: Record<FishTtsModel, LocaleKey> = {
+  "s2.1-pro": "voice.fish.modelPro",
+  "s2.1-pro-free": "voice.fish.modelFree",
+  "s3-pro-free": "voice.fish.modelS3Free",
+  "drama-3": "voice.fish.modelDrama",
+};
 
 export function VoiceSettings({
   bot,
@@ -427,7 +435,7 @@ export function VoiceSettings({
           >
             {FISH_TTS_MODELS.map((model) => (
               <option key={model} value={model}>
-                {model === "s2.1-pro" ? t("voice.fish.modelPro") : model === "s2.1-pro-free" ? t("voice.fish.modelFree") : t("voice.fish.modelDrama")}
+                {t(fishModelLabel[model])}
               </option>
             ))}
           </Select>

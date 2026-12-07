@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { DATA_DIR, stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
-import { openStartupModelCatalog, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
+import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
 import { writeFileAtomicIfChanged } from "../atomic.ts";
 import { augmentedPath, findCliCandidates } from "../env-path.ts"; import { BASH_MAX_TIMEOUT_MS } from "../system-prompt.ts";
 import { boxAudienceKey, describeSpawnFailure, killCliTree } from "../procs.ts"; import { stopEngineTree, stopEngineTrees } from "../engine-stop.ts";
@@ -177,17 +177,17 @@ export function readClaudeAuthSettings(
 }
 
 /** OMB_CLAUDE_AUTOCOMPACT: a token count, "auto" (the CLI's own window) or "off"; unset, 1M for the "Claude Opus 5.5 (1M)" pick
- * (also as a gateway names it, after a slash or provider dot), else 200K. The CLI rejects a window outside 100k-1M as an argument error, so a configured value is clamped. */
+ * (also as a gateway names it, after a slash or provider dot) and the bare "Claude Sonnet 5.5 (1M)" pick, else 200K. The CLI rejects a window outside 100k-1M as an argument error, so a configured value is clamped. */
 export function autoCompactWindow(env: NodeJS.ProcessEnv, model?: string | null): string | null {
   const raw = (env.OMB_CLAUDE_AUTOCOMPACT ?? "").trim().toLowerCase();
   if (raw === "off") return null;
   if (raw === "auto") return "auto";
-  const fallback = model && OPUS_1M_PICK.test(model.toLowerCase()) ? 1_000_000 : DEFAULT_AUTOCOMPACT_TOKENS, parsed = raw ? Number(raw) : fallback;
+  const fallback = model && ONE_M_PICK.test(model.toLowerCase()) ? 1_000_000 : DEFAULT_AUTOCOMPACT_TOKENS, parsed = raw ? Number(raw) : fallback;
   if (!Number.isFinite(parsed) || parsed <= 0) return String(fallback);
   return String(Math.min(1_000_000, Math.max(100_000, Math.floor(parsed))));
 }
 
-const DEFAULT_AUTOCOMPACT_TOKENS = 200_000, OPUS_1M_PICK = /(?:^|[/.])claude-opus-5-5\[1m\]$/;
+const DEFAULT_AUTOCOMPACT_TOKENS = 200_000, ONE_M_PICK = /^claude-sonnet-5-5\[1m\]$|(?:^|[/.])claude-opus-5-5\[1m\]$/;
 
 const withWhy = (refusal: string, why: string | undefined) => why ? `${refusal} ${why}` : refusal;
 
@@ -653,7 +653,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
 
     /** `spare`: launch the thread's process as this turn would and stop there: nothing is written to it and no turn starts. */
     const sendTurn = async (turn: SendTurnInput, logicalTurnId?: string, spare = false, spareMs?: number) => {
-      if (startupModelRefresh) await startupModelRefresh;
+      if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
       if (config.managedModels && (!turn.model || !config.managedModels.includes(turn.model))) throw new Error("This model is not assigned to this workspace.");
       if (config.requireApiKey && !input.environment.ANTHROPIC_API_KEY) throw new Error(NO_ANTHROPIC_KEY);

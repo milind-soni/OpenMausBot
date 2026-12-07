@@ -96,6 +96,25 @@ describe("BoxRunner.wrap", () => {
     expect(shared.args.slice(shared.args.indexOf("--") + 1)).toEqual(["/opt/chrome"]);
   });
 
+  it("starts the Node bridge as Node when the server itself is Electron", () => {
+    const runner = new BoxRunner({ bwrap: "/usr/bin/bwrap", bridge: { ...bridge, socat: null }, setup, denyEnv: new Set() });
+    const socatRunner = new BoxRunner({ bwrap: "/usr/bin/bwrap", bridge, setup, denyEnv: new Set() });
+    const versions = process.versions as Record<string, string | undefined>;
+    const previous = versions.electron;
+    const setElectron = (value: string | undefined) => Object.defineProperty(process.versions, "electron", { value, configurable: true, writable: true, enumerable: true });
+    expect(runner.wrap({ command: "claude", args: [], env: {} }).env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    setElectron("43.8.13");
+    try {
+      expect(runner.wrap({ command: "claude", args: [], env: {} }).env.ELECTRON_RUN_AS_NODE).toBe("1");
+      // socat bridges are a shell per bridge, and a shared network has no bridge at all: neither runs this process's runtime.
+      expect(socatRunner.wrap({ command: "claude", args: [], env: {} }).env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+      expect(runner.wrap({ command: "claude", args: [], env: {}, net: "shared" }).env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    } finally {
+      setElectron(previous);
+    }
+    expect(runner.wrap({ command: "claude", args: [], env: {} }).env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  });
+
   it("the env-all mutation hands over the whole environment (so the self-check can prove the allow-list)", () => {
     const runner = new BoxRunner({ bwrap: "/usr/bin/bwrap", bridge, setup: { ...setup, mutate: new Set(["env-all" as const]) }, denyEnv: new Set() });
     expect(runner.wrap({ command: "x", args: [], env: { OMB_CLOUD_BOOTSTRAP_SECRET: "s", EMPTY: undefined } }).env).toMatchObject({ OMB_CLOUD_BOOTSTRAP_SECRET: "s" });
