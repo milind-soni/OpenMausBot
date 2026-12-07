@@ -172,6 +172,21 @@ describe("a file edited by hand beside the chat", () => {
     expect(disk.saves.at(-1)!.text).toBe("one\r\ntwo\r\nthree\r\n");
   });
 
+  it("keeps what the person typed while a save was on its way", async () => {
+    await show();
+    await click("[data-file-edit-start]");
+    await type("first\n");
+    let answer!: () => void;
+    disk.hold = new Promise<void>((done) => { answer = done; });
+    await act(async () => { button("[data-file-edit-save]")!.click(); });
+    await type("first, then more\n");
+    await act(async () => { answer(); await new Promise((done) => setTimeout(done, 0)); });
+    expect(disk.text).toBe("first\n");
+    expect((await editor()).state.doc.toString()).toBe("first, then more\n");
+    await click("[data-file-edit-save]");
+    expect(disk.saves.at(-1)).toMatchObject({ text: "first, then more\n", base: sha("first\n") });
+  });
+
   it("shows no Edit button when the file can't be edited here, and draws the file as before", async () => {
     await show(disk.text, false);
     expect(button("[data-file-edit-start]")).toBeNull();

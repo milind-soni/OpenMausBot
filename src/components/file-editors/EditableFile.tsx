@@ -131,8 +131,18 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
     try {
       const saved = await saveFileEdit(target, text, base, force);
       if (storeTimer.current) clearTimeout(storeTimer.current);
-      keepDraft(draftKey, undefined);
       setLive((before) => before && { ...before, text, sha: saved.sha, versions: saved.versions });
+      // What the person typed while the save was on its way stays a draft, from the text just saved.
+      const later = typed.current ? textOf(typed.current) : text;
+      if (later !== text) {
+        const kept = { text: later, base: saved.sha };
+        keepDraft(draftKey, kept);
+        typed.current = null;
+        setDraft(kept);
+        setStatus({ kind: "saved" });
+        return;
+      }
+      keepDraft(draftKey, undefined);
       typed.current = null;
       setDraft(null);
       setDirty(false);
