@@ -32,6 +32,7 @@ const CONTROL_LEASE = /^[A-Za-z0-9_-]{16,120}$/;
 const CONTROL_CHECK_MS = 3_000;
 const SESSION_TTL_MS = 8 * 60 * 60_000;
 const MAX_SESSIONS = 64;
+const LEASE_PREFACE_BYTES = 64 * 1024;
 
 function safeLoopbackViewer(raw: unknown): URL | null {
   if (typeof raw !== "string") return null;
@@ -314,9 +315,21 @@ export class CompanionViewerRelay {
     if (!session.leaseHolds) return this.#pipe(resolved, socket, head, headers);
 
     // The lease may have lapsed while no socket was open to check it. Reading meanwhile is what shows a hang-up.
-    const early = [head];
-    const keep = (chunk: Buffer) => early.push(chunk);
+    const early: Buffer[] = [];
+    let kept = 0;
     const hangUp = () => socket.destroy();
+    const keep = (chunk: Buffer) => {
+      kept += chunk.length;
+      if (kept > LEASE_PREFACE_BYTES) {
+        early.length = 0;
+        socket.off("data", keep).off("end", hangUp);
+        socket.destroy();
+        return false;
+      }
+      early.push(chunk);
+      return true;
+    };
+    if (!keep(head)) return;
     socket.on("data", keep).once("end", hangUp);
     void session.leaseHolds().then((owned) => {
       socket.off("data", keep).off("end", hangUp).pause();
