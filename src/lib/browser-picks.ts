@@ -1,7 +1,7 @@
 // What the person pointed at, marked or drew in the bot's browser, waiting in the composer beside the page's own picks.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { Attachment } from "./composer-attachments";
-import { useDraftFileOffers } from "./drafts";
+import { draftAttachmentNames, useDraftFileOffers } from "./drafts";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
 import type { PointedItem } from "../../shared/file-comment";
@@ -85,8 +85,12 @@ export function usePickPictureIntake(draftId: string, threadId: string,
   useEffect(() => { latest.current = intake; });
   useDraftFileOffers(draftId, useCallback(async (files: File[]) => {
     const added = await latest.current(files, (attachment) => attachment.kind === "image" && pictureStillPicked(threadId, attachment.name));
-    return added.flatMap((attachment) => (attachment.kind === "image" ? [attachment.name] : []));
-  }, [threadId]));
+    // An image uploads straight into the draft, so the intake hands back nothing for it: a picture is taken once it
+    // waits in the draft under its own name (a failed upload has left it) and its pick still names it.
+    const waiting = draftAttachmentNames(draftId);
+    return files.flatMap(({ name }) => (added.some((attachment) => attachment.kind === "image" && attachment.name === name)
+      || (waiting.has(name) && pictureStillPicked(threadId, name)) ? [name] : []));
+  }, [draftId, threadId]));
 }
 
 /** The file names of a message's attachments, which a pick's picture is named by. */

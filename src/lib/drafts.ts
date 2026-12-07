@@ -363,6 +363,9 @@ export function leadComposerDraft(id: string, text: string): void {
   if (!getDraft(getStore(), id).startsWith(text)) prependComposerDraft(id, text);
 }
 
+/** The names of the files a draft holds now, an image still uploading included. */
+export const draftAttachmentNames = (id: string): ReadonlySet<string> => new Set(getDraftAttachments(getStore(), id).flatMap((attachment) => ("name" in attachment ? [attachment.name] : [])));
+
 export function appendDraftAttachments(id: string, additions: Attachment[]): void {
   if (additions.length === 0) return;
   markDraftEdited(id);

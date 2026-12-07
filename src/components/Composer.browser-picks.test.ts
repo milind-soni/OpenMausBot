@@ -8,6 +8,7 @@ import type { Bot } from "@/state/store";
 import { getDraftAttachments, restoreComposerDraft } from "@/lib/drafts";
 import { addBrowserPick, browserPicksFor, removeBrowserPick } from "@/lib/browser-picks";
 import { newChatThreadId } from "@/state/new-chat";
+import { givePick } from "./browser/annotation-target";
 
 const dispatch = vi.hoisted(() => vi.fn());
 const ENGINE = "claude-browser-picks";
@@ -80,6 +81,18 @@ describe("a browser pick and its picture", () => {
     expect(sent.pointed).toBeUndefined();
     expect(browserPicksFor(bot.threadId)).toHaveLength(1);
     expect(getDraftAttachments(localStorage, draftId)).toEqual([picture]);
+  });
+
+  it("a new pick's picture uploads into the message box and the pick keeps it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => (String(input).includes("/api/attachments")
+      ? Response.json({ path: "/uploads/heading.png", mime: "image/png", bytes: 3 }) : Response.json({}))));
+    restoreComposerDraft(draftId, { text: "", attachments: [] });
+    flushSync(() => root.render(createElement(Composer, { bot })));
+    const pick = { kind: "browser" as const, what: "area" as const, pageUrl: "http://localhost:5173/", title: "Ridge Trail", viewport: { width: 800, height: 600 }, rect: { x: 0, y: 0, width: 80, height: 40 } };
+    expect(await givePick({ botId: bot.id, threadId: bot.threadId, draftId }, pick, new Blob(["png"], { type: "image/png" }))).toBe("given");
+    const chip = browserPicksFor(bot.threadId).at(-1)!;
+    expect(chip.picture).toMatch(/^localhost-area-\w+\.png$/);
+    expect(getDraftAttachments(localStorage, draftId).flatMap((each) => ("name" in each ? [each.name] : []))).toContain(chip.picture);
   });
 
   it("both stay in this conversation's message box when /new starts another", () => {
