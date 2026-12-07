@@ -69,8 +69,19 @@ export const APP_THEME_VARIABLES: ReadonlyArray<readonly [string, string]> = [
   ["--shadow-lg", "0 12px 32px rgb(0 0 0 / 0.16)"],
 ];
 
-/** A page that sits in the reply paints on the chat's own ground, not on a card. */
-export const APP_ON_CHAT_VARIABLES: ReadonlyArray<readonly [string, string]> = [["--color-background-primary", "var(--color-app)"]];
+/** A page that sits in the reply paints on the chat's own ground, not on a card: its lines and quiet fills are mixed
+ * against that ground too, so a custom theme whose ground differs from its card keeps them visible. */
+export const APP_ON_CHAT_VARIABLES: ReadonlyArray<readonly [string, string]> = [
+  ["--color-background-primary", "var(--color-app)"],
+  ["--color-background-tertiary", "color-mix(in srgb, var(--color-ink) 7%, var(--color-app))"],
+  ["--color-background-disabled", "color-mix(in srgb, var(--color-ink) 5%, var(--color-app))"],
+  ["--color-border-primary", "color-mix(in srgb, var(--color-ink) 20%, var(--color-app))"],
+  ["--color-border-secondary", "color-mix(in srgb, var(--color-ink) 13%, var(--color-app))"],
+  ["--color-border-tertiary", "color-mix(in srgb, var(--color-ink) 8%, var(--color-app))"],
+  ["--color-border-disabled", "color-mix(in srgb, var(--color-ink) 10%, var(--color-app))"],
+  ["--color-ring-secondary", "color-mix(in srgb, var(--color-ink) 20%, var(--color-app))"],
+  ["--shadow-hairline", "0 0 0 1px color-mix(in srgb, var(--color-ink) 20%, var(--color-app))"],
+];
 
 /** Midnight and Daylight, the skins a dark and a light system get, as `src/styles.css` defines them. */
 export const STOCK_SKIN_TOKENS = {

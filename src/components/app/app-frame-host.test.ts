@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_SAMPLES, MCP_APP_SAMPLES } from "../../../shared/app-samples";
 import { botHtmlDocument, mcpAppDocument, ROOM_CAN } from "../../../shared/app-frame/document";
 import { APP_SELECTION_CHARS } from "../../../shared/app-frame/helper";
-import { APP_FRAME_SANDBOX, createAppIframe, mountAppFrame, trackAppEngagement, type AppFrameAdapter } from "./app-frame-host";
+import { APP_FRAME_SANDBOX, createAppIframe, mountAppFrame, readPageGesture, trackAppEngagement, type AppFrameAdapter } from "./app-frame-host";
 
 const doc = botHtmlDocument({ messageId: "m1", rev: 0, html: APP_SAMPLES.counter!.html });
 
@@ -400,5 +400,16 @@ describe("engagement", () => {
     await tick();
     expect(engagement.engaged()).toBe(false);
     engagement.dispose();
+  });
+});
+
+describe("the page helper's open and escape words", () => {
+  it("are read only as notifications of the helper's own methods", () => {
+    expect(readPageGesture({ jsonrpc: "2.0", method: "mausbot/notifications/open", params: {} })).toBe("open");
+    expect(readPageGesture({ jsonrpc: "2.0", method: "mausbot/notifications/escape", params: {} })).toBe("escape");
+    expect(readPageGesture({ jsonrpc: "2.0", id: 1, method: "mausbot/notifications/open" })).toBeUndefined();
+    expect(readPageGesture({ method: "mausbot/notifications/open" })).toBeUndefined();
+    expect(readPageGesture({ jsonrpc: "2.0", method: "ui/notifications/size-changed" })).toBeUndefined();
+    expect(readPageGesture("open")).toBeUndefined();
   });
 });

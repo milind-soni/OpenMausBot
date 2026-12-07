@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 
 export const APP_POOL_LIMITS = {
   live: 3,
+  /** Pages in the reply keep their own frames: enough that every one in view stays drawn (a screen holds four or five). */
+  liveFit: 8,
   /** A row this close to the viewport counts as visible (px). */
   marginPx: 300,
   /** Only this many of a thread's newest app rows mount by themselves. */
@@ -104,6 +106,8 @@ export function createAppPool(options: { limit?: number; now?: () => number } = 
 }
 
 export const appPool: AppPool = createAppPool();
+/** Pages in the reply, apart from the other apps, so a page in view is never torn down for another. */
+export const fitAppPool: AppPool = createAppPool({ limit: APP_POOL_LIMITS.liveFit });
 
 /** `auto` rows ask for a frame each time they come into view; the others only when the person asks (`open`). */
 export function useAppPoolSlot(args: {

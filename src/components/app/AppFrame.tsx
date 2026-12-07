@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type MutableRefObject } from "react";
 import { useStoreActions } from "@/state/store-select";
+import { subscribeTheme } from "@/lib/theme/runtime";
 import { appVersion, openExternalLink } from "@/lib/app-links";
 
 import type { AppBlockedReason, AppDocument } from "../../../shared/app";
@@ -42,6 +43,14 @@ export interface AppFrameProps {
   onHeading?(heading: boolean | null): void;
   /** Takes the page's message instead of sending it. */
   onDraft?(text: string): void;
+  /** Paints on the chat's ground like a page in the reply, though it fills its container (the page's pane). */
+  onChat?: boolean;
+  /** The frame's document has loaded; `speaks` says whether its View has started talking (and will say its size). */
+  onLoaded?(speaks: () => boolean): void;
+  /** The person clicked the page somewhere that is not one of its own controls: open it bigger. */
+  onOpen?(): void;
+  /** Escape pressed inside the page. */
+  onEscape?(): void;
   /** Why the page's data and state calls can't be answered here (a saved app whose chat is gone): they fail with it. */
   pageRefusal?: string;
 }
@@ -55,6 +64,7 @@ export function AppFrame(props: AppFrameProps) {
   const latest = useRef({ ...props, flushBotPatches });
   latest.current = { ...props, flushBotPatches };
   const { doc, botId, threadId, fill, fit } = props;
+  const onChat = Boolean(fit || props.onChat);
 
   useLayoutEffect(() => {
     const container = box.current;
@@ -67,12 +77,14 @@ export function AppFrame(props: AppFrameProps) {
       doc,
       title: latest.current.title,
       height: latest.current.height,
-      hostContext: appHostContext({ width: container.clientWidth || 600, maxHeight, ...(fit ? { onChat: true } : {}) }),
+      hostContext: appHostContext({ width: container.clientWidth || 600, maxHeight, ...(onChat ? { onChat: true } : {}) }),
       hostVersion: appVersion(),
       ...(import.meta.env?.DEV ? { log: (params: unknown) => console.info("[app]", params) } : {}),
       ...(fill ? { fill: true } : {}),
       onSelection: (selection) => latest.current.onSelection?.(selection),
       onHeading: (heading) => latest.current.onHeading?.(heading),
+      onOpen: () => latest.current.onOpen?.(),
+      onEscape: () => latest.current.onEscape?.(),
       adapter: {
         async callRpc(method, params) {
           const refused = latest.current.pageRefusal;
@@ -102,8 +114,13 @@ export function AppFrame(props: AppFrameProps) {
     });
     latest.current.handle.current = { teardown: () => host.teardown(), iframe: host.iframe };
 
-    const skin = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => host.contextChanged(appThemeContext(undefined, fit)));
-    skin?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin"] });
+    // A skin, or a custom theme worn or edited, restyles the page where it stands.
+    const restyle = () => host.contextChanged(appThemeContext(undefined, onChat));
+    const skin = typeof MutationObserver === "undefined" ? null : new MutationObserver(restyle);
+    skin?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-skin", "data-theme"] });
+    const offTheme = subscribeTheme(restyle);
+    const loaded = () => latest.current.onLoaded?.(() => host.initialized());
+    host.iframe.addEventListener("load", loaded);
     let width = Math.round(container.clientWidth);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const measure = () => {
@@ -122,6 +139,8 @@ export function AppFrame(props: AppFrameProps) {
 
     return () => {
       skin?.disconnect();
+      offTheme();
+      host.iframe.removeEventListener("load", loaded);
       sized?.disconnect();
       window.removeEventListener("resize", later);
       if (timer !== undefined) clearTimeout(timer);
@@ -131,7 +150,7 @@ export function AppFrame(props: AppFrameProps) {
       host.retire();
     };
     // A new document is a new frame; nothing else remounts it.
-  }, [doc, botId, threadId, fill, fit]);
+  }, [doc, botId, threadId, fill, fit, onChat]);
 
   return <div ref={box} data-app-frame-box className={fill ? "h-full w-full" : "w-full"} />;
 }

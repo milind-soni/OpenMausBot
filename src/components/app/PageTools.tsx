@@ -374,8 +374,11 @@ export function PageFullScreen(props: PageToolsProps & {
   /** Text the person selected in the page, to cite it. */
   onSelection?(selection: AppSelection | null): void;
   onDraft?(text: string): void;
+  /** A page from the reply: it keeps the chat's ground here too. */
+  onChat?: boolean;
 }) {
   const { point, close, pane } = props;
+  const escape = () => { if (point.pointing) point.stop(); else close(); };
   const closer = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -402,7 +405,7 @@ export function PageFullScreen(props: PageToolsProps & {
       </div>
       <div className={cn("relative min-h-0 flex-1 bg-app", point.pointing && "ring-2 ring-inset ring-accent/60")}>
         <AppFrame doc={props.doc} botId={props.botId} threadId={props.threadId} title={props.title} height={600} handle={props.handle}
-          onHeight={() => {}} onProblem={() => {}} onTeardownRequested={close} fill
+          onHeight={() => {}} onProblem={() => {}} onTeardownRequested={close} fill onEscape={escape} {...(props.onChat ? { onChat: true } : {})}
           {...(props.onSelection ? { onSelection: props.onSelection } : {})}
           {...(props.onDraft ? { onDraft: props.onDraft } : {})} />
       </div>
