@@ -1087,6 +1087,7 @@
   "voice.pick": "Escolher uma voz",
   "voice.current": "Voz atual do agente",
   "voice.hear": "Ouvir esta voz",
+  "voice.previewVoice": "Ouvir uma amostra de {name}",
   "voice.pickFirst": "Escolha uma voz primeiro",
   "voice.try": "Testar",
   "voice.readReplies": "Ler respostas em voz alta",
