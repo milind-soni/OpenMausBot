@@ -238,16 +238,19 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
    * again, which reads once more unless the retry wait after a failed or unconfirmed read is running. */
   const followUp = async (running: { done: Promise<void>; seen: number }, again: boolean): Promise<void> => {
     await running.done;
-    if (again && running.seen < mtime() && !disposed) return refreshIfEdited(false);
+    if (again && running.seen < mtime() && !disposed) return refreshIfEdited(false, running.seen);
   };
 
-  /** `again`: this call may follow up once on a read that began before the edit. So one list starts at most two reads. */
-  const refreshIfEdited = async (again = true): Promise<void> => {
+  /** `again`: this call may follow up once on a read that began before the edit. So one list starts at most two reads.
+   * `seenBefore`: the mtime that read began with, when this call is its one follow-up. */
+  const refreshIfEdited = async (again = true, seenBefore?: number): Promise<void> => {
     if (disposed) return;
     const edited = mtime();
     if (coveredMtime !== null && edited === coveredMtime) return;
     syncCovered();
-    if (covered !== null && !(edited > covered)) return;
+    // A save dated on the read's own stamp is not after `covered`, and is still newer than the mtime that read began with.
+    const changedSinceRead = seenBefore !== undefined && edited > seenBefore;
+    if (covered !== null && !(edited > covered) && !changedSinceRead) return;
     if (now() < retryAt) return;
     const running = inflight;
     if (running) return followUp(running, again);
@@ -258,13 +261,15 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
       const startupSeen = beganBefore(edited);
       await startupRefreshNow(instance.startupModelRefresh).catch(() => {});
       if (disposed) return;
-      // The start-up read may have saved a newer list.
+      // The start-up read may have saved a newer list. A save during it is newer than `edited`, and the completion
+      // may already be reading that mtime: join that read instead of returning the list it began with.
       syncCovered();
-      if (coveredMtime !== null && mtime() === coveredMtime) return;
-      if (covered !== null && !(edited > covered)) return;
-      if (startupSeen < edited && again) return refreshIfEdited(false);
+      const seenNow = mtime();
       const started = inflight;
       if (started) return followUp(started, again);
+      if (coveredMtime !== null && seenNow === coveredMtime) return;
+      if (covered !== null && !(seenNow > covered)) return;
+      if (startupSeen < seenNow && again) return refreshIfEdited(false);
     }
     if (now() < retryAt) return;
     return followUp(read(mtime()), again);

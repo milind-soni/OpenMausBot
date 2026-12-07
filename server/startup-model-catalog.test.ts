@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "./config.ts";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, SendTurnInput } from "./contracts.ts";
 import { createAcpDriver, type AcpSupport } from "./drivers/acp/core.ts";
+import { modelReadBeganAt } from "./drivers/acp/model-catalog.ts";
 import { createOpenCodeDriver } from "./drivers/acp/opencode-go.ts";
 import { keepOpenCodeModelsFresh } from "./drivers/acp/opencode-model-refresh.ts";
 import { ProviderRegistry } from "./harness/registry.ts";
@@ -460,8 +461,11 @@ describe("startup model catalogs", () => {
       utimesSync(configPath, seen, seen);
       const picker = listed();
       await vi.waitFor(() => expect(calls).toBe(1));
-      // A real save while this list's read is still open: its mtime is after the read began.
-      writeFileSync(configPath, JSON.stringify({ provider: { bailian: { models: { "qwen4-max": {} } } } }));
+      // Dated at the read's own start, the same millisecond a save can land in.
+      const began = modelReadBeganAt(instanceId);
+      expect(began).toEqual(expect.any(Number));
+      utimesSync(configPath, began! / 1000, began! / 1000);
+      expect(Math.abs(statSync(configPath).mtimeMs - began!)).toBeLessThan(1);
       gate.release(CACHED);
       expect((await picker)?.options.map(({ id }) => id)).toContain(modelId);
       expect(calls).toBe(2);
@@ -469,6 +473,60 @@ describe("startup model catalogs", () => {
       expect(calls).toBe(2);
     } finally {
       gate.release(CACHED);
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
+  it("returns a model saved while the start-up read that list is waiting on is still running", async () => {
+    seedBots();
+    const instanceId = "opencode-live-during-startup";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const modelId = "bailian/qwen4-max";
+    const withNew = { default: CACHED.default, options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }] };
+    const startupGate = deferredCatalog();
+    const followGate = deferredCatalog();
+    let calls = 0;
+    const loadCatalog = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return startupGate.promise;
+      if (calls === 2) return followGate.promise;
+      return withNew;
+    });
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-during-startup-"));
+    const registry = new ProviderRegistry([driver]);
+    const releaseFirst = holdUntilFirstEngineRead();
+    let picker: Promise<ModelCatalog | undefined> | undefined;
+    try {
+      const configDir = join(configHome, "opencode");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "opencode.json");
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const newer = checkedAt / 1000 + 2;
+      utimesSync(configPath, newer, newer);
+      await registry.load({ [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } } });
+      const instance = registry.get(instanceId)!;
+      expect(instance.startupModelRefresh).toEqual(expect.any(Promise));
+      instance.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const listed = async () => (await registry.describe({ reuse: { ms: 60_000, changed() {} } })).find((row) => row.instanceId === instanceId)?.models;
+      picker = listed();
+      releaseFirst();
+      await vi.waitFor(() => expect(calls).toBe(1));
+      const began = modelReadBeganAt(instanceId)!;
+      utimesSync(configPath, (began + 5_000) / 1000, (began + 5_000) / 1000);
+      startupGate.release(CACHED);
+      await vi.waitFor(() => expect(calls).toBe(2));
+      expect(await settledSoon(picker)).toBe(false);
+      followGate.release(withNew);
+      expect((await picker)?.options.map(({ id }) => id)).toContain(modelId);
+      expect(calls).toBe(2);
+    } finally {
+      releaseFirst();
+      startupGate.release(CACHED);
+      followGate.release(withNew);
+      await picker?.catch(() => {});
       await registry.disposeAll();
       rmSync(configHome, { recursive: true, force: true });
     }
