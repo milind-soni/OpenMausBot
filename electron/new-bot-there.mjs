@@ -23,10 +23,11 @@ export function createNewBotThere({ open, shown, send, waking = () => false, lat
   let pending = null;
   const drop = () => { if (!pending) return false; cancel(pending.timer); pending = null; return true; };
   return {
-    /** The person picked that place: it opens, and its page is told to make the bot once it has loaded. */
-    async ask(entry) {
+    /** The person picked that place: it opens, and its page is told to make the bot once it has loaded. With another
+     * `channel` (and what it carries), that is what the page is told instead: to open one of its bots, say. */
+    async ask(entry, channel = NEW_BOT_CHANNEL, value = undefined) {
       drop();
-      const mine = { origin: originOf(entry.origin), timer: null };
+      const mine = { origin: originOf(entry.origin), channel, value, timer: null };
       mine.timer = later(() => { if (pending === mine) pending = null; }, NEW_BOT_THERE_WAIT_MS);
       mine.timer?.unref?.();
       pending = mine;
@@ -41,8 +42,9 @@ export function createNewBotThere({ open, shown, send, waking = () => false, lat
     arrived() {
       const at = originOf(shown() ?? "");
       if (!pending || !at || at !== pending.origin) return;
+      const { channel, value } = pending;
       drop();
-      send(NEW_BOT_CHANNEL);
+      if (value === undefined) send(channel); else send(channel, value);
     },
     /** The window's page moved to `url`: anywhere but this app's own screens (loading, waking) or that place, and the
      * click is over. */

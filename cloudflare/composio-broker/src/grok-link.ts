@@ -57,7 +57,8 @@ export async function grokLinkRoute(request: Request, env: Env): Promise<Respons
   const kept = await env.DB.prepare("UPDATE grok_links SET attached_at = ? WHERE key_hash = ?").bind(now, keyHash).run();
   if (!kept.meta.changes) {
     if (env.REGISTRATION_MODE !== "open") return json({ error: "registration is temporarily closed" }, 503);
-    const fingerprint = `${request.headers.get("cf-connecting-ip") ?? "unknown"}|${request.headers.get("user-agent") ?? "unknown"}`;
+    // Only the address: a caller writes its own User-Agent, so a rotating one would mint a fresh bucket per request.
+    const fingerprint = request.headers.get("cf-connecting-ip") ?? "unknown";
     if (!(await env.REGISTRATION_LIMITER.limit({ key: await sha256(fingerprint.slice(0, 512)) })).success) {
       return json({ error: "too many new links" }, 429, { "retry-after": "60" });
     }
