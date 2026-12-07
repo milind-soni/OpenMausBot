@@ -42,6 +42,8 @@ export interface ToolCallContext {
   externalRuntime: boolean;
   // Presentation only: the server still authenticates and scopes every call.
   sharedComputers: boolean;
+  /** features.ownWorkers in a person's own conversation: start_thread takes a reason. */
+  ownWorkers?: boolean;
   client: HarnessClient;
 }
 
@@ -58,6 +60,7 @@ export function toolCallContextFromEnv(env: NodeJS.ProcessEnv): ToolCallContext 
     threadId: env.OMB_THREAD_ID ?? "",
     externalRuntime: env.OMB_EXTERNAL_RUNTIME === "1",
     sharedComputers: profile.sharedComputers,
+    ...(profile.ownWorkers ? { ownWorkers: true } : {}),
     client: harnessClientFromEnv(env),
   };
 }
@@ -180,7 +183,7 @@ function recallWhen(at: unknown, dateOnly: boolean): string {
 export async function callTool(called: string, input: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const { name, arguments: given } = resolveAgentsCall(called, input);
   const args = dropBlankArguments(name, given);
-  const refused = outOfBounds(name, fullInputSchema(name), args);
+  const refused = outOfBounds(name, fullInputSchema(name, context), args);
   if (refused) return { text: refused, isError: true };
   const member = agentsCallMember(name, args);
   const { botId: BOT_ID, threadId: THREAD_ID } = context;
@@ -420,8 +423,12 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}) };
     }
     if (args.report_back === true) body.reportBack = true;
+    if (context.ownWorkers && typeof args.reason === "string" && args.reason.trim()) body.reason = args.reason.trim();
     const r = await api("/api/internal/threads", { method: "POST", body: JSON.stringify(body) });
     if (r.error && r.state !== "failed") return { text: `Couldn't open that thread: ${String(r.error)}`, isError: true };
+    if (r.reportBack === true && typeof r.worker === "string") {
+      return { text: `Opened worker #${String(r.title ?? title)} on yourself on ${r.worker} [thread id: ${String(r.threadId ?? "")}] (assignment id: ${String(r.requestId ?? "unknown")}). It starts when this turn ends and its report resumes you here. Open any other worker you planned now, then end your turn without waiting. When the reports are back, check each decisive claim against its source before you answer.` };
+    }
     if (r.reportBack === true) {
       return { text: `Opened thread #${String(r.title ?? title)} on yourself [thread id: ${String(r.threadId ?? "")}]. It starts when this turn ends, and its result comes back to this conversation and resumes you automatically (assignment id: ${String(r.requestId ?? "unknown")}). Mention it to the person as #${String(r.title ?? title)} and finish your turn; do not check or wait for it in this turn. To steer it or send it a follow-up, while it runs or after, use coordinate_bots with bot_ids ["${BOT_ID}"] and thread "${String(r.threadId ?? "")}".` };
     }

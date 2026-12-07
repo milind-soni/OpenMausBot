@@ -27,6 +27,7 @@ import { MAUSBOT_TOOL_DEFINITIONS } from "./agents-mausbot-tools.ts";
 import { PERSON_TOOL_DEFINITIONS } from "./agents-person-tools.ts";
 import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./agents-research-tools.ts";
 import { SHARE_TOOL_DEFINITIONS } from "./agents-share-tool.ts";
+import { ownWorkerStartThread, WORKER_REFUSED_TOOLS } from "./agents-own-workers.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
 import { advertisedSchema } from "./agents-schema.ts"; import { withoutToolsOff } from "./agents-tool-groups.ts";
 export { catalogProfileFromEnv, type CatalogProfile } from "./agents-catalog-profile.ts";
@@ -876,14 +877,18 @@ export function availableTools(profile: CatalogProfile) {
         ? { ...tool, inputSchema: { ...tool.inputSchema, properties: { surface: NO_LOCAL_VM_SURFACE } } }
         : tool)
       : tools;
-  return placed.map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.inputSchema, tool.description) }));
+  const listed = profile.ownWorkerThread ? placed.filter((tool) => !WORKER_REFUSED_TOOLS.has(tool.name))
+    : profile.ownWorkers ? placed.map((tool) => tool.name === "start_thread" ? ownWorkerStartThread(tool) : tool) : placed;
+  return listed.map((tool) => ({ ...tool, inputSchema: advertisedSchema(tool.inputSchema, tool.description) }));
 }
 
 const FULL_INPUT_SCHEMAS = new Map<string, unknown>([...TOOL_DEFINITIONS, ...MAUSBOT_TOOL_DEFINITIONS].map((tool) => [tool.name, tool.inputSchema]));
 
+const OWN_WORKER_INPUT_SCHEMA = ownWorkerStartThread(TOOL_DEFINITIONS.find((tool) => tool.name === "start_thread")!).inputSchema;
+
 /** A tool's input schema as the catalog writes it, before tools/list leaves anything out: what every call is held to. */
-export function fullInputSchema(name: string): unknown {
-  return FULL_INPUT_SCHEMAS.get(name);
+export function fullInputSchema(name: string, profile?: Pick<CatalogProfile, "ownWorkers">): unknown {
+  return name === "start_thread" && profile?.ownWorkers ? OWN_WORKER_INPUT_SCHEMA : FULL_INPUT_SCHEMAS.get(name);
 }
 
 function catalogTools(profile: CatalogProfile) {

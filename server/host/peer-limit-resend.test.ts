@@ -110,6 +110,11 @@ describe("peer limit resend", () => {
       resend.ended(failed, "gen-1", false);
       expect(resend.hold("gen-1", { ok: false, text: "limit" }), JSON.stringify(opts)).toBe(tracked);
     }
+    const helper = { id: "helper", threadId: "t1", modelSelection: { instanceId: "claude", model: "opus" } };
+    const worker = fixture([ask, failure], { store: { botByThread: () => helper, projectBotForTask: () => helper, taskByThread: () => ({ cwd: "/work", ownWorker: true }), activePath: () => [ask, failure], appendMessage: () => undefined, switchTaskModel: vi.fn() } } as never);
+    worker.resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: { coordination: { id: "child" } }, userMessage: ask });
+    worker.resend.ended(worker.failed, "gen-1", false);
+    expect(worker.resend.hold("gen-1", { ok: false, text: "limit" }), "a worker its bot opened on a model it picked").toBe(false);
     const guest = fixture([ask, failure], { guest: () => true });
     guest.resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "x", opts: peerOpts, userMessage: ask });
     guest.resend.ended(guest.failed, "gen-1", false);

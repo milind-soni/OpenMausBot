@@ -227,6 +227,30 @@ describe("Runtime: one tree, one lane", () => {
     invariants(w);
   });
 
+  it.each([
+    { depth: 2, requests: 10, refused: "Assignment depth limit" },
+    { depth: 4, requests: 2, refused: "Request budget exhausted" },
+  ])("uses the original limits for a worker's own worker ($refused)", ({ depth, requests, refused }) => {
+    const w = world(() => "hold", { depth, requests });
+    const root = w.runtime.begin(beginReq());
+    const open = (parent: Assignment, threadId: string) => w.runtime.enqueue(toBot("chief", parent.id, threadId, {
+      requester: { kind: "bot_turn", botId: "chief", threadId: parent.assignee.destination.threadId },
+      assignee: { botId: "chief", destination: { kind: "work_thread", threadId } },
+      ownThread: true, worker: true,
+    }));
+    const worker = ok(open(root, "worker"));
+    w.runtime.tick();
+    const child = ok(open(worker, "subworker"));
+    w.runtime.tick();
+
+    expect(child).toMatchObject({ parentId: worker.id, rootId: root.id, depth: 2, origin: root.origin });
+    expect(w.store.get(root.id)?.budgets?.requests).toBe(2);
+    expect(open(child, root.assignee.destination.threadId)).toMatchObject({ ok: false, reason: expect.stringContaining("ancestor") });
+    expect(open(child, "extra worker")).toMatchObject({ ok: false, reason: expect.stringContaining(refused) });
+    expect(w.store.all()).toHaveLength(3);
+    invariants(w);
+  });
+
   it("renews the root's budgets on progress, and never refuses the owed resume turn", async () => {
     const w = world(undefined, { requests: 2, executions: 2 });
     const root = w.runtime.begin(beginReq());

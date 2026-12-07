@@ -6,7 +6,7 @@ import { hostFaultOf, retryCannotFix } from "../host-fault.ts";
 import { composeEnvelope } from "./envelope.ts";
 import { assignmentLevel } from "./level.ts";
 import type { RuntimeStore } from "./store.ts";
-import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
+import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, restartNote, waitsOnAncestor, wakeOwner } from "./tree.ts";
 import { DEFAULT_LIMITS, STOPPED_BEFORE_RESUME, STOPPED_BEFORE_START, STOPPED_BY_USER, STOPPED_WITH_REQUEST, type Answerer, type Assignment, type Assignee, type Clock, type EndResult, type EnqueueRequest, type EnqueueResult, type EnvelopeNames,
   type EventKind, type InboxItem, type InboxKind, type Level, type Limits, type LiveEdge, type Origin, type Outcome, type Owner,
   type Reply, type Requester, type RunInput, type RunResult, type StatusView, type TurnRunner } from "./types.ts";
@@ -233,11 +233,10 @@ export class Runtime {
     const root = lineage[0];
     const target = req.assignee;
     let sameCall = false;
-    const ancestors = ownThread(lineage, target, req.ownThread) ? lineage.slice(0, -1) : lineage;
     // Work that would wait on an ancestor's completion closes the wait cycle the delegation already opened; a reply
     // that cannot wait on it (none, poll) cannot, so an ancestor may take it.
-    if (!answersSender(parent, mode, { botId: target.botId, ...target.destination }) && reply === "resume" && ancestors.some(a => a.assignee.botId === target.botId &&
-      (!a.assignee.destination.groupId || !target.destination.groupId || a.assignee.destination.groupId === target.destination.groupId))) {
+    if (!answersSender(parent, mode, { botId: target.botId, ...target.destination }) && reply === "resume" &&
+      waitsOnAncestor(lineage, target, !ownThread(lineage, target, req.ownThread) ? "none" : req.worker ? "chain" : "requester")) {
       return refuse("Cannot assign work back to an ancestor; results return automatically");
     }
     if (parent) {

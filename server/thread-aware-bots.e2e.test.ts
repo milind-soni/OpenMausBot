@@ -417,6 +417,9 @@ describe("start_thread on another model, reporting back", () => {
       const unknown = await api("POST", "/api/internal/threads",
         { title: "Review", message: "go", modelSelection: { instanceId: "gated", model: "no-such-model" }, reportBack: true }, token);
       expect([unknown.status, unknown.body.error]).toEqual([400, 'model "no-such-model" is not offered by instance "gated"']);
+      const reasoned = await api("POST", "/api/internal/threads", { title: "Review", message: "go", modelSelection: opus, reportBack: true, reason: "A stronger model." }, token);
+      expect([reasoned.status, reasoned.body.error]).toEqual([400, "reason is not taken here. Leave it out."]);
+      expect(dumpOf(pm.threadId)?.mcpConfig?.mcpServers?.agents?.env?.OMB_OWN_WORKERS).toBeUndefined();
       expect((await botState(pm.id)).tasks).toHaveLength(1);
 
       const opened = await api("POST", "/api/internal/threads",
@@ -442,6 +445,109 @@ describe("start_thread on another model, reporting back", () => {
       await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
       expect((await botState(pm.id)).modelSelection).toMatchObject({ model: "claude-sonnet-5" });
     } finally {
+      await cleanup([pm.id]);
+    }
+  }, 60_000);
+
+  it("with ownWorkers on, opens two workers on the models it picks at once, each row saying why, and resumes the opener with both", async () => {
+    expect((await api("PATCH", "/api/config", { features: { ownWorkers: true } })).status).toBe(200);
+    const pm = await createBot("Pam", "gated");
+    const opus = { instanceId: "gated", model: "claude-opus-5" };
+    try {
+      const token = await heldTurn(pm, "Reconcile the two logs and resolve the addendum, then give me one answer.");
+      expect(dumpOf(pm.threadId)?.mcpConfig?.mcpServers?.agents?.env?.OMB_OWN_WORKERS).toBe("1");
+      const refused = [];
+      for (const body of [
+        { title: "Logs", message: "Count.", modelSelection: opus, reason: "A stronger model." },
+        { title: "Logs", message: "Count.", reportBack: true, reason: "A stronger model." },
+        { title: "Logs", message: "Count.", modelSelection: opus, reportBack: true, reason: "x".repeat(141) },
+      ]) refused.push(await api("POST", "/api/internal/threads", body, token));
+      expect(refused.map((response) => [response.status, response.body.error])).toEqual([
+        [400, "A worker with a reason needs report_back true, so its report comes back to you."],
+        [400, "A worker with a reason needs model_selection exactly as list_models gives it."],
+        [400, "reason takes at most 140 characters (it has 141)."],
+      ]);
+      expect((await botState(pm.id)).tasks).toHaveLength(1);
+
+      const logs = await proxyCall(pm.threadId, "start_thread", { title: "Logs", message: "Count the mismatches. [[gate:own-w-logs]]",
+        model_selection: { instanceId: "gated", model: "claude-sonnet-5" }, report_back: true, reason: "The same model fits a plain count." });
+      expect(logs.content[0].text).toMatch(/^Opened worker #Logs on yourself on Gated fixture · .+ \[thread id: .+\] \(assignment id: .+\)\. It starts when this turn ends .+ Open any other worker you planned now, then end your turn without waiting\./);
+      const clause = await proxyCall(pm.threadId, "start_thread", { title: "Addendum", message: "Resolve the exception. [[gate:own-w-clause]]",
+        model_selection: opus, report_back: true, reason: "A stronger model for an independent reading." });
+      expect(clause.isError).toBeFalsy();
+      const rows = (await messages(pm.threadId)).filter((message) => message.threadRef && message.tool?.output);
+      expect(rows.map((message) => [message.threadRef.title, message.tool.name, message.tool.output, Boolean(message.handoff)])).toEqual([
+        ["Logs", "Opened thread #Logs", expect.stringMatching(/^Gated fixture · .+: The same model fits a plain count\.$/), true],
+        ["Addendum", "Opened thread #Addendum", expect.stringMatching(/^Gated fixture · .+: A stronger model for an independent reading\.$/), true],
+      ]);
+      const workers = rows.map((message) => message.threadRef.threadId as string);
+      expect(await taskOf(pm.id, workers[1]!)).toMatchObject({ modelSelection: opus });
+      expect((await taskOf(pm.id, workers[1]!)).ownWorker).toBeUndefined();
+
+      release(pm.threadId);
+      const statuses = () => workers.map((threadId) => handoffs().find((node) => node.threadId === threadId)?.status);
+      await expect.poll(statuses, { timeout: 15_000 }).toEqual(["running", "running"]);
+      await expect.poll(() => dumpOf("own-w-logs")?.argv?.join(" ") ?? "", { timeout: 15_000 }).toContain("claude-sonnet-5");
+      await expect.poll(() => dumpOf("own-w-clause")?.argv?.join(" ") ?? "", { timeout: 15_000 }).toContain("claude-opus-5");
+      expect(statuses()).toEqual(["running", "running"]);
+      expect(dumpOf("own-w-clause")?.mcpConfig?.mcpServers?.agents?.env?.OMB_OWN_WORKERS).toBe("1");
+      const received = JSON.stringify(dumpOf("own-w-logs")) + JSON.stringify(promptsOf("own-w-logs"));
+      expect(received).not.toContain("resolve the addendum");
+      expect(received).not.toContain("Your recent work");
+      expect(received).toContain("Your brief below is the whole of this task");
+      expect(received).toContain("You may split this brief across workers of your own (start_thread with report_back) and answer their questions; hand nothing to anyone else. Ask the user nothing");
+      expect(dumpOf("own-w-logs")?.mcpConfig?.mcpServers?.agents?.env).toMatchObject({ OMB_OWN_WORKERS: "1" });
+      expect(dumpOf("own-w-logs")?.mcpConfig?.mcpServers?.agents?.env).not.toHaveProperty("OMB_OWN_WORKER_THREAD");
+      const workerToken = await liveToken("own-w-logs");
+      const handOn = await api("POST", "/api/internal/coordinate-bots", { botIds: [pm.id], message: "Get a second opinion on the addendum." }, workerToken);
+      const unreported = await api("POST", "/api/internal/threads", { title: "Addendum", message: "Review it." }, workerToken);
+      expect([handOn, unreported].map((response) => [response.status, response.body.error])).toEqual([
+        [403, "You are a coordinator: open your own workers with start_thread and report_back, and answer them or send them follow-ups with coordinate_bots on their thread. Hand nothing else on."],
+        [403, "You are a coordinator: open your own workers with start_thread and report_back, and answer them or send them follow-ups with coordinate_bots on their thread. Hand nothing else on."],
+      ]);
+      expect(statuses()).toEqual(["running", "running"]);
+      release("own-w-logs");
+      release("own-w-clause");
+      await expect.poll(statuses, { timeout: 15_000 }).toEqual(["completed", "completed"]);
+      const resumed = () => ["own-w-logs", "own-w-clause"].flatMap((key) => promptsOf(key).slice(1)).map((line) => String(line.message.content)).join(" ");
+      await expect.poll(resumed, { timeout: 15_000 }).toMatch(/your thread #Addendum, on claude-opus-5\) \(bot\) · report on assignment .+: done/);
+      expect(resumed()).toMatch(/Your downstream room requests have settled[\s\S]+your thread #Logs\) \(bot\) · report on assignment .+: done[\s\S]+your thread #Addendum, on claude-opus-5\) \(bot\) · report on assignment .+: done/);
+      await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
+    } finally {
+      await api("PATCH", "/api/config", { features: { ownWorkers: false } });
+      await cleanup([pm.id]);
+    }
+  }, 60_000);
+
+  it("with ownWorkers on, a worker that waits for a free slot starts as a worker, on the model it was given", async () => {
+    expect((await api("PATCH", "/api/config", { features: { ownWorkers: true } })).status).toBe(200);
+    expect((await api("PUT", "/api/config", { threads: { maxConcurrentPerBot: 1 } })).status).toBe(200);
+    const pm = await createBot("Pam", "gated");
+    const opus = { instanceId: "gated", model: "claude-opus-5" };
+    try {
+      await heldTurn(pm, "Count each of the two logs on its own.");
+      const opened = [];
+      for (const [title, gate, model_selection] of [["First", "own-q-first", { instanceId: "gated", model: "claude-sonnet-5" }], ["Second", "own-q-second", opus]] as const) {
+        opened.push(await proxyCall(pm.threadId, "start_thread", { title, message: `Count the ${title.toLowerCase()} log. [[gate:${gate}]]`, model_selection, report_back: true, reason: "One log per worker." }));
+      }
+      expect(opened.map((result) => Boolean(result.isError))).toEqual([false, false]);
+      const workers = (await messages(pm.threadId)).filter((message) => message.threadRef && message.tool?.output).map((message) => message.threadRef.threadId as string);
+      expect(workers).toHaveLength(2);
+      const statuses = () => workers.map((threadId) => handoffs().find((node) => node.threadId === threadId)?.status);
+
+      release(pm.threadId);
+      await expect.poll(statuses, { timeout: 15_000 }).toEqual(["running", "queued"]);
+      expect(dumpOf("own-q-second")).toBeUndefined();
+      release("own-q-first");
+      await expect.poll(() => dumpOf("own-q-second")?.argv?.join(" ") ?? "", { timeout: 15_000 }).toContain("claude-opus-5");
+      expect(dumpOf("own-q-second")?.mcpConfig?.mcpServers?.agents?.env).toMatchObject({ OMB_OWN_WORKERS: "1" });
+      expect(JSON.stringify(promptsOf("own-q-second"))).toContain("Your brief below is the whole of this task");
+      release("own-q-second");
+      await expect.poll(statuses, { timeout: 15_000 }).toEqual(["completed", "completed"]);
+      await expect.poll(async () => (await botState(pm.id))?.busy, { timeout: 15_000 }).toBe(false);
+    } finally {
+      await api("PUT", "/api/config", { threads: { maxConcurrentPerBot: 2 } });
+      await api("PATCH", "/api/config", { features: { ownWorkers: false } });
       await cleanup([pm.id]);
     }
   }, 60_000);

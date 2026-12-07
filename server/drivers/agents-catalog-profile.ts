@@ -1,4 +1,5 @@
 import { toolsOffFromEnv, type ToolGroup } from "../../shared/tool-groups.ts";
+import { OWN_WORKER_THREAD_ENV, OWN_WORKERS_ENV } from "./agents-own-workers.ts";
 
 // The OMB_* switches the harness gives the agents proxy, read into the profile agents-catalog.ts lists tools for.
 
@@ -49,6 +50,10 @@ export interface CatalogProfile {
   appHosting?: boolean;
   /** The tool groups this bot's person turned off: none of their tools is mounted. */
   toolsOff?: readonly ToolGroup[];
+  /** features.ownWorkers in a person's own conversation: start_thread carries the worker rule and takes a reason. Absent means off. */
+  ownWorkers?: boolean;
+  /** A worker a bot opened on itself with a reason: start_thread and coordinate_bots, which it is refused, are left out. Absent means not one. */
+  ownWorkerThread?: boolean;
 }
 
 /** Everything is off unless the harness says "1". */
@@ -77,5 +82,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     meetings: env.OMB_MEETINGS === "1",
     appHosting: env.OMB_APP_HOSTING === "1",
     toolsOff: toolsOffFromEnv(env.OMB_TOOLS_OFF),
+    ...(env[OWN_WORKERS_ENV] === "1" ? { ownWorkers: true } : {}),
+    ...(env[OWN_WORKER_THREAD_ENV] === "1" ? { ownWorkerThread: true } : {}),
   };
 }

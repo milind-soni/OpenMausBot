@@ -104,7 +104,7 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
   function track(turn: Omit<PeerTurn<Opts>, "since">): void {
     const { opts } = turn;
     if (opts.peerLimitResent || opts.computerSelectionContinuation || opts.goalRunId || opts.automationSource || opts.compactOnly
-      || opts.coordination?.resumed || deps.guest(turn.threadId)) return;
+      || opts.coordination?.resumed || deps.guest(turn.threadId) || deps.store.taskByThread(turn.botId, turn.threadId)?.ownWorker) return;
     if (opts.coordination ? !deps.handedOff(opts.coordination.id) : opts.cardContinuation || !(opts.peerAsk ?? turn.userMessage.peerAsk)) return;
     running.set(turn.threadId, { ...turn, since: Date.now() });
     unbound.delete(turn.threadId);

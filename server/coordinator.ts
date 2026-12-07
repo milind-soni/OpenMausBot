@@ -27,7 +27,7 @@ export type CoordinateBotsCall = {
   /** Files that travel with the work, already in the attachment store (server/host/handoff-files.ts). */
   files?: readonly PassedFile[];
   /** start_thread's report_back: the one target is the sender's own new thread, run on this model. */
-  ownThread?: { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
+  ownThread?: { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel; worker?: true };
   /** coordinate_bots thread "new": the thread it opens is this one hand-off's, so it closes once the result is back. */
   oneShot?: true;
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */
@@ -100,6 +100,8 @@ export interface HostTurnResult {
   cards?: { question: string; ids: string[] };
   /** The question it ends on stayed in one person's private chat: only that person can answer it. */
   privateQuestion?: boolean;
+  /** A worker's turn (features.ownWorkers): its requester decides any question at any level, except what only the person can give. */
+  requesterDecides?: true;
   /** An approval this turn asked for went unanswered: handed-off work a person started parks on this question. Never a grant. */
   approvalAsk?: string;
   /** The host's stall watchdog stopped the turn, including a room turn a stall ended during setup, before it had an
@@ -125,6 +127,8 @@ export interface HandoffOptions {
   doneWhen?: string;
   /** The target is a new thread of the requester's own bot (start_thread with report_back). */
   ownThread?: boolean;
+  /** With ownThread: a worker opening its own worker (features.ownWorkers). */
+  worker?: true;
 }
 
 export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;

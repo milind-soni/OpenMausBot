@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { BeginTurnRequest, ComposedTurn, CoordinatorHost, HandoffLimit, HandoffOpener, HandoffOptions, HandoffView, HostTurnResult } from "./coordinator.ts";
 import type { RoomAddress } from "./coordinator.ts";
-import { needsInputQuestion, RuntimeCoordinator, view } from "./runtime-coordinator.ts";
+import { handoffReply, needsInputQuestion, RuntimeCoordinator, view, workerQuestion } from "./runtime-coordinator.ts";
 import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/types.ts";
 import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
@@ -193,6 +193,32 @@ describe("needsInputQuestion", () => {
     expect(needsInputQuestion("Imported all 8 guides.\nNEEDS INPUT: 无\nDefault: 结单")).toBeUndefined();
     expect(needsInputQuestion("NEEDS INPUT: None of the regions work; which one should I try?")).toBe("None of the regions work; which one should I try?");
     expect(needsInputQuestion("NEEDS INPUT: 无法登录，用哪个账号？")).toBe("无法登录，用哪个账号？");
+  });
+});
+
+/** Claude Sonnet 5.5's reply as a worker (features.ownWorkers), live, 7 Dec 2026: the question sits above its findings. */
+const LIVE_WORKER_REPLY = "The only data I can find is a bank export and a receipts file. Neither has a tax column, a state or a tax rate, so I can't run the check.\n\nNEEDS INPUT: Which state did the sales come from, and where is the ledger that shows the sales tax rate applied?\n\nWhat I found:\n- `march-bank-export.csv` has `reference` and `amount_usd` columns.\n- `march-receipts.csv` has `receipt` and `amount_usd` columns.\n- Neither file has a tax rate, a tax amount, a pre-tax subtotal or a state, so I can't work out what rate was applied.\n\nI did not look up or assume a rate. The correct rate depends on the state, and possibly the county or city.\n\nDefault: if the ledger is missing, I'd need a file with pre-tax and tax amounts per sale, or a stated rate.";
+
+describe("workerQuestion", () => {
+  it("reads a worker's question wherever its NEEDS INPUT line stands, with the last Default after it", () => {
+    expect(needsInputQuestion(LIVE_WORKER_REPLY)).toBeUndefined();
+    expect(workerQuestion(LIVE_WORKER_REPLY)).toBe("Which state did the sales come from, and where is the ledger that shows the sales tax rate applied?\nDefault: if the ledger is missing, I'd need a file with pre-tax and tax amounts per sale, or a stated rate.");
+    expect(workerQuestion("Checked the files.\n\n**NEEDS INPUT:** Which state?\n\nDetails below.\n\n**Default:** California")).toBe("Which state?\nDefault: California");
+    expect(workerQuestion("NEEDS INPUT — Which state?\nMore notes.")).toBe("Which state?");
+    expect(workerQuestion("Did the first half.\nNEEDS INPUT: Which account should I use?")).toBe("Which account should I use?");
+  });
+
+  it("reads a worker's question that stands past the cut a long reply gets", () => {
+    const reply = handoffReply(`${"- A finding.\n".repeat(1_200)}\nNEEDS INPUT: Which state?\n\nWhat I found:\n- More findings.\n\nDefault: California`);
+    expect(reply.text.length).toBeLessThanOrEqual(12_000);
+    expect(reply.question).toBeNull();
+    expect(workerQuestion(reply.text)).toBe("Which state?\nDefault: California");
+  });
+
+  it("reads nothing from a worker that asks nothing", () => {
+    for (const text of ["Done: 7.25% is right.", "The brief said NEEDS INPUT: only if stuck. Done.", "> NEEDS INPUT: quoted\nDone.", "NEEDS INPUT: none\nAll done.", "**NEEDS INPUT:**\nDone."]) {
+      expect(workerQuestion(text), text).toBeUndefined();
+    }
   });
 });
 
@@ -415,13 +441,13 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     await w.host.release(awaited.node.id, { ok: true, text: "done" });
   });
 
-  it("lets a bot hand work to a new thread of its own only as an own thread, and every other way back stays refused", async () => {
+  it("lets a bot hand work to a new thread of its own only as an own thread, a worker open its own, and every other way back stays refused", async () => {
     const helping: Script = (node) => node.threadId.startsWith("chief-helper") || node.botId === "builder" ? "hold" : undefined;
     const w = world(helping);
     const helper: RoomAddress = { botId: "chief", threadId: "chief-helper-1" };
-    const own = (source: RoomAddress, parentId: string | undefined, target: RoomAddress, text = "Review the diff") => {
+    const own = (source: RoomAddress, parentId: string | undefined, target: RoomAddress, text = "Review the diff", worker = true) => {
       if (!parentId) begun(w, source, "gen-1");
-      return w.coordinator.enqueue(source, "gen-1", parentId, target, text, { ownThread: true });
+      return w.coordinator.enqueue(source, "gen-1", parentId, target, text, { ownThread: true, ...(worker ? { worker: true as const } : {}) });
     };
     expect(() => send(w, chief, "gen-1", undefined, helper, "Review the diff")).toThrow("Cannot assign work back to an ancestor; results return automatically");
     expect(() => own(chief, undefined, chief)).toThrow(/back to an ancestor/);
@@ -429,13 +455,21 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     send(w, chief, "gen-1", undefined, builder, "Build it");
     const first = own(chief, undefined, helper);
     expect(first).toMatchObject({ duplicate: false, node: { botId: "chief", threadId: "chief-helper-1", parentId: "gen-1", status: "queued" } });
-    expect(own(chief, undefined, { botId: "chief", threadId: "chief-helper-2" }).duplicate).toBe(false);
+    const sibling = { botId: "chief", threadId: "chief-helper-2" };
+    const second = own(chief, undefined, sibling, "Review the docs").node;
     w.coordinator.tick();
-    expect(() => own(helper, first.node.id, { botId: "chief", threadId: "chief-helper-3" })).toThrow(/back to an ancestor/);
+    expect(() => own(helper, first.node.id, { botId: "chief", threadId: "chief-helper-3" }, "Review the diff", false)).toThrow(/back to an ancestor/);
+    const nested = own(helper, first.node.id, { botId: "chief", threadId: "chief-helper-3" }).node;
+    expect(nested).toMatchObject({ rootId: "gen-1", parentId: first.node.id });
+    expect(() => own(helper, first.node.id, chief)).toThrow(/back to an ancestor/);
     const work = w.coordinator.children("gen-1").find(child => child.botId === "builder")!;
     expect(() => own(builder, work.id, { botId: "chief", threadId: "chief-helper-4" })).toThrow(/back to an ancestor/);
-    await w.host.release(first.node.id, { ok: true, text: "Looks right" });
-    expect(own(chief, undefined, { botId: "chief", threadId: "chief-helper-5" }).duplicate).toBe(false);
+    expect(w.coordinator.stopHandoff(first.node.id)).toBe("stopped");
+    expect(w.coordinator.node(nested.id)?.status).toBe("cancelled");
+    expect(w.coordinator.node(second.id)?.status).toBe("running");
+    expect(() => own(chief, undefined, { botId: "chief", threadId: "chief-helper-5" })).toThrow(/stopped/);
+    expect(own(sibling, second.id, { botId: "chief", threadId: "chief-helper-6" }).node.parentId).toBe(second.id);
+    await w.host.release(second.id, { ok: true, text: "Looks right" });
   });
 
   it("refuses a second assignment to a teammate that completed one, unless it is rework", async () => {

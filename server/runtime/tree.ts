@@ -90,6 +90,16 @@ export function ownThread(lineage: readonly Assignment[], target: Assignee, aske
     && target.destination.kind === "work_thread" && !lineage.some(a => a.assignee.destination.threadId === target.destination.threadId);
 }
 
+/** Whether work for `target` would wait on one of its own ancestors. A bot's own new thread passes over the turn that
+ * asked for it ("requester"); a worker's (features.ownWorkers) passes over every direct thread of that bot at the end of
+ * the chain ("chain"), so a worker can open its own, but never reaches work above it that another bot handed on. */
+export function waitsOnAncestor(lineage: readonly Assignment[], target: Assignee, passed: "none" | "requester" | "chain"): boolean {
+  const end = passed === "chain" ? lineage.findLastIndex(a => a.assignee.botId !== target.botId || a.assignee.destination.groupId !== undefined) + 1
+    : passed === "requester" ? lineage.length - 1 : lineage.length;
+  return lineage.slice(0, end).some(a => a.assignee.botId === target.botId &&
+    (!a.assignee.destination.groupId || !target.destination.groupId || a.assignee.destination.groupId === target.destination.groupId));
+}
+
 export function path(store: RuntimeStore, n: Assignment): Assignment[] {
   const out: Assignment[] = [];
   const seen = new Set<string>();

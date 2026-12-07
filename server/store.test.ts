@@ -434,6 +434,17 @@ describe("Store", () => {
     expect(saved[0].tasks[0]).toMatchObject({ surface: "local", surfaceSource: "user" });
   });
 
+  it("keeps a worker's mark server-private and through a restart", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({}, { seedMessages: false });
+    const worker = store.createTask(bot.id, "Logs", false)!;
+    store.patchTask(bot.id, worker.threadId, { ownWorker: true });
+    const reloaded = new Store(selection);
+    expect(reloaded.taskByThread(bot.id, worker.threadId)?.ownWorker).toBe(true);
+    expect(reloaded.taskByThread(bot.id, bot.threadId)).not.toHaveProperty("ownWorker");
+    expect(toWireTask(reloaded.taskByThread(bot.id, worker.threadId)!, selection())).not.toHaveProperty("ownWorker");
+  });
+
   it("clears only auto surface pins that conflict with a Works on change", () => {
     const store = new Store(selection);
     const bot = store.createBot({}, { seedMessages: false });

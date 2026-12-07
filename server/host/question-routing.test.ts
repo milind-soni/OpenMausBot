@@ -14,8 +14,8 @@ function world(options: { live?: string[]; privateTo?: string; steers?: boolean;
   const threads = new Map<string, Message[]>();
   let ids = 0;
   const rows = (threadId: string) => threads.get(threadId) ?? [];
-  const tasks: Record<string, Array<{ threadId: string; title: string; activity?: string; archivedAt?: number; openedBy?: { botId: string } }>> = { dachs: [
-    { threadId: "work", title: "Fix" }, { threadId: "other-work", title: "Other" },
+  const tasks: Record<string, Array<{ threadId: string; title: string; activity?: string; archivedAt?: number; openedBy?: { botId: string }; ownWorker?: true }>> = { dachs: [
+    { threadId: "work", title: "Fix" }, { threadId: "worker", title: "Logs", ownWorker: true }, { threadId: "other-work", title: "Other" },
     // The person's own chats with Dachs, one archived, and a thread Fuchs opened on Dachs.
     { threadId: "chat", title: "Dachs", activity: "waiting-on-you" }, { threadId: "old-chat", title: "Old", activity: "waiting-on-you", archivedAt: 1 },
     { threadId: "chief-work", title: "Chief", activity: "waiting-on-you", openedBy: { botId: "fuchs" } }] };
@@ -79,6 +79,23 @@ describe("at Full access a question asked with an ask tool", () => {
     expect(w.routing.notAsked({ botId: "dachs", threadId: "work", level: "full", question: "CSV or Excel?" }))
       .toBe("Not asked: at this level nobody is interrupted. Take the sensible default yourself, carry on, and say in one plain line what you chose. "
         + "If you truly cannot choose, end your turn with NEEDS INPUT:, the question and Default: your pick, and @Fuchs decides.");
+  });
+
+  it("never reaches the person from a bot's own worker, at any level: the question goes back to its requester", () => {
+    const w = world();
+    w.node({ status: "running", threadId: "worker", origin: { kind: "user", request: "Check the logs and get a second opinion" } });
+    for (const level of ["full", "auto", "ask"] as const) {
+      for (const question of ["Skip the second opinion, or wait for another model?", "Please sign in to the bank portal"]) {
+        expect(w.routing.notAsked({ botId: "dachs", threadId: "worker", level, question }))
+          .toBe("Not asked: you are a worker, and only @Dachs answers you. End your turn with `NEEDS INPUT:` and the question, then `Default:` your pick; @Dachs answers and you carry on here.");
+      }
+    }
+  });
+
+  it("reaches the person from a worker thread they write in themselves, where no requester waits", () => {
+    const w = world();
+    w.node({ status: "running", threadId: "worker", parentId: undefined, origin: { kind: "user", request: "One more thing about the logs" } });
+    expect(w.routing.notAsked({ botId: "dachs", threadId: "worker", level: "ask", question: "Skip the second opinion, or wait for another model?" })).toBeUndefined();
   });
 
   it("still reaches the person when only they can give it, below Full access, in their own chat, in work an outside event started, and in work in their private chat", () => {

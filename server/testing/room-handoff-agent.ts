@@ -218,8 +218,14 @@ export async function runRoomHandoffAgent(argv: string[], planPath: string, prom
       evidence.push(await call("tools/list"));
       evidence.push(await call("tools/call", { name: "list_room_targets", arguments: {} }));
       // `server` names another server the turn mounted ("browser", or a person's own MCP server); `capture` { name: regex }
-      // keeps the first group of the result for later steps' `{{name}}`; `delayMs` waits that long before the step.
+      // keeps the first group of the result for later steps' `{{name}}`; `delayMs` waits that long before the step. An entry's
+      // `captureTurn` { name: regex } does the same with the turn's own text.
       const captured: Record<string, string> = {};
+      for (const [name, pattern] of Object.entries((plan.captureTurn ?? {}) as Record<string, string>)) {
+        const found = new RegExp(pattern).exec(own)?.[1];
+        if (!found) throw new Error(`Scripted turn capture ${name} found nothing in: ${own.slice(0, 300)}`);
+        captured[name] = found;
+      }
       for (const step of steps) {
         if (typeof step.delayMs === "number") await new Promise((resolve) => setTimeout(resolve, step.delayMs));
         const inProcess = step.server !== undefined && sdk?.sdkServers.includes(step.server) === true;

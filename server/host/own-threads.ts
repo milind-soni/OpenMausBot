@@ -9,7 +9,7 @@ import type { EngineHint } from "./engine-hints.ts";
 import { createSpawnLevel, type SpawnLevelDeps } from "./spawn-level.ts";
 
 type Placed = { botId: string; threadId: string; groupId?: string };
-type Node = Omit<Placed, "threadId"> & { parentId?: string };
+type Node = Placed & { parentId?: string };
 
 export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "mayRaise" | "bridged"> & {
   store: Pick<Store, "bot" | "taskByThread" | "projectBotForTask">;
@@ -23,6 +23,8 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
   modelName(selection: ModelSelection): string;
   /** Why an engine can't run now and how the person connects it (engine-hints.ts). */
   hint(instanceId: string): EngineHint;
+  /** Why the person this conversation acts for may not use `selection` (a Team Cloud tier), where workers pick their own models. */
+  tier?(threadId: string, selection: ModelSelection): string | null;
   /** Engines whose saved settings could not be read. */
   broken?(): ReadonlyArray<{ name: string; hint: EngineHint }>;
   /** The engines with a local model the Other engine offers listed there only, and the line that says where else it runs. */
@@ -37,7 +39,21 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
     const givesWay = deps.givesWay(selection, bot.modelSelection);
     return givesWay && `${deps.modelName(selection)} can't run now: ${givesWay === "signed-out" ? "it is signed out" : "its engine is unavailable"}.`;
   };
-  const refusal = (selection: ModelSelection, bot: BotRecord): string | null => deps.proposalRefusal(selection, bot) ?? cannotRun(selection, bot);
+  const tier = (selection: ModelSelection, threadId: string | undefined): string | null => threadId === undefined || !deps.tier ? null : deps.tier(threadId, selection);
+  const refusal = (selection: ModelSelection, bot: BotRecord, threadId?: string): string | null =>
+    deps.proposalRefusal(selection, bot) ?? tier(selection, threadId) ?? cannotRun(selection, bot);
+  /** `thread` is a report-back thread `botId` opened from `fromThreadId`: its opener may steer it or send it follow-ups. */
+  const steersOwn = (thread: string, botId: string, fromThreadId: string): boolean => {
+    const openedBy = thread === "new" || thread === "standing" ? undefined : store.taskByThread(botId, thread)?.openedBy;
+    return openedBy?.botId === botId && openedBy.threadId === fromThreadId && openedBy.kind === undefined && !openedBy.roomLane;
+  };
+  /** `answers` names a question one of `botId`'s own threads waits on: with steersOwn, the only messages a bot may address to itself.
+   * With `fromThreadId`, only a question that conversation asked for. */
+  const answersOwn = (answers: string | undefined, botId: string, fromThreadId?: string): boolean => {
+    const asked = answers === undefined ? undefined : deps.node(answers);
+    const requester = asked?.parentId === undefined ? undefined : deps.node(asked.parentId);
+    return Boolean(asked && requester && requester.botId === botId && own(requester, asked) && (fromThreadId === undefined || requester.threadId === fromThreadId));
+  };
   return {
     own,
     refusal,
@@ -47,16 +63,16 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
       const reason = chosen && cannotRun(chosen, bot);
       return reason ? `${reason} Nothing ran on another model in its place; open it again on a model list_models offers.` : null;
     },
-    /** `thread` is a report-back thread `botId` opened from `fromThreadId`: its opener may steer it or send it follow-ups. */
-    steersOwn(thread: string, botId: string, fromThreadId: string): boolean {
-      const openedBy = thread === "new" || thread === "standing" ? undefined : store.taskByThread(botId, thread)?.openedBy;
-      return openedBy?.botId === botId && openedBy.threadId === fromThreadId && openedBy.kind === undefined && !openedBy.roomLane;
-    },
-    /** `answers` names a question one of `botId`'s own threads waits on: with steersOwn, the only messages a bot may address to itself. */
-    answersOwn(answers: string | undefined, botId: string): boolean {
-      const asked = answers === undefined ? undefined : deps.node(answers);
-      const requester = asked?.parentId === undefined ? undefined : deps.node(asked.parentId);
-      return Boolean(asked && requester && requester.botId === botId && own(requester, asked));
+    steersOwn,
+    answersOwn,
+    /** A coordinate_bots call that answers or steers one of `botId`'s own threads, with bot_ids naming the bot the ways a
+     * model names it: its id, 8 or more of the id's first characters, its name, or that thread's id. */
+    toOwn(call: { botIds: readonly string[]; thread: string; answers?: string }, botId: string, fromThreadId: string): boolean {
+      const named = call.botIds.map((raw) => raw.trim().replace(/^@/u, ""));
+      const steers = steersOwn(call.thread, botId, fromThreadId);
+      const self = (raw: string) => raw === botId || (raw.length >= 8 && botId.startsWith(raw))
+        || raw.toLowerCase() === store.bot(botId)?.name.toLowerCase() || (steers && raw === call.thread);
+      return named.length === 1 && self(named[0]!) && (call.answers === undefined ? steers : answersOwn(call.answers, botId, fromThreadId));
     },
     levelFor,
     /** A burst child's level: the conversation it was opened from, on `selection`; "ask" where that level does not carry over. */
@@ -90,7 +106,7 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
       if (!bot) return null;
       const current = deps.current(botId, threadId) ?? bot.modelSelection;
       const listed: { engines: readonly MenuEngine[]; also?: string } = deps.localOnce?.(deps.registry.instances()) ?? { engines: deps.registry.instances() };
-      const menu = modelMenu({ engines: listed.engines, current, pinned: [bot.modelSelection], refusal: (selection) => refusal(selection, bot),
+      const menu = modelMenu({ engines: listed.engines, current, pinned: [bot.modelSelection], refusal: (selection) => refusal(selection, bot, threadId),
         down: (engine) => deps.givesWay({ instanceId: engine.instanceId, model: engine.models.default }, bot.modelSelection) === "unavailable" ? deps.hint(engine.instanceId) : null,
         signedOut: (engine) => deps.givesWay({ instanceId: engine.instanceId, model: engine.models.default }, bot.modelSelection) === "signed-out" ? deps.hint(engine.instanceId) : null,
         broken: deps.broken?.() ?? [], search });

@@ -22,12 +22,18 @@ export const CLAUDE_CHIEF_ALWAYS_LOADED_TOOL_NAMES: ReadonlySet<string> = new Se
 
 export const ALWAYS_LOAD_META = "anthropic/alwaysLoad";
 
-/** The tools a Claude turn of this bot sends whole. */
-export const claudeAlwaysLoaded = (chief: boolean): ReadonlySet<string> => chief ? CLAUDE_CHIEF_ALWAYS_LOADED_TOOL_NAMES : CLAUDE_ALWAYS_LOADED_TOOL_NAMES;
+/** The tools a Claude turn of this bot sends whole. A bot that picks its own workers sees start_thread's rule before it
+ * decides how to hand work out. */
+export function claudeAlwaysLoaded(profile: DeferProfile = {}): ReadonlySet<string> {
+  const loaded = profile.chief ? CLAUDE_CHIEF_ALWAYS_LOADED_TOOL_NAMES : CLAUDE_ALWAYS_LOADED_TOOL_NAMES;
+  return profile.ownWorkers ? new Set([...loaded, "start_thread"]) : loaded;
+}
+
+type DeferProfile = { chief?: boolean; ownWorkers?: boolean };
 
 /** `tools` with every tool outside the always-loaded set marked deferred. */
-export function withDeferMarks<Tool extends { name: string; _meta?: Record<string, unknown> }>(tools: readonly Tool[], chief = false): Tool[] {
-  const loaded = claudeAlwaysLoaded(chief);
+export function withDeferMarks<Tool extends { name: string; _meta?: Record<string, unknown> }>(tools: readonly Tool[], profile: DeferProfile = {}): Tool[] {
+  const loaded = claudeAlwaysLoaded(profile);
   return tools.map((tool) => loaded.has(tool.name)
     ? tool
     : { ...tool, _meta: { ...tool._meta, [ALWAYS_LOAD_META]: false } });

@@ -2855,6 +2855,15 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(JSON.parse(readFileSync(inherited, "utf8")).argv).not.toContain("--disallowedTools");
   });
 
+  it("leaves out its own subagent where the bot picks its own workers, even when it inherits the machine's setup", async () => {
+    const dump = join(scratch, "own-workers.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, OMB_CLAUDE_INHERIT_USER_CONFIG: "1" });
+    await instance.adapter.sendTurn({ threadId: "t-own-workers", text: "hi", integrations: { agents: { command: "node", args: ["agents"], env: { OMB_OWN_WORKERS: "1" } } } });
+    await recorder.until((event) => event.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Agent", "Task"]);
+  });
+
   it("denies the native skills this bot switched off, and only for that bot", async () => {
     const { setNativeSkillEnabled } = await import("../native-skill-choices.ts");
     setNativeSkillEnabled("bot-skills-off", "pdf", false);
