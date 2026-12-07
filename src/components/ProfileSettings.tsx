@@ -9,7 +9,7 @@ import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar";
 import { AboutMeSettings } from "./AboutMeSettings";
 import { EveryBotRules } from "./EveryBotRules";
 import { SETTINGS_INPUT, SettingsField } from "./SettingsPrimitives";
-import { profileInitials } from "./SidebarProfileMenu";
+import { profileInitials } from "@/lib/profile-name";
 import { User } from "lucide-react";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { serverFetch } from "@/lib/relay-server";
