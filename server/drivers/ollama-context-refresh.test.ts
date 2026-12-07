@@ -7,6 +7,7 @@ import { forgetServedModels } from "./ollama-context.ts";
 
 const servers: Server[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   forgetServedModels();
@@ -128,6 +129,28 @@ it("leaves the injected window unset when the first decision fails", async () =>
   await f.turn();
   expect(f.requests).toHaveLength(failedAt);
   expect(f.sent[1]).toEqual(f.sent[0]);
+});
+
+it("retains the known injected window after failure-backoff timers expire", async () => {
+  const f = await fixture();
+  await f.turn();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  f.state.fail = true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    f.later();
+    await f.turn();
+    expect(f.sent.at(-1)).toEqual({ model: f.model, window: 65_536 });
+    const failedAt = f.requests.length;
+    await f.turn();
+    expect(f.requests).toHaveLength(failedAt);
+    await vi.advanceTimersByTimeAsync(61_000);
+  }
+  f.state.fail = false;
+  f.state.pinned = 16_384;
+  f.later();
+  await f.turn();
+  expect(f.sent.at(-1)).toEqual({ model: f.model, window: 16_384 });
+  expect(f.created).toEqual([]);
 });
 
 it("retains a generated context name when a later existence check finds a busy server", async () => {

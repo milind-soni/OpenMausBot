@@ -113,7 +113,7 @@ export function serveWithWindow(origin: string, model: string, fetchImpl: typeof
       const unchanged = known?.model === model ? { ...known } : { model };
       decided.set(key, unchanged);
       checkedAt.set(key, Date.now());
-      forgetLater(() => {
+      if (unchanged.window === undefined) forgetLater(() => {
         if (decided.get(key) !== unchanged) return;
         decided.delete(key);
         checkedAt.delete(key);
