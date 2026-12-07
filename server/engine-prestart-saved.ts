@@ -71,9 +71,18 @@ export function savedLaunches(file: string | undefined, saveDelayMs = 1_000) {
       if (!file) return out;
       try {
         const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+        let dropped = false;
         for (const [botId, value] of Object.entries(saved ?? {}).slice(-MOST)) {
           const launch = parseLaunch(value);
+          // A file an earlier build wrote may hold a launch of the bot's own MCP servers with its keys: never use it,
+          // and write the file again at once without it.
+          if (launch && mountsKeyedServer(launch.input)) { dropped = true; continue; }
           if (launch && /^[\w-]{1,64}$/.test(botId)) out.set(botId, launch);
+        }
+        if (dropped) {
+          const kept: Record<string, SavedLaunch> = {};
+          for (const [botId, launch] of out) kept[botId] = launch;
+          writeFileAtomic(file, JSON.stringify(kept), { mode: 0o600, durable: true });
         }
       } catch {}
       return out;
