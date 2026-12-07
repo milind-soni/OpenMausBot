@@ -898,12 +898,12 @@ describe("the Details tab", () => {
     expect(editorOf(routinesCard(makeBot()))!.props).toMatchObject({ lockedBotId: "scout", routine: morning });
   });
 
-  it("leaves this thread's actions to the panel's ⋯ menu, after Bot settings and before Publish, Copy and Download, with Find left to Ctrl F", () => {
+  it("leaves this thread's actions to the panel's ⋯ menu, after Bot settings and before Publish, Copy and Download, with Find first", () => {
     const onSettings = vi.fn();
     const rendered = capture(() => PanelMoreMenu({ bot: makeBot(), className: "", settingsOpen: false, onSettings }));
     const items = rendered.nodes[0]!.props.items as Array<{ key: string; label: string; separatorBefore?: boolean; onSelect: () => void }>;
-    expect(items.map((item) => item.key)).toEqual(["bot-settings", "start-fresh", "activity", "inspector", "publish", "copy", "download"]);
-    expect(items.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["start-fresh", "publish"]);
+    expect(items.map((item) => item.key)).toEqual(["bot-settings", "find", "start-fresh", "activity", "inspector", "publish", "copy", "download"]);
+    expect(items.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["find", "publish"]);
     expect(items[0]!.label).toBe("Bot settings");
     const run = (key: string) => items.find((item) => item.key === key)!.onSelect();
     run("bot-settings");
@@ -1485,14 +1485,16 @@ describe("the drill-in pages", () => {
     expect(switches(failed.html)).toBe(0);
   });
 
-  it("lists every routine with a switch, says to ask in chat, and opens the editor locked to this bot when adding; no logs page, no schedules link", () => {
+  it("lists every routine with a switch, its last run and its run logs, says to ask in chat, and opens the editor locked to this bot when adding", () => {
+    fixture.storeState = { ...fixture.storeState, routineRuns: [] };
     fixture.derived.botRoutines = [routine(), routine({ id: "r2", name: "Inbox sweep" }), routine({ id: "r3", name: "Weekly recap" }), routine({ id: "r4", name: "Fourth" })];
     const rendered = body("routines");
     expect(switches(rendered.html)).toBe(4);
     expect(rendered.html).toMatch(/aria-label="Run Morning brief on its schedule"[^>]*role="switch" aria-checked="true"/);
     expect(rendered.html).toContain("Or just ask Scout in chat: “every weekday at 8, send me a summary”.");
     expect(rendered.html).not.toContain("Open schedules");
-    expect(has(rendered, "data-panel-action", "routine-logs")).toBe(false);
+    expect(rendered.html).toContain('aria-label="Run logs for Morning brief"');
+    expect(rendered.html).toContain("Not run yet");
     expect(editorOf(rendered)).toBeUndefined();
     const adding = capture(() => RoutinesPage({ bot: makeBot(), derived: derived(), adding: true, onAdding: () => {} }));
     expect(editorOf(adding)!.props).toMatchObject({ lockedBotId: "scout", routine: undefined });
