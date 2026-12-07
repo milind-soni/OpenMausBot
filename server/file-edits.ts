@@ -29,7 +29,8 @@ interface VersionLog {
 }
 
 /** The files the person saved by hand in one conversation that its bot has not been told about yet, by canonical path. */
-type Untold = Record<string, { shown: string; at: number }>;
+/** `save` names the save itself: two saves can share a millisecond. */
+type Untold = Record<string, { shown: string; at: number; save?: string }>;
 const THREAD = /^[\w-]{1,128}$/;
 
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -194,7 +195,7 @@ export function createFileEdits({ dir, now = Date.now }: { dir: string; now?: ()
           await replaceFile(current, bytes);
         }
         // Telling the bot comes before keeping the version, so a save that fails between them is finished on its retry.
-        writeUntold(threadId, { ...readUntold(threadId), [current.canonical]: { shown: target, at: now() } });
+        writeUntold(threadId, { ...readUntold(threadId), [current.canonical]: { shown: target, at: now(), save: randomUUID() } });
         keep(threadId, log, "you", bytes, sha);
         writeLog(threadId, log);
         return { sha, versions: newestFirst(log) };
@@ -221,7 +222,7 @@ export function createFileEdits({ dir, now = Date.now }: { dir: string; now?: ()
         deliver() {
           const left = readUntold(threadId);
           // A save that landed after this block was made still needs telling.
-          for (const [canonical, { at }] of taken) if (left[canonical]?.at === at) delete left[canonical];
+          for (const [canonical, { at, save }] of taken) if (left[canonical]?.at === at && left[canonical].save === save) delete left[canonical];
           writeUntold(threadId, left);
         },
       };

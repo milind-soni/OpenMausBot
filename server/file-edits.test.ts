@@ -195,6 +195,17 @@ describe("hand edits of a bot's file", () => {
     expect(edits().untoldBlock(thread)).toBeNull();
   });
 
+  it("still tells the bot about a save made in the same millisecond as the one its last note named", async () => {
+    const path = file("fast.md", "one\n");
+    const store = createFileEdits({ dir: dataDir, now: () => 1_000 });
+    const { sha } = await store.open(thread, path, [workspace]);
+    const saved = await store.save({ threadId: thread, target: path, roots: [workspace], text: "two\n", base: sha, force: false });
+    const told = store.untoldBlock(thread)!;
+    await store.save({ threadId: thread, target: path, roots: [workspace], text: "three\n", base: saved.sha, force: false });
+    told.deliver();
+    expect(store.untoldBlock(thread)?.block).toContain(path);
+  });
+
   it("keeps at most the limit of earlier versions and deletes the oldest ones' text", async () => {
     const path = file("long.md", "v0\n");
     const store = edits();
