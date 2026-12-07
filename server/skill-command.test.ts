@@ -86,9 +86,9 @@ describe("words a person typed", () => {
   it("offers only enabled skill files for driver staging", () => {
     const bot = botWith("standup");
     const record = { id: bot } as BotRecord;
-    expect(host.turnSkillFiles(record, "thread")).toEqual([enabledSkillFile(bot, "standup")]);
+    expect(host.turnSkillFiles(record, "thread")).toEqual([enabledSkillFile({ id: bot }, "standup")]);
     expect(host.turnSettings(record, "thread", { instanceId: "antigravity", driverKind: "antigravityAgent" }, true))
-      .toMatchObject({ skillFiles: [enabledSkillFile(bot, "standup")], mcpFromUserConfig: false });
+      .toMatchObject({ skillFiles: [enabledSkillFile({ id: bot }, "standup")], mcpFromUserConfig: false });
     expect(host.turnSettings(record, "thread", { instanceId: "claude", driverKind: "claudeAgent" }, false))
       .not.toHaveProperty("skillFiles");
     expect("error" in setSkillEnabled(bot, "standup", false)).toBe(false);
@@ -98,7 +98,7 @@ describe("words a person typed", () => {
   it("points the engine at the enabled skill's reviewed SKILL.md", () => {
     const bot = botWith("standup");
     const file = join(workspaceDir(bot), "skills", "standup", "SKILL.md");
-    expect(enabledSkillFile(bot, "standup")).toBe(file);
+    expect(enabledSkillFile({ id: bot }, "standup")).toBe(file);
     const text = typedBy(bot, "/standup the billing work");
     expect(text).toContain(`Read ${JSON.stringify(file)}`);
     expect(text).toContain("Request: the billing work");
@@ -139,7 +139,7 @@ describe("words a person typed", () => {
 
   it("passes a disabled skill, an unknown name and plain text through", () => {
     const bot = botWith("standup", false);
-    expect(enabledSkillFile(bot, "standup")).toBeNull();
+    expect(enabledSkillFile({ id: bot }, "standup")).toBeNull();
     expect(typedBy(bot, "/standup now")).toBe("/standup now");
     const on = botWith("standup");
     expect(typedBy(on, "/review now")).toBe("/review now");

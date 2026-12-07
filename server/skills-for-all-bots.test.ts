@@ -47,7 +47,7 @@ function learn(botId: string, name: string, body?: string) {
 }
 const on = (botId: string) => skills.listSkills(botId).filter((skill) => skill.enabled).map((skill) => skill.name);
 const shared = (botId: string) => skills.listSkills(botId).filter((skill) => skill.allBots).map((skill) => skill.name);
-const indexLines = (botId: string, name: string) => skillsSystemPrompt(botId).split("\n").filter((line) => line.startsWith(`- ${name}:`));
+const indexLines = (botId: string, name: string) => skillsSystemPrompt({ id: botId }).split("\n").filter((line) => line.startsWith(`- ${name}:`));
 function putFrom(botId: string, name: string) {
   const copy = ops.ownCopy(botId, name);
   if (!copy) throw new Error("no own copy");
@@ -133,12 +133,12 @@ describe("a skill on all of the person's bots", () => {
     if ("error" in installed) throw new Error(installed.error);
     library.setLibrarySkillEveryBot("release-notes", true, libraryRoot);
     ops.putOnAllBots("mine", "release-notes", { skillMd: SKILL("release-notes", "The person's way."), files: [], source: "learned:conversation" });
-    const listed = skills.resolveBotSkills(chief.id, []).filter((skill) => skill.name === "release-notes");
+    const listed = skills.resolveBotSkills({ id: chief.id }, []).filter((skill) => skill.name === "release-notes");
     expect(listed).toEqual([expect.objectContaining({ allBots: true, description: "Sets up a new client the way this person does." })]);
-    expect(skills.listBotSkillsWithOrigin(chief.id, []).skills.map((skill) => [skill.name, skill.origin])).toEqual([["release-notes", "private"]]);
-    expect(skills.enabledSkillFile(chief.id, "release-notes", [])).toContain(join(workspaceDir(chief.id), "skills"));
+    expect(skills.listBotSkillsWithOrigin({ id: chief.id }, []).skills.map((skill) => [skill.name, skill.origin])).toEqual([["release-notes", "private"]]);
+    expect(skills.enabledSkillFile({ id: chief.id }, "release-notes", [])).toContain(join(workspaceDir(chief.id), "skills"));
     ops.removeFromAllBots("mine", "release-notes");
-    expect(skills.resolveBotSkills(chief.id, [])[0]).toMatchObject({ name: "release-notes", description: "The library's copy." });
+    expect(skills.resolveBotSkills({ id: chief.id }, [])[0]).toMatchObject({ name: "release-notes", description: "The library's copy." });
     library.retireLibrarySkill("release-notes", library.readSkillLibraryIndex(libraryRoot)["release-notes"]!.sha256, libraryRoot);
   });
 
