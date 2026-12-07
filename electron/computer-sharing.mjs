@@ -154,7 +154,7 @@ const lendsMcp = (environments, caller) => {
 };
 
 /** A Cloud lends the internet connection unless it was unticked; a server of the person's own lent the terminal, its sites. */
-const lendsInternet = grant => Boolean(grant?.cloud) && grant.internet !== false, lendsPreviews = grant => Boolean(grant?.own) && grant.terminal === true;
+const lendsInternet = grant => Boolean(grant?.cloud) && grant.internet !== false, lendsPreviews = grant => Boolean(grant?.own || grant?.cloud?.accountId?.startsWith("own:")) && grant.terminal === true;
 
 /** Whether the person said no to lending this Cloud before lending was automatic: their own Off (`stopped.reason` "you",
  * or an Off kept from before the reason was) or the internet connection unticked. Lending then starts Paused. */
@@ -440,7 +440,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
     const own = ownHomeId(env);
     if (own !== null && (auth.own !== true || info.environmentId !== own)) throw Object.assign(new Error(t("native.lend.homeChanged")), { problem: "not-cloud", ...(info.environmentId === own ? { why: ownServerRefusal(auth) } : {}) });
     if ((own === null && auth.cloudHome !== true) || !Array.isArray(auth.scopes) || !auth.scopes.includes("admin")) throw Object.assign(new Error("This server is not My Cloud"), { problem: "not-cloud" });
-    takes(env, { ...described, preview: false });
+    takes(env, { ...described, preview: own !== null && described.preview });
     return info;
   };
   /** This desktop's sign-in on a server of the person's own, checked now (ownServerSession). */
@@ -535,7 +535,7 @@ export function createComputerSharing({ file, fetch: fetchImpl, environments, lo
             // So My Cloud's bots say "your PC" on Windows and "your Mac" only on a Mac; only a server that takes it gets it.
             ...(supportsDetails.has(env.id) && LENT_PLATFORMS.has(process.platform) ? { platform: process.platform } : {}),
             ...(grant.cloud && supportsLink.has(env.id) ? { internet: lendsInternet(grant) } : {}),
-            ...(grant.cloud && supportsChrome.has(env.id) ? { chrome: grant.chrome === true } : {}), ...(grant.own && supportsPreview.has(env.id) ? { previews: lendsPreviews(grant) } : {}),
+            ...(grant.cloud && supportsChrome.has(env.id) ? { chrome: grant.chrome === true } : {}), ...(supportsPreview.has(env.id) ? { previews: lendsPreviews(grant) } : {}),
             ...(supportsTimeouts.has(env.id) ? { commandTimeouts: true } : {}),
             ...(supportsLong.has(env.id) ? { longCommands: true } : {}),
             ...(supportsEdits.has(env.id) ? { fileEdits: true } : {}),
