@@ -797,6 +797,18 @@ async fn run_writer(
         } else {
             (plan.terminate_data, plan.data_code)
         };
+        if !terminate {
+            // Whatever the other end sent before the session ended goes out before the close, as on the Node relay
+            // (it forwards each message as it arrives): a host's last record before its 4001 is how a phone learns
+            // it was removed.
+            let rest: Vec<Bytes> = queue.state.lock().unwrap().frames.drain(..).collect();
+            for frame in rest {
+                if tx.feed(Message::Binary(frame)).await.is_err() {
+                    return tx;
+                }
+            }
+            let _ = tx.flush().await;
+        }
         if !terminate && let Some((code, reason)) = close_spec {
             // The side that closed gets its own code back, as the close handshake echo: not a close the relay made, so
             // not counted (the Node relay's ws library echoes it the same way). A close that carried no code (1005) is

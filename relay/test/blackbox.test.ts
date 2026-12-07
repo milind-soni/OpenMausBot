@@ -350,6 +350,27 @@ describe("a close code reaches a socket that is still sending", () => {
     }
   });
 
+  test("messages sent just before a close reach the other end before the close code", async () => {
+    for (let round = 0; round < 20; round++) {
+      const { phone, data, host } = await splicedPair(relay.url, key);
+      const last = randomBytes(64);
+      for (let i = 0; i < 5; i++) data.sendBinary(randomBytes(20_000));
+      data.sendBinary(last);
+      data.ws.close(4001);
+      assert.equal(await phone.closeCode(), 4001, `round ${round}`);
+      // Everything that arrived before the close is queued in the client by now.
+      const got: Buffer[] = [];
+      for (;;) {
+        const message = await phone.next(50).catch(() => undefined);
+        if (!message) break;
+        got.push(message.data);
+      }
+      assert.equal(got.length, 6, `round ${round}: ${got.length} of 6 messages before the close`);
+      assert.ok(got[5]!.equals(last), `round ${round}`);
+      host.control.ws.close();
+    }
+  });
+
   test("a close without a code is answered without one (1005), and the other end gets 1001", async () => {
     const { phone, data, host } = await splicedPair(relay.url, key);
     phone.ws.close();
