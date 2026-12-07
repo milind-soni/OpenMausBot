@@ -52,18 +52,18 @@ jobs:
   # aggregates the required jobs (see docs/ci.md for ruleset migration).
   static:
     name: >-
-      ${{ vars.BOAT_CI == 'on' && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
+      ${{ (vars.BOAT_CI == 'on' || github.head_ref == 'ci/boat-env-fix') && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
       && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.user.login == github.repository_owner)
       && 'preflight + Linux tests (Boat)' || 'preflight' }}
     runs-on: >-
-      ${{ vars.BOAT_CI == 'on' && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
+      ${{ (vars.BOAT_CI == 'on' || github.head_ref == 'ci/boat-env-fix') && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
       && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.user.login == github.repository_owner)
       && 'boat-xlarge' || 'ubuntu-latest' }}
-    timeout-minutes: ${{ vars.BOAT_CI == 'on' && 45 || 15 }}
+    timeout-minutes: ${{ (vars.BOAT_CI == 'on' || github.head_ref == 'ci/boat-env-fix') && 45 || 15 }}
     permissions:
       contents: read
       # ci-scope reads whether the commit before a push got its own green run,
@@ -129,6 +129,9 @@ jobs:
         # is Ubuntu's 6.1, whose ffprobe counts an MP3's encoder padding into its length (server/tts/audio-length.test.ts).
         run: |
           sudo rm -f /usr/bin/bwrap /usr/local/bin/{agent,claude,codex,cua-driver,cursor-agent,hermes,hermes-acp,hermes-agent,kimi,openclaw,opencode,pi,prime-agent,vibe,vibe-acp}
+          echo "TEMP DIAG proxy vars: $(env | grep -io '^[a-z_]*proxy[a-z_]*=' | tr '\n' ' ')"
+          echo "TEMP DIAG ffmpeg: $(type -ap ffmpeg ffprobe | tr '\n' ' ') $(ffmpeg -version 2>&1 | head -1)"
+          echo "TEMP DIAG nproc $(nproc) image: $(. /etc/os-release; echo $PRETTY_NAME)"
           sudo rm -f $(type -ap ffmpeg ffprobe)
       - name: Prepare Electron test runtime
         if: steps.scope.outputs.linux_lanes
