@@ -195,6 +195,21 @@ describe("a file edited by hand beside the chat", () => {
     root = createRoot(host);
     await show();
     expect((await editor()).state.doc.toString()).toBe("typed a moment ago\n");
+    await act(async () => { [...host.querySelectorAll("button")].find((each) => each.textContent === "Cancel")!.click(); });
+  });
+
+  it("stays on the current version when an earlier one finishes loading after the person went back", async () => {
+    await show();
+    await click("[data-file-edit-start]");
+    await type("# Plan\n\nLeave at 8.\n");
+    await click("[data-file-edit-save]");
+    let answer!: () => void;
+    disk.hold = new Promise<void>((done) => { answer = done; });
+    await pickVersion(host.querySelectorAll("option")[1]!.value);
+    await pickVersion("");
+    await act(async () => { answer(); await new Promise((done) => setTimeout(done, 50)); });
+    expect(host.querySelector("[data-view]")!.getAttribute("data-view")).toBe("current");
+    expect(shown()).toBe("# Plan\n\nLeave at 8.\n");
   });
 
   it("shows no Edit button when the file can't be edited here, and draws the file as before", async () => {

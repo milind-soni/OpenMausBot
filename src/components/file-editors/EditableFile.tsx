@@ -71,6 +71,8 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
   const storeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Stores the draft the timer is waiting to store; run early when the editor goes away. */
   const pendingStore = useRef<(() => void) | null>(null);
+  /** The version the person picked last; an answer for any other one came too late. */
+  const wantedVersion = useRef("");
   const dropStore = () => {
     if (storeTimer.current) clearTimeout(storeTimer.current);
     storeTimer.current = null;
@@ -108,6 +110,7 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
 
   const startEditing = () => {
     if (!live) return;
+    wantedVersion.current = "";
     typed.current = null;
     setDraft({ text: live.text, base: live.sha });
     setDirty(false);
@@ -176,15 +179,18 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
   };
 
   const showVersion = async (id: string) => {
+    wantedVersion.current = id;
     if (!id) {
       setMode({ kind: "view" });
       return;
     }
     try {
       const { text, version } = await readFileVersion(target, id);
+      if (wantedVersion.current !== id) return;
       setMode({ kind: "version", version, text });
       setStatus({ kind: "idle" });
     } catch (error) {
+      if (wantedVersion.current !== id) return;
       setStatus({ kind: "failed", reason: error instanceof Error && error.message ? error.message : t("fileEdit.versionFailed") });
     }
   };
