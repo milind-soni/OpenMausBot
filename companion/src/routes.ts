@@ -240,6 +240,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/push\/activity$/ },
   { method: "DELETE", path: /^\/api\/push\/activity$/ },
 
+  // The viewer's own inbox: the harness lists and marks only the lines this viewer sees.
+  { method: "GET", path: /^\/api\/inbox(?:\/count)?$/ },
+  { method: "POST", path: /^\/api\/inbox\/read-all$/ },
+  { method: "POST", path: /^\/api\/inbox\/[\w-]+\/(?:read|unread|done)$/ },
+
   // The harness records only the owner's activation; a guest's is answered and
   // dropped.
   { method: "POST", path: /^\/api\/presence\/active$/ },
