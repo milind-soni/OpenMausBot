@@ -130,6 +130,9 @@ interface RuntimeOptions<Config> {
   /** A model on this machine or network: read a tool call it wrote as text, stop it repeating itself, and send it back
    * to fix a failed call instead of ending the turn on it. */
   localModel?: boolean;
+  /** Slots the local server serves at once (its config's `localConcurrency`): `localServerTurn` waits for one of
+   * them instead of the single default slot. */
+  localConcurrency?: number;
 }
 const usageFrom = (usage: CompletionJson["usage"]): Usage | null => {
   const cachedInput = usage?.prompt_tokens_details?.cached_tokens;
@@ -216,7 +219,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     tools: ChatToolDefinition[] = [],
     variant?: string, threadId?: string, { onUsage, maxOutputTokens, headerContext }: Pick<TextGenerationOptions, "onUsage" | "maxOutputTokens"> & { headerContext?: RuntimeHeaderContext } = {},
   ): Promise<Completion> => {
-    const release = options.localModel ? await localServerTurn(options.apiUrl, signal) : undefined;
+    const release = options.localModel ? await localServerTurn(options.apiUrl, signal, options.localConcurrency) : undefined;
     const timeoutController = new AbortController();
     let idleTimer: NodeJS.Timeout | null = null;
     const resetIdleTimer = () => {

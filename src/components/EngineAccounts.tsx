@@ -3,6 +3,7 @@ import { Check, Loader2, MoreHorizontal, Plus } from "lucide-react";
 import { api, useStore, type InstanceInfo } from "@/state/store";
 import { useShowInstances } from "@/state/use-show-instances";
 import { t } from "@/lib/i18n";
+import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import { engineDisplayName } from "@/lib/engine-name";
 import { cn } from "@/lib/cn";
 import type { LocaleKey } from "@/locales";
@@ -231,7 +232,9 @@ function AccountRow({ group, instance, several, signingIn, onSignIn, onSignInDon
     : state === "signedOut" ? t("accounts.notSignedIn")
     : state === "unknown" ? t("accounts.unknown")
     : group === "antigravity" ? t("onboarding.engines.needsSetup")
-    : instance.snapshot.reason ?? t("onboarding.engines.needsSetup");
+    : instance.snapshot.reason
+      ? localizedEngineCliReason(instance.snapshot.reason, instance.snapshot.reasonCode)
+      : t("onboarding.engines.needsSetup");
   const setsUp = group === "antigravity" && state === "unavailable";
   const signedIn = state === "signedIn";
   useEffect(() => {
