@@ -133,13 +133,12 @@ describe("load-compare at start and threadRowsHealth()", () => {
   it("classifies first start as skipped, clean restart as clean (with threads_list order), and exposes layout + history in health", () => {
     const { store, rows } = openStore();
     const bot = store.createBot({ name: "Ada" });
-    const t1 = store.createTask(bot.id, "Older");
-    const t2 = store.createTask(bot.id, "Newer");
-    const tArchived = store.createTask(bot.id, "Archived");
-    // Give explicit ordering & archive one thread via Store API to exercise threads_list virtual columns & partial index.
-    store.patchTask(bot.id, t1.threadId, (t) => { t.createdAt = 1000; });
-    store.patchTask(bot.id, t2.threadId, (t) => { t.createdAt = 2000; });
-    store.patchTask(bot.id, tArchived.threadId, (t) => { t.archivedAt = 3000; });
+    const t1 = store.createTask(bot.id, "Older")!;
+    store.createTask(bot.id, "Newer");
+    const tArchived = store.createTask(bot.id, "Archived")!;
+    // Archive one thread and pin another via Store API to exercise threads_list virtual columns & partial index.
+    store.patchTask(bot.id, t1.threadId, { pinned: true });
+    store.patchTask(bot.id, tArchived.threadId, { archivedAt: 3000 });
     rows.startNow();
     expect(rows.rows.lastLoadCompare?.result).toBe("skipped");
 
@@ -170,7 +169,7 @@ describe("load-compare at start and threadRowsHealth()", () => {
     try {
       const { store, rows } = openStore();
       const bot = store.createBot({ name: "Ada" });
-      const task = store.createTask(bot.id, "Real Title");
+      const task = store.createTask(bot.id, "Real Title")!;
       rows.startNow();
       rows.close();
 

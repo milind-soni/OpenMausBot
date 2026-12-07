@@ -28,11 +28,13 @@ type DbRow = { thread_id: string; seq: number; record: string };
 
 /** Computes the exact thread_id order SQLite's `threads_list` index returns for one owner from its raw JSON tasks. */
 function expectedActiveListOrder(owner: OwnerText): string[] {
+  const tasks = owner.tasks ?? [];
+  const ids = owner.ids ?? [];
   const active: { id: string; orderAt: unknown; seq: number }[] = [];
   const seen = new Set<string>();
-  for (let seq = 0; seq < owner.tasks.length; seq++) {
-    const raw = owner.tasks[seq]!;
-    const id = owner.ids[seq];
+  for (let seq = 0; seq < tasks.length; seq++) {
+    const raw = tasks[seq]!;
+    const id = ids[seq];
     if (typeof id !== "string" || seen.has(id)) continue;
     seen.add(id);
     let parsed: Record<string, unknown> | null = null;
@@ -121,7 +123,7 @@ export function* loadCompareSliced(
   const globalIdCounts = new Map<string, number>();
   for (const file of files) {
     for (const owner of loaded[file]!.owners) {
-      for (const id of new Set(owner.ids)) {
+      for (const id of new Set(owner.ids ?? [])) {
         if (typeof id === "string") globalIdCounts.set(id, (globalIdCounts.get(id) ?? 0) + 1);
       }
     }
@@ -139,11 +141,13 @@ export function* loadCompareSliced(
       const dbRows = selectOwnerRows.all(kind, owner.id) as DbRow[];
       const expectedTasks: { id: string; text: string }[] = [];
       const seenJson = new Set<string>();
-      for (let i = 0; i < owner.tasks.length; i++) {
-        const id = owner.ids[i];
+      const tasks = owner.tasks ?? [];
+      const ids = owner.ids ?? [];
+      for (let i = 0; i < tasks.length; i++) {
+        const id = ids[i];
         if (typeof id !== "string" || seenJson.has(id)) continue;
         seenJson.add(id);
-        expectedTasks.push({ id, text: owner.tasks[i]! });
+        expectedTasks.push({ id, text: tasks[i]! });
       }
 
       const expectedIndex = new Map<string, number>();

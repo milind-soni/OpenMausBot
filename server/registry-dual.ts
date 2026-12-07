@@ -11,7 +11,7 @@ import { serverVersion } from "./environment.ts";
 import { BOT_PERSISTENCE, BOTS_FILE, GROUPS_FILE, JsonRegistry, ROOM_PERSISTENCE, type RegistryDurability, type RegistryOwner, type RegistryStore } from "./registry-store.ts";
 import { ROW_KIND, RowRegistry, type FileTexts, type RowCounts, type RowFile } from "./registry-rows.ts";
 import { markRegistryCleanStop, readRegistryHistory, recordRegistryStart, summarizeRegistryHistory, type RegistryHistoryHealth } from "./registry-history.ts";
-import { folderState, type FolderState } from "./registry-state.ts";
+import { folderState, type RegistryFolderState } from "./registry-state.ts";
 import { RowVerifier, type VerifyCounts } from "./registry-verify.ts";
 import { saveLater } from "./save-batch.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
@@ -324,7 +324,7 @@ export function closeThreadRows(): void {
 }
 
 /** The health report's `threadRows` counts (cloud-health.ts), beside `dataFormat`. */
-function summarizeLayout(state: FolderState): ThreadRowsLayout {
+function summarizeLayout(state: RegistryFolderState): ThreadRowsLayout {
   if (state.db.kind === "ok") {
     if (state.db.layout === "rows") return "rows";
     if (state.db.layout === "flipping") return "flipping";
