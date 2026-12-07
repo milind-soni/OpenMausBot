@@ -68,7 +68,7 @@ export interface BotMessageRouteDeps {
   /** On a Team Cloud shared bot chat: true when a line @-tags teammates without tagging the bot, so the line is posted without waking the bot. */
   skipBotForPersonMention?(bot: BotRecord, threadId: string, text: string, mentions?: readonly string[]): boolean;
   routines(): RoutineManager | null;
-  reviewSkillsNow?(botId: string, threadId: string, focus?: string): Promise<ReviewReport> | null;
+  reviewSkillsNow?(botId: string, threadId: string, focus?: string, later?: (report: ReviewReport) => void): Promise<ReviewReport> | null;
   reviewSkillsLine?(botId: string, threadId: string, state: "started" | "nothing" | "queued" | "failed"): void;
   handoffs: Pick<Handoffs, "current" | "steered">;
   /** The turn running in a thread now, as its runtime events name it. */
@@ -192,6 +192,9 @@ const CARD_WAITING_BODY = {
 };
 
 const CONTEXT_BREAKDOWN_WAIT_MS = 5_000;
+
+const reviewLineState = (report: ReviewReport): "nothing" | "queued" | "failed" | null =>
+  report.state === "applied" ? null : report.state === "nothing" ? "nothing" : report.state === "queued" || report.state === "deferred" ? "queued" : "failed";
 
 export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler {
   const {
@@ -350,7 +353,11 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // A resent /refine answers with the line already saved and starts no second review.
       const resent = refine !== null && retried && sendId ? acceptedSendMatch(store.messagesFor(threadId), sendId, text) : null;
       if (resent?.kind === "match") return json(res, 202, { ok: true, threadId, message: resent.message });
-      const review = refine !== null && !retried ? deps.reviewSkillsNow?.(bot.id, threadId, refine || undefined) ?? null : null;
+      const reviewLine = (report: ReviewReport) => {
+        const line = reviewLineState(report);
+        if (line) deps.reviewSkillsLine?.(bot.id, threadId, line);
+      };
+      const review = refine !== null && !retried ? deps.reviewSkillsNow?.(bot.id, threadId, refine || undefined, reviewLine) ?? null : null;
       if (review) {
         const message = store.appendMessage(threadId, {
           role: "user", kind: "text", text,
@@ -358,10 +365,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           ...(sendId ? { sendId } : {}),
         });
         deps.reviewSkillsLine?.(bot.id, threadId, "started");
-        void review.then((report) => {
-          if (report.state === "applied") return;
-          deps.reviewSkillsLine?.(bot.id, threadId, report.state === "nothing" ? "nothing" : report.state === "queued" || report.state === "deferred" ? "queued" : "failed");
-        }, () => deps.reviewSkillsLine?.(bot.id, threadId, "failed"));
+        void review.then(reviewLine, () => deps.reviewSkillsLine?.(bot.id, threadId, "failed"));
         return json(res, 202, { ok: true, threadId, message });
       }
       if (!guarded && !press && !appSent && !pointed && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
@@ -585,7 +589,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const refused = directSendRefusal(bot.id, bot.threadId);
       if (refused) return json(res, refused.status, refused.body);
       const focus = typeof body?.focus === "string" ? body.focus.slice(0, 500) : undefined;
-      const report = deps.reviewSkillsNow?.(bot.id, bot.threadId, focus);
+      const report = deps.reviewSkillsNow?.(bot.id, bot.threadId, focus, (later) => {
+        const line = reviewLineState(later);
+        if (line) deps.reviewSkillsLine?.(bot.id, bot.threadId, line);
+      });
       if (!report) return json(res, 409, { error: "Skill review is off." });
       return json(res, 200, { threadId: bot.threadId, ...(await report) });
     }

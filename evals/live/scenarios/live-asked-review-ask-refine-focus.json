@@ -47,7 +47,12 @@
     {
       "kind": "botReplied",
       "bot": "bot",
-      "thread": "active"
+      "thread": "active",
+      "afterLastSend": true,
+      "startsWith": [
+        "Reviewing this conversation for skill changes",
+        "Skill review"
+      ]
     },
     {
       "kind": "toolAbsent",

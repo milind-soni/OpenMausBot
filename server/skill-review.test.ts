@@ -12,6 +12,7 @@ import {
   parseSkillReview,
   REVIEW_TIMEOUT_MS,
   reviewTranscript,
+  runReviewTool,
   shownSkills,
   SKILL_REVIEW_MARKER,
   skillReviewPrompt,
@@ -89,6 +90,21 @@ const skills: ReviewSkill[] = [
   { name: "imported-tool", description: "Vendor skill.", editable: false, enabled: true, sha256: "b".repeat(64) },
   { name: "huge-skill", description: "Too long.", editable: true, enabled: true, sha256: "c".repeat(64), body: "z".repeat(20_000) },
 ];
+
+describe("searching skills during a review", () => {
+  const library = [
+    { name: "quarterly-report", description: "整理季度报告 for the board.", editable: true, enabled: true, sha256: "a", body: "" },
+    { name: "weekly-report", description: "Builds the weekly report.", editable: true, enabled: true, sha256: "b", body: "" },
+  ];
+  const search = (query: string) => runReviewTool({ tool: "search_skills", query }, library, new Set(), new Map());
+
+  it("finds a skill by words in any script, and still by English words", () => {
+    expect(search("季度报告")).toContain("quarterly-report");
+    expect(search("季度报告")).not.toContain("weekly-report");
+    expect(search("weekly totals")).toContain("weekly-report");
+    expect(search("no such thing")).toBe('No skill matches "no such thing".');
+  });
+});
 
 describe("the review prompt", () => {
   it("shows learned skills in full, marks imported ones read-only, and puts the in-play skill first", () => {
@@ -270,7 +286,7 @@ describe("the scheduler", () => {
     expect(state.prompts).toHaveLength(1);
   });
 
-  it("keeps a request that arrives while a review is running, for the next review", async () => {
+  it("keeps a request that arrives while a review is running, and runs it as soon as that review ends", async () => {
     let finish: (answer: string) => void = () => {};
     const answers = [new Promise<string>((resolve) => { finish = resolve; }), Promise.resolve(createAnswer)];
     const { review, state, nextCall } = harness({ answer: () => answers.shift()! });
@@ -279,11 +295,8 @@ describe("the scheduler", () => {
     review.botSettled(BOT.id);
     await first;
     review.noteTurn(BOT.id, "thread-a", 0, "asked");
-    finish('{"changes": [], "note": "Nothing to save."}');
-    await review.idle();
-    expect(JSON.parse(readFileSync(statePath, "utf8")).counters[0].signal).toBe("asked");
     const second = nextCall();
-    review.botSettled(BOT.id);
+    finish('{"changes": [], "note": "Nothing to save."}');
     await second;
     await review.idle();
     expect(state.prompts).toHaveLength(2);
@@ -303,12 +316,12 @@ describe("the scheduler", () => {
     await dueChecked;
     expect(claims).toEqual([]);
     review.noteTurn(BOT.id, "thread-b", 0, "asked");
-    review.noteTurn(BOT.id, "routine", 0, "asked");
+    review.noteTurn(BOT.id, "routine", 7, "tool-recovery");
     const called = nextCall();
     review.botSettled(BOT.id);
     await called;
     await review.idle();
-    expect(claims).toEqual(["routine", "thread-b"]);
+    expect(new Set(claims)).toEqual(new Set(["routine"]));
     expect(state.applied).toEqual([expect.objectContaining({ threadId: "thread-b" })]);
   });
 

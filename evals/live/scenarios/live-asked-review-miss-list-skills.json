@@ -47,7 +47,11 @@
     {
       "kind": "botReplied",
       "bot": "bot",
-      "thread": "active"
+      "thread": "active",
+      "afterLastSend": true,
+      "omits": [
+        "Reviewing this conversation for skill changes"
+      ]
     }
   ]
 }

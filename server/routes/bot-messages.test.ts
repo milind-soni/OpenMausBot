@@ -193,7 +193,7 @@ describe("a /refine message", () => {
     const text = "/refine Check whether the saved weekly sales brief already puts net sales above gross sales.";
     const answer = await post({ threadId, text });
     expect(answer.status).toBe(202);
-    expect(asked).toEqual([[bot.id, threadId, "Check whether the saved weekly sales brief already puts net sales above gross sales."]]);
+    expect(asked).toEqual([[bot.id, threadId, "Check whether the saved weekly sales brief already puts net sales above gross sales.", expect.any(Function)]]);
     expect(sent().map((message) => message.text)).toEqual([text]);
     expect(state.accepted).toEqual([]);
     expect(state.started).toEqual([]);
@@ -201,6 +201,21 @@ describe("a /refine message", () => {
     finish({ state: "nothing", applied: [] });
     await new Promise((done) => setImmediate(done));
     expect(lines).toEqual(["started", "nothing"]);
+  });
+
+  it("asked while a review runs, says it is queued and later writes the review's result", async () => {
+    const lines: string[] = [];
+    let later: (report: { state: string; applied: string[] }) => void = () => {};
+    const { post, threadId } = await fixture({
+      reviewSkillsNow: (_botId: string, _threadId: string, _focus: string | undefined, onLater: typeof later) => { later = onLater; return Promise.resolve({ state: "queued", applied: [] }); },
+      reviewSkillsLine: (_botId: string, _threadId: string, line: string) => { lines.push(line); },
+    });
+    expect((await post({ threadId, text: "/refine" })).status).toBe(202);
+    await new Promise((done) => setImmediate(done));
+    expect(lines).toEqual(["started", "queued"]);
+    later({ state: "nothing", applied: [] });
+    later({ state: "applied", applied: ["chart-making"] });
+    expect(lines).toEqual(["started", "queued", "nothing"]);
   });
 
   it("resent with the same sendId, answers with the saved line and starts no second review", async () => {
@@ -239,7 +254,20 @@ describe("POST /api/bots/:id/skill-review", () => {
       reviewSkillsNow: (...args: unknown[]) => { asked.push(args); return Promise.resolve({ state: "applied", applied: ["chart-making"] }); },
     });
     expect(await reviewSkills({ focus: "the chart colours" })).toEqual({ status: 200, body: { threadId, state: "applied", applied: ["chart-making"] } });
-    expect(asked).toEqual([[bot.id, threadId, "the chart colours"]]);
+    expect(asked).toEqual([[bot.id, threadId, "the chart colours", expect.any(Function)]]);
+  });
+
+  it("answers queued, then writes the review's final result in the chat once it runs", async () => {
+    const lines: string[] = [];
+    let later: (report: { state: string; applied: string[] }) => void = () => {};
+    const { reviewSkills } = await fixture({
+      reviewSkillsNow: (_botId: string, _threadId: string, _focus: string | undefined, onLater: typeof later) => { later = onLater; return Promise.resolve({ state: "queued", applied: [] }); },
+      reviewSkillsLine: (_botId: string, _threadId: string, line: string) => { lines.push(line); },
+    });
+    expect((await reviewSkills()).body).toMatchObject({ state: "queued" });
+    expect(lines).toEqual([]);
+    later({ state: "failed", applied: [] });
+    expect(lines).toEqual(["failed"]);
   });
 });
 

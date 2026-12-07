@@ -440,7 +440,7 @@ export function runReviewTool(call: ReviewToolCall, skills: readonly ReviewSkill
     shown.add(skill.name);
     return `<skill name="${skill.name}">\n${skill.body.trim()}\n</skill>`;
   }
-  const words = call.query.toLowerCase().split(/\W+/).filter((word) => word.length > 2);
+  const words = call.query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 || /[^a-z0-9_]/.test(word));
   const hits = skills
     .map((skill) => {
       const haystack = `${skill.name} ${skill.description} ${skill.body ?? ""}`.toLowerCase();
@@ -488,6 +488,9 @@ interface Counter {
   at: number;
   signal?: ReviewSignal;
   signals?: number;
+  /** The `signals` count when each signal last arrived, so settling a review keeps only signals newer than it saw. */
+  askedAt?: number;
+  recoveredAt?: number;
   focus?: string;
   failedAt?: number;
   failures?: number;
@@ -506,7 +509,8 @@ interface PendingApply {
 
 export interface SkillReview {
   noteTurn(botId: string, threadId: string, steps: number, signal?: ReviewSignal | null, focus?: string): void;
-  reviewNow(botId: string, threadId: string, focus?: string): Promise<ReviewReport>;
+  /** `later` hears the final report of a request that answered "queued" or "deferred", once a review has covered it. */
+  reviewNow(botId: string, threadId: string, focus?: string, later?: (report: ReviewReport) => void): Promise<ReviewReport>;
   noteSkillChange(botId: string, threadId: string): void;
   botSettled(botId: string): void;
   dropBot(botId: string): void;
@@ -528,6 +532,8 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
   const settling = new Map<string, ReturnType<typeof setTimeout>>();
   /** Conversations where the bot changed a skill since their last counted turn: that turn's steps are not counted. */
   const changedSkill = new Set<string>();
+  const applying = new Set<string>();
+  const later = new Map<string, Array<(report: ReviewReport) => void>>();
   let stopped = false;
 
   try {
@@ -535,12 +541,19 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     if (Array.isArray(parsed.counters)) {
       for (const raw of parsed.counters as Partial<Counter>[]) {
         if (typeof raw?.botId !== "string" || typeof raw.threadId !== "string" || typeof raw.steps !== "number") continue;
+        const signal = REVIEW_SIGNALS.includes(raw.signal as ReviewSignal) ? raw.signal : undefined;
+        const signals = typeof raw.signals === "number" && raw.signals > 0 ? Math.floor(raw.signals) : signal ? 1 : undefined;
+        const seen = (at: unknown, kind: ReviewSignal) => typeof at === "number" ? at : signal === kind ? signals : undefined;
+        const askedAt = seen(raw.askedAt, "asked"), recoveredAt = seen(raw.recoveredAt, "tool-recovery");
         counters.set(key(raw.botId, raw.threadId), {
           botId: raw.botId,
           threadId: raw.threadId,
           steps: Math.max(0, Math.floor(raw.steps)),
           at: typeof raw.at === "number" ? raw.at : 0,
-          ...(REVIEW_SIGNALS.includes(raw.signal as ReviewSignal) ? { signal: raw.signal } : {}),
+          ...(signal ? { signal } : {}),
+          ...(signals ? { signals } : {}),
+          ...(askedAt ? { askedAt } : {}),
+          ...(recoveredAt ? { recoveredAt } : {}),
           ...(typeof raw.focus === "string" && raw.focus ? { focus: raw.focus } : {}),
           ...(typeof raw.failedAt === "number" ? { failedAt: raw.failedAt } : {}),
           ...(typeof raw.failures === "number" && raw.failures > 0 ? { failures: Math.floor(raw.failures) } : {}),
@@ -578,13 +591,17 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     return { steps: counter?.steps ?? 0, signals: counter?.signals };
   };
 
+  const askedSince = (counter: Counter | undefined, covered: Covered) => (counter?.askedAt ?? 0) > (covered.signals ?? 0);
+
   const settleCounter = (botId: string, threadId: string, covered: Covered) => {
     const counter = counters.get(key(botId, threadId));
     if (!counter) return;
     counter.steps = Math.max(0, counter.steps - covered.steps);
-    if (counter.signals === covered.signals) {
-      delete counter.signal;
+    if (askedSince(counter, covered)) counter.signal = "asked";
+    else {
       delete counter.focus;
+      if ((counter.recoveredAt ?? 0) > (covered.signals ?? 0)) counter.signal = "tool-recovery";
+      else delete counter.signal;
     }
     delete counter.failedAt;
     delete counter.failures;
@@ -600,7 +617,7 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       settleCounter(botId, threadId, covered ?? counter);
       log(`${botId}: gave up on this review after ${MAX_FAILED_REVIEWS} failed attempts; new work counts toward the next one`);
     } else {
-      counter.failedAt = now();
+      if (!covered || !askedSince(counter, covered)) counter.failedAt = now();
       save();
     }
     return { state: "failed", applied: [], note };
@@ -616,6 +633,20 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     }
     const applied: string[] = [];
     const refused: Array<{ name: string; reason: string }> = [];
+    const id = key(botId, pending.threadId);
+    applying.add(id);
+    try {
+      applyChanges(botId, pending, applied, refused);
+    } finally {
+      applying.delete(id);
+    }
+    changedSkill.delete(id);
+    settleCounter(botId, pending.threadId, pending.covered);
+    log(`${botId}: ${applied.length ? `changed ${applied.join(", ")}` : refused.length ? "Nothing saved; every change was refused." : pending.note || "Nothing to save."}`);
+    return { state: applied.length ? "applied" : "nothing", applied, ...(refused.length ? { refused } : {}), ...(pending.note ? { note: pending.note } : {}) };
+  };
+
+  const applyChanges = (botId: string, pending: PendingApply, applied: string[], refused: Array<{ name: string; reason: string }>) => {
     for (const change of pending.changes) {
       if (change.action === "update" && deps.currentSha(botId, change.name) !== change.baseSha256) {
         log(`${botId}: left "${change.name}" alone — it changed after the review read it`);
@@ -628,10 +659,29 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
         log(`${botId}: refused to ${change.action} "${change.name}": ${result.error}`);
       }
     }
-    changedSkill.delete(key(botId, pending.threadId));
-    settleCounter(botId, pending.threadId, pending.covered);
-    log(`${botId}: ${applied.length ? `changed ${applied.join(", ")}` : refused.length ? "Nothing saved; every change was refused." : pending.note || "Nothing to save."}`);
-    return { state: applied.length ? "applied" : "nothing", applied, ...(refused.length ? { refused } : {}), ...(pending.note ? { note: pending.note } : {}) };
+  };
+
+  const tellLater = (botId: string, threadId: string, covered: Covered, report: ReviewReport) => {
+    if (report.state === "deferred" || report.state === "queued") return;
+    const id = key(botId, threadId);
+    const listeners = later.get(id);
+    if (!listeners) return;
+    if (report.state !== "cancelled" && askedSince(counters.get(id), covered)) return;
+    later.delete(id);
+    if (report.state === "cancelled") return;
+    for (const listener of listeners) {
+      try {
+        listener(report);
+      } catch (error) {
+        log(`${botId}: could not report a finished review (${error instanceof Error ? error.message : "unknown"})`);
+      }
+    }
+  };
+
+  const listen = (botId: string, threadId: string, listener?: (report: ReviewReport) => void) => {
+    if (!listener) return;
+    const id = key(botId, threadId);
+    later.set(id, [...(later.get(id) ?? []), listener]);
   };
 
   async function review(botId: string, threadId: string, controller: AbortController): Promise<ReviewReport> {
@@ -701,15 +751,17 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     const done = review(botId, threadId, controller).catch((error: unknown) =>
       failed(botId, threadId, `the review stopped (${error instanceof Error ? error.message : "unknown"})`, covered));
     running.set(botId, { threadId, controller, done });
-    void done.finally(() => {
+    void done.then((report) => {
       if (running.get(botId)?.controller === controller) running.delete(botId);
+      tellLater(botId, threadId, covered, report);
+      kick(botId);
     });
     return done;
   };
 
   const kick = (botId: string) => {
     if (stopped || !deps.enabled() || running.has(botId) || waiting.has(botId) || deps.busy(botId)) return;
-    const counter = due(botId).find((candidate) => deps.claim?.(botId, candidate.threadId) ?? true);
+    const counter = due(botId).find((candidate) => candidate.signal === "asked" || (deps.claim?.(botId, candidate.threadId) ?? true));
     if (counter) void run(botId, counter.threadId);
   };
 
@@ -722,6 +774,8 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
         const counter = counters.get(id) ?? { botId, threadId, steps: 0, at: 0 };
         counter.steps = Math.min(counter.steps + Math.max(0, Math.floor(steps)), MAX_SKILL_REVIEW_STEPS * 10);
         if (signal) counter.signals = (counter.signals ?? 0) + 1;
+        if (signal === "asked") counter.askedAt = counter.signals;
+        if (signal === "tool-recovery") counter.recoveredAt = counter.signals;
         if (signal && (!counter.signal || REVIEW_SIGNALS.indexOf(signal) < REVIEW_SIGNALS.indexOf(counter.signal))) counter.signal = signal;
         if (signal === "asked" && focus !== undefined) counter.focus = focus;
         counter.at = now();
@@ -730,11 +784,13 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       }
     },
     noteSkillChange(botId, threadId) {
+      if (applying.has(key(botId, threadId))) return;
       changedSkill.add(key(botId, threadId));
       const counter = counters.get(key(botId, threadId));
       if (!counter || counter.steps === 0) return;
       counter.steps = 0;
-      delete counter.signal;
+      delete counter.recoveredAt;
+      if (counter.signal !== "asked") delete counter.signal;
       delete counter.failedAt;
       delete counter.failures;
       save();
@@ -750,11 +806,13 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
         }
         const pending = waiting.get(botId);
         if (pending) {
+          let report: ReviewReport;
           try {
-            applyPending(botId, pending);
+            report = applyPending(botId, pending);
           } catch (error) {
-            failed(botId, pending.threadId, `could not save the review's changes (${error instanceof Error ? error.message : "unknown"})`, pending.covered);
+            report = failed(botId, pending.threadId, `could not save the review's changes (${error instanceof Error ? error.message : "unknown"})`, pending.covered);
           }
+          tellLater(botId, pending.threadId, pending.covered, report);
         }
         kick(botId);
       };
@@ -770,6 +828,7 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       clearTimeout(settling.get(botId));
       settling.delete(botId);
       waiting.delete(botId);
+      for (const id of later.keys()) if (id.startsWith(`${botId}\u0000`)) later.delete(id);
       let changed = false;
       for (const [id, counter] of counters) {
         if (counter.botId !== botId) continue;
@@ -780,6 +839,7 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
     },
     dropThread(threadId) {
       for (const id of changedSkill) if (id.endsWith(`\u0000${threadId}`)) changedSkill.delete(id);
+      for (const id of later.keys()) if (id.endsWith(`\u0000${threadId}`)) later.delete(id);
       for (const entry of running.values()) if (entry.threadId === threadId) entry.controller.abort();
       for (const [botId, pending] of waiting) if (pending.threadId === threadId) waiting.delete(botId);
       let changed = false;
@@ -798,29 +858,27 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       };
     },
     run,
-    async reviewNow(botId, threadId, focus) {
+    async reviewNow(botId, threadId, focus, onLater) {
       if (stopped || !deps.enabled() || !deps.bot(botId)) return { state: "skipped", applied: [], note: "switched off" };
       const id = key(botId, threadId);
       const counter = counters.get(id) ?? { botId, threadId, steps: 0, at: 0 };
       counter.signal = "asked";
       counter.signals = (counter.signals ?? 0) + 1;
+      counter.askedAt = counter.signals;
       if (focus?.trim()) counter.focus = focus.trim().slice(0, 500);
       else delete counter.focus;
       delete counter.failedAt;
       counter.at = now();
       counters.set(id, counter);
       save();
-      const current = running.get(botId);
-      if (current) {
-        // This conversation's request is recorded; it runs once the review already going for the bot ends.
-        void current.done.then(() => kick(botId));
+      if (running.has(botId) || waiting.has(botId) || deps.busy(botId)) {
+        listen(botId, threadId, onLater);
+        if (!running.has(botId)) api.botSettled(botId);
         return { state: "queued", applied: [] };
       }
-      if (waiting.has(botId) || deps.busy(botId)) {
-        api.botSettled(botId);
-        return { state: "queued", applied: [] };
-      }
-      return run(botId, threadId);
+      const report = await run(botId, threadId);
+      if (report.state === "deferred") listen(botId, threadId, onLater);
+      return report;
     },
     stop() {
       stopped = true;
@@ -828,6 +886,7 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       for (const timer of settling.values()) clearTimeout(timer);
       settling.clear();
       waiting.clear();
+      later.clear();
     },
     async idle() {
       await Promise.allSettled([...running.values()].map((entry) => entry.done));

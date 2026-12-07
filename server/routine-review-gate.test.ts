@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createRoutineReviewGate } from "./routine-review-gate.ts";
+import { createRoutineReviewGate, reviewApplyLevel } from "./routine-review-gate.ts";
 import { SKILL_REVIEW_MARKER } from "./skill-review.ts";
 
 const dirs: string[] = [];
@@ -47,6 +47,25 @@ describe("routine review gate", () => {
     const restarted = createRoutineReviewGate({ statePath: first.statePath, now: () => clock.at });
     expect(restarted.take("routine-0")).toBe(false);
     expect(restarted.take("routine-500")).toBe(false);
+  });
+
+  it("only proposes a skill change from a routine's conversation, for the owner to confirm", () => {
+    expect(reviewApplyLevel("full-access", true)).toBe("propose");
+    expect(reviewApplyLevel("self", true)).toBe("propose");
+    expect(reviewApplyLevel(null, true)).toBeNull();
+    expect(reviewApplyLevel("self", false)).toBe("self");
+    expect(reviewApplyLevel(null, false)).toBeNull();
+  });
+
+  it("starts no review when the day's claim cannot be saved", () => {
+    const clock = { at: new Date(2026, 11, 4, 9, 0).getTime() };
+    const dir = mkdtempSync(join(tmpdir(), "omb-routine-review-"));
+    dirs.push(dir);
+    const blocker = join(dir, "not-a-folder");
+    writeFileSync(blocker, "");
+    const unsaved = createRoutineReviewGate({ statePath: join(blocker, "skill-review-routines.json"), now: () => clock.at });
+    expect(unsaved.take("daily")).toBe(false);
+    expect(unsaved.open({ routineId: "daily" })).toBe(true);
   });
 
   it("never counts the review's own runs", () => {

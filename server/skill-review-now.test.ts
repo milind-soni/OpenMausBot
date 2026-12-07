@@ -105,4 +105,93 @@ describe("Review this now", () => {
     expect(state.prompts).toHaveLength(1);
     expect(state.prompts[0]).toContain("<focus>\nkeep the legend\n</focus>");
   });
+
+  const settle = async (review: { idle(): Promise<void> }) => {
+    for (let round = 0; round < 4; round += 1) {
+      await new Promise((done) => setTimeout(done, 0));
+      await review.idle();
+    }
+  };
+
+  it("tells a queued request its final result once the review that covers it ends", async () => {
+    const { review, state } = harness();
+    let release: () => void = () => {};
+    state.hold = new Promise((done) => { release = done; });
+    const heard: string[] = [];
+    const first = review.reviewNow(BOT.id, "thread-a");
+    expect(await review.reviewNow(BOT.id, "thread-a", "dates", (report) => heard.push(report.state))).toEqual({ state: "queued", applied: [] });
+    state.answer = JSON.stringify({ changes: [] });
+    state.hold = null;
+    release();
+    await first;
+    expect(heard).toEqual([]);
+    await settle(review);
+    expect(state.prompts).toHaveLength(2);
+    expect(heard).toEqual(["nothing"]);
+  });
+
+  it("keeps a request made during a review when that review applies its change", async () => {
+    let review: ReturnType<typeof createSkillReview> | undefined;
+    const made = harness({ apply: (botId, threadId) => { review!.noteSkillChange(botId, threadId); return { ok: true }; } });
+    review = made.review;
+    let release: () => void = () => {};
+    made.state.hold = new Promise((done) => { release = done; });
+    review.noteTurn(BOT.id, "thread-a", 3, null);
+    const first = review.reviewNow(BOT.id, "thread-a");
+    expect(await review.reviewNow(BOT.id, "thread-a", "the legend")).toMatchObject({ state: "queued" });
+    made.state.hold = null;
+    release();
+    expect(await first).toMatchObject({ state: "applied" });
+    await settle(review);
+    expect(made.state.prompts).toHaveLength(2);
+    expect(made.state.prompts[1]).toContain("<focus>\nthe legend\n</focus>");
+  });
+
+  it("clears an answered request even when a tool recovered during its review", async () => {
+    const { review, state } = harness();
+    let release: () => void = () => {};
+    state.hold = new Promise((done) => { release = done; });
+    state.answer = JSON.stringify({ changes: [] });
+    const first = review.reviewNow(BOT.id, "thread-a");
+    review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
+    state.hold = null;
+    release();
+    expect(await first).toMatchObject({ state: "nothing" });
+    await settle(review);
+    expect(state.prompts).toHaveLength(1);
+    expect(review.status(BOT.id, "thread-a").steps).toBe(3);
+  });
+
+  it("runs a queued request even when the routine's daily review is spent", async () => {
+    const { review, state } = harness({ claim: () => false });
+    let release: () => void = () => {};
+    state.hold = new Promise((done) => { release = done; });
+    const first = review.reviewNow(BOT.id, "thread-a");
+    await review.reviewNow(BOT.id, "thread-b");
+    state.hold = null;
+    release();
+    await first;
+    await settle(review);
+    expect(state.prompts).toHaveLength(2);
+  });
+
+  it("does not hold a newer request back for the retry delay when an older review fails", async () => {
+    let calls = 0;
+    const made = harness({ engine: () => ({ generateText: async (prompt) => {
+      calls += 1;
+      made.state.prompts.push(prompt);
+      if (calls === 1) { await made.state.hold; throw new Error("engine down"); }
+      return made.state.answer;
+    } }) });
+    const { review, state } = made;
+    let release: () => void = () => {};
+    state.hold = new Promise((done) => { release = done; });
+    const first = review.reviewNow(BOT.id, "thread-a");
+    await review.reviewNow(BOT.id, "thread-a", "again");
+    release();
+    expect(await first).toMatchObject({ state: "failed" });
+    await settle(review);
+    expect(state.prompts).toHaveLength(2);
+    expect(state.prompts[1]).toContain("<focus>\nagain\n</focus>");
+  });
 });

@@ -20,6 +20,12 @@ export const localDay = (at: number) => {
 export const isReviewRun = (run: { prompt?: string; turnText?: string }) =>
   [run.prompt, run.turnText].some((text) => typeof text === "string" && text.includes(SKILL_REVIEW_MARKER));
 
+/** Security invariant: a routine runs with no one watching and can carry outside text such as mail or invites, so a
+ * review of its conversation only proposes a skill change for the owner to confirm and never applies one itself. */
+export function reviewApplyLevel<Level>(direct: Level | null, routineRun: boolean): Level | "propose" | null {
+  return direct && routineRun ? "propose" : direct;
+}
+
 export function createRoutineReviewGate(deps: { statePath: string; now?: () => number }): RoutineReviewGate {
   const now = () => deps.now?.() ?? Date.now();
   const days = new Map<string, string>();
@@ -30,13 +36,15 @@ export function createRoutineReviewGate(deps: { statePath: string; now?: () => n
     }
   } catch {
   }
-  const save = () => {
+  const save = (): boolean => {
     const today = localDay(now());
     for (const [routineId, day] of days) if (day !== today) days.delete(routineId);
     try {
       mkdirSync(dirname(deps.statePath), { recursive: true, mode: 0o700 });
       writeFileAtomic(deps.statePath, `${JSON.stringify({ version: 1, days: Object.fromEntries(days) })}\n`, { mode: 0o600 });
+      return true;
     } catch {
+      return false;
     }
   };
   return {
@@ -46,9 +54,12 @@ export function createRoutineReviewGate(deps: { statePath: string; now?: () => n
     take(routineId) {
       const today = localDay(now());
       if (!routineId || days.get(routineId) === today) return false;
+      const before = days.get(routineId);
       days.set(routineId, today);
-      save();
-      return true;
+      if (save()) return true;
+      if (before === undefined) days.delete(routineId);
+      else days.set(routineId, before);
+      return false;
     },
   };
 }
