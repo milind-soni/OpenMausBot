@@ -86,7 +86,7 @@ spec:
           livenessProbe:
             httpGet:
               path: /api/health
-              port: 8799
+              port: 8080
               scheme: HTTP
             initialDelaySeconds: 30
             periodSeconds: 30
@@ -95,7 +95,7 @@ spec:
           readinessProbe:
             httpGet:
               path: /api/health
-              port: 8799
+              port: 8080
               scheme: HTTP
             initialDelaySeconds: 10
             periodSeconds: 10

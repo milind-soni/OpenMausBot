@@ -144,6 +144,9 @@ assert(deploy.spec.selector.matchLabels["app.kubernetes.io/name"] === "openmausb
 const podSpec = deploy.spec.template.spec;
 assert(podSpec.automountServiceAccountToken === false, "automountServiceAccountToken = false");
 assert(podSpec.securityContext?.fsGroup === 1000, "fsGroup = 1000 for the maus user's PVC");
+const harnessContainer = podSpec.containers.find((c) => c.name === "harness");
+assert(harnessContainer.livenessProbe.httpGet.port === 8080, "harness liveness uses the Caddy edge port");
+assert(harnessContainer.readinessProbe.httpGet.port === 8080, "harness readiness uses the Caddy edge port");
 
 const volNames = podSpec.volumes.map((v) => v.name);
 assert(volNames.includes("data"), "data volume exists");
@@ -192,9 +195,9 @@ assert(harnessMounts.includes("data"), "harness mounts /data");
 assert(harnessMounts.includes("edge"), "harness mounts /run/openmausbot");
 
 assert(harness.livenessProbe?.httpGet?.path === "/api/health", "harness liveness probe path");
-assert(harness.livenessProbe?.httpGet?.port === 8799, "harness liveness probe port");
+assert(harness.livenessProbe?.httpGet?.port === 8080, "harness liveness probe port");
 assert(harness.readinessProbe?.httpGet?.path === "/api/health", "harness readiness probe path");
-assert(harness.readinessProbe?.httpGet?.port === 8799, "harness readiness probe port");
+assert(harness.readinessProbe?.httpGet?.port === 8080, "harness readiness probe port");
 
 assert(String(harness.resources?.requests?.cpu) === "1", "harness CPU request = 1");
 assert(harness.resources?.requests?.memory === "2Gi", "harness memory request = 2Gi");
