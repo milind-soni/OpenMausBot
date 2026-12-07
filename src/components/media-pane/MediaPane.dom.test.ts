@@ -154,8 +154,10 @@ describe("a clip in the chat", () => {
     const inline = host.querySelector<HTMLVideoElement>("main video")!;
     expect(inline.getAttribute("src")).toBe(MEDIA_URL);
     Object.defineProperty(inline, "currentTime", { value: 12.5, writable: true, configurable: true });
-    Object.defineProperty(inline, "paused", { value: false, configurable: true });
-    const pause = vi.spyOn(inline, "pause").mockImplementation(() => {});
+    let inlinePaused = false;
+    Object.defineProperty(inline, "paused", { get: () => inlinePaused, configurable: true });
+    // As a browser does: paused at once, the pause event a moment later, after the pane has read where to carry on.
+    const pause = vi.spyOn(inline, "pause").mockImplementation(() => { inlinePaused = true; setTimeout(() => inline.dispatchEvent(new Event("pause")), 0); });
 
     await act(async () => button(host, "Open harbour-tour.mp4 beside the chat").click());
     await vi.waitFor(() => expect(pane()?.querySelector("video")).not.toBeNull());

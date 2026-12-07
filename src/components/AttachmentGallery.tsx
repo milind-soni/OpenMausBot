@@ -274,25 +274,26 @@ export function VideoAttachment({ file, message }: { file: GalleryFile; message:
     if (preview) videoRef.current?.focus({ preventScroll: true });
     return () => { if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview); };
   }, [preview]);
+  // While this copy hands over to the pane, its own pause (ours, or the pane's play pausing it) must not record "not
+  // playing": the pause event arrives after the pane has started reading where to carry on.
+  const handingOver = useRef(false);
   // The same clip in the pane pauses this one, and this one remembers where it was for the pane to carry on.
   useEffect(() => {
     const element = videoRef.current;
     if (!element || !preview) return;
     const release = claimPlayer(key, element);
-    const save = () => rememberPlayback(key, { time: element.currentTime, playing: !element.paused && !element.ended });
+    const save = () => { if (!handingOver.current) rememberPlayback(key, { time: element.currentTime, playing: !element.paused && !element.ended }); };
+    const resumeHere = () => { handingOver.current = false; };
     element.addEventListener("pause", save);
     element.addEventListener("seeked", save);
-    return () => { element.removeEventListener("pause", save); element.removeEventListener("seeked", save); release(); };
+    element.addEventListener("play", resumeHere);
+    return () => { element.removeEventListener("pause", save); element.removeEventListener("seeked", save); element.removeEventListener("play", resumeHere); release(); };
   }, [key, preview]);
   const openElsewhere = (opener: HTMLElement, full: boolean) => {
     const element = videoRef.current;
-    if (element) {
-      rememberPlayback(key, { time: element.currentTime, playing: !element.paused && !element.ended });
-    }
+    if (element) rememberPlayback(key, { time: element.currentTime, playing: !element.paused && !element.ended });
     if (besideChat({ kind: "video", file, message }, opener, full)) {
-      element?.pause();
-      // Pausing records "not playing"; the pane must still carry on playing.
-      if (element) rememberPlayback(key, { time: element.currentTime, playing: readPlayback(key)?.playing ?? false });
+      if (element) { handingOver.current = true; element.pause(); }
       return;
     }
     if (!preview) void load();
