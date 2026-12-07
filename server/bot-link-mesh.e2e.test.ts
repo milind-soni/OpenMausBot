@@ -45,7 +45,8 @@ async function bootCloud() {
   writeFileSync(join(dataDir, "host-memory.json"), JSON.stringify({ totalBytes: 64 * 1024 ** 3, availableBytes: 60 * 1024 ** 3, swapFreeBytes: 0, oomKills: 0, fullStall10: 0 }));
   const port = await freePortBlock([0, 1]);
   const base = `http://127.0.0.1:${port}`;
-  const env = { ...verificationServerEnvironment({ FAKE_CLAUDE_VERSION: "2.1.284" }, dataDir, port), OMB_TEST_MEMORY_GATE: "1",
+  // The bot box (on by default on a Linux Cloud home) is not what this is about, and its sandbox has rules for /tmp.
+  const env = { ...verificationServerEnvironment({ FAKE_CLAUDE_VERSION: "2.1.284" }, dataDir, port), OMB_TEST_MEMORY_GATE: "1", OMB_BOT_BOX: "0",
     OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", OMB_CLOUD_ADMIN_URL: "https://cloud.example.test", OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}` };
   let log = "";
   const child: ChildProcess = spawn(process.execPath, verificationServerArgs(env), { cwd: join(import.meta.dirname, ".."), env, stdio: ["ignore", "pipe", "pipe"] });

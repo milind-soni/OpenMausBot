@@ -59,7 +59,7 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
   /** Who answers at `origin`, asked with no sign-in of any kind; null when it does not say. */
   async function identity(origin) {
     try {
-      const response = await fetchImpl(`${origin}${IDENTITY}`, { ...request, credentials: "omit", signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
+      const response = await fetchImpl(`${origin}${IDENTITY}`, { ...request, credentials: "omit", signal: AbortSignal.timeout(10_000), headers: { accept: "application/json", ...BACKGROUND_HEADERS } });
       const body = await response.json().catch(() => null);
       if (!response.ok || !record(body) || typeof body.environmentId !== "string" || !body.environmentId) return null;
       return { environmentId: body.environmentId, label: typeof body.label === "string" ? body.label : "", capabilities: record(body.capabilities) ? body.capabilities : {} };
@@ -136,19 +136,22 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
    * @param {{
    *   on: boolean | null,
    *   servers: Array<{ key: string, environmentId: string, origin: string, name: string, up?(): boolean }>,
+   *   linkedBefore?: Array<{ key: string, environmentId: string, origin: string, name: string, up?(): boolean }>,
    *   mine: { origin: string | null, account: string | null, asleep: boolean, signedOut?: boolean },
    *   cloudName: string,
    *   heardAt: number | null,
    *   awake(after?: number): Promise<number | null>,
    *   justOn?: boolean,
    * }} input `on`: the flags and the switch let servers link My Cloud now (null: not known just now, left as it is).
-   * `servers`: the servers this computer's own link to holds now and asks. `mine`: My Cloud as the person has it now.
+   * `servers`: the servers this computer's own link to holds now and asks; `linkedBefore`, those it held before this look,
+   * where a link that ended since is still ended. `mine`: My Cloud as the person has it now.
    * `heardAt`: when main first heard the Admin say it sleeps (this computer's clock), or null. `awake(after)`: when the
    * Admin said just now, after `after`, that it is awake, else null.
    */
-  async function reconcile({ on, servers, mine, cloudName, heardAt, awake, justOn = false }) {
+  async function reconcile({ on, servers, linkedBefore = [], mine, cloudName, heardAt, awake, justOn = false }) {
     if (justOn) retryAt.clear();
-    const context = { mine, servers, awake };
+    // A server whose link from here just ended is still where its own link to My Cloud is ended.
+    const context = { mine, servers: [...servers, ...linkedBefore.filter((one) => !servers.some((each) => each.environmentId === one.environmentId))], awake };
     // Not known just now: only a link brokered for a server no longer linked here is ended.
     if (on === null) { for (const id of Object.keys(brokered)) if (!servers.some((one) => one.environmentId === id)) await end(id, "that server is no longer linked here", context); return; }
     if (!on || !mine.origin || mine.signedOut) {

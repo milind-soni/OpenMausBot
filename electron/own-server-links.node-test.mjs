@@ -33,7 +33,7 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     return { on: true, role: "dialer", origin: the.cloudLink?.origin ?? null, account: the.cloudLink?.account ?? null, peer: the.cloudLink?.peer ?? null, asleep: false, needsPairing: false, links };
   };
   const main = createBotLinkMain({
-    wanted: () => the.switch && Boolean(the.cloud),
+    wanted: () => the.switch && Boolean(the.cloud) && !the.unseen,
     switchedOff: () => !the.switch,
     chosen: () => the.switch,
     localRequest: async (route, init = {}) => {
@@ -60,10 +60,19 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     fetch: async (url, init) => {
       const at = new URL(url);
       asked.push({ origin: at.origin, path: at.pathname, method: init.method ?? "GET", credentials: init.credentials, ...(init.body ? { body: JSON.parse(init.body) } : {}), query: at.search });
+      if (at.origin === CLOUD && at.pathname === IDENTITY) return answer(200, { environmentId: "cloud-1", capabilities: { botLink: 3, botLinkInvite: 1 } });
+      if (at.origin === CLOUD && init.body && JSON.parse(init.body).invite) return answer(200, { invite: "one-time-pairing-0123456789", place: { id: "cloud-1", name: "My Cloud" } });
       if (at.origin === CLOUD) return init.method === "DELETE" ? answer(200, { ok: true }) : answer(200, { token: "cloud-link-sign-in-0123456789", place: { id: "cloud-1", name: "My Cloud" } });
       const server = the.servers[at.origin];
       if (!server || server.down) throw new Error("unreachable");
-      if (at.pathname === IDENTITY) return answer(200, { environmentId: server.environmentId, capabilities: { botLink: server.botLink ?? 3 } });
+      if (at.pathname === IDENTITY) return answer(200, { environmentId: server.environmentId, capabilities: { botLink: server.botLink ?? 3, ...(server.dial ? { botLinkDial: 1 } : {}) } });
+      // A server that links My Cloud itself, as main brokers it (server-cloud-links.mjs).
+      if (at.pathname === "/api/bot-link/dial" && server.dial) {
+        const sent = init.body ? JSON.parse(init.body) : null;
+        if (sent?.on === true) server.dial = { on: true, origin: sent.origin, account: sent.account, place: sent.cloud, online: true, asleep: false, needsPairing: false };
+        else if (sent?.on === false) server.dial = { on: false };
+        return answer(200, server.dial);
+      }
       if (at.pathname === "/api/bot-link/pair" && init.method === "DELETE") return answer(200, { ok: true });
       if (at.pathname === "/api/bot-link/pair") return server.pairStatus ? answer(server.pairStatus, { error: "no" }) : answer(200, { token: `link-sign-in-${server.environmentId}`, place: { id: server.answersAs ?? server.environmentId, name: "Box" } });
       return answer(404, {});
@@ -410,4 +419,41 @@ test("My Cloud's link is looked after before any server's, whose pairing may be 
   await h.look();
   const puts = h.localCalls.slice(before).filter((call) => call.method === "PUT").map((call) => call.body.peer);
   assert.deepEqual(puts, ["cloud", KEY_A]);
+});
+
+test("a server that linked My Cloud as main brokered it is told to end that link when the switch goes off, and My Cloud forgets it", async (t) => {
+  const h = harness({ cloud: CLOUD, servers: { [SERVER]: { environmentId: ID_A, dial: { on: false } } } });
+  t.after(() => h.main.close());
+  await h.look();
+  h.the.clock += 60_000;
+  await h.look();
+  assert.equal(h.the.servers[SERVER].dial.on, true, "the server links My Cloud");
+  const invited = h.asked.find((call) => call.origin === CLOUD && call.body?.invite === true);
+  assert.deepEqual(invited.body, { computer: { id: ID_A, name: "Box" }, name: "My Cloud", kind: "server", invite: true });
+  h.asked.length = 0;
+  h.the.switch = false;
+  await h.look();
+  assert.deepEqual(h.the.servers[SERVER].dial, { on: false });
+  assert.ok(h.asked.some((call) => call.origin === SERVER && call.path === "/api/bot-link/dial" && call.method === "PUT" && call.body?.on === false));
+  assert.ok(h.asked.some((call) => call.origin === CLOUD && call.method === "DELETE" && call.query === `?computer=${ID_A}`));
+});
+
+test("My Cloud not seen for a moment ends nothing a server links; signing out ends it at the server", async (t) => {
+  const h = harness({ cloud: CLOUD, servers: { [SERVER]: { environmentId: ID_A, dial: { on: false } } } });
+  t.after(() => h.main.close());
+  await h.look();
+  h.the.clock += 60_000;
+  await h.look();
+  assert.equal(h.the.servers[SERVER].dial.on, true);
+  h.asked.length = 0;
+  h.the.unseen = true;
+  await h.look();
+  assert.equal(h.the.servers[SERVER].dial.on, true);
+  assert.deepEqual(h.asked.filter((call) => call.path === "/api/bot-link/dial" && call.method === "PUT"), []);
+  // Signed out: the server ends it; My Cloud is not asked over a sign-in the person no longer has.
+  h.the.unseen = false;
+  h.the.cloud = null;
+  await h.look();
+  assert.deepEqual(h.the.servers[SERVER].dial, { on: false });
+  assert.deepEqual(h.asked.filter((call) => call.origin === CLOUD), []);
 });

@@ -195,10 +195,13 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
       // Servers of the person's own after My Cloud, whose ends and sleep words never wait on them.
       if (serverLinks) {
         if (justOn) serverLinks.retryNow();
+        // The servers linked before this look: one whose link ends now is still told to end its link to My Cloud.
+        const before = serverLinks.ready();
         try { await serverLinks.reconcile(state, { off }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
         if (serverLinks.linked()) idle = false;
-        const flags = serverLinks.flags(), on = off || !wanted() ? false : flags.on === null || (flags.on === true && flags.list === null) ? null : flags.on === true && flags.list === true;
-        try { await cloudLinks?.reconcile({ on, servers: serverLinks.ready(), mine: cloud(), cloudName: cloudName(), heardAt, awake: awakeNow, justOn }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
+        // Only the switch, the flags and signing out end what main brokered; My Cloud not seen for a moment leaves it alone.
+        const flags = serverLinks.flags(), on = off ? false : (!wanted() && !mine.signedOut) || flags.on === null || (flags.on === true && flags.list === null) ? null : flags.on === true && flags.list === true;
+        try { await cloudLinks?.reconcile({ on, servers: serverLinks.ready(), linkedBefore: before, mine: cloud(), cloudName: cloudName(), heardAt, awake: awakeNow, justOn }); } catch (error) { log(`bot link: ${error?.message ?? error}`); }
         if (cloudLinks?.brokered().length) idle = false;
       }
     }

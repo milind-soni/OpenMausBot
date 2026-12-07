@@ -10,6 +10,7 @@ export interface ServerCloudLinks {
   reconcile(input: {
     on: boolean | null;
     servers: ServerToLink[];
+    linkedBefore?: ServerToLink[];
     mine: { origin: string | null; account: string | null; asleep: boolean; signedOut?: boolean };
     cloudName: string;
     heardAt: number | null;
