@@ -74,7 +74,8 @@ async function replaceFile(current: CurrentFile, bytes: Buffer): Promise<void> {
     } finally {
       await staged.close();
     }
-    const handle = await open(current.canonical, constants.O_RDONLY | noFollow);
+    // O_NONBLOCK: a FIFO swapped in meanwhile is refused below instead of hanging the save.
+    const handle = await open(current.canonical, constants.O_RDONLY | noFollow | (constants.O_NONBLOCK ?? 0));
     try {
       const opened = await handle.stat();
       if (!opened.isFile() || opened.dev !== current.dev || opened.ino !== current.ino || (await realpath(folder)) !== folder) {
