@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { cloudPhoneDestination, type CloudPhoneDestination } from "@/lib/phone-pairing";
-import type { CloudAccountBridge, CloudAccountState } from "../../../electron/cloud-account.mjs";
+
+// The bridge as the page sees it (src/types/ogb.d.ts), so this file adds no import from electron/.
+type CloudAccountBridge = NonNullable<NonNullable<Window["ogb"]>["cloudAccount"]>;
+type CloudAccountState = Awaited<ReturnType<CloudAccountBridge["state"]>>;
 
 // Where a phone pairs on this person's Cloud. Not in the account menu: the phone's settings page uses it too, and the
 // account menu loads Settings lazily, so that page importing the menu would make the two a loop.
