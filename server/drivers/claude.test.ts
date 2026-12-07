@@ -39,6 +39,7 @@ import * as procs from "../procs.ts";
 import * as localInject from "./local-inject.ts";
 import { DEFER_TOOLS_ENV } from "./agents-claude-defer.ts";
 import { OWN_MCP_HTTP_ENV } from "./own-mcp-http.ts";
+import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 
 const personalMemory = () => [join(homedir(), ".claude", "CLAUDE.md"), join(homedir(), ".claude", "rules", "**")];
 
@@ -983,6 +984,35 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(opened.questions).toEqual(questions);
     expect(opened.choices).toBeUndefined();
     expect(await instance.adapter.respondToRequest("t-multi-ask", opened.requestId, { behavior: "answer", message: "Apple, Cherry" })).toBe("answered");
+  });
+
+  it("puts up to four ask_user questions on one card and answers each on its own line", async () => {
+    const questions = [
+      { question: "Which day?", options: [{ label: "Monday" }, { label: "Friday" }] },
+      { question: "Which rooms?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] },
+    ];
+    const log = join(scratch, "ask-user-questions.jsonl");
+    fakeAsks([{ server: "ogb", tool: "ask_user", input: { questions: [{ question: "Which day?", options: ["Monday", "Friday"] }, { question: "Which rooms?", options: ["A", "B"], multiSelect: true }] } }], log);
+    await create("hang");
+    await instance.adapter.sendTurn({ threadId: "t-ask-questions", text: "go", approvalMode: "full" });
+    const opened = await recorder.until((e) => e.type === "request.opened") as { requestId: string; questions?: unknown };
+    expect(opened.questions).toEqual(questions);
+    expect(await instance.adapter.respondToRequest("t-ask-questions", opened.requestId, { behavior: "answer", message: formatQuestionAnswers(questions, [["Friday"], ["A", "B"]]) })).toBe("answered");
+    await vi.waitFor(() => expect(askAnswers(log)).toHaveLength(1));
+    expect(JSON.stringify(askAnswers(log)[0]!.answer)).toContain("Which day?: Friday\\nWhich rooms?: A, B");
+  });
+
+  it("takes ask_user questions in AskUserQuestion's own shape, headers and option descriptions kept", async () => {
+    const questions = [{ question: "Which model?", header: "Model", options: [{ label: "Opus 5", description: "What it had before." }, { label: "Sonnet 5" }] }];
+    const log = join(scratch, "ask-user-native.jsonl");
+    fakeAsks([{ server: "ogb", tool: "ask_user", input: { questions } }], log);
+    await create("hang");
+    await instance.adapter.sendTurn({ threadId: "t-ask-native", text: "go", approvalMode: "full" });
+    const opened = await recorder.until((e) => e.type === "request.opened" && (e as { threadId?: string }).threadId === "t-ask-native") as { requestId: string; questions?: unknown };
+    expect(opened.questions).toEqual(questions);
+    expect(await instance.adapter.respondToRequest("t-ask-native", opened.requestId, { behavior: "answer", message: formatQuestionAnswers(questions, [["Sonnet 5"]]) })).toBe("answered");
+    await vi.waitFor(() => expect(askAnswers(log)).toHaveLength(1));
+    expect(JSON.stringify(askAnswers(log)[0]!.answer)).toContain("Sonnet 5");
   });
 
   it("turns Claude's own AskUserQuestion into a question card, not an approval", async () => {
@@ -2864,13 +2894,20 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1]).toBe("Bash(git *),Edit");
   });
 
-  it("leaves out the built-ins no bot can use, unless the bot inherits the machine's own setup", async () => {
+  it("leaves out the built-ins no bot can use and AskUserQuestion beside ask_user, unless the bot inherits the machine's own setup", async () => {
     const dump = join(scratch, "built-ins.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump });
     await instance.adapter.sendTurn({ threadId: "t-built-ins", text: "hi" });
     await recorder.until((event) => event.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents"]);
+    expect(seen.argv[seen.argv.indexOf("--disallowedTools") + 1].split(",")).toEqual(["Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "AskUserQuestion"]);
+
+    const noAsk = join(scratch, "built-ins-no-ask.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: noAsk });
+    await instance.adapter.sendTurn({ threadId: "t-built-ins-no-ask", text: "hi", toolScope: { allow: ["native:*"] } });
+    await recorder.until((event) => event.type === "turn.completed" && event.threadId === "t-built-ins-no-ask");
+    const noAskSeen = JSON.parse(readFileSync(noAsk, "utf8"));
+    expect(noAskSeen.argv[noAskSeen.argv.indexOf("--disallowedTools") + 1].split(",")).not.toContain("AskUserQuestion");
 
     const inherited = join(scratch, "built-ins-inherit.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: inherited, OMB_CLAUDE_INHERIT_USER_CONFIG: "1" });
