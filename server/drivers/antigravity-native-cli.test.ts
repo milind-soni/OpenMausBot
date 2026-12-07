@@ -354,7 +354,7 @@ describe("starting the native CLI", () => {
     const at = (version: unknown, name = "Antigravity ACP Server") => antigravitySteersWithPrompt({ agentInfo: { name, version } });
     expect(["1.5.0", "1.5.25", "v1.6.0", "2.0.0"].map((version) => at(version))).toEqual([true, true, true, true]);
     expect(["1.4.9", "test", "", undefined, 15, "agy_acp_server_1.5.2"].map((version) => at(version))).toEqual([false, false, false, false, false, false]);
-    // The packaged server restarts its reply on a second prompt (#7069), whatever version it reports.
+    // The packaged server restarts its reply on a second prompt, whatever version it reports.
     expect(at("1.5.2", "antigravity-acp")).toBe(false);
     expect(antigravitySteersWithPrompt(null)).toBe(false);
   });
