@@ -922,6 +922,24 @@ describe("the Bot settings page", () => {
       expect(rendered.html, gone).not.toContain(gone);
     }
     expect(ofType(rendered, ComputerTab)!.props.screen).toBe(false);
+    expect(ofType(rendered, ComputerTab)!.props.label).toBe("Computer");
+  });
+
+  it("puts Model, Reasoning, memory, skills and folder straight in their cards, so a line divides each row", () => {
+    const rendered = settingsPage(makeBot());
+    expect(find(rendered, "anchor", "model").props.children).toMatchObject({ type: ModelRows });
+    expect(find(rendered, "anchor", "keeps").props.children).toMatchObject({ type: BotKeeps });
+    expect(modelRows(makeBot()).html).toMatch(/^<div data-panel-row="model" class="[^"]*">/);
+    expect(modelRows(makeBot()).html).not.toContain("<section");
+    expect(keeps(makeBot()).html).toMatch(/^<button[^>]*data-panel-page="memory"/);
+    expect(keeps(makeBot()).html).not.toContain("rounded-[8px]");
+  });
+
+  it("labels the computer rows on Bot settings with one heading and no extra gap under it", () => {
+    const rendered = capture(() => ComputerTab({ bot: makeBot(), derived: derived(), onOpen, screen: false, label: "Computer" }));
+    expect(rendered.html).toMatch(/^<section data-panel-card="where"><div data-card-label=""[^>]*><span[^>]*>Computer<\/span><\/div><div data-panel-card-surface/);
+    expect(rendered.html).not.toContain("h-3.5");
+    expect(rendered.html).not.toContain("data-panel-tabpanel");
   });
 
   it("lists what the bot may do without asking under Before it acts, each with a button that takes it off", () => {

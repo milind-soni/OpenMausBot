@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { KeyRound, Monitor } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -168,7 +168,7 @@ export function ComputerCard({ bot }: { bot: Bot }) {
   );
 }
 
-export function ComputerTab({ bot, derived, onOpen, screen: showScreen = true }: { bot: Bot; derived: Derived; onOpen: (page: SimplePageId) => void; screen?: boolean }) {
+export function ComputerTab({ bot, derived, onOpen, screen: showScreen = true, label }: { bot: Bot; derived: Derived; onOpen: (page: SimplePageId) => void; screen?: boolean; label?: ReactNode }) {
   const openComputer = useOpenComputer(bot);
   const ownerOrAdmin = useOwnerOrAdmin();
   const { browserEnabled } = derived;
@@ -176,10 +176,30 @@ export function ComputerTab({ bot, derived, onOpen, screen: showScreen = true }:
   const { currentLabel, usingNow } = usePlaceChoices(bot);
   const screenOf = t("computer.screenOf", { name: bot.name });
   const screenSrc = useLatestScreen(bot);
+  const where = (
+    <Card anchor="where" label={label}>
+      <NavRow
+        data-panel-page="where"
+        icon={Monitor}
+        title={t("computer.simple.whereWorks", { name: bot.name })}
+        hint={usingNow ? t("computer.simple.usingNow", { place: usingNow }) : undefined}
+        value={currentLabel}
+        onClick={() => onOpen("where")}
+      />
+      <NavRow
+        data-panel-page="browser"
+        icon={KeyRound}
+        title={t("settings.sites.title")}
+        value={signedIn ?? undefined}
+        onClick={() => onOpen("browser")}
+      />
+    </Card>
+  );
+  if (!showScreen) return where;
 
   return (
     <div data-panel-tabpanel="computer" className={panelTabStackCls}>
-      {showScreen && <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col gap-1.5">
         <button
           type="button"
           data-panel-action="open-computer"
@@ -209,25 +229,8 @@ export function ComputerTab({ bot, derived, onOpen, screen: showScreen = true }:
           </span>
         </button>
         <div className="text-center text-[13px] text-ink-tertiary">{screenOf}</div>
-      </div>}
-
-      <Card anchor="where">
-        <NavRow
-          data-panel-page="where"
-          icon={Monitor}
-          title={t("computer.simple.whereWorks", { name: bot.name })}
-          hint={usingNow ? t("computer.simple.usingNow", { place: usingNow }) : undefined}
-          value={currentLabel}
-          onClick={() => onOpen("where")}
-        />
-        <NavRow
-          data-panel-page="browser"
-          icon={KeyRound}
-          title={t("settings.sites.title")}
-          value={signedIn ?? undefined}
-          onClick={() => onOpen("browser")}
-        />
-      </Card>
+      </div>
+      {where}
     </div>
   );
 }
