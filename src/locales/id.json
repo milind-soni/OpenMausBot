@@ -3883,6 +3883,8 @@
   "onboarding.shared.body": "Bot, percakapan, dan file di sini dibagikan dengan tim Anda. Administrator Anda menyiapkan model AI dan pengaturannya, sehingga Anda dapat langsung memulai percakapan.",
   "settings.welcome.title": "Tur sambutan",
   "settings.welcome.subtitle": "Panduan pertama kali: penyedia model, izin, ponsel, dan bot pertama Anda.",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` menghasilkan output lebih dari {kilobytes} KiB saat pemeriksaan versi. Jalankan dengan --version di server, lalu coba lagi.",
+  "engineCliReason.cliTestExitError": "`{cli}` keluar dengan error {exitCode} saat pemeriksaan versi. Detail: {detail}",
   "engineSetup.copyCommand": "Salin perintah",
   "engineSetup.setupTitle": "Siapkan {name}",
   "engineSetup.terminalSignInCheck": "Terinstal. Selesaikan proses masuk ke akun Anda di Terminal, lalu pilih Periksa lagi.",
