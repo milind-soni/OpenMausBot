@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { departmentLinkLines } from "./team-canvas-dept-links";
+import { departmentLinkLines, linkLabelSpot } from "./team-canvas-dept-links";
 
 const tile = (key: string, x: number, y: number, width = 280, height = 220) => ({ key, x, y, width, height });
 
@@ -10,6 +10,14 @@ describe("departmentLinkLines", () => {
   it("draws nothing when coordination is off", () => {
     expect(departmentLinkLines(sections, tiles, { enabled: false, mode: "chiefs" })).toEqual([]);
     expect(departmentLinkLines(sections, tiles, undefined)).toEqual([]);
+  });
+
+  it("links every pair of departments through their Chiefs under that rule, and none while departments are closed", () => {
+    const bots = [{ id: "a", section: "Sales", chiefOfStaff: true }, { id: "b", section: "Support" }, { id: "c", section: "Legal" }];
+    const chiefs = departmentLinkLines(sections, tiles, { reach: "chiefs", enabled: false, mode: "all" }, bots);
+    expect(chiefs.map((line) => [line.from, line.to, line.mode])).toEqual([["Sales", "Support", "chiefs"], ["Sales", "Legal", "chiefs"]]);
+    expect(departmentLinkLines(sections, tiles, { reach: "closed", enabled: true, mode: "all" })).toEqual([]);
+    expect(departmentLinkLines(sections, tiles, { reach: "open", enabled: false, mode: "all" })).toEqual([]);
   });
 
   it("connects only explicitly linked named departments when links are set", () => {
@@ -56,5 +64,27 @@ describe("departmentLinkLines", () => {
       "Sales:Legal",
       "Support:Legal",
     ]);
+  });
+});
+
+describe("linkLabelSpot", () => {
+  const link = { label: { x: 100, y: 200 }, along: [{ x: 100, y: 200 }, { x: 100, y: 180 }, { x: 100, y: 220 }] };
+  const size = { width: 120, height: 20 };
+
+  it("keeps the label on the middle of its link when nothing else is there", () => {
+    expect(linkLabelSpot(link, size, ["M 400 0 C 400 100, 400 300, 400 400"], [])).toEqual({ x: 100, y: 200 });
+  });
+
+  it("steps beside the link, clear of frames, when another line runs through its middle", () => {
+    const handoff = "M 104 0 C 104 100, 104 300, 104 400";
+    const frames = [{ x: 140, y: 150, width: 200, height: 100 }];
+    const spot = linkLabelSpot(link, size, [handoff], frames);
+    expect(spot).toEqual({ x: 100 - 74, y: 200 });
+    expect(spot.x + size.width / 2).toBeLessThan(104);
+  });
+
+  it("falls back to the middle when nowhere is clear", () => {
+    const wall = [{ x: -1000, y: -1000, width: 3000, height: 3000 }];
+    expect(linkLabelSpot(link, size, [], wall)).toEqual({ x: 100, y: 200 });
   });
 });

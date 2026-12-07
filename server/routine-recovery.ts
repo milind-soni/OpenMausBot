@@ -8,6 +8,7 @@ import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { ServerText } from "../shared/server-text.ts";
 import { isCountedSkip, type RoutineRetryCause } from "../shared/routines.ts";
 import { engineFailureKind } from "./drivers/engine-errors.ts";
+import { CODEX_SIGN_IN_EXPIRED, codexSignInRefused } from "./drivers/codex-errors.ts";
 import { classifyError } from "./drivers/retry.ts";
 import { hostFaultOf, retryCannotFix } from "./host-fault.ts";
 import { outOfProcesses } from "./process-shortage.ts";
@@ -115,7 +116,8 @@ export function classifyRoutineFailure(failure: string, facts: RoutineFailureFac
   if (facts.limit || facts.limitResetsAt || facts.stopReason === "quota" || engine === "usage_limit") {
     return { kind: "owner", cause: "usage_limit", ...(facts.limitResetsAt ? { resetsAt: facts.limitResetsAt } : {}) };
   }
-  if (facts.stopReason === "auth_required" || reason === "auth") return { kind: "owner", cause: "signed_out" };
+  // Only the engine's own sign-in words or stop reason: a 401, 403 or "forbidden" elsewhere (a region block, a tool, a broker) is no sign-out.
+  if (fault === "signed_out" || codexSignInRefused({ message: failure }) || failure.includes(CODEX_SIGN_IN_EXPIRED)) return { kind: "owner", cause: "signed_out" };
   if (reason === "quota") return { kind: "owner", cause: "credits" };
   if (facts.setup || facts.stopReason === "update_required" || facts.stopReason === "setup_required") return { kind: "owner", cause: "setup" };
   if (engine === "rate_limit" || reason === "rate_limited") return { kind: "retry", cause: "rate_limited" };
@@ -219,7 +221,7 @@ function firstNotice(notices: RoutineOwnerNotice[], botId: string, cause: Routin
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
 export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailureFacts, now: number, notices: RoutineOwnerNotice[]): RoutineRecovery {
   const verdict: RoutineFailureClass = run.target === "bot" ? classifyRoutineFailure(failure, facts) : { kind: "final" };
-  const again = run.retried ? codedLine("error", "routines.server.failedAfterRetry", { failure }) : fittedLine("error", failure, facts.text);
+  const again = run.retried ? codedLine("error", "routines.server.failedAfterRetry", { failure }) : fittedLine("error", failure, facts.text, run.botId);
   const failed = (line: RoutineLine, alert?: RoutineAlert | null): RoutineRecovery => {
     Object.assign(run, line.codes);
     return { queued: false, error: line.text, ...(alert === undefined ? {} : { alert }) };
@@ -261,7 +263,7 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
   }
   run.ownerCause = verdict.cause;
   const action = verdict.cause === "setup" ? failure : verdict.cause === "credits" && facts.trialCredit ? TRIAL_ACTION : OWNER_ACTION[verdict.cause];
-  return failed(verdict.cause === "signed_out" ? codedLine("error", "routines.server.signedOut", { failure }) : fittedLine("error", failure, verdict.cause === "setup" ? undefined : facts.text),
+  return failed(verdict.cause === "signed_out" ? codedLine("error", "routines.server.signedOut", { failure }) : fittedLine("error", failure, verdict.cause === "setup" ? undefined : facts.text, run.botId),
     first ? { detail: action } : null);
 }
 

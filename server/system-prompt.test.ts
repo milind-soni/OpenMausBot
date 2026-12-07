@@ -619,7 +619,7 @@ describe("how every bot replies", () => {
     }
   });
 
-  it("asks for an opening line on longer work, the answer first, one question at most, plain words and money facts first", () => {
+  it("asks for an opening line on longer work, the answer first, asking only for a decision that changes the result, plain words and money facts first", () => {
     for (const habit of [
       "say in one short line in their words what you will deliver (and roughly how long, if minutes), then deliver exactly that.",
       "Quick answers skip it.",
@@ -630,7 +630,7 @@ describe("how every bot replies", () => {
       "no \"let me know if…\", no \"hope this helps\", no offers or questions out of habit",
       "at most one concrete next step, only when it clearly helps.",
       "check what you can reach",
-      "ask for exactly one thing, plainly, with the reason",
+      "Ask only when a missing decision of theirs would materially change the result, plainly, with the reason",
       "do the parts that do not depend on it now",
       "never name tools, functions, files holding your notes or settings, MCP",
       "state the money facts you found: price, fees, deposit, cancellation terms",
@@ -672,6 +672,9 @@ describe("how every bot replies", () => {
     expect(WIDGET_PROMPT).toContain("Unless the person asked (here or in your instructions) to check with them first, ask only what you cannot find or sensibly default, one thing at a time.");
     expect(WIDGET_PROMPT).toContain("a Card with a Row of Buttons, one per option, whose onClickAction sends that option in one tap");
     expect(WIDGET_PROMPT).not.toContain("never end a turn with a question in text that a form could ask");
+    expect(WIDGET_PROMPT).toContain("or options to choose from: call show_widget unasked, a chart {type:\"Card\",children:[{type:\"Chart\",xAxis:\"m\"");
+    expect(WIDGET_PROMPT).toContain("your pick style:\"primary\" even if it depends; then one sentence, never a table of the same data. One value stays in words.");
+    expect(WIDGET_PROMPT).not.toContain("go in a markdown table");
     expect(TRIGGER_PROMPT).toContain("weekdays at 9:00 AM India time\", never a zone id such as Asia/Kolkata");
     expect(TRIGGER_PROMPT).toContain("where its results will appear, what each run covers, and when the first run is");
   });

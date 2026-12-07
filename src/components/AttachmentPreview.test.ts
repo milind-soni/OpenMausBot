@@ -14,6 +14,7 @@ import {
   OutsideWorkspaceFile,
   canonicalDownloadFilename,
   contentDispositionFilename,
+  externalImageHost,
   imageGalleryLayout,
   isExternalImageSource,
   messageImagePreviewUrl,
@@ -26,6 +27,17 @@ import {
   wrappedImageIndex,
 } from "./AttachmentPreview";
 import { messageFileOutsideWorkspace } from "./outside-workspace-probe";
+
+describe("externalImageHost", () => {
+  it("names only the host a blocked image would come from", () => {
+    expect(externalImageHost("https://images.example.com/a/b.png?token=secret")).toBe("images.example.com");
+    expect(externalImageHost("http://127.0.0.1:8800/x.png")).toBe("127.0.0.1:8800");
+    expect(externalImageHost("/api/threads/t/messages/m/file")).toBeNull();
+    expect(externalImageHost("file:///etc/passwd")).toBeNull();
+    // a network-path reference is accepted by isExternalImageSource, so its host must be shown too
+    expect(externalImageHost("//assets.example/preview.png")).toBe("assets.example");
+  });
+});
 
 describe("attachment image navigation", () => {
   it("wraps previous and next navigation", () => {
@@ -182,6 +194,18 @@ describe("attachment preview surfaces", () => {
     }));
     expect(html).toContain("lucide-file-spreadsheet");
     expect(html).toContain("lucide-file-type");
+  });
+
+  it("opens a Word file beside the chat, and saves a slides file on click, since nothing here can show it", () => {
+    const chip = (name: string) => renderToStaticMarkup(createElement(AttachedFileChips, {
+      files: [{ path: `/store/123e4567-e89b-42d3-a456-426614174003.${name.split(".").pop()}`, name, private: true }],
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(chip("Letter.docx")).toContain("lucide-eye");
+    for (const name of ["Deck.pptx", "Deck.odp", "Deck.key"]) {
+      expect(chip(name)).not.toContain("lucide-eye");
+      expect(chip(name)).toContain(`Save a copy of ${name}`);
+    }
   });
 });
 

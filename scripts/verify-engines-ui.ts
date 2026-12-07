@@ -22,12 +22,11 @@ async function requestJson(req: IncomingMessage): Promise<unknown> {
 const instances: InstanceInfo[] = [
   ["claude", "claudeAgent", "Claude", true, "2.1.8"],
   ["codex", "codex", "Codex", true, "0.122.0"],
-  ["grok", "grokAgent", "Grok", true, "grok"],
+  ["grokBuild", "grokBuild", "Grok Build", true, "1.5.3"],
   ["opencode", "opencodeGo", "OpenCode", true, "1.18.25"],
   ["antigravity", "antigravityAgent", "Antigravity", false, "0.1.0"],
   ["kimi", "kimiAgent", "Kimi", false, ""],
   ["droid", "droidAgent", "Droid", false, ""],
-  ["cursor", "cursorAgent", "Cursor", false, ""],
   ["hermes", "hermesAgent", "Hermes", false, ""],
   ["qwen", "qwenAgent", "Qwen", false, ""],
   ["pi", "piAgent", "Pi", false, ""],
@@ -36,6 +35,7 @@ const instances: InstanceInfo[] = [
   ["deepseek", "deepseekAgent", "DeepSeek Harness", false, ""],
   ["githubCopilot", "copilotAgent", "GitHub Copilot", true, "1.0.103"],
   ["commandCode", "commandCodeAgent", "Command Code", true, "1.88.4"],
+  ["minimaxCode", "minimaxCodeAgent", "MiniMax Code", true, "0.8.2"],
   ["kiro", "kiroAgent", "Kiro", true, "3.1.0"],
   ["devin", "devinAgent", "Devin", true, "3000.12.59"],
 ].map(([id, driver, name, ready, version]) => ({

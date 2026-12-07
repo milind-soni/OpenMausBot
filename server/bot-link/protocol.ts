@@ -32,8 +32,10 @@ export const SEEN_MS = HOLD_MS + 20_000;
 export const LINK_EXPIRES_MS = 30 * 24 * 60 * 60_000;
 /** One exchange carries about this much; what is left goes with the next. */
 export const EXCHANGE_BYTES = 1_500_000;
-/** Computers one Cloud links at a time. */
+/** The links one place holds at a time in each role: the places it asks, and the places that ask it. */
 export const PEERS_MAX = 10;
+/** A Cloud is asked by every computer and server of its person. */
+export const CLOUD_PEERS_MAX = 20;
 export const BRIEF_MAX = 12_000;
 const RESULT_MAX = 200_000;
 
@@ -43,13 +45,19 @@ const id = z.string().min(1).max(200);
 const botId = z.string().regex(/^[\w-]{1,128}$/u);
 /** What each side can read, said in a header on every exchange (older versions ignore a header they do not know). A side
  * sends the other only what its level reads. 1: the first version, whose hello takes a bot's id, name, title,
- * description, model and level and nothing else. 2: a bot's look, Chief mark and own thread too. */
+ * description, model and level and nothing else. 2: a bot's look, Chief mark and own thread too. 3: a hello's place may say
+ * what kind of place it is; levels 1 and 2 read a hello's place strictly, so one with a `kind` is dropped whole there. */
 export const LEVEL_HEADER = "x-omb-bot-link";
-export const PROTOCOL_LEVEL = 2;
+export const PROTOCOL_LEVEL = 3;
 export const levelOf = (header: string | string[] | null | undefined): number => { const said = Number(Array.isArray(header) ? header[0] : header); return Number.isInteger(said) && said >= 1 ? Math.min(said, PROTOCOL_LEVEL) : 1; };
 const name = z.string().trim().min(1).max(120);
 export const placeSchema = z.object({ id, name }).strict();
 export type Place = z.infer<typeof placeSchema>;
+/** What a linked place is. Security: a place acts only on the kind it recorded itself when the link was made
+ * (link-state.ts); the one a hello carries is that place's own claim and decides nothing. */
+export const placeKind = z.enum(["cloud", "server", "computer"]);
+export type PlaceKind = z.infer<typeof placeKind>;
+const helloPlace = placeSchema.extend({ kind: placeKind.optional() }).strict();
 
 const level = z.enum(["ask", "edits", "auto", "full", "custom"]);
 export const linkedBotSchema = z.object({
@@ -84,7 +92,7 @@ const handoff = z.object({
 export type HandoffFrame = z.infer<typeof handoff>;
 
 export const frameSchema = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("hello"), place: placeSchema, bots: z.array(linkedBotSchema).max(500) }).strict(),
+  z.object({ t: z.literal("hello"), place: helloPlace, bots: z.array(linkedBotSchema).max(500) }).strict(),
   handoff,
   z.object({ t: z.literal("result"), id, ok: z.boolean(), text: z.string().max(RESULT_MAX), outcome: z.string().max(40).optional(), files }).strict(),
   z.object({ t: z.literal("done"), id }).strict(),
@@ -106,3 +114,22 @@ export const syncRequest = z.object({
   wait: z.number().int().min(0).max(HOLD_MS),
 }).strict();
 export const syncAnswer = z.object({ session: z.string().min(1).max(80), frames: z.array(numbered).max(2_000) }).strict();
+
+const loopback = (host: string) => host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+/** A Cloud is asked over https; one on this machine (a test's) over plain http too. */
+export function cloudOriginAllowed(origin: string): boolean {
+  try { const url = new URL(origin); return url.protocol === "https:" || (url.protocol === "http:" && loopback(url.hostname)); } catch { return false; }
+}
+/** Security: where a link to an own server or computer may ask. https anywhere; plain http only where the network itself
+ * keeps the sign-in private: this machine (its end of an SSH tunnel), or the person's tailnet (a 100.64.0.0/10 address
+ * or a *.ts.net name, RFC 6598 as Tailscale uses it). */
+export function linkOriginAllowed(origin: string): boolean {
+  if (cloudOriginAllowed(origin)) return true;
+  let url: URL;
+  try { url = new URL(origin); } catch { return false; }
+  if (url.protocol !== "http:") return false;
+  const host = url.hostname.toLowerCase();
+  if (host.endsWith(".ts.net")) return true;
+  const address = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host)?.slice(1).map(Number);
+  return Boolean(address && address.every((part) => part <= 255) && address[0] === 100 && address[1]! >= 64 && address[1]! <= 127);
+}

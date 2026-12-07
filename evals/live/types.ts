@@ -18,10 +18,15 @@ export const liveBotSchema = z.object({
 
 /** Invariants are tier-1 assertion kinds (checked against the frozen
  * snapshot) plus the live-only botReplied: the bot produced at least one
- * text reply in the named thread. */
+ * text reply in the named thread. With `afterLastSend`, only replies after
+ * the last person message count; every counted reply must start with one of
+ * `startsWith` when given, and none may contain any of `omits`. */
 export const liveInvariantSchema = z.union([
   assertionSchema,
-  z.object({ kind: z.literal("botReplied"), bot: z.string(), thread: z.enum(["active", "node"]) }),
+  z.object({
+    kind: z.literal("botReplied"), bot: z.string(), thread: z.enum(["active", "node"]),
+    afterLastSend: z.boolean().optional(), startsWith: z.array(z.string()).optional(), omits: z.array(z.string()).optional(),
+  }),
 ]);
 
 export const liveScenarioSchema = z.object({

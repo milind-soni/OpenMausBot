@@ -34,6 +34,7 @@ describe("what the app may do", () => {
     ["PUT", "/api/push/device"],
     ["GET", "/api/push/device"],
     ["DELETE", "/api/push/device"],
+    ["PUT", "/api/push/presence"],
     ["PUT", "/api/push/activity"],
     ["GET", "/api/push/activity"],
     ["DELETE", "/api/push/activity"],
@@ -61,6 +62,7 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/always-allow"],
     ["POST", "/api/bots/bot_123/messages/msg_2/edit"],
     ["GET", "/api/bots/bot_123/overview"],
+    ["GET", "/api/bots/bot_123/memory/capacity"],
     ["GET", "/api/bots/bot_123/activity"],
     ["GET", "/api/bots/bot_123/mcp-servers"],
     ["GET", "/api/team-memory"],
@@ -199,6 +201,19 @@ describe("what it may not", () => {
       ["PATCH", "/api/mcp/servers/warehouse"],
       ["POST", "/api/mcp/servers/warehouse/test"],
       ["POST", "/api/mcp/servers/warehouse/sign-in"],
+    ] as Array<[string, string]>) {
+      expect(allowed(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+
+  it("keeps memory contents closed while allowing only the capacity counters", () => {
+    expect(ask("GET", "/api/bots/bot_123/memory/capacity", false)?.status).toBe(401);
+    for (const [method, path] of [
+      ["GET", "/api/bots/bot_123/memory"],
+      ["GET", "/api/bots/bot_123/memory/file?path=MEMORY.md"],
+      ["PUT", "/api/bots/bot_123/memory/file"],
+      ["POST", "/api/bots/bot_123/memory/capacity"],
+      ["GET", "/api/bots/bot_123/memory/../memory/capacity"],
     ] as Array<[string, string]>) {
       expect(allowed(method, path), `${method} ${path}`).toBe(false);
     }
@@ -395,6 +410,8 @@ describe("what it may not", () => {
       ["POST", "/api/instances/../auth/start"],
       ["GET", "/api/instances/codex/auth/start"],
       ["POST", "/api/instances/codex/auth/status"],
+      // Opens a terminal on the computer itself, for a person sitting at it: never from a phone.
+      ["POST", "/api/instances/claude/auth/terminal"],
       ["POST", "/api/instances/codex/install"],
       ["PUT", "/api/config/extra"],
       ["PATCH", "/api/config"],
