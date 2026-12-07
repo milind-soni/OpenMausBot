@@ -131,8 +131,8 @@ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, dr
   );
 });
 
-/** How much of the grid's right end Search and New take in a framed window's corner (Sidebar's corner row). */
-const CORNER_CLEAR = 60;
+/** How much of the grid's right end Inbox, Search and New take in a framed window's corner (Sidebar's corner row). */
+const CORNER_CLEAR = 86;
 
 /** Whether the tiles' first row, as laid out, ends before the corner's buttons: the sidebar's width and the number of
  * tiles decide it. */

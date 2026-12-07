@@ -4284,6 +4284,7 @@
   "settings.userBubbles.simpleTitle": "Die Farbe des Bots für meine Nachrichten nutzen",
   "settings.userBubbles.subtitle": "Im Einzelchat werden deine Nachrichten mit einem Verlauf in der Farbe des Bots gefüllt. Räume behalten die neutrale Blase.",
   "settings.welcome.appTour": "App-Tour wiederholen",
+  "sidebar.account.automationsNeedYou": "Automationen brauchen dich",
   "sidebar.account.moving": "Umzug in Meine Cloud…",
   "sidebar.cloudOwner": "Cloud von {email}",
   "sidebar.menu.resets": "Setzt zurück: {when}",

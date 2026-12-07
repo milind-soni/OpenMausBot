@@ -2059,6 +2059,7 @@
   "sidebar.section.dragToReorder": "끌어서 순서 바꾸기",
   "sidebar.section.deleteAria": "{name} 부서 삭제",
   "sidebar.profile.you": "나",
+  "sidebar.account.automationsNeedYou": "자동화에 확인이 필요해요",
   "sidebar.menu.connectPhone": "휴대폰 연결",
   "sidebar.menu.connectPhone.team": "{team}에",
   "sidebar.menu.connectPhone.computer": "이 컴퓨터에",

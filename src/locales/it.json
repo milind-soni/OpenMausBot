@@ -2622,6 +2622,7 @@
   "sidebar.section.dragToReorder": "Trascina per riordinare",
   "sidebar.section.deleteAria": "Elimina il reparto {name}",
   "sidebar.profile.you": "Tu",
+  "sidebar.account.automationsNeedYou": "Le automazioni ti aspettano",
   "sidebar.account.moveNeedsYou": "Il trasferimento su My Cloud ti aspetta",
   "sidebar.account.moving": "Trasferimento su My Cloud…",
   "sidebar.account.moveDismiss": "Capito",

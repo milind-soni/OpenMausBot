@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initialDesktopCapabilities } from "@/lib/desktop";
 import { setLocale } from "@/lib/i18n";
 import type { SidebarDensity } from "@/lib/sidebar-preferences";
+import type { UpdaterState } from "@/lib/updater";
 import { StoreProvider } from "@/state/store";
 
 const fixture = vi.hoisted(() => ({
@@ -17,6 +18,22 @@ const fixture = vi.hoisted(() => ({
   windowFrame: undefined as boolean | undefined,
   hostLabel: undefined as string | undefined,
   rail: null as { available: boolean; hidden: boolean } | null,
+  updater: null as UpdaterState | null,
+  filesReady: false,
+  automationsNeedYou: false,
+}));
+
+vi.mock("@/lib/updater", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/updater")>(),
+  useUpdaterState: () => fixture.updater,
+}));
+vi.mock("@/lib/cloud-files", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/cloud-files")>(),
+  useCloudFilesReady: () => fixture.filesReady,
+}));
+vi.mock("./SidebarFooterNav", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./SidebarFooterNav")>(),
+  useAutomationsNeedYou: () => fixture.automationsNeedYou,
 }));
 
 vi.mock("@/lib/sidebar-preferences", async (importOriginal) => ({
@@ -47,6 +64,9 @@ beforeEach(() => {
   fixture.windowFrame = undefined;
   fixture.hostLabel = undefined;
   fixture.rail = null;
+  fixture.updater = null;
+  fixture.filesReady = false;
+  fixture.automationsNeedYou = false;
   vi.stubGlobal("window", { innerWidth: 1280, location: { protocol: "http:", search: "" } });
   setLocale("en");
 });
@@ -395,6 +415,47 @@ describe("sidebar foot in Simple mode", () => {
     expect(foot).toMatch(/data-tour="nav-apps" data-sidebar-nav="apps"[^>]*aria-label="Connect apps"/);
     expect(foot).toMatch(/data-tour="nav-automations" data-sidebar-quiet="automations" aria-label="Automations"[^>]*class="[^"]*\bsize-9\b[^"]*\btext-ink-secondary\b/);
     expect(foot).not.toContain("data-app-face=");
+  });
+
+  const quietBar = (html: string) => {
+    const start = html.indexOf('data-sidebar-quiet-bar=""');
+    expect(start).toBeGreaterThan(-1);
+    return html.slice(start, html.indexOf("</nav>", start));
+  };
+
+  it.each([
+    ["foot", "comfortable"],
+    ["rail", "icons"],
+  ] as const)("ends the quiet bar in the %s with the update button once an update is downloaded", (_place, density) => {
+    fixture.advanced = false;
+    fixture.density = density;
+    expect(render()).not.toContain("data-update-indicator");
+    fixture.updater = { status: "downloaded", version: "9.9.9" } as UpdaterState;
+    const bar = quietBar(render());
+    const update = bar.indexOf('data-update-indicator="downloaded"');
+    expect(update).toBeGreaterThan(bar.indexOf('data-sidebar-quiet="published-apps"'));
+    expect(bar.indexOf('data-sidebar-quiet="published-apps"')).toBeGreaterThan(-1);
+  });
+
+  it("opens Files from the quiet bar in place of Published apps once files are ready", () => {
+    fixture.advanced = false;
+    expect(quietBar(render())).not.toContain('data-sidebar-quiet="files"');
+    fixture.filesReady = true;
+    const bar = quietBar(render());
+    expect(bar).toContain('data-sidebar-quiet="files"');
+    expect(bar).not.toContain('data-sidebar-quiet="published-apps"');
+  });
+
+  it("puts automations that need you on the Automations icon, with its words in the label, and not on the avatar", () => {
+    fixture.advanced = false;
+    fixture.automationsNeedYou = true;
+    const html = render();
+    const automations = html.slice(html.indexOf('data-sidebar-quiet="automations"'), html.indexOf("</button>", html.indexOf('data-sidebar-quiet="automations"')));
+    expect(automations).toContain('aria-label="Automations · Automations need you"');
+    expect(automations).toMatch(/aria-hidden="true" class="[^"]*\bbg-danger\b/);
+    expect(html.match(/Automations need you/g), "the icon's label and title only").toHaveLength(2);
+    const account = html.slice(html.lastIndexOf("<button", html.indexOf("data-sidebar-account")), html.indexOf("</button>", html.indexOf("data-sidebar-account")));
+    expect(account).not.toContain("bg-danger");
   });
 
   it("keeps one Automations row in the foot and no Routines row in Advanced mode, and still one Apps", () => {

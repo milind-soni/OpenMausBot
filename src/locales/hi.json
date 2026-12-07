@@ -3824,6 +3824,7 @@
   "settings.userBubbles.simpleTitle": "मेरे संदेशों के लिए बॉट का रंग इस्तेमाल करें",
   "settings.userBubbles.subtitle": "एक-से-एक चैट में आपके संदेश उस बॉट के रंग के ग्रेडिएंट से भरे होते हैं। रूम्स में तटस्थ बबल रहता है।",
   "settings.welcome.appTour": "ऐप टूर फिर से चलाएँ",
+  "sidebar.account.automationsNeedYou": "ऑटोमेशन को आपकी ज़रूरत है",
   "sidebar.account.moving": "मेरे क्लाउड में जा रहा है…",
   "sidebar.cloudOwner": "{email} का क्लाउड",
   "sidebar.menu.resets": "{when} रीसेट होगा",

@@ -4242,6 +4242,7 @@
   "settings.userBubbles.aria": "Фарбувати мої повідомлення кольором бота",
   "settings.userBubbles.simpleTitle": "Колір бота для моїх повідомлень",
   "settings.userBubbles.subtitle": "В особистому чаті ваші повідомлення заповнені градієнтом кольору бота. Кімнати зберігають нейтральну бульбашку.",
+  "sidebar.account.automationsNeedYou": "Автоматизації потребують вас",
   "sidebar.account.moving": "Переїзд до Моєї хмари…",
   "sidebar.cloudOwner": "Хмара {email}",
   "sidebar.menu.resets": "Скидається: {when}",

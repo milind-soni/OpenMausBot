@@ -253,18 +253,26 @@ describe("the bell on the window's edge, for windows without the top bar", () =>
 });
 
 describe("Simple's sidebar corner", () => {
-  // A 280px sidebar: 78px tiles 4px apart, centred, the grid's right edge at 280.
-  const row = (count: number, top = 10) => {
-    const width = count * 82 - 4, left = (280 - width) / 2;
+  // 78px tiles 4px apart, centred in a sidebar whose grid's right edge is at its width.
+  const row = (count: number, sidebar: number, top = 10) => {
+    const width = count * 82 - 4, left = (sidebar - width) / 2;
     return Array.from({ length: count }, (_, index) => ({ top, right: left + index * 82 + 78 }));
   };
 
-  it("lets the tiles rise beside Search and New only while their first row ends before them", () => {
-    expect(tilesClearCorner(row(1), 280)).toBe(true);
-    expect(tilesClearCorner(row(2), 280)).toBe(true);
-    expect(tilesClearCorner(row(3), 280)).toBe(false);
-    expect(tilesClearCorner([...row(2), ...row(1, 106)], 280), "a second row under it changes nothing").toBe(true);
-    expect(tilesClearCorner(row(2), 240), "a narrower sidebar").toBe(false);
+  it("lets the tiles rise beside Inbox, Search and New only while their first row ends before all three", () => {
+    expect(tilesClearCorner(row(1, 280), 280)).toBe(true);
+    expect(tilesClearCorner(row(2, 360), 360)).toBe(true);
+    expect(tilesClearCorner(row(3, 360), 360)).toBe(false);
+    expect(tilesClearCorner([...row(2, 360), ...row(1, 360, 106)], 360), "a second row under it changes nothing").toBe(true);
     expect(tilesClearCorner([], 280)).toBe(false);
+  });
+
+  it("keeps the tiles under the corner wherever their first row would reach the Inbox button's 84px", () => {
+    expect(tilesClearCorner(row(1, 240), 240), "one tile in a 240px sidebar ends 3px into the Inbox button").toBe(false);
+    expect(tilesClearCorner(row(1, 248), 248)).toBe(false);
+    expect(tilesClearCorner(row(1, 250), 250), "it clears the corner from 250px").toBe(true);
+    expect(tilesClearCorner(row(2, 280), 280)).toBe(false);
+    expect(tilesClearCorner(row(2, 330), 330)).toBe(false);
+    expect(tilesClearCorner(row(2, 332), 332), "two clear it from 332px").toBe(true);
   });
 });
