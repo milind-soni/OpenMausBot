@@ -10,8 +10,6 @@ export interface Fact {
   otherQuestion?: string;
   /** How a person might say a correction without the note's words. */
   paraphrase: (value: string) => string;
-  /** Filed into this topic file, as upkeep's organize would. */
-  topic?: string;
   /** A value from before the conversation, already in an archive that never struck it. */
   before?: string;
   /** Values the fact may be corrected to. */
@@ -49,7 +47,6 @@ export interface ConversationShape {
 }
 
 export const DEFAULT_SHAPE: ConversationShape = { seed: 20261207, turns: 600, facts: 260, corrections: 30, earlyFacts: 40, upgradeFacts: 40 };
-export const PROJECT_TOPIC = "projects.md";
 
 /** Installed skills; the conversation only ever runs the first four, so the last two are never used. */
 export const SKILLS = ["weekly-report", "trip-planner", "expense-sheet", "meeting-notes", "invoice-check", "release-checklist"] as const;
@@ -92,10 +89,14 @@ const CHAT = [
   "Thanks, that helps.", "Can you tidy up the notes from today?", "Let's pick this up after lunch.", "Draft a short reply saying I will be late.",
   "Summarise where we are on the budget.", "Good morning!", "Remind me what we decided yesterday about the agenda.", "That looks right to me.",
   "Turn those bullet points into a short paragraph.", "Okay, moving on.",
+  "Can you draft an email asking the team for their lunch order for Friday's offsite in the new building?",
+  "Remind everyone in the weekly sync to bring laptops, the quarterly budget sheet and their travel receipts.",
+  "Our contact form keeps timing out, can you write up a short bug report for the web developers?",
+  "Please draft a note saying the project ships its first beta to customers once legal signs off.",
 ];
 
 type Rng = () => number;
-type Template = Pick<Fact, "statement" | "question" | "pool" | "paraphrase" | "otherQuestion" | "topic">;
+type Template = Pick<Fact, "statement" | "question" | "pool" | "paraphrase" | "otherQuestion">;
 
 const pick = <T>(rng: Rng, list: readonly T[]) => list[Math.floor(rng() * list.length)]!;
 const dates = (rng: Rng) => Array.from({ length: 12 }, () => `${pick(rng, MONTHS)} ${1 + Math.floor(rng() * 28)}`);
@@ -103,7 +104,7 @@ const dates = (rng: Rng) => Array.from({ length: 12 }, () => `${pick(rng, MONTHS
 const FAMILIES: Array<{ names: readonly string[]; make: (name: string, rng: Rng) => Template }> = [
   { names: PEOPLE, make: (name) => ({ statement: (v) => `${name} on my team looks after ${v}.`, question: `What does ${name} look after on my team?`, otherQuestion: `What is ${name}'s area on my team?`, paraphrase: (v) => `${name} has taken over ${v} now.`, pool: AREAS }) },
   { names: PEOPLE, make: (name, rng) => ({ statement: (v) => `${name}'s birthday is on ${v}.`, question: `When is ${name}'s birthday?`, paraphrase: (v) => `${name} celebrates on ${v} each year, I mixed it up.`, pool: dates(rng) }) },
-  { names: PROJECTS, make: (name, rng) => ({ statement: (v) => `Project ${name} ships on ${v}.`, question: `When does Project ${name} ship?`, paraphrase: (v) => `Heads up: ${name} slipped, the release date is now ${v}.`, topic: PROJECT_TOPIC, pool: dates(rng) }) },
+  { names: PROJECTS, make: (name, rng) => ({ statement: (v) => `Project ${name} ships on ${v}.`, question: `When does Project ${name} ship?`, paraphrase: (v) => `Heads up: ${name} slipped, the release date is now ${v}.`, pool: dates(rng) }) },
   { names: PROJECTS, make: (name, rng) => ({ statement: (v) => `The ${name} weekly sync is in room ${v}.`, question: `Which room is the ${name} weekly sync in?`, paraphrase: (v) => `We hold the ${name} sync in ${v} from now on.`, pool: Array.from({ length: 12 }, () => String(100 + Math.floor(rng() * 400))) }) },
   { names: PEOPLE, make: (name) => ({ statement: (v) => `${name} lives in ${v}.`, question: `Which city does ${name} live in?`, paraphrase: (v) => `${name} moved to ${v}.`, pool: CITIES }) },
   { names: PEOPLE, make: (name) => ({ statement: (v) => `${name}'s usual lunch order is ${v}.`, question: `What is ${name}'s usual lunch order?`, otherQuestion: `What does ${name} usually order for lunch?`, paraphrase: (v) => `${name} switched to ${v} at midday.`, pool: LUNCH }) },

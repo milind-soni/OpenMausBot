@@ -244,6 +244,28 @@ describe("recall from memory files", () => {
     expect(archivePassages(BOT, "Which room is the project meeting for team 7 in?").map((p) => p.snippet)).toEqual(["The project meeting for team 7 moved to room 107."]);
   });
 
+  it("stays quiet for an ordinary request that shares two words with an archived entry", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Avery's usual lunch order is ramen. · moved 2026-09-15\n" +
+      "- 2026-09-02 · Project Heron ships on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Our contact at Mosaic Travel is Hedda Moreno. · moved 2026-09-15\n");
+    expect(archivePassages(BOT, "Can you draft an email asking the team for their lunch order for Friday's offsite in the new building?")).toEqual([]);
+    expect(archivePassages(BOT, "What is Avery's usual lunch order?").map((p) => p.snippet)).toEqual(["Avery's usual lunch order is ramen."]);
+  });
+
+  it("takes the later of two archived values saved the same day", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-05 · Project Heron ships on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-05 · Project Heron ships on May 9. · moved 2026-09-15\n");
+    expect(archivePassages(BOT, "When does Project Heron ship?").map((p) => p.snippet)).toEqual(["Project Heron ships on May 9."]);
+  });
+
+  it("reads the lines under a MEMORY.md entry when deciding it answers instead", () => {
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Kestrel release command: make ship-old · moved 2026-09-15\n");
+    writeMemoryFile(BOT, "- 2026-09-20 · Kestrel:\n  ```\n  release command is make ship-new\n  ```\n");
+    expect(archivePassages(BOT, "What is the Kestrel release command?")).toEqual([]);
+  });
+
   it("brings back a multi-line entry whole and cuts a long one around the words it matched", () => {
     writeMemoryTopic(BOT, "archive.md",
       "- 2026-09-01 · Deploy steps for Kestrel:\n  ```\n  make kestrel-release\n  ```\n" +

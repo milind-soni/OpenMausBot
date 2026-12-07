@@ -44,7 +44,7 @@ describe("replayMemory", () => {
     expect(report.quiz.conflicting).toBe(0);
   });
 
-  it("holds for paraphrased and elliptical corrections, either form of a name, topic files and an archive full of old values", () => {
+  it("holds for paraphrased and elliptical corrections, either form of a name and an archive full of old values", () => {
     for (const [name, result] of Object.entries(report.cases)) {
       expect(result.asked, name).toBeGreaterThan(0);
       expect(result, name).toMatchObject({ current: result.asked, stale: 0, conflicting: 0 });

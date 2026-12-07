@@ -4,7 +4,7 @@ import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./m
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
 import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
 import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
-import { archiveIndex, indexNotes, matchNotes, noteSnippet, noteTerms, sameWord } from "./recall-notes.ts";
+import { archiveIndex, matchNotes, noteSnippet, noteTerms, sameWord } from "./recall-notes.ts";
 import { hasCjk } from "./cjk-search.ts";
 import { join } from "node:path";
 
@@ -31,7 +31,6 @@ export const RECALL_QUERY_CHARS = 500;
 export const RECALL_MAX_CHARS = 6_000;
 const MEMORY_HITS = 4;
 const ARCHIVE_HITS = 2;
-const TOPIC_ENTRY_HITS = 2;
 const CONVERSATION_HITS = 4;
 export const MIN_TERMS_FOR_TWO = 5;
 const NOT_RECALLED = new Set(["MEMORY.md", "memory/archive.md"]);
@@ -160,20 +159,6 @@ export function archivePassages(botId: string, query: string): RecallPassage[] {
   }));
 }
 
-/** A topic file of dated entries gives the entries that answer the message instead of a window of the file; none when a
- * newer note replaced every one of them. */
-export function topicEntries(passage: RecallPassage, query: string): RecallPassage[] {
-  const name = /^memory\/([^/]+\.md)$/.exec(passage.label)?.[1];
-  const botId = passage.memoryId;
-  if (!name || !botId) return [passage];
-  const text = readMemoryTopic(botId, name);
-  if (!text) return [passage];
-  const terms = noteTerms(query);
-  const found = matchNotes(indexNotes([{ name, text }]), terms, () => readMemoryFile(botId).text, memoryDate(), TOPIC_ENTRY_HITS);
-  if (!found) return [passage];
-  return found.length ? [{ ...passage, snippet: found.map(({ note }) => noteSnippet(note.text, terms)).join("\n") }] : [];
-}
-
 export function memoryPassages(botId: string, query: string): RecallPassage[] {
   let hits: MemoryHit[] = [];
   try {
@@ -209,9 +194,8 @@ export function buildRecall(input: RecallInput): RecallResult | null {
   const query = recallQuery(input.message);
   if (!query) return null;
   const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
-  const topics = memoryIds.flatMap((id) => topicPassages(id, query)).flatMap((passage) => topicEntries(passage, query));
-  const matches = memoryIds.flatMap((id) => memoryPassages(id, query).flatMap((passage) => topicEntries(passage, query)));
-  const notes = selectMemoryPassages([...matches, ...memoryIds.flatMap((id) => archivePassages(id, query))], topics);
+  const topics = memoryIds.flatMap((id) => topicPassages(id, query));
+  const notes = selectMemoryPassages(memoryIds.flatMap((id) => [...memoryPassages(id, query), ...archivePassages(id, query)]), topics);
   return renderRecall([...notes, ...conversationPassages(input, query)]);
 }
 

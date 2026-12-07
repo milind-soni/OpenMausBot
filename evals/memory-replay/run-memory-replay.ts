@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 const { values } = parseArgs({ options: { out: { type: "string" }, seed: { type: "string" }, turns: { type: "string" } } });
 const home = mkdtempSync(join(tmpdir(), "omb-memory-replay-"));
 process.env.HOME = home;
+process.env.USERPROFILE = home;
 process.env.OMB_DATA_DIR = join(home, "data");
 
 try {

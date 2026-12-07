@@ -309,15 +309,21 @@ describe("workspace", () => {
       "- 2026-09-10 · ~~Office: Lisbon~~ · superseded 2026-09-12\n- 2026-09-25 · from chat · Office: Porto\n- 2026-09-25 · from chat · Deploy with make release\n");
   });
 
-  it("supersede reaches an entry organize filed into a topic file, and refuses one two files hold", () => {
+  it("supersede in a CRLF archive matches across its line ends and keeps them", () => {
     const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
     writeMemoryFile(BOT, "- 2026-09-20 · Office: Lisbon\n");
-    writeMemoryTopic(BOT, "projects.md", "---\ntitle: projects\n---\n- 2026-09-01 · Project Heron ships on March 3.\n- 2026-09-02 · Kickoff in room 4\n");
-    writeMemoryTopic(BOT, "archive.md", "- 2026-08-01 · Kickoff in room 4 · moved 2026-09-01\n");
-    expect(updateMemory(BOT, { action: "supersede", oldText: "Heron ships on March 3", text: "Project Heron ships on May 9." }, later)).toMatchObject({ ok: true });
-    expect(readMemoryTopic(BOT, "projects.md")).toBe("---\ntitle: projects\n---\n- 2026-09-01 · ~~Project Heron ships on March 3.~~ · superseded 2026-09-25\n- 2026-09-02 · Kickoff in room 4\n");
-    expect(readMemoryFile(BOT).text).toBe("- 2026-09-20 · Office: Lisbon\n- 2026-09-25 · from chat · Project Heron ships on May 9.\n");
-    expect(updateMemory(BOT, { action: "supersede", oldText: "Kickoff in room 4", text: "Kickoff in room 7" }, later)).toMatchObject({ ok: false, code: "conflict" });
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Deploy steps:\r\n  make ship\r\n- 2026-09-02 · Desk: 4B · moved 2026-09-15\r\n");
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Deploy steps:\r\n  make ship", text: "Deploy with make release" }, later)).toMatchObject({ ok: true });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe("- 2026-09-01 · ~~Deploy steps:~~ · superseded 2026-09-25\r\n  make ship\r\n- 2026-09-02 · Desk: 4B · moved 2026-09-15\r\n");
+  });
+
+  it("supersede passes over an expired MEMORY.md entry to the live archived one", () => {
+    const later = { source: "chat", now: new Date(2026, 8, 25, 12) };
+    writeMemoryFile(BOT, "- 2026-09-10 · Parking: level 2 · until 2026-09-20\n");
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Parking: level 2 for visitors · moved 2026-09-15\n");
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Parking: level 2", text: "Parking: level 3 for visitors" }, later)).toMatchObject({ ok: true });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe("- 2026-09-01 · ~~Parking: level 2 for visitors~~ · superseded 2026-09-25\n");
+    expect(readMemoryFile(BOT).text).toBe("- 2026-09-10 · Parking: level 2 · until 2026-09-20\n- 2026-09-25 · from chat · Parking: level 3 for visitors\n");
   });
 
   it("supersede in the archive keeps the entries that same call moves there", () => {

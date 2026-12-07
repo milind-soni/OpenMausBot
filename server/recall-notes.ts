@@ -32,7 +32,7 @@ export interface NoteMatch {
 
 const SNIPPET_CHARS = 280;
 const COVERAGE = 0.5;
-const RARE_SHARE = 0.05;
+const RARE_SHARE = 0.1;
 const INDEXED_BOTS = 64;
 
 const foldPossessive = (word: string) => word.replace(/'s$/u, "");
@@ -74,7 +74,10 @@ const archiveIndexes = new Map<string, NoteIndex & { stamp: string }>();
 /** Rebuilt only when an archive file changes, so a turn costs one stat per file. */
 export function archiveIndex(botId: string): NoteIndex | null {
   const files = archiveFiles(botId);
-  if (!files.length) return null;
+  if (!files.length) {
+    archiveIndexes.delete(botId);
+    return null;
+  }
   const stamp = files.map((file) => `${file.name}:${file.stamp}`).join("|");
   const cached = archiveIndexes.get(botId);
   if (cached?.stamp === stamp) return cached;
@@ -90,6 +93,7 @@ export function archiveIndex(botId: string): NoteIndex | null {
 
 function holding(term: string, index: NoteIndex): number[] {
   if (hasCjk(term)) return index.notes.flatMap((note, id) => (note.text.includes(term) ? [id] : []));
+  if (!/^\p{L}{4,}$/u.test(term)) return index.postings.get(term) ?? [];
   const ids = new Set<number>();
   for (const [word, list] of index.postings) if (sameWord(term, word)) for (const id of list) ids.add(id);
   return [...ids];
@@ -103,7 +107,7 @@ function termsIn(terms: readonly string[], text: string): number[] {
 const covers = (newer: readonly number[], older: readonly number[]) => older.every((term) => newer.includes(term));
 
 /** An entry answers the message when it holds two of its words (or its only one), one of them rare among the entries, and
- * at least half the weight of the message's words, each weighted by how few entries hold it. A newer entry, here or in
+ * at least half the weight of the message's words, each weighted by how few entries hold it (a word none holds weighs most). A newer entry, here or in
  * MEMORY.md, that holds every word it matched replaces it, and so does a struck copy in MEMORY.md. Null when no entry
  * answers; empty when every one that does was replaced. Newest first. */
 export function matchNotes(index: NoteIndex, terms: readonly string[], notebook: () => string, today: string, limit: number): NoteMatch[] | null {
@@ -111,9 +115,9 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
   const total = index.notes.filter(live).length;
   if (!total || !terms.length) return null;
   const holders = terms.map((term) => holding(term, index).filter((id) => live(index.notes[id]!)));
-  const weight = holders.map((ids) => (ids.length ? Math.log(1 + total / ids.length) : 0));
+  const weight = holders.map((ids) => Math.log(1 + total / Math.max(1, ids.length)));
   const allWeight = weight.reduce((sum, w) => sum + w, 0);
-  const rare = Math.max(3, total * RARE_SHARE);
+  const rare = Math.max(5, total * RARE_SHARE);
   const needed = Math.min(2, terms.length);
   const answers = (matched: readonly number[]) => matched.length >= needed
     && matched.some((term) => holders[term]!.length > 0 && holders[term]!.length <= rare)
@@ -124,13 +128,16 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
     .map(([id, matched]) => ({ id, note: index.notes[id]!, matched }))
     .sort((a, b) => b.note.date.localeCompare(a.note.date) || b.id - a.id);
   if (!found.length) return null;
-  const entries = parseMemoryEntries(notebook());
+  const text = notebook();
+  const lines = text.split("\n");
+  const entries = parseMemoryEntries(text);
   const struck = new Set(entries.filter((entry) => entry.struck).map((entry) => factIdentity(entry.body)));
   const current = entries.filter((entry) => !entry.struck && !isExpired(entry, today))
-    .map((entry) => ({ date: entry.date, matched: termsIn(terms, entry.body) }))
+    .map((entry) => ({ date: entry.date, matched: termsIn(terms, [entry.body, ...lines.slice(entry.line + 1, entry.end)].join("\n")) }))
     .filter(({ matched }) => answers(matched));
+  const newer = (a: (typeof found)[number], b: (typeof found)[number]) => a.note.date > b.note.date || (a.note.date === b.note.date && a.id > b.id);
   return found.filter((hit) => !struck.has(factIdentity(hit.note.body))
-      && !found.some((other) => other.note.date > hit.note.date && covers(other.matched, hit.matched))
+      && !found.some((other) => newer(other, hit) && covers(other.matched, hit.matched))
       && !current.some((entry) => entry.date >= hit.note.date && covers(entry.matched, hit.matched)))
     .slice(0, limit)
     .map(({ note, matched }) => ({ note, matched }));

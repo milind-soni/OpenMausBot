@@ -1,19 +1,15 @@
 import type { Message } from "../../server/store.ts";
-import { parseMemoryEntries } from "../../server/memory-entries.ts";
-import { mergeTopicText } from "../../server/memory-topics.ts";
 import { insertMessage, type RecallHit } from "../../server/message-db.ts";
 import { buildRecall } from "../../server/recall.ts";
 import { skillsLibraryRoot } from "../../server/skill-library.ts";
 import { recordSkillUse, skillUsageFor } from "../../server/skill-usage.ts";
-import { loadMemory, memoryNotesPrompt, memoryRulesPrompt, readMemoryFile, readMemoryTopic, searchMemoryFiles, updateMemory, writeMemoryFile, writeMemoryTopic } from "../../server/workspace.ts";
-import { DEFAULT_SHAPE, generateConversation, PROJECT_TOPIC, SKILLS, type Conversation, type ConversationShape, type CorrectionForm, type Fact } from "./conversation.ts";
+import { loadMemory, memoryNotesPrompt, memoryRulesPrompt, readMemoryFile, searchMemoryFiles, updateMemory, writeMemoryTopic } from "../../server/workspace.ts";
+import { DEFAULT_SHAPE, generateConversation, SKILLS, type Conversation, type ConversationShape, type CorrectionForm, type Fact } from "./conversation.ts";
 
 /** English notes run about 4 bytes per token; an estimate, as no model counts them here. */
 export const BYTES_PER_TOKEN = 4;
 const START = Date.UTC(2026, 9, 1, 9);
 const TURNS_PER_DAY = 20;
-/** Upkeep's organize files project entries out of MEMORY.md this often. */
-const ORGANIZE_EVERY = 150;
 
 export type Outcome = "prompt" | "recalled" | "stale" | "searchOnly" | "lost";
 
@@ -50,11 +46,11 @@ export interface ReplayReport {
     /** Corrections whose old entry had already moved to the archive. */
     ofArchived: number;
   };
-  memory: { lines: number; bytes: number; movedToArchive: number; filedToTopic: number; promptTokens: number };
+  memory: { lines: number; bytes: number; movedToArchive: number; promptTokens: number };
   quiz: Record<Outcome, number> & { asked: number; conflicting: number; conversationStale: number };
   early: { asked: number; current: number };
   corrected: { asked: number; current: number; stale: number };
-  cases: Record<CorrectionForm | "possessive" | "upgrade" | "topic", CaseResult>;
+  cases: Record<CorrectionForm | "possessive" | "upgrade", CaseResult>;
   tokens: {
     /** Every turn: memory rules, MEMORY.md and what recall adds for the message. */
     perAnswer: Spread;
@@ -104,7 +100,6 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
   let appended = 0;
   let ofArchived = 0;
   let moved = 0;
-  let filed = 0;
   let saved = 0;
   let said = 0;
   const skillsRoot = skillsLibraryRoot();
@@ -135,7 +130,6 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
 
   conversation.turns.forEach((turn, index) => {
     const now = at(index);
-    if (index && index % ORGANIZE_EVERY === 0) filed += organizeProjects(botId, conversation);
     if (turn.kind === "say") {
       const fact = conversation.facts.get(turn.fact)!;
       const message = fact.statement(fact.values[0]!);
@@ -226,7 +220,7 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
     saved,
     corrections: { total: superseded + appended, superseded, appended, ofArchived },
     memory: {
-      lines: raw.split("\n").filter(Boolean).length, bytes: Buffer.byteLength(raw), movedToArchive: moved, filedToTopic: filed,
+      lines: raw.split("\n").filter(Boolean).length, bytes: Buffer.byteLength(raw), movedToArchive: moved,
       promptTokens: tokens(rules + (memory ? notes() : "")),
     },
     quiz: {
@@ -244,7 +238,6 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
       elliptical: ofFacts((fact) => forms.get(fact.id)?.has("elliptical") ?? false),
       possessive: caseOf(quiz.filter((answer) => answer.possessive)),
       upgrade: ofFacts((fact) => fact.before !== undefined),
-      topic: ofFacts((fact) => fact.topic !== undefined),
     },
     tokens: {
       perAnswer: spread(answers.map((answer) => answer.tokens)),
@@ -257,18 +250,4 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
       skillsNeverUsed: SKILLS.filter((skill) => !(usage[skill]?.uses)),
     },
   };
-}
-
-/** What upkeep's organize does for one topic: live project entries leave MEMORY.md for memory/projects.md. */
-function organizeProjects(botId: string, conversation: Conversation): number {
-  const text = readMemoryFile(botId).text;
-  const lines = text.split("\n");
-  const statements = [...conversation.facts.values()].filter((fact) => fact.topic === PROJECT_TOPIC);
-  const moving = parseMemoryEntries(text).filter((entry) => !entry.struck && entry.end === entry.line + 1 && statements.some((fact) => fact.values.some((value) => entry.body === fact.statement(value))));
-  if (!moving.length) return 0;
-  const topic = readMemoryTopic(botId, PROJECT_TOPIC);
-  writeMemoryTopic(botId, PROJECT_TOPIC, mergeTopicText(topic, { title: "projects", description: "When each project ships", aliases: ["ship", "release", "launch"], lines: moving.map((entry) => entry.raw) }));
-  const gone = new Set(moving.map((entry) => entry.line));
-  writeMemoryFile(botId, lines.filter((_, line) => !gone.has(line)).join("\n"));
-  return moving.length;
 }

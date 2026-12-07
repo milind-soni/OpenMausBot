@@ -8,10 +8,10 @@ import type { ArchiveFile } from "./workspace.ts";
 export const ARCHIVE_CHECK_ENTRIES = 120;
 
 export interface ArchiveTidyState {
-  /** Where the next check starts, counted in live archived entries. */
-  cursor: number;
-  /** The archive and MEMORY.md as of the last check that reached the archive's end; unchanged, they are not checked again. */
-  checked?: string;
+  /** Per archive file: where the next check starts, counted in live archived entries. */
+  cursors: Record<string, number>;
+  /** Per archive file: the file and MEMORY.md as of the last sweep that reached its end with nothing deferred. */
+  checked: Record<string, string>;
 }
 
 export interface ArchiveTidyInput {
@@ -23,7 +23,9 @@ export interface ArchiveTidyInput {
   deadline: number;
   ask: (prompt: string, remainingMs: number) => Promise<string | null>;
   stopped: () => boolean;
-  write: (file: ArchiveFile, text: string, before: string) => Promise<void>;
+  /** Runs `write` while no other memory write can start. */
+  locked: <T>(write: () => T) => Promise<T>;
+  save: (file: ArchiveFile, text: string, before: string) => void;
 }
 
 export interface ArchiveTidyReport {
@@ -36,7 +38,7 @@ export interface ArchiveTidyReport {
 }
 
 /** Strikes only archived entries: the first `archived` of `listed` come from the archive, the rest from MEMORY.md, whose own
- * check decides its entries. */
+ * check decides its entries. One MEMORY.md entry may win against several archived ones. */
 export function archivePlan(pairs: readonly Contradiction[], listed: readonly MemoryEntryLine[], archived: number): TidyPlan {
   const budget = Math.max(1, contradictionBudget(archived));
   const touched = new Set<number>();
@@ -51,30 +53,42 @@ export function archivePlan(pairs: readonly Contradiction[], listed: readonly Me
     }
     superseded.push({ loser: listed[lose]!, winner: listed[win]!, ...(pair.remainder ? { remainder: pair.remainder } : {}) });
     touched.add(lose);
-    touched.add(win);
+    if (win < archived) touched.add(win);
   }
   return { expired: [], duplicates: [], superseded, deferred };
 }
 
-/** The contradiction check for archived entries, a window at a time, each against MEMORY.md's newest entries. */
+/** Empty maps and zero cursors are left out, so an untouched archive leaves the saved state as it was. */
+export function savedArchiveState(state: ArchiveTidyState): { archiveCursors?: Record<string, number>; archiveChecks?: Record<string, string> } {
+  const cursors = Object.entries(state.cursors).filter(([, cursor]) => cursor > 0);
+  const checked = Object.entries(state.checked);
+  return { archiveCursors: cursors.length ? Object.fromEntries(cursors) : undefined, archiveChecks: checked.length ? Object.fromEntries(checked) : undefined };
+}
+
+const fingerprint = (name: string, archive: string, memory: string) => createHash("sha256").update(`${name}\0${archive}\0${memory}`).digest("base64url");
+
+/** The contradiction check for archived entries, a window at a time, each against MEMORY.md's newest entries. A window with
+ * a contradiction over the budget is checked again next time. */
 export async function tidyArchive(input: ArchiveTidyInput): Promise<ArchiveTidyReport> {
   const { today, state } = input;
   const report: ArchiveTidyReport = { checks: 0, deferredChecks: 0, superseded: 0, deferred: 0, answered: false, stopped: false };
   for (const file of input.files) {
-    const fingerprint = () => createHash("sha256").update(`${file.name}\0${file.read() ?? ""}\0${input.memory()}`).digest("base64url");
     const before = file.read();
     if (before === null) continue;
+    const memory = input.memory();
     const archived = contradictionCandidates(before, today).filter((entry) => !isRetired(entry));
-    if (archived.length < 2 || (state.cursor === 0 && state.checked === fingerprint())) continue;
+    const notebook = contradictionCandidates(memory, today);
+    const cursor = state.cursors[file.name] ?? 0;
+    if (!archived.length || archived.length + notebook.length < 2 || (cursor === 0 && state.checked[file.name] === fingerprint(file.name, before, memory))) continue;
     const remaining = input.deadline - Date.now();
     if (report.checks >= input.checksLeft || remaining <= 0) {
       report.deferredChecks++;
       continue;
     }
     report.checks++;
-    const start = state.cursor < archived.length ? state.cursor : 0;
+    const start = cursor < archived.length ? cursor : 0;
     const window = archived.slice(start, start + ARCHIVE_CHECK_ENTRIES);
-    const listed = [...window, ...contradictionCandidates(input.memory(), today).slice(-(PROMPT_ENTRIES - window.length))];
+    const listed = [...window, ...notebook.slice(-(PROMPT_ENTRIES - window.length))];
     const answer = await input.ask(contradictionPrompt(listed), remaining);
     if (input.stopped()) return { ...report, stopped: true };
     if (answer === null || file.read() !== before) {
@@ -82,12 +96,26 @@ export async function tidyArchive(input: ArchiveTidyInput): Promise<ArchiveTidyR
       continue;
     }
     report.answered = true;
-    state.cursor = start + window.length >= archived.length ? 0 : start + window.length;
     const plan = archivePlan(parseContradictions(answer, listed.length), listed, window.length);
-    report.superseded += plan.superseded.length;
+    if (planChanges(plan)) {
+      const text = applyTidy(before, plan, today).text;
+      const saved = await input.locked(() => {
+        if (file.read() !== before) return false;
+        input.save(file, text, before);
+        return true;
+      });
+      if (!saved) {
+        report.deferredChecks++;
+        continue;
+      }
+      report.superseded += plan.superseded.length;
+    }
     report.deferred += plan.deferred;
-    if (planChanges(plan)) await input.write(file, applyTidy(before, plan, today).text, before);
-    if (state.cursor === 0) state.checked = fingerprint();
+    if (plan.deferred) continue;
+    const gone = plan.superseded.filter((entry) => !entry.remainder).length;
+    const next = start + window.length - gone;
+    state.cursors[file.name] = next >= archived.length - gone ? 0 : next;
+    if (state.cursors[file.name] === 0) state.checked[file.name] = fingerprint(file.name, file.read() ?? "", memory);
   }
   return report;
 }

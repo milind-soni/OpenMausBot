@@ -364,7 +364,7 @@ export function editMemoryText(current: string, update: MemoryUpdate, opts: Memo
     const oldText = update.oldText!;
     const index = current.indexOf(oldText);
     if (index === -1 || current.indexOf(oldText, index + 1) !== -1) {
-      return { ok: false, code: "conflict", error: "oldText must match exactly once in the latest memory (supersede also looks in memory/archive.md and topic files; replace and remove change MEMORY.md only). Re-read MEMORY.md and retry with a current, unique passage." };
+      return { ok: false, code: "conflict", error: "oldText must match exactly once in the latest memory (supersede also looks in memory/archive.md; replace and remove change MEMORY.md only). Re-read MEMORY.md and retry with a current, unique passage." };
     }
     const span = lineSpan(current, index, oldText.length);
     const line = current.slice(span.start, span.end);
@@ -415,10 +415,10 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   const raw = readMemoryText(join(dir, "MEMORY.md"));
   const current = isMemorySeed(raw) ? "" : raw;
   const today = memoryDate(opts.now);
-  const filed = update.action === "supersede" && !withoutSuperseded(current).includes(update.oldText!)
-    ? filedEntryNamed(botId, update.oldText!, today)
+  const archived = update.action === "supersede" && !withoutSuperseded(withoutExpired(current, today).text).includes(update.oldText!)
+    ? archivedEntryNamed(botId, update.oldText!, today)
     : null;
-  const edit = editMemoryText(current, filed ? { action: "append", text: update.text, ...(update.until ? { until: update.until } : {}) } : update, opts, botId);
+  const edit = editMemoryText(current, archived ? { action: "append", text: update.text, ...(update.until ? { until: update.until } : {}) } : update, opts, botId);
   if (!edit.ok) return edit;
   const { next, entry } = edit;
   const room = makeRoom(next, today, entry);
@@ -426,49 +426,47 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
   writeMemoryFile(botId, room.text);
   // Struck only once the new value is saved: a failed write leaves both values, never neither.
-  if (filed) strikeFiled(botId, filed, today, room.moved.length > 0);
+  if (archived) strikeArchived(botId, archived, today, room.moved.length > 0);
   const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text, botId)) : [];
   return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}) };
 }
 
 export interface ArchiveFile {
   name: string;
-  /** Changes whenever the file's contents do. */
+  /** Changes whenever the file's contents do: NTFS inode numbers overflow a double and FAT reports 0, so it also counts this process's writes. */
   stamp: string;
   read: () => string | null;
 }
 
-/** Where archived notes live. Ranking, supersede and tidy reach the archive only through this listing, in date order. */
+/** The archive files that recall ranking, supersede and tidy read, oldest first. */
 export function archiveFiles(botId: string): ArchiveFile[] {
   try {
-    const stat = memoryEntryStat(join(workspaceDir(botId), "memory", ARCHIVE_TOPIC));
+    const path = join(workspaceDir(botId), "memory", ARCHIVE_TOPIC);
+    const stat = regularMemoryFilesOnly ? lstatSync(path, { bigint: true }) : statSync(path, { bigint: true });
     if (!stat.isFile()) return [];
-    return [{ name: ARCHIVE_TOPIC, stamp: `${stat.ino}:${stat.mtimeMs}:${stat.size}`, read: () => readMemoryTopic(botId, ARCHIVE_TOPIC) }];
+    const stamp = `${topicWrites.get(botId) ?? 0}:${stat.ino}:${stat.mtimeNs}:${stat.size}`;
+    return [{ name: ARCHIVE_TOPIC, stamp, read: () => readMemoryTopic(botId, ARCHIVE_TOPIC) }];
   } catch {
     return [];
   }
 }
 
-interface FiledEntry {
-  file: Pick<ArchiveFile, "name" | "read">;
+interface ArchivedEntry {
+  file: ArchiveFile;
   text: string;
   entry: MemoryEntryLine;
 }
 
-/** The one live entry in the archive or a topic file whose text holds `oldText`; null when none or several do. */
-function filedEntryNamed(botId: string, oldText: string, today: string): FiledEntry | null {
-  const archive = archiveFiles(botId);
-  const archived = new Set(archive.map((file) => file.name));
-  const topics = listMemoryTopics(botId).filter((topic) => !archived.has(topic.name))
-    .map((topic) => ({ name: topic.name, read: () => readMemoryTopic(botId, topic.name) }));
-  let found: FiledEntry | null = null;
-  for (const file of [...archive, ...topics]) {
+/** The one live archived entry whose text holds `oldText`; null when none or several do. */
+function archivedEntryNamed(botId: string, oldText: string, today: string): ArchivedEntry | null {
+  let found: ArchivedEntry | null = null;
+  for (const file of archiveFiles(botId)) {
     const text = file.read();
     if (text === null) continue;
-    const lines = text.split("\n");
+    const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
     for (const entry of parseMemoryEntries(text)) {
       if (entry.struck || isExpired(entry, today) || isRetired(entry)) continue;
-      if (!lines.slice(entry.line, entry.end).join("\n").includes(oldText)) continue;
+      if (!lines.slice(entry.line, entry.end).join("\n").includes(oldText.replace(/\r\n/g, "\n"))) continue;
       if (found) return null;
       found = { file, text, entry };
     }
@@ -476,14 +474,15 @@ function filedEntryNamed(botId: string, oldText: string, today: string): FiledEn
   return found;
 }
 
-function strikeFiled(botId: string, filed: FiledEntry, today: string, reread: boolean): void {
-  const text = reread ? filed.file.read() : filed.text;
+function strikeArchived(botId: string, archived: ArchivedEntry, today: string, reread: boolean): void {
+  const text = reread ? archived.file.read() : archived.text;
   if (text === null) return;
   const lines = text.split("\n");
-  const { entry } = filed;
-  if (lines[entry.line]?.replace(/\r$/, "") !== entry.raw) return;
-  lines[entry.line] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}`;
-  writeMemoryTopic(botId, filed.file.name, lines.join("\n"));
+  const { entry } = archived;
+  const line = lines[entry.line];
+  if (line?.replace(/\r$/, "") !== entry.raw) return;
+  lines[entry.line] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}${line.endsWith("\r") ? "\r" : ""}`;
+  writeMemoryTopic(botId, archived.file.name, lines.join("\n"));
 }
 
 function makeRoom(text: string, today: string, keep: string | undefined): { text: string; moved: string[] } {
@@ -608,9 +607,12 @@ export function listMemoryTopics(botId: string): Array<{ name: string; bytes: nu
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const topicWrites = new Map<string, number>();
+
 export function writeMemoryTopic(botId: string, name: string, text: string): void {
   if (!isMemoryTopicName(name)) throw new Error("invalid topic name");
   ensureWorkspace(botId);
+  topicWrites.set(botId, (topicWrites.get(botId) ?? 0) + 1);
   writeFileAtomic(join(workspaceDir(botId), "memory", name), redactSecretsInText(text, botId), { mode: 0o600 });
   indexWrittenMemoryFile(botId, `memory/${name}`);
 }
