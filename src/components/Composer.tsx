@@ -45,7 +45,7 @@ import { MentionTextarea } from "./MentionTextarea"; import { useSuggestedReply 
 import { ComposerAttachments, localPathForFile, pathForFile } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
 import { requeueFileComments, takePointedChips, useFileComments } from "@/lib/pointed-chips";
-import { takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks";
+import { pictureStillPicked, takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks";
 import { openPageFor } from "@/lib/open-page";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { ComposerAdvancedTools } from "./ComposerAdvancedTools";
@@ -591,7 +591,9 @@ export function Composer({
       dispatch({ type: "error", message: t("composer.error.noImages") });
       return;
     }
-    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), attachments);
+    // A goal carries no browser picks, so each picked picture waits beside its pick for the next message.
+    const leftPictures = bot && !group && effectiveChannelMode === "goal" ? attachments.filter((each) => each.kind === "image" && pictureStillPicked(threadId, each.name)) : [];
+    const composed = composeMessage(serializeThreadRefs(freshPrompt || effectiveText, threads, currentBotId), attachments.filter((each) => !leftPictures.includes(each)));
     if (!composed && !commentsQueued) return;
     stopDictation();
     const body = restoredRequestText(draftId) ?? composed;
@@ -639,7 +641,7 @@ export function Composer({
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }
     setText("");
-    setAttachments([]); picks.clear();
+    setAttachments(leftPictures); picks.clear();
     onConsumeReply?.();
     setChannelMode("chat");
   };
