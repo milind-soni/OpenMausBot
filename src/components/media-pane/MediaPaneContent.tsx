@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, Maximize2, MoreHorizontal, PanelRight, X } from "lucide-react";
 
@@ -7,7 +7,7 @@ import { canCopyImage, copyImage } from "@/lib/copy-image";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { canonicalDownloadFilename, wrappedImageIndex } from "../AttachmentPreview";
-import { captureStill, hostVideo, useVideoEntry } from "./media-element";
+import { captureStill, hostVideo, useVideoEntry, videoHostConnected } from "./media-element";
 import { mediaKey, type MediaPaneItem } from "./media-item";
 import { registerMediaSurface, useMediaSurfaces, type MediaController, type MediaSurface } from "./media-surface";
 import { MediaViewer } from "./MediaViewer";
@@ -63,7 +63,7 @@ const typing = (target: EventTarget | null) => target instanceof Element && Bool
  */
 export function MediaPaneContent({
   item: opened, onClose, full: fullProp, startFull = false, onFullChange, docked = true, canDock = true, headerSlot,
-  autoFocus = false, origin, onPreferredWidth, sideContainer, guardLeave,
+  autoFocus = false, origin, onPreferredWidth, sideContainer, guardLeave, away = false,
 }: {
   item: MediaPaneItem;
   /** Closes the tab entirely. */
@@ -88,6 +88,8 @@ export function MediaPaneContent({
   /** The host's leave check (file-preview.ts): replacing the tab, moving the chat to another conversation or another
    * panel taking the side ask the tab, which asks the person in place. */
   guardLeave?: (guard: { dirty: () => boolean; confirm: (proceed: () => void) => void }) => () => void;
+  /** The app shows another view: nothing of the tab is on screen, but its surfaces (and a draft) stay mounted. */
+  away?: boolean;
 }) {
   const [ownFull, setOwnFull] = useState(startFull || !docked);
   const full = fullProp ?? ownFull;
@@ -168,6 +170,7 @@ export function MediaPaneContent({
   // The stage goes where the view is now (beside at once when leaving full view, while the empty backdrop fades behind
   // it), and grows or settles from where it was.
   useLayoutEffect(() => {
+    if (away) return;
     const toFull = full || !docked;
     const slot = toFull ? fullSlot.current : sideSlot.current;
     if (!slot || host.parentElement === slot) return;
@@ -184,6 +187,8 @@ export function MediaPaneContent({
     if (toFull || wasPlaced) flip(mediaIn(host), from);
     // The host hands over its pane a moment after the tab mounts: the keys go to the stage once it is on screen.
     if (!wasPlaced && autoFocus) focusStage();
+    // A clip's place is on the page only now: it moves in here, never through a detached node.
+    if (item.kind === "video") videoHostConnected(mediaKey(item));
   });
   useLayoutEffect(() => { if (!shownFull) shownBackdrop.current = null; }, [shownFull]);
 
@@ -192,7 +197,7 @@ export function MediaPaneContent({
   }, [autoFocus, focusStage]);
 
   useEffect(() => {
-    if (!full) return;
+    if (!full || away) return;
     opener.current = document.activeElement instanceof HTMLElement && !host.contains(document.activeElement) ? document.activeElement : null;
     focusStage();
     // Escape leaves full view wherever focus went (a click on the backdrop, a blurred page), as the lightbox does; never
@@ -200,17 +205,18 @@ export function MediaPaneContent({
     const onWindowKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || typing(event.target)) return;
       event.preventDefault();
-      leaveFull();
+      latest.current.leaveFull();
     };
     window.addEventListener("keydown", onWindowKey);
     return () => {
       window.removeEventListener("keydown", onWindowKey);
-      if (docked && sideSlot.current?.isConnected) requestAnimationFrame(focusStage);
+      // Read now, not when full view began: a straight full view that docked gives the keys to the stage.
+      if (latest.current.docked) requestAnimationFrame(focusStage);
       else if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
     };
-    // leaveFull reads the latest props through setFull.
+    // The latest docked and leaveFull come through `latest`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [full]);
+  }, [full, away]);
 
   // Leaving the pane: the frame it showed stays in it while it slides out (a clip's own element has gone back to the
   // chat, so a still of its frame stands in, never a black box).
@@ -255,6 +261,9 @@ export function MediaPaneContent({
     closeAnimated();
   };
   const showBeside = () => { if (docked || canDock) setFull(false); };
+  // The window's Escape and the full view's leaving focus read these as they are now (the pane may have gone meanwhile).
+  const latest = useRef({ docked, leaveFull });
+  latest.current = { docked, leaveFull };
   const closeAnimated = () => {
     if (closing.current) return;
     if (isDirty()) { ask(closeAnimated); return; }
@@ -274,8 +283,13 @@ export function MediaPaneContent({
   // Stepping swaps the stage for the next picture's: the keys stay on it, so the next press steps again.
   const refocus = useRef(false);
   const navigate = images ? (step: -1 | 1) => {
-    refocus.current = host.contains(document.activeElement);
-    setIndex((value) => wrappedImageIndex(value, step, images.length));
+    const go = () => {
+      refocus.current = host.contains(document.activeElement);
+      setIndex((value) => wrappedImageIndex(value, step, images.length));
+    };
+    // Another picture is another item: unsaved work asks first.
+    if (isDirty()) { ask(go); return; }
+    go();
   } : undefined;
   useLayoutEffect(() => {
     if (!refocus.current) return;
@@ -314,6 +328,23 @@ export function MediaPaneContent({
     return () => watch.disconnect();
   }, [headerSlot]);
 
+  /** A click in full view on nothing (the margin, the empty stage around the picture) leaves it, as a lightbox does. Never
+   * on the picture, a control, another surface (an editor), or after a gesture the stage keeps for itself. */
+  // Where the press began: the stage captures the pointer to drag, so a click on the picture lands on the stage itself.
+  const pressedOn = useRef<Element | null>(null);
+  const onEmptyClick = (event: MouseEvent<HTMLElement>) => {
+    // Kept until the next press: one click can reach this handler more than once through the nested portals.
+    const pressed = pressedOn.current;
+    if ((!full && docked) || asking) return;
+    const empty = (target: Element) => {
+      if (!backdrop.current?.contains(target)) return false;
+      if (target.closest("header, img:not([aria-hidden]), video, button, a, input, textarea, select, [role=menu], [role=alertdialog], [role=alert]")) return false;
+      const surfaceOf = target.closest("[data-media-surface]");
+      return !surfaceOf || surfaceOf.getAttribute("data-media-surface") === "view";
+    };
+    if (!empty(event.target as Element) || (pressed && !empty(pressed))) return;
+    leaveFull();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!firstTime(event) || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
     if (typing(event.target)) return;
@@ -397,13 +428,12 @@ export function MediaPaneContent({
   );
 
   return (
-    <div data-media-pane={item.kind} onKeyDown={onKeyDown} className={cn("flex min-h-0 flex-1 flex-col", (!docked || sideContainer !== undefined) && "contents")}>
-      {docked && (headerSlot ? createPortal(sideHeader, headerSlot) : headerSlot === undefined && <div className="flex shrink-0 items-center gap-1 pb-2">{sideHeader}</div>)}
-      {docked && (sideContainer === undefined ? sidePart : sideContainer && createPortal(sidePart, sideContainer))}
-      {(shownFull || !docked) && createPortal(
+    <div data-media-pane={item.kind} onKeyDown={onKeyDown} onPointerDownCapture={(event) => { pressedOn.current = event.target as Element; }} onClick={onEmptyClick} className={cn("flex min-h-0 flex-1 flex-col", (!docked || sideContainer !== undefined) && "contents")}>
+      {!away && docked && (headerSlot ? createPortal(sideHeader, headerSlot) : headerSlot === undefined && <div className="flex shrink-0 items-center gap-1 pb-2">{sideHeader}</div>)}
+      {!away && docked && (sideContainer === undefined ? sidePart : sideContainer && createPortal(sidePart, sideContainer))}
+      {!away && (shownFull || !docked) && createPortal(
         // No blur behind it: a blur over a moving chat (and under a playing clip) costs every frame.
-        <div ref={backdrop} className={cn("fixed inset-0 z-[70] flex bg-black/95", !full && docked && "pointer-events-none")}
-          onMouseDown={(event) => { if (event.target === event.currentTarget) leaveFull(); }}>
+        <div ref={backdrop} className={cn("fixed inset-0 z-[70] flex bg-black/95", !full && docked && "pointer-events-none")}>
           <div role="dialog" aria-modal={full || !docked} aria-hidden={!full && docked ? true : undefined} aria-label={t("media.fullAria", { name })} tabIndex={-1}
             onKeyDown={(event) => trapTab(event, event.currentTarget)}
             className="flex min-h-0 flex-1 flex-col outline-none">
@@ -420,7 +450,7 @@ export function MediaPaneContent({
       {createPortal(
         <>
           {surfaces.filter((entry) => visited.includes(entry.id)).map((entry) => (
-            <div key={entry.id} className={entry.id === surface.id ? "contents" : "hidden"}>
+            <div key={entry.id} data-media-surface={entry.id} className={entry.id === surface.id ? "contents" : "hidden"}>
               <entry.Component item={item} full={full} onNavigate={navigate} controller={controllerFor(entry.id, entry.id === surface.id)} />
             </div>
           ))}

@@ -173,14 +173,15 @@ describe("an image in the chat", () => {
     expect(dispatched).not.toHaveBeenCalled();
   });
 
-  it("closes a straight full view on a backdrop click too, without docking", async () => {
+  it("closes a straight full view on a click in its empty margin too, without docking", async () => {
     const dispatched = vi.fn();
     fixture.dispatch = dispatched;
     await render({ images: IMAGES });
     await loadThumbnails();
     await act(async () => button(host, "Open harbour-noon.png in full view").click());
     await vi.waitFor(() => expect(fullDialog()).not.toBeNull());
-    await act(async () => { fullDialog()!.parentElement!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    // The dialog and its stage cover the whole window: the margin around the stage is what a person can click.
+    await act(async () => { fullDialog()!.lastElementChild!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     await settle();
     expect(fullDialog()).toBeNull();
     expect(pane()).toBeNull();
@@ -418,7 +419,7 @@ describe("an image in the chat", () => {
   });
 
   it("folds copy, open and download into one menu on a narrow pane, so the title keeps its room", async () => {
-    await render({ images: IMAGES });
+    await render({ images: [IMAGES[0]] });
     await loadThumbnails();
     await openBeside();
     const header = pane()!.querySelector("header")!;
@@ -844,5 +845,223 @@ describe("the media tab's words", () => {
         if (file !== "en.json" && !/^(media\.(view|fullView))$/.test(name)) expect(pack[name] === en[name] && /[a-z]{4}/i.test(en[name]) && !/\{/.test(en[name]), `${file} ${name} untranslated`).toBe(false);
       }
     }
+  });
+});
+
+describe("round 4", () => {
+  const CLIP_KEY = "video:t1:m1:/workspace/harbour-tour.mp4";
+  const asked = () => document.body.querySelector("[role=alertdialog]");
+  /** Every time a clip's <video> is put into a node that is not on the page: a real browser pauses it there. */
+  function watchDetachedMoves() {
+    const moves: string[] = [];
+    const append = Node.prototype.appendChild;
+    vi.spyOn(Node.prototype, "appendChild").mockImplementation(function (this: Node, child: Node) {
+      if (child instanceof HTMLVideoElement && child.dataset.mediaVideo && !this.isConnected) moves.push((this as Element).className ?? "node");
+      return append.call(this, child) as never;
+    });
+    return moves;
+  }
+
+  it("never takes a clip out of the page on its way into the pane, on a first click, from a card playing it, or docking a full view", async () => {
+    const play = stubPlay();
+    const connectedAtPlay: boolean[] = [];
+    play.mockImplementation(function (this: HTMLMediaElement) { connectedAtPlay.push(this.isConnected); return Promise.resolve(); });
+    const moves = watchDetachedMoves();
+    await render({ files: [CLIP] });
+    // A first click on a fresh card: its link comes in, then the pane opens playing.
+    await act(async () => button(host, "Open harbour-tour.mp4 and play it").click());
+    await vi.waitFor(() => expect(pane()?.querySelector("video")?.getAttribute("src")).toBe(MEDIA_URL));
+    expect(connectedAtPlay.length).toBeGreaterThan(0);
+    expect(connectedAtPlay.every(Boolean)).toBe(true);
+    await act(async () => { closeFilePreview(); });
+    // A card playing it, then Beside.
+    await act(async () => button(host, "Play harbour-tour.mp4 here in the chat").click());
+    await vi.waitFor(() => expect(host.querySelector("main video")).not.toBeNull());
+    await act(async () => button(host, "Open harbour-tour.mp4 beside the chat").click());
+    await vi.waitFor(() => expect(pane()?.querySelector("video")).not.toBeNull());
+    await act(async () => { closeFilePreview(); });
+    // A full view with no pane, then Show beside.
+    await act(async () => button(host, "Open harbour-tour.mp4 in full view").click());
+    await vi.waitFor(() => expect(fullDialog()?.querySelector("video")).not.toBeNull());
+    await act(async () => button(fullDialog()!, "Show beside the chat").click());
+    await vi.waitFor(() => expect(pane()?.querySelector("video")).not.toBeNull());
+    expect(moves).toEqual([]);
+  });
+
+  it("closes full view on a click on the empty stage, never on the picture, after a drag, or while zoomed", async () => {
+    await render({ images: IMAGES });
+    await loadThumbnails();
+    const open = async () => {
+      await act(async () => button(host, "Open harbour-noon.png in full view").click());
+      await vi.waitFor(() => expect(stageIn(fullDialog())).not.toBeNull());
+    };
+    const click = (target: Element) => act(async () => { target.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    await open();
+    await click(stageIn(fullDialog())!.querySelector("img")!);
+    await settle();
+    expect(fullDialog()).not.toBeNull();
+    // In a browser the stage holds the pointer for a drag, so a press on the picture ends as a click on the stage.
+    await act(async () => { stageIn(fullDialog())!.querySelector("img")!.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 2, bubbles: true })); });
+    await click(stageIn(fullDialog())!);
+    await settle();
+    expect(fullDialog()).not.toBeNull();
+    await act(async () => { key(stageIn(fullDialog()), "z"); });
+    await click(stageIn(fullDialog())!);
+    await settle();
+    expect(fullDialog()).not.toBeNull();
+    await act(async () => { key(stageIn(fullDialog()), "0"); });
+    const stage = stageIn(fullDialog())!;
+    const pen = (type: string, x: number) => stage.dispatchEvent(new PointerEvent(type, { pointerId: 4, clientX: x, clientY: 10, pointerType: "touch", bubbles: true }));
+    await act(async () => { pen("pointerdown", 200); pen("pointermove", 150); pen("pointerup", 150); });
+    await click(stage);
+    await settle();
+    expect(fullDialog()).not.toBeNull();
+    await click(stageIn(fullDialog())!);
+    await settle();
+    expect(fullDialog()).toBeNull();
+  });
+
+  it("offers Retry on a card that was playing the clip itself when its link fails, and plays on Retry", async () => {
+    const play = stubPlay();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: "Busy" }), { status: 503, headers: { "content-type": "application/json" } }));
+    await render({ files: [CLIP] });
+    await act(async () => button(host, "Play harbour-tour.mp4 here in the chat").click());
+    await vi.waitFor(() => expect(host.querySelector("main [role=alert]")).not.toBeNull());
+    expect(videoEntry(CLIP_KEY)?.playWhenReady).toBeFalsy();
+    const retry = [...host.querySelectorAll<HTMLElement>("main button")].find((node) => node.getAttribute("aria-label") === "Retry");
+    expect(retry).toBeDefined();
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(play).toHaveBeenCalled());
+  });
+
+  it("lets a failed card scroll away and go", async () => {
+    stubPlay();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: "Busy" }), { status: 503, headers: { "content-type": "application/json" } }));
+    await render({ files: [CLIP] });
+    await act(async () => button(host, "Play harbour-tour.mp4 here in the chat").click());
+    await vi.waitFor(() => expect(host.querySelector("main [role=alert]")).not.toBeNull());
+    await act(async () => setOnScreen(host.querySelector("main [class*=aspect]")!, false));
+    await vi.waitFor(() => expect(videoEntry(CLIP_KEY)).toBeUndefined());
+  });
+
+  it("releases a clip still opening when an image or a close takes its preview before any place showed it", async () => {
+    const { openFilePreview } = await import("@/lib/file-preview");
+    const clip = (key: string) => ({ kind: "video" as const, path: key, name: "c.mp4", message, opener: null, media: { kind: "video", file: { ...CLIP, path: key }, message } as never, full: true, docked: false });
+    const k = "video:t1:m1:/c.mp4";
+    openingVideo(k);
+    ensureVideo(k, { ...CLIP, path: "/c.mp4" }, message, async () => "/c.mp4");
+    openFilePreview(clip("/c.mp4"));
+    openFilePreview({ kind: "image", path: "/a.png", name: "a.png", message, opener: null, media: { kind: "image", image: { src: "/a.png", name: "a.png" } } as never, full: true, docked: false });
+    expect(videoEntry(k)).toBeUndefined();
+    openingVideo(k);
+    ensureVideo(k, { ...CLIP, path: "/c.mp4" }, message, async () => "/c.mp4");
+    openFilePreview(clip("/c.mp4"));
+    closeFilePreview();
+    expect(videoEntry(k)).toBeUndefined();
+  });
+
+  it("keeps a draft through a trip to another view and back", async () => {
+    const unregister = registerDraftSurface();
+    try {
+      await render({ images: IMAGES });
+      await loadThumbnails();
+      await openBeside();
+      await act(async () => button(pane()!, "Edit").click());
+      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
+      fixture.state = { ...fixture.state, activeView: "routines" };
+      await render({ images: IMAGES });
+      expect(pane()).toBeNull();
+      expect(fullDialog()).toBeNull();
+      fixture.state = { ...fixture.state, activeView: "chat" };
+      await render({ images: IMAGES });
+      expect(pane()!.querySelector("[data-testid=editor]")!.textContent).toBe("strokes 1");
+    } finally { fixture.state = { ...fixture.state, activeView: "chat" }; unregister(); }
+  });
+
+  it("asks before stepping to another picture with a draft", async () => {
+    const unregister = registerDraftSurface();
+    try {
+      await render({ images: IMAGES });
+      await loadThumbnails();
+      await openBeside();
+      await act(async () => button(pane()!, "Edit").click());
+      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
+      await act(async () => button(pane()!, "Next image").click());
+      expect(pane()!.querySelector("h2")!.textContent).toBe("harbour-dawn.png");
+      expect(asked()).not.toBeNull();
+    } finally { unregister(); }
+  });
+
+  it("keeps a move to another conversation the person refused filed under its own conversation", async () => {
+    const unregister = registerDraftSurface();
+    try {
+      await render({ images: IMAGES });
+      await loadThumbnails();
+      await openBeside();
+      await act(async () => button(pane()!, "Edit").click());
+      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
+      await render({ images: IMAGES }, "t2");
+      await act(async () => [...asked()!.querySelectorAll<HTMLElement>("button")].find((node) => node.textContent === "Keep editing")!.click());
+      await render({ images: IMAGES }, "t1");
+      expect(asked()).toBeNull();
+      expect(pane()).not.toBeNull();
+    } finally { unregister(); }
+  });
+
+  it("asks before closing the other side panels when a draft would go", async () => {
+    const dispatched = vi.fn();
+    const unregister = registerDraftSurface();
+    try {
+      await render({ images: IMAGES });
+      await loadThumbnails();
+      await openBeside();
+      await act(async () => button(pane()!, "Edit").click());
+      await act(async () => pane()!.querySelector<HTMLElement>("[data-testid=editor]")!.click());
+      fixture.dispatch = dispatched;
+      await act(async () => button(host, "Preview attached image harbour-noon.png").click());
+      expect(asked()).not.toBeNull();
+      expect(dispatched).not.toHaveBeenCalled();
+    } finally { unregister(); }
+  });
+
+  it("keeps a released clip's place and lets go of the speaker at once, whatever the browser's late pause says", async () => {
+    const k = "video:t:m:/late.mp4";
+    const entry = ensureVideo(k, CLIP, message, async () => "/late.mp4");
+    await vi.waitFor(() => expect(entry.video.getAttribute("src")).toBe("/late.mp4"));
+    const released = vi.fn();
+    const claim = speaker.claimExternalVoice.bind(speaker);
+    vi.spyOn(speaker, "claimExternalVoice").mockImplementation((pause) => { const release = claim(pause); return () => { released(); release(); }; });
+    let time = 9;
+    Object.defineProperty(entry.video, "currentTime", { get: () => time, set: (value: number) => { time = value; }, configurable: true });
+    Object.defineProperty(entry.video, "paused", { value: false, configurable: true });
+    entry.video.dispatchEvent(new Event("play"));
+    // The browser's own pause after the release comes later, after load() reset the time.
+    entry.video.pause = () => { queueMicrotask(() => entry.video.dispatchEvent(new Event("pause"))); };
+    entry.video.load = () => { time = 0; };
+    releaseVideo(k);
+    expect(released).toHaveBeenCalledTimes(1);
+    await Promise.resolve(); await Promise.resolve();
+    expect(readPlayback(k)?.time).toBe(9);
+  });
+
+  it("leaves full view on Escape after the window narrows under a pane in full view", async () => {
+    await render({ images: IMAGES });
+    await loadThumbnails();
+    await openBeside();
+    await act(async () => button(pane()!, "Full view").click());
+    await act(async () => setWide(false));
+    await act(async () => { key(document.body, "Escape"); });
+    await settle();
+    expect(fullDialog()).toBeNull();
+  });
+
+  it("gives the keys to the stage, not the chat, when a straight full view docks", async () => {
+    await render({ images: IMAGES });
+    await loadThumbnails();
+    await act(async () => button(host, "Open harbour-dawn.png in full view").click());
+    await vi.waitFor(() => expect(fullDialog()).not.toBeNull());
+    await act(async () => button(fullDialog()!, "Show beside the chat").click());
+    await settle();
+    expect(pane()!.contains(document.activeElement)).toBe(true);
   });
 });

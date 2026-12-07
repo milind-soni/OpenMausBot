@@ -61,6 +61,8 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
   const [moving, setMoving] = useState(false);
   const [swipe, setSwipe] = useState(0);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
+  // A pointer that moved (a pan, a pinch, a swipe) ends in a click the stage keeps: it never leaves full view.
+  const moved = useRef(false);
   const gesture = useRef<Gesture | null>(null);
   const setZoom = useCallback((next: PreviewZoom | ((current: PreviewZoom) => PreviewZoom)) => {
     setZoomRaw((current) => clampZoom(typeof next === "function" ? next(current) : next, picture.current, stage.current));
@@ -123,6 +125,7 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
     if (!picture.current) return;
     // A touch pointer is already held by what it landed on, and a synthetic one cannot be captured: either way, carry on.
     try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* not capturable */ }
+    if (pointers.current.size === 0) moved.current = false;
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.current.size === 2) {
       const { distance, mid } = pinchOf();
@@ -135,7 +138,9 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
     }
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.has(event.pointerId)) return;
+    const was = pointers.current.get(event.pointerId);
+    if (!was) return;
+    if (Math.abs(event.clientX - was.x) + Math.abs(event.clientY - was.y) > 3) moved.current = true;
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const now = gesture.current;
     if (!now) return;
@@ -193,6 +198,7 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
         else if (event.key === "0") { event.preventDefault(); setZoom(FITTED); }
         else if (event.key === "z" || event.key === "Z") { event.preventDefault(); zoomTo(zoom.scale > 1 ? 1 : STEP_ZOOM); }
       }}
+      onClick={(event) => { if (moved.current || zoom.scale > 1) event.stopPropagation(); moved.current = false; }}
       onDoubleClick={(event) => zoomTo(zoom.scale > 1 ? 1 : STEP_ZOOM, pointIn(event.clientX, event.clientY))}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

@@ -380,7 +380,7 @@ export function VideoAttachment({ file, message, firstFrame, bare = false }: { f
               <Download size={14} aria-hidden="true" />{t("attach.download")}
             </a>
           </div>
-        ) : cover && (
+        ) : (cover || failed) && (
           <button
             type="button"
             disabled={Boolean(entry?.tooLarge)}

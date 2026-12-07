@@ -3,12 +3,27 @@ import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } fro
 import { useFileBesideChat, useMediaDockable } from "@/lib/file-preview";
 import type { MediaPaneItem } from "./media-item";
 
+type MediaPane = typeof import("./MediaPaneContent").MediaPaneContent;
+let pane: MediaPane | undefined;
+let paneLoading: Promise<MediaPane> | undefined;
+/** The media tab's code, fetched once; a failed fetch is tried again on the next ask (never cached as failed). */
+/** Where the tab's code comes from; a test swaps it to stand in for a failed download. */
+export const paneSource = { load: () => import("./MediaPaneContent") };
+export function loadMediaPane(): Promise<MediaPane> {
+  return paneLoading ??= paneSource.load().then(
+    (module) => (pane = module.MediaPaneContent),
+    (error: unknown) => { paneLoading = undefined; throw error; },
+  );
+}
+/** The tab's code when it is already here, so an open mounts it at once. */
+export const loadedMediaPane = (): MediaPane | undefined => pane;
+
 let preloaded = false;
 /** Fetches the pane's code while the chat is idle, so the first click shows the picture, not a spinner. */
 function preloadMediaPane(): void {
   if (preloaded) return;
   preloaded = true;
-  const load = () => { void import("./MediaPaneContent").catch(() => { preloaded = false; }); };
+  const load = () => { void loadMediaPane().catch(() => { preloaded = false; }); };
   if (typeof requestIdleCallback === "function") requestIdleCallback(load, { timeout: 2000 });
   else setTimeout(load, 200);
 }

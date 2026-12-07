@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from "react";
 
+import { watchFilePreview } from "@/lib/file-preview";
 import { t } from "@/lib/i18n";
 import { speaker } from "@/lib/tts";
 import type { MessageAttachmentContext } from "../AttachmentPreview";
 import type { GalleryFile } from "../AttachmentGallery";
-import { rememberPlayback, readPlayback } from "./media-item";
+import { mediaKey, rememberPlayback, readPlayback } from "./media-item";
 
 /**
  * One <video> per clip, shared by every place that shows it: the card in the chat, the pane beside the chat, its full
@@ -43,11 +44,19 @@ export interface VideoEntry {
   playing?: boolean;
   /** Loaded but the browser cannot play it: retrying will not help; saving its source still works. */
   undecodable?: boolean;
+  /** A play that was asked for when the link failed: Retry asks for it again. */
+  retryPlay?: boolean;
 }
 
 type Loader = (file: GalleryFile, message: MessageAttachmentContext, signal: AbortSignal) => Promise<Blob | string>;
 
 const entries = new Map<string, VideoEntry>();
+/** Each clip's hold on the chat's one voice while it plays. */
+const voices = new WeakMap<HTMLVideoElement, () => void>();
+function giveBackVoice(video: HTMLVideoElement): void {
+  voices.get(video)?.();
+  voices.delete(video);
+}
 const controllers = new Map<string, AbortController>();
 /** Each clip's readers, so one clip changing wakes only the cards and stages showing it. */
 const listeners = new Map<string, Set<() => void>>();
@@ -108,19 +117,21 @@ export function ensureVideo(key: string, file: GalleryFile, message: MessageAtta
     video.setAttribute("aria-label", t("attach.previewVideo", { name: file.name }));
     video.className = "relative block max-h-full max-w-full outline-none transition-opacity duration-150 focus-visible:ring-2 focus-visible:ring-accent/60 motion-reduce:transition-none";
     video.dataset.mediaVideo = key;
-    let releaseVoice: (() => void) | null = null;
     video.addEventListener("play", () => {
       const entry = entries.get(key);
       // Claim the chat's one voice: read-aloud, a voice note, a sound file or another clip stops.
-      releaseVoice?.();
-      releaseVoice = speaker.claimExternalVoice(() => video.pause());
+      giveBackVoice(video);
+      voices.set(video, speaker.claimExternalVoice(() => video.pause()));
       if (entry) { entry.playing = true; entry.blocked = false; notify(key); }
     });
-    const save = () => rememberPlayback(key, { time: video.currentTime, playing: !video.paused && !video.ended });
-    const stopped = () => {
+    // Only the clip's live element writes its place: a released one's late events (its pause after load() reset the
+    // time) never overwrite where it was.
+    const save = () => { if (entries.get(key)?.video === video) rememberPlayback(key, { time: video.currentTime, playing: !video.paused && !video.ended }); };
+    const stopped = (event: Event) => {
+      // A pause event the browser queued before the clip played again is stale.
+      if (event.type === "pause" && !video.paused) return;
       save();
-      releaseVoice?.();
-      releaseVoice = null;
+      giveBackVoice(video);
       const entry = entries.get(key);
       if (entry?.playing) { entry.playing = false; notify(key); }
     };
@@ -155,6 +166,8 @@ export function ensureVideo(key: string, file: GalleryFile, message: MessageAtta
   entry.tooLarge = false;
   entry.undecodable = false;
   entry.blocked = false;
+  // Retry asks again for the play the failed request had.
+  if (entry.retryPlay) { entry.playWhenReady = true; entry.retryPlay = false; }
   entries.set(key, entry);
   // Until its first frame the clip is see-through, so the still or poster behind it shows instead of a black box.
   video.style.opacity = "0";
@@ -171,6 +184,9 @@ export function ensureVideo(key: string, file: GalleryFile, message: MessageAtta
   }).catch((reason: unknown) => {
     if (controller.signal.aborted) return;
     entry.status = "error";
+    // A failed clip asks for no play (so an idle card can let it go); Retry restores it.
+    entry.retryPlay = entry.playWhenReady;
+    entry.playWhenReady = false;
     entry.error = reason instanceof Error ? reason.message : t("attach.videoUnavailable");
     entry.tooLarge = (reason as { code?: unknown } | null)?.code === "file_too_large";
     notify(key);
@@ -190,6 +206,16 @@ export function openingVideo(key: string): void {
     if (stale && stale.hosts.length === 0) releaseVideo(previous);
   }
 }
+
+/** The open is over before any place showed the clip (an image or a close took the preview, the viewer did not load):
+ * a clip nothing shows is released. */
+export function abandonOpening(keep?: string): void {
+  if (!pendingOpen || pendingOpen === keep) return;
+  const stale = entries.get(pendingOpen);
+  pendingOpen = null;
+  if (stale && stale.hosts.length === 0) releaseVideo(stale.key);
+}
+watchFilePreview((preview) => abandonOpening(preview?.media?.kind === "video" ? mediaKey(preview.media) : undefined));
 
 /** Plays the clip now, or as soon as it is in and on screen. */
 export function requestPlay(key: string): void {
@@ -221,8 +247,10 @@ export function captureStill(video: HTMLVideoElement): string | null {
   }
 }
 
+/** Moves the clip into a place on the page. Never into one that is not on the page yet: a real browser pauses a playing
+ * clip taken out of the document; that place gets it once it is placed (videoHostConnected). */
 function moveTo(entry: VideoEntry, container: HTMLElement): void {
-  if (entry.video.parentElement === container) return;
+  if (entry.video.parentElement === container || !container.isConnected) return;
   if (entry.video.parentElement) {
     const still = captureStill(entry.video);
     if (still) entry.still = still;
@@ -238,8 +266,9 @@ export function hostVideo(key: string, container: HTMLElement, role: HostRole = 
   entry.hosts = [...entry.hosts.filter((host) => host.container !== container), { container, role }];
   moveTo(entry, container);
   consumePendingPlay(entry);
-  // A place mounted detached (the pane's stage before its slot is placed) is on screen by the end of this task.
-  if (entry.playWhenReady) queueMicrotask(() => consumePendingPlay(entry));
+  // A place mounted detached (the pane's stage before its slot is placed) takes the clip once placed; the pane says so
+  // right after placing it, and this catches any other host placed in the same task.
+  if (!container.isConnected) queueMicrotask(() => videoHostConnected(key));
   notify(key);
   return () => {
     if (entries.get(key) !== entry) return;
@@ -256,6 +285,16 @@ export function hostVideo(key: string, container: HTMLElement, role: HostRole = 
     }
     notify(key);
   };
+}
+
+/** The place showing the clip has just been put on the page: the clip moves there (from wherever it still was, on the
+ * page all along) and a play asked for starts. */
+export function videoHostConnected(key: string): void {
+  const entry = entries.get(key);
+  const target = shownIn(entry);
+  if (!entry || !target?.isConnected) return;
+  moveTo(entry, target);
+  consumePendingPlay(entry);
 }
 
 /** A button that names where the clip should play (Play here, Show beside, Show here) takes it there. */
@@ -285,6 +324,8 @@ export function releaseVideo(key: string): void {
   }
   entry.playWhenReady = false;
   entries.delete(key);
+  // The speaker never holds an element that has gone.
+  giveBackVoice(video);
   video.pause();
   video.removeAttribute("src");
   video.load?.();
