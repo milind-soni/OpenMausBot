@@ -11462,8 +11462,6 @@
   "agentEndpoints.messages": "Uses an API key without OAuth. The gateway must support Anthropic Messages (/v1/messages), including streaming and tool calls. HTTP sends your key unencrypted; prefer HTTPS or a secure tunnel.",
   "agentEndpoints.codexTitle": "Codex direct API",
   "agentEndpoints.codexHint": "Run the native Codex agent on an API key: OpenAI, or a gateway that speaks the Responses API. Each connection has its own key and Codex settings, and the provider behind the URL bills the usage.",
-  "agentEndpoints.codexWebSearch": "Allow Codex web search",
-  "agentEndpoints.codexWebSearchHint": "Turn this off when the endpoint refuses web search, such as Amazon Bedrock Ergo. OpenAI's own API can leave it on.",
   "server.voice.turnEnded": "I stopped before finishing: {reason}",
   "phone.code.e2e.wifi": "This Wi-Fi",
   "phone.code.e2e.tailscale": "Tailscale",

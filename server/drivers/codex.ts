@@ -1,5 +1,4 @@
-import { decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts";
-export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
+import { codexWebSearchRefused, decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts"; export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
 import { codexActionFailure } from "./codex-action-notice.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
@@ -213,7 +212,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
   async create(input: DriverCreateInput<CodexConfig>): Promise<ProviderInstance> {
     const { instanceId, config } = input;
     const routed = config.endpoint ?? config.managed;
-    const routedProvider = config.endpoint ? "openmaus_endpoint" : "openmaus_company";
+    const routedProvider = config.endpoint ? "openmaus_endpoint" : "openmaus_company"; let endpointWebSearchOff = false; // set once the endpoint refuses web_search
     // Where the browser sign-in cannot call back, an added ChatGPT account is Codex's own login in a Codex home of its own.
     const deviceHome = chatgptAccountSignsInByDevice(config, process.env, instanceId) ? chatgptAccountHome(instanceId) : null;
     const plan = config.authMode === "chatgpt-plan" && !deviceHome, planDirectory = chatgptAccountDirectory(instanceId);
@@ -433,7 +432,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const env = childEnv();
         const launchedLogin = chatgptTurn ? storedCodexLogin(env) : null; if (ownLogin) keepChatsOutOfCodexHistory(env, instanceId);
         if (authBridge) Object.assign(env, authBridge.env); else if (planToken) env.OPENMAUSBOT_CHATGPT_TOKEN = planToken;
-        const appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint) : config.managed ? managedCodexArgs(config.managed) : codexSelectedProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(), ...CODEX_PLAN_TOOL_ARGS,
+        const webSearchSent = !endpointWebSearchOff, appServerArgs = ["app-server", ...(plan ? chatgptPlanCodexArgs(!!authBridge) : config.endpoint ? endpointCodexArgs(config.endpoint, webSearchSent) : config.managed ? managedCodexArgs(config.managed) : codexSelectedProviderArgs(env, turn.model)), ...codexToolSurfaceArgs(), ...CODEX_PLAN_TOOL_ARGS,
           // Native shell snapshots can restore variables the shell policy removed.
           ...(turn.toolScope === undefined && !authBridge ? [] : ["-c", "features.shell_snapshot=false"]),
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
@@ -887,7 +886,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         return true;
       };
       const turnError = (error: { message?: unknown; codexErrorInfo?: unknown }) => {
-        const raw = String(error.message);
+        const raw = String(error.message); // A gateway refusing Codex's web_search tool (Bedrock Ergo) gets this request again without it, once:
+        if (config.endpoint && webSearchSent && !state.streamed && !stopRequested && codexWebSearchRefused(raw)) { endpointWebSearchOff = true; void relaunch("web_search_unsupported", raw, "rpc_error").catch(() => {}); return; }
         if (!droppedSession && resumedNativeThread && !state.streamed && !stopRequested && turn.recoveryText?.trim() && codexPlanUnsupportedInput(raw, route)) { droppedSession = "unsupported-input"; void relaunch("unsupported_input", raw, "rpc_error").catch(() => {}); return; }
         const refused = chatgptTurn && loginMark() !== null && (codexSignInRefused(error) ||
           (state.authRecovery && !/\b403\b|forbidden/i.test(raw) && /\b401\b|unauthorized/i.test(raw)));
@@ -1438,7 +1438,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     } else if (config.endpoint) {
       if (!input.environment.OPENMAUSBOT_CODEX_API_KEY || !input.environment.CODEX_HOME) throw new Error("Direct API key or isolated Codex home is missing. Edit the endpoint in Settings.");
       mkdirSync(input.environment.CODEX_HOME, { recursive: true, mode: 0o700 });
-      providerArgs = endpointCodexArgs(config.endpoint);
+      providerArgs = endpointCodexArgs(config.endpoint, !endpointWebSearchOff);
     } else if (config.managed) {
       if (!input.environment.OPENMAUSBOT_COMPANY_API_KEY || !input.environment.CODEX_HOME) {
         throw new Error("Company model access is unavailable. Reconnect your organization; personal billing will not be used.");

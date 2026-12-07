@@ -88,6 +88,7 @@
 //   FAKE_CODEX_COMPACT_NO_USAGE  "1": the compaction sends no thread/tokenUsage/updated at all
 //   FAKE_CODEX_CONFIG_HOLD_FILE  a config/read that arrives while this file exists is answered once it is removed
 //   FAKE_CODEX_CONFIG_HANG_FILE, FAKE_CODEX_CONFIG_ERROR_FILE  config/read is never answered / answered with an error while the file exists
+//   FAKE_CODEX_REFUSE_WEB_SEARCH  "1": a turn launched without `-c web_search="disabled"` fails as Amazon Bedrock refuses Codex's web_search tool
 //   FAKE_CODEX_ROLLOUT  rollout path thread/start and thread/resume report as `thread.path`; each happy turn appends a
 //     namespace-less function_call for retry_thread and codex's "unsupported call: retry_thread" output to it
 import { spawn } from "node:child_process";
@@ -1041,6 +1042,14 @@ process.stdin.on("data", (chunk) => {
             notify("turn/completed", { turn: { status: "failed", error } });
             break;
           }
+        }
+        if (process.env.FAKE_CODEX_REFUSE_WEB_SEARCH === "1" && !process.argv.includes('web_search="disabled"')) {
+          out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
+          // Issue 8364: Bedrock's OpenAI-compatible endpoint serving Ergo refuses the tool on every request.
+          const error = { message: "unexpected status 400 Bad Request: {\"error\":{\"message\":\"The 'web_search' tool is not supported by this model.\",\"type\":\"invalid_request_error\"}}", codexErrorInfo: null, additionalDetails: null };
+          notify("error", { willRetry: false, error });
+          notify("turn/completed", { turn: { status: "failed", error } });
+          break;
         }
         if (mode === "plan-model-refused") {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });

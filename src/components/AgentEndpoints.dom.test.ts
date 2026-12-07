@@ -55,43 +55,6 @@ it("saves OpenAI for Codex when the URL is left empty, without an OAuth step", a
   await click("Save");
   expect(fixture.posts).toEqual([{ path: "/api/instances/codex-endpoint", body: { displayName: "OpenAI", baseUrl: "https://api.openai.com/v1", token: "fixture-api-key" } }]);
 });
-it("sends webSearch only when the Codex checkbox was changed", async () => {
-  await act(async () => root.render(createElement(CodexEndpoints)));
-  await click("Add endpoint");
-  await input("Name", "No search");
-  await input("Token", "fixture-api-key");
-  const box = container.querySelector<HTMLInputElement>('input[aria-label="Allow Codex web search"]')!;
-  expect(box.checked).toBe(true);
-  await act(async () => { box.click(); });
-  expect(box.checked).toBe(false);
-  await click("Save");
-  expect(fixture.posts).toEqual([{
-    path: "/api/instances/codex-endpoint",
-    body: { displayName: "No search", baseUrl: "https://api.openai.com/v1", token: "fixture-api-key", webSearch: false },
-  }]);
-});
-it("clears a saved webSearch override when the Codex checkbox is re-checked on edit", async () => {
-  const instance = {
-    instanceId: "codex-endpoint-1", driverKind: "codex", displayName: "Bedrock",
-    snapshot: { state: "available" }, models: { default: "m", options: [] },
-    codexEndpoint: { baseUrl: "https://gateway.example/v1", webSearch: false },
-  };
-  const store = await import("@/state/store");
-  vi.spyOn(store, "useStore").mockReturnValue({
-    state: { instances: [instance], bots: [] }, dispatch: () => {},
-  } as never);
-  await act(async () => root.render(createElement(CodexEndpoints)));
-  await click("Edit");
-  const box = container.querySelector<HTMLInputElement>('input[aria-label="Allow Codex web search"]')!;
-  expect(box.checked).toBe(false);
-  await act(async () => { box.click(); });
-  expect(box.checked).toBe(true);
-  await click("Save");
-  expect(fixture.posts.at(-1)).toEqual({
-    path: "/api/instances/codex-endpoint-1/codex-endpoint",
-    body: { displayName: "Bedrock", baseUrl: "https://gateway.example/v1", webSearch: null },
-  });
-});
 it.each([
   { Component: ClaudeEndpoints, path: "/api/instances/claude-endpoint" },
   { Component: CodexEndpoints, path: "/api/instances/codex-endpoint" },

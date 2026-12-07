@@ -18,7 +18,8 @@ import { chatgptAccountHome } from "./codex-account-home.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { publishedMessages, replyProblems } from "../harness/text-items.testkit.ts";
 import { caseTokens, LIVE_REPLY_CASES, liveReplyScripts } from "../testing/live-reply-cases.ts";
-import { CodexDriver, codexNativeIncomingLogMessage, codexUpdateCommand } from "./codex.ts";
+import { CodexDriver, codexNativeIncomingLogMessage, codexUpdateCommand, endpointCodexArgs } from "./codex.ts";
+import { codexWebSearchRefused } from "./codex-endpoint-config.ts";
 import { CODEX_LINUX_SANDBOX_NOTE } from "./codex-instructions.ts";
 import { codexCliOverrides } from "./codex-process.ts";
 import { codexReleaseUpdate } from "./codex-update.ts";
@@ -2796,6 +2797,40 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(pids.size).toBe(selections.length);
     expect(token).toHaveBeenCalledTimes("authMode" in opts ? selections.length : 0);
     expect(catalog).toHaveBeenCalledTimes("authMode" in opts ? 1 : 0);
+  });
+
+  it("runs a Direct API request again without web search when the endpoint refuses the tool, and leaves it off after", async () => {
+    process.env.FAKE_CODEX_RETRY_SCALE = "0.001";
+    const dump = join(scratch, "web-search-refused.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await create({ endpoint: true, environment: { HOME: scratch, USERPROFILE: scratch, FAKE_CODEX_REFUSE_WEB_SEARCH: "1" } });
+    const first = await instance.adapter.sendTurn({ threadId: "t-web-search-refused", text: "Search the docs", model: "gateway-model" });
+    await expect(recorder.until((event) => event.type === "turn.completed" && event.turnId === first.turnId)).resolves.toMatchObject({ ok: true });
+    expect(recorder.events.filter((event) => event.type === "turn.retrying")).toMatchObject([{ reason: "web_search_unsupported" }]);
+    expect(recorder.events.filter((event) => event.type === "runtime.error")).toEqual([]);
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain('web_search="disabled"');
+
+    recorder.events.length = 0;
+    rmSync(dump, { force: true });
+    const next = await instance.adapter.sendTurn({ threadId: "t-web-search-next", text: "Again", model: "gateway-model" });
+    await expect(recorder.until((event) => event.type === "turn.completed" && event.turnId === next.turnId)).resolves.toMatchObject({ ok: true });
+    expect(recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    expect(JSON.parse(readFileSync(dump, "utf8")).argv).toContain('web_search="disabled"');
+  });
+
+  it("keeps web search on a Direct API endpoint that accepts it, and fails other refusals without a retry", async () => {
+    expect(endpointCodexArgs({ url: "https://gateway.example/v1", models: ["m"] })).not.toContain('web_search="disabled"');
+    expect(endpointCodexArgs({ url: "https://gateway.example/v1", models: ["m"] }, false)).toEqual(expect.arrayContaining(["-c", 'web_search="disabled"']));
+    expect(codexWebSearchRefused("unexpected status 400 Bad Request: {\"error\":{\"message\":\"The 'web_search' tool is not supported…\"}}")).toBe(true);
+    expect(codexWebSearchRefused("Unsupported tool type: web_search_preview")).toBe(true);
+    for (const other of ["unexpected status 400 Bad Request: model not supported", "stream disconnected before completion", "The web_search tool returned no results"]) {
+      expect(codexWebSearchRefused(other)).toBe(false);
+    }
+    process.env.FAKE_CODEX_DUMP = join(scratch, "web-search-own.json");
+    await create({ environment: { HOME: scratch, USERPROFILE: scratch, CODEX_HOME: join(scratch, ".codex"), FAKE_CODEX_REFUSE_WEB_SEARCH: "1" } });
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-web-search-own", text: "Search" });
+    await expect(recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId)).resolves.toMatchObject({ ok: false });
+    expect(recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
   });
 
   it.each([
