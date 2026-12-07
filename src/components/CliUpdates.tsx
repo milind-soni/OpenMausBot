@@ -30,6 +30,8 @@ export function CliUpdatesProvider({ children }: { children: ReactNode }) {
   const [rows, setRows] = useState<CliUpdateRow[]>([]);
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   const states = useRef(new Map<string, CliUpdateRow["state"]>());
+  const clearing = useRef(new Map<string, number>());
+  useEffect(() => () => { for (const timer of clearing.current.values()) window.clearTimeout(timer); }, []);
 
   const read = useCallback((fresh: boolean) => {
     void unlessRefused(ROUTE, () => api<CliUpdatesAnswer>(`${ROUTE}${fresh ? "?fresh=1" : ""}`, { background: !fresh }), { clis: [] })
@@ -38,7 +40,7 @@ export function CliUpdatesProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { read(true); }, [read]);
 
-  const updating = rows.some((row) => row.state === "updating");
+  const updating = rows.some((row) => row.state === "waiting" || row.state === "updating");
   useEffect(() => {
     if (!updating) return;
     const timer = window.setInterval(() => read(false), CLI_UPDATE_POLL_MS);
@@ -46,24 +48,22 @@ export function CliUpdatesProvider({ children }: { children: ReactNode }) {
   }, [updating, read]);
 
   useEffect(() => {
-    const timers: number[] = [];
+    const running = (state: CliUpdateRow["state"] | undefined) => state === "waiting" || state === "updating";
     let ended = false;
     for (const row of rows) {
-      const before = states.current.get(row.key);
-      if (before === "updating" && row.state !== "updating") ended = true;
-      if (row.state === "updated" && before !== "updated") {
-        const shown = `${row.key}@${row.version ?? row.latest}`;
-        timers.push(window.setTimeout(() => setGone((now) => new Set(now).add(shown)), CLI_UPDATED_SHOWN_MS));
+      if (running(states.current.get(row.key)) && !running(row.state)) ended = true;
+      const shown = `${row.key}@${row.version ?? row.latest}`;
+      if (row.state === "updated" && !clearing.current.has(shown)) {
+        clearing.current.set(shown, window.setTimeout(() => setGone((now) => new Set(now).add(shown)), CLI_UPDATED_SHOWN_MS));
       }
     }
-    for (const [key, before] of states.current) if (before === "updating" && !rows.some((row) => row.key === key)) ended = true;
+    for (const [key, before] of states.current) if (running(before) && !rows.some((row) => row.key === key)) ended = true;
     states.current = new Map(rows.map((row) => [row.key, row.state]));
     if (ended) void Promise.resolve(refreshInstances()).catch(() => {});
-    return () => { for (const timer of timers) window.clearTimeout(timer); };
   }, [rows, refreshInstances]);
 
   const start = useCallback((key: string) => {
-    setRows((now) => now.map((row) => row.key === key ? { ...row, state: "updating" } : row));
+    setRows((now) => now.map((row) => row.key === key ? { ...row, state: "waiting" } : row));
     api<{ cli: CliUpdateRow }>(`${ROUTE}/${encodeURIComponent(key)}`, { method: "POST", body: "{}" })
       .then(({ cli }) => setRows((now) => now.map((row) => row.key === key ? cli : row)))
       .catch((cause: unknown) => setRows((now) => now.map((row) => row.key === key
@@ -84,6 +84,7 @@ export function useCliUpdate(instance: Pick<InstanceInfo, "instanceId" | "readOn
 /** The short status beside a card's or row's name: "Update available", "Updating…", "Updated to 2.1.300". */
 export function cliUpdateStatus(row: CliUpdateRow): string | null {
   if (row.state === "available") return t("engineSetup.cliUpdate.available");
+  if (row.state === "waiting") return t("engineSetup.cliUpdate.waitingShort");
   if (row.state === "updating") return t("engines.updating");
   if (row.state === "updated") return t("engines.updatedTo", { version: row.version ?? row.latest });
   return null;
@@ -92,10 +93,12 @@ export function cliUpdateStatus(row: CliUpdateRow): string | null {
 /** The card's update line: the Update button, its quiet progress, the result, or the command to run instead. */
 export function CliUpdateLine({ row, start, className }: { row: CliUpdateRow; start(): void; className?: string }) {
   const box = cn("rounded-xl border border-hairline/50 px-3 py-2.5", className);
-  if (row.state === "updating") {
-    return <div data-cli-update={row.key} data-state="updating" role="status" className={cn(box, "flex items-center gap-2 text-[12px] text-ink-secondary")}>
+  if (row.state === "waiting" || row.state === "updating") {
+    const text = row.state === "updating" ? t("engineSetup.cliUpdate.updating", { name: row.name, version: row.latest })
+      : row.waitingFor ? t("engineSetup.cliUpdate.waitingFor", { bot: row.waitingFor }) : t("engineSetup.cliUpdate.waitingShort");
+    return <div data-cli-update={row.key} data-state={row.state} role="status" className={cn(box, "flex items-center gap-2 text-[12px] text-ink-secondary")}>
       <Loader2 size={14} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />
-      <span className="min-w-0">{t("engineSetup.cliUpdate.updating", { name: row.name, version: row.latest })}</span>
+      <span className="min-w-0">{text}</span>
     </div>;
   }
   if (row.state === "updated") {

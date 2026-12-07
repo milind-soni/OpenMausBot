@@ -86,7 +86,7 @@ export function createUpdateCheckRoutes(deps: UpdateCheckRouteDeps): RouteHandle
     }
     const cliKey = /^\/api\/updates\/clis(?:\/([\w-]+))?$/.exec(path);
     if (cliKey && deps.clis && (cliKey[1] ? method === "POST" : method === "GET")) {
-      if (!mayUpdateEngines(auth, engines?.desktopManaged === true)) return json(res, 403, { error: "Only an admin of this server, signed in, can update its AI apps.", code: "admin_only" });
+      if (!mayUpdateEngines(auth, engines?.desktopManaged === true)) return json(res, 403, { error: "Only an admin, signed in, can update AI apps here.", code: "admin_only" });
       if (!cliKey[1]) {
         const answer: CliUpdatesAnswer = { clis: await deps.clis.rows({ fresh: url.searchParams.get("fresh") === "1" }) };
         return json(res, 200, answer);

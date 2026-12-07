@@ -11,7 +11,10 @@ export interface CliUpdateRow {
   instanceIds: string[];
   current: string;
   latest: string;
-  state: "available" | "updating" | "updated" | "failed";
+  /** `waiting`: Update was pressed, and the update waits for another app's update or for `waitingFor` to finish its turn. */
+  state: "available" | "waiting" | "updating" | "updated" | "failed";
+  /** `waiting`: the bot whose turn on this app the update waits for. */
+  waitingFor?: string;
   /** What Update runs, or, with `manual`, what the person runs themselves; also offered after a failure. */
   command: string;
   /** The app can't tell safely how this copy was installed, so it runs nothing and shows `command` to copy. */

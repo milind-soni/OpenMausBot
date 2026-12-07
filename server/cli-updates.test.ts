@@ -1,12 +1,13 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   CLI_UPDATE_CHECK_EVERY_MS, CLI_UPDATE_OPEN_FLOOR_MS, CLI_UPDATE_SHOW_DONE_MS, cliInstallOf, cliPlans, cliVersionOf, createCliUpdates,
-  type CliInstanceFacts, type CliPlan, type InstallFacts, type RunResult,
+  createUpdateLock, type CliInstanceFacts, type CliPlan, type InstallFacts, type RunResult, type UpdateLock,
 } from "./cli-updates.ts";
+import { createEngineGate } from "./engine-gate.ts";
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 
 const CLAUDE: CliPlan = { driverKind: "claudeAgent", name: "Claude Code", cli: "claude", npm: "@anthropic-ai/claude-code", selfUpdate: ["update"], installer: "npm install -g @anthropic-ai/claude-code" };
@@ -41,7 +42,7 @@ describe("cliPlans", () => {
     const plans = new Map(cliPlans(BUILT_IN_DRIVERS, "darwin").map((plan) => [plan.driverKind, plan]));
     expect(plans.get("claudeAgent")).toMatchObject({ npm: "@anthropic-ai/claude-code", selfUpdate: ["update"] });
     expect(plans.get("codex")).toMatchObject({ npm: "@openai/codex", selfUpdate: ["update"] });
-    expect(plans.get("opencodeGo")).toMatchObject({ npm: "@opencode/cli" });
+    expect(plans.get("opencodeGo")).toMatchObject({ npm: "@opencode/cli", formerNpm: ["opencode-ai"] });
     expect(plans.get("opencodeGo")?.selfUpdate).toBeUndefined();
     expect(plans.get("geminiAgent")).toMatchObject({ npm: "@google/gemini-cli" });
     expect(plans.get("geminiAgent")?.selfUpdate).toBeUndefined();
@@ -76,11 +77,14 @@ describe("cliInstallOf", () => {
       .toEqual({ kind: "npm", program: "C:\\Users\\a\\AppData\\Roaming\\npm\\npm.cmd", prefix: "C:\\Users\\a\\AppData\\Roaming\\npm", pkg: "@google/gemini-cli", command: "npm install -g @google/gemini-cli@latest" });
   });
 
-  it("upgrades a Homebrew formula or cask with that Homebrew", () => {
-    expect(cliInstallOf(GEMINI, "/opt/homebrew/bin/gemini", "/opt/homebrew/Cellar/gemini-cli/0.66.0/libexec/bin/gemini", false, facts()))
-      .toEqual({ kind: "brew", program: "/opt/homebrew/bin/brew", name: "gemini-cli", cask: false, command: "brew upgrade gemini-cli" });
+  it("upgrades a Homebrew cask with that Homebrew, and only shows the command for a formula, whose dependencies it would upgrade too", () => {
+    // Homebrew's gemini-cli formula keeps an npm tree inside its keg; that tree is Homebrew's, not npm's global folder.
+    expect(cliInstallOf(GEMINI, "/opt/homebrew/bin/gemini", "/opt/homebrew/Cellar/gemini-cli/0.66.0/libexec/lib/node_modules/@google/gemini-cli/dist/index.js", false, facts()))
+      .toEqual({ kind: "manual", command: "brew upgrade gemini-cli" });
+    expect(cliInstallOf(CLAUDE, "/opt/homebrew/bin/claude", "/opt/homebrew/Cellar/claude-code/2.1.290/libexec/lib/node_modules/@anthropic-ai/claude-code/cli.js", false, facts()))
+      .toMatchObject({ kind: "self", command: "claude update", fallback: "brew upgrade claude-code" });
     expect(cliInstallOf({ ...GEMINI, driverKind: "copilotAgent", npm: "@github/copilot" }, "/usr/local/bin/copilot", "/usr/local/Caskroom/copilot-cli/1.0.100/copilot", false, facts()))
-      .toMatchObject({ kind: "brew", program: "/usr/local/bin/brew", name: "copilot-cli", cask: true, command: "brew upgrade --cask copilot-cli" });
+      .toEqual({ kind: "brew", program: "/usr/local/bin/brew", name: "copilot-cli", command: "brew upgrade --cask copilot-cli" });
   });
 
   it("only shows the command for package managers it does not run", () => {
@@ -88,6 +92,14 @@ describe("cliInstallOf", () => {
     expect(at("/Users/a/.volta/tools/image/packages/@google/gemini-cli/lib/node_modules/@google/gemini-cli/dist/index.js")).toEqual({ kind: "manual", command: "volta install @google/gemini-cli@latest" });
     expect(at("/Users/a/Library/pnpm/global/5/node_modules/@google/gemini-cli/dist/index.js")).toEqual({ kind: "manual", command: "pnpm add -g @google/gemini-cli@latest" });
     expect(at("/Users/a/.bun/install/global/node_modules/@google/gemini-cli/dist/index.js")).toEqual({ kind: "manual", command: "bun add -g @google/gemini-cli@latest" });
+  });
+
+  it("updates a copy of an app's former npm package under that package's name", () => {
+    const opencode: CliPlan = { driverKind: "opencodeGo", name: "OpenCode", cli: "opencode", npm: "@opencode/cli", formerNpm: ["opencode-ai"] };
+    expect(cliInstallOf(opencode, "/opt/homebrew/bin/opencode", "/opt/homebrew/lib/node_modules/opencode-ai/bin/opencode", false, facts()))
+      .toMatchObject({ kind: "npm", pkg: "opencode-ai", command: "npm install -g opencode-ai@latest" });
+    expect(cliInstallOf(opencode, "/opt/homebrew/bin/opencode", "/opt/homebrew/lib/node_modules/@opencode/cli/bin/opencode", false, facts()))
+      .toMatchObject({ kind: "npm", pkg: "@opencode/cli" });
   });
 
   it("leaves the app's own copies to its engine updater", () => {
@@ -110,6 +122,9 @@ describe("cliInstallOf", () => {
 });
 
 function harness(options: {
+  busy?: () => string | null;
+  lock?: UpdateLock;
+  live?: Array<readonly string[]>;
   instances?: CliInstanceFacts[] | (() => CliInstanceFacts[]);
   latest?: (pkg: string) => Promise<string | null>;
   real?: string;
@@ -118,6 +133,8 @@ function harness(options: {
   let clock = 1_000_000;
   const asked: string[] = [];
   const ran: Array<[string, readonly string[]]> = [];
+  const stopped: string[][] = [];
+  const gate = createEngineGate();
   let updated = 0;
   const updates = createCliUpdates({
     plans: [CLAUDE, GEMINI],
@@ -136,9 +153,15 @@ function harness(options: {
       return options.run ? options.run(program, args) : { ok: true, output: args[0] === "--version" ? "2.1.300 (Claude Code)" : "" };
     },
     updated: () => { updated += 1; },
+    busy: () => options.busy?.() ?? null,
+    stop: async (ids) => { stopped.push([...ids]); options.live?.splice(0); },
+    liveCommands: () => options.live ?? [],
+    gate,
+    lock: options.lock ?? createUpdateLock(),
+    sleep: () => new Promise((done) => setTimeout(done, 1)),
     now: () => clock,
   });
-  return { updates, asked, ran, updated: () => updated, tick: (ms: number) => { clock += ms; } };
+  return { updates, asked, ran, stopped, gate, updated: () => updated, tick: (ms: number) => { clock += ms; } };
 }
 
 describe("createCliUpdates", () => {
@@ -175,6 +198,19 @@ describe("createCliUpdates", () => {
     expect(asked).toHaveLength(3);
   });
 
+  it("retries a failed lookup after half an hour even when an earlier one answered", async () => {
+    let answer: string | null = "2.1.300";
+    const { updates, asked, tick } = harness({ latest: async () => answer });
+    await updates.rows();
+    answer = null;
+    tick(CLI_UPDATE_CHECK_EVERY_MS);
+    expect(await updates.rows()).toHaveLength(1);
+    answer = "2.1.301";
+    tick(30 * 60_000);
+    expect((await updates.rows())[0]).toMatchObject({ latest: "2.1.301" });
+    expect(asked).toHaveLength(3);
+  });
+
   it("asks one lookup at a time per package, and retries a failed one after half an hour", async () => {
     let answer: string | null = null;
     const { updates, asked, tick } = harness({ latest: async () => answer });
@@ -199,7 +235,8 @@ describe("createCliUpdates", () => {
     });
     const [row] = await updates.rows();
     const started = await updates.start(row!.key);
-    expect(started).toMatchObject({ state: "updating" });
+    expect(started).toMatchObject({ state: "waiting" });
+    await vi.waitFor(() => expect(ran).toHaveLength(1));
     expect(await updates.start(row!.key)).toMatchObject({ state: "updating" });
     expect((await updates.rows())[0]).toMatchObject({ state: "updating" });
     finish();
@@ -209,6 +246,72 @@ describe("createCliUpdates", () => {
     expect((await updates.rows())[0]).toMatchObject({ state: "updated", version: "2.1.300" });
     tick(CLI_UPDATE_SHOW_DONE_MS);
     expect(await updates.rows()).toEqual([]);
+  });
+
+  it("waits for a bot's turn on that app to end, holds new starts while it replaces the files, and closes the app's idle processes first", async () => {
+    let bot: string | null = "Ada";
+    const live: Array<readonly string[]> = [["/Users/a/.local/bin/claude", "--acp"]];
+    let startedDuringUpdate: boolean | null = null;
+    const { updates, ran, stopped, gate } = harness({
+      busy: () => bot,
+      live,
+      run: async (_program, args) => {
+        if (args[0] === "update") startedDuringUpdate = gate.shutNow("claudeAgent");
+        return { ok: true, output: args[0] === "--version" ? "2.1.300" : "" };
+      },
+    });
+    const [row] = await updates.rows();
+    await updates.start(row!.key);
+    await vi.waitFor(async () => expect((await updates.rows())[0]).toMatchObject({ state: "waiting", waitingFor: "Ada" }));
+    expect(ran).toEqual([]);
+    expect(stopped).toEqual([]);
+    bot = null;
+    await updates.settled();
+    expect(stopped).toEqual([["claude", "claude-work"]]);
+    expect(startedDuringUpdate).toBe(true);
+    expect(gate.shutNow("claudeAgent")).toBe(false);
+    expect((await updates.rows())[0]).toMatchObject({ state: "updated" });
+    expect((await updates.rows())[0]).not.toHaveProperty("waitingFor");
+  });
+
+  it("upgrades a cask alone, without Homebrew's dependents check", async () => {
+    const ran: Array<{ program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }> = [];
+    const copilot: CliPlan = { driverKind: "copilotAgent", name: "GitHub Copilot CLI", cli: "copilot", npm: "@github/copilot" };
+    const updates = createCliUpdates({
+      plans: [copilot],
+      instances: () => [{ instanceId: "copilot", driverKind: "copilotAgent", cli: "copilot", version: "1.0.100" }],
+      latest: async () => "1.0.106",
+      locate: () => ({ found: "/opt/homebrew/bin/copilot", real: "/opt/homebrew/Caskroom/copilot-cli/1.0.100/copilot" }),
+      facts: facts(),
+      run: async (program, args, _timeout, env) => {
+        ran.push({ program, args, ...(env ? { env } : {}) });
+        return { ok: true, output: args[0] === "--version" ? "1.0.106" : "" };
+      },
+      lock: createUpdateLock(),
+      gate: createEngineGate(),
+    });
+    const [row] = await updates.rows();
+    await updates.start(row!.key);
+    await updates.settled();
+    expect(ran[0]).toEqual({ program: "/opt/homebrew/bin/brew", args: ["upgrade", "--cask", "copilot-cli"], env: { HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1" } });
+  });
+
+  it("runs one update at a time, the others waiting their turn", async () => {
+    const lock = createUpdateLock();
+    let release!: () => void;
+    const held = lock.run(() => new Promise<void>((done) => { release = done; }));
+    const { updates, ran } = harness({ lock });
+    const [row] = await updates.rows();
+    await updates.start(row!.key);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(lock.held()).toBe(true);
+    expect(ran).toEqual([]);
+    expect((await updates.rows())[0]).toMatchObject({ state: "waiting" });
+    release();
+    await held;
+    await updates.settled();
+    expect(ran.map(([, args]) => args[0])).toEqual(["update", "--version"]);
+    expect(lock.held()).toBe(false);
   });
 
   it("reports a failed update with its command, then offers it again", async () => {

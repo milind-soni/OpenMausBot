@@ -17,7 +17,7 @@ vi.mock("@/state/store", async (actual) => ({
   api: vi.fn(async (path: string, init?: { method?: string }) => {
     calls.push({ path, method: init?.method ?? "GET" });
     if (!admin) throw Object.assign(new Error("This session lacks the admin scope."), { status: 403 });
-    if (init?.method === "POST") return { cli: { ...answer[0]!, state: "updating" } };
+    if (init?.method === "POST") return { cli: { ...answer[0]!, state: "waiting" } };
     return { clis: answer };
   }),
 }));
@@ -80,11 +80,20 @@ it("shows Update available on the card, and Update runs in the background until 
 
   await act(async () => { button.click(); });
   expect(calls.at(-1)).toEqual({ path: "/api/updates/clis/claudeAgent-abc", method: "POST" });
-  expect(line()?.dataset.state).toBe("updating");
+  expect(line()?.dataset.state).toBe("waiting");
   expect(line()?.getAttribute("role")).toBe("status");
-  expect(line()?.textContent).toBe("Updating Claude Code to 2.1.300… Bots keep working meanwhile.");
+  expect(line()?.textContent).toBe("Waiting…");
+  expect(status()).toBe("Waiting…");
+
+  answer = [{ ...row, state: "waiting", waitingFor: "Ada" }];
+  await tick(CLI_UPDATE_POLL_MS);
+  expect(line()?.textContent).toBe("Waiting for Ada to finish…");
+
+  answer = [{ ...row, state: "updating" }];
+  await tick(CLI_UPDATE_POLL_MS);
+  expect(line()?.dataset.state).toBe("updating");
+  expect(line()?.textContent).toBe("Updating Claude Code to 2.1.300…");
   expect(status()).toBe("Updating…");
-  expect(host.querySelector("button")?.disabled ?? false).toBe(false);
 
   answer = [{ ...row, state: "updating" }];
   await tick(CLI_UPDATE_POLL_MS);
@@ -136,6 +145,20 @@ it("shows nothing on an organization's read-only AI", async () => {
   await mount({ ...instance, readOnly: true });
   expect(line()).toBeNull();
   expect(status()).toBeNull();
+});
+
+it("clears Updated to on time while another app's update keeps the rows changing", async () => {
+  const gemini: CliUpdateRow = { ...row, key: "geminiAgent-x", driverKind: "geminiAgent", name: "Gemini CLI", instanceIds: ["gemini"], state: "updating" };
+  answer = [{ ...row, state: "updating" }, gemini];
+  await mount();
+  answer = [{ ...row, state: "updated", version: "2.1.300" }, gemini];
+  await tick(CLI_UPDATE_POLL_MS);
+  expect(line()?.textContent).toBe("Updated to 2.1.300");
+  for (let waited = 0; waited < CLI_UPDATED_SHOWN_MS; waited += CLI_UPDATE_POLL_MS) {
+    answer = [{ ...row, state: "updated", version: "2.1.300" }, { ...gemini, latest: `0.0.${waited}` }];
+    await tick(CLI_UPDATE_POLL_MS);
+  }
+  expect(line()).toBeNull();
 });
 
 // Last: a refusal is remembered for the rest of the session.
