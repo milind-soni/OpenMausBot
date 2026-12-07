@@ -86,7 +86,7 @@ export function createServerCloudLinks({ fetch: fetchImpl, file = null, log = ()
   const forget = (cloud, serverId) => fetchImpl(`${cloud}${PAIR}?${new URLSearchParams({ computer: serverId })}`, { ...request, method: "DELETE", credentials: "include", signal: AbortSignal.timeout(10_000),
     headers: { accept: "application/json", origin: cloud, ...BACKGROUND_HEADERS } }).then((response) => { void response.body?.cancel(); return response.ok; }, () => false);
 
-  /** The server at `server.origin` is the one linked, and links My Cloud this way: asked with no sign-in. */
+  /** The server at its address is the one linked, and links My Cloud this way: asked with no sign-in. */
   async function proven(server) {
     const there = await identity(server.origin);
     if (!there || there.environmentId !== server.environmentId) return { error: "unreached", retry: MESH_UNREACHED_MS };
