@@ -488,6 +488,20 @@ describe("a published page's Open", () => {
     await flush();
     expect(socket.sent.at(-1)).toEqual({ type: "tabNew", url: PAGE });
   });
+
+  it("asked for as the view connects, waits for the server to say who operates the browser, then opens", async () => {
+    await render({ page: { url: PAGE, nonce: 1 } });
+    const socket = FakeSocket.instances.at(-1)!;
+    await act(async () => socket.open());
+    await flush();
+    expect(socket.sent).toEqual([]);
+    await act(async () => socket.control("unclaimed"));
+    await flush();
+    expect(socket.sent).toEqual([{ type: "takeControl" }]);
+    await act(async () => socket.control("you"));
+    await flush();
+    expect(socket.sent.at(-1)).toEqual({ type: "tabNew", url: PAGE });
+  });
 });
 
 describe("a sign-in that stops at a passkey", () => {

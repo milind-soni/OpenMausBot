@@ -276,16 +276,18 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
     return () => clearTimeout(timer);
   }, [takeTries, maximized, connected, control, takeStatus]);
 
-  // A new tab, so whatever the bot has open stays as it was; a sleeping browser is woken first.
+  // A new tab, so whatever the bot has open stays as it was; a sleeping browser is woken first. On the new engine the
+  // stream is connected before the server says who may operate it, and a tab asked for before that is refused, so the
+  // page waits for that first word.
   useEffect(() => {
-    if (!page || !connected || pageHandled.current === page.nonce) return;
+    if (!page || !connected || (stream && !control) || pageHandled.current === page.nonce) return;
     if (asleep) {
       if (asleep === "asleep" && clientRef.current?.send({ type: "wake" })) setAsleep("waking");
       return;
     }
     pageHandled.current = page.nonce;
     interact({ type: "tabNew", url: page.url });
-  }, [page, connected, asleep, interact]);
+  }, [page, connected, stream, control, asleep, interact]);
 
   // On macOS a full-screen element takes the window into native full screen, where minimize is disabled.
   useEffect(() => {
