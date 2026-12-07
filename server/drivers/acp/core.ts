@@ -74,7 +74,7 @@ import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose, type Cold
 import { startupFailureRecoverable } from "./startup-recovery.ts";
 import { engineFailure, engineFailureKind } from "../engine-errors.ts";
 import { acpRuntimeFailure, acpStopFailure } from "./failure-words.ts";
-import { narrowsNativeTools, parseToolScope } from "../../../shared/tool-scope.ts";
+import { narrowsNativeTools, parseToolScope } from "../../../shared/tool-scope.ts"; import { assertToolScopeSupported, TOOL_SCOPE_SUPPORT } from "../../../shared/tool-scope-support.ts";
 import { acpMcpServers, type AcpMcpServer } from "../turn-mcp.ts"; import { acpOwnMcpTransport, acpSessionMcpServers, loopbackUnproxied } from "../own-mcp-http.ts"; import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
 import { learnedToolCountLimit, mcpToolBudget, retryUnderToolLimit } from "../../tool-count-limit.ts"; import { instanceEnvNames } from "../../bot-box/env.ts"; import { withEngineTelemetryChoice } from "../../privacy.ts";
 import { learnedTextOnlyTools, learnTextOnlyTools, TEXT_ONLY_PROMPT_NOTE } from "../../mcp-text-only.ts"; import { isHermesReasoningReplay } from "./hermes-replay.ts";
@@ -849,7 +849,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         await backgroundEnds.get(turn.threadId); requireAvailable();
         const parsedScope = parseToolScope(turn.toolScope);
         if (!parsedScope.ok) throw new Error(parsedScope.error);
-        turn = { ...turn, toolScope: parsedScope.scope };
+        turn = { ...turn, toolScope: parsedScope.scope }; if (TOOL_SCOPE_SUPPORT[DRIVER_KIND as keyof typeof TOOL_SCOPE_SUPPORT] === "none") assertToolScopeSupported(DRIVER_KIND, turn.toolScope);
         if (narrowsNativeTools(turn.toolScope) && !support.toolScopeSessionParams) {
           throw new Error(`${support.displayName}: native tool selection is not supported by this engine. Keep native:* in the selection or choose a supported engine.`);
         }

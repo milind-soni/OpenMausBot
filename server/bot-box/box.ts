@@ -12,7 +12,7 @@ import { writeFileAtomic } from "../atomic.ts";
 import { engineInstallRoots } from "../engine-roots.ts";
 import { homeProgramDirs, resetPathCache } from "../env-path.ts";
 import { SERVER_ROOT, resolveProxy } from "../proxy-paths.ts";
-import { bridgedCommand, type BridgeTools } from "./bridge.ts";
+import { bridgedCommand, usesNodeBridge, type BridgeTools } from "./bridge.ts";
 import { GITHUB_GRANT, boxGithubGit } from "../github/git-access.ts";
 import { brokerRewrite } from "./broker-env.ts";
 import { openCredentialBroker, type BrokerGrant, type CredentialBroker } from "./broker.ts";
@@ -181,6 +181,8 @@ export class BoxRunner {
     }
     const bridges = plan.net === "isolated" ? this.options.setup.bridges : [];
     const relay = plan.net === "isolated" && request.relay ? inBoxSocket(RELAY_SOCKET_NAME) : undefined;
+    // The Node bridge runs as `process.execPath`, which is Electron in the packaged app: it acts as Node only with this.
+    if (process.versions.electron && usesNodeBridge(this.options.bridge, bridges, relay)) env.ELECTRON_RUN_AS_NODE = "1";
     const inner = bridgedCommand(this.options.bridge, bridges, request.command, request.args, relay);
     const brokered = this.broker(env, plan, request);
     try {
