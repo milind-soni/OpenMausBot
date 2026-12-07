@@ -136,14 +136,14 @@ describe("slow e2e files on a pull request", () => {
       "server/context-compaction.e2e.test.ts"]) expect(listed, `${caught} caught a real break on a pull request`).not.toContain(caught);
     // On this repository a change to a file's own module keeps it, and a change only server/index.ts makes does not.
     const real = importGraph(ROOT);
-    expect(prDeferredE2e(["server/move-freeze.ts"], real)).not.toContain("server/one-home.e2e.test.ts");
+    expect(prDeferredE2e(["server/host/outside-fence.ts"], real)).not.toContain("server/outside-lineage.e2e.test.ts");
     expect(prDeferredE2e(["server/index.ts"], real)).toEqual(listed);
     // The code each one exercises through its fixture or the server, not its imports: the move's main-process side, the
-    // retries, the limit resets.
-    for (const [changed, test] of [["electron/one-home-main.mjs", "server/one-home.e2e.test.ts"], ["server/routine-recovery.ts", "server/routine-recovery.e2e.test.ts"],
-      ["server/routine-recovery.ts", "server/automation-reports.e2e.test.ts"], ["server/limit-resets.ts", "server/limit-reset.e2e.test.ts"],
-      ["server/automatic-recovery.ts", "server/automatic-recovery.e2e.test.ts"], ["server/own-home.ts", "server/own-home.e2e.test.ts"],
-      ["server/lending-memory.ts", "server/cloud-lending-memory.e2e.test.ts"]]) expect(prDeferredE2e([changed], real), changed).not.toContain(test);
+    // retries an incident reports, the lent Mac's memory lock, the coordination store.
+    for (const [changed, test] of [["electron/own-home-main.mjs", "server/own-home.e2e.test.ts"], ["server/move-freeze.ts", "server/own-home.e2e.test.ts"],
+      ["server/incidents.ts", "server/incidents.e2e.test.ts"], ["server/routine-recovery.ts", "server/incidents.e2e.test.ts"],
+      ["server/lending-memory.ts", "server/cloud-lending-memory.e2e.test.ts"], ["server/runtime/store.ts", "server/room-coordination.e2e.test.ts"]])
+      expect(prDeferredE2e([changed], real), changed).not.toContain(test);
   });
 });
 

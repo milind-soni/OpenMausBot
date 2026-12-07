@@ -551,27 +551,22 @@ export function vitestMatrix(oses, { lane = "main", skip = [] } = {}) {
   };
 }
 
-/** The e2e files of more than about 150 seconds on a Linux shard (run 47645336124, Dec 6 2026, before the tests were
- * made faster), which a pull request runs only when it changes what they exercise (prDeferredE2e), each with the paths
- * it exercises that its imports do not show: the server code it reaches only through the server it starts, and what
- * its fixture wires in. Main, merge groups, the nightly run and the release lane run them always. The slow files that
- * caught a real break on a pull request in December 2026 stay on every one (docs/ci.md): delta-context.e2e,
- * direct-coordination.e2e, context-compaction.e2e and cloud-team.e2e. */
+/** The e2e files of more than about two minutes on a Linux shard once the slow tests were made faster (the shards of
+ * the run that did it, Dec 7 2026), which a pull request runs only when it changes what they exercise (prDeferredE2e),
+ * each with the paths it exercises that its imports do not show: the server code it reaches only through the server it
+ * starts, and what its fixture wires in. Main, merge groups, the nightly run and the release lane run them always. The
+ * slow files that caught a real break on a pull request in December 2026 stay on every one (docs/ci.md):
+ * delta-context.e2e, direct-coordination.e2e, context-compaction.e2e and cloud-team.e2e. */
 export const PR_DEFERRED_E2E = {
   "server/cloud-lending-memory.e2e.test.ts": ["server/lending-memory", "server/cloud-lending", "server/host/cloud-lending", "connector/"],
-  "server/automatic-recovery.e2e.test.ts": ["server/runtime/", "server/limit-failover.ts"],
   "server/group-local-vm.e2e.test.ts": ["server/container-", "server/local-vm"],
   "server/parallel-threads.e2e.test.ts": ["server/auto-vm-claims.ts", "server/host/browser-seats.ts"],
   "server/room-coordination.e2e.test.ts": ["server/runtime/", "server/coordinator.ts", "server/team-coordination-rules.ts"],
-  "server/limit-reset.e2e.test.ts": ["server/limit-", "src/lib/limit-reset"],
-  "server/automation-reports.e2e.test.ts": ["server/routine"],
-  "server/one-home.e2e.test.ts": ["electron/one-home", "server/move-", "server/cloud-send"],
-  "server/routine-recovery.e2e.test.ts": ["server/routine"],
-  "server/outside-lineage.e2e.test.ts": ["server/host/outside-"],
-  "server/phone-shared-vm.e2e.test.ts": ["server/host/shared-vm-control.ts", "server/container-"],
-  "server/runtime-roots.e2e.test.ts": ["server/container-"],
-  "server/surface-pins.e2e.test.ts": ["server/surface.ts", "server/local-computer"],
   "server/own-home.e2e.test.ts": ["electron/own-home", "server/own-home", "scripts/testing/own-home-fixture.ts", "server/move-"],
+  "server/outside-lineage.e2e.test.ts": ["server/host/outside-"],
+  "server/incidents.e2e.test.ts": ["server/routine-recovery.ts"],
+  "server/surface-pins.e2e.test.ts": ["server/surface.ts", "server/local-computer"],
+  "server/phone-shared-vm.e2e.test.ts": ["server/host/shared-vm-control.ts", "server/container-"],
 };
 
 /** What every e2e fixture loads to start servers and drive them, and every test's setup: a change there reaches every
