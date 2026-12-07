@@ -188,7 +188,11 @@ export class DeviceLinks {
   /** Best open link of `person`'s computers that opens the sites its commands serve, or null. */
   previewRoute(person: string, prefer?: DeviceRoutePreference | null): PreviewRoute | null {
     const chosen = this.#pick(person, "preview", prefer);
-    return chosen ? { machine: chosen.computer.name ?? "", open: (port) => chosen.mux.open({ preview: port }) } : null;
+    return chosen ? { machine: chosen.computer.name ?? "", open: async (port) => {
+      const opened = await chosen.mux.open({ preview: port });
+      if ("join" in opened && Date.now() - chosen.usedAt >= USED_EVERY_MS) { chosen.usedAt = Date.now(); chosen.computer.used?.(); }
+      return opened;
+    } } : null;
   }
 
   /** Lending from that computer ended or changed: its link ends with it. */

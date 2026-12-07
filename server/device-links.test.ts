@@ -289,8 +289,14 @@ describe("the device link", () => {
     expect(home.links.route(PERSON), "lending previews lends no internet connection").toBeNull();
     const preview = home.links.previewRoute(PERSON)!;
     expect(preview.machine).toBe("Ash's MacBook");
+    let marks = 0;
+    const used = home.lent.used.bind(home.lent);
+    home.lent.used = (person, computer) => { marks++; used(person, computer); };
+    expect(await preview.open(80)).toEqual({ refused: "port" });
+    expect(marks, "a refusal is not a use").toBe(0);
     const opened = await preview.open(devPort);
     expect("join" in opened, JSON.stringify(opened)).toBe(true);
+    expect(marks, "a site opened there is a use").toBe(1);
     const relay = createTcpServer();
     await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
     const accepted = new Promise<Socket>((resolve) => relay.once("connection", resolve));
