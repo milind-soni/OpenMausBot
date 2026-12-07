@@ -46,8 +46,8 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   "claude-user-skills",
   // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
   "box",
-  // The processes this machine's servers started (engine-records.ts), stopped by its next start.
-  "engine-runs",
+  // The processes this machine's servers started (engine-records.ts), stopped by its next start, and the port it bound (listen-url.ts).
+  "engine-runs", "listen-url.json",
   // Deleted and idle conversations' dependency trees on their way out, what the orphan sweep has seen on this disk and
   // what the idle reclaim shed (host/conversation-folder-cleanup.ts, host/orphan-sweep.ts, host/idle-reclaim.ts).
   ".removing", "orphan-sweep.json", "idle-reclaim.json",
