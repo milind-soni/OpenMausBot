@@ -30,7 +30,6 @@ vi.mock("@/lib/use-organization-branding", () => ({ useOrganizationBranding: () 
 const stub = (name: string) => () => createElement("div", { [`data-stub-${name}`]: true });
 vi.mock("./DetailsTab", () => ({ DetailsTab: stub("details") }));
 vi.mock("./LibraryTab", () => ({ LibraryTab: stub("library") }));
-vi.mock("./ComputerTab", () => ({ ComputerTab: stub("computer") }));
 vi.mock("./pages", () => ({
   PageBody: ({ page, popup }: { page: string; popup?: string | null }) =>
     createElement("div", { "data-stub-page": page, "data-popup": popup ?? undefined },
