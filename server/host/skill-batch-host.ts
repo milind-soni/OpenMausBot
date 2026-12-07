@@ -113,9 +113,7 @@ export function createSkillBatchHost(deps: {
   function resolve(args: BatchArgs, message: Message, card: OptionCardData): { claimed: true; status: number; error: string } | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true; settlementPending?: true; message?: string } {
     const current = card.skillBatch;
     if (!current || current.botId !== args.botId || current.batchId !== args.requestId) return { claimed: true, status: 403, error: "this skill batch belongs to a different bot or request" };
-    if (card.answered || card.dismissed) return { claimed: true, outcome: card.answered === "allow" ? "allowed-once" : "rejected", alreadySettled: true };
-    if (args.behavior === "answer") return { claimed: true, status: 400, error: "a skill batch needs allow or deny decisions" };
-    const resolved = resolveSkillBatch(current, args, {
+    const io = {
       apply: (botId, stagedId, options) => {
         const applied = applySkillWriteWithReceipt(botId, { id: stagedId, sha256: options.expectedSha256, referencesSha256: options.expectedReferencesSha256 ?? undefined },
           (skill) => options.onApplied?.(skill));
@@ -124,8 +122,18 @@ export function createSkillBatchHost(deps: {
           : applied.result;
       },
       reject: rejectStagedSkillWrite,
-      commit: (batch) => persistBatch(args.threadId, message.id, batch),
-    });
+      commit: (batch: SkillBatchCardData) => persistBatch(args.threadId, message.id, batch),
+    };
+    if (card.answered || card.dismissed) {
+      // A Stop dismisses the card: its pending stages must be released, or the same names stay blocked.
+      if (card.dismissed && current.items.some((item) => item.status === "pending")) {
+        const denied = resolveSkillBatch(current, { behavior: "deny" }, io);
+        if (!("error" in denied)) { try { persistBatch(args.threadId, message.id, denied.batch); } catch { /* the card is already dismissed */ } }
+      }
+      return { claimed: true, outcome: card.answered === "allow" ? "allowed-once" : "rejected", alreadySettled: true };
+    }
+    if (args.behavior === "answer") return { claimed: true, status: 400, error: "a skill batch needs allow or deny decisions" };
+    const resolved = resolveSkillBatch(current, args, io);
     if ("error" in resolved) return { claimed: true, status: resolved.status, error: resolved.error };
     const settled = resolved.settlementPending
       ? { ...resolved.batch, settlementMessage: resolved.message ?? "Skill changes applied. Recording their outcomes could not finish; do not approve this batch again." }
@@ -151,12 +159,13 @@ export function createSkillBatchHost(deps: {
       ...(resolved.settlementPending ? { settlementPending: true as const, ...(resolved.message ? { message: resolved.message } : {}) } : {}) };
   }
 
-  /** Resume a settled batch before its answer is sent, so a continuation that could not go out is reported as pending. */
+  /** Resume a settled card before its answer is sent, so a continuation that could not go out is reported as pending. */
   function resumeSettledBatch(threadId: string, requestId: string): { pending?: true; message?: string } {
-    const batch = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId)?.card?.skillBatch;
-    if (!batch || batch.items.some((item) => item.status === "pending")) return {};
+    const card = store.messagesFor(threadId).find((candidate) => candidate.card?.requestId === requestId)?.card;
+    if (!card || card.skillBatch?.items.some((item) => item.status === "pending")) return {};
+    if (card.skillBatch?.resumed || card.skillRequest?.resumed) return {};
     try {
-      return resumeRequest(threadId, requestId) ? {} : { pending: true, message: "The skill batch settled, but its continuation could not be sent yet." };
+      return resumeRequest(threadId, requestId) ? {} : { pending: true, message: "The skill request settled, but its continuation could not be sent yet." };
     } catch (error) {
       return { pending: true, message: error instanceof Error ? error.message : String(error) };
     }

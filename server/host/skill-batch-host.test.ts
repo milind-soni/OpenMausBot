@@ -76,6 +76,17 @@ function decision(row: Row, decisions: Record<string, "allow" | "deny">) {
 }
 
 describe("skill batch host", () => {
+  it("releases pending stages when a Stop dismisses the card", async () => {
+    const f = fixture();
+    const row = await propose(f, ["cancel-one", "cancel-two"]);
+    const batch = row.card.skillBatch!;
+    expect(listStagedSkillWrites(batch.botId)).toHaveLength(2);
+    const dismissed = { ...row, card: { ...row.card, dismissed: true } };
+    expect(f.host.resolve(decision(dismissed, {}), dismissed, dismissed.card)).toMatchObject({ claimed: true, alreadySettled: true });
+    expect(listStagedSkillWrites(batch.botId)).toEqual([]);
+    expect(f.store.rows[0]!.card.skillBatch!.items.map((item) => item.status)).toEqual(["rejected", "rejected"]);
+  });
+
   it("keeps successful writes when another item fails and continues with later items", async () => {
     const f = fixture();
     const row = await propose(f, ["batch-one", "batch-two", "batch-three"]);

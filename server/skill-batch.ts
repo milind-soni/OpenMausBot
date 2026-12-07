@@ -6,6 +6,7 @@ import { parseSkillManageReferences, skillRequestData } from "./skill-request-ca
 import { skillReferencesSha256 } from "./skill-storage.ts";
 import {
   applyStagedSkillWrite,
+  readManifest,
   rejectStagedSkillWrite,
   stageSkillWrite,
 } from "./skills.ts";
@@ -70,9 +71,15 @@ export async function stageSkillBatch(options: {
       for (const entry of staged) rejectStagedSkillWrite(options.botId, entry.id);
       return { status: 400, body: references };
     }
+    const targetName = typeof body.skill_name === "string" && body.skill_name.trim() ? body.skill_name.trim() : undefined;
+    // The update was built from the text read while the batch was prepared: a skill that changed since then must not be overwritten.
+    if (body.action === "update" && targetName && typeof body.base_sha256 === "string" && readManifest(options.botId)[targetName]?.sha256 !== body.base_sha256) {
+      for (const previous of staged) rejectStagedSkillWrite(options.botId, previous.id);
+      return { status: 409, body: { error: `skill "${targetName}" changed while this batch was being prepared — propose it again` } };
+    }
     const entry = stageSkillWrite(options.botId, {
       action: body.action as "create" | "update",
-      targetName: typeof body.skill_name === "string" && body.skill_name.trim() ? body.skill_name.trim() : undefined,
+      targetName,
       files: [{ path: "SKILL.md", content: body.skill_md as string }, ...references],
       gist: typeof body.gist === "string" ? body.gist : undefined,
       source: learnSource(body.source as string),
@@ -101,10 +108,15 @@ export async function stageSkillBatch(options: {
     try {
       applied = options.applyDirect(entry);
     } catch (error) {
-      rejectStagedSkillWrite(options.botId, entry.id);
+      try { rejectStagedSkillWrite(options.botId, entry.id); } catch { /* the item is already reported as failed below */ }
       applied = { error: error instanceof Error ? error.message : String(error) };
     }
-    if (applied.error) rejectStagedSkillWrite(options.botId, entry.id);
+    if (applied.error) {
+      try { rejectStagedSkillWrite(options.botId, entry.id); } catch (cleanup) {
+        settlementPending = true;
+        settlementMessage ??= cleanup instanceof Error ? cleanup.message : String(cleanup);
+      }
+    }
     if (!applied.error && applied.settlementPending === true) {
       settlementPending = true;
       settlementMessage ??= typeof applied.message === "string" ? applied.message : undefined;
@@ -195,7 +207,16 @@ export function resolveSkillBatch(
     const decision = decisions.get(item.stagedId);
     if (item.status !== "pending" || !decision) continue;
     if (decision === "deny") {
-      const rejected = io.reject(current.botId, item.stagedId);
+      let rejected: ReturnType<typeof io.reject>;
+      try {
+        rejected = io.reject(current.botId, item.stagedId);
+      } catch (error) {
+        item.status = "failed";
+        item.error = error instanceof Error ? error.message : String(error);
+        changes += 1;
+        commit();
+        continue;
+      }
       if ("applied" in rejected) item.status = "applied";
       else if ("error" in rejected && rejected.error !== "no such staged skill") { item.status = "failed"; item.error = rejected.error; }
       else item.status = "rejected";
@@ -223,7 +244,7 @@ export function resolveSkillBatch(
         else {
           item.status = "failed";
           item.error = applied.error;
-          io.reject(current.botId, item.stagedId);
+          try { io.reject(current.botId, item.stagedId); } catch { /* the failed status and its error are kept */ }
           changes += 1;
           commit();
         }

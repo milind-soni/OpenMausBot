@@ -138,7 +138,8 @@ export function scrubbedSkillRequest(request: SkillRequestCardData): SkillReques
   const previewSha256 = preview !== undefined && preview === originalPreview
     ? createHash("sha256").update(preview).digest("hex")
     : undefined;
-  const references = request.references?.map((file) => ({ path: redactSecretsInText(file.path), content: redactSecretsInText(file.content) }));
+  // A reference path is a file name, not a secret: masking it would drop the reviewed hash and disable Confirm.
+  const references = request.references?.map((file) => ({ path: file.path, content: redactSecretsInText(file.content) }));
   const referencesUnchanged = (references ?? []).every((file, index) =>
     file.path === request.references![index]!.path && file.content === request.references![index]!.content);
   const sha256 = request.sha256 !== undefined && request.sha256 === previewSha256 && referencesUnchanged ? request.sha256 : undefined;
