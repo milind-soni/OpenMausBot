@@ -158,8 +158,9 @@ describe("configuration boundaries", () => {
   });
 
   it("accepts only known Fish Audio speech models", () => {
-    for (const fishModel of ["s2.1-pro", "s2.1-pro-free", "drama-3"]) {
+    for (const fishModel of ["s2.1-pro", "s2.1-pro-free", "s3-pro-free", "drama-3"]) {
       expect(parseConfigPatch({ tts: { fishModel } }).tts).toEqual({ fishModel });
+      expect(parseStoredConfig({ tts: { fishModel } }).tts).toEqual({ fishModel });
     }
     expect(() => parseConfigPatch({ tts: { fishModel: "s1" } })).toThrow("fishModel");
   });
@@ -2438,18 +2439,127 @@ describe("loadConfig with an unusable config.json", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("names the file and the failing field when one schema error drops the whole file", () => {
-    // threads without maxConcurrentPerBot fails the stored schema, which drops
-    // every other section (here: the Claude instance) along with it.
+  it("drops only the section with the failing field, and keeps every other setting", () => {
     writeFileSync(path, JSON.stringify({
       instances: { claude: { driver: "claudeAgent", displayName: "Claude (work)" } },
       threads: { eventLogMaxBytes: 1_000_000 },
     }));
-    expect(loadConfig().instances).toBeUndefined();
+    const config = loadConfig();
+    expect(config.instances).toEqual({ claude: { driver: "claudeAgent", displayName: "Claude (work)" } });
+    expect(config.threads).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
     const message = String(warn.mock.calls[0]?.[0]);
     expect(message).toContain(path);
-    expect(message).toContain("maxConcurrentPerBot");
+    expect(message).toContain("threads (needed for threads.maxConcurrentPerBot)");
+  });
+
+  it("drops one invalid value and keeps the rest of its section", () => {
+    writeFileSync(path, JSON.stringify({
+      tts: { provider: "fish", fishKey: "fixture-fish-key", fishModel: "s3-pro-free-typo" },
+      profile: { name: "Ada" },
+    }));
+    const config = loadConfig();
+    expect(config.tts).toEqual({ provider: "fish", fishKey: "fixture-fish-key" });
+    expect(config.profile).toEqual({ name: "Ada" });
+    expect(String(warn.mock.calls[0]?.[0])).toContain("tts.fishModel");
+  });
+
+  it("drops only the invalid nested value", () => {
+    writeFileSync(path, JSON.stringify({ tts: { fishSynthesis: { temperature: 0.5, speed: 9 } } }));
+    const tts = loadConfig().tts;
+    expect(tts).toMatchObject({ fishSynthesis: { temperature: 0.5 } });
+    expect(tts?.fishSynthesis).not.toHaveProperty("speed");
+    expect(String(warn.mock.calls[0]?.[0])).toContain("tts.fishSynthesis.speed");
+  });
+
+  it("keeps a section whose only problem is an unknown key, without echoing that key", () => {
+    writeFileSync(path, JSON.stringify({ threads: { maxConcurrentPerBot: 2, extra: true } }));
+    expect(loadConfig().threads).toEqual({ maxConcurrentPerBot: 2 });
+    const message = String(warn.mock.calls[0]?.[0]);
+    expect(message).toContain("threads (unknown key)");
+    expect(message).not.toContain("extra");
+  });
+
+  it("drops a browser profile with a bad endpoint, and keeps the others", () => {
+    writeFileSync(path, JSON.stringify({
+      browserProfiles: [
+        { id: "work", name: "Work", browser: "chrome", cdpUrl: "not-a-url" },
+        { id: "home", name: "Home", browser: "chrome" },
+        { id: "lab", name: "Lab", browser: "chrome", accent: "blue" },
+      ],
+    }));
+    expect(loadConfig().browserProfiles).toEqual([
+      { id: "home", name: "Home", browser: "chrome" },
+      { id: "lab", name: "Lab", browser: "chrome" },
+    ]);
+    const message = String(warn.mock.calls[0]?.[0]);
+    expect(message).toContain("browserProfiles (1 invalid entry)");
+    expect(message).toContain("unknown key");
+  });
+
+  it("counts the array entries it drops", () => {
+    writeFileSync(path, JSON.stringify({ signIn: { admins: ["admin@example.test"], members: [123, 456] } }));
+    expect(loadConfig().signIn).toEqual({ admins: ["admin@example.test"], members: [] });
+    expect(String(warn.mock.calls[0]?.[0])).toContain("signIn.members (2 invalid entries)");
+  });
+
+  it("drops only the broken engine entry", () => {
+    writeFileSync(path, JSON.stringify({
+      instances: { broken: { driver: 42 }, codex: { driver: "codex" } },
+    }));
+    expect(loadConfig().instances).toEqual({ codex: { driver: "codex" } });
+    expect(String(warn.mock.calls[0]?.[0])).toContain("instances.broken.driver");
+  });
+
+  it("lists every invalid value in one warning", () => {
+    writeFileSync(path, JSON.stringify({
+      tts: { fishModel: "bogus", playbackRate: 1.1 },
+      threads: { maxConcurrentPerBot: 2, extra: true },
+      profile: { name: "Ada" },
+    }));
+    const config = loadConfig();
+    expect(config.tts).not.toHaveProperty("fishModel");
+    expect(config.tts).not.toHaveProperty("playbackRate");
+    expect(config.threads).toEqual({ maxConcurrentPerBot: 2 });
+    expect(config.profile).toEqual({ name: "Ada" });
+    const message = String(warn.mock.calls[0]?.[0]);
+    for (const field of ["tts.fishModel", "tts.playbackRate", "threads (unknown key)"]) expect(message).toContain(field);
+  });
+
+  it("warns once while the invalid values stay in the file", () => {
+    writeFileSync(path, JSON.stringify({ tts: { playbackRate: 1.1 } }));
+    loadConfig();
+    loadConfig();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops every invalid array entry without losing the file", () => {
+    writeFileSync(path, JSON.stringify({
+      signIn: { members: Array.from({ length: 12 }, (_, index) => index) },
+      profile: { name: "Ada" },
+    }));
+    const config = loadConfig();
+    expect(config.signIn).toEqual({ members: [] });
+    expect(config.profile).toEqual({ name: "Ada" });
+    expect(String(warn.mock.calls[0]?.[0])).toContain("signIn.members (12 invalid entries)");
+  });
+
+  it("warns again after the file is removed and recreated with the same invalid value", () => {
+    const text = JSON.stringify({ tts: { playbackRate: 1.1 } });
+    writeFileSync(path, text);
+    loadConfig();
+    expect(warn).toHaveBeenCalledTimes(1);
+    rmSync(path);
+    loadConfig();
+    writeFileSync(path, text);
+    loadConfig();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("still uses defaults when the file is not a JSON object", () => {
+    writeFileSync(path, JSON.stringify([{ tts: { provider: "fish" } }]));
+    expect(loadConfig().tts?.provider).toBeUndefined();
+    expect(String(warn.mock.calls[0]?.[0])).toContain("using defaults");
   });
 
   it("warns about invalid JSON too, and only once while the file stays broken", () => {

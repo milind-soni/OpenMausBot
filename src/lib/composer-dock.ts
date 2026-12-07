@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 
-/** Must equal Tailwind `gap-3` on the transcript stack. */
-export const TRANSCRIPT_GAP = "0.75rem";
+/** Fixed clearance between the last transcript row and the composer (Tailwind `gap-5`). */
+export const TRANSCRIPT_GAP = "1.25rem";
 
 const FALLBACK_COMPOSER_PX = 64;
 
