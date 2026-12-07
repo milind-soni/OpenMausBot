@@ -103,6 +103,19 @@ describe("scopes", () => {
     }
   });
 
+  it("keys a Skill Burger's scope on its real name, so an encoded separator cannot open a sub-path to a client", () => {
+    for (const method of ["GET", "PATCH", "DELETE"] as const) expect(requiredScope(method, "/api/skill-burgers/deploy-prod"), method).toBe("client");
+    expect(requiredScope("POST", "/api/skill-burgers/deploy-prod/paths")).toBe("client");
+    for (const [method, path] of [
+      ["POST", "/api/skill-burgers/deploy-prod%2Fpaths"],
+      ["GET", "/api/skill-burgers/deploy-prod%2Fruns"],
+      ["GET", "/api/skill-burgers/deploy-prod%2Ffix"],
+      ["GET", "/api/skill-burgers/deploy%2Dprod%2Fruns"],
+      ["GET", "/api/skill-burgers/deploy-prod/runs"],
+      ["GET", "/api/skill-burgers/Deploy-Prod"],
+    ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
+  });
+
   it("lets a member reach a connection card's authorize, whose handler decides who may sign in, and nothing past it", () => {
     for (const [method, path] of [
       ["POST", "/api/bots/bot-1/connector-cards/card-1/authorize"],

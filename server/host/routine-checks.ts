@@ -88,8 +88,8 @@ export interface RoutineChecksDeps {
   now?: () => number;
   /** Connected apps are on for this bot and its app switches let it read this app. */
   mayRead(botId: string, app: ReadApp): boolean;
-  /** The bot's AI refuses every tool outside a run's allowlist, so a read-and-draft run is safe on it. */
-  fenced(botId: string): boolean;
+  /** The AI this routine's run works on refuses every tool outside a run's allowlist, so a read-and-draft run is safe on it. */
+  fenced(routine: Routine): boolean;
   timeZone(): string | undefined;
   /** Every routine's runs, newest last. */
   runs(): RoutineRun[];
@@ -226,7 +226,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     // The first check fixes where mail is watched from, so mail a failed read or run gave back is read again.
     if (checks.includes("mail")) entry.mailCursor ??= emailSince({ now: at });
     const brief = routine.deliver === "brief";
-    const aiAllowed = !context.hold && (routine.access !== "read-and-draft" || deps.fenced(routine.botId));
+    const aiAllowed = !context.hold && (routine.access !== "read-and-draft" || deps.fenced(routine));
     const report: CheckReport = { routine, at };
     const trouble: ReadTrouble[] = [];
     const read: RoutineCheck[] = [];
