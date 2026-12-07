@@ -1,5 +1,6 @@
 import { BookOpen, FolderOpen, Trash2, Users } from "lucide-react";
 import { t } from "@/lib/i18n";
+import { joinSkillScanWarnings } from "@/lib/skill-scan-warning";
 import { relayLink } from "@/lib/relay-server";
 import { skillImportLines } from "@/lib/skill-import";
 import type { SkillFolderProblem, SkillImportSummary } from "../../../shared/skill-import";
@@ -293,7 +294,7 @@ export function SkillReviewDialog({
         </div>
         {skill.warnings.length > 0 && (
           <div className="mt-2 rounded-lg bg-warning/10 px-3 py-2 text-[12px] text-warning">
-            {skill.warnings.join(" · ")}
+            {joinSkillScanWarnings(skill.warnings)}
           </div>
         )}
         <pre
@@ -625,7 +626,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                 <div className="mt-1 truncate text-[11px] text-ink-secondary" title={skill.source}>{t("skills.source", { source: skill.source })}</div>
                 {skill.sourceGone && <div className="mt-1 text-[11px] text-ink-secondary">{t("skills.imported.sourceGone")}</div>}
                 {skill.warnings.length > 0 && (
-                  <div className="mt-1 text-[11px] text-warning">{skill.warnings.join(" · ")}</div>
+                  <div className="mt-1 text-[11px] text-warning">{joinSkillScanWarnings(skill.warnings)}</div>
                 )}
               </div>
             ))}

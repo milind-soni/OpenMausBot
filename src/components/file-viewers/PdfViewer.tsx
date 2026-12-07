@@ -287,7 +287,7 @@ export default function PdfViewer({ data, fill = false, fallback, onSelectionCha
       <button type="button" className="table-action" aria-label={t("pdf.nextMatch")} title={t("pdf.nextMatch")} disabled={matches.length === 0} onClick={() => stepMatch(1)}><ChevronDown size={14} /></button>
       <button type="button" className="table-action" aria-label={t("pdf.closeFind")} title={t("pdf.closeFind")} onClick={() => { setFindOpen(false); setQuery(""); }}><X size={14} /></button>
     </div>}
-    <div ref={scroller} tabIndex={0} aria-label={t("pdf.document")} data-pdf-viewer
+    <div ref={scroller} tabIndex={0} aria-label={t("pdf.document")} data-pdf-viewer data-commentable="page"
       className={cn(previewHeight(fill), "relative overflow-auto rounded-lg border border-hairline/40 bg-inset p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60")}>
       <div className="relative mx-auto min-w-full" style={{ height: tops[pdf.numPages]! - PAGE_GAP, width: Math.floor(widest * scale) }}>
         {width > 0 && nearPages[0] > 0 && Array.from({ length: nearPages[1] - nearPages[0] + 1 }, (_, index) => {

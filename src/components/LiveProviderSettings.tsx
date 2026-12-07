@@ -1,7 +1,8 @@
 import { useState } from "react";
 
 import { t } from "@/lib/i18n";
-import { api, useStore } from "@/state/store";
+import { api } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { LiveProvider, LiveSettings } from "../../shared/wire";
 import { Select } from "./Select";
 import { KEY_FIELD } from "./keys/KeyRow";
@@ -12,11 +13,12 @@ const FIELD = KEY_FIELD;
 
 /** `locked` holds the provider and endpoint while a key save is pending; `onSaving` reports a pending change to them. */
 export function LiveProviderSettings({ locked = false, onSaving }: { locked?: boolean; onSaving?: (saving: boolean) => void } = {}) {
-  const { state, dispatch } = useStore();
-  const live: LiveSettings = state.config?.live ?? { configured: false, voice: "", readTypedReplies: true, idleMinutes: 5 };
+  const config = useStoreSelector((state) => state.config);
+  const dispatch = useStoreDispatch();
+  const live: LiveSettings = config?.live ?? { configured: false, voice: "", readTypedReplies: true, idleMinutes: 5 };
   const provider: LiveProvider = live.provider ?? "openai";
   // Codex CLI on the server negotiates SDP; the caller's mic/speakers stay on desktop, web, or phone.
-  const offerCodex = !state.config?.cloudHome && !state.config?.hostedWorkspace;
+  const offerCodex = !config?.cloudHome && !config?.hostedWorkspace;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,7 +29,7 @@ export function LiveProviderSettings({ locked = false, onSaving }: { locked?: bo
     setError(null);
     try {
       const body = await api<{ live: LiveSettings }>("/api/live/settings", { method: "PATCH", body: JSON.stringify(patch) });
-      if (state.config) dispatch({ type: "configStatus", config: { ...state.config, live: body.live } });
+      if (config) dispatch({ type: "configStatus", config: { ...config, live: body.live } });
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
     } finally {

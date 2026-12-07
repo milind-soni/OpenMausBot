@@ -14,6 +14,9 @@
   color: var(--color-ink-tertiary);
   user-select: none;
 }
+[data-code-gutter]::before {
+  content: attr(data-code-gutter);
+}
 [data-code-file] .shiki {
   color-scheme: var(--code-color-scheme);
 }
