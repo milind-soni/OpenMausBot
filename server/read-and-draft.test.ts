@@ -160,6 +160,21 @@ describe("the account a checked run reads and drafts in", () => {
     expect(draft).not.toHaveBeenCalled();
   });
 
+  it("matches tool names in any case, so a lower-case name meets the same rules", () => {
+    expect(refusedConnectorCall(named("gmail_fetch_emails", "ca_other"), never, accounts)).toBe("gmail_fetch_emails");
+    expect(refusedConnectorCall(named("gmail_fetch_emails", "ca_mail"), never, accounts)).toBeNull();
+    expect(refusedConnectorCall(named("googlecalendar_events_list"), never, accounts)).toBe("googlecalendar_events_list");
+    expect(refusedConnectorCall(named("gmail_send_email", "ca_mail"), never, accounts)).toBe("gmail_send_email");
+    expect(readAppOf("Gmail_Fetch_Emails")).toBe("gmail");
+  });
+
+  it("takes an account's alias for its id", () => {
+    expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS", account: "Sales" }], accounts, { gmail: "Sales" })).toBeNull();
+    expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS", account: "Other" }], accounts, { gmail: "Sales" })).toEqual({ slug: "GMAIL_FETCH_EMAILS", account: "Other" });
+    expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS" }], accounts, { gmail: "Sales" })).toEqual({ slug: "GMAIL_FETCH_EMAILS" });
+    expect(refusedConnectorCall(named("GMAIL_FETCH_EMAILS", "Sales"), never, accounts, { gmail: "Sales" })).toBeNull();
+  });
+
   it("knows which app a tool belongs to, and finds the first wrong call", () => {
     expect([readAppOf("GMAIL_FETCH_EMAILS"), readAppOf("GOOGLECALENDAR_EVENTS_LIST"), readAppOf("OUTLOOK_GET_MESSAGE"), readAppOf("SLACK_SEND_MESSAGE")]).toEqual(["gmail", "googlecalendar", "outlook", undefined]);
     expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS", account: "ca_mail" }, { slug: "GOOGLECALENDAR_EVENTS_LIST" }], accounts)).toEqual({ slug: "GOOGLECALENDAR_EVENTS_LIST" });

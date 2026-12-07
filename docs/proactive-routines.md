@@ -78,8 +78,10 @@ there is no brief at all. Its row says
    and team backups leave `accounts` out. The person's own address is read
    again whenever the Gmail account in use changes. Where an app has another
    account, the run is told the account id to name, and OpenMausBot refuses its
-   calls to that app that name none or another; the brief reads back from the
-   same accounts. Nothing new starts no turn and leaves no
+   calls to that app that name none or another (its id or its alias); the
+   brief reads back from the same accounts. Only the apps the routine's checks
+   read are held to an account. Workbench and proxy calls are not checked for
+   an account: they need an unrestricted approval anyway. Nothing new starts no turn and leaves no
    run, only "checked at"; a Run now with nothing new completes with a line
    naming what it checked and, for a brief watch, that its findings go to the
    brief (when work was held back because the engine cannot fence the run, it

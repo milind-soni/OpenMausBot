@@ -406,7 +406,7 @@ describe("the account each app's checks read", () => {
     expect(pickAccount(accounts([], { allowed: ["gone"] }), undefined, undefined)).toEqual({ id: "gone", strict: true });
     expect(pickAccount(accounts([]), undefined, undefined)).toBeUndefined();
     expect(pickAccount(null, "c", "a")).toEqual({ id: "c", strict: true });
-    expect(pickAccount(null, undefined, "a")).toEqual({ id: "a", strict: false });
+    expect(pickAccount(null, undefined, "a")).toEqual({ id: "a", strict: true });
   });
 
   it("keeps reading the first account when more are connected or one is signed in again, and moves only once it is gone", async () => {
@@ -470,6 +470,32 @@ describe("the account each app's checks read", () => {
     const plain = setup({ here: { apps: {}, fails: true } });
     await plain.checks.check(plain.routine(), { manual: true });
     expect(plain.sessions).toEqual([{}]);
+  });
+
+  it("holds a run only to the accounts of the apps its checks read", async () => {
+    const s = setup({ here: { apps: { gmail: accounts(["newest", "older"]), googlecalendar: accounts(["cal-a", "cal-b"]) } } });
+    s.meeting("planning", 120);
+    const result = await s.checks.check(s.routine({ checks: ["calendar"], deliver: undefined, access: undefined }), { manual: true });
+    expect(s.checks.accountsOf(result.run!.key)).toEqual({ googlecalendar: "cal-a" });
+    expect(result.run!.prompt).not.toContain("Gmail account id");
+    expect(result.run!.prompt).toContain('Google Calendar account id "cal-a"');
+  });
+
+  it("keeps a chosen account it can't read on the run and the brief, so their calls fail rather than read another", async () => {
+    const s = setup({ here: { apps: { gmail: accounts(["a", "b"], { listed: ["chosen"] }), googlecalendar: accounts(["cal"]) } } });
+    s.meeting("planning", 120);
+    const result = await s.checks.check(s.routine({ accounts: { gmail: "chosen" } }), { manual: true });
+    expect(s.calls).not.toContain("emails");
+    expect(s.checks.accountsOf(result.run!.key)).toEqual({ gmail: "chosen" });
+    expect(result.run!.prompt).toContain('Gmail account id "chosen"');
+    expect(s.checks.inUse("watch")).toEqual({ gmail: "chosen" });
+  });
+
+  it("lets a run's calls name an account by its alias", async () => {
+    const s = setup({ here: { apps: { gmail: { ...accounts(["a", "b"]), aliases: { b: "Sales" } }, googlecalendar: accounts(["cal"]) } } });
+    s.mail("m1", 5);
+    const result = await s.checks.check(s.routine({ accounts: { gmail: "b" } }), { manual: true });
+    expect(s.checks.aliasesOf(result.run!.key)).toEqual({ gmail: "Sales" });
   });
 
   it("without an account lookup, reads as before", async () => {

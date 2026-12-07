@@ -58,7 +58,7 @@ export interface ProactiveDeps {
   cfg: AppConfig;
   composio: {
     configured(cfg: AppConfig): boolean;
-    connectedServices(cfg: AppConfig): Promise<Record<string, { connected: boolean; pending?: boolean; accounts?: ReadonlyArray<{ id: string; status: string }> }>>;
+    connectedServices(cfg: AppConfig): Promise<Record<string, { connected: boolean; pending?: boolean; accounts?: ReadonlyArray<{ id: string; status: string; alias?: string }> }>>;
     relayMcp(cfg: AppConfig, payload: never, transportSessionId?: string, beforeSend?: () => void, signal?: AbortSignal): Promise<{ status: number; bytes: Uint8Array; transportSessionId?: string }>;
     connectionChanges?(): number;
     connectionStartedAt?(): number | null;
@@ -133,7 +133,9 @@ export function createProactive(deps: ProactiveDeps) {
     return Object.fromEntries(READ_APPS.map((app) => {
       const listed = services[app]?.accounts ?? [];
       const allowed = accountLimit(scopes, app);
-      return [app, { active: listed.filter((one) => /^active$/i.test(one.status)).map((one) => one.id), listed: listed.map((one) => one.id), ...(allowed ? { allowed } : {}) }];
+      const aliases = Object.fromEntries(listed.flatMap((one) => (one.alias ? [[one.id, one.alias]] : [])));
+      return [app, { active: listed.filter((one) => /^active$/i.test(one.status)).map((one) => one.id), listed: listed.map((one) => one.id),
+        ...(allowed ? { allowed } : {}), ...(Object.keys(aliases).length ? { aliases } : {}) }];
     }));
   };
 
@@ -211,7 +213,7 @@ export function createProactive(deps: ProactiveDeps) {
     runFor: (threadId) => deps.routines()?.runForThread(threadId) ?? null,
     adapter: (instanceId) => deps.registry.get(instanceId)?.adapter,
     stale: deps.stale, decide: deps.decide, release: deps.release,
-    mayDraft: checks.mayDraft, drafted: checks.drafted, accountsOf: checks.accountsOf,
+    mayDraft: checks.mayDraft, drafted: checks.drafted, accountsOf: checks.accountsOf, aliasesOf: checks.aliasesOf,
     ...(deps.look ? { look: deps.look } : {}),
     wroteDrafts: (botId, count) => { if (botId === owner()?.id) deps.counted?.("drafted", count); },
   });
@@ -297,7 +299,7 @@ export function createProactive(deps: ProactiveDeps) {
       const run = deps.routines()?.runForThread(threadId);
       if (!run?.checkKey || run.threadId !== threadId) return null;
       const accounts = checks.accountsOf(run.checkKey);
-      const wrong = wrongAccountCall(calls, accounts);
+      const wrong = wrongAccountCall(calls, accounts, checks.aliasesOf(run.checkKey));
       const app = wrong ? readAppOf(wrong.slug) : undefined;
       if (!app || !accounts?.[app]) return null;
       const name = app === "gmail" ? "Gmail" : app === "outlook" ? "Outlook" : "Google Calendar";

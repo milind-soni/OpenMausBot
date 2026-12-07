@@ -45,6 +45,8 @@ const pendingSchema = z.object({
   drafted: z.array(id).max(200).optional(),
   /** The account each app's calls in the run must name: the one its checks read, where the app has another. */
   accounts: accountsSchema.optional(),
+  /** Those accounts' aliases, which a call may name instead of the id. */
+  aliases: z.object({ gmail: z.string().max(128).optional(), outlook: z.string().max(128).optional(), googlecalendar: z.string().max(128).optional() }).optional(),
 });
 const failureSchema = z.object({ since: at, count: z.number().int().min(1), signedOut: z.boolean().optional(), lastAt: at });
 const routineStateSchema = z.object({
@@ -94,17 +96,17 @@ export interface CheckReport {
 }
 
 /** One app's connected accounts here: the active ones newest first, every one in any state, and the bot's own limit. */
-export interface AccountsHere { active: readonly string[]; listed: readonly string[]; allowed?: readonly string[] }
+export interface AccountsHere { active: readonly string[]; listed: readonly string[]; allowed?: readonly string[]; aliases?: Readonly<Record<string, string>> }
 const NO_ACCOUNTS: AccountsHere = { active: [], listed: [] };
 
 /** The account a check reads in one app. The routine's own choice while it is active here and the bot may use it; else the
  * one these checks read last, while the bot may still use it; else the newest one it may use. A choice that names no
  * account here at all came with a move or a restore, and counts as none. One that is here but not active, or that the bot
  * may not use, is "refused": nothing else is read in its place. `here` null: the lookup failed, so the choice or the last
- * account is named as it is. `strict`: the app has another account a read or a run could name instead, so this one is
+ * account is named as it is, never left to whichever account the connected apps would pick. `strict`: the app has another account a read or a run could name instead, so this one is
  * named; an app with one account names none, as before. */
 export function pickAccount(here: AccountsHere | null, chosen: string | undefined, last: string | undefined): { id: string; strict: boolean } | "refused" | undefined {
-  if (!here) return chosen !== undefined ? { id: chosen, strict: true } : last !== undefined ? { id: last, strict: false } : undefined;
+  if (!here) return chosen !== undefined ? { id: chosen, strict: true } : last !== undefined ? { id: last, strict: true } : undefined;
   const usable = here.allowed ? here.active.filter((one) => here.allowed!.includes(one)) : here.active;
   if (chosen !== undefined && here.listed.includes(chosen)) return usable.includes(chosen) ? { id: chosen, strict: true } : "refused";
   const id = (last !== undefined && usable.includes(last) ? last : usable[0]) ?? here.allowed?.[0];
@@ -171,6 +173,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   address(): string | undefined;
   /** The account each app's calls in the run with this key must name; null when it holds no items. */
   accountsOf(key: string): AppAccounts | null;
+  /** Those accounts' aliases, which a call may name instead. */
+  aliasesOf(key: string): AppAccounts | null;
   /** The account each app with several was last read as by this routine's checks, so later reads for it name the same. */
   inUse(routineId: string): AppAccounts;
   sleepReads(routine: Routine): SleepReads;
@@ -283,13 +287,27 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const here = lookup && deps.accounts ? await deps.accounts(routine.botId).catch(() => null) : null;
     const picked: AppAccounts = {}, named: AppAccounts = {}, refused = new Set<ReadApp>();
     for (const app of deps.accounts && lookup ? READ_APPS : []) {
-      const pick = pickAccount(here ? here[app] ?? NO_ACCOUNTS : null, routine.accounts?.[app], entry.accounts?.[app]);
-      if (pick === "refused") refused.add(app);
-      else if (pick) {
+      const chosen = routine.accounts?.[app];
+      const pick = pickAccount(here ? here[app] ?? NO_ACCOUNTS : null, chosen, entry.accounts?.[app]);
+      if (pick === "refused") {
+        // Nothing reads it, and a run or the brief that reaches for it still names it, so its calls fail rather than
+        // read another account.
+        refused.add(app);
+        named[app] = chosen!;
+        entry.named = { ...entry.named, [app]: chosen! };
+      } else if (pick) {
         picked[app] = pick.id;
         if (pick.strict) named[app] = pick.id;
       }
     }
+    // A run is held only to the accounts of the apps its checks read: a calendar check says nothing of which Gmail the
+    // person's own instructions mean.
+    const checked = (app: ReadApp): boolean => checks.includes(app === "googlecalendar" ? "calendar" : "mail");
+    const runAccounts: AppAccounts = Object.fromEntries(Object.entries(named).filter(([app]) => checked(app as ReadApp)));
+    const runAliases: AppAccounts = Object.fromEntries(Object.entries(runAccounts).flatMap(([app, id]) => {
+      const alias = here?.[app as ReadApp]?.aliases?.[id!];
+      return alias ? [[app, alias]] : [];
+    }));
     const used = (app: ReadApp): void => {
       if (picked[app] === undefined) return;
       entry.accounts = { ...entry.accounts, [app]: picked[app] };
@@ -300,7 +318,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     report.session = session;
     const mayCheck = (app: ReadApp): boolean => apps?.[app] === true && deps.mayRead(routine.botId, app) && (context.manual || !readsBackOff(entry, app));
     for (const app of refused) {
-      if ((app === "googlecalendar" ? checks.includes("calendar") : checks.includes("mail")) && mayCheck(app)) trouble.push(failed(entry, app, new SourceError(app, CHOSEN_UNREADABLE), true));
+      if (checked(app) && mayCheck(app)) trouble.push(failed(entry, app, new SourceError(app, CHOSEN_UNREADABLE), true));
     }
     const readable = (app: ReadApp): boolean => mayCheck(app) && !refused.has(app) && !trouble.some((one) => one.app === app);
     // The person's own address is the Gmail account's: another account in use reads it again.
@@ -446,13 +464,13 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const work = brief ? items.mail.length + items.prep.length : items.mail.length + items.prep.length + items.runs.length;
     if (work > 0) {
       const key = `chk-${randomUUID()}`;
-      entry.pending = { ...entry.pending, [key]: { at, ...pending, ...(Object.keys(named).length ? { accounts: named } : {}) } };
+      entry.pending = { ...entry.pending, [key]: { at, ...pending, ...(Object.keys(runAccounts).length ? { accounts: runAccounts } : {}), ...(Object.keys(runAliases).length ? { aliases: runAliases } : {}) } };
       handed.set(key, { mail: items.mail, prep: items.prep.map(({ key: meeting, event }) => ({ key: meeting, event })) });
       run = {
         key,
         prompt: brief
-          ? watchPrompt({ instructions: routine.prompt, items, timeZone: deps.timeZone(), dismissedFrom: deps.dismissedFrom(), accounts: named })
-          : checkedPrompt({ instructions: routine.prompt, items, timeZone: deps.timeZone(), accounts: named }),
+          ? watchPrompt({ instructions: routine.prompt, items, timeZone: deps.timeZone(), dismissedFrom: deps.dismissedFrom(), accounts: runAccounts })
+          : checkedPrompt({ instructions: routine.prompt, items, timeZone: deps.timeZone(), accounts: runAccounts }),
       };
     }
     save();
@@ -497,6 +515,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     },
     items: (key) => handed.get(key) ?? null,
     accountsOf: (key) => ownerOf(key)?.[1].accounts ?? null,
+    aliasesOf: (key) => ownerOf(key)?.[1].aliases ?? null,
     inUse: (routineId) => ({ ...state.routines[routineId]?.named }),
     address: () => Object.values(state.routines).find((entry) => entry.address)?.address,
     pendingKeys: () => Object.values(state.routines).flatMap((entry) => Object.keys(entry.pending ?? {})),
