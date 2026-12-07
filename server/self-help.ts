@@ -70,9 +70,10 @@ export const aboutDocsDir = (serverDir: string): string | undefined =>
 
 const CODE = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/;
 
-/** A docs page as about passes it on: a link keeps its words, a bare web address goes, and code stays as written. */
+/** A docs page as about passes it on: a link keeps its words, a bare web address goes, and code stays as written. Line
+ * endings become \n first, so a CRLF checkout counts and cuts the same as an LF one. */
 export function withoutLinks(text: string): string {
-  return text.split(CODE).map((part, index) => index % 2 ? part : part
+  return text.replace(/\r\n?/g, "\n").split(CODE).map((part, index) => index % 2 ? part : part
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/<https?:\/\/[^>\s]*>/g, "")
     .replace(/\bhttps?:\/\/[^\s)>\]]*[^\s)>\].,;:!?]/g, "")).join("");
@@ -96,7 +97,9 @@ export function pageParts(text: string, topic: string, limit = ABOUT_PAGE_CHARS)
   const kept: typeof ranked = [];
   const best = ranked[0];
   const room = best && best.score > hits(wanted, opening.slice(0, limit)) ? limit - Math.min(best.section.length, limit / 2) : limit;
-  const head = opening.length > room ? sectionStart(opening, room) : opening;
+  // Cut at a paragraph break only to leave a section room: an opening that answers best keeps its first `limit`
+  // characters, since a long table row would otherwise go back to the paragraph before the table.
+  const head = room < limit && opening.length > room ? sectionStart(opening, room) : opening.slice(0, limit);
   let size = head.length;
   for (const part of ranked) {
     if (size + part.section.length > limit) {

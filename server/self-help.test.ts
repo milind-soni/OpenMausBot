@@ -81,6 +81,24 @@ describe("about with a topic", () => {
     expect(text.length).toBeLessThanOrEqual(ABOUT_PAGE_CHARS);
   });
 
+  it("passes on an opening that answers better than any section up to the limit, a long table row included", () => {
+    const rows = Array.from({ length: 16 }, (_, row) => `| Level ${row} | ${row === 11 ? "Sending on your behalf decides it. " : ""}${"Row detail. ".repeat(40)}|`);
+    const page = `# Approval levels\n\nApproval levels belong to a bot.\n\n${rows.join("\n")}\n\n## Answering a request\nApprove or deny approval requests.`;
+    const text = pageParts(page, "How do approval levels work here?");
+    expect(text).toContain("Sending on your behalf");
+    expect(text).not.toContain("## Answering a request");
+    expect(text.length).toBeLessThanOrEqual(ABOUT_PAGE_CHARS);
+  });
+
+  it("gives the same parts whatever line endings the page was checked out with", () => {
+    const rows = Array.from({ length: 16 }, (_, row) => `| Level ${row} | ${"Row detail. ".repeat(40)}|`);
+    const page = `# Approval levels\n\nApproval levels belong to a bot.\n\n${rows.join("\n")}\n\n## Provider mappings\nEach engine's levels, side by side.\n\n## Other\nUnrelated.`;
+    for (const topic of ["How do approval levels work here?", "provider mappings"]) {
+      expect(pageParts(page.replace(/\n/g, "\r\n"), topic)).toBe(pageParts(page, topic));
+    }
+    expect(withoutLinks("a\r\nb\r\n\r\nc")).toBe("a\nb\n\nc");
+  });
+
   it("gives the opening of a matching section too long to pass on whole", () => {
     const page = `# Memory\nIntro.\n\n## Memory upkeep\nUpkeep tidies memory each night.\n\n${"Upkeep detail. ".repeat(600)}\n\n## Other\nUnrelated.`;
     const text = pageParts(page, "memory upkeep");
