@@ -1199,8 +1199,9 @@ export class Store {
       ...(sendId ? { sendId } : {}), ...(sender ? { sender } : {}),
       ...(dataContext ? { dataContext } : {}), ...from,
     };
+    mdb.appendMessage(threadId, full);
     t.messages.push(full); this.threads.grew(threadId, full);
-    t.activeLeafId = full.id; mdb.appendMessage(threadId, full);
+    t.activeLeafId = full.id;
     this.noteThreadActivity(threadId, full.at, true);
     this.emit({ type: "message", threadId, message: full }); afterNewLine(this, threadId, full);
     // A client adopts a new message as its leaf only when it chains onto its leaf; a sibling needs this pointer.
@@ -1212,8 +1213,8 @@ export class Store {
     const t = this.thread(threadId);
     if (!t.messages.some((m) => m.id === messageId)) return null;
     const cur = branchLeafFrom(t.messages, messageId);
-    t.activeLeafId = cur;
     mdb.setActiveLeaf(threadId, cur);
+    t.activeLeafId = cur;
     this.emit({ type: "thread", threadId, activeLeafId: cur });
     return cur;
   }
