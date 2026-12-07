@@ -45,11 +45,20 @@ export function legacyMailboxCredentialPath(path: string): boolean {
   return /^(?:email\.json\.enc|email-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase());
 }
 
-/** The database a later release keeps threads in (registry.db, its WAL, shared memory and journal), named by the top
- * folder entry of a path: derived from bots.json and groups.json while they still hold every thread. A workspace backup
- * that carries it (one made by this release, or 0.1.195, on a folder a later release used) is restored without it,
- * never refused for it. */
-export const threadRowsFile = (path: string): boolean => /^registry\.db(?:-wal|-shm|-journal)?$/i.test(path.split("/")[0]!);
+/** The thread rows (docs/design/threads-in-sqlite.md): registry.db, its WAL, shared memory and journal, the evidence file
+ * registry.generation, and the copies kept of the registry (bots.before-rows.json, groups.before-rows.json,
+ * registry-backups/, and what setAsideRegistryCopy names), named by the top folder entry of a path. A backup never carries
+ * them (EXCLUDED): bots.json and groups.json hold every thread, and the team-private filter rewrites only those. One that
+ * does (made by 0.1.195 or 0.1.196 on a folder a later release used) is restored without them, never refused for them,
+ * and a restore moves the destination's own into its safety copy instead of keeping them beside the restored threads. */
+export const threadRowsFile = (path: string): boolean => {
+  const top = path.split("/")[0]!;
+  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
+};
+
+/** A copy the server sets aside of a registry file it would not use (a later stage's unaccepted file or damaged
+ * database), by name prefix. */
+export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-)/i.test(name);
 
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
