@@ -34,6 +34,7 @@ describe("what the app may do", () => {
     ["PUT", "/api/push/device"],
     ["GET", "/api/push/device"],
     ["DELETE", "/api/push/device"],
+    ["PUT", "/api/push/presence"],
     ["PUT", "/api/push/activity"],
     ["GET", "/api/push/activity"],
     ["DELETE", "/api/push/activity"],
