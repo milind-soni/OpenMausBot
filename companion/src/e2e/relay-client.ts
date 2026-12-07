@@ -98,6 +98,7 @@ export class RelayClient {
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #retryIndex = 0;
   #firstNodeTimer: ReturnType<typeof setTimeout> | null = null;
+  #probeTimer: ReturnType<typeof setTimeout> | null = null;
   #stableTimer: ReturnType<typeof setTimeout> | null = null;
   #ackTimer: ReturnType<typeof setTimeout> | null = null;
   #livenessTimer: ReturnType<typeof setTimeout> | null = null;
@@ -178,8 +179,11 @@ export class RelayClient {
     if (this.#stopped) return;
     this.#clearTimers();
     const old = this.#control;
+    const probe = this.#probe;
     this.#control = null;
+    this.#probe = null;
     old?.close(1000);
+    probe?.close(1000);
     this.#attempt = 0;
     this.#setStatus("connecting");
     this.#connect(0);
@@ -218,9 +222,10 @@ export class RelayClient {
   }
 
   #clearTimers(): void {
-    for (const timer of [this.#retryTimer, this.#firstNodeTimer]) if (timer) clearTimeout(timer);
+    for (const timer of [this.#retryTimer, this.#firstNodeTimer, this.#probeTimer]) if (timer) clearTimeout(timer);
     this.#retryTimer = null;
     this.#firstNodeTimer = null;
+    this.#probeTimer = null;
     this.#clearSocketTimers();
   }
 
@@ -279,8 +284,16 @@ export class RelayClient {
     if (this.#stopped || this.#nodes.length === 0) return;
     const nodeIndex = index % this.#nodes.length;
     const socket = new WebSocket(this.#url(this.#nodes[nodeIndex], "/v1/host"), [RELAY_PROTOCOL]);
-    if (probe) this.#probe = socket;
-    else {
+    if (probe) {
+      this.#probe = socket;
+      this.#probeTimer = this.#timer(() => {
+        this.#probeTimer = null;
+        if (socket !== this.#probe || this.#stopped) return;
+        this.#probe = null;
+        socket.close(1000);
+        this.#scheduleFirstNode();
+      }, this.#timing.helloTimeoutMs);
+    } else {
       this.#control = socket;
       this.#controlNode = nodeIndex;
       this.#clearSocketTimers();
@@ -309,6 +322,10 @@ export class RelayClient {
         return this.#scheduleLiveness();
       }
       if (socket === this.#probe) {
+        if (this.#probeTimer) clearTimeout(this.#probeTimer);
+        this.#probeTimer = null;
+        if (this.#retryTimer) clearTimeout(this.#retryTimer);
+        this.#retryTimer = null;
         // Back on the first node: the new socket first, then the old one goes.
         this.#probe = null;
         const old = this.#control;
@@ -347,6 +364,8 @@ export class RelayClient {
 
   #onControlClose(socket: WebSocket, nodeIndex: number, code: number, reason: string): void {
     if (socket === this.#probe) {
+      if (this.#probeTimer) clearTimeout(this.#probeTimer);
+      this.#probeTimer = null;
       this.#probe = null;
       return this.#scheduleFirstNode();
     }
