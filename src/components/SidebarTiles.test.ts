@@ -114,7 +114,7 @@ describe("the tile grid", () => {
   const grid = (primary: Bot | null, pinned: Bot[]) => {
     const bots = [...(primary ? [primary] : []), ...pinned];
     const row = (candidate: Bot) => botRowProps({ ...initialState, bots, selectedId: "", activeView: "chat" }, dispatch, candidate, { density: "comfortable", query: "", onMenu });
-    return renderToStaticMarkup(createElement(SidebarTileGrid, { primary, pinned, row }));
+    return renderToStaticMarkup(createElement(SidebarTileGrid, { primary, pinned, row, dispatch }));
   };
   const tiles = (html: string) => [...html.matchAll(/data-sidebar-bot-row="([^"]+)" data-sidebar-tile="([^"]+)" draggable="(true|false)"/g)]
     .map(([, id, kind, draggable]) => `${kind}:${id}${draggable === "true" ? ":drag" : ""}`);
@@ -138,6 +138,11 @@ describe("the tile grid", () => {
   it("leads with the main bot when the saved order lacks it", () => {
     setPinnedCircleOrder(["pin2", "pin0"]);
     expect(tiles(grid(main, pins(3)))).toEqual(["primary:mausbot:drag", "pinned:pin2:drag", "pinned:pin0:drag", "pinned:pin1:drag"]);
+  });
+
+  it("offers Alt+Up/Down only on a tile that has a neighbour to move past", () => {
+    expect(grid(main, [])).not.toContain("aria-keyshortcuts");
+    expect(grid(main, pins(1)).match(/aria-keyshortcuts="Alt\+ArrowUp Alt\+ArrowDown"/g)).toHaveLength(2);
   });
 
   it("shows the pinned tiles alone when there is no main bot, and nothing when there is neither", () => {

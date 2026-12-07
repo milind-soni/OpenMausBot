@@ -338,7 +338,8 @@ describe("Simple-mode sidebar layout", () => {
     fixture.values = [];
     fixture.state = { ...fixture.state, bots: [bot("chief", { chiefOfStaff: true, pinned: true }), bot("atlas", { pinned: true }), bot("bea")] };
     const grid = render().tree.find((node) => node.type === SidebarTileGrid)!.props as Record<string, unknown>;
-    expect(Object.keys(grid).sort()).toEqual(["corner", "pinned", "primary", "row"]);
+    expect(Object.keys(grid).sort()).toEqual(["corner", "dispatch", "pinnable", "pinned", "primary", "row"]);
+    expect(grid.pinnable).toBe(true);
     expect([(grid.primary as Bot).id, ...(grid.pinned as Bot[]).map((candidate) => candidate.id)]).toEqual(["chief", "atlas"]);
     fixture.storage.delete("omb-web-panels");
   });
