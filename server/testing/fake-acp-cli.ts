@@ -132,6 +132,8 @@
 //   FAKE_ACP_MODE=grok-steer  Grok's second `session/prompt` with `[ui] follow_up_behavior = "steer"` in GROK_HOME/config.toml: a prompt
 //     during a running one is injected into it and answers {stopReason:"cancelled", _meta:{completionKind:"removedFromQueue"}}
 //     at once; the running prompt then ends with end_turn and every steer it took.
+//   FAKE_ACP_MODE=agy-steer  Antigravity's CLI (1.5.0 on, by FAKE_ACP_AGENT_VERSION): a prompt during a running one answers the
+//     running prompt end_turn at once and carries the run on under itself; it ends with the run, with the run's usage.
 //   FAKE_ACP_STEERING=off  the two steer modes above report no steering capability.
 //   FAKE_ACP_MODE=grok-complete  grok 1.0.41's `_x.ai/session/prompt_complete`: a prompt says "answered", then sends the
 //     notification {sessionId, promptId: the prompt's _meta.promptId, stopReason: FAKE_ACP_COMPLETE_STOP (end_turn),
@@ -967,6 +969,13 @@ function gatedPrompt(msg: any) {
     result(msg.id, { stopReason: "cancelled", _meta: { completionKind: "removedFromQueue" } });
     return;
   }
+  if (gatedTurn && mode === "agy-steer") {
+    recordMethod("session/prompt.steer");
+    gatedTurn.steers.push(text);
+    for (const id of gatedTurn.pending.splice(0)) result(id, { stopReason: "end_turn" });
+    gatedTurn.pending.push(msg.id);
+    return;
+  }
   if (gatedTurn && mode === "devin-steer") {
     recordMethod("session/prompt.steer");
     gatedTurn.steers.push(text);
@@ -1452,7 +1461,7 @@ function handle(msg: any) {
         hermesPrompt(msg);
         return;
       }
-      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer") {
+      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer" || mode === "agy-steer") {
         gatedPrompt(msg);
         return;
       }
