@@ -609,3 +609,18 @@ test("coming back, cancelled before the switch: the place it is in lets it go on
   assert.deepEqual(w.line, { team: MINI, state: "moved" });
   assert.equal(w.calls.some((call) => call.endsWith("place-moved") || call.endsWith("place-arrived")), false);
 });
+
+test("coming back, every sentence says this computer, whatever name other places know it by", async () => {
+  const w = backWorld();
+  let refused = null;
+  w.duringCheck = async () => {
+    try { await w.moves.start({ bot: ROVER, key: KEY }); } catch (error) { refused = error.message; }
+    w.lapse();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  await w.moves.start({ bot: ROVER, key: "computer", from: KEY });
+  assert.equal(refused, "Rover is already moving to this computer.");
+  assert.equal(w.view().state, "failed", JSON.stringify(w.view()));
+  assert.match(w.view().error, /^Rover couldn't move to this computer yet\. It's still working on Mac mini\./u);
+  assert.doesNotMatch(w.view().error, new RegExp(LAPTOP.name, "u"));
+});

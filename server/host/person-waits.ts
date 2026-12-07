@@ -22,6 +22,8 @@ export interface PersonWaitsDeps {
   waitSettled?(threadId: string, cardMessageId: string): void;
   /** That card waits on the person again. */
   waitResumed?(threadId: string, cardMessageId: string): void;
+  /** A person's message here still waits on its AI's sign-in: that waiting-on-you is not a card's to clear. */
+  heldElsewhere?(threadId: string): boolean;
 }
 
 const NOTIFIED_ELSEWHERE: ReadonlySet<PersonWait["kind"]> = new Set(["question", "approval"]);
@@ -53,6 +55,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
   const now = deps.now ?? Date.now;
   const resting = new Map<string, PersonWait>();
   const withCards = new Set<string>();
+  const ownedActivity = new Set<string>();
 
   const askerOf = (threadId: string, wait: Pick<PersonWait, "botId">): BotRecord | null => (wait.botId ? store.bot(wait.botId) : null) ?? store.botByThread(threadId);
 
@@ -69,7 +72,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     return wait && (!ask || wait.at >= ask.at) ? wait : ask;
   };
 
-  function show(threadId: string, wait: PersonWait | undefined): void {
+  function show(threadId: string, wait: PersonWait | undefined, endedWait = false): void {
     const group = store.groupByThread(threadId);
     if (group) {
       const task = store.groupTaskByThread(group.id, threadId);
@@ -79,8 +82,13 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     const bot = store.botByThread(threadId);
     const task = bot ? store.taskByThread(bot.id, threadId) : null;
     if (!bot || !task || task.busy) return;
-    if (wait && (task.activity ?? "idle") === "idle") store.setTaskActivity(bot.id, threadId, "waiting-on-you", true);
-    else if (!wait && task.activity === "waiting-on-you") store.setTaskActivity(bot.id, threadId, "idle");
+    if (wait && (task.activity ?? "idle") === "idle") {
+      store.setTaskActivity(bot.id, threadId, "waiting-on-you", true);
+      ownedActivity.add(threadId);
+    } else if (!wait && endedWait && task.activity === "waiting-on-you" && ownedActivity.has(threadId)) {
+      store.setTaskActivity(bot.id, threadId, "idle");
+      ownedActivity.delete(threadId);
+    }
   }
 
   function refresh(threadId: string): void {
@@ -90,7 +98,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     else resting.delete(threadId);
     if (before && before.messageId !== wait?.messageId) deps.waitSettled?.(threadId, before.messageId);
     if (wait && wait.messageId !== before?.messageId) deps.waitResumed?.(threadId, wait.messageId);
-    show(threadId, wait);
+    show(threadId, wait, Boolean(before) && !wait);
   }
 
   function announce(threadId: string, messageId: string): void {
@@ -143,6 +151,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
     } else if (change.type === "thread.deleted") {
       withCards.delete(change.threadId);
       resting.delete(change.threadId);
+      ownedActivity.delete(change.threadId);
     } else if (change.type === "bot") {
       if (change.closedByChanged && change.threadId && withCards.has(change.threadId)) {
         refresh(change.threadId);
@@ -156,12 +165,20 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
   });
 
   return {
-    /** Nothing is running after a restart: what rested on the person still does. */
+    /** Nothing is running after a restart: what rested on the person still does. Which waiting-on-you is a card's is read
+     * from the saved cards and sign-in waits, not from memory: a card still open owns it, so answering it clears it, and
+     * one with no open card and no sign-in wait behind it is stale and clears now. */
     boot(): void {
       for (const group of store.groups) for (const task of group.tasks ?? []) if (task.activity) store.patchGroupTask(group.id, task.threadId, { activity: null });
       for (const threadId of deps.threadsWithCards(now() - NEEDS_YOU_WINDOW_MS)) {
         withCards.add(threadId);
         refresh(threadId);
+        const bot = store.botByThread(threadId);
+        const task = bot ? store.taskByThread(bot.id, threadId) : null;
+        if (!bot || !task || task.busy || task.activity !== "waiting-on-you") continue;
+        if (deps.heldElsewhere?.(threadId)) ownedActivity.delete(threadId);
+        else if (resting.has(threadId)) ownedActivity.add(threadId);
+        else store.setTaskActivity(bot.id, threadId, "idle");
       }
     },
     /** Every conversation resting on the person, newest first, by its card's kind: what an inbox lists beside the questions

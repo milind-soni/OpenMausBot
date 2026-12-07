@@ -28,7 +28,9 @@ import {
   updateClaudeBedrock,
   withClaudeBedrockInfo,
 } from "../claude-bedrock.ts";
+import { busyProviderSelections as busySelections } from "../busy-providers.ts";
 import { updateClaudeCli } from "../claude-update.ts";
+import { appUpdateLock } from "../cli-updates.ts";
 import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
 import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
 import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers/openai-compat-headers.ts";
@@ -126,12 +128,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     const more = threads.length > 5 ? ` and ${threads.length - 5} more` : "";
     return `These conversations are set to this ${action === "removing" ? "account" : "provider"}: ${threads.slice(0, 5).join(", ")}${more}. Pick another model in them first, then try ${action} it again.`;
   };
-  const busyProviderSelections = () => store.bots.flatMap((bot) => {
-    const busyTasks = store.tasks(bot.id).filter((task) => threadBusy(bot.id, task.threadId));
-    const selections = busyTasks.map((task) => botForThread(bot.id, task.threadId)!.modelSelection);
-    if (activeGroupTurnForBot(bot.id) || (bot.busy && busyTasks.length === 0)) selections.push(bot.modelSelection);
-    return selections;
-  });
+  const busyProviderSelections = () => busySelections({ store, threadBusy, botForThread, activeGroupTurnForBot }).map(({ selection }) => selection);
   /** After the app installed its own copy of an engine whose CLI found a copy that does not start: point the engine at the
    * app's copy, as Set CLI would. Not while provider settings are changing or a bot is using the engine. */
   const useAppCopy = async (instanceId: string, cli: string): Promise<boolean> => {
@@ -538,6 +535,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (claudeUpdatesInFlight.has(target.cli)) {
         return json(res, 409, { error: "this Claude installation is already updating" });
       }
+      if (appUpdateLock.held()) return json(res, 409, { error: "Another AI app is updating. Try again when it finishes." });
       const active = busyProviderSelections().some((selection) => registry.cliTarget(selection.instanceId)?.cli === target.cli);
       if (active) {
         return json(res, 409, { error: "wait for running Claude tasks to finish before updating" });
@@ -545,7 +543,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
 
       claudeUpdatesInFlight.add(target.cli);
       try {
-        const result = await updateClaudeCli(target.cli, cliProbeEnvironment());
+        const cli = target.cli;
+        const result = await appUpdateLock.run(() => updateClaudeCli(cli, cliProbeEnvironment()));
         resetPathCache();
         return json(res, 200, { ok: true, version: result.version });
       } catch (error) {
