@@ -48,7 +48,7 @@ export function claudeAsks(opts: {
   let closed = false;
   /** `id`: Claude's own id for the tool call, which the card then carries; a fresh one where it is missing, odd or taken. */
   const ask = (kind: Ask["kind"], tool: string, input: Record<string, unknown>, signal?: AbortSignal, id?: string): Promise<AskAnswer> => {
-    if (closed || (opts.isActive && !opts.isActive())) return Promise.resolve({ ...systemEndedReply(kind), source: "system" });
+    if (closed || signal?.aborted || (opts.isActive && !opts.isActive())) return Promise.resolve({ ...systemEndedReply(kind), source: "system" });
     const entry: Ask = { id: id && ASK_ID.test(id) && !pending.has(id) ? id : randomUUID(), kind, tool, input, at: Date.now() };
     return new Promise((resolve) => {
       const finish = (answer: AskAnswer) => {

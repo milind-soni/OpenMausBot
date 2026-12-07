@@ -927,14 +927,14 @@ export type SteerQueueReason = "capacity" | "group-turn";
 export type BotQueuedMessages = Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason; /** The reason in plain words, shown as it is. */ why?: string;
   /** Team Cloud, where several people write: whose line waits; only they remove it, and it runs after as their own turn. */ sender?: ResolvedSender }>>;
 
-/** Skills library browse surface: one row per library entry, with the bots
- * currently assigned to it. Version is null for locally imported skills. */
+/** Skills library browse surface: one row per library entry, with the bots currently assigned to it. Version is null for locally imported skills. */
 export interface SkillsLibrarySkillWire {
   name: string;
   description: string;
   source: string;
   enabled: boolean;
   everyBot: boolean;
+  /** Departments, by name, whose bots all get this skill, now and when they join. Absent from older servers. */ departments?: string[];
   tags: string[];
   version: string | null;
   importedAt: string;

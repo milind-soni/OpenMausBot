@@ -4,7 +4,8 @@
 //  &together=on|off (Show bots together) &page=computer|cloud (My Cloud's own page) &offer=0 (no Make … my home)
 //  &open=newbot|newbot-on|change|confirm|move-confirm|menu (opened once the page is up) &select=<bot id> &panel=0|only (only: the bot's panel
 //  alone, full width, for a narrow picture) &width=<px>
-//  &move=ready|update|shared (Move to Mac mini, behind its switch) &moving=moving|waiting|finishing|failed|refused|done (its line) &moved=1 (a bot that lives there) &chief=1 (the bot shown is the Chief of Staff)
+//  &move=ready|update|shared (Move to Mac mini, behind its switch) &moving=moving|waiting|finishing|failed|refused|done|back-done (its line) &moved=1 (a bot that lives there)
+//  &movedCloud=1|2 (bots that live on My Cloud) &chief=1 (the bot shown is the Chief of Staff) &open=back-menu|back-confirm (Move to this computer on a moved row)
 import { StrictMode, useEffect, useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import type { RailPlace, RailState } from "@/lib/places";
@@ -57,9 +58,13 @@ const moveView = (): PlaceMoveView[] => {
   if (movingAs === "failed") return [{ ...base, state: "failed", code: "failed", detail: "fetch failed", error: "Ledger couldn't move to Mac mini yet. It's still here and working. It tries again by itself." }];
   if (movingAs === "refused") return [{ ...base, state: "refused", code: "tooBig", error: "Ledger has 12 GB to carry (files, chat attachments and memory). A move carries up to 5 GB. Remove some files from its folder, then try again." }];
   if (movingAs === "done") return [{ ...base, state: "done", step: "done", cancel: false }];
+  if (movingAs === "back-done") return [{ bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "This computer" }, from: { key: MINI_KEY, name: "Mac mini" }, step: "done", cancel: false, state: "done", offHere: { webhooks: ["Orders"], tools: [] } }];
   return [];
 };
 if (params.get("moved") === "1" && !onCloud) BOTS.push({ ...bot("rover", "Rover", "green", "Walks", ""), hidden: true, movedTo: { state: "moved", at: NOW, team: { id: `place-${MINI_KEY}`, name: "Mac mini" } } } as Bot);
+for (const [id, name] of [["ivy", "Ivy"], ["bo", "Bo"]].slice(0, Number(params.get("movedCloud")) || 0)) {
+  if (!onCloud) BOTS.push({ ...bot(id!, name!, "pink", "", ""), hidden: true, movedTo: { state: "moved", at: NOW, team: { id: "my-cloud", name: "My Cloud" } } } as Bot);
+}
 
 const miniStatus: ServerStatus | null = mini === "none" ? null : { id: "mini", since: NOW - 2 * 3_600_000, behind: mini === "old", install: null,
   state: mini === "offline" ? "cantReach" : mini === "reconnecting" ? "reconnecting" : mini === "signedout" ? "signedOut" : "connected", version: mini === "old" ? "0.1.150" : "0.1.193" };
@@ -100,8 +105,11 @@ Object.assign(window, { ogb: {
     notice: async () => null, onNotice: () => () => {}, moveChanges: async () => null, moveBots: async (ids: string[]) => { log("move", ids); return { available: true, moving: ids }; }, dismiss: async () => ({}),
   },
   ...(moveTarget && !onCloud ? { placeMove: {
-    state: async () => ({ on: true, places: [{ key: MINI_KEY, name: "Mac mini", state: moveTarget }], moves: moveView() }),
-    facts: async (botId: string) => ({ bot: { id: botId, name: "Scout" }, to: { key: MINI_KEY, name: "Mac mini" }, ai: { name: "Claude", kind: "claudeAgent" }, folder: "~/code/flats" }),
+    state: async () => ({ on: true, places: [{ key: MINI_KEY, name: "Mac mini", state: moveTarget }], moves: moveView(), here: { name: "This computer" },
+      sources: [{ key: MINI_KEY, name: "Mac mini", state: moveTarget }, { key: "cloud", name: "My Cloud", state: "ready" }] }),
+    facts: async (botId: string, key: string) => (key === "computer"
+      ? { bot: { id: botId, name: "Rover" }, to: { key: "computer", name: "This computer" }, from: { key: MINI_KEY, name: "Mac mini" }, ai: null, folder: null, webhooks: 1 }
+      : { bot: { id: botId, name: "Scout" }, to: { key: MINI_KEY, name: "Mac mini" }, ai: { name: "Claude", kind: "claudeAgent" }, folder: "~/code/flats" }),
     start: async (botId: string, key: string) => { log("move to place", botId, key); return { started: true }; },
     cancel: async (botId: string) => { log("cancel move", botId); return { cancelled: true, moves: [] }; }, retry: async () => ({ moves: moveView() }), seen: async () => ({ moves: [] }),
     open: async (key: string) => { log("open place", key); return { opened: true }; }, onChanged: () => () => {},
@@ -162,5 +170,7 @@ window.setTimeout(() => {
   if (opened === "move-confirm") window.setTimeout(() => click("[data-lives-on-row^='move:']"), 250);
   if (opened === "menu") document.querySelector("[data-sidebar-bot-row]")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 120, clientY: 160 }));
   if (opened === "confirm") window.setTimeout(() => click("[data-lives-on-row=to-cloud]"), 250);
+  if (opened === "back-menu" || opened === "back-confirm") click("[data-moved-row-actions]");
+  if (opened === "back-confirm") window.setTimeout(() => click("[data-move-back]"), 250);
   window.setTimeout(() => { document.documentElement.dataset.ready = "1"; }, 700);
 }, 1300);

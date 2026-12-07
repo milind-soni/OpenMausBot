@@ -48,8 +48,11 @@ export interface OwnHomeFixture {
   spies: { lent: Array<{ projects: string[]; place: string | null }>; phoneStops: number; opened: string[] };
   /** The app quits or is killed: its main wiring stops, this computer's server is killed, and both start again. */
   relaunch(options?: { kill?: boolean }): Promise<void>;
-  /** The fetch main's requests go through: the saved places' sign-ins, as the window's session carries them. */
+  /** The fetch main's requests go through: the saved places' sign-ins, as the window's session carries them. A request
+   * sent without credentials, or with a sign-in of its own, carries none of the window's. */
   windowFetch: typeof fetch;
+  /** A message over this computer's server's private port, as main sends it. */
+  tellDesktop(message: object): void;
   logs(): string;
   close(): Promise<void>;
 }
@@ -126,7 +129,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
   /** The window's own requests: each saved place's sign-in goes only to that place. */
   const windowFetch = (async (url: string | URL | Request, init: RequestInit = {}) => {
     const server = servers.find((candidate) => String(url).startsWith(`${candidate.base}/`));
-    const headers = { ...(init.headers as Record<string, string>), ...(server ? { authorization: `Bearer ${server.token}` } : {}) };
+    const own = init.headers as Record<string, string> | undefined;
+    const headers = { ...own, ...(server && init.credentials !== "omit" && !own?.authorization ? { authorization: `Bearer ${server.token}` } : {}) };
     return fetch(url, { ...init, headers });
   }) as typeof fetch;
 
@@ -182,6 +186,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
 
   return {
     root, desktopBase, desktopDataDir: join(root, "desktop", ".openmausbot"), ownerCapability: capability, local, addServer, journalFile, spies, windowFetch, logs: () => logs,
+    tellDesktop: (message) => { desktop.send(message); },
     get main() { return main; },
     get beforeJournalWrite() { return fixture.beforeJournalWrite; },
     set beforeJournalWrite(hook) { fixture.beforeJournalWrite = hook; },
