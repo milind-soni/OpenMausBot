@@ -6,6 +6,8 @@ import { useShowInstances } from "@/state/use-show-instances";
 import { EngineCard, EngineSections, RefreshEngines, engineReady } from "./EngineLibrary";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
+import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
+import type { EngineCliReason } from "../../shared/engine-cli-reason";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { ApiKeyEngineManage, EngineSetup, EngineUpdateNotice, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
@@ -37,6 +39,7 @@ interface ProbeResult {
   ok: boolean;
   version?: string;
   message?: string;
+  messageCode?: EngineCliReason;
 }
 
 function CustomPicker({ instance, cliDefault, onClose, onSaved }: {
@@ -147,7 +150,7 @@ function CustomPicker({ instance, cliDefault, onClose, onSaved }: {
       {probe && !probe.ok && probe.message && (
         <div role="alert" className="flex gap-1.5 rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-2 text-[12px] leading-relaxed text-warning">
           <TriangleAlert size={13} className="mt-0.5 shrink-0" />
-          <span>{t("engines.testFailed", { message: probe.message })}</span>
+          <span>{t("engines.testFailed", { message: localizedEngineCliReason(probe.message, probe.messageCode) })}</span>
         </div>
       )}
       {probe?.ok && probe.version && (
@@ -442,7 +445,8 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
       )}
       {instance.ownSignIn && <OwnSignIn instance={instance} note />}
       {/* Not for an engine a provider key signs in: removing its own sign-in would leave it connected. */}
-      {!instance.ownSignIn && instance.driverKind !== "antigravityAgent" && engineReady(instance) && instance.snapshot.authenticated === true && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key" && (
+      {!instance.ownSignIn && instance.driverKind !== "antigravityAgent" && instance.authentication?.signOut === true && instance.snapshot.account?.method !== "api-key"
+        && ((engineReady(instance) && instance.snapshot.authenticated === true) || instance.snapshot.paidPlanRequired === "login") && (
         <div data-engine-sign-out={instance.instanceId} className="mt-3"><EngineAccountAction instance={instance} action="signOut" cli /></div>
       )}
       {instance.freeUpSpace && <AntigravityFreeSpace instance={instance} />}

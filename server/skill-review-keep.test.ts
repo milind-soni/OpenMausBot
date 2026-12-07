@@ -142,27 +142,27 @@ describe("the scheduler around a skill the bot wrote in its turn", () => {
   it("does not count the turn in which the bot changed a skill, then counts the next one", async () => {
     const { review, state } = harness(JSON.stringify({ changes: [] }));
     review.noteSkillChange(BOT.id, "thread-a");
-    review.noteTurn(BOT.id, "thread-a", 12);
+    review.noteTurn(BOT.id, "thread-a", 12, "tool-recovery");
     review.botSettled(BOT.id);
     await new Promise((resolve) => setTimeout(resolve, 20));
     await review.idle();
     expect(review.status(BOT.id, "thread-a").steps).toBe(0);
     expect(state.prompts).toEqual([]);
-    review.noteTurn(BOT.id, "thread-a", 2);
+    review.noteTurn(BOT.id, "thread-a", 2, "tool-recovery");
     expect(review.status(BOT.id, "thread-a").steps).toBe(2);
   });
 
   it("never applies a watered-down rewrite of the person's rules, and counts the next turn after its own change", async () => {
     const rewrite = harness(JSON.stringify({ changes: [{ action: "update", skill_name: "meeting-recaps", skill_md: LOOSE }] }));
-    rewrite.review.noteTurn(BOT.id, "thread-a", 3);
+    rewrite.review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     expect(await rewrite.review.run(BOT.id, "thread-a")).toMatchObject({ state: "nothing", applied: [] });
     expect(rewrite.state.applied).toEqual([]);
 
     const note = harness(JSON.stringify({ changes: [{ action: "note", skill_name: "meeting-recaps", note: "Client calls also list open questions." }] }));
-    note.review.noteTurn(BOT.id, "thread-a", 3);
+    note.review.noteTurn(BOT.id, "thread-a", 3, "tool-recovery");
     expect(await note.review.run(BOT.id, "thread-a")).toMatchObject({ state: "applied", applied: ["meeting-recaps"] });
     expect(note.state.applied[0]!.skillMd.startsWith(RECAP.trimEnd())).toBe(true);
-    note.review.noteTurn(BOT.id, "thread-a", 2);
+    note.review.noteTurn(BOT.id, "thread-a", 2, "tool-recovery");
     expect(note.review.status(BOT.id, "thread-a").steps).toBe(2);
   });
 });
