@@ -6167,6 +6167,7 @@
   "places.commands.label": "Komut çalıştırma",
   "places.commands.cloudsHere": "Cloud'larının bu bilgisayarda komut çalıştırmasına izin ver",
   "places.commands.cloudsHereOn": "Cloud'larının botları bu bilgisayarda senin adına her komutu çalıştırabilir.",
+  "places.commands.cloudsHereOff": "Kapalı. Cloud'larından gelen iş bu bilgisayarda komut ve bilgisayar kontrolü olmadan çalışır.",
   "places.commands.title": "{from} için {to} üzerinde komut çalıştırmaya izin ver",
   "places.commands.on": "Botları {to} üzerinde senin adına her komutu çalıştırabilir.",
   "places.commands.off": "Kapalı. {from} kaynaklı iş {to} üzerinde komut ve bilgisayar kontrolü olmadan çalışır.",

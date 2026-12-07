@@ -15,7 +15,7 @@ function CloudsHere({ on }: { on: boolean }) {
   };
   const title = t("places.commands.cloudsHere");
   return <div data-place-commands="cloud>computer" data-place-commands-on={on ? "on" : "off"} className="contents">
-    <SettingRow title={title} subtitle={on ? t("places.commands.cloudsHereOn") : t("places.commands.off", { from: t("cloudSetup.myCloud"), to: t("rail.thisComputer") })}
+    <SettingRow title={title} subtitle={on ? t("places.commands.cloudsHereOn") : t("places.commands.cloudsHereOff")}
       message={failed ? failedLine() : undefined}>
       <Switch checked={on} disabled={busy} aria-label={title} onClick={turn} />
     </SettingRow>

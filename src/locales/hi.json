@@ -3949,6 +3949,7 @@
   "places.commands.label": "कमांड चलाना",
   "places.commands.cloudsHere": "अपने Clouds को इस कंप्यूटर पर कमांड चलाने दें",
   "places.commands.cloudsHereOn": "आपके Clouds के बॉट इस कंप्यूटर पर आपकी तरह कोई भी कमांड चला सकते हैं।",
+  "places.commands.cloudsHereOff": "बंद। आपके Clouds से आया काम इस कंप्यूटर पर बिना कमांड या कंप्यूटर नियंत्रण के चलता है।",
   "places.commands.title": "{from} को {to} पर कमांड चलाने दें",
   "places.commands.on": "इसके बॉट {to} पर आपकी तरह कोई भी कमांड चला सकते हैं।",
   "places.commands.off": "बंद। {from} से आया काम {to} पर बिना कमांड या कंप्यूटर नियंत्रण के चलता है।",

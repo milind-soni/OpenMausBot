@@ -835,6 +835,7 @@
   "places.commands.label": "اجرای فرمان‌ها",
   "places.commands.cloudsHere": "اجازه دهید Cloudهای شما روی این رایانه فرمان اجرا کنند",
   "places.commands.cloudsHereOn": "بات‌های Cloudهای شما می‌توانند هر فرمانی را به‌جای شما روی این رایانه اجرا کنند.",
+  "places.commands.cloudsHereOff": "خاموش. کار رسیده از Cloudهای شما روی این رایانه بدون فرمان و بدون کنترل رایانه اجرا می‌شود.",
   "places.commands.title": "اجازه دهید {from} روی {to} فرمان اجرا کند",
   "places.commands.on": "بات‌هایش می‌توانند هر فرمانی را به‌جای شما روی {to} اجرا کنند.",
   "places.commands.off": "خاموش. کار رسیده از {from} روی {to} بدون فرمان و بدون کنترل رایانه اجرا می‌شود.",

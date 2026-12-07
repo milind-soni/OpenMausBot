@@ -87,7 +87,7 @@ it("Advanced: each server's line says how it works with the others, then which p
   expect(q(`[data-place-switch=${MINI}]`)!.textContent).toBe("Mac miniIts bots show in your list and work with your other places.");
   expect(q("[data-settings-block=place-commands]")!.textContent).toContain("Running commands");
   expect(all("[data-place-commands]").map((row) => row.getAttribute("data-place-commands"))).toEqual(["cloud>computer", `cloud>${MINI}`, `${MINI}>cloud`]);
-  expect(q("[data-place-commands='cloud>computer']")!.textContent).toBe("Let your Clouds run commands on this computerOff. Work from My Cloud runs on This computer without commands or computer use.");
+  expect(q("[data-place-commands='cloud>computer']")!.textContent).toBe("Let your Clouds run commands on this computerOff. Work from your Clouds runs on this computer without commands or computer use.");
   expect(q(`[data-place-commands='cloud>${MINI}']`)!.textContent).toBe("Let My Cloud run commands on Mac miniOff. Work from My Cloud runs on Mac mini without commands or computer use.");
   expect(q(`[data-place-commands='${MINI}>cloud']`)!.textContent).toBe("Let Mac mini run commands on My CloudOff. Work from Mac mini runs on My Cloud without commands or computer use.");
   for (const row of all("[data-place-commands]")) expect(row.querySelector("[role=switch]")!.getAttribute("aria-checked")).toBe("false");

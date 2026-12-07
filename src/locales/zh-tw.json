@@ -10536,6 +10536,7 @@
   "places.commands.label": "執行指令",
   "places.commands.cloudsHere": "允許你的 Cloud 在這台電腦上執行指令",
   "places.commands.cloudsHereOn": "你的 Cloud 上的機器人可以用你的身分在這台電腦上執行任何指令。",
+  "places.commands.cloudsHereOff": "已關閉。來自你的 Cloud 的工作在這台電腦上執行時不能執行指令或操控電腦。",
   "places.commands.title": "允許 {from} 在 {to} 上執行指令",
   "places.commands.on": "它的機器人可以用你的身分在 {to} 上執行任何指令。",
   "places.commands.off": "已關閉。來自 {from} 的工作在 {to} 上執行時不能執行指令或操控電腦。",

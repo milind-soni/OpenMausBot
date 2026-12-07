@@ -11766,6 +11766,7 @@
   "places.commands.label": "运行命令",
   "places.commands.cloudsHere": "允许你的 Cloud 在这台电脑上运行命令",
   "places.commands.cloudsHereOn": "你的 Cloud 上的机器人可以以你的身份在这台电脑上运行任何命令。",
+  "places.commands.cloudsHereOff": "已关闭。来自你的 Cloud 的工作在这台电脑上运行时不能执行命令或操控电脑。",
   "places.commands.title": "允许 {from} 在 {to} 上运行命令",
   "places.commands.on": "它的机器人可以以你的身份在 {to} 上运行任何命令。",
   "places.commands.off": "已关闭。来自 {from} 的工作在 {to} 上运行时不能执行命令或操控电脑。",

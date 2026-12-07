@@ -4412,6 +4412,7 @@
   "places.commands.label": "Befehle ausführen",
   "places.commands.cloudsHere": "Deinen Clouds erlauben, Befehle auf diesem Computer auszuführen",
   "places.commands.cloudsHereOn": "Die Bots deiner Clouds können auf diesem Computer jeden Befehl als du ausführen.",
+  "places.commands.cloudsHereOff": "Aus. Arbeit von deinen Clouds läuft auf diesem Computer ohne Befehle und ohne Computersteuerung.",
   "places.commands.title": "{from} erlauben, Befehle auf {to} auszuführen",
   "places.commands.on": "Seine Bots können auf {to} jeden Befehl als du ausführen.",
   "places.commands.off": "Aus. Arbeit von {from} läuft auf {to} ohne Befehle und ohne Computersteuerung.",

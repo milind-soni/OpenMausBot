@@ -6674,6 +6674,7 @@
   "places.commands.label": "Ejecutar comandos",
   "places.commands.cloudsHere": "Permitir que tus Clouds ejecuten comandos en este ordenador",
   "places.commands.cloudsHereOn": "Los bots de tus Clouds pueden ejecutar cualquier comando en este ordenador en tu nombre.",
+  "places.commands.cloudsHereOff": "Desactivado. El trabajo de tus Clouds se ejecuta en este ordenador sin comandos ni control del ordenador.",
   "places.commands.title": "Permitir que {from} ejecute comandos en {to}",
   "places.commands.on": "Sus bots pueden ejecutar cualquier comando en {to} en tu nombre.",
   "places.commands.off": "Desactivado. El trabajo de {from} se ejecuta en {to} sin comandos ni control del ordenador.",

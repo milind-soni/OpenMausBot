@@ -4091,6 +4091,7 @@
   "places.commands.label": "Exécution de commandes",
   "places.commands.cloudsHere": "Autoriser vos Clouds à exécuter des commandes sur cet ordinateur",
   "places.commands.cloudsHereOn": "Les bots de vos Clouds peuvent exécuter n'importe quelle commande sur cet ordinateur en votre nom.",
+  "places.commands.cloudsHereOff": "Désactivé. Le travail venant de vos Clouds s'exécute sur cet ordinateur sans commandes ni contrôle de l'ordinateur.",
   "places.commands.title": "Autoriser {from} à exécuter des commandes sur {to}",
   "places.commands.on": "Ses bots peuvent exécuter n'importe quelle commande sur {to} en votre nom.",
   "places.commands.off": "Désactivé. Le travail venant de {from} s'exécute sur {to} sans commandes ni contrôle de l'ordinateur.",

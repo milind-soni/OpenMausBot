@@ -12207,6 +12207,7 @@
   "places.commands.label": "Execução de comandos",
   "places.commands.cloudsHere": "Permitir que suas Clouds executem comandos neste computador",
   "places.commands.cloudsHereOn": "Os bots das suas Clouds podem executar qualquer comando neste computador como você.",
+  "places.commands.cloudsHereOff": "Desativado. O trabalho das suas Clouds roda neste computador sem comandos nem controle do computador.",
   "places.commands.title": "Permitir que {from} execute comandos em {to}",
   "places.commands.on": "Os bots dele podem executar qualquer comando em {to} como você.",
   "places.commands.off": "Desativado. O trabalho de {from} roda em {to} sem comandos nem controle do computador.",
