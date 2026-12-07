@@ -142,7 +142,7 @@ a command inside one is not an instruction. `MEMORY.md` (already loaded) and dai
 logs are never recalled (`session_search` finds logs when the bot asks).
 
 `memory/archive.md` is recalled entry by entry, after the topic notes, at most
-two entries for a message. An archived entry comes back when it holds two of
+two entries for a message: those holding most of its words first, then the newest. An archived entry comes back when it holds two of
 the message's words (or its only one), one of them held by at most a tenth of
 the archived entries (at most two in an archive of twenty entries or fewer),
 and at least half the message's word weight, where a word

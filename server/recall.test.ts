@@ -310,6 +310,15 @@ describe("recall from memory files", () => {
     expect(ask("When does Project Kestrel ship?")).toEqual(["Project Kestrel ships on May 9."]);
   });
 
+  it("puts the entry that holds most of the message first, before newer ones that hold less", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Priya's usual lunch order is pho. · moved 2026-09-15\n" +
+      "- 2026-09-04 · Celia's usual lunch order is dumplings. · moved 2026-09-15\n" +
+      "- 2026-09-06 · Farah's usual lunch order is sushi. · moved 2026-09-15\n" +
+      Array.from({ length: 30 }, (_, n) => `- 2026-08-${String(1 + (n % 28)).padStart(2, "0")} · Visited museum ${n} with Priya. · moved 2026-09-15\n`).join(""));
+    expect(archivePassages([BOT], "What is Priya's usual lunch order?").map((p) => p.snippet)[0]).toBe("Priya's usual lunch order is pho.");
+  });
+
   it("treats a CJK pair as its English twin", () => {
     writeMemoryTopic(BOT, "archive.md",
       "- 2026-09-01 · 苍鹭项目使用数据库。 · moved 2026-09-15\n" +

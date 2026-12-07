@@ -30,6 +30,8 @@ export interface NoteMatch {
   note: DatedNote;
   matched: number[];
   tokens: string[];
+  /** The weight of the message words it holds. */
+  score: number;
 }
 
 const SNIPPET_CHARS = 280;
@@ -147,7 +149,7 @@ export function replaces(newer: Pick<NoteMatch, "matched" | "tokens">, older: Pi
  * the entries (at most two in an archive of twenty or fewer), and
  * at least half the weight of the message's words, each weighted by how few entries hold it (a word none holds weighs
  * most). An entry is left out when a newer one, here or in `notebook` (MEMORY.md, every layer the turn reads), replaces it,
- * or when `notebook` holds it struck. Null when no entry answers; empty when every one that does was replaced. Newest first. */
+ * or when `notebook` holds it struck. Null when no entry answers; empty when every one that does was replaced. The ones holding the most message weight first, then the newest. */
 export function matchNotes(index: NoteIndex, terms: readonly string[], notebook: () => string, today: string, limit: number): NoteMatch[] | null {
   const live = (note: DatedNote) => note.until === null || note.until >= today;
   const total = index.notes.filter(live).length;
@@ -163,7 +165,7 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
   const byNote = new Map<number, number[]>();
   holders.forEach((ids, term) => { for (const id of ids) byNote.set(id, [...byNote.get(id) ?? [], term]); });
   const found = [...byNote].filter(([, matched]) => answers(matched))
-    .map(([id, matched]) => ({ id, note: index.notes[id]!, matched, tokens: slotTokens(index.notes[id]!.text) }))
+    .map(([id, matched]) => ({ id, note: index.notes[id]!, matched, tokens: slotTokens(index.notes[id]!.text), score: matched.reduce((sum, term) => sum + weight[term]!, 0) }))
     .sort((a, b) => b.note.date.localeCompare(a.note.date) || b.id - a.id);
   if (!found.length) return null;
   const text = notebook();
@@ -178,8 +180,9 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
   return found.filter((hit) => !struck.has(factIdentity(hit.note.body))
       && !found.some((other) => newer(other, hit) && replaces(other, hit))
       && !current.some((entry) => entry.date >= hit.note.date && replaces(entry, hit)))
+    .sort((a, b) => b.score - a.score || b.note.date.localeCompare(a.note.date) || b.id - a.id)
     .slice(0, limit)
-    .map(({ note, matched, tokens }) => ({ note, matched, tokens }));
+    .map(({ note, matched, tokens, score }) => ({ note, matched, tokens, score }));
 }
 
 export function noteSnippet(text: string, terms: readonly string[]): string {
