@@ -1,14 +1,14 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { chartRenderer, compileChart, validateVegaLite } from "./deps.ts";
 import { createDataEngine } from "./engine.ts";
 import { DataSheetStore } from "./sheet.ts";
-import { loadData, type DataContext } from "./tools.ts";
+import { loadData, planLoad, type DataContext } from "./tools.ts";
 
 const root = mkdtempSync(join(tmpdir(), "omb-load-literal-"));
 const engine = createDataEngine({ botFolder: (id) => join(root, "bots", id), dataDir: join(root, "data") });
@@ -87,5 +87,89 @@ describe("literal local paths beside explicit Data globs", () => {
     await expect(loadData(ctx, { source: join(root, file), name: "sales" })).rejects.toThrow(/does not exist|No files found/);
     expect((await ctx.database.run("SELECT * FROM sales", { connection })).rows).toEqual([[42]]);
     expect(ctx.sheet.sheet().sources).toEqual([]);
+  });
+});
+
+describe("a file that holds a secret", () => {
+  it("is refused by its own name, and inside the private secret folder, before anything is read", async () => {
+    const ctx = await context("secret-sources");
+    for (const name of ["id_rsa", "credentials", "notes.pem", "app.env", "store.keystore"]) {
+      const file = join(root, name);
+      writeFileSync(file, "product,amount\nPencil,3\n");
+      await expect(loadData(ctx, { source: file }), name).rejects.toThrow(/holds a secret/);
+    }
+    const card = join(root, ".openmausbot-secrets", "thread-1", "card");
+    mkdirSync(dirname(card), { recursive: true });
+    writeFileSync(card, "product,amount\nPencil,3\n");
+    await expect(loadData(ctx, { source: card })).rejects.toThrow(/holds a secret/);
+    expect(ctx.sheet.sheet().sources).toEqual([]);
+
+    // The ordinary file beside them still loads.
+    const ordinary = join(root, "ordinary.csv");
+    writeFileSync(ordinary, "product,amount\nPencil,3\n");
+    expect((await loadData(ctx, { source: ordinary, name: "ordinary" })).tables[0]!.rowCount).toBe(1);
+
+    // A kind that names a URL must not carry a local path past the guard.
+    const secretCsv = join(root, ".openmausbot-secrets", "thread-1", "card.csv");
+    writeFileSync(secretCsv, "product,amount\nPencil,3\n");
+    await expect(loadData(ctx, { source: secretCsv, kind: "url" })).rejects.toThrow(/holds a secret/);
+    await expect(loadData(ctx, { source: join(root, "id_rsa"), kind: "url" })).rejects.toThrow(/holds a secret/);
+  });
+
+  it("refuses a folder or a pattern whose selection includes one, and still loads a clean one", async () => {
+    const ctx = await context("secret-selection");
+    const mixed = join(root, "mixed");
+    mkdirSync(mixed, { recursive: true });
+    writeFileSync(join(mixed, "ok.csv"), "product,amount\nPencil,3\n");
+    writeFileSync(join(mixed, "credentials.csv"), "product,amount\nPencil,3\n");
+    await expect(loadData(ctx, { source: mixed, kind: "folder", name: "mixed" })).rejects.toThrow(/includes a file that holds a secret/u);
+    await expect(loadData(ctx, { source: join(mixed, "*.csv"), name: "mixed_glob" })).rejects.toThrow(/includes a file that holds a secret/u);
+    expect(ctx.sheet.sheet().sources).toEqual([]);
+
+    const clean = join(root, "clean-folder");
+    mkdirSync(clean, { recursive: true });
+    writeFileSync(join(clean, "ok.csv"), "product,amount\nPencil,3\n");
+    expect((await loadData(ctx, { source: clean, kind: "folder", name: "clean" })).tables[0]!.rowCount).toBe(1);
+  });
+
+  it("refuses the whole folder before making any table, so a later family cannot leave one behind", async () => {
+    const ctx = await context("secret-multifamily");
+    const folder = join(root, "multifamily");
+    mkdirSync(folder, { recursive: true });
+    // Read in name order on the file systems these run on, so the clean family is built first and the bad one second.
+    writeFileSync(join(folder, "aaa.json"), "{\"product\":\"Pencil\"}\n");
+    writeFileSync(join(folder, "credentials.csv"), "product,amount\nPencil,3\n");
+    await expect(loadData(ctx, { source: folder, kind: "folder", name: "multifamily" })).rejects.toThrow(/includes a file that holds a secret/u);
+    expect(ctx.sheet.sheet().sources).toEqual([]);
+    expect((await ctx.database.listTables()).map((table) => table.name)).toEqual([]);
+  });
+
+  it.runIf(process.platform !== "win32")("refuses a link inside a selected folder that points at a secret", async () => {
+    const ctx = await context("secret-link");
+    const key = join(root, "id_rsa");
+    writeFileSync(key, "product,amount\nPencil,3\n");
+    const folder = join(root, "linked-folder");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "ok.csv"), "product,amount\nPencil,3\n");
+    symlinkSync(key, join(folder, "innocent.csv"));
+    await expect(loadData(ctx, { source: folder, kind: "folder", name: "linked" })).rejects.toThrow(/includes a file that holds a secret/u);
+  });
+});
+
+describe("what planLoad refuses before it reads", () => {
+  it("reads a Windows drive letter as a path, not as a URL scheme", () => {
+    expect(() => planLoad({ source: "c://x/.openmausbot-secrets/thread-1/card.csv" })).toThrow(/holds a secret/u);
+  });
+
+  it("leaves a database connection string, which is not a path, alone", () => {
+    expect(planLoad({ source: "dbname=analytics sslrootcert=/etc/ssl/company.pem", kind: "postgres" })[0]!.kind).toBe("postgres");
+  });
+
+  it("treats a scheme no branch serves as the local path it will become", () => {
+    expect(() => planLoad({ source: "local://credentials.csv" })).toThrow(/holds a secret/u);
+  });
+
+  it.runIf(process.platform === "win32" || process.platform === "darwin")("folds case where the file system does", () => {
+    expect(() => planLoad({ source: ".OPENMAUSBOT-SECRETS/thread-1/card.csv" })).toThrow(/holds a secret/u);
   });
 });
