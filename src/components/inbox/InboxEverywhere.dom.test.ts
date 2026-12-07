@@ -119,7 +119,8 @@ describe("the Inbox row", () => {
   });
 
   it("marks unread activity alone with the accent dot on the Simple icon, no count", async () => {
-    setInboxView(placeView([{ ...news, id: "line-result", kind: "result", replies: false }]));
+    const result: InboxRow = { id: "line-result", kind: "result", tab: "info", unread: true, at: AT - 2, from: news.from, origin: news.origin, text: "The report is ready." };
+    setInboxView(placeView([result]));
     await mount(createElement(SidebarInboxButton, { className: "size-9", iconSize: 16, running: false }));
     expect(inboxButton()!.hasAttribute("data-inbox-activity")).toBe(true);
     expect(document.querySelector("[data-inbox-count]")).toBeNull();
