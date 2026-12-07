@@ -835,7 +835,7 @@ export const ANTIGRAVITY_PROMPT_STEER_RELEASE = [1, 5, 0] as const;
 
 /** Whether this process steers with a second prompt: Google's native CLI, by the version its `initialize` reports. A
  * version that names no release does not, since a steer it queued would run as a turn of its own after this one; nor does
- * the packaged `agy_acp_server`, whose 1.5.2 restarts the reply on a second prompt and stops answering Stop (#7069). */
+ * the packaged `agy_acp_server`, whose 1.5.2 restarts the reply on a second prompt and stops answering Stop. */
 export function antigravitySteersWithPrompt(initialized: unknown): boolean {
   if (!antigravityCliTakesHttpMcp(initialized)) return false;
   const version = (initialized as { agentInfo?: { version?: unknown } } | null)?.agentInfo?.version;
