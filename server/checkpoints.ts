@@ -9,15 +9,15 @@
 // snapshot-before-every-turn cadence follows Cline.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { DATA_DIR } from "./config.ts";
-import { clearYielded, dropYielded, serializeWorktree, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
-export { serializeWorktree } from "./checkpoints-worktree.ts";
+import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, isQuiescing, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
+export { STALE_PACK_TEMP_MS, serializeWorktree, sweepStalePackTemps } from "./checkpoints-worktree.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
 
@@ -129,10 +129,6 @@ Thumbs.db
 const GITCONFIG = "[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n[gc]\n\tauto = 0\n";
 
 const GIT_TIMEOUT_MS = 120_000;
-/** Longer than one git call. An interrupted `git gc` or repack leaves `tmp_pack_*` files that `git gc --prune` never
- * removes, and they are not loose objects, so a collection is never owed for them. The next snapshot deletes only the
- * ones no git is still writing. */
-export const STALE_PACK_TEMP_MS = 10 * 60 * 1000;
 
 export const GC_EVERY_COMMITS = 25;
 const GC_LOOSE_OBJECTS = 6_700;
@@ -712,8 +708,11 @@ const collecting = new Map<string, AbortController>();
 
 /** Queued behind the folder's operations: runs what a snapshot has held by then. */
 function releaseCollection(shadow: string, worktree: string): void {
+  if (isQuiescing(shadow)) return;
   clearYielded(shadow, worktree);
   if (collecting.get(shadow)?.signal.aborted === false) return;
+  if (!pendingCollections.has(shadow)) return;
+  if (deferYielded(shadow, worktree)) return;
   const stop = new AbortController();
   collecting.set(shadow, stop);
   trackCollection(shadow, worktree);
@@ -770,22 +769,6 @@ async function collectionDue(shadow: string, result: CommitResult, cwd: string, 
     packBaselineKib.delete(shadow);
   }
   return due;
-}
-
-/** Drops pack files an interrupted `git gc` or repack left behind. A file still being written is newer than
- * {@link STALE_PACK_TEMP_MS} and stays. Never throws into the turn. */
-export function sweepStalePackTemps(shadow: string, now = Date.now()): void {
-  const packDir = join(shadow, ".git", "objects", "pack");
-  let names: string[];
-  try { names = readdirSync(packDir); } catch { return; }
-  for (const name of names) {
-    if (!name.startsWith("tmp_pack_")) continue;
-    const file = join(packDir, name);
-    try {
-      if (statSync(file).mtimeMs > now - STALE_PACK_TEMP_MS) continue;
-      rmSync(file, { force: true });
-    } catch { /* a git that still holds this file keeps it */ }
-  }
 }
 
 /** Prunes what was unreachable when it started and nothing newer: a collection this process no longer waits for (it died,
@@ -914,10 +897,16 @@ export async function prime(botId: string, cwd: string, signal?: AbortSignal): P
 /** Resolves once no git of this process is running or waiting on any of the bot's shadows: its folder can then be removed.
  * A collection queued or running there is stopped first. */
 export async function quiet(botId: string): Promise<void> {
-  const mine = (shadow: string) => shadow.startsWith(join(CHECKPOINTS_DIR, botId) + sep);
-  dropYielded(mine);
-  for (const [shadow, stop] of collecting) if (mine(shadow)) stop.abort();
-  await Promise.all([...chains].filter(([shadow]) => mine(shadow)).map(([, tail]) => tail));
+  const prefix = join(CHECKPOINTS_DIR, botId) + sep;
+  const mine = (shadow: string) => shadow.startsWith(prefix);
+  const done = beginQuiescing(prefix);
+  try {
+    dropYielded(mine);
+    for (const [shadow, stop] of collecting) if (mine(shadow)) stop.abort();
+    await Promise.all([...chains].filter(([shadow]) => mine(shadow)).map(([, tail]) => tail));
+  } finally {
+    done();
+  }
 }
 
 /** At shutdown: no collection is left running behind the server. */
@@ -985,13 +974,13 @@ export async function diffWorkingTree(botId: string, cwd: string, fromHash: stri
         return diff;
       }),
     );
-    // The collection this turn's snapshot left pending runs behind this diff.
-    releaseCollection(shadow, worktree);
     return await run;
   } catch (e) {
     if (e instanceof GitTimeoutError && !signal?.aborted) disableFolder(shadow, botId, worktree, e.message);
     return null;
   } finally {
     resumeYieldedCollections(worktree);
+    // The collection this turn's snapshot left pending runs behind this diff once foreground holds clear.
+    releaseCollection(shadow, worktree);
   }
 }

@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Shadow repos live under DATA_DIR, which server/testing/setup.ts points at a disposable home before config.ts loads.
-import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, refusalReason, release, serializeWorktree, snapshot } from "./checkpoints.ts";
-import { dropYielded, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
+import { CHECKPOINTS_DIR, GC_EVERY_COMMITS, diffWorkingTree, prime, quiet, refusalReason, release, serializeWorktree, snapshot } from "./checkpoints.ts";
+import { deferYielded, dropYielded, hasForeground, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const scratchDirs: string[] = [];
@@ -901,4 +901,47 @@ describe("shared workspace serialization", () => {
       untrackCollection(shadowC);
     }
   });
+
+  it("defers pending collection admission while foreground ops hold the workspace and resumes on release", async () => {
+    const { bot, cwd } = workspace();
+    const shadowB = shadowOf("fg-hold-bot-b", cwd);
+    const shadowC = shadowOf(bot, cwd);
+    expect(deferYielded(shadowC, cwd)).toBe(false);
+
+    // Build enough churn on bot C with a pinned turn so a collection becomes pending on release().
+    writeFileSync(join(cwd, "f.txt"), "initial");
+    const oldCommit = await snapshot(bot, cwd, "old commit");
+    for (let i = 0; i < GC_EVERY_COMMITS; i += 1) {
+      writeFileSync(join(cwd, "f.txt"), `turn ${i}`);
+      const opts = i === GC_EVERY_COMMITS - 1 ? { pin: "pin-c" } : undefined;
+      await snapshot(bot, cwd, `turn ${i}`, undefined, opts);
+    }
+    await drain(bot, cwd);
+
+    // Hold the worktree queue briefly so bot B's snapshot holds foreground while C calls release().
+    let releaseQueue!: () => void;
+    const heldQueue = new Promise<void>((resolve) => { releaseQueue = resolve; });
+    const blocker = serializeWorktree(cwd, undefined, () => heldQueue);
+    const snapB = snapshot("fg-hold-bot-b", cwd, "b-turn");
+    while (!hasForeground(cwd)) await pause(5);
+
+    await release(bot, cwd, "pin-c");
+    await drain(bot, cwd);
+    // Collection must stay deferred while B holds foreground so oldCommit remains reachable.
+    expect(() => userGit(shadowC, "cat-file", "-e", `${oldCommit}^{commit}`)).not.toThrow();
+
+    releaseQueue();
+    await Promise.all([blocker, snapB]);
+    // Releasing B's foreground hold resumes C's deferred collection and prunes oldCommit.
+    await drain(bot, cwd);
+    expect(() => userGit(shadowC, "cat-file", "-e", `${oldCommit}^{commit}`)).toThrow();
+
+    // Verify quiet(bot) also clears deferred collections and blocks re-admission under foreground holds.
+    yieldSiblings(shadowB, cwd, () => false);
+    writeFileSync(join(cwd, "f.txt"), "after");
+    await snapshot(bot, cwd, "after", undefined, { pin: "pin-c2" });
+    await release(bot, cwd, "pin-c2");
+    await quiet(bot);
+    expect(takeYielded(cwd)).toEqual([]);
+  }, 60_000);
 });

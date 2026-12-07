@@ -1,4 +1,27 @@
 // Serialization and collection yielding shared across per-bot shadow repos targeting the same workspace folder.
+import { readdirSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+/** Longer than one git call. An interrupted `git gc` or repack leaves `tmp_pack_*` files that `git gc --prune` never
+ * removes, and they are not loose objects, so a collection is never owed for them. The next snapshot deletes only the
+ * ones no git is still writing. */
+export const STALE_PACK_TEMP_MS = 10 * 60 * 1000;
+
+/** Drops pack files an interrupted `git gc` or repack left behind. A file still being written is newer than
+ * {@link STALE_PACK_TEMP_MS} and stays. Never throws into the turn. */
+export function sweepStalePackTemps(shadow: string, now = Date.now()): void {
+  const packDir = join(shadow, ".git", "objects", "pack");
+  let names: string[];
+  try { names = readdirSync(packDir); } catch { return; }
+  for (const name of names) {
+    if (!name.startsWith("tmp_pack_")) continue;
+    const file = join(packDir, name);
+    try {
+      if (statSync(file).mtimeMs > now - STALE_PACK_TEMP_MS) continue;
+      rmSync(file, { force: true });
+    } catch { /* a git that still holds this file keeps it */ }
+  }
+}
 
 const worktreeKey = (worktree: string) => (process.platform === "win32" ? worktree.toLowerCase() : worktree);
 
@@ -47,6 +70,23 @@ export function serializeWorktree<T>(worktree: string, signal: AbortSignal | und
 const collectingWorktrees = new Map<string, string>();
 const yieldedBySibling = new Map<string, Set<string>>();
 const activeForeground = new Map<string, number>();
+const quiescingPrefixes = new Map<string, number>();
+
+/** Returns whether `shadow` belongs to a bot currently draining inside `quiet()`. */
+export function isQuiescing(shadow: string): boolean {
+  for (const prefix of quiescingPrefixes.keys()) if (shadow.startsWith(prefix)) return true;
+  return false;
+}
+
+/** Marks `prefix` as quiescing and returns a releaser for `quiet()`'s `finally` block. */
+export function beginQuiescing(prefix: string): () => void {
+  quiescingPrefixes.set(prefix, (quiescingPrefixes.get(prefix) ?? 0) + 1);
+  return () => {
+    const left = (quiescingPrefixes.get(prefix) ?? 1) - 1;
+    if (left > 0) quiescingPrefixes.set(prefix, left);
+    else quiescingPrefixes.delete(prefix);
+  };
+}
 
 /** Removes any pending sibling-resume mark when `shadow` releases its own collection on `worktree`. */
 export function clearYielded(shadow: string, worktree: string): void {
@@ -79,6 +119,15 @@ export function untrackCollection(shadow: string): void {
   collectingWorktrees.delete(shadow);
 }
 
+function recordYielded(wtKey: string, shadow: string): void {
+  let set = yieldedBySibling.get(wtKey);
+  if (!set) {
+    set = new Set();
+    yieldedBySibling.set(wtKey, set);
+  }
+  set.add(shadow);
+}
+
 /** Aborts active sibling collections on `worktree` (`abort` returns true when it aborted a live controller)
  * and holds their resumption until all overlapping foreground operations on `worktree` finish. */
 export function yieldSiblings(shadow: string, worktree: string, abort: (other: string) => boolean): void {
@@ -87,13 +136,20 @@ export function yieldSiblings(shadow: string, worktree: string, abort: (other: s
   for (const [other, entryKey] of collectingWorktrees) {
     if (other === shadow || entryKey !== wtKey) continue;
     if (!abort(other)) continue;
-    let set = yieldedBySibling.get(wtKey);
-    if (!set) {
-      set = new Set();
-      yieldedBySibling.set(wtKey, set);
-    }
-    set.add(other);
+    recordYielded(wtKey, other);
   }
+}
+
+/** Returns whether any foreground checkpoint operation currently holds `worktree`. */
+export function hasForeground(worktree: string): boolean {
+  return (activeForeground.get(worktreeKey(worktree)) ?? 0) > 0;
+}
+
+/** Defers `shadow` into the worktree's pending-resume set while foreground operations hold `worktree`. */
+export function deferYielded(shadow: string, worktree: string): boolean {
+  if (!hasForeground(worktree)) return false;
+  recordYielded(worktreeKey(worktree), shadow);
+  return true;
 }
 
 /** Releases one foreground hold on `worktree` and returns sibling shadow paths to resume once none remain. */
