@@ -218,6 +218,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
     : auth.scopes.includes("admin");
   /** widget -> sendId of a press on its way in: a second tap before acceptance must not send a second answer. */
   const pressesInFlight = new Map<string, string | undefined>();
+  /** Sends still being accepted that carry a hand-edit note, so a resend that joins one never delivers a note it did not carry. */
+  const handEditSends = new Set<string>();
   const appMessageRate = new AppMessageRate();
   const route: RouteHandler = async (ctx) => {
     const { req, res, path, method, auth, json, readBody } = ctx;
@@ -342,7 +344,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (appSent && !slot) return json(res, 429, { error: "This app has sent too many messages. Wait a while, or type your message." });
       // A relay is not the person at this screen: it never carries what their apps last showed.
       const appContext = guarded || retried ? null : appContextBlock(store, threadId);
-      const handEdits = guarded || retried ? null : deps.handEdits?.(threadId) ?? null;
+      const handEditSend = sendId ? `${threadId}:${sendId}` : undefined;
+      const handEdits = guarded || retried || (handEditSend && handEditSends.has(handEditSend)) ? null : deps.handEdits?.(threadId) ?? null;
       const context = `${appContext?.block ?? ""}${handEdits?.block ?? ""}${openPage ?? ""}${pointed?.block ?? ""}`;
       const app = context || appSent || pointed
         ? {
@@ -422,6 +425,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const ownWindowSend = DESKTOP_MANAGED && auth.kind === "loopback" && !auth.companionDevice && sendId && !guarded && !press && !appSent
         && !store.messagesFor(threadId).some((line) => line.sendId === sendId) && !queuedSteeredMessage(bot.id, threadId, sendId);
       if (pressKey) pressesInFlight.set(pressKey, sendId);
+      if (handEdits && handEditSend) handEditSends.add(handEditSend);
       const ownWindowSettled = ownWindowSend ? ownWindowSendStarting(threadId, sendId, text) : undefined;
       try {
         const receipt = await acceptDirectSend({
@@ -443,6 +447,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         throw error;
       } finally {
         if (pressKey) pressesInFlight.delete(pressKey);
+        if (handEdits && handEditSend) handEditSends.delete(handEditSend);
       }
     }
 

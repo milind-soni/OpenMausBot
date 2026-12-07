@@ -4,7 +4,7 @@
 import { rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ROOM_VIEW_ONLY } from "../../shared/app.ts";
 import { POINT_LIMITS } from "../../shared/app-frame/point.ts";
@@ -54,12 +54,13 @@ async function fixture(extra: Partial<BotMessageRouteDeps> = {}) {
   const apps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false });
   opened.push(apps);
   const sequencer = new SendSequencer();
-  const state = { accepted: [] as AcceptInput[], prompts: [] as string[], mode: "start" as "start" | "steer" | "queue", refuse: null as DirectSendRefused | null };
+  const state = { accepted: [] as AcceptInput[], prompts: [] as string[], mode: "start" as "start" | "steer" | "queue", refuse: null as DirectSendRefused | null, hold: null as Promise<void> | null };
 
   const accept: BotMessageRouteDeps["acceptDirectSend"] = (input, guardedStart) => {
     state.accepted.push(input);
     if (guardedStart) return guardedStart(store.projectBotForTask(input.botId, input.threadId)!);
     return sequencer.run(input.sendId ? `bot:${input.botId}:${input.threadId}:${input.sendId}` : undefined, sendFingerprint(input.text, input.replyTo?.id), async () => {
+      if (state.hold) await state.hold;
       if (state.refuse) throw state.refuse;
       if (input.sendId) {
         const match = acceptedSendMatch(store.messagesFor(input.threadId), input.sendId, input.text, input.replyTo?.id);
@@ -457,5 +458,29 @@ describe("POST /api/bots/:id/messages after a hand edit", () => {
 
     expect((await post({ threadId, sendId: sendId(), text: "thanks" })).status).toBe(202);
     expect(state.prompts.at(-1)).not.toContain("edited these files by hand");
+  });
+});
+
+describe("POST /api/bots/:id/messages resent while the first is still being accepted", () => {
+  it("leaves a hand edit saved meanwhile untold, since the prompt that reached the bot never named it", async () => {
+    const untold = new Map([["/work/a.md", 1]]);
+    const handEdits = () => {
+      const taken = [...untold];
+      return taken.length ? { block: `edited by hand: ${taken.map(([name]) => name).join(", ")}\n\n`, deliver: () => { for (const [name, at] of taken) if (untold.get(name) === at) untold.delete(name); } } : null;
+    };
+    const { threadId, state, post } = await fixture({ handEdits });
+    let release!: () => void;
+    state.hold = new Promise((done) => { release = done; });
+    const id = sendId();
+    const first = post({ threadId, sendId: id, text: "is it right now?" });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
+    untold.set("/work/b.md", 2);
+    const resent = post({ threadId, sendId: id, text: "is it right now?" });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
+    release();
+    expect((await first).status).toBe(202);
+    expect((await resent).status).toBe(202);
+    expect(state.prompts).toEqual(["edited by hand: /work/a.md\n\nis it right now?"]);
+    expect([...untold.keys()]).toEqual(["/work/b.md"]);
   });
 });
