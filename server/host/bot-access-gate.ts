@@ -10,6 +10,7 @@ import { withDepartmentLevel, type DepartmentBot } from "../department-access.ts
 import { onParsedBody } from "../harness/http.ts";
 import { personKey } from "../person-key.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { heldRoutineOf, runOf } from "../routine-list.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { Store } from "../store.ts";
 import { userError, userErrorFields, type UserError } from "../user-errors.ts";
@@ -123,8 +124,8 @@ export function createBotAccessHost(deps: BotAccessHostDeps) {
     botName: (id) => deps.store().bot(id)?.name,
     roomBots: (id) => deps.store().group(id)?.memberIds,
     threadOwner: deps.threadOwner,
-    routine: (id) => deps.routines()?.listRoutines().find((one) => one.id === id),
-    run: (id) => deps.routines()?.listRuns().find((one) => one.id === id),
+    routine: (id) => heldRoutineOf(deps.routines(), id),
+    run: (id) => runOf(deps.routines(), id),
     routineWriter: deps.routineWriter,
   });
   function cardRefusal(auth: RequestAuth, threadId: string, requestId: string): string | null {

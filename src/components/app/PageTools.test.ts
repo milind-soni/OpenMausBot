@@ -10,6 +10,7 @@ import { setAdvancedMode } from "@/lib/interface-mode";
 import { addPointedChip, forgetPointedChips, setPointedNote, takePointedChips, usePointedChips } from "@/lib/pointed-chips";
 import { setWebPanels } from "@/lib/web-panel-preferences";
 import { MAX_WEB_PANELS } from "@/lib/web-panels";
+import { usePanelPage, type PanelPage } from "@/lib/page-open";
 import type { AppPayload } from "../../../shared/app";
 import type { PublishedPageCard } from "../../../shared/published-page";
 import { botHtmlDocument } from "../../../shared/app-frame/document";
@@ -341,6 +342,32 @@ describe("a bot's page in the chat", () => {
     await render(row(payload({ source: "mcp", mcp: { server: "excalidraw", tool: "create_view", resourceUri: "ui://excalidraw/app.html" } })));
     expect(card().querySelector("[data-page-tools]")).toBeNull();
     expect(card().querySelector("[data-page-link]")).toBeNull();
+  });
+});
+
+describe("a shared page's Open in the desktop app", () => {
+  // Pepper's chat is open in the desktop app; Pepper's built-in browser is on and installed.
+  const desktopChat = { selectedId: "pepper", bots: [{ id: "pepper" }], groups: [],
+    config: { features: { browser: true }, browserEngine: { kind: "engine" } } };
+  afterEach(() => { (store as { state: unknown }).state = {}; });
+
+  it("opens the shared link in the bot's built-in browser, not the outside browser, from Open in new tab and the link", async () => {
+    (store as { state: unknown }).state = desktopChat;
+    openExternal.mockClear();
+    const panel: PanelPage[] = [];
+    function Panel() { usePanelPage("pepper", (page) => panel.push(page)); return null; }
+    await act(async () => {
+      root.render(createElement(BotEditorStore, { value: store, children: [
+        createElement(AppMessage, { key: "row", botId: "pepper", botName: "Pepper", threadId: "t1", message: row(payload(), LIVE), pool }),
+        createElement(Panel, { key: "panel" }),
+      ] }));
+    });
+    await settle();
+    await click("Open in new tab", card());
+    await act(async () => { card().querySelector<HTMLAnchorElement>("[data-page-link] a")!.click(); });
+    expect(panel.map((page) => page.url)).toEqual([LINK, LINK]);
+    expect(store.dispatch).toHaveBeenCalledWith({ type: "toggleComputer", open: true });
+    expect(openExternal).not.toHaveBeenCalled();
   });
 });
 

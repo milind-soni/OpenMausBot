@@ -486,6 +486,30 @@ describe("resolveRequestAuth", () => {
     ).auth?.kind).toBe("loopback");
   });
 
+  it("lets only the desktop's own page or main process read or press Update all's engines over loopback", () => {
+    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL("/api/updates/engines", "http://x"), loopbackMutationToken: "owner-token-123" };
+    const owner = { "x-openmausbot-desktop-owner": "owner-token-123" };
+    for (const method of ["GET", "POST"]) {
+      const program = resolveRequestAuth(request({ host: "127.0.0.1:8799" }, method), options);
+      expect(program.auth, `${method} from a local program`).toBeNull();
+      expect(program.status).toBe(403);
+      const crossSite = resolveRequestAuth(request({ host: "127.0.0.1:8799", origin: "http://127.0.0.1:9000", "sec-fetch-site": "cross-site", ...owner }, method), options);
+      expect(crossSite.auth, `${method} from another page`).toBeNull();
+      expect(resolveRequestAuth(request({ host: "127.0.0.1:8799", ...owner }, method), options).auth?.kind, `${method} from the desktop`).toBe("loopback");
+    }
+  });
+
+  it("lets only the desktop's own page or main process take or let go of the restart hold over loopback", () => {
+    const options = { sessions, cookieName, streamPath: "/api/events", url: new URL("/api/updates/hold", "http://x"), loopbackMutationToken: "owner-token-123" };
+    const owner = { "x-openmausbot-desktop-owner": "owner-token-123" };
+    for (const method of ["POST", "DELETE"]) {
+      const program = resolveRequestAuth(request({ host: "127.0.0.1:8799" }, method), options);
+      expect(program.auth, `${method} from a local program`).toBeNull();
+      expect(program.status).toBe(403);
+      expect(resolveRequestAuth(request({ host: "127.0.0.1:8799", ...owner }, method), options).auth?.kind, `${method} from the desktop`).toBe("loopback");
+    }
+  });
+
   it("never grants loopback trust to a request that came through a proxy, whatever Host it carries", () => {
     expect(isProxied(request({ host: "localhost", "x-forwarded-for": "203.0.113.9" }))).toBe(true);
     expect(isProxied(request({ host: "localhost", "x-forwarded-proto": "https" }))).toBe(true);
