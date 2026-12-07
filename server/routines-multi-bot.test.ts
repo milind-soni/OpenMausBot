@@ -191,6 +191,25 @@ describe("routine bots", () => {
     expect(earliestLanePlan({ ...routine, botIds: undefined }, failed, plan).nextRunAt).toBe(START + 4 * 3_600_000);
   });
 
+  it("keeps the routine due at the next run of a bot whose runs did not fail while another bot's failed runs are spaced", async () => {
+    const h = harness();
+    let paused = new Set(["bot-b"]);
+    h.options.pausedText = (botId) => (paused.has(botId) ? "Paused" : null);
+    const manager = new RoutineManager(h.options);
+    manager.create({ ...base, schedule: { type: "interval", everyMinutes: 60, anchorAt: START } });
+    for (const hour of [1, 2, 3]) {
+      h.setNow(START + hour * 3_600_000); await manager.tick();
+      await expect.poll(() => h.started.length).toBe(hour);
+      h.setNow(START + hour * 3_600_000 + 60_000);
+      manager.handleRuntimeEvent({ eventId: `fail-${hour}`, provider: "fake", threadId: h.started[hour - 1].threadId,
+        createdAt: new Date(START + hour * 3_600_000 + 60_000).toISOString(), type: "turn.completed", ok: false, stopReason: "refusal" });
+    }
+    expect(h.started.map((start) => start.botId)).toEqual(["bot-a", "bot-a", "bot-a"]);
+    expect(manager.listRuns().filter((run) => run.botId === "bot-a" && run.status === "failed")).toHaveLength(3);
+    paused = new Set();
+    expect(manager.nextDueAt()).toBe(START + 4 * 3_600_000);
+  });
+
   it("refuses a kept computer when any of its bots works on its team's computer", () => {
     const h = harness();
     h.options.teamComputer = (botId) => botId === "bot-b";
