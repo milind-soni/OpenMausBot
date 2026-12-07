@@ -83,7 +83,7 @@ it("about gives this version's docs and guide, and doctor only looks", async () 
   const backupsBefore = backups();
   const [about, doctor] = await run("ON", [step({ action: "about" }), step({ action: "doctor" })]);
   expect(about.isError).toBe(false);
-  expect(about.text).toMatch(new RegExp(`^This is OpenMausBot ${serverVersion().replace(/\./g, "\\.")}\\.`));
+  expect(about.text.startsWith(`This is OpenMausBot ${serverVersion()}.`)).toBe(true);
   expect(about.text).toContain("## Where a question goes");
   expect(about.text).not.toContain("~/.openmausbot");
   expect(doctor.isError).toBe(false);
