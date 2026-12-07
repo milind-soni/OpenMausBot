@@ -5,11 +5,11 @@ import { initialState, type Bot } from "@/state/store";
 import type { SelectableRow } from "@/lib/bulk-select";
 
 const fixture = vi.hoisted(() => ({ selecting: false, filterRows: [] as readonly SelectableRow[] }));
-// The folder list starts from an empty Set; seeding it is how a folder renders collapsed on first paint.
-vi.mock("react", async (original) => {
-  const actual = await original<typeof import("react")>();
-  return { ...actual, useState: (initial: unknown) => actual.useState(initial instanceof Set && initial.size === 0 ? new Set(["folder"]) : initial) };
-});
+// Taxes is saved as collapsed, so it renders collapsed on first paint.
+vi.mock("@/lib/sidebar-preferences", async (original) => ({
+  ...await original<typeof import("@/lib/sidebar-preferences")>(),
+  useSidebarCollapsedFolders: () => (folderId: string) => folderId === "folder",
+}));
 vi.mock("./BulkSelectBar", async (original) => {
   const actual = await original<typeof import("./BulkSelectBar")>();
   return {
