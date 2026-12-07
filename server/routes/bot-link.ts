@@ -232,7 +232,7 @@ export function createBotLinkRoutes(deps: BotLinkRouteDeps): RouteHandler {
     // Security: the place that answers is the Cloud the app read at that address, or nothing of it is kept.
     if (place.data.id !== cloud.id) { await giveBack(); return json(res, 502, { error: "Another place answered at My Cloud's address, so this server did not link it." }); }
     if (known && link.targetOf(known.peer)?.origin !== where) await endHere([known.peer]);
-    const refused = link.turnOn({ self: { id: deps.environmentId, name: called }, origin: where, token: issued, peer: place.data, kind: "cloud", ...(account ? { account } : {}) });
+    const refused = link.turnOn({ self: { id: deps.environmentId, name: called }, origin: where, token: issued, peer: place.data, kind: "cloud", dialed: true, ...(account ? { account } : {}) });
     if (refused) { await giveBack(); return json(res, 409, { error: refused }); }
     deps.turnedOn?.();
     asks.of(peerKey(place.data.id))?.start();

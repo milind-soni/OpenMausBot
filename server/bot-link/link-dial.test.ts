@@ -1,7 +1,7 @@
 // A server of the person's own links My Cloud itself, with a one-time pairing the owner's app got there
 // (server/routes/bot-link.ts DIAL_PATH and the pairing's `invite`): real links, routes and dialers over HTTP on this
 // machine, as in multi-link.test.ts. Only the sign-ins are stand-ins, one per kind of session.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -234,6 +234,9 @@ describe("a server links My Cloud when its owner's app asks", () => {
     expect(JSON.stringify(on.body)).not.toMatch(/link-cloud-|invite-/u);
     expect(cloud.link.kindOfLinked(peerKey(server.self.id))).toBe("server");
     expect(server.link.kindOfLinked(peerKey(cloud.self.id))).toBe("cloud");
+    // Kept as a link its owner's app had it make, so what it sends is held to the owner's own work (owner-lineage.ts).
+    expect(server.link.dials()).toEqual([expect.objectContaining({ cloud: true, dialed: true })]);
+    expect(JSON.parse(readFileSync(join(server.dir, "bot-link.json"), "utf8"))).toMatchObject({ role: "dialer", dialed: true });
     // The pairing is spent; only the link's own sign-in lives at the Cloud.
     expect(cloud.live()).toEqual([expect.stringMatching(/^link-/u)]);
     await until(() => server.link.online(peerKey(cloud.self.id)) && server.link.linked().some((one) => one.bot.id === "cloud-bot"), "the server hears the Cloud");

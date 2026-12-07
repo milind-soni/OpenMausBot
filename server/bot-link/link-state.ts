@@ -32,6 +32,8 @@ const ownLink = z.object({
   sleeps: z.boolean().optional(),
   /** Its address is this computer's end of an SSH tunnel. */
   via: z.literal("tunnel").optional(),
+  /** On a server: its owner's app had it link My Cloud itself (server/routes/bot-link.ts DIAL_PATH). */
+  dialed: z.literal(true).optional(),
 });
 /** `environmentId`: the identity that place had when it was linked; it is never linked as another. */
 const linkSchema = peerSchema.extend(ownLink.shape).extend({ kind: placeKind, environmentId: z.string() });
@@ -45,6 +47,8 @@ export const stateSchema = z.object({
   origin: z.string().optional(), token: z.string().optional(), account: z.string().optional(),
   /** dialer: the Cloud is on a plan that sleeps, so it is asked only when it is known awake or there is work for it. */
   sleeps: z.boolean().optional(),
+  /** dialer, on a server: its owner's app had it link that Cloud itself. */
+  dialed: z.literal(true).optional(),
   peers: z.record(z.string(), peerSchema),
   /** Another place's thread names, each with the thread here its work runs in. */
   threads: z.record(z.string(), z.object({ threadId: z.string(), at: z.number() })),
@@ -69,9 +73,9 @@ export function readState(raw: unknown): LinkState | null {
   if (!parsed.success) return null;
   const { links = {}, ...first } = parsed.data;
   const peers: Record<string, Peer> = { ...first.peers };
-  for (const [key, { role: side, origin, token, account, sleeps, via, environmentId, ...known }] of Object.entries(links)) {
+  for (const [key, { role: side, origin, token, account, sleeps, via, dialed, environmentId, ...known }] of Object.entries(links)) {
     if (peers[key] || environmentId !== known.place.id) continue;
-    peers[key] = { ...known, link: { role: side, ...(origin ? { origin } : {}), ...(token ? { token } : {}), ...(account ? { account } : {}), ...(sleeps ? { sleeps } : {}), ...(via ? { via } : {}) } };
+    peers[key] = { ...known, link: { role: side, ...(origin ? { origin } : {}), ...(token ? { token } : {}), ...(account ? { account } : {}), ...(sleeps ? { sleeps } : {}), ...(via ? { via } : {}), ...(dialed ? { dialed } : {}) } };
   }
   return { ...first, peers };
 }
