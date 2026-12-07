@@ -45,6 +45,9 @@ function setup(over: Partial<PlaceInboxDeps> = {}, dataDir = mkdtempSync(join(tm
       said.set(threadId, [...(said.get(threadId) ?? []), posted]);
       return posted;
     },
+    patchMessage: (threadId: string, id: string, patch: Partial<Said>) => {
+      said.set(threadId, (said.get(threadId) ?? []).map((one) => (one.id === id ? { ...one, ...patch } : one)));
+    },
     patchTask: () => undefined, patchGroup: () => undefined,
     messagesFor: (threadId: string) => said.get(threadId) ?? [],
     newestMessageId: (threadId: string) => said.get(threadId)?.at(-1)?.id,
@@ -268,6 +271,20 @@ describe("the inbox of a place that is no team's", () => {
     f.ask("eli-main", "auto", { autoApplied: true });
     f.ask("eli-main", "answered", { answered: "allow" });
     expect(f.inbox.view(OWNER).rows).toEqual([]);
+  });
+
+  it("lets Done settle a routine's question asked in words, and nothing that asks on a card", () => {
+    const waits: Array<PersonWait & { threadId: string }> = [];
+    const f = setup({ waiting: () => waits });
+    const signIn = { url: "https://shop.test", site: "shop.test", place: "browser" };
+    f.said.set("eli-main", [
+      { id: "rq", at: 10, role: "bot", kind: "text", text: "No new meetings.", automation: { routineId: "r1", runId: "run1", needsYou: true } } as never,
+      { id: "si", at: 11, role: "bot", kind: "signin", signIn } as never,
+    ]);
+    waits.push({ kind: "question", messageId: "rq", at: 10, label: "Anything to add?", threadId: "eli-main" }, { kind: "sign-in", messageId: "si", at: 11, label: "shop.test", threadId: "eli-main" });
+    expect(f.inbox.markDone(OWNER, "si"), "a sign-in is settled by signing in").toBe("an ask");
+    expect(f.inbox.markDone(OWNER, "rq")).toBe("done");
+    expect((f.said.get("eli-main")![0] as { automation?: unknown }).automation, "the report no longer asks").toEqual({ routineId: "r1", runId: "run1" });
   });
 
   it("lists a password, a sign-in and an app to connect the person's conversation rests on, each with the chat's own card", () => {
