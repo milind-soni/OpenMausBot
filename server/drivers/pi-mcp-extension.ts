@@ -12,6 +12,7 @@ import { REMOTE_MCP_STARTUP_MS } from "../mcp-http.ts";
 import { modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { mcpContentToPiContent, type PiToolContent } from "../mcp-tool-content.ts";
 import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
+import { tryCreateDirectPiMcp, type PiMcpClient } from "./pi-direct-mcp.ts";
 
 interface McpServerDef {
   command: string;
@@ -630,7 +631,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   const identities = new Map<string, ToolIdentity>();
   const directoryTools = new Map<string, string>();
   let enforcementFailed = false;
-  const clients: StdioMcp[] = [];
+  const clients: PiMcpClient[] = [];
   const serverEntries = Object.entries(config.mcpServers ?? {}).filter(([name]) => scope === undefined || canUseMcpServer(scope, name));
   const searchTools = new Set<string>();
   const allowed = (name: string) => scope === undefined || searchTools.has(name) || (directoryTools.has(name)
@@ -710,9 +711,9 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   const mounts = await Promise.all(
     serverEntries.map(async ([serverName, def]) => {
       if (!def || typeof def.command !== "string" || !def.command.trim()) return { serverName };
-      let client: StdioMcp | undefined;
+      let client: PiMcpClient | undefined;
       try {
-        client = new StdioMcp(def);
+        client = tryCreateDirectPiMcp(def, truncateToolText) ?? new StdioMcp(def);
         await client.init(true);
         return { serverName, def, client, tools: await client.listTools() };
       } catch (err) {
@@ -724,7 +725,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
     }),
   );
 
-  type Mounted = { serverName: string; def: McpServerDef; client: StdioMcp };
+  type Mounted = { serverName: string; def: McpServerDef; client: PiMcpClient };
   const run = async (mount: Mounted, toolName: string, params: unknown, target: string | undefined, input: unknown, signal: AbortSignal | undefined, ctx: PiToolContext) => {
     const { serverName, def, client } = mount;
     if (scope !== undefined && (enforcementFailed || (target !== undefined && !allowsTool(scope, { kind: "mcp", server: serverName, name: target }, input ?? {})))) {
@@ -772,7 +773,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   const preloadSet = new Set(config.menu?.preload ?? []);
   const menu = config.menu ? planToolMenu(offered.map(({ mount, tools }) => ({ name: mount.serverName, tools: tools.map((tool) => JSON.stringify(tool).length),
     core: mount.def.scope === "custom" ? undefined : PI_CORE_SERVERS[mount.serverName] ?? (preloadSet.has(mount.serverName) ? 2 : undefined) })), config.menu) : undefined;
-  const kept = new Set<StdioMcp>();
+  const kept = new Set<PiMcpClient>();
   const searched: Array<{ mount: Mounted; tool: McpTool }> = [];
 
   for (const [index, { mount, tools }] of offered.entries()) {

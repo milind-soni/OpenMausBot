@@ -33,7 +33,7 @@ import { toolSchemaProfileFor } from "../tool-schema-profile.ts";
 import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel } from "./openai-chat-fetch.ts";
-import { createContextRoom, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { localServerTurn } from "./local-server-queue.ts";
+import { createContextRoom, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { dispatchToolBatch } from "./chat-parallel-tools.ts"; import { localServerTurn } from "./local-server-queue.ts";
 import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -780,7 +780,32 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           // A word after a refusal is the bot's later answer, not the one that stood beside the refused step.
           if (replied && toolFailed) refusedAfterReply = false;
           const screenshotParts: ChatContentPart[] = [];
-          for (const call of completion.toolCalls) {
+          const normalizeImages = (raw: ChatToolResult): ChatToolResult => {
+            if (raw.images?.length && !seesImages(turn)) { const { images: _dropped, ...rest } = raw; return { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` }; }
+            if (raw.images?.length) { try { assertImageTransport(options.apiUrl); retainImages(raw.images); } catch (error) { throw new ChatToolSessionError(asError(error).message); } }
+            return raw;
+          };
+          const recordOutcome = (call: ChatToolCall, title: string, result: ChatToolResult, skipRepeatCount: boolean, gateRefused: boolean, fatal?: Error) => {
+            const repeatNote = skipRepeatCount ? undefined : repeats?.noteAfter(call.function.name, call.function.arguments, result);
+            const text = safeText(result.text), output = preview({ ok: result.ok, result: text });
+            emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output });
+            if (!result.ok) { toolFailed = true; failedCalls.push(title); repliedBeforeFailure ||= replied; if (gateRefused) refusedAfterReply ||= replied; else unrefused += 1; }
+            messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: result.ok, result: repeatNote ? `${text}\n\n${repeatNote}` : text }) });
+            screenshotParts.push(...chatToolImages(call.id, result.images));
+            abort.signal.throwIfAborted();
+            if (fatal) throw fatal;
+            if (repeats?.stopped) { stopReason = "incomplete_action"; throw new ChatProtocolError(repeats.stopped); }
+          };
+          const activeTools = tools;
+          await dispatchToolBatch(completion.toolCalls, {
+            tools: activeTools, signal: abort.signal, safeText, preview,
+            isFullAccess: () => (turn.approvalModeNow?.() ?? turn.approvalMode) === "full",
+            isFloored: (shown, summary) => Boolean(approval.floored({ full: (turn.approvalModeNow?.() ?? turn.approvalMode) === "full", threadId: turn.threadId, botId: turn.botId, shown, summary })),
+            isRepeatRefused: (name, rawArgs) => Boolean(repeats?.refuses(name, rawArgs)),
+            onStart: (item) => emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: item.call.id, title: item.title, ...(item.inputPreview ? { input: item.inputPreview } : {}) }),
+            onImages: normalizeImages,
+            onComplete: (item, result, fatal) => recordOutcome(item.call, item.title, result, false, false, fatal),
+          }, async (call) => {
             abort.signal.throwIfAborted();
             let result: ChatToolResult;
             let started = false;
@@ -790,12 +815,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               const inputPreview = preview(args);
               if (call.function.name === ASK_USER_TOOL) {
                 if (!questionAllowed || !allowsTool(scope, { kind: "native", name: ASK_USER_TOOL })) throw new Error("Tool selection excludes this tool");
-                // A question goes before the gate: Full would auto-run an unanswered ask, Ask would show Allow/Deny.
                 const questions = parseAskQuestions(args);
                 abort.signal.throwIfAborted();
-                emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
-                  title: call.function.name, ...(inputPreview ? { input: inputPreview } : {}),
-                });
+                emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: call.function.name, ...(inputPreview ? { input: inputPreview } : {}) });
                 started = true;
                 if (!questions) {
                   denials.push(ASK_USER_TOOL);
@@ -804,43 +826,24 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                   const safeQuestions = redactAskQuestions(questions, safeText);
                   const answer = await approval.question(ASK_USER_TOOL, askQuestionSummary(safeQuestions), safeQuestions);
                   abort.signal.throwIfAborted();
-                  if (answer === null) {
-                    result = { ok: true, text: "The person did not answer this question. Do not guess an answer; ask again later or proceed without it." };
-                  } else {
-                    result = { ok: true, text: answer };
-                  }
+                  result = answer === null ? { ok: true, text: "The person did not answer this question. Do not guess an answer; ask again later or proceed without it." } : { ok: true, text: answer };
                 }
               } else {
                 const refused = repeats?.refuses(call.function.name, call.function.arguments);
                 if (refused) { skipRepeatCount = true; throw new Error(refused); }
-                tools.validate(call.function.name, args);
-                const shown = tools.view(call.function.name, args); title = shown.title;
+                activeTools.validate(call.function.name, args);
+                const shown = activeTools.view(call.function.name, args); title = shown.title;
                 const shownPreview = shown.input === args ? inputPreview : preview(shown.input);
-                // This runtime has no provider reviewer, so Full access is honoured here.
                 const full = (turn.approvalModeNow?.() ?? turn.approvalMode) === "full";
                 const floored = approval.floored({ full, threadId: turn.threadId, botId: turn.botId, shown, summary: shownPreview });
                 const asked = !floored && !full && shown.ask
                   ? await approval.askWithSource(shown.permissionTool ?? shown.title, shownPreview ?? "This tool has no arguments.", shown.grant) : undefined;
                 const allowed = !floored && (full || !shown.ask || asked?.allowed === true);
                 abort.signal.throwIfAborted();
-                emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id,
-                  title: shown.title, ...(shownPreview ? { input: shownPreview } : {}),
-                });
+                emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: shown.title, ...(shownPreview ? { input: shownPreview } : {}) });
                 started = true;
                 if (allowed) {
-                  result = await tools.execute(call.function.name, args, abort.signal);
-                  if (result.images?.length && !seesImages(turn)) {
-                    const { images: _dropped, ...rest } = result;
-                    result = { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` };
-                  }
-                  if (result.images?.length) {
-                    try {
-                      assertImageTransport(options.apiUrl);
-                      retainImages(result.images);
-                    } catch (error) {
-                      throw new ChatToolSessionError(asError(error).message);
-                    }
-                  }
+                  result = normalizeImages(await activeTools.execute(call.function.name, args, abort.signal));
                 } else {
                   denials.push(shown.title); gateRefused = Boolean(floored) || asked?.source === "user";
                   result = { ok: false, text: refusal(floored, (message) => emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message })) };
@@ -848,8 +851,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               }
             } catch (error) {
               if (error instanceof ChatToolSessionError) fatal = error;
-              const unlisted = error instanceof UnlistedToolError || !tools.definitions.some((definition) => definition.function.name === call.function.name);
-              const limitNotices = unlisted && !limitNoticeShown ? toolLimitNotices(tools) : [];
+              const unlisted = error instanceof UnlistedToolError || !activeTools.definitions.some((definition) => definition.function.name === call.function.name);
+              const limitNotices = unlisted && !limitNoticeShown ? toolLimitNotices(activeTools) : [];
               if (limitNotices.length) limitNoticeShown = true;
               for (const message of limitNotices) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
               result = { ok: false, text: abort.signal.aborted
@@ -857,17 +860,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 : safeText(asError(error).message).slice(0, 2_000) };
             }
             if (!started) emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: call.function.name });
-            const repeatNote = skipRepeatCount ? undefined : repeats?.noteAfter(call.function.name, call.function.arguments, result);
-            const text = safeText(result.text);
-            const output = preview({ ok: result.ok, result: text });
-            emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output });
-            if (!result.ok) { toolFailed = true; failedCalls.push(title); repliedBeforeFailure ||= replied; if (gateRefused) refusedAfterReply ||= replied; else unrefused += 1; }
-            messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: result.ok, result: repeatNote ? `${text}\n\n${repeatNote}` : text }) });
-            screenshotParts.push(...chatToolImages(call.id, result.images));
-            abort.signal.throwIfAborted();
-            if (fatal) throw fatal;
-            if (repeats?.stopped) { stopReason = "incomplete_action"; throw new ChatProtocolError(repeats.stopped); }
-          }
+            recordOutcome(call, title, result, skipRepeatCount, gateRefused, fatal);
+          });
           if (screenshotParts.length) messages.push({ role: "user", content: screenshotParts });
         }
       } catch (value) {
