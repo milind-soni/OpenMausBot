@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAc
 import type { PointedItem } from "../../shared/file-comment.js";
 import type { FollowUp } from "../../shared/follow-up.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
+import { optimisticMessageId } from "../state/optimistic-send.js";
 
 const KEY = "omb-drafts";
 const ATTACHMENTS_KEY = "omb-draft-attachments";
@@ -430,6 +431,17 @@ export function addCitationToDraft(id: string, citation: Attachment, send: boole
   if (send) requestDraftSend(id);
 }
 
+const placeKeepingSends = new Set<string>();
+
+/** A send from the Cite card leaves the reader where they were, instead of taking the conversation to its end. */
+export function keepReadingPlaceFor(sendId: string): void {
+  placeKeepingSends.add(optimisticMessageId(sendId));
+}
+
+export function keepsReadingPlace(messageId: string | undefined): boolean {
+  return messageId !== undefined && placeKeepingSends.has(messageId);
+}
+
 /** Asks the composer showing this draft to send it, for a send started outside the message box (the Cite card). */
 function requestDraftSend(id: string): void {
   if (!sendRequestListeners.get(id)?.size) return;
@@ -463,7 +475,7 @@ function subscribeToSendRequests(id: string, listener: () => void): () => void {
 
 /** Sends the draft when the Cite card asks, from an effect: it runs after the render that holds what the card added.
  *  A request made while the composer can't send (an upload still running) waits until `ready`. */
-export function useSendOnRequest(id: string, send: () => void, ready: boolean): void {
+export function useSendOnRequest(id: string, send: (fromCiteCard: true) => void, ready: boolean): void {
   const subscribe = useCallback(
     (listener: () => void) => subscribeToSendRequests(id, listener),
     [id],
@@ -471,7 +483,7 @@ export function useSendOnRequest(id: string, send: () => void, ready: boolean): 
   const snapshot = useCallback(() => sendRequests.has(id), [id]);
   const requested = useSyncExternalStore(subscribe, snapshot, () => false);
   useEffect(() => {
-    if (requested && ready && takeDraftSendRequest(id)) send();
+    if (requested && ready && takeDraftSendRequest(id)) send(true);
   }, [requested, ready, id]);
 }
 

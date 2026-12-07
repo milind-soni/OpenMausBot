@@ -34,7 +34,7 @@ import {
   restoredRequestText,
   useComposerDraft,
   useComposerChannelMode,
-  useDraftAttachmentPending, useSendOnRequest,
+  useDraftAttachmentPending, useSendOnRequest, keepReadingPlaceFor,
   useFailedComposerSends,
   type ComposerSendSnapshot,
   type FailedComposerSend,
@@ -574,7 +574,7 @@ export function Composer({
       dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...retry });
     }
   };
-  const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
+  const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false) => {
     if (locked || attachmentPending) return;
     if (threadCommand && !freshPrompt) { setDismissedSlashAt(slash?.start ?? 0); runThreadCommand(); return; }
     if (fork.command || side.command) {
@@ -608,6 +608,7 @@ export function Composer({
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
     if (group) {
+      if (fromCiteCard) keepReadingPlaceFor(sentDraft.sendId);
       const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId, { files: false });
       (onSendGroup ?? dispatch)({
         type: "sendGroup",
@@ -629,6 +630,7 @@ export function Composer({
         ...sentDraft, ...(pointed ? { pointed, commentIds: points!.commentIds } : {}),
         sendId: restoredSendId(sentDraftId) === undefined ? sentDraft.sendId : restoredSendIdFor(sentDraftId, points?.commentIds ?? []) ?? randomUuid(),
       };
+      if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
@@ -642,7 +644,7 @@ export function Composer({
     setChannelMode("chat");
   };
 
-  useSendOnRequest(draftId, send, !locked && !attachmentPending);
+  useSendOnRequest(draftId, (fromCiteCard) => send(followUpFor(false), fromCiteCard), !locked && !attachmentPending);
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const pastedFiles = clipboardFilesToAttach(e.clipboardData); if (placed && (pastedFiles.length || clipboardHasImages(e.clipboardData))) { e.preventDefault(); filesThere(); return; }
     if (pastedFiles.length > 0) {

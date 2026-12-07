@@ -13,6 +13,7 @@ import {
 } from "react";
 import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, haltBottomChase, useBottomFollowResize } from "@/lib/bottom-follow";
 import { afterPaint } from "@/lib/after-paint";
+import { keepsReadingPlace } from "@/lib/drafts";
 import { useFocusMessage } from "@/lib/focus-message";
 import { settleNearScreen } from "@/lib/on-screen";
 import {
@@ -302,9 +303,10 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   }, [noteLeftEnd, smoothFollow]);
   useBottomFollowResize(scrollRef, transcriptRef, transcriptShown ? transcriptKey : null, onTranscriptResize);
 
-  // The person sent a message: whatever they were reading, the conversation follows its end again.
+  // The person sent a message: whatever they were reading, the conversation follows its end again, unless they sent it
+  // from the Cite card while reading an older message.
   const newestId = messages.at(-1)?.id;
-  const sentLast = Boolean(newestId?.startsWith("optimistic-"));
+  const sentLast = Boolean(newestId?.startsWith("optimistic-")) && !keepsReadingPlace(newestId);
   useLayoutEffect(() => {
     if (sentLast) setBottomFollow(true);
   }, [newestId, sentLast, setBottomFollow]);
