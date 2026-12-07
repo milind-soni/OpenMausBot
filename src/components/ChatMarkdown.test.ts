@@ -73,6 +73,36 @@ describe("soft line breaks", () => {
   });
 });
 
+describe("ordered list start", () => {
+  const starts = (html: string) => (html.match(/<ol\b[^>]*>/g) ?? []).map((tag) => /start="(-?\d+)"/.exec(tag)?.[1] ?? "1");
+
+  it("keeps each list's start when a paragraph separates the items", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: [
+        "1. First principle",
+        "",
+        "Explanation for the first principle.",
+        "",
+        "2. Second principle",
+        "",
+        "Explanation for the second principle.",
+        "",
+        "3. Third principle",
+      ].join("\n"),
+    }));
+    expect(html).toMatch(/<ol\b[^>]*\bstart="2"/);
+    expect(html).toMatch(/<ol\b[^>]*\bstart="3"/);
+    expect(starts(html)).toEqual(["1", "2", "3"]);
+    expect(html).toContain("Explanation for the first principle.");
+    expect(html).toContain("Explanation for the second principle.");
+  });
+
+  it("keeps the start of one list that begins above 1", () => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text: "7. seven\n8. eight\n9. nine" }));
+    expect(starts(html)).toEqual(["7"]);
+  });
+});
+
 describe("spoilers", () => {
   it("hides only double-tilde spans, not text between ranges written with a single tilde", () => {
     const ranges = renderToStaticMarkup(createElement(ChatMarkdown, { text: "Episodes 77~82 first, then 77~80." }));
