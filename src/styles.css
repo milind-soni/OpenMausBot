@@ -2640,16 +2640,15 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   from { clip-path: inset(0 100% 0 0 round 999px); }
 }
 /* "Thinking…" label sheen while the model reasons. The band crosses the phrase while the brighter copy inside it
-   crosses back, so the letters hold still and only the light moves. It moves by transform, in a dozen steps, and
-   rests between sweeps: a smooth sweep (or a background-position one) draws the whole page every display frame for
-   as long as a turn runs. */
+   crosses back, so the letters hold still and only the light moves, then it rests until the next sweep. Both layers
+   are promoted and move by transform alone, so Chromium sweeps them on the compositor without painting them again. */
 @keyframes sheen-band {
-  from { transform: translateX(-70%); animation-timing-function: steps(12, jump-none); }
-  35%, to { transform: translateX(70%); }
+  from { transform: translateX(-70%); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+  45%, to { transform: translateX(70%); }
 }
 @keyframes sheen-letters {
-  from { transform: translateX(70%); animation-timing-function: steps(12, jump-none); }
-  35%, to { transform: translateX(-70%); }
+  from { transform: translateX(70%); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+  45%, to { transform: translateX(-70%); }
 }
 @keyframes reduced-loader-pulse {
   0%, 100% { opacity: 0.45; }
@@ -2685,6 +2684,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
   mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
   animation: sheen-band var(--sheen-period) linear var(--sheen-delay) infinite;
+  will-change: transform;
 }
 .thinking-sheen > span::before {
   content: attr(data-text) / "";
@@ -2695,6 +2695,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   text-overflow: ellipsis;
   color: var(--color-ink);
   animation: sheen-letters var(--sheen-period) linear var(--sheen-delay) infinite;
+  will-change: transform;
 }
 /* Simple mode's typing row is quieter: the sheen runs from tertiary ink up to secondary. */
 .turn-phrase-quiet .thinking-shimmer { color: var(--color-ink-tertiary); }
