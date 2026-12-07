@@ -3,6 +3,7 @@ import { api, ApiError, retryRequest, snapshotArrays } from "./api"; import { se
 import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
 import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { readChatSnapshot } from "./chat-snapshot";
+import { dropFirstSnapshot, firstSnapshotCursor } from "./first-snapshot";
 import { appendPeripheralUpdate, peripheralUpdate } from "./peripheral-snapshot";
 import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
@@ -3014,7 +3015,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       return hydrationPromise;
     };
-    const hydrationFallback = setTimeout(hydrate, 1_000);
+    let hydrationFallback: ReturnType<typeof setTimeout> | undefined;
 
     // One read per conversation at a time, covering its newest message (the task's updatedAt). An unread frame meanwhile
     // with a newer message asks for exactly one more once it finishes; one re-announcing what the read covers does not.
@@ -3163,23 +3164,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           break;
       }
     };
-    const stopLive = openLiveEvents({
-      onOpen: () => { forgetSharedSession(); rawDispatch({ type: "connected", value: true }); },
-      onError: () => { forgetSharedSession(); rawDispatch({ type: "connected", value: false }); },
-      onSnapshotRequired: () => {
-        forgetSharedSession(); store.flushFrames(); // the old stream's waiting frames go first, so forgetLiveTurns() below has the last word
-        clearTimeout(hydrationFallback);
-        publishMissedFrames();
-        // Frames buffered before a non-resumable stream belong to an abandoned generation, and so do the turns they named.
-        pendingFrames.splice(0);
-        forgetLiveTurns();
-        return hydrate();
-      },
-      onFrame: placeFrames((frame) => { // a bot open in place feeds the store the same way (src/lib/place-chat.ts)
-        publishLiveFrame(frame as ServerFrame);
-        const queued = withoutScreenPixels(frame as ServerFrame); // the store reads only a screen frame's botId
-        if (hydrated) store.enqueueFrame(queued, frame.kind === "live.call"); else pendingFrames.push(queued);
-      }),
+    let stopLive = () => {};
+    const openLive = (since: string | null) => {
+      if (!alive) return;
+      if (since === null) hydrationFallback = setTimeout(hydrate, 1_000);
+      stopLive = openLiveEvents({
+        ...(since === null ? {} : { since }),
+        onOpen: () => { forgetSharedSession(); rawDispatch({ type: "connected", value: true }); },
+        onError: () => { forgetSharedSession(); rawDispatch({ type: "connected", value: false }); },
+        onSnapshotRequired: () => {
+          forgetSharedSession(); store.flushFrames(); // the old stream's waiting frames go first, so forgetLiveTurns() below has the last word
+          clearTimeout(hydrationFallback);
+          publishMissedFrames();
+          // Frames buffered before a non-resumable stream belong to an abandoned generation, and so do the turns they named.
+          pendingFrames.splice(0);
+          forgetLiveTurns();
+          return hydrate();
+        },
+        onFrame: placeFrames((frame) => { // a bot open in place feeds the store the same way (src/lib/place-chat.ts)
+          publishLiveFrame(frame as ServerFrame);
+          const queued = withoutScreenPixels(frame as ServerFrame); // the store reads only a screen frame's botId
+          if (hydrated) store.enqueueFrame(queued, frame.kind === "live.call"); else pendingFrames.push(queued);
+        }),
+      });
+    };
+    const startedCursor = firstSnapshotCursor();
+    if (!startedCursor) openLive(null);
+    else void startedCursor.then(async (cursor) => {
+      if (!alive) return;
+      if (cursor === null) dropFirstSnapshot();
+      openLive(cursor !== null && await hydrate() ? cursor : null);
     });
     return () => {
       alive = false;
