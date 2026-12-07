@@ -216,10 +216,11 @@ export function createCacheKeepWarm(deps: KeepWarmDeps) {
     },
 
     cancelThread(threadId: string): void {
+      const w = windows.get(threadId);
+      if (!w) return;
       stoppedWhy.delete(threadId);
       lastPing.delete(threadId);
-      const w = windows.get(threadId);
-      if (w) end(w, null);
+      end(w, null);
     },
 
     cancelBot(botId: string): void {
