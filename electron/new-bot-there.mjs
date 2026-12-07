@@ -57,11 +57,14 @@ export function createNewBotThere({ open, shown, send, waking = () => false, lat
 }
 
 /** The channel this computer's page asks through (`guard`: this computer's own page in the main window). Only a saved
- * place `makesThere` allows, by main's own record of it. */
-export function installNewBotThere({ ipcMain, guard, saved, cloudOrigin, there, t }) {
-  ipcMain.handle("environments:new-bot-there", guard("environments:new-bot-there", (_event, id) => {
+ * place `makesThere` allows, by main's own record of it. `inPlace(entry)`: `{ place }` when the page makes the bot on
+ * that server itself and opens it in place (places-together.mjs `newBotInPlace`), which is then answered instead of
+ * the window going there. */
+export function installNewBotThere({ ipcMain, guard, saved, cloudOrigin, there, t, inPlace = async () => null }) {
+  ipcMain.handle("environments:new-bot-there", guard("environments:new-bot-there", async (_event, id) => {
     const entry = saved().find((candidate) => candidate.id === (typeof id === "string" ? id : ""));
     if (!entry || !makesThere(entry, cloudOrigin())) throw new Error(t("native.places.noLongerHere"));
-    return there.ask(entry);
+    const here = handSaved(entry) ? await Promise.resolve().then(() => inPlace(entry)).catch(() => null) : null;
+    return here ?? there.ask(entry);
   }));
 }

@@ -287,6 +287,18 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
   return {
     on,
     look,
+    /** Asks every place now, outside the minute's pacing, after any read under way: a bot was just made at one. */
+    async again() {
+      if (!on() || !self) return;
+      sameScope();
+      load();
+      if (reading) await reading;
+      askedAt = now();
+      const mine = epoch;
+      const work = readAll().catch((error) => log(`own places: ${error?.message ?? error}`)).finally(() => { if (mine === epoch && reading === work) reading = null; });
+      reading = work;
+      await work;
+    },
     /** The places as a page draws them, in the saved order; null while off. Never an address or a saved entry's id. */
     places() {
       if (!on() || !self) return null;
