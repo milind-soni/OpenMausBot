@@ -14,6 +14,7 @@ const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
 const PORT = workerPort(19300, 10_000);
 const BASE = `http://127.0.0.1:${PORT}`;
+const CAPABILITY_KEY = "prepared-threads-fixture-capability";
 const posixOnly = describe.skipIf(process.platform === "win32");
 
 posixOnly("a blank chat's conversation made ahead of its first message", () => {
@@ -33,7 +34,7 @@ posixOnly("a blank chat's conversation made ahead of its first message", () => {
     stderr = "";
     child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
       cwd: join(SERVER_DIR, ".."),
-      env: { ...(process.env.PATH ? { PATH: process.env.PATH } : {}), HOME: home, USERPROFILE: home, OMB_PORT: String(PORT) },
+      env: { ...(process.env.PATH ? { PATH: process.env.PATH } : {}), HOME: home, USERPROFILE: home, OMB_PORT: String(PORT), OMB_TEST_INTERNAL_CAPABILITY_KEY: CAPABILITY_KEY },
       stdio: ["ignore", "pipe", "pipe"],
     });
     child.stderr!.on("data", (c) => (stderr += c));
@@ -102,6 +103,25 @@ posixOnly("a blank chat's conversation made ahead of its first message", () => {
     const sent = await api("POST", `/api/bots/${bot.id}/tasks`, { sendId: key, projectId: folder.id });
     expect(sent.status).toBe(200);
     expect(sent.body.task.threadId).toBe(ahead);
+  });
+
+  it("is not in the bot's own list_threads, and the bot cannot post into it", async () => {
+    const bot = (await api("POST", "/api/bots")).body.bot;
+    const ahead = (await api("POST", `/api/bots/${bot.id}/tasks`, { sendId: randomUUID(), select: false, prepare: true })).body.prepared;
+    const minted = await fetch(`${BASE}/api/testing/internal-capability`, {
+      method: "POST", headers: { "content-type": "application/json", "x-openmausbot-test-capability": CAPABILITY_KEY },
+      body: JSON.stringify({ botId: bot.id, threadId: bot.threadId, kind: "agents" }),
+    });
+    expect(minted.status).toBe(201);
+    const headers = { authorization: `Bearer ${((await minted.json()) as { token: string }).token}`, "content-type": "application/json" };
+    const threads = await fetch(`${BASE}/api/internal/threads`, { headers });
+    const listedByBot = (await threads.json()) as { threads: Array<{ threadId: string }> };
+    expect(threads.status, JSON.stringify(listedByBot)).toBe(200);
+    expect(listedByBot.threads.map((row) => row.threadId)).toContain(bot.threadId);
+    expect(listedByBot.threads.map((row) => row.threadId)).not.toContain(ahead);
+    const posted = await fetch(`${BASE}/api/internal/post-to-thread`, { method: "POST", headers,
+      body: JSON.stringify({ fromBotId: bot.id, fromThreadId: bot.threadId, toThreadId: ahead, message: "hello" }) });
+    expect(posted.status).toBe(404);
   });
 
   it("is removed when the blank chat closes unused, and refuses a prepare without a key", async () => {
