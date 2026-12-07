@@ -43,10 +43,10 @@ it("hands work from Main to a coordinator, whose own worker asks it back in plac
       { key: "root-report", match: [SETTLED, rootText], reply: final },
       { key: "coord-report", match: [SETTLED, leafReport], reply: coordReport },
       { key: "coord-answers", match: [question, "answers \""], captureTurn: { leaf: "answers \"([^\"]+)\"" },
-        steps: [{ tool: "coordinate_bots", arguments: { bot_ids: [bot.id], message: answer, answers: "{{leaf}}" } }], reply: "Answered the rate check." },
+        steps: [{ tool: "coordinate_bots", arguments: { bot_ids: ["Books"], message: answer, answers: "{{leaf}}" } }], reply: "Answered the rate check." },
       { key: "leaf-resumed", match: [answer], reply: leafReport },
       { key: "leaf", match: [leafText], steps: [open("Deeper", "Open one more.", true), { tool: "coordinate_bots", arguments: { bot_ids: [bot.id], message: "x" }, expectError: true }],
-        reply: `NEEDS INPUT: ${question}\nDefault: United Kingdom.` },
+        reply: `The ledger has no country column, so I can't pick the rate.\n\nNEEDS INPUT: ${question}\n\nWhat I found:\n- The ledger lists amounts in USD only.\n\nDefault: United Kingdom.` },
       { key: "coord", match: [coordText], steps: [open("Rate check", leafText)], reply: "Commissioned the rate check." },
       { key: "root", match: [rootText], steps: [open("Settlement dates", coordText)], reply: "Settlement dates are being checked." },
     ] } }));

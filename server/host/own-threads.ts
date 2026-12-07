@@ -42,6 +42,17 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
   const tier = (selection: ModelSelection, threadId: string | undefined): string | null => threadId === undefined || !deps.tier ? null : deps.tier(threadId, selection);
   const refusal = (selection: ModelSelection, bot: BotRecord, threadId?: string): string | null =>
     deps.proposalRefusal(selection, bot) ?? tier(selection, threadId) ?? cannotRun(selection, bot);
+  /** `thread` is a report-back thread `botId` opened from `fromThreadId`: its opener may steer it or send it follow-ups. */
+  const steersOwn = (thread: string, botId: string, fromThreadId: string): boolean => {
+    const openedBy = thread === "new" || thread === "standing" ? undefined : store.taskByThread(botId, thread)?.openedBy;
+    return openedBy?.botId === botId && openedBy.threadId === fromThreadId && openedBy.kind === undefined && !openedBy.roomLane;
+  };
+  /** `answers` names a question one of `botId`'s own threads waits on: with steersOwn, the only messages a bot may address to itself. */
+  const answersOwn = (answers: string | undefined, botId: string): boolean => {
+    const asked = answers === undefined ? undefined : deps.node(answers);
+    const requester = asked?.parentId === undefined ? undefined : deps.node(asked.parentId);
+    return Boolean(asked && requester && requester.botId === botId && own(requester, asked));
+  };
   return {
     own,
     refusal,
@@ -51,16 +62,16 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
       const reason = chosen && cannotRun(chosen, bot);
       return reason ? `${reason} Nothing ran on another model in its place; open it again on a model list_models offers.` : null;
     },
-    /** `thread` is a report-back thread `botId` opened from `fromThreadId`: its opener may steer it or send it follow-ups. */
-    steersOwn(thread: string, botId: string, fromThreadId: string): boolean {
-      const openedBy = thread === "new" || thread === "standing" ? undefined : store.taskByThread(botId, thread)?.openedBy;
-      return openedBy?.botId === botId && openedBy.threadId === fromThreadId && openedBy.kind === undefined && !openedBy.roomLane;
-    },
-    /** `answers` names a question one of `botId`'s own threads waits on: with steersOwn, the only messages a bot may address to itself. */
-    answersOwn(answers: string | undefined, botId: string): boolean {
-      const asked = answers === undefined ? undefined : deps.node(answers);
-      const requester = asked?.parentId === undefined ? undefined : deps.node(asked.parentId);
-      return Boolean(asked && requester && requester.botId === botId && own(requester, asked));
+    steersOwn,
+    answersOwn,
+    /** A coordinate_bots call that answers or steers one of `botId`'s own threads, with bot_ids naming the bot the ways a
+     * model names it: its id, 8 or more of the id's first characters, its name, or that thread's id. */
+    toOwn(call: { botIds: readonly string[]; thread: string; answers?: string }, botId: string, fromThreadId: string): boolean {
+      const named = call.botIds.map((raw) => raw.trim().replace(/^@/u, ""));
+      const steers = steersOwn(call.thread, botId, fromThreadId);
+      const self = (raw: string) => raw === botId || (raw.length >= 8 && botId.startsWith(raw))
+        || raw.toLowerCase() === store.bot(botId)?.name.toLowerCase() || (steers && raw === call.thread);
+      return named.length === 1 && self(named[0]!) && (steers || answersOwn(call.answers, botId));
     },
     levelFor,
     /** A burst child's level: the conversation it was opened from, on `selection`; "ask" where that level does not carry over. */

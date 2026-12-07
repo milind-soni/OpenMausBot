@@ -61,15 +61,15 @@ describe("a worker's role", () => {
     expect(workerRole(store, "b", "unknown")).toBeUndefined();
   });
 
-  it("lets a coordinator open and answer only its own reporting workers, and a leaf nothing", () => {
+  it("lets a coordinator open, answer and follow up only its own reporting workers, and a leaf nothing", () => {
     const open = { tool: "start_thread", self: true, reportBack: true } as const;
-    const answer = { tool: "coordinate_bots", answersOwn: true } as const;
-    expect(workerRefusal(undefined, true, { tool: "coordinate_bots", answersOwn: false })).toBeUndefined();
+    const answer = { tool: "coordinate_bots", toOwnWorker: true } as const;
+    expect(workerRefusal(undefined, true, { tool: "coordinate_bots", toOwnWorker: false })).toBeUndefined();
     expect(workerRefusal("coordinator", true, open)).toBeUndefined();
     expect(workerRefusal("coordinator", true, answer)).toBeUndefined();
     expect(workerRefusal("coordinator", true, { ...open, reportBack: false })).toBe(COORDINATOR_HANDS_ON_ONLY_TO_WORKERS);
     expect(workerRefusal("coordinator", true, { ...open, self: false })).toBe(COORDINATOR_HANDS_ON_ONLY_TO_WORKERS);
-    expect(workerRefusal("coordinator", true, { ...answer, answersOwn: false })).toBe(COORDINATOR_HANDS_ON_ONLY_TO_WORKERS);
+    expect(workerRefusal("coordinator", true, { ...answer, toOwnWorker: false })).toBe(COORDINATOR_HANDS_ON_ONLY_TO_WORKERS);
     expect(workerRefusal("coordinator", false, open)).toBe(WORKER_HANDS_NOTHING_ON);
     for (const call of [open, answer]) expect(workerRefusal("leaf", true, call)).toBe(WORKER_HANDS_NOTHING_ON);
   });

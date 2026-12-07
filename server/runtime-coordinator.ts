@@ -91,6 +91,23 @@ export function needsInputQuestion(text: string): string | undefined {
   return question || undefined;
 }
 
+const WORKER_ASKS = /^(?:[*_]{1,2})?needs input(?:[*_]{1,2})?\s*(?::|—)(?:[*_]{1,2})?\s*(.*)$/iu;
+const WORKER_DEFAULT = /^(?:[*_]{1,2})?default(?:[*_]{1,2})?\s*:(?:[*_]{1,2})?\s*(.+)$/iu;
+
+/** A worker's question (features.ownWorkers) as a model writes it: its last `NEEDS INPUT:` line wherever it stands in the
+ * reply, bold or not, with what it found after it, and the last `Default:` line after that. Only a worker is told to ask
+ * this way, so only a worker's reply is read like this. */
+export function workerQuestion(text: string): string | undefined {
+  const exact = needsInputQuestion(text);
+  if (exact !== undefined) return exact;
+  const lines = text.split(/\r?\n/).map((line) => line.trim());
+  const at = lines.findLastIndex((line) => WORKER_ASKS.test(line));
+  const value = at < 0 ? "" : WORKER_ASKS.exec(lines[at]!)![1]!.replace(/[*_]+$/u, "").trim();
+  if (!value || NOTHING_TO_ASK.has(value.replace(/[.!。！]+$/u, "").toLowerCase())) return undefined;
+  const fallback = lines.slice(at + 1).map((line) => WORKER_DEFAULT.exec(line)?.[1]?.trim()).filter(Boolean).at(-1);
+  return fallback ? `${value}\nDefault: ${fallback}` : value;
+}
+
 export function handoffReply(text: string): Pick<HostTurnResult, "text" | "question"> {
   return { text: text.slice(0, BRIEF_MAX), question: needsInputQuestion(text) ?? null };
 }
@@ -738,7 +755,7 @@ export class RuntimeCoordinator implements Coordinator {
     if (signal.aborted) return { kind: "failed", outcome: "stopped", text: result.text };
     if (result.cap) return { kind: "continue", text: result.text, note: result.cap.note, ...(result.cap.handoffPath ? { handoffPath: result.cap.handoffPath } : {}), ...evidence(result) };
     if (result.cards) return { kind: "needs_input", question: result.cards.question, cards: result.cards.ids, ...evidence(result) };
-    const question = root ? undefined : handoffQuestion(result);
+    const question = root ? undefined : handoffQuestion(result) ?? (result.requesterDecides ? workerQuestion(result.text) : undefined);
     if (!root && a.origin.kind === "person" && result.approvalAsk && !result.stalled && question === undefined) return { kind: "needs_input", question: result.approvalAsk, ...evidence(result) };
     if (!result.ok) return { kind: "failed", outcome: result.stalled ? "stalled" : "provider_error", text: result.text, ...(result.failure ? { failure: result.failure } : {}), ...evidence(result) };
     if (question === undefined) return { kind: "completed", text: result.text, ...(await this.statusOnly(a, parent, input.turn, result, signal) ? { statusOnly: true } : {}), ...evidence(result) };

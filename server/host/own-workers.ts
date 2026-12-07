@@ -49,16 +49,16 @@ export function workerRole(store: Pick<Store, "taskByThread">, botId: string, th
 export const WORKER_HANDS_NOTHING_ON = "You are a worker on your own brief: open no thread and hand nothing on. Do the brief here and put anything else it needs in your report.";
 
 /** What a coordinator that tries to hand work to anyone but its own workers is told. */
-export const COORDINATOR_HANDS_ON_ONLY_TO_WORKERS = "You are a coordinator: open your own workers with start_thread and report_back, and answer their questions with coordinate_bots answers. Hand nothing else on.";
+export const COORDINATOR_HANDS_ON_ONLY_TO_WORKERS = "You are a coordinator: open your own workers with start_thread and report_back, and answer them or send them follow-ups with coordinate_bots on their thread. Hand nothing else on.";
 
-type WorkerCall = { tool: "start_thread"; self: boolean; reportBack: boolean } | { tool: "coordinate_bots"; answersOwn: boolean };
+type WorkerCall = { tool: "start_thread"; self: boolean; reportBack: boolean } | { tool: "coordinate_bots"; toOwnWorker: boolean };
 
 /** Why a worker may not make this call, if it may not: a leaf opens and hands on nothing, and a coordinator (only while
- * features.ownWorkers is on) opens its own reporting workers and answers their questions, nothing else. */
+ * features.ownWorkers is on) opens its own reporting workers, answers their questions and sends them follow-ups, nothing else. */
 export function workerRefusal(role: WorkerRole | undefined, enabled: boolean, call: WorkerCall): string | undefined {
   if (!role) return undefined;
   if (role === "leaf" || !enabled) return WORKER_HANDS_NOTHING_ON;
-  const own = call.tool === "start_thread" ? call.self && call.reportBack : call.answersOwn;
+  const own = call.tool === "start_thread" ? call.self && call.reportBack : call.toOwnWorker;
   return own ? undefined : COORDINATOR_HANDS_ON_ONLY_TO_WORKERS;
 }
 

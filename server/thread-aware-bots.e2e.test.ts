@@ -502,8 +502,8 @@ describe("start_thread on another model, reporting back", () => {
       const handOn = await api("POST", "/api/internal/coordinate-bots", { botIds: [pm.id], message: "Get a second opinion on the addendum." }, workerToken);
       const unreported = await api("POST", "/api/internal/threads", { title: "Addendum", message: "Review it." }, workerToken);
       expect([handOn, unreported].map((response) => [response.status, response.body.error])).toEqual([
-        [403, "You are a coordinator: open your own workers with start_thread and report_back, and answer their questions with coordinate_bots answers. Hand nothing else on."],
-        [403, "You are a coordinator: open your own workers with start_thread and report_back, and answer their questions with coordinate_bots answers. Hand nothing else on."],
+        [403, "You are a coordinator: open your own workers with start_thread and report_back, and answer them or send them follow-ups with coordinate_bots on their thread. Hand nothing else on."],
+        [403, "You are a coordinator: open your own workers with start_thread and report_back, and answer them or send them follow-ups with coordinate_bots on their thread. Hand nothing else on."],
       ]);
       expect(statuses()).toEqual(["running", "running"]);
       release("own-w-logs");
