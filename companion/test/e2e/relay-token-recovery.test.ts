@@ -12,7 +12,7 @@ class ControlSocket {
   onmessage?: (event: { data: string }) => void;
   onclose?: (event: { code: number; reason: string }) => void;
 
-  constructor(readonly url: string) { ControlSocket.sockets.push(this); }
+  constructor() { ControlSocket.sockets.push(this); }
   send(data: string): void { this.sent.push(data); }
   close(code: number): void { this.closed.push(code); }
   message(data: unknown): void { this.onmessage?.({ data: JSON.stringify(data) }); }
