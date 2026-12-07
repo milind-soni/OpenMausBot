@@ -294,7 +294,9 @@ export function createMeetings(deps: MeetingDeps) {
         const said = error instanceof Error ? error.message : String(error);
         return end(record, "speech_unavailable", speech.kind === "relay" ? `${said} ${LOCAL_OFFER}` : said);
       }
+      if (isEnded(record)) return;
       const computer = await deps.computerFor(record);
+      if (isEnded(record)) return;
       if ("error" in computer) return end(record, "join_failed", computer.error);
       record.boxId = computer.boxId;
       save();

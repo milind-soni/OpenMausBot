@@ -49,6 +49,22 @@ export function routineThreadModel(routine: Pick<Routine, "botId" | "modelSelect
   return routine?.modelSelection && keepsPermissions(checks, routine.botId, routine.modelSelection) ? routine.modelSelection : undefined;
 }
 
+/** What a routine's next run works on, for checks made before it starts: a run that continues its trigger's conversation
+ * keeps that thread's model; any other opens on its own model unless turn start gives that way to the bot's (undefined: the bot's). */
+export function routineRunModel(routine: Pick<Routine, "id" | "botId" | "modelSelection" | "target" | "sameConversation">,
+  checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk"> & {
+    continued(routine: Pick<Routine, "id" | "botId">): string | null;
+    threadModel(botId: string, threadId: string): ModelSelection | undefined;
+    givesWay(own: ModelSelection, botModel: ModelSelection): unknown;
+  }): ModelSelection | undefined {
+  const bot = checks.bot(routine.botId);
+  if (!bot) return undefined;
+  const thread = routine.sameConversation && routine.target === "bot" ? checks.continued(routine) : null;
+  if (thread) return checks.threadModel(routine.botId, thread);
+  const own = routineThreadModel(routine, checks);
+  return own && !checks.givesWay(own, bot.modelSelection) ? own : undefined;
+}
+
 export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const prompt = String(input.prompt ?? "").trim().slice(0, 20_000);
