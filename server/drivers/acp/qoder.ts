@@ -40,8 +40,8 @@ export function qoderSignedIn(env: Record<string, string | undefined>): boolean 
 
 const DISCOVERY: AcpDiscoveryOptions = { passthrough: AGENT_DEFAULT, exitGraceMs: 1_000 };
 
-export function resolveQoderModels(env: Record<string, string | undefined>, config: Pick<AcpConfig, "cli">): Promise<ModelCatalog> {
-  return discoverAcpModels(env, config.cli, SPAWN_ARGS, DISCOVERY);
+export function resolveQoderModels(env: Record<string, string | undefined>, config: Pick<AcpConfig, "cli">, allowEnv?: readonly string[]): Promise<ModelCatalog> {
+  return discoverAcpModels(env, config.cli, SPAWN_ARGS, { ...DISCOVERY, allowEnv });
 }
 
 /** ACP's -32000 is `auth_required`; only the sign-in refusal's own words make it one. */
@@ -76,7 +76,7 @@ const SUPPORT: AcpSupport = {
   },
   spawnArgs: () => SPAWN_ARGS,
   credentialEnv: [TOKEN_ENV],
-  resolveModels: (env, config) => resolveQoderModels(env, config),
+  resolveModels: (env, config, _instanceId, _fresh, allowEnv) => resolveQoderModels(env, config, allowEnv),
   // Every fleet has this instance: the catalog comes from the startup cache and refreshes when the engine is picked.
   resolveModelsOnCreate: false,
   selectModel: { configId: "model", agentDefault: AGENT_DEFAULT.id },

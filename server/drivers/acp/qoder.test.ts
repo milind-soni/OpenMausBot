@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
@@ -11,6 +11,13 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { assertToolScopeSupported } from "../../../shared/tool-scope-support.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
 import { classifyQoderError, QoderAgentDriver, qoderConfigDir, qoderSignedIn, resolveQoderModels } from "./qoder.ts";
+
+/** Records each spawn's bot-box request; the real spawn still runs. */
+const spawns = vi.hoisted(() => [] as Array<{ box?: unknown }>);
+vi.mock("../../procs.ts", async (original) => {
+  const procs = await original<typeof import("../../procs.ts")>();
+  return { ...procs, spawnCli: (...args: Parameters<typeof procs.spawnCli>) => { spawns.push(args[2]); return procs.spawnCli(...args); } };
+});
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-acp-cli.ts");
 const MODELS = "auto,ultimate";
@@ -97,6 +104,12 @@ describe("Qoder ACP driver", () => {
     expect(catalog.options.find((option) => option.id === "ultimate")?.variants).toEqual([
       { id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" },
     ]);
+  });
+
+  it("lets model discovery's box keep the Qoder token the engine vouches for, as a turn's box does", async () => {
+    spawns.length = 0;
+    await resolveQoderModels({ ...process.env, FAKE_ACP_MODELS: MODELS }, { cli: FAKE_CLI }, ["QODER_PERSONAL_ACCESS_TOKEN"]);
+    expect(spawns.at(-1)?.box).toEqual({ allowEnv: ["QODER_PERSONAL_ACCESS_TOKEN"] });
   });
 
   it("reads -32000 as a missing login only when Qoder says so", () => {
