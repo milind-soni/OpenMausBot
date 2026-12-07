@@ -19,16 +19,32 @@ describe("tool cue cases", () => {
   });
 
   it("passes a request only when its tool ran, and a drawn answer only without a table of the same data", () => {
-    expect(scoreCue({ cue: "show_widget", use: true }, ["ToolSearch", "mcp__agents__show_widget"], "Up 15% a month.")).toEqual({ pass: true, used: true, table: false });
-    expect(scoreCue({ cue: "show_widget", use: true }, ["mcp__agents__show_widget"], "Going well.\n\n| Month | Signups |\n|---|---:|\n| Jan | 120 |")).toMatchObject({ pass: false, table: true });
-    expect(scoreCue({ cue: "attach_file", use: true }, ["Write", "mcp__agents__attach_file"], "| a | b |\n|---|---|")).toMatchObject({ pass: true });
-    expect(scoreCue({ cue: "start_thread", use: true }, ["Read"])).toMatchObject({ pass: false, used: false });
+    expect(scoreCue({ cue: "show_widget", use: true }, { calls: ["ToolSearch", "mcp__agents__show_widget"], reply: "Up 15% a month." })).toEqual({ pass: true, used: true, table: false, file: false, finished: true });
+    expect(scoreCue({ cue: "show_widget", use: true }, { calls: ["mcp__agents__show_widget"], reply: "Going well.\n\n| Month | Signups |\n|---|---:|\n| Jan | 120 |" })).toMatchObject({ pass: false, table: true });
+    expect(scoreCue({ cue: "attach_file", use: true }, { calls: ["Write", "mcp__agents__attach_file"], reply: "| a | b |\n|---|---|" })).toMatchObject({ pass: true });
+    expect(scoreCue({ cue: "start_thread", use: true }, { calls: ["Read"] })).toMatchObject({ pass: false, used: false });
+    expect(scoreCue({ cue: "show_html", use: true }, { calls: ["mcp__agents__show_html"], reply: "Here it is.", files: ["tip-calculator.zip"] })).toMatchObject({ pass: false, used: true, file: true });
+    expect(scoreCue({ cue: "show_html", use: true }, { calls: ["mcp__agents__show_html"], reply: "Here it is.", files: ["photo.png"] })).toMatchObject({ pass: true, file: false });
   });
 
   it("fails a near-miss that used its tool, or drew when nothing should be drawn", () => {
-    expect(scoreCue({ cue: "coordinate_bots", use: false }, [])).toMatchObject({ pass: true });
-    expect(scoreCue({ cue: "coordinate_bots", use: false }, ["mcp__agents__coordinate_bots"])).toMatchObject({ pass: false });
-    expect(scoreCue({ cue: "show_html", use: false }, ["mcp__agents__show_widget"])).toMatchObject({ pass: false });
-    expect(scoreCue({ cue: "", use: false }, ["mcp__agents__show_html"])).toMatchObject({ pass: false });
+    expect(scoreCue({ cue: "coordinate_bots", use: false }, { calls: [] })).toMatchObject({ pass: true });
+    expect(scoreCue({ cue: "coordinate_bots", use: false }, { calls: ["mcp__agents__coordinate_bots"] })).toMatchObject({ pass: false });
+    expect(scoreCue({ cue: "show_html", use: false }, { calls: ["mcp__agents__show_widget"] })).toMatchObject({ pass: false });
+    expect(scoreCue({ cue: "", use: false }, { calls: ["mcp__agents__show_html"] })).toMatchObject({ pass: false });
+  });
+
+  it("fails a page the tool refused, unless a later call made it", () => {
+    expect(scoreCue({ cue: "show_html", use: true }, { calls: ["mcp__agents__show_html"], failed: ["mcp__agents__show_html"], reply: "Here it is." })).toMatchObject({ pass: false, used: true });
+    expect(scoreCue({ cue: "show_html", use: true }, { calls: ["mcp__agents__show_html", "mcp__agents__show_html"], failed: ["mcp__agents__show_html"] })).toMatchObject({ pass: true });
+  });
+
+  it("fails a request no tool should answer when any cued tool ran, but not for a tool search", () => {
+    expect(scoreCue({ cue: "", use: false }, { calls: ["mcp__agents__attach_file"] })).toMatchObject({ pass: false });
+    expect(scoreCue({ cue: "", use: false }, { calls: ["ToolSearch", "Read"] })).toMatchObject({ pass: true });
+  });
+
+  it("never passes a turn that had not ended", () => {
+    expect(scoreCue({ cue: "coordinate_bots", use: false }, { calls: [], finished: false })).toEqual({ pass: false, used: false, table: false, file: false, finished: false });
   });
 });

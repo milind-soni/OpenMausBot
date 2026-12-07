@@ -264,3 +264,32 @@ describe("TurnPresence's motion", () => {
     expect(host.querySelector(".turn-presence")).toBeNull();
   });
 });
+
+describe("TurnPresence's room", () => {
+  const tail = () => host.querySelector<HTMLElement>("[data-turn-tail]");
+
+  it("keeps the line's room while it is gone, in the same place and size, so nothing moves as it comes and goes", () => {
+    render({ visible: false, simple: true, reserve: true, className: "-mt-3" });
+    expect(host.querySelector(".turn-presence")).toBeNull();
+    expect(tail()!.getAttribute("aria-hidden")).toBe("true");
+    expect([...tail()!.classList]).toEqual(expect.arrayContaining(["h-9", "-mt-3"]));
+    expect(tail()!.childElementCount).toBe(0);
+
+    render({ visible: true, simple: true, reserve: true, className: "-mt-3" });
+    expect(tail()).toBeNull();
+    const line = host.querySelector<HTMLElement>(".turn-presence")!;
+    expect(line.classList).toContain("-mt-3");
+    expect(line.firstElementChild!.classList, "the line is as tall as the room it takes").toContain("h-9");
+
+    render({ visible: false, simple: true, reserve: true, className: "-mt-3" });
+    expect(host.querySelector(".turn-presence"), "fading out, it still holds the room").not.toBeNull();
+    act(() => void vi.advanceTimersByTime(300));
+    expect(host.querySelector(".turn-presence")).toBeNull();
+    expect([...tail()!.classList]).toEqual(expect.arrayContaining(["h-9", "-mt-3"]));
+  });
+
+  it("leaves nothing behind unless asked to keep its room", () => {
+    render({ visible: false });
+    expect(host.innerHTML).toBe("");
+  });
+});

@@ -16,7 +16,7 @@ const { cleanKey, looksLikeKey, tregVerdict } = await import("./key-save");
 beforeEach(() => {
   fixture.config = {};
   fixture.instances = [];
-  vi.stubGlobal("window", {});
+  vi.stubGlobal("window", { ogb: { platform: "linux" } });
   setLocale("en");
 });
 afterEach(() => vi.unstubAllGlobals());
