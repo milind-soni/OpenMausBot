@@ -2304,6 +2304,8 @@
   "engineSetup.antigravity.oldCli": "Antigravity CLI در {path} نسخهٔ {version} است و نسخهٔ 1.5.1 یا جدیدتر لازم است. نسخهٔ {app} را اینجا نصب کنید یا نسخهٔ خودتان را به‌روز کنید.",
   "engineSetup.installDownloading": "در حال دانلود… {done} از {total} مگابایت",
   "engineSetup.installChecking": "در حال بررسی اجرای آن…",
+  "engineCliReason.cliTestOutputLimit": "`{cli}` هنگام بررسی نسخه بیش از {kilobytes} KiB خروجی تولید کرد. آن را با --version روی سرور اجرا کنید، سپس دوباره امتحان کنید.",
+  "engineCliReason.cliTestExitError": "`{cli}` هنگام بررسی نسخه با خطای {exitCode} خارج شد. جزئیات: {detail}",
   "livesOn.on.computer": "روی این رایانه",
   "livesOn.on.cloud": "روی My Cloud",
   "livesOn.on.named": "روی {place}",
@@ -2433,5 +2435,11 @@
   "places.health.offline": "آفلاین",
   "places.health.offlineSeen": "آفلاین · آخرین بار {when} دیده شد",
   "places.health.signedOut": "از حساب خارج شده‌اید. برای ورود دوباره {name} را باز کنید.",
-  "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید."
+  "places.health.outdated": "برای نمایش ربات‌هایش در اینجا به به‌روزرسانی نیاز دارد. برای به‌روزرسانی {name} بخش دستگاه‌ها را باز کنید.",
+  "together.openThereAt": "باز کردن در صفحهٔ {place}",
+  "together.inPlace.filesAt": "برای فرستادن فایل به رباتی روی {place}، آن را در صفحهٔ {place} باز کنید: از منوی ⋯ آن در فهرست.",
+  "together.inPlace.panelAt": "تنظیمات، فایل‌ها، رایانه و هر چیز دیگرِ {name} به‌جز این گفتگو در صفحهٔ خودِ {place} است.",
+  "serverError.place.unsupportedAt": "این کار در صفحهٔ خودِ {place} انجام می‌شود. آن را از منوی ربات باز کنید.",
+  "serverError.place.offlineAt": "در حال حاضر نمی‌توان به {place} دسترسی پیدا کرد. چند لحظهٔ دیگر دوباره امتحان کنید.",
+  "serverError.place.signInAt": "این رایانه به {place} وارد نشده است. یک بار صفحهٔ {place} را باز کنید، سپس دوباره امتحان کنید."
 }
