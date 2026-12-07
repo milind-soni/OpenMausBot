@@ -406,6 +406,14 @@ describe("saveBotAttachment at Full access on a self-hosted install", () => {
     expect(readFileSync(saved.attachment.path, "utf8")).toBe("%PDF-shared");
   });
 
+  it("says only when the file came through the outside reach", async () => {
+    const inside = join(WORK, "own-notes.txt"), opened: string[] = [];
+    writeFileSync(inside, "own");
+    await saveBotAttachment({ path: inside, roots: [WORK], anyReadable, onOutsideRead: () => opened.push("inside") });
+    await saveBotAttachment({ path: old, roots: [WORK], anyReadable, onOutsideRead: () => opened.push("outside") });
+    expect(opened).toEqual(["outside"]);
+  });
+
   it("stays refused at other approval levels and for a VM turn", async () => {
     const refusal = { status: 403, code: "outside_workspace" };
     await expect(saveBotAttachment({ path: old, roots: [WORK], savedThisTurn: { since: Date.now(), refuse: anyReadable } })).rejects.toMatchObject(refusal);
@@ -459,7 +467,7 @@ describe("attachForTurn", () => {
     let level = "full";
     const reach = outsideReachGate(() => level === "full", () => false);
     const copy = deferred<string>();
-    const seen = hooks({ save: () => { reach.grant(); return copy.promise; }, stillLive: () => reach.holds() });
+    const seen = hooks({ save: () => { reach.grant(); reach.opened(); return copy.promise; }, stillLive: () => reach.holds() });
     const pending = attachForTurn({}, 3, seen.hooks);
     level = "ask";
     copy.resolve("outside");
@@ -476,10 +484,23 @@ describe("attachForTurn", () => {
     expect(seen.published).toEqual(["inside"]);
   });
 
+  it("publishes a file from the bot's own folders that a Full-access save copied after the level drops", async () => {
+    let level = "full";
+    const reach = outsideReachGate(() => level === "full", () => false);
+    const copy = deferred<string>();
+    const seen = hooks({ save: () => { reach.grant(); return copy.promise; }, stillLive: () => reach.holds() });
+    const pending = attachForTurn({}, 3, seen.hooks);
+    level = "edits";
+    copy.resolve("inside");
+    await expect(pending).resolves.toEqual({ status: "attached", saved: "inside" });
+    expect(seen.published).toEqual(["inside"]);
+  });
+
   it("grants the outside reach at Full access only where turns are not boxed", () => {
     let boxed = false;
     const reach = outsideReachGate(() => true, () => boxed);
     expect(reach.grant()).toBe(true);
+    reach.opened();
     expect(reach.holds()).toBe(true);
     boxed = true;
     expect(reach.holds()).toBe(false);
