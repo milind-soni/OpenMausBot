@@ -183,6 +183,7 @@ describe("a file edited by hand beside the chat", () => {
     await act(async () => { answer(); await new Promise((done) => setTimeout(done, 0)); });
     expect(disk.text).toBe("first\n");
     expect((await editor()).state.doc.toString()).toBe("first, then more\n");
+    expect(host.querySelector("[role=status]")!.textContent).toBe("Not saved yet");
     await click("[data-file-edit-save]");
     expect(disk.saves.at(-1)).toMatchObject({ text: "first, then more\n", base: sha("first\n") });
   });

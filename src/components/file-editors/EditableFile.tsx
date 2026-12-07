@@ -158,7 +158,8 @@ export function EditableFile({ enabled, fill, message, path, name, loaded, tools
         keepDraft(draftKey, kept);
         typed.current = null;
         setDraft(kept);
-        setStatus({ kind: "saved" });
+        // The later text is not saved yet, and "Saved" would hide that.
+        setStatus({ kind: "idle" });
         return;
       }
       keepDraft(draftKey, undefined);
