@@ -125,8 +125,15 @@ jobs:
         # The server starts an engine it finds on PATH: Boat's Hermes then downloads its own Python, Node and tools
         # into each test's home, about nine seconds for every test that adds a bot. A Team Cloud runs its turns in a
         # bubblewrap box wherever bwrap works: here, once the step below drops the capability bwrap refuses to start
-        # with, and never on a GitHub runner.
-        run: sudo rm -f /usr/bin/bwrap /usr/local/bin/{agent,claude,codex,cua-driver,cursor-agent,hermes,hermes-acp,hermes-agent,kimi,openclaw,opencode,pi,prime-agent,vibe,vibe-acp}
+        # with, and never on a GitHub runner. GitHub's image has no ffmpeg, so the tests that need it skip there; Boat's
+        # is Ubuntu's 6.1, whose ffprobe counts an MP3's encoder padding into its length (server/tts/audio-length.test.ts).
+        run: |
+          sudo rm -f /usr/bin/bwrap /usr/local/bin/{agent,claude,codex,cua-driver,cursor-agent,hermes,hermes-acp,hermes-agent,kimi,openclaw,opencode,pi,prime-agent,vibe,vibe-acp}
+          sudo rm -f $(type -ap ffmpeg ffprobe)
+          # All eight lanes share one machine, so outgoing connections draw local ports far more often than on a
+          # runner. Linux draws them from 32768-60999, where the tests' own ports (server/testing/worker-port.ts, all
+          # below 50000) sit, so a test's server could find its port taken (EADDRINUSE). Draw them above instead.
+          sudo sysctl -w net.ipv4.ip_local_port_range="50000 65000"
       - name: Prepare Electron test runtime
         if: steps.scope.outputs.linux_lanes
         run: node --input-type=commonjs -e "require('electron')"

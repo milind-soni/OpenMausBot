@@ -575,6 +575,75 @@ describe("places by key", () => {
     }
   });
 
+  it("makes a new bot on a server only through its own session, from the app's window, by name at most, and hands it back in the page's ids", async () => {
+    const SERVER_TOKEN = "omb_sess_server-token-abcdefgh";
+    const asked: Array<{ method: string; url: string; authorization: string | undefined; body: string }> = [];
+    let status = 201;
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        asked.push({ method: req.method!, url: req.url!, authorization: req.headers.authorization, body });
+        res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(status === 201 ? { bot: { id: "nova", threadId: "tn", name: "Nova" } } : { error: "unauthorized" }));
+      });
+    });
+    const serverUrl = await listen(server);
+    const make = (body: unknown = {}, init: RequestInit = {}, owner: string | null = OWNER) => ask(`/api/places/${SERVER}/bots`, { method: "POST", body: JSON.stringify(body), ...init }, owner);
+    try {
+      // No session for the key: refused, and nothing asked of any place.
+      expect(await codeOf(await make())).toBe("place_unsupported");
+      proxy.setSession({ origin: serverUrl, token: SERVER_TOKEN, name: "Mac mini" }, SERVER);
+      // Anyone but the app's own window: refused before anything is read.
+      expect((await make({}, {}, null)).status).toBe(404);
+      expect((await make({}, {}, "x".repeat(43))).status).toBe(404);
+      // Another site's page in the window, which the window's session would add the capability to.
+      expect((await make({}, { headers: { origin: "https://elsewhere.example", "sec-fetch-site": "cross-site" } })).status).toBe(404);
+      expect((await make({}, { headers: { origin: "http://127.0.0.1:1", "sec-fetch-site": "same-site" } })).status).toBe(404);
+      callerAuth = { kind: "loopback", scopes: [], companionDevice: "phone-1" };
+      expect((await make()).status).toBe(404);
+      callerAuth = { kind: "loopback", scopes: [], trust: "service" };
+      expect((await make()).status).toBe(404);
+      callerAuth = { kind: "loopback", scopes: [] };
+      // My Cloud's key never makes a bot here, with or without a session.
+      expect(await codeOf(await ask("/api/places/cloud/bots", { method: "POST", body: "{}" }))).toBe("place_unsupported");
+      // Only POST, only this path.
+      for (const method of ["GET", "PUT", "PATCH", "DELETE"]) expect((await ask(`/api/places/${SERVER}/bots`, { method, ...(method === "GET" ? {} : { body: "{}" }) })).status, method).toBe(405);
+      expect((await ask(`/api/places/${SERVER}/bots/nova`, { method: "POST", body: "{}" })).status).toBe(418);
+      expect(await codeOf(await ask(`/api/bots/${SERVER}:nova`, { method: "PATCH", body: JSON.stringify({ name: "x" }) }))).toBe("place_unsupported");
+      expect(await codeOf(await ask(`/api/bots/${SERVER}:nova`, { method: "DELETE" }))).toBe("place_unsupported");
+      // Anything but a name is refused whole, never trimmed and sent.
+      for (const body of [{ modelSelection: { instanceId: "claude", model: "x" } }, { name: "Nova", soul: "mine" }, { id: "nova-0000" }, { arriving: { team: { id: "personal-a", name: "A" } } },
+        { useDefaults: false }, { settings: { cwd: "/" } }, { name: 7 }, { name: "n".repeat(81) }, ["name"], "Nova"]) {
+        expect(await codeOf(await make(body)), JSON.stringify(body)).toBe("place_unsupported");
+      }
+      expect((await ask(`/api/places/${SERVER}/bots`, { method: "POST", body: "name=x", headers: { "content-type": "application/x-www-form-urlencoded" } })).status).toBe(415);
+      expect(asked).toEqual([]);
+
+      const made = await ask(`/api/places/${SERVER}/bots?x=${SERVER}%3Anova`, { method: "POST", body: "{}" });
+      expect(made.status).toBe(201);
+      const text = await made.text();
+      expect(text).not.toContain(SERVER_TOKEN);
+      expect(text).not.toContain(serverUrl);
+      expect(JSON.parse(text).bot).toMatchObject({ id: `${SERVER}:nova`, threadId: `${SERVER}:tn`, name: "Nova" });
+      expect(await (await make({ name: "Nova" })).json()).toMatchObject({ bot: { id: `${SERVER}:nova` } });
+      // Exactly that server's POST /api/bots, with its own token, the body as it was asked, and no query.
+      expect(asked).toEqual([
+        { method: "POST", url: "/api/bots", authorization: `Bearer ${SERVER_TOKEN}`, body: "{}" },
+        { method: "POST", url: "/api/bots", authorization: `Bearer ${SERVER_TOKEN}`, body: JSON.stringify({ name: "Nova" }) },
+      ]);
+      expect(seen).toEqual([]);
+      // A session the server no longer takes goes at once.
+      status = 401;
+      expect(await codeOf(await make())).toBe("place_signin");
+      expect(proxy.hasSession(SERVER)).toBe(false);
+      expect(await codeOf(await make())).toBe("place_unsupported");
+      expect(asked).toHaveLength(3);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    }
+  });
+
   it("keeps a place's name out of My Cloud's session and to a short line", () => {
     expect(parsePlaceSession({ type: "openmausbot:place-session", place: "cloud", origin: "https://mine.example", token: TOKEN, name: "Mine" })).toEqual({ origin: "https://mine.example", token: TOKEN });
     expect(parsePlaceSession({ type: "openmausbot:place-session", place: SERVER, origin: "http://127.0.0.1:4010", token: TOKEN, name: ` ${"n".repeat(200)} ` })).toEqual({ origin: "http://127.0.0.1:4010", token: TOKEN, name: "n".repeat(80) });
