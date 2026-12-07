@@ -123,6 +123,11 @@ it.skipIf(!RUST_BIN)("Rust omb-connector enrols, tunnels HTTP + CONNECT, enforce
 
   expect(await viaGate(`http://localhost:${insidePort}/api/status?ok=1`)).toEqual({ status: 200, body: "rust-inside: GET /api/status?ok=1" });
   expect(await tunnel(`localhost:${echoPort}`, "hello via rust omb-connector")).toEqual({ status: "HTTP/1.1 200 Connection Established", echoed: "hello via rust omb-connector" });
+  // Several windows, in full-size (4 + 64 KiB) frames both ways, come back whole and in order.
+  const big = Array.from({ length: 1024 * 1024 / 8 }, (_, i) => String(i % 10_000_000).padStart(8, "0")).join("");
+  const bigEcho = await tunnel(`localhost:${echoPort}`, big);
+  expect(bigEcho.echoed.length).toBe(big.length);
+  expect(bigEcho.echoed === big, "1 MiB echoed intact").toBe(true);
 
   // Narrow local allow list on disk, restart connector without --code, and verify narrowed target is refused.
   program.kill();
@@ -142,4 +147,30 @@ it.skipIf(!RUST_BIN)("Rust omb-connector enrols, tunnels HTTP + CONNECT, enforce
   store.remove(connector.id);
   links.drop(connector.id);
   expect(await exitCode).toBe(1);
+}, 30_000);
+
+// glibc reads a leading zero as octal, so `127.0.010.1` is 127.0.8.1 there, outside the listed 127.0.10.0/24. Only Linux
+// answers on every 127/8 address. The link is asked directly, as a Cloud that passed the raw host on would ask it.
+it.skipIf(!RUST_BIN || process.platform !== "linux")("Rust omb-connector never carries a leading-zero address to the address glibc reads it as", async () => {
+  let hits = 0;
+  const outside = createTcpServer((socket) => { hits++; socket.destroy(); });
+  await new Promise<void>((resolve) => outside.listen(0, "127.0.8.1", resolve));
+  const port = (outside.address() as AddressInfo).port;
+  try {
+    const office = temp("omb-rust-octal-");
+    const configFile = join(office, "network-connector.json");
+    const { connector, code } = store.create("Octal office", [`127.0.10.0/24:${port}`], "owner@acme.test");
+    output = "";
+    program = runRust(["--config", configFile, "--cloud", origin, "--code", code], office);
+    await expect.poll(() => links.status(connector.id).online, { timeout: 15_000, interval: 100 }).toBe(true)
+      .catch((cause) => { throw new Error(`omb-connector output:\n${output}`, { cause }); });
+    for (const host of ["127.0.010.1", "127.0.010.1.", "0x7f.0.010.1"]) {
+      expect(await links.route({ host: "127.0.10.1", port })!.open({ host, port }), host).toEqual({ refused: "not-allowed" });
+    }
+    expect(output).toContain("refused 127.0.010.1:");
+    expect(hits, "nothing reached 127.0.8.1").toBe(0);
+  } finally {
+    program?.kill();
+    await new Promise((resolve) => outside.close(resolve));
+  }
 }, 30_000);

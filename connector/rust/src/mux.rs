@@ -8,19 +8,21 @@
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::sync::Arc;
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::Duration;
 
 use bytes::{BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, Notify, mpsc};
+use tokio::sync::{Mutex, Notify};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::sites::{NetworkSite, Target, allowed};
+use crate::outgoing::Outgoing;
+use crate::sites::{Destination, NetworkSite, Target, allowed, shown};
 
 pub const STREAM_WINDOW: usize = 256 * 1024;
 pub const MAX_CHUNK: usize = 64 * 1024;
@@ -67,9 +69,13 @@ enum ControlOut<'a> {
     Close { id: u32 },
 }
 
-enum WriteCmd {
-    Data(Bytes),
-    End,
+/// The Cloud's bytes for a stream's socket, and whether the Cloud ended it. Bytes wait here in one
+/// buffer however small the frames they came in, so a stream holds at most its window, never an
+/// allocation per frame.
+#[derive(Default)]
+struct Inbox {
+    bytes: BytesMut,
+    end: bool,
 }
 
 struct StreamEntry {
@@ -80,8 +86,9 @@ struct StreamEntry {
     /// Remaining outbound window granted by the peer (shared with reader task).
     room: Arc<AtomicUsize>,
     room_notify: Arc<Notify>,
-    /// Channel feeding bytes / EOF into the stream's TCP writer.
-    write_tx: mpsc::UnboundedSender<WriteCmd>,
+    /// Bytes / EOF for the stream's TCP writer, and its wake-up.
+    inbox: Arc<SyncMutex<Inbox>>,
+    inbox_notify: Arc<Notify>,
     /// Signals that the stream is torn down so background tasks exit promptly.
     cancelled: Arc<AtomicBool>,
     /// Half-close tracking so full close happens once both directions finish.
@@ -97,7 +104,7 @@ struct MuxState {
 
 pub struct LinkMux {
     config: MuxConfig,
-    ws_tx: mpsc::UnboundedSender<Message>,
+    ws_tx: Outgoing,
     state: Arc<Mutex<MuxState>>,
 }
 
@@ -110,10 +117,23 @@ fn valid_id(id: Option<i64>) -> Option<u32> {
     }
 }
 
-fn send_control(ws_tx: &mpsc::UnboundedSender<Message>, msg: ControlOut<'_>) {
+fn send_control(ws_tx: &Outgoing, msg: ControlOut<'_>) {
     if let Ok(json) = serde_json::to_string(&msg) {
-        let _ = ws_tx.send(Message::Text(json.into()));
+        ws_tx.control(Message::Text(json.into()));
     }
+}
+
+fn push_inbox(inbox: &SyncMutex<Inbox>, notify: &Notify, payload: Option<&[u8]>) {
+    {
+        let mut guard = inbox
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match payload {
+            Some(bytes) => guard.bytes.extend_from_slice(bytes),
+            None => guard.end = true,
+        }
+    }
+    notify.notify_one();
 }
 
 fn encode_data_frame(id: u32, chunk: &[u8]) -> Message {
@@ -124,7 +144,7 @@ fn encode_data_frame(id: u32, chunk: &[u8]) -> Message {
 }
 
 impl LinkMux {
-    pub fn new(config: MuxConfig, ws_tx: mpsc::UnboundedSender<Message>) -> Arc<Self> {
+    pub fn new(config: MuxConfig, ws_tx: Outgoing) -> Arc<Self> {
         Arc::new(Self {
             config,
             ws_tx,
@@ -173,6 +193,10 @@ impl LinkMux {
         }
         let id = u32::from_be_bytes([frame[0], frame[1], frame[2], frame[3]]);
         let payload = frame.slice(4..);
+        // A frame with no bytes moves nothing and takes no room: it is dropped.
+        if payload.is_empty() {
+            return;
+        }
         let overflow = {
             let mut guard = self.state.lock().await;
             if guard.closed {
@@ -186,7 +210,7 @@ impl LinkMux {
             if entry.unread.saturating_sub(credited) > self.config.window {
                 true
             } else {
-                let _ = entry.write_tx.send(WriteCmd::Data(payload));
+                push_inbox(&entry.inbox, &entry.inbox_notify, Some(&payload));
                 false
             }
         };
@@ -199,7 +223,8 @@ impl LinkMux {
         let Some(id) = valid_id(msg.id) else {
             return;
         };
-        let (write_tx, write_rx) = mpsc::unbounded_channel();
+        let inbox = Arc::new(SyncMutex::new(Inbox::default()));
+        let inbox_notify = Arc::new(Notify::new());
         let credited = Arc::new(AtomicUsize::new(0));
         let room = Arc::new(AtomicUsize::new(self.config.window));
         let room_notify = Arc::new(Notify::new());
@@ -221,7 +246,8 @@ impl LinkMux {
                     credited: credited.clone(),
                     room: room.clone(),
                     room_notify: room_notify.clone(),
-                    write_tx,
+                    inbox: inbox.clone(),
+                    inbox_notify: inbox_notify.clone(),
                     cancelled: cancelled.clone(),
                     read_ended: false,
                     write_ended: false,
@@ -248,7 +274,7 @@ impl LinkMux {
                 mux.reject_opening(id, true, "unsupported").await;
                 return;
             };
-            let Some(connect_host) = allowed(
+            let Some(destination) = allowed(
                 &allow,
                 Target {
                     host: &host,
@@ -258,22 +284,29 @@ impl LinkMux {
             .await
             else {
                 crate::link::log_line(&format!(
-                    "refused {host}:{port_u16}: not in this connector's allow list"
+                    "refused {}:{port_u16}: not in this connector's allow list",
+                    shown(&host)
                 ));
                 mux.reject_opening(id, true, "not-allowed").await;
                 return;
             };
 
-            let connected = tokio::time::timeout(
-                connect_timeout,
-                TcpStream::connect((connect_host.as_str(), port_u16)),
-            )
+            // An address is connected as the address that was checked, never as the string sent;
+            // only a listed name goes to the resolver.
+            let connected = tokio::time::timeout(connect_timeout, async {
+                match &destination {
+                    Destination::Address(address) => {
+                        TcpStream::connect(SocketAddr::from((*address, port_u16))).await
+                    }
+                    Destination::Name(name) => TcpStream::connect((name.as_str(), port_u16)).await,
+                }
+            })
             .await;
 
             let socket = match connected {
                 Ok(Ok(stream)) => {
                     let _ = stream.set_nodelay(true);
-                    crate::link::log_line(&format!("open {host}:{port_u16}"));
+                    crate::link::log_line(&format!("open {}:{port_u16}", shown(&host)));
                     stream
                 }
                 Ok(Err(err)) => {
@@ -282,12 +315,12 @@ impl LinkMux {
                     } else {
                         "unreachable"
                     };
-                    crate::link::log_line(&format!("failed {host}:{port_u16}: {err}"));
+                    crate::link::log_line(&format!("failed {}:{port_u16}: {err}", shown(&host)));
                     mux.reject_opening(id, false, reason).await;
                     return;
                 }
                 Err(_) => {
-                    crate::link::log_line(&format!("failed {host}:{port_u16}: timeout"));
+                    crate::link::log_line(&format!("failed {}:{port_u16}: timeout", shown(&host)));
                     mux.reject_opening(id, false, "timeout").await;
                     return;
                 }
@@ -307,39 +340,44 @@ impl LinkMux {
 
             let (mut reader, mut writer) = socket.into_split();
 
-            // Writer task: drains peer frames to TCP socket and emits quarter-window credit grants.
+            // Writer task: drains the Cloud's bytes to the TCP socket and emits quarter-window credit grants.
             let mux_w = Arc::clone(&mux);
             let ws_w = mux.ws_tx.clone();
             let credited_w = credited.clone();
             let cancelled_w = cancelled.clone();
             let write_task = tokio::spawn(async move {
-                let mut rx = write_rx;
                 let mut consumed: usize = 0;
                 let quarter = (window / 4).max(1);
-                while let Some(cmd) = rx.recv().await {
+                loop {
                     if cancelled_w.load(Ordering::Acquire) {
                         return;
                     }
-                    match cmd {
-                        WriteCmd::Data(bytes) => {
-                            if writer.write_all(&bytes).await.is_err() {
-                                mux_w.forget(id, true).await;
-                                return;
-                            }
-                            consumed = consumed.saturating_add(bytes.len());
-                            let prev_credited = credited_w.load(Ordering::Acquire);
-                            if consumed.saturating_sub(prev_credited) >= quarter {
-                                let grant = consumed - prev_credited;
-                                credited_w.store(consumed, Ordering::Release);
-                                if !cancelled_w.load(Ordering::Acquire) {
-                                    send_control(&ws_w, ControlOut::Credit { id, bytes: grant });
-                                }
-                            }
-                        }
-                        WriteCmd::End => {
+                    let (chunk, end) = {
+                        let mut guard = inbox
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        (guard.bytes.split().freeze(), guard.end)
+                    };
+                    if chunk.is_empty() {
+                        if end {
                             let _ = writer.shutdown().await;
                             mux_w.mark_direction_ended(id, false).await;
                             return;
+                        }
+                        inbox_notify.notified().await;
+                        continue;
+                    }
+                    if writer.write_all(&chunk).await.is_err() {
+                        mux_w.forget(id, true).await;
+                        return;
+                    }
+                    consumed = consumed.saturating_add(chunk.len());
+                    let prev_credited = credited_w.load(Ordering::Acquire);
+                    if consumed.saturating_sub(prev_credited) >= quarter {
+                        let grant = consumed - prev_credited;
+                        credited_w.store(consumed, Ordering::Release);
+                        if !cancelled_w.load(Ordering::Acquire) {
+                            send_control(&ws_w, ControlOut::Credit { id, bytes: grant });
                         }
                     }
                 }
@@ -376,7 +414,7 @@ impl LinkMux {
                             if cancelled_r.load(Ordering::Acquire) {
                                 return;
                             }
-                            if ws_r.send(encode_data_frame(id, &buf[..n])).is_err() {
+                            if !ws_r.data(encode_data_frame(id, &buf[..n])).await {
                                 return;
                             }
                         }
@@ -450,7 +488,7 @@ impl LinkMux {
             return;
         }
         if let Some(entry) = guard.streams.get(&id) {
-            let _ = entry.write_tx.send(WriteCmd::End);
+            push_inbox(&entry.inbox, &entry.inbox_notify, None);
         }
     }
 
@@ -519,10 +557,11 @@ impl LinkMux {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::outgoing::OutgoingRx;
     use crate::sites::parse_network_site;
     use tokio::net::TcpListener;
 
-    async fn next_json(rx: &mut mpsc::UnboundedReceiver<Message>) -> serde_json::Value {
+    async fn next_json(rx: &mut OutgoingRx) -> serde_json::Value {
         loop {
             let msg = tokio::time::timeout(Duration::from_secs(5), rx.recv())
                 .await
@@ -557,7 +596,7 @@ mod tests {
         });
 
         let allow = vec![parse_network_site(&format!("127.0.0.1:{port}")).unwrap()];
-        let (ws_tx, mut ws_rx) = mpsc::unbounded_channel();
+        let (ws_tx, mut ws_rx) = Outgoing::channel();
         let mux = LinkMux::new(MuxConfig::new(allow), ws_tx);
 
         // 1. Disallowed target -> refused: not-allowed
@@ -629,7 +668,7 @@ mod tests {
         });
 
         let allow = vec![parse_network_site(&format!("127.0.0.1:{port}")).unwrap()];
-        let (ws_tx, mut ws_rx) = mpsc::unbounded_channel();
+        let (ws_tx, mut ws_rx) = Outgoing::channel();
         let mut cfg = MuxConfig::new(allow);
         cfg.window = 1024;
         let mux = LinkMux::new(cfg, ws_tx);

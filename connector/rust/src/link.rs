@@ -4,14 +4,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
-use tokio_tungstenite::connect_async;
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use url::Url;
 
-use crate::mux::{LinkMux, MuxConfig};
+use crate::mux::{LinkMux, MAX_CHUNK, MuxConfig};
+use crate::outgoing::Outgoing;
 use crate::sites::{NetworkSite, format_network_site, parse_network_site};
 
 pub const VERSION: &str = "1";
@@ -22,6 +23,10 @@ pub const SILENT_TIMEOUT: Duration = Duration::from_secs(60);
 pub const ASLEEP_WAIT: Duration = Duration::from_secs(150);
 pub const BACKOFF_INIT: Duration = Duration::from_secs(2);
 pub const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// A Cloud that accepts the TCP connection but never finishes the WebSocket handshake.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Sent when the Cloud keeps asking and never reads the answers.
+pub const LINK_OVERFLOWED: u16 = 1008;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectorConfig {
@@ -104,9 +109,19 @@ pub fn ws_link_url(cloud: &str, id: &str) -> Result<String, String> {
     Ok(format!("{ws_base}/api/network-connectors/{id}/link"))
 }
 
+/// The largest message the Cloud sends: a stream's data frame (4-byte id and `MAX_CHUNK` bytes).
+/// Control frames are far smaller.
+pub fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_CHUNK + 4))
+        .max_frame_size(Some(MAX_CHUNK + 4))
+}
+
 pub async fn enrol(cloud: &str, code: &str) -> Result<ConnectorConfig, String> {
+    // Never followed elsewhere: a redirect would carry the code to wherever it points.
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
     let url = format!(
@@ -144,8 +159,10 @@ pub async fn enrol(cloud: &str, code: &str) -> Result<ConnectorConfig, String> {
 
 /// Checks whether the Cloud explicitly rejects this connector's credentials with HTTP 401.
 pub async fn refused_by_cloud(config: &ConnectorConfig) -> bool {
+    // Never followed elsewhere: a redirect would carry the secret header to wherever it points.
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
     else {
         return false;
@@ -189,9 +206,10 @@ pub async fn run_once(config: &ConnectorConfig, allow_sites: Vec<NetworkSite>) -
     req.headers_mut()
         .insert("x-omb-connector-secret", secret_hdr);
 
-    let ws_stream = match connect_async(req).await {
-        Ok((stream, _resp)) => stream,
-        Err(_) => {
+    let handshake = connect_async_with_config(req, Some(ws_config()), false);
+    let ws_stream = match tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake).await {
+        Ok(Ok((stream, _resp))) => stream,
+        _ => {
             return LinkEnd {
                 code: 1006,
                 opened: false,
@@ -205,7 +223,7 @@ pub async fn run_once(config: &ConnectorConfig, allow_sites: Vec<NetworkSite>) -
     ));
 
     let (mut ws_write, mut ws_read) = ws_stream.split();
-    let (ws_tx, mut ws_rx) = mpsc::unbounded_channel::<Message>();
+    let (ws_tx, mut ws_rx) = Outgoing::channel();
     let reaches: Vec<String> = allow_sites.iter().map(format_network_site).collect();
     let mux = LinkMux::new(MuxConfig::new(allow_sites), ws_tx.clone());
 
@@ -214,7 +232,7 @@ pub async fn run_once(config: &ConnectorConfig, allow_sites: Vec<NetworkSite>) -
         "reaches": reaches,
         "version": VERSION,
     });
-    let _ = ws_tx.send(Message::Text(about.to_string().into()));
+    ws_tx.control(Message::Text(about.to_string().into()));
 
     let writer_task = tokio::spawn(async move {
         while let Some(msg) = ws_rx.recv().await {
@@ -234,10 +252,15 @@ pub async fn run_once(config: &ConnectorConfig, allow_sites: Vec<NetworkSite>) -
         tokio::select! {
             _ = ping_tick.tick() => {
                 if heard.elapsed() > SILENT_TIMEOUT {
-                    let _ = ws_tx.send(Message::Close(None));
+                    ws_tx.control(Message::Close(None));
                     break;
                 }
-                let _ = ws_tx.send(Message::Text(r#"{"t":"ping"}"#.into()));
+                ws_tx.control(Message::Text(r#"{"t":"ping"}"#.into()));
+            }
+            _ = ws_tx.overflowed() => {
+                log_line("the Cloud is not reading this connector's answers");
+                close_code = LINK_OVERFLOWED;
+                break;
             }
             next = ws_read.next() => {
                 match next {
@@ -249,9 +272,10 @@ pub async fn run_once(config: &ConnectorConfig, allow_sites: Vec<NetworkSite>) -
                         heard = Instant::now();
                         mux.receive_binary(bin).await;
                     }
-                    Some(Ok(Message::Ping(payload))) => {
+                    // tungstenite answers a Ping itself, keeping only the latest Pong until it is
+                    // sent, so a Cloud flooding Pings never queues a Pong per Ping here.
+                    Some(Ok(Message::Ping(_))) => {
                         heard = Instant::now();
-                        let _ = ws_tx.send(Message::Pong(payload));
                     }
                     Some(Ok(Message::Pong(_))) => {
                         heard = Instant::now();
