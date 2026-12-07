@@ -1,17 +1,12 @@
 // A bot's page drawn once in a headless Chrome of its own, the way it will sit in the reply, before anyone sees it:
 // a picture, the height its content takes, what it wrote to the console, and whether its height follows the frame.
 // Ported from T3 Code (MIT), apps/server/src/htmlRender/HtmlRender.ts `preview` at aadf2c57, on OMB's own Chrome.
-import { existsSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 
 import { CSP_META_PREFIX } from "../shared/app-frame/document.ts";
 import { APP_ON_CHAT_VARIABLES, APP_THEME_VARIABLES, resolveThemeVariables, STOCK_SKIN_TOKENS } from "../shared/app-frame/theme-variables.ts";
-import { CdpConnection } from "./browser/cdp/connection.ts";
-import { sandboxDisabled } from "./browser/chrome/host-setup.ts";
-import { FIRST_START_MS, launchChrome } from "./browser/chrome/launch.ts";
 import { agentBrowserChrome, chromeHost, installedGoogleChrome } from "./browser/chrome/resolve.ts";
-import { removeTempDir } from "./testing/cleanup.ts";
+import { sharedPageChrome, type DrawPage, type PageChrome } from "./page-chrome.ts";
 
 export const PAGE_CHECK_WIDTHS = { reply: 728, phone: 390, min: 240, max: 1600 } as const;
 /** The tallest picture sent back; a taller page is cut there and says so. */
@@ -65,7 +60,9 @@ export function withRecorder(srcdoc: string, theme: "light" | "dark" = "dark"): 
   const lookup = (token: string) => tokens[token] ?? "";
   const variables = { ...resolveThemeVariables(lookup, APP_THEME_VARIABLES), ...resolveThemeVariables(lookup, APP_ON_CHAT_VARIABLES) };
   const declarations = Object.entries(variables).map(([name, value]) => `${name}:${value}`).join(";");
-  const skin = `<style>:root:root{color-scheme:${theme};${declarations}}:where(html){background:${tokens["--color-app"]}}</style>`;
+  // Drawn as a phone at phone widths, laid out at the frame's own width as the reply's frame is (no 980 px page, no text
+  // autosizing).
+  const skin = `<meta name="viewport" content="width=device-width,initial-scale=1"><style>:root:root{color-scheme:${theme};${declarations}}:where(html){background:${tokens["--color-app"]}}</style>`;
   return srcdoc.slice(0, meta) + RECORDER + skin + srcdoc.slice(meta);
 }
 
@@ -80,80 +77,38 @@ export function pageCheckChrome(dataDir: string, env: NodeJS.ProcessEnv = proces
   return installedGoogleChrome(host) ?? agentBrowserChrome(host);
 }
 
-const evaluate = async <T>(page: ReturnType<CdpConnection["session"]> & object, expression: string): Promise<T> => {
+const evaluate = async <T>(page: DrawPage, expression: string): Promise<T> => {
   const answer = await page.send<{ result?: { value?: T } }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, { pageWorld: true });
   return answer.result?.value as T;
 };
 
 const HEIGHT = "Math.ceil(Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0))";
 
-type DrawPage = NonNullable<ReturnType<CdpConnection["session"]>>;
+/** The phone widths: drawn as a phone, so a page's own phone layout applies. */
+const mobileAt = (width: number) => width <= 430;
 
-/** One headless Chrome of its own with one page in it, for `limitMs` at most, Chrome's start included; closed after. */
-async function drawInChrome<T>(
-  executablePath: string,
-  limitMs: number,
-  draw: (page: DrawPage) => Promise<T>,
-): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "omb-page-check-"));
-  let chrome: Awaited<ReturnType<typeof launchChrome>> | undefined;
-  let connection: CdpConnection | undefined;
-  let late = false;
-  const limit = setTimeout(() => {
-    late = true;
-    connection?.close();
-    void chrome?.kill();
-  }, limitMs);
-  try {
-    chrome = await launchChrome({
-      executablePath, userDataDir: join(dir, "profile"), mode: "headless",
-      host: process.platform === "linux" ? "server" : "desktop", sandbox: !sandboxDisabled(process.env), handshakeTimeoutMs: Math.min(FIRST_START_MS, limitMs),
-      startUrl: "about:blank",
-    });
-    if (late) throw new Error("Chrome started too late");
-    connection = new CdpConnection(chrome.transport, { defaultTimeoutMs: LOAD_TIMEOUT_MS, firstId: 1 });
-    let targetId: string | undefined;
-    for (let tries = 0; !targetId && tries < 200; tries++) {
-      const { targetInfos } = await connection.root.send<{ targetInfos: Array<{ targetId: string; type: string }> }>("Target.getTargets");
-      targetId = targetInfos.find((info) => info.type === "page")?.targetId;
-      if (!targetId) await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    if (!targetId) throw new Error("Chrome opened no page to draw in.");
-    const { sessionId } = await connection.root.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
-    const page = connection.session(sessionId)!;
-    await page.send("Page.enable");
-    return await draw(page);
-  } catch (error) {
-    if (late) throw new Error(`the page took longer than ${limitMs / 1000}s to draw`);
-    throw error;
-  } finally {
-    clearTimeout(limit);
-    if (connection) {
-      await connection.root.send("Browser.close", {}, { timeoutMs: 5_000 }).catch(() => {});
-      connection.close();
-    }
-    const started = chrome;
-    if (started) await started.close(3_000).catch(() => started.kill());
-    await removeTempDir(dir).catch(() => {});
-  }
-}
+const metricsAt = (page: DrawPage, width: number, height = 80) =>
+  page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: mobileAt(width) });
 
-const loadInto = async (page: DrawPage, html: string, width: number) => {
-  await page.send("Emulation.setDeviceMetricsOverride", { width, height: 80, deviceScaleFactor: 1, mobile: false });
+const loadInto = async (page: DrawPage, html: string, width: number, settleMs = SETTLE_MS) => {
+  await metricsAt(page, width);
   const loaded = page.waitFor("Page.loadEventFired", { timeoutMs: LOAD_TIMEOUT_MS });
   await page.send("Page.navigate", { url: `data:text/html;charset=utf-8;base64,${Buffer.from(html).toString("base64")}` });
   await loaded;
-  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+  if (settleMs > 0) await new Promise((resolve) => setTimeout(resolve, settleMs));
 };
 
 export async function checkPage(input: {
   executablePath: string; srcdoc: string; width: number; theme: "light" | "dark";
   /** The HTML the bot wrote, as it sits in `srcdoc`, so an error's line is counted in it. */
   source?: string;
+  /** The warm Chrome to draw in; the shared one for executablePath by default. */
+  chrome?: PageChrome;
 }): Promise<PageCheck> {
   const checked = withRecorder(input.srcdoc, input.theme);
-  return drawInChrome(input.executablePath, CHECK_LIMIT_MS, async (page) => {
-    const metrics = (height: number) => page.send("Emulation.setDeviceMetricsOverride", { width: input.width, height, deviceScaleFactor: 1, mobile: false });
+  return (input.chrome ?? sharedPageChrome(input.executablePath)).draw("now", CHECK_LIMIT_MS, async (open) => {
+    const page = await open();
+    const metrics = (height: number) => metricsAt(page, input.width, height);
     await loadInto(page, checked, input.width);
     const contentHeight = await evaluate<number>(page, HEIGHT);
     await metrics(Math.max(80, Math.min(contentHeight, PICTURE_MAX_HEIGHT)));
@@ -175,22 +130,26 @@ export async function checkPage(input: {
  * these too (HTML_RENDER_MEASURE_WIDTHS, MIT), so a frame opens at its page's height for its width, before the page
  * has loaded: nothing under it moves when it arrives. */
 export const PAGE_MEASURE_WIDTHS = [320, 375, 430, 520, 640, 728, 860] as const;
-/** Measuring holds the bot's show_html call; past this the page is shown unmeasured. */
+/** The longest one measure may take, a Chrome start included. */
 export const PAGE_MEASURE_LIMIT_MS = 8_000;
-const RESIZE_SETTLE_MS = 120;
+/** Once loaded: fonts in, then two frames, so what is measured is what is drawn. */
+const DRAWN_HEIGHT = `document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(${HEIGHT})))))`;
 
-/** The page's content height at each width, as [width, height] pairs, smallest width first. */
-export async function measurePage(input: { executablePath: string; srcdoc: string; widths?: readonly number[] }): Promise<Array<[number, number]>> {
+/** The page's content height at each width, as [width, height] pairs, smallest width first: loaded once in one tab of
+ * the warm Chrome (a background tab draws no frames), then made each width in turn, as the reply's frame is when the
+ * window is resized. */
+export async function measurePage(input: { executablePath: string; srcdoc: string; widths?: readonly number[]; chrome?: PageChrome; priority?: "now" | "later" }): Promise<Array<[number, number]>> {
   const widths = [...(input.widths ?? PAGE_MEASURE_WIDTHS)].sort((a, b) => a - b);
-  return drawInChrome(input.executablePath, PAGE_MEASURE_LIMIT_MS, async (page) => {
-    await loadInto(page, withRecorder(input.srcdoc, "dark"), widths[0]!);
-    const out: Array<[number, number]> = [];
-    for (const width of widths) {
-      await page.send("Emulation.setDeviceMetricsOverride", { width, height: 80, deviceScaleFactor: 1, mobile: false });
-      await new Promise((resolve) => setTimeout(resolve, RESIZE_SETTLE_MS));
-      out.push([width, await evaluate<number>(page, HEIGHT)]);
+  const html = withRecorder(input.srcdoc, "dark");
+  return (input.chrome ?? sharedPageChrome(input.executablePath)).draw(input.priority ?? "now", PAGE_MEASURE_LIMIT_MS, async (open) => {
+    const page = await open();
+    const heights: Array<[number, number]> = [];
+    for (const [i, width] of widths.entries()) {
+      if (i === 0) await loadInto(page, html, width, 0);
+      else await metricsAt(page, width);
+      heights.push([width, await evaluate<number>(page, DRAWN_HEIGHT)]);
     }
-    return out;
+    return heights;
   });
 }
 

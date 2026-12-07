@@ -1,12 +1,13 @@
 import { readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { botHtmlDocument } from "../shared/app-frame/document.ts";
 import { checkBotPage } from "./chat-apps.ts";
 import { CHROME } from "./browser/cdp/testing/real-chrome.ts";
-import { checkPage, pageCheckRefusal, sourceLine, withRecorder, type PageCheck } from "./page-check.ts";
+import { closePageChromes } from "./page-chrome.ts";
+import { checkPage, measurePage, pageCheckRefusal, sourceLine, withRecorder, type PageCheck } from "./page-check.ts";
 
 const CHART = "<div style=\"display:flex;gap:8px;align-items:end;height:160px\"><div style=\"width:40px;height:60%;background:var(--color-text-info)\"></div><div style=\"width:40px;height:90%;background:var(--color-text-info)\"></div></div><p>Signups by month</p>";
 const passed: PageCheck = { width: 728, contentHeight: 190, loops: false, console: [], png: "iVBOR", cut: false };
@@ -95,6 +96,7 @@ describe("a page check", () => {
 });
 
 describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
+  afterAll(() => closePageChromes());
   const srcdoc = (html: string) => botHtmlDocument({ messageId: "check", rev: 0, html }).srcdoc;
   /** The input a bot's show_html check hands to Chrome, made the way the server makes it. */
   const checkedThroughBotPage = async (html: string) => {
@@ -129,5 +131,16 @@ describe.skipIf(!CHROME)("a page check in a real Chrome", () => {
     expect(pageCheckRefusal(chatty)).toMatch(/draw/);
     const growing = await checkPage({ executablePath: CHROME!, srcdoc: srcdoc("<style>html,body{height:100%}.box{height:calc(100% + 40px)}</style><div class=box>grows</div>"), width: 728, theme: "dark" });
     expect(growing.loops).toBe(true);
+  }, 120_000);
+
+  it("measures a page at every reply width in one warm Chrome, fast once it is running", async () => {
+    const page = srcdoc(CHART);
+    await measurePage({ executablePath: CHROME!, srcdoc: page });
+    const started = performance.now();
+    const heights = await measurePage({ executablePath: CHROME!, srcdoc: page });
+    const took = performance.now() - started;
+    expect(heights.map(([width]) => width)).toEqual([320, 375, 430, 520, 640, 728, 860]);
+    for (const [, height] of heights) expect(height).toBeGreaterThan(160);
+    expect(took).toBeLessThan(2_000);
   }, 120_000);
 });

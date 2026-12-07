@@ -15,6 +15,8 @@ export const APP_LIMITS = {
   fallbackExcerpt: 600,
   heightMin: 80,
   heightMax: 720,
+  /** A page in the reply (fit) may start taller than a card: up to the tallest it is ever drawn. */
+  fitHeightMax: 20_000,
   /** ui/message text, and the appMessage on the send route. */
   messageText: 4_000,
   /** ui/update-model-context text, stored per row. */
@@ -128,7 +130,7 @@ export interface AppPayload {
   /** UTF-8 bytes of the HTML, for the info popover. */
   bytes: number;
   /** Initial height in px before the frame reports its own (show_html
-   * `height`, clamped 80..720). */
+   * `height`, clamped 80..720; a page in the reply up to 20,000). */
   height?: number;
   /** Draw the host's border and background (MCP prefersBorder; bot HTML: true). */
   border: boolean;
@@ -464,8 +466,8 @@ export function parseShowHtmlInput(input: unknown): AppInputResult<ShowHtmlInput
     out.connectors = uses.value.connectors;
   }
   if (input.height !== undefined && input.height !== null) {
-    if (typeof input.height !== "number" || !Number.isFinite(input.height)) return { ok: false, error: "height: must be a number of pixels, 80 to 720." };
-    out.height = Math.round(Math.min(APP_LIMITS.heightMax, Math.max(APP_LIMITS.heightMin, input.height)));
+    if (typeof input.height !== "number" || !Number.isFinite(input.height)) return { ok: false, error: "height: must be a number of pixels, 80 to 720 (a page in the reply may be taller)." };
+    out.height = Math.round(Math.min(APP_LIMITS.fitHeightMax, Math.max(APP_LIMITS.heightMin, input.height)));
   }
   if (input.fallback_text !== undefined && input.fallback_text !== null) {
     if (typeof input.fallback_text !== "string") return { ok: false, error: "fallback_text: must be a string." };

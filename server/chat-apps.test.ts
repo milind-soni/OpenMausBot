@@ -8,8 +8,9 @@ import { BOT_HTML_CSP, BOT_HTML_NETWORK } from "../shared/app-frame/csp.ts";
 import { CSP_META_PREFIX } from "../shared/app-frame/document.ts";
 import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE } from "../shared/app-frame/helper.ts";
 import { AppDocs } from "./app-docs.ts";
+import { MEASURE_BUDGET_MS, measureInput, takeDrawTurn, type MeasureInput } from "./page-heights.ts";
 import {
-  appContextBlock, appDocument, AppMessageRate, chromeMeasurer, createAppCard, createChatApps, pageVersion, prepareAppMessage, publishablePage, rowRate, setAppContext,
+  appContextBlock, appDocument, AppMessageRate, chromeMeasurer, createAppCard, type PageMeasurer, createChatApps, pageVersion, prepareAppMessage, publishablePage, rowRate, setAppContext,
   showPublishedPage, withAppContext, type ChatApps,
 } from "./chat-apps.ts";
 import { folderPageCsp } from "../shared/app-frame/csp.ts";
@@ -172,66 +173,101 @@ describe("a page in the reply (features.inlinePages)", () => {
       .toMatchObject({ ok: true });
   });
 
-  it("shows a new page at once, then saves its heights at the reply's widths; a replacement is measured again", async () => {
+  type Heights = Array<[number, number]>;
+  const show = (fake: ReturnType<typeof setup>, input: Record<string, unknown>, measure: PageMeasurer, fit = true) =>
+    createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input, fit, measure });
+
+  it("measures a new page before it is shown, so its row goes in with its heights; a replacement is measured again", async () => {
     const fake = setup();
-    const seen: string[] = [];
-    let finish: (heights: Array<[number, number]>) => void = () => {};
-    const measure = vi.fn((srcdoc: string) => { seen.push(srcdoc); return new Promise<Array<[number, number]> | null>((resolve) => { finish = resolve; }); });
-    const shown = createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure });
-    expect(shown).toEqual({ ok: true, messageId: "m1" });
-    expect(fake.row("m1").app!.heights).toBeUndefined();
-    expect(seen[0]).toContain("<h1>Sales</h1>");
-    finish([[320, 300], [728, 256]]);
-    await vi.waitFor(() => expect(fake.row("m1").app).toMatchObject({ fit: true, heights: [[320, 300], [728, 256]] }));
-    createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>v2</p>" }, fit: true, measure });
-    expect(fake.row("m1").app).toMatchObject({ rev: 1 });
-    expect(fake.row("m1").app!.heights).toBeUndefined();
-    finish([[320, 500], [728, 400]]);
-    await vi.waitFor(() => expect(fake.row("m1").app).toMatchObject({ rev: 1, heights: [[320, 500], [728, 400]] }));
+    const seen: MeasureInput[] = [];
+    const measure = vi.fn(async (page: MeasureInput): Promise<Heights | null> => { seen.push(page); return seen.length === 1 ? [[320, 300], [728, 256]] : [[320, 500], [728, 400]]; });
+    expect(await show(fake, { tool: "show_html", html: PAGE, title: "Chart" }, measure)).toEqual({ ok: true, messageId: "m1" });
+    expect(fake.row("m1").app).toMatchObject({ fit: true, heights: [[320, 300], [728, 256]] });
+    expect(seen[0]!.srcdoc).toContain("<h1>Sales</h1>");
+    await show(fake, { tool: "update_html", app_id: "m1", html: "<p>v2</p>" }, measure);
+    expect(fake.row("m1").app).toMatchObject({ rev: 1, heights: [[320, 500], [728, 400]] });
+    // The key is the page's own content: the same page under another title is the same height.
+    expect(measureInput({ html: PAGE, title: "A" }).key).toBe(measureInput({ html: PAGE, title: "B" }).key);
+    expect(measureInput({ html: PAGE, title: "A" }).key).not.toBe(measureInput({ html: "<p>v2</p>", title: "A" }).key);
   });
 
-  it("drops heights measured for a version that was replaced meanwhile", async () => {
-    const fake = setup();
-    const pending: Array<(heights: Array<[number, number]>) => void> = [];
-    const measure = vi.fn(() => new Promise<Array<[number, number]> | null>((resolve) => { pending.push(resolve); }));
-    createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure });
-    createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>v2</p>" }, fit: true, measure });
-    pending[0]!([[728, 999]]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fake.row("m1").app!.heights).toBeUndefined();
-    pending[1]!([[728, 120]]);
-    await vi.waitFor(() => expect(fake.row("m1").app!.heights).toEqual([[728, 120]]));
+  it("shows a page whose measure runs past its budget without heights, and adds them when they come", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = setup();
+      let finish: (heights: Heights) => void = () => {};
+      const measure = vi.fn(() => new Promise<Heights | null>((resolve) => { finish = resolve; }));
+      const shown = show(fake, { tool: "show_html", html: PAGE, title: "Chart" }, measure);
+      await vi.advanceTimersByTimeAsync(MEASURE_BUDGET_MS);
+      expect(await shown).toEqual({ ok: true, messageId: "m1" });
+      expect(fake.row("m1").app!.heights).toBeUndefined();
+      finish([[728, 256]]);
+      await vi.waitFor(() => expect(fake.row("m1").app!.heights).toEqual([[728, 256]]));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops late heights measured for a version that was replaced meanwhile", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = setup();
+      const pending: Array<(heights: Heights) => void> = [];
+      const measure = vi.fn(() => new Promise<Heights | null>((resolve) => { pending.push(resolve); }));
+      const first = show(fake, { tool: "show_html", html: PAGE, title: "Chart" }, measure);
+      await vi.advanceTimersByTimeAsync(MEASURE_BUDGET_MS);
+      await first;
+      const second = show(fake, { tool: "update_html", app_id: "m1", html: "<p>v2</p>" }, measure);
+      await vi.advanceTimersByTimeAsync(MEASURE_BUDGET_MS);
+      await second;
+      pending[0]!([[728, 999]]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fake.row("m1").app!.heights).toBeUndefined();
+      pending[1]!([[728, 120]]);
+      await vi.waitFor(() => expect(fake.row("m1").app!.heights).toEqual([[728, 120]]));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the page unmeasured when measuring cannot, and never measures a card page", async () => {
     const fake = setup();
     const measure = vi.fn(async () => null);
-    expect(createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure }))
-      .toEqual({ ok: true, messageId: "m1" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await show(fake, { tool: "show_html", html: PAGE, title: "Chart" }, measure)).toEqual({ ok: true, messageId: "m1" });
     expect(fake.row("m1").app!.heights).toBeUndefined();
-    expect(createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Card" }, measure }))
-      .toEqual({ ok: true, messageId: "m2" });
+    expect(show(fake, { tool: "show_html", html: PAGE, title: "Card" }, measure, false)).toEqual({ ok: true, messageId: "m2" });
     expect(measure).toHaveBeenCalledTimes(1);
   });
 
-  it("measures in Chrome only when there is one, looked up once, one at a time; a failed measure leaves the page unmeasured", async () => {
+  it("measures in Chrome only when there is one, looked up once, one at a time, each page once; a failed measure leaves the page unmeasured", async () => {
     const order: string[] = [];
     const run = vi.fn(async ({ srcdoc }: { srcdoc: string }) => {
       order.push(`start ${srcdoc}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
       order.push(`end ${srcdoc}`);
       if (srcdoc === "bad") throw new Error("no draw");
-      return [[728, 120]] as Array<[number, number]>;
+      return [[728, 120]] as Heights;
     });
-    expect(await chromeMeasurer(() => null, run, 0)("a")).toBeNull();
+    const page = (name: string) => ({ srcdoc: name, key: `key-${name}-${Math.random()}` });
+    expect(await chromeMeasurer(() => null, run)(page("a"))).toBeNull();
     const lookups = vi.fn(() => "chrome.exe");
-    const measure = chromeMeasurer(lookups, run, 0);
-    const [a, bad] = await Promise.all([measure("a"), measure("bad")]);
+    const measure = chromeMeasurer(lookups, run);
+    const same = page("a");
+    const [a, again, bad] = await Promise.all([measure(same), measure(same), measure(page("bad"))]);
     expect(a).toEqual([[728, 120]]);
+    expect(again).toEqual([[728, 120]]);
     expect(bad).toBeNull();
     expect(order).toEqual(["start a", "end a", "start bad", "end bad"]);
     expect(lookups).toHaveBeenCalledTimes(1);
+    expect(await measure(same)).toEqual([[728, 120]]);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("puts a waiting bot's draw ahead of one nobody waits on", async () => {
+    const order: string[] = [];
+    const job = (name: string) => async () => { order.push(name); await new Promise((resolve) => setTimeout(resolve, 2)); };
+    await Promise.all([takeDrawTurn("later", job("busy")), takeDrawTurn("later", job("measure")), takeDrawTurn("now", job("check"))]);
+    expect(order).toEqual(["busy", "check", "measure"]);
   });
 
   it("does not check a card page, so the switch off changes nothing", () => {

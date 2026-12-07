@@ -20,7 +20,10 @@ import type { Message, StoreChange } from "./store.ts";
 import { userError, type UserError } from "./user-errors.ts";
 import type { PublishedPageCard as PublishedPage } from "../shared/published-page.ts";
 import type { MausColor } from "../shared/wire.ts";
-import { checkPage, measurePage, PAGE_CHECK_WIDTHS, pageCheckRefusal, type PageCheck } from "./page-check.ts";
+import { checkPage, PAGE_CHECK_WIDTHS, pageCheckRefusal, type PageCheck } from "./page-check.ts";
+import { chromeMeasurer, measureInput, takeDrawTurn, withinBudget, type PageHeights, type PageMeasurer } from "./page-heights.ts";
+
+export { chromeMeasurer, type PageMeasurer } from "./page-heights.ts";
 
 const NO_SUCH_PAGE = "No page with that id in this conversation.";
 const NOT_A_PAGE = "That app came from an MCP server, not from show_html; it cannot be replaced. Show a new page instead.";
@@ -135,43 +138,42 @@ export function createAppCard(args: {
 }
 
 /** A page that grows its frame to its own height is refused when its height follows the frame. A replacement keeps
- * the row's look. */
+ * the row's look. A page in the reply is measured first, for MEASURE_BUDGET_MS at most, so its row goes in at its final
+ * height; one that takes longer is shown without and its heights are added once measured (a reload, another device). */
 function fittedPage(
   args: Parameters<typeof placePage>[0] & { fit?: boolean; measure?: PageMeasurer },
   value: Parameters<typeof placePage>[1],
   made: MadePage,
-): AgentCardResult {
+): AgentCardResult | Promise<AgentCardResult> {
   const existing = value.appId === undefined ? undefined : appRow(args.store, args.threadId, value.appId);
   const fits = existing ? existing.app.fit === true : args.fit === true;
   const found = fits && made.page.format !== "jsx" ? viewportHeightUnit(made.page.html) : undefined;
   if (found) return { ok: false, status: 400, error: viewportHeightRefusal(found) };
   // A folder page loads its files from this server, so it is shown unmeasured.
-  const placed = placePage(args, value, made, fits && !existing);
-  if (!fits || !args.measure || made.page.folder || !placed.ok) return placed;
-  // Measured after it is shown, so the bot's call never waits on Chrome: the live row sizes itself from its frame, and
-  // the heights are there for every later open of the thread (a reload, another device), which then never jumps.
-  const { srcdoc } = botHtmlDocument({ messageId: "measure", rev: 0, html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}) });
-  const row = appRow(args.store, args.threadId, placed.messageId);
-  const doc = row?.app.doc;
-  void args.measure(srcdoc).then((heights) => {
-    const now = appRow(args.store, args.threadId, placed.messageId);
-    if (!heights?.length || !now || now.app.doc !== doc) return;
-    args.store.patchMessage(args.threadId, now.id, { app: { ...now.app, heights } });
-  }, () => {});
-  return placed;
+  if (!fits || !args.measure || made.page.folder) return placePage(args, value, made, fits && !existing);
+  const measuring = args.measure(measureInput({ html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}) }));
+  return withinBudget(measuring).then((heights) => {
+    const placed = placePage(args, value, made, fits && !existing, heights);
+    if (heights || !placed.ok) return placed;
+    const doc = appRow(args.store, args.threadId, placed.messageId)?.app.doc;
+    void measuring.then((late) => {
+      const now = appRow(args.store, args.threadId, placed.messageId);
+      if (!late?.length || !now || now.app.doc !== doc) return;
+      args.store.patchMessage(args.threadId, now.id, { app: { ...now.app, heights: late } });
+    }, () => {});
+    return placed;
+  });
 }
 
-/** A page's content height at the reply's widths, measured in the background once it is shown; null when it could not be. */
 /** features.inlinePages: new bot pages sit in the reply at their own height. On unless false. */
 export function inlinePagesEnabled(cfg: { features?: { inlinePages?: boolean } }): boolean { return cfg.features?.inlinePages !== false; }
-
-export type PageMeasurer = (srcdoc: string) => Promise<Array<[number, number]> | null>;
 
 function placePage(
   args: { store: AgentCardStore; docs: AppDocs; bot: { id: string; name: string; color: MausColor }; threadId: string; authored?(messageId: string): void },
   value: { appId?: string; height?: number; fallbackText?: string; frameless?: boolean; live?: boolean; uses?: AppUse[]; connectors?: AppConnectorUse[] },
   given: MadePage,
   fit = false,
+  heights?: PageHeights,
 ): AgentCardResult {
   const { store, docs, bot, threadId } = args;
   const made = value.uses === undefined ? given : { ...given, page: { ...given.page, uses: value.uses, connectors: value.connectors ?? [] } };
@@ -182,9 +184,11 @@ function placePage(
       v: 1, source: "html", title: made.title,
       doc: stored.ok ? stored.doc : "", rev: 0, bytes: pageBytes(page),
       ...(page.format ? { format: page.format } : {}),
-      ...(value.height !== undefined ? { height: value.height } : {}),
+      // Only a page in the reply may be taller than a card's starting height.
+      ...(value.height !== undefined ? { height: fit ? value.height : Math.min(APP_LIMITS.heightMax, value.height) } : {}),
       border: value.frameless !== true,
       ...(fit ? { fit: true as const } : {}),
+      ...(fit && heights?.length ? { heights } : {}),
       ...(value.live && page.folder ? { live: true as const } : {}),
       network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
       ...(stored.ok ? {} : { blocked: "too-large" as const }),
@@ -196,7 +200,7 @@ function placePage(
   const existing = appRow(store, threadId, value.appId);
   if (!existing || (existing.from && existing.from.botId !== bot.id)) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   if (existing.app.source !== "html") return { ok: false, status: 409, error: NOT_A_PAGE };
-  const patched = replacePage(store, docs, threadId, existing, made, { frameless: value.frameless, live: value.live });
+  const patched = replacePage(store, docs, threadId, existing, made, { frameless: value.frameless, live: value.live, ...(heights?.length ? { heights } : {}) });
   if (!patched) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   args.authored?.(patched.id);
   return { ok: true, messageId: patched.id, ...(made.masked ? { masked: true as const } : {}), ...(made.leftOut ? { leftOut: made.leftOut } : {}) };
@@ -205,7 +209,7 @@ function placePage(
 /** The next version of a row's page; the row is unchanged when the page is the same document. */
 function replacePage(
   store: Pick<AgentCardStore, "patchMessage">, docs: AppDocs, threadId: string, existing: Message & { app: AppPayload }, made: MadePage,
-  options: { frameless?: boolean; live?: boolean } = {},
+  options: { frameless?: boolean; live?: boolean; heights?: PageHeights } = {},
 ): Message | null {
   // A version that says nothing about `uses` (a live folder's reload, a replacement without it) keeps what the page declared.
   const before = made.page.uses !== undefined ? undefined : docs.read(existing.app.doc)?.data;
@@ -232,6 +236,7 @@ function replacePage(
     border,
     ...liveField,
     ...(history.length ? { history } : {}),
+    ...(existing.app.fit && options.heights ? { heights: options.heights } : {}),
     ...(page.format ? { format: page.format } : {}),
     ...(stored.ok ? {} : { blocked: "too-large" as const }),
   };
@@ -702,7 +707,7 @@ export function createChatApps(deps: {
     appDocument: (threadId, messageId, rev, origin, viewer) => appDocument({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}),
       ...(apps.mcpAccess ? { mcpAccess: apps.mcpAccess } : {}),
       ...(origin ? { files: { origin, folder: (target) => files.folder(target, { key: viewer?.key ?? "", allowed: () => stillShown(target) && (viewer?.allowed() ?? true) }) } } : {}) }),
-    checkPage: (input) => checkBotPage(input, { chrome: deps.checkChrome ?? (() => null), run: deps.runCheck ?? checkPage }),
+    checkPage: (input) => checkBotPage(input, { chrome: deps.checkChrome ?? (() => null), run: deps.runCheck ?? checkPage, ...(measure ? { measure } : {}) }),
     publishablePage: (threadId, messageId, rev) => publishablePage({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}) }),
     showPublishedPage: (args) => showPublishedPage({ ...args, store: deps.store, docs }),
     serveFile: (req, res, path, method) => files.serve(req, res, path, method),
@@ -726,31 +731,9 @@ export type PageCheckResult =
   | { ok: true; check: PageCheck; refusal: string | null }
   | { ok: false; status: 400 | 503; error: string };
 
-/** Each check runs its own Chrome, so checks wait their turn: one Chrome at a time however many bots ask. */
-let checking: Promise<unknown> = Promise.resolve();
-
-/** How long after a page is shown its measuring starts, so a Chrome starting never competes with the chat drawing it. */
-export const MEASURE_DELAY_MS = 2_000;
-
-/** Measures in this computer's Chrome, in turn with checks; a page stays unmeasured when there is no Chrome, the
- * measuring fails, or it takes longer than PAGE_MEASURE_LIMIT_MS. Chrome is looked up once (on Windows the lookup
- * asks the registry, which blocks), and each measure waits MEASURE_DELAY_MS first. */
-export function chromeMeasurer(chrome: () => string | null, run: typeof measurePage = measurePage, delayMs = MEASURE_DELAY_MS): PageMeasurer {
-  let found: string | null | undefined;
-  return (srcdoc) => {
-    const turn = checking.then(async () => {
-      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-      if (found === undefined) found = chrome();
-      return found ? run({ executablePath: found, srcdoc }) : [];
-    });
-    checking = turn.catch(() => {});
-    return turn.then((heights) => (heights.length ? heights : null), () => null);
-  };
-}
-
 export async function checkBotPage(
   input: Record<string, unknown>,
-  deps: { chrome(): string | null; run: typeof checkPage },
+  deps: { chrome(): string | null; run: typeof checkPage; measure?: PageMeasurer },
 ): Promise<PageCheckResult> {
   if (input.path !== undefined) return { ok: false, status: 400, error: "check: send the page as html or jsx; a folder page is checked by showing it." };
   const parsed = parseShowHtmlInput({ ...input, title: typeof input.title === "string" && input.title.trim() ? input.title : "Check" });
@@ -767,10 +750,12 @@ export async function checkBotPage(
   const { srcdoc } = botHtmlDocument({ messageId: "check", rev: 0, html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}) });
   try {
     const source = made.page.format !== "jsx" && typeof input.html === "string" ? input.html : undefined;
-    const turn = checking.then(() => deps.run({ executablePath, srcdoc, width, theme, ...(source ? { source } : {}) }));
-    checking = turn.catch(() => {});
-    const check = await turn;
-    return { ok: true, check, refusal: pageCheckRefusal(check) };
+    const check = await takeDrawTurn("now", () => deps.run({ executablePath, srcdoc, width, theme, ...(source ? { source } : {}) }));
+    const refusal = pageCheckRefusal(check);
+    // A page that passes is measured at the reply's widths now, while the bot reads its check, so showing it next is
+    // instant and its row opens at its final height.
+    if (!refusal && deps.measure) await deps.measure(measureInput({ html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}) }));
+    return { ok: true, check, refusal };
   } catch (error) {
     return { ok: false, status: 503, error: `check: the page could not be drawn (${error instanceof Error ? error.message : String(error)}). Show it without check.` };
   }
