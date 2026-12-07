@@ -148,12 +148,13 @@ export function withoutCitationMarkers(text: string): string {
 /** A clipped text without an encoded citation the clip cut short, inside its code or its quote: it can no longer be
  * read, and would show as code. */
 export function withoutCutCitationMarker(text: string): string {
-  const at = text.lastIndexOf("<!--");
-  if (at < 0) return text;
-  const tail = text.slice(at);
-  if (!text.includes("-->", at)) return CITATION_MARKER.startsWith(tail) || tail.startsWith(CITATION_MARKER) ? text.slice(0, at) : text;
+  const open = text.lastIndexOf("<!--");
+  if (open >= 0 && !text.includes("-->", open)) {
+    const tail = text.slice(open);
+    if (CITATION_MARKER.startsWith(tail) || tail.startsWith(CITATION_MARKER)) return text.slice(0, open);
+  }
   const marker = [...text.matchAll(CITATION_MARKER_RE)].at(-1);
-  if (marker?.index !== at) return text;
+  if (marker?.index === undefined) return text;
   let citation: unknown;
   try {
     citation = base64UrlDecode(marker[1]!);
@@ -161,8 +162,9 @@ export function withoutCutCitationMarker(text: string): string {
     return text;
   }
   if (!isCitationAttachment(citation)) return text;
+  const tail = text.slice(marker.index);
   const block = `${marker[0]}\n${citationFallback(citation)}`;
-  return tail.length < block.length && block.startsWith(tail) ? text.slice(0, at) : text;
+  return tail.length < block.length && block.startsWith(tail) ? text.slice(0, marker.index) : text;
 }
 
 export function citationPreviewText(text: string): string {

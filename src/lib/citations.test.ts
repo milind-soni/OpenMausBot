@@ -157,6 +157,17 @@ describe("selected-text citations", () => {
     expect(withoutCutCitationMarker("Plain <!-- note --> text")).toBe("Plain <!-- note --> text");
   });
 
+  it("drops a cut quote that itself holds an HTML comment before the cut", () => {
+    const citation = citationAttachment(
+      { ownerType: "bot", ownerId: "bot-1", threadId: "thread-1", messageId: "message-1" },
+      createCitationTextSelector("Keep <!-- note --> this line and the rest.", 0, 42)!,
+    );
+    const block = serializeCitation(citation);
+    const cut = block.indexOf("this line");
+    expect(withoutCutCitationMarker(`See this\n${block.slice(0, cut)}`)).toBe("See this\n");
+    expect(withoutCutCitationMarker(`See this\n${block}`)).toBe(`See this\n${block}`);
+  });
+
   it("drops a marker too long to decode", () => {
     expect(withoutCitationMarkers(`<!--omb-citation-v1:${"A".repeat(100_001)}-->\nhello`)).toBe("hello");
   });
