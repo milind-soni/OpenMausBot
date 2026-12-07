@@ -4,13 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { addStrokePoint, startStroke, strokePath } from "@/lib/annotation-stroke";
-import { addBrowserPick, attachedNames, browserPicksFor, removeBrowserPick, takeAllPointed, takeBrowserPicks } from "@/lib/browser-picks";
+import { addBrowserPick, attachedNames, browserPicksFor, pictureStillPicked, removeBrowserPick, takeAllPointed, takeBrowserPicks } from "@/lib/browser-picks";
 import { addPointedChip, takePointedChips } from "@/lib/pointed-chips";
 import { useDraftFileOffers } from "@/lib/drafts";
-import type { BrowserPick, PagePick } from "../../../shared/browser-pick";
+import { POINT_LIMITS } from "../../../shared/app-frame/point";
+import { BROWSER_PICK_LIMITS, type BrowserPick, type PagePick } from "../../../shared/browser-pick";
 import { PointedChips } from "../app/PointedChips";
 import { AnnotateLayer, cropFrame, fractionOf, PICTURE_MAX, type AskPage } from "./AnnotateLayer";
-import { givePick, isPickPicture, pictureName, useAnnotationTarget } from "./annotation-target";
+import { givePick, pickPictures, pictureName, useAnnotationTarget, type GivePickOutcome } from "./annotation-target";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,7 +31,7 @@ const mount = () => {
 
 const PAGE = { url: "https://example.com/login", title: "Sign in" };
 const layerProps = (overrides: Partial<Parameters<typeof AnnotateLayer>[0]> = {}) => ({
-  frame: () => null, viewport: () => ({ width: 1280, height: 800 }), ask: null, page: PAGE, onPick: () => true, onClose: () => undefined, ...overrides,
+  frame: () => null, viewport: () => ({ width: 1280, height: 800 }), ask: null, page: PAGE, onPick: async (): Promise<GivePickOutcome> => "given", onClose: () => undefined, ...overrides,
 });
 
 const AREA: BrowserPick = { kind: "browser", what: "area", pageUrl: PAGE.url, title: "", viewport: { width: 1280, height: 800 }, rect: { x: 0, y: 0, width: 10, height: 10 } };
@@ -48,9 +49,19 @@ describe("a pick's picture", () => {
   it("is named by the page's site and what was picked, and nothing for an address that is not one", () => {
     expect(pictureName({ what: "element", pageUrl: "https://example.com/a?b" }, "ab12")).toBe("example.com-element-ab12.png");
     expect(pictureName({ what: "drawing", pageUrl: "not a url" }, "x")).toBe("page-drawing-x.png");
-    expect(isPickPicture(pictureName({ what: "area", pageUrl: "https://example.com/" }, "0a1b2c3d"))).toBe(true);
-    expect(isPickPicture("holiday.png")).toBe(false);
-    expect(isPickPicture(undefined)).toBe(false);
+  });
+
+  it("keeps a name short enough to send, however long the site's name", () => {
+    const host = ["a".repeat(62), "b".repeat(62), "c".repeat(62)].join(".");
+    const name = pictureName({ what: "element", pageUrl: `https://${host}/` }, "0a1b2c3d");
+    expect(name.length).toBeLessThanOrEqual(BROWSER_PICK_LIMITS.picture);
+    expect(name.endsWith("-element-0a1b2c3d.png")).toBe(true);
+  });
+
+  it("shows whole only when the message's own picks name it, never by its file name alone", () => {
+    expect(pickPictures([{ picture: "example.com-area-0a1b2c3d.png" }, {}])).toEqual(new Set(["example.com-area-0a1b2c3d.png"]));
+    expect(pickPictures([{}])).toBeUndefined();
+    expect(pickPictures(undefined)).toBeUndefined();
   });
 
   it("is cut from the frame no larger than reading it needs, and its canvas lets its pixels go at once", async () => {
@@ -92,22 +103,47 @@ describe("where a pick goes", () => {
     expect(seen!.target).toBeNull();
   });
 
-  it("reaches only the message box of its own conversation, and leaves nothing behind when none shows it", () => {
-    const taken = vi.fn();
+  const composerTaking = (draftId: string, take: (files: File[]) => Promise<readonly string[]>) => {
     function Composer() {
-      useDraftFileOffers("bot:b1:shown", taken);
+      useDraftFileOffers(draftId, take);
       return null;
     }
     mount();
     act(() => root!.render(createElement(Composer)));
-    const picture = new Blob(["png"], { type: "image/png" });
-    expect(givePick({ botId: "b1", threadId: "hidden", draftId: "bot:b1:hidden" }, AREA, picture)).toBe(false);
+  };
+  const picture = new Blob(["png"], { type: "image/png" });
+
+  it("reaches only the message box of its own conversation, and leaves nothing behind when none shows it", async () => {
+    const taken = vi.fn(async (files: File[]) => files.map((file) => file.name));
+    composerTaking("bot:b1:shown", taken);
+    expect(await givePick({ botId: "b1", threadId: "hidden", draftId: "bot:b1:hidden" }, AREA, picture)).toBe("noComposer");
+    expect(await givePick({ botId: "b1", threadId: "hidden", draftId: "bot:b1:hidden" }, { ...AREA, what: "element", element: { tag: "a", role: "", text: "", selector: "a", html: "" } }, null)).toBe("noComposer");
     expect(browserPicksFor("hidden")).toEqual([]);
     expect(taken).not.toHaveBeenCalled();
-    expect(givePick({ botId: "b1", threadId: "shown", draftId: "bot:b1:shown" }, AREA, picture)).toBe(true);
+    expect(await givePick({ botId: "b1", threadId: "shown", draftId: "bot:b1:shown" }, AREA, picture)).toBe("given");
     const [chip] = browserPicksFor("shown");
     expect(taken).toHaveBeenCalledWith([expect.objectContaining({ name: chip!.picture, type: "image/png" })]);
     removeBrowserPick("shown", chip!.id);
+  });
+
+  it("takes its chip back when the message box has no room for its picture, so the drawing stays to try again", async () => {
+    composerTaking("bot:b1:full", async () => []);
+    expect(await givePick({ botId: "b1", threadId: "full", draftId: "bot:b1:full" }, AREA, picture)).toBe("full");
+    expect(browserPicksFor("full")).toEqual([]);
+  });
+
+  it("leaves no picture behind when its chip is removed while the picture is still being added", async () => {
+    let finish: (names: readonly string[]) => void = () => undefined;
+    composerTaking("bot:b1:gone", () => new Promise((resolve) => { finish = resolve; }));
+    const given = givePick({ botId: "b1", threadId: "gone", draftId: "bot:b1:gone" }, AREA, picture);
+    await Promise.resolve();
+    const [chip] = browserPicksFor("gone");
+    expect(pictureStillPicked("gone", chip!.picture!)).toBe(true);
+    removeBrowserPick("gone", chip!.id);
+    expect(pictureStillPicked("gone", chip!.picture!)).toBe(false);
+    finish([]);
+    expect(await given).toBe("given");
+    expect(browserPicksFor("gone")).toEqual([]);
   });
 });
 
@@ -134,6 +170,29 @@ describe("browser picks in the message box", () => {
     taken.restore();
     expect(takePointedChips("t-all")!.pointed).toHaveLength(1);
     expect(takeBrowserPicks("t-all", new Set(), 10)!.picks).toEqual([AREA]);
+  });
+
+  it("never pushes out a pick made while a send was on its way: the failed send keeps its own picks", () => {
+    addBrowserPick("t-newer", AREA);
+    const taken = takeAllPointed("t-newer", [])!;
+    const newer = addBrowserPick("t-newer", { ...AREA, picture: "newer.png" })!;
+    expect(taken.fits()).toBe(false);
+    taken.restore();
+    expect(browserPicksFor("t-newer").map((pick) => pick.id)).toEqual([newer.id]);
+    takeBrowserPicks("t-newer", new Set(), 10);
+  });
+
+  it("shares one limit between the page's picks and the browser's, so a chip never goes without its picture", () => {
+    for (let index = 0; index < POINT_LIMITS.perMessage - 1; index += 1) {
+      addPointedChip("t-limit", { appId: "app1", rev: 1, title: "Shop", tag: "li", role: "", text: `${index}`, selector: `#i${index}`, html: "" });
+    }
+    expect(addBrowserPick("t-limit", { ...AREA, picture: "last.png" })).not.toBeNull();
+    expect(addBrowserPick("t-limit", { ...AREA, picture: "over.png" })).toBeNull();
+    expect(addPointedChip("t-limit", { appId: "app1", rev: 1, title: "Shop", tag: "li", role: "", text: "over", selector: "#over", html: "" }, POINT_LIMITS.perMessage - browserPicksFor("t-limit").length)).toBe(false);
+    const taken = takeAllPointed("t-limit", [{ kind: "image", name: "last.png" }])!;
+    expect(taken.pointed).toHaveLength(POINT_LIMITS.perMessage);
+    expect(taken.pointed.at(-1)).toMatchObject({ picture: "last.png" });
+    expect(browserPicksFor("t-limit")).toEqual([]);
   });
 
   it("show as chips of the same family as page picks, numbered after them, each removable with its picture", () => {
@@ -194,7 +253,7 @@ describe("AnnotateLayer", () => {
     const answer: PagePick = { pageUrl: "https://example.com/login", title: "Sign in", viewport: { width: 1280, height: 800 }, scroll: { x: 0, y: 600 },
       element: { tag: "button", role: "button", text: "Sign in", selector: "#go", html: "<button id=\"go\">", rect: { x: 100, y: 200, width: 80, height: 30 } } };
     const ask = vi.fn<AskPage>(async () => answer);
-    const onPick = vi.fn(() => true);
+    const onPick = vi.fn(async (): Promise<GivePickOutcome> => "given");
     const host = mount();
     act(() => root!.render(createElement(StrictMode, null, createElement(AnnotateLayer, layerProps({ frame: () => frame, ask, onPick })))));
     const surface = host.querySelector("[data-browser-annotate] > div")!;
@@ -205,5 +264,76 @@ describe("AnnotateLayer", () => {
     expect(ask).toHaveBeenCalledWith(120, 214, true);
     expect(onPick).toHaveBeenCalledWith({ kind: "browser", what: "element", pageUrl: "https://example.com/login", title: "Sign in", viewport: { width: 1280, height: 800 },
       scroll: { x: 0, y: 600 }, rect: { x: 100, y: 200, width: 80, height: 30 }, element: { tag: "button", role: "button", text: "Sign in", selector: "#go", html: "<button id=\"go\">" } }, null);
+  });
+
+  const letterboxed = () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 640, height: 600, x: 0, y: 0, right: 640, bottom: 600, toJSON: () => ({}) });
+    return Object.assign(document.createElement("canvas"), { width: 1280, height: 800 });
+  };
+  const press = (surface: Element, type: string, clientX: number, clientY: number, pointerId = 1) =>
+    surface.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX, clientY, pointerId }));
+
+  it("picks nothing for a click in the bar beside a letterboxed page, rather than what sits at the page's edge", async () => {
+    const frame = letterboxed();
+    const ask = vi.fn<AskPage>(async () => null);
+    const host = mount();
+    act(() => root!.render(createElement(AnnotateLayer, layerProps({ frame: () => frame, ask }))));
+    const surface = host.querySelector("[data-browser-annotate] > div")!;
+    await act(async () => {
+      press(surface, "pointerdown", 300, 20);
+      press(surface, "pointerup", 300, 20);
+    });
+    expect(ask).not.toHaveBeenCalled();
+    expect(host.querySelector("[role='alert']")?.textContent).toBe("Nothing to point at there. Try another spot.");
+  });
+
+  it("follows only the finger that started a box, so a second touch neither moves nor ends it", async () => {
+    const frame = letterboxed();
+    const host = mount();
+    act(() => root!.render(createElement(AnnotateLayer, layerProps({ frame: () => frame }))));
+    act(() => { host.querySelector<HTMLButtonElement>("button[aria-label='Box']")!.click(); });
+    const surface = host.querySelector("[data-browser-annotate] > div")!;
+    act(() => { press(surface, "pointerdown", 100, 200, 1); });
+    act(() => { press(surface, "pointerdown", 500, 400, 2); });
+    act(() => { press(surface, "pointermove", 500, 400, 2); });
+    act(() => { press(surface, "pointerup", 500, 400, 2); });
+    expect(host.querySelectorAll("[data-browser-annotate] > div > svg rect")).toHaveLength(1);
+    act(() => { press(surface, "pointermove", 200, 260, 1); });
+    act(() => { press(surface, "pointerup", 200, 260, 1); });
+    const [box] = host.querySelectorAll("[data-browser-annotate] > div > svg rect");
+    expect([box!.getAttribute("x"), box!.getAttribute("y"), box!.getAttribute("width"), box!.getAttribute("height")]).toEqual(["100", "100", "100", "60"]);
+  });
+
+  it("drops a hover answer that arrives after the pointer has left", async () => {
+    const frame = letterboxed();
+    let answer: (pick: PagePick | null) => void = () => undefined;
+    const ask = vi.fn<AskPage>(() => new Promise((resolve) => { answer = resolve; }));
+    const host = mount();
+    act(() => root!.render(createElement(AnnotateLayer, layerProps({ frame: () => frame, ask }))));
+    const surface = host.querySelector("[data-browser-annotate] > div")!;
+    act(() => { surface.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, buttons: 0, clientX: 60, clientY: 150 })); });
+    expect(ask).toHaveBeenCalledOnce();
+    act(() => { surface.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: document.body })); });
+    await act(async () => answer({ pageUrl: PAGE.url, title: "", viewport: { width: 1280, height: 800 }, scroll: { x: 0, y: 0 },
+      element: { tag: "button", role: "button", text: "Go", selector: "#go", html: "", rect: { x: 0, y: 0, width: 100, height: 40 } } }));
+    expect(host.querySelector("[data-pick-hover]")).toBeNull();
+  });
+
+  it("keeps the drawing when its picture cannot be made, and says to try again", async () => {
+    const frame = letterboxed();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const onPick = vi.fn(async (): Promise<GivePickOutcome> => "given");
+    const host = mount();
+    act(() => root!.render(createElement(AnnotateLayer, layerProps({ frame: () => frame, onPick }))));
+    act(() => { host.querySelector<HTMLButtonElement>("button[aria-label='Box']")!.click(); });
+    const surface = host.querySelector("[data-browser-annotate] > div")!;
+    act(() => { press(surface, "pointerdown", 100, 200); });
+    act(() => { press(surface, "pointermove", 200, 260); });
+    act(() => { press(surface, "pointerup", 200, 260); });
+    const attach = [...host.querySelectorAll("button")].find((button) => button.textContent === "Attach drawing")!;
+    await act(async () => { attach.click(); });
+    expect(onPick).not.toHaveBeenCalled();
+    expect(host.querySelectorAll("[data-browser-annotate] > div > svg rect")).toHaveLength(1);
+    expect(host.querySelector("[role='alert']")?.textContent).toBe("Couldn't make the picture. Try again.");
   });
 });

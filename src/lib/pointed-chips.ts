@@ -28,9 +28,11 @@ export function usePointedChips(threadId: string): readonly PointedChip[] {
   return useSyncExternalStore(subscribe, () => chips[threadId] ?? EMPTY, () => EMPTY);
 }
 
-/** The same part picked twice stays one chip, in its place and with its note. Past the limit a new part is refused
- * (false), so earlier picks are never dropped. */
-export function addPointedChip(threadId: string, chip: Omit<PointedChip, "id">): boolean {
+export const pointedChipCount = (threadId: string): number => (chips[threadId] ?? EMPTY).length;
+
+/** The same part picked twice stays one chip, in its place and with its note. Past `limit` (the message's room left
+ * beside its browser picks) a new part is refused (false), so earlier picks are never dropped. */
+export function addPointedChip(threadId: string, chip: Omit<PointedChip, "id">, limit: number = POINT_LIMITS.perMessage): boolean {
   const list = chips[threadId] ?? EMPTY;
   const same = list.findIndex((each) => {
     if (each.appId !== chip.appId || each.selector !== chip.selector) return false;
@@ -43,7 +45,7 @@ export function addPointedChip(threadId: string, chip: Omit<PointedChip, "id">):
     set({ ...chips, [threadId]: list.map((each, index) => (index === same ? { ...each, ...picked } : each)) });
     return true;
   }
-  if (list.length >= POINT_LIMITS.perMessage) return false;
+  if (list.length >= limit) return false;
   set({ ...chips, [threadId]: [...list, { ...chip, id: randomUuid() }] });
   return true;
 }

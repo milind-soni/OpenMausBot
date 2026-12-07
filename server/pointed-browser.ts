@@ -63,5 +63,5 @@ export function browserRef(pick: BrowserPick): AppPointedRef {
   const label = pick.what === "element"
     ? (words ? `“${words}”` : `<${pick.element?.tag ?? "element"}>`)
     : pick.what === "area" ? "an area" : "a drawing";
-  return { appId: "", label: site ? `${label} on ${site}` : label };
+  return { appId: "", label: site ? `${label} on ${site}` : label, ...(pick.picture ? { picture: pick.picture } : {}) };
 }

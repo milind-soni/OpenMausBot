@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type SetStateAction } from "react";
 import type { FollowUp } from "../../shared/follow-up.js";
+import type { PointedElement } from "../../shared/app-frame/point.js";
+import type { BrowserPick } from "../../shared/browser-pick.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -29,6 +31,8 @@ export interface FailedComposerSend {
   /** Bot ids picked from the @ list. */
   mentions?: string[];
   followUp?: FollowUp;
+  /** What the person pointed at, which a Retry sends again with the same words. */
+  pointed?: Array<PointedElement | BrowserPick>;
 }
 type FailedComposerSendInput = Omit<FailedComposerSend, "id">;
 export interface ComposerSendSnapshot extends FailedComposerSendInput {
@@ -400,20 +404,24 @@ export function addCitationToDraft(id: string, citation: Attachment, send: boole
   if (send) requestDraftSend(id);
 }
 
-const fileOfferListeners = new Map<string, Set<(files: File[]) => void>>();
+/** The names of the offered files the message box took; a full message box takes fewer. */
+type DraftFileTaker = (files: File[]) => Promise<readonly string[]>;
+const fileOfferListeners = new Map<string, Set<DraftFileTaker>>();
+
+export const hasDraftComposer = (id: string): boolean => Boolean(fileOfferListeners.get(id)?.size);
 
 /** Hands files made outside the message box (an annotated page) to the composer showing this draft, which takes them
- *  as if the person picked them; false when no composer shows it. */
-export function offerDraftFiles(id: string, files: File[]): boolean {
-  const listeners = fileOfferListeners.get(id);
-  if (!listeners?.size) return false;
-  for (const listener of listeners) listener(files);
-  return true;
+ *  as if the person picked them. "absent" when no composer shows it, "refused" when it did not take every file. */
+export async function offerDraftFiles(id: string, files: File[]): Promise<"taken" | "refused" | "absent"> {
+  const [take] = fileOfferListeners.get(id) ?? [];
+  if (!take) return "absent";
+  const taken = new Set(await take(files));
+  return files.every((file) => taken.has(file.name)) ? "taken" : "refused";
 }
 
-export function useDraftFileOffers(id: string, take: (files: File[]) => void): void {
+export function useDraftFileOffers(id: string, take: DraftFileTaker): void {
   useEffect(() => {
-    const listeners = fileOfferListeners.get(id) ?? new Set<(files: File[]) => void>();
+    const listeners = fileOfferListeners.get(id) ?? new Set<DraftFileTaker>();
     listeners.add(take);
     fileOfferListeners.set(id, listeners);
     return () => {
@@ -513,9 +521,11 @@ function landedSend(sent: ComposerSendSnapshot): ComposerSendSnapshot {
   return { ...sent, threadId, draftId, revision: draftRevision(draftId) === 0 ? 0 : -1, replyToId: undefined };
 }
 
-export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored" | "outbox" {
+/** A failed send goes back into its untouched draft, or beside an edited one with a Retry. `keepBeside` sends it beside
+ * the draft anyway, for a send whose pointed parts no longer fit back into the message box. */
+export function recoverFailedComposerSend(sent: ComposerSendSnapshot, keepBeside = false): "restored" | "outbox" {
   sent = landedSend(sent);
-  if (draftRevision(sent.draftId) !== sent.revision) {
+  if (keepBeside || draftRevision(sent.draftId) !== sent.revision) {
     rememberFailedComposerSend(sent.draftId, {
       sendId: sent.sendId,
       text: sent.text,
@@ -525,6 +535,7 @@ export function recoverFailedComposerSend(sent: ComposerSendSnapshot): "restored
       channelMode: sent.channelMode,
       mentions: sent.mentions,
       followUp: sent.followUp,
+      ...(sent.pointed?.length ? { pointed: sent.pointed } : {}),
     });
     return "outbox";
   }

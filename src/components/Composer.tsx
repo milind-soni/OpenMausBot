@@ -33,7 +33,7 @@ import {
   restoredRequestText,
   useComposerDraft,
   useComposerChannelMode,
-  useDraftAttachmentPending, useDraftFileOffers, useSendOnRequest,
+  useDraftAttachmentPending, useSendOnRequest,
   useFailedComposerSends,
   type ComposerSendSnapshot,
   type FailedComposerSend,
@@ -44,7 +44,7 @@ import { MentionTextarea } from "./MentionTextarea"; import { useSuggestedReply 
 import { ComposerAttachments, localPathForFile, pathForFile } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
 import { takePointedChips } from "@/lib/pointed-chips";
-import { takeAllPointed } from "@/lib/browser-picks";
+import { takeAllPointed, usePickPictureIntake } from "@/lib/browser-picks";
 import { openPageFor } from "@/lib/open-page";
 import { splitTranscriptCitations, type CitationAttachment } from "@/lib/citations";
 import { ComposerAdvancedTools } from "./ComposerAdvancedTools";
@@ -58,7 +58,7 @@ import {
   clipboardImageFiles,
   composeMessage,
   dataContextFor,
-  discardUnsentUpload,
+  discardUnplacedAttachments, discardUnsentUpload,
   composerShouldRefocus,
   composerTakesFocusOnOpen,
   imageBytesLeft,
@@ -202,9 +202,9 @@ export function Composer({
     [draftId, setAttachments],
   );
   const restoreDraft = useCallback(
-    (sent: ComposerDraftSnapshot) => {
-      if (recoverFailedComposerSend(sent) === "restored") {
-        restoreMentionPicks(sent.draftId, sent.mentions); if (sent.reply) onRestoreReply?.(sent.reply, sent.threadId);
+    (sent: ComposerDraftSnapshot, points?: { fits(): boolean; restore(): void } | null) => {
+      if (recoverFailedComposerSend(sent, points ? !points.fits() : false) === "restored") {
+        points?.restore(); restoreMentionPicks(sent.draftId, sent.mentions); if (sent.reply) onRestoreReply?.(sent.reply, sent.threadId);
       }
     },
     [onRestoreReply],
@@ -509,28 +509,27 @@ export function Composer({
   const place = modeBot && !remoteClient && advanced ? { bot: modeBot, task: composerTask, disabled: Boolean(modeBot.busy), onPin: pinPlace } : undefined;
   const { choice: approvalChoice, dialogs: approvalDialogs } = useThreadApproval(modeBot);
   const uploadImage = useCallback((file: File) => (placed ? Promise.resolve(null) : uploadDraftImage(draftId, file)), [draftId, placed]);
-  const pickFiles = async (picked: FileList | readonly File[] | null) => {
-    if (!picked?.length) return; if (placed) return filesThere();
+  const pickFiles = async (picked: FileList | readonly File[] | null, keep?: (attachment: Attachment) => boolean): Promise<Attachment[]> => {
+    if (!picked?.length) return []; if (placed) { filesThere(); return []; }
     const escapesBefore = escapeBlurs.current;
     changeDraftAttachmentPending(draftId, true);
+    let added: Attachment[] = [];
     try {
-      const { attachments: added, notice } = await intakeFilesWithNotice(Array.from(picked), {
-        allowImages: engineSupportsImages,
-        getPath: pathForFile,
-        localPath: localPathForFile,
-        uploadImage,
-        imageSlots: imageSlotsLeft(attachments),
-        imageBytes: imageBytesLeft(attachments),
+      const { attachments: taken, notice } = await intakeFilesWithNotice(Array.from(picked), {
+        allowImages: engineSupportsImages, getPath: pathForFile, localPath: localPathForFile, uploadImage,
+        imageSlots: imageSlotsLeft(attachments), imageBytes: imageBytesLeft(attachments),
       });
+      added = keep ? taken.filter(keep) : taken; discardUnplacedAttachments(taken.filter((each) => !added.includes(each)));
       if (added.length) addAttachments(added);
       if (notice) setAttachmentNotice(notice);
     } finally {
       changeDraftAttachmentPending(draftId, false);
     }
     refocusInput(escapesBefore);
+    return added;
   };
 
-  const pickFilesRef = useRef(pickFiles); pickFilesRef.current = pickFiles; useDraftFileOffers(draftId, useCallback((offered: File[]) => void pickFilesRef.current(offered), []));
+  usePickPictureIntake(draftId, threadId, pickFiles);
   const hasContent = Boolean(effectiveText.trim()) || attachments.length > 0;
   const suggestion = useSuggestedReply({ botId: group ? undefined : bot?.id, threadId, messages: !group && bot ? visibleMessages(bot) : [], working: busy || Boolean(bot?.waitingForTeammates), held: locked || blocking || pendingCount > 0 || Boolean(replyTo) || recording, draft: text, attached: attachments.length > 0, inputRef, fill: (value) => { editText(value); setCaret(value.length); } });
   const onCall = useOnCall();
@@ -568,14 +567,14 @@ export function Composer({
           replyToId: failed.replyToId,
           threadId: failed.threadId, mentions: failed.mentions,
           channelMode: failed.channelMode,
-          followUp: failed.followUp,
+          followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}),
         });
       },
     };
     if (group) {
       (onSendGroup ?? dispatch)({ type: "sendGroup", groupId: group.id, mode: failedMode, ...(failed.followUp ? { followUp: failed.followUp } : {}), ...retry });
     } else if (bot) {
-      dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...retry });
+      dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...retry });
     }
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
@@ -631,7 +630,7 @@ export function Composer({
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sentDraft.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(points ? { pointed: points.pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}),
-        onError: () => { points?.restore(); restoreDraft(sentDraft); },
+        onError: () => restoreDraft(points ? { ...sentDraft, pointed: points.pointed } : sentDraft, points),
       });
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }

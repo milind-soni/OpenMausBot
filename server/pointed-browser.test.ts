@@ -27,9 +27,9 @@ describe("browser picks with a message", () => {
     expect(records).not.toContain("make this bigger");
     expect(notes).toContain("1. make this bigger");
     expect(pointed.refs).toEqual([
-      { appId: "", label: "“Sign in” on example.com" },
+      { appId: "", label: "“Sign in” on example.com", picture: "example.com-element-1.png" },
       { appId: "", label: "an area on example.com" },
-      { appId: "", label: "a drawing on example.com" },
+      { appId: "", label: "a drawing on example.com", picture: "example.com-drawing-3.png" },
     ]);
   });
 

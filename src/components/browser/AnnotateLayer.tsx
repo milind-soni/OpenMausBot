@@ -7,6 +7,7 @@ import { t } from "@/lib/i18n";
 import { addStrokePoint, startStroke, strokePath, type AnnotationPoint, type StrokeGeometry } from "@/lib/annotation-stroke";
 import type { BrowserPick, BrowserPickRect, PagePick } from "../../../shared/browser-pick";
 import { letterbox } from "./StreamSurface";
+import type { GivePickOutcome } from "./annotation-target";
 
 /** Points are fractions of the frame, so the marks stay on the page when the panel is resized. */
 export type AnnotationMark = { kind: "pen"; stroke: StrokeGeometry } | { kind: "box"; from: AnnotationPoint; to: AnnotationPoint };
@@ -140,8 +141,8 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
   ask: AskPage | null;
   /** The page the panel shows, for an area or drawing the page could not be asked about. */
   page: { url: string; title: string };
-  /** A pick and its picture for the composer; false when no message box shows this conversation. */
-  onPick: (pick: BrowserPick, picture: Blob | null) => boolean;
+  /** A pick and its picture for the composer, and whether the composer took them. */
+  onPick: (pick: BrowserPick, picture: Blob | null) => Promise<GivePickOutcome>;
   onClose: () => void;
 }) {
   const layer = useRef<HTMLDivElement>(null);
@@ -153,8 +154,9 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
   const [notice, setNotice] = useState("");
   const [edge, setEdge] = useState<"top" | "bottom">("top");
   const [, redraw] = useState(0);
-  const press = useRef<{ x: number; y: number } | null>(null);
-  const hovering = useRef<{ busy: boolean; next: AnnotationPoint | null }>({ busy: false, next: null });
+  const press = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  /** `left` counts the times the pointer left the layer, so an answer asked before it left is not shown. */
+  const hovering = useRef<{ busy: boolean; next: AnnotationPoint | null; left: number }>({ busy: false, next: null, left: 0 });
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -175,13 +177,16 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
   const area = layer.current?.getBoundingClientRect();
   const shown = canvas && area && canvas.width > 0 && canvas.height > 0 ? letterbox(area, canvas) : null;
 
-  const pointAt = (event: { clientX: number; clientY: number }): AnnotationPoint | null => {
+  /** Where on the frame a pointer is. A drag's end past the frame is held to its edge; with `inside`, a point off the
+   * frame (in the bars beside a letterboxed page) is null, so nothing at the page's edge is picked by mistake. */
+  const pointAt = (event: { clientX: number; clientY: number }, inside = false): AnnotationPoint | null => {
     const box = layer.current?.getBoundingClientRect();
     const current = frame();
     if (!box || !current || current.width < 1) return null;
     const placed = letterbox(box, current);
     const x = (event.clientX - box.left - placed.left) / placed.width;
     const y = (event.clientY - box.top - placed.top) / placed.height;
+    if (inside && (x < 0 || x > 1 || y < 0 || y > 1)) return null;
     return { x: clamp01(x), y: clamp01(y) };
   };
   const cssAt = (point: AnnotationPoint) => {
@@ -198,9 +203,11 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
     state.next = null;
     if (!css) return;
     state.busy = true;
+    const left = state.left;
     void ask(css.x, css.y, true).then((answer) => {
       state.busy = false;
       if (!alive.current) return;
+      if (left !== state.left) return hoverNext();
       const element = answer?.element;
       const rect = element ? fractionOf(element.rect, answer.viewport) : null;
       setHover(element && rect ? { rect, tag: element.tag } : null);
@@ -208,15 +215,21 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
     });
   };
 
+  /** An element can go without its picture; an area or a drawing is its picture, so it waits for another try. */
   const give = async (pick: BrowserPick, picture: Promise<Blob | null> | null) => {
     const made = picture ? await picture : null;
-    if (picture && !made) setNotice(t("browser.annotate.failed"));
     if (!alive.current) return false;
-    if (!onPick(pick, made)) {
-      setNotice(t("browser.annotate.noComposer"));
+    if (picture && !made && pick.what !== "element") {
+      setNotice(t("browser.annotate.failed"));
       return false;
     }
-    setNotice("");
+    const outcome = await onPick(pick, made);
+    if (!alive.current) return false;
+    if (outcome !== "given") {
+      setNotice(t(outcome === "full" ? "browser.annotate.noRoom" : "browser.annotate.noComposer"));
+      return false;
+    }
+    setNotice(picture && !made ? t("browser.annotate.failed") : "");
     return true;
   };
 
@@ -245,12 +258,13 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
       current ? cropFrame(current, part, PICTURE_MAX.area) : null);
   };
 
+  const ownsGesture = (event: ReactPointerEvent<HTMLDivElement>) => press.current?.pointerId === event.pointerId;
   const onDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || press.current) return;
     const point = pointAt(event);
     if (!point) return setNotice(t("browser.annotate.noFrame"));
     event.currentTarget.setPointerCapture(event.pointerId);
-    press.current = { x: event.clientX, y: event.clientY };
+    press.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
     if (mode === "element") return;
     if ((mode === "pen" || mode === "box") && marks.length >= ANNOTATION_MARK_LIMIT) return setNotice(t("browser.annotate.tooMany", { count: ANNOTATION_MARK_LIMIT }));
     setNotice("");
@@ -259,11 +273,12 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
   const onMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (mode === "element") {
       if (event.buttons !== 0) return;
-      hovering.current.next = pointAt(event);
+      hovering.current.next = pointAt(event, true);
+      if (!hovering.current.next) setHover(null);
       hoverNext();
       return;
     }
-    if (!drawing) return;
+    if (!drawing || !ownsGesture(event)) return;
     const point = pointAt(event);
     if (!point) return;
     if (drawing.kind === "box") setDrawing({ ...drawing, to: point });
@@ -273,11 +288,14 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
     }
   };
   const onUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!ownsGesture(event)) return;
     const start = press.current;
     press.current = null;
     if (mode === "element") {
-      const point = pointAt(event);
-      if (start && point && Math.hypot(event.clientX - start.x, event.clientY - start.y) < CLICK_SLOP) void pickElement(point);
+      const point = pointAt(event, true);
+      if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) >= CLICK_SLOP) return;
+      if (point) void pickElement(point);
+      else setNotice(t("browser.point.nothingThere"));
       return;
     }
     if (!drawing) return;
@@ -291,7 +309,10 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
     const current = frame();
     if (!current || current.width < 1) return setNotice(t("browser.annotate.noFrame"));
     const view = fallbackView();
-    if (await give({ kind: "browser", what: "drawing", pageUrl: page.url, title: page.title, viewport: view }, flattenAnnotations(current, marks))) setMarks([]);
+    const drawn = marks;
+    if (await give({ kind: "browser", what: "drawing", pageUrl: page.url, title: page.title, viewport: view }, flattenAnnotations(current, drawn))) {
+      setMarks((now) => now.filter((mark) => !drawn.includes(mark)));
+    }
   };
 
   const all = drawing ? [...marks, drawing] : marks;
@@ -302,8 +323,9 @@ export function AnnotateLayer({ frame, viewport, ask, page, onPick, onClose }: {
   const strokeWidth = shown ? Math.max(2, WIDTH * Math.max(shown.width, shown.height)) : 2;
   return (
     <div ref={root} tabIndex={-1} className="absolute inset-0 z-30 outline-none" data-browser-annotate>
-      <div ref={layer} className="absolute inset-0 cursor-crosshair touch-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = null; setDrawing(null); }}
-        onPointerLeave={() => { if (mode === "element") setHover(null); }}>
+      <div ref={layer} className="absolute inset-0 cursor-crosshair touch-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(event) => { if (!ownsGesture(event)) return; press.current = null; setDrawing(null); }}
+        onLostPointerCapture={(event) => { if (!ownsGesture(event)) return; press.current = null; setDrawing(null); }}
+        onPointerLeave={() => { if (mode !== "element") return; hovering.current.next = null; hovering.current.left += 1; setHover(null); }}>
         {shown ? (
           <svg className="pointer-events-none absolute" style={{ left: shown.left, top: shown.top, width: shown.width, height: shown.height }}
             viewBox={`0 0 ${shown.width} ${shown.height}`} aria-hidden="true">

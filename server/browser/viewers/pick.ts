@@ -105,12 +105,15 @@ export async function pickAt(page: CdpPage, x: number, y: number, element: boole
 }
 
 /** The person points at the page their view shows, while no other person's hold hides it. Reading only, so it neither
- * needs nor takes the hold; the answer names no page when the view moved to another tab meanwhile. */
+ * needs nor takes the hold; the answer names no page when the view moved to another tab meanwhile.
+ *
+ * Security: a hold taken while the page is read hides the answer too, so `hidden` is asked again before it is sent. */
 export async function answerPick(viewer: { tab: { page: CdpPage } | null; push(output: { type: "picked"; id: string; pick: PagePick | null }): void },
-  message: Record<string, unknown>, hidden: boolean): Promise<void> {
+  message: Record<string, unknown>, hidden: () => boolean): Promise<void> {
   const id = typeof message.id === "string" ? message.id.slice(0, PICK_LIMITS.id) : "";
   const tab = viewer.tab;
-  if (!id || hidden) return;
+  if (!id || hidden()) return;
   const pick = tab ? await pickAt(tab.page, finite(message.x), finite(message.y), message.element === true).catch(() => null) : null;
+  if (hidden()) return;
   viewer.push({ type: "picked", id, pick: viewer.tab === tab ? pick : null });
 }

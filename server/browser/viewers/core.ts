@@ -819,7 +819,7 @@ export class ViewerHub {
         await viewer.setFrameCap(message.maxWidth, message.maxHeight);
         return;
       case "pick":
-        await answerPick(viewer, message, this.#hold.hides(viewer));
+        await answerPick(viewer, message, () => this.#hold.hides(viewer));
         return;
     }
     const tab = this.host.active();

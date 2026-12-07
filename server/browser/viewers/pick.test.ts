@@ -7,7 +7,8 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { BrowserService } from "../service.ts";
 import { FakeBackend, FakeChrome, type FakeDocument } from "../testing/fake-chrome.ts";
 import type { ViewerOutput } from "./core.ts";
-import { pagePickOf, PICK_LIMITS } from "./pick.ts";
+import type { CdpPage } from "../cdp/page.ts";
+import { answerPick, pagePickOf, PICK_LIMITS } from "./pick.ts";
 
 const folders: string[] = [];
 const services: BrowserService[] = [];
@@ -59,6 +60,17 @@ describe("pointing at the bot's page", () => {
     await theirs.viewer.input({ type: "takeControl" });
     await mine.viewer.input({ type: "pick", id: "hidden", x: 120, y: 210, element: true });
     expect(picked(mine.outputs).map((output) => output.id)).toEqual(["area"]);
+  });
+
+  it("sends nothing when another person's hold hides the view while the page is read", async () => {
+    let held = false;
+    const answer = { pageUrl: "https://example.com/", title: "Sign in", viewport: { width: 800, height: 600 }, scroll: { x: 0, y: 0 }, element: null };
+    const frames = { mainFrameId: "main", inWorld: async () => { held = true; return { result: { type: "object", value: answer } }; } };
+    const pushed: unknown[] = [];
+    const viewer = { tab: { page: { frames } as unknown as CdpPage }, push: (output: unknown) => pushed.push(output) };
+    await answerPick(viewer, { id: "late", x: 1, y: 1, element: false }, () => held);
+    expect(held).toBe(true);
+    expect(pushed).toEqual([]);
   });
 });
 

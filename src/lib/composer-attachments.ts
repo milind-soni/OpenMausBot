@@ -738,6 +738,14 @@ export function discardUnsentUpload(attachment: Attachment): void {
   void serverFetch(`/api/attachments/${encodeURIComponent(name)}`, { method: "DELETE" }).catch(() => undefined);
 }
 
+/** Attachments taken in but never put on the message: their previews and uploads are let go. */
+export function discardUnplacedAttachments(attachments: readonly Attachment[]): void {
+  for (const attachment of attachments) {
+    if (attachment.kind === "image") releaseAttachmentImagePreview(attachment);
+    discardUnsentUpload(attachment);
+  }
+}
+
 export function attachmentBasename(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] ?? "";

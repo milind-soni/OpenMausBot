@@ -1,8 +1,10 @@
 // What the person pointed at, marked or drew in the bot's browser, waiting in the composer beside the page's own picks.
-import { useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import type { Attachment } from "./composer-attachments";
+import { useDraftFileOffers } from "./drafts";
 import { POINT_LIMITS, type PointedElement } from "../../shared/app-frame/point";
 import type { BrowserPick } from "../../shared/browser-pick";
-import { takePointedChips } from "./pointed-chips";
+import { pointedChipCount, takePointedChips } from "./pointed-chips";
 import { randomUuid } from "./random-uuid";
 
 export interface BrowserPickChip extends BrowserPick {
@@ -31,10 +33,13 @@ export function useBrowserPicks(threadId: string): readonly BrowserPickChip[] {
   return useSyncExternalStore(subscribe, () => browserPicksFor(threadId), () => EMPTY);
 }
 
+/** The page's picks and the browser's share one per-message limit, so every chip and its picture go in one send. */
+export const pointedRoomLeft = (threadId: string): number => POINT_LIMITS.perMessage - pointedChipCount(threadId) - browserPicksFor(threadId).length;
+
 /** Past the per-message limit a new pick is refused (null), so earlier ones are never dropped. */
 export function addBrowserPick(threadId: string, pick: BrowserPick): BrowserPickChip | null {
   const list = browserPicksFor(threadId);
-  if (list.length >= POINT_LIMITS.perMessage) return null;
+  if (pointedRoomLeft(threadId) <= 0) return null;
   const chip = { ...pick, id: randomUuid() };
   set({ ...picks, [threadId]: [...list, chip] });
   return chip;
@@ -60,6 +65,22 @@ export function removeBrowserPick(threadId: string, id: string): BrowserPickChip
   return removed;
 }
 
+/** Whether a chip in this conversation still names the picture, so a picture whose chip was removed while it was
+ * being added is dropped. */
+export const pictureStillPicked = (threadId: string, name: string): boolean => browserPicksFor(threadId).some((pick) => pick.picture === name);
+
+/** The message box's side of a pick's picture: it takes the picture as if the person picked it, unless the pick's chip
+ * was removed while the picture was on its way, and tells the pick which pictures it took. */
+export function usePickPictureIntake(draftId: string, threadId: string,
+  intake: (files: File[], keep: (attachment: Attachment) => boolean) => Promise<Attachment[]>): void {
+  const latest = useRef(intake);
+  useEffect(() => { latest.current = intake; });
+  useDraftFileOffers(draftId, useCallback(async (files: File[]) => {
+    const added = await latest.current(files, (attachment) => attachment.kind === "image" && pictureStillPicked(threadId, attachment.name));
+    return added.flatMap((attachment) => (attachment.kind === "image" ? [attachment.name] : []));
+  }, [threadId]));
+}
+
 /** The file names of a message's attachments, which a pick's picture is named by. */
 export function attachedNames(attachments: ReadonlyArray<{ kind: string; name?: string }>): ReadonlySet<string> {
   return new Set(attachments.flatMap((attachment) => (attachment.name ? [attachment.name] : [])));
@@ -82,13 +103,16 @@ export function takeBrowserPicks(threadId: string, attached: ReadonlySet<string>
   };
 }
 
-/** Everything one send points at, the page's picks first, within the per-message limit. `restore` puts all of it back. */
-export function takeAllPointed(threadId: string, attachments: ReadonlyArray<{ kind: string; name?: string }>): { pointed: Array<PointedElement | BrowserPick>; restore(): void } | null {
+/** Everything one send points at, the page's picks first, within the per-message limit. `restore` puts all of it back
+ * when the message box has nothing pointed at since; `fits` says whether it has. */
+export function takeAllPointed(threadId: string, attachments: ReadonlyArray<{ kind: string; name?: string }>): { pointed: Array<PointedElement | BrowserPick>; fits(): boolean; restore(): void } | null {
   const points = takePointedChips(threadId);
   const browser = takeBrowserPicks(threadId, attachedNames(attachments), POINT_LIMITS.perMessage - (points?.pointed.length ?? 0));
   if (!points && !browser) return null;
+  const fits = () => pointedChipCount(threadId) === 0 && browserPicksFor(threadId).length === 0;
   return {
     pointed: [...(points?.pointed ?? []), ...(browser?.picks ?? [])],
-    restore: () => { points?.restore(); browser?.restore(); },
+    fits,
+    restore: () => { if (!fits()) return; points?.restore(); browser?.restore(); },
   };
 }

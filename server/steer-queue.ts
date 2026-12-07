@@ -60,7 +60,13 @@ export interface HeldSteerQueue {
 }
 
 /** Placement hints stored beside a follow-up payload; rows from older builds do not carry them. */
-type PlacedPayload = FollowupPayload & { first?: boolean; aheadOfOthers?: string };
+type PlacedPayload = FollowupPayload & { first?: boolean; aheadOfOthers?: string; pointed?: Message["pointed"] };
+
+/** The picks a queued direct message carried, for its line when a restart cut its dispatch short. */
+export function queuedPointed(payload: FollowupPayload): { pointed?: Message["pointed"] } {
+  const { pointed } = payload as PlacedPayload;
+  return pointed?.length ? { pointed } : {};
+}
 
 /** `first`: ahead of everything queued but the person's own messages sent before it; with `aheadOfOthers` (the person
  * whose request runs, where several people write), ahead of everyone else's too. Live enqueue and restore share this, so
