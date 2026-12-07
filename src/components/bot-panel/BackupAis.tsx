@@ -199,6 +199,15 @@ function BackupChooser({ bot, current, exclude, onPick, label, title, buttonRef,
             onQuery={setQuery}
             onPick={(instance, model, variant) => {
               if (instance.policy) return;
+              const main = state.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
+              const problem = main ? recoveryCapabilityProblem(main, instance) : null;
+              if (problem) {
+                dispatch({
+                  type: "error",
+                  message: t(problem === "workspace" ? "botPanel.backups.incompatibleWorkspace" : "botPanel.backups.incompatibleTools"),
+                });
+                return;
+              }
               onPick({ instanceId: instance.instanceId, model, ...(variant === undefined ? {} : { variant }) });
               close(true);
             }}
