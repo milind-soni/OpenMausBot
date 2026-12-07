@@ -45,14 +45,18 @@ export function keptBoth(path, label) {
   return `${folder}${stem} (${computer})${extension}`;
 }
 
-/** Whether My Cloud holds this file of this computer's: at its path, or kept beside a different one under a name that
- * starts with its own and the same bytes. */
+/** Whether My Cloud holds this file of this computer's: the same bytes at its path or under its kept-both name. */
 export function fileArrived(file, there) {
   if (there.get(file.path)?.sha256 === file.sha256) return true;
   const at = file.path.lastIndexOf("/");
   const name = file.path.slice(at + 1), dot = name.lastIndexOf(".");
   const prefix = `${file.path.slice(0, at + 1)}${dot > 0 ? name.slice(0, dot) : name} (`;
-  for (const [path, held] of there) if (held.sha256 === file.sha256 && path.startsWith(prefix)) return true;
+  const suffix = `)${dot > 0 ? name.slice(dot) : ""}`;
+  for (const [path, held] of there) {
+    if (held.sha256 !== file.sha256 || !path.startsWith(prefix) || !path.endsWith(suffix)) continue;
+    const computer = path.slice(prefix.length, -suffix.length);
+    if (keptBoth(file.path, computer) === path) return true;
+  }
   return false;
 }
 

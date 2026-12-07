@@ -115,6 +115,28 @@ test("the bots' files go once My Cloud has room for them and the attachments sti
   assert.deepEqual(sides.listings, ["/api/cloud-send/files?bot=b1"], "My Cloud lists the files of the bots that go, a bot at a time, never every bot's at once");
 });
 
+for (const otherPath of ["workspaces/b1/report (Mac).txt", "workspaces/b1/report (Mac).md.backup", "workspaces/b1/report (Mac)/copy).md"]) {
+  test(`moves report.md even when its bytes already exist at ${otherPath}`, async () => {
+    const report = { ...file("workspaces/b1/report.md", "report"), text: "report" };
+    const sides = filesSides({ here: [report], there: [file(otherPath, "report")] });
+
+    await sides.kinds.moveFiles(sides.ctx, [{ id: "b1", name: "Nova" }], "Mac");
+
+    assert.equal(sides.stored.get(report.path)?.sha256, report.sha256);
+    assert.equal(sides.stored.get(otherPath)?.sha256, report.sha256);
+    assert.deepEqual(sides.ctx.result.files, { sent: 1, kept: 0 });
+    assert.deepEqual(sides.failed, []);
+  });
+}
+
+test("recognizes actual kept-both names for dotted, extensionless and dotfile names", () => {
+  for (const path of ["workspaces/b1/report.md", "workspaces/b1/Makefile", "workspaces/b1/.env", "task-workspaces/b1/t1/.env.local"]) {
+    const source = file(path, "report");
+    const sibling = file(keptBoth(path, "陈的 Mac"), "report");
+    assert.equal(fileArrived(source, new Map([[sibling.path, sibling]])), true);
+  }
+});
+
 test("a file the move put there that conflicts only when it lands goes beside, and a part My Cloud holds already is not sent again", async () => {
   const report = { ...file("workspaces/b1/report.md", "x".repeat(10)), text: "x".repeat(10) };
   const sides = filesSides({ here: [report], conflictAt: ["workspaces/b1/report.md"] });
