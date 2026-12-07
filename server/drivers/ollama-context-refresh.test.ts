@@ -17,9 +17,9 @@ afterEach(async () => {
   }
 });
 
-async function fixture() {
+async function fixture(initial: { context?: number; trained?: number; size?: number } = {}) {
   const model = "fixture:latest";
-  const state = { context: 65_536 as number | null, pinned: undefined as number | undefined, fail: false };
+  const state = { context: (initial.context ?? 65_536) as number | null, pinned: undefined as number | undefined, fail: false };
   const requests: string[] = [];
   const created: Array<{ model: string; parameters: { num_ctx: number } }> = [];
   const server = createServer(async (req, res) => {
@@ -29,13 +29,13 @@ async function fixture() {
     res.setHeader("content-type", "application/json");
     if (state.fail) return void res.writeHead(503).end("{}");
     if (req.url === "/api/show") return void res.end(JSON.stringify({
-      model_info: { "fixture.context_length": 65_536 },
+      model_info: { "fixture.context_length": initial.trained ?? 65_536 },
       parameters: state.pinned === undefined ? "" : `num_ctx ${state.pinned}`,
     }));
     if (req.url === "/api/ps") return void res.end(JSON.stringify({
       models: state.context === null ? [] : [{ name: model, context_length: state.context }],
     }));
-    if (req.url === "/api/tags") return void res.end(JSON.stringify({ models: [{ name: model, size: 1024 ** 3 }] }));
+    if (req.url === "/api/tags") return void res.end(JSON.stringify({ models: [{ name: model, size: initial.size ?? 1024 ** 3 }] }));
     if (req.url === "/api/create") {
       created.push(JSON.parse(body));
       return void res.end('{"status":"success"}');
@@ -75,9 +75,9 @@ async function fixture() {
 }
 
 it.each([null, 4_096])("refreshes the injected model after its running context becomes %s", async (context) => {
-  const f = await fixture();
+  const f = await fixture({ context: 16_384, trained: 16_384 });
   await f.turn();
-  expect(f.sent[0]).toEqual({ model: f.model, window: 65_536 });
+  expect(f.sent[0]).toEqual({ model: f.model, window: 16_384 });
   f.state.context = context;
   const before = f.requests.length;
   await f.turn();
@@ -87,6 +87,60 @@ it.each([null, 4_096])("refreshes the injected model after its running context b
   expect(f.created).toHaveLength(1);
   expect(f.sent[2]).toEqual({ model: f.created[0]!.model, window: f.created[0]!.parameters.num_ctx });
   expect(f.sent[2]!.model).toMatch(/-omb-\d+k$/);
+});
+
+it.each([
+  { context: 131_072, size: 1024 ** 3 },
+  { context: 262_144, size: 1024 ** 3 },
+  { context: 32_768, size: Number.MAX_SAFE_INTEGER },
+])("keeps an unloaded original model's $context-token window above the estimated cap", async ({ context, size }) => {
+  const f = await fixture({ context, size, trained: 262_144 });
+  await f.turn();
+  expect(f.sent[0]).toEqual({ model: f.model, window: context });
+  f.state.context = null;
+  const before = f.requests.length;
+  await f.turn();
+  expect(f.requests).toHaveLength(before);
+  f.later();
+  await Promise.all([f.turn(), f.turn()]);
+  f.later();
+  await f.turn();
+  expect(f.sent).toEqual(Array.from({ length: 5 }, () => ({ model: f.model, window: context })));
+  expect(f.created).toEqual([]);
+  expect(f.requests.filter((path) => path === "/api/ps")).toHaveLength(3);
+});
+
+it.each([262_144, 65_536, 4_096])("adopts the actual %s-token running context after preserving an unloaded model", async (context) => {
+  const f = await fixture({ context: 131_072, trained: 262_144 });
+  await f.turn();
+  f.state.context = null;
+  f.later();
+  await f.turn();
+  expect(f.sent[1]).toEqual({ model: f.model, window: 131_072 });
+  f.state.context = context;
+  f.later();
+  await f.turn();
+  if (context === 4_096) {
+    expect(f.created).toHaveLength(1);
+    expect(f.sent[2]).toEqual({ model: f.created[0]!.model, window: f.created[0]!.parameters.num_ctx });
+  } else {
+    expect(f.sent[2]).toEqual({ model: f.model, window: context });
+    expect(f.created).toEqual([]);
+  }
+});
+
+it("honors a new explicit Modelfile window after preserving an unloaded model", async () => {
+  const f = await fixture({ context: 131_072, trained: 262_144 });
+  await f.turn();
+  f.state.context = null;
+  f.later();
+  await f.turn();
+  expect(f.sent[1]).toEqual({ model: f.model, window: 131_072 });
+  f.state.pinned = 16_384;
+  f.later();
+  await f.turn();
+  expect(f.sent[2]).toEqual({ model: f.model, window: 16_384 });
+  expect(f.created).toEqual([]);
 });
 
 it("picks up a changed explicit Modelfile window before the next injected turn", async () => {
