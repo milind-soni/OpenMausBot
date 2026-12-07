@@ -1391,16 +1391,17 @@
   line-height: 1.75;
 }
 
-/* A streaming reply's blocks fade in as each one arrives, so a chunk of text does not pop in. @starting-style applies
-   only when an element is first put on the page, and the rule holds only while the reply streams, so opening a
-   finished reply never plays it. Opacity only, once per block, no layout change, nothing running after the stream. */
+/* A streaming reply's first words show the frame they arrive; each block after them fades in briefly, so a chunk of
+   text does not pop in. @starting-style applies only when an element is first put on the page, and the rule holds only
+   while the reply streams, so opening a finished reply never plays it. Opacity only, once per block, no layout change,
+   nothing running after the stream. */
 @media (prefers-reduced-motion: no-preference) {
   .chat-md[data-streaming] > *,
   .chat-md[data-streaming] [data-stream-fade] {
-    transition: opacity 600ms ease-out;
+    transition: opacity 180ms ease-out;
   }
   @starting-style {
-    .chat-md[data-streaming] > *,
+    .chat-md[data-streaming] > :not(:first-child),
     .chat-md[data-streaming] [data-stream-fade] {
       opacity: 0;
     }
@@ -1774,6 +1775,9 @@ body {
   [data-sidebar-bot-row] { transition: none; }
 }
 :root[data-reduced-motion="true"] [data-sidebar-bot-row] { transition: none; }
+:root[data-look-changing], :root[data-look-changing] *, :root[data-look-changing] *::before, :root[data-look-changing] *::after {
+  transition: none !important;
+}
 
 /* The chat header's model pill folds to its AI's mark while a side panel narrows the chat (ModelPickerTrigger).
    The pill glides over the panel's own 240ms on the motion curve: its padding and the mark's gap close, and the rest
@@ -2443,9 +2447,8 @@ body {
   from { transform: translateX(28px); opacity: 0; }
   to { transform: translateX(0); opacity: 1; }
 }
-/* A side panel's room grows from nothing as it slides in over the window's edge (bot-panel/side-panel.ts). */
 @keyframes panel-beside-in {
-  from { margin-inline-end: calc(-1 * var(--side-panel-w)); opacity: 0; }
+  from { transform: translateX(calc(var(--side-panel-toward, 1) * var(--side-panel-w))); opacity: 0; }
 }
 @keyframes sheet-in {
   from { transform: translateY(32px); opacity: 0; }
@@ -2636,16 +2639,15 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   from { clip-path: inset(0 100% 0 0 round 999px); }
 }
 /* "Thinking…" label sheen while the model reasons. The band crosses the phrase while the brighter copy inside it
-   crosses back, so the letters hold still and only the light moves. It moves by transform, in a dozen steps, and
-   rests between sweeps: a smooth sweep (or a background-position one) draws the whole page every display frame for
-   as long as a turn runs. */
+   crosses back, so the letters hold still and only the light moves, then it rests until the next sweep. Both layers
+   are promoted and move by transform alone, so Chromium sweeps them on the compositor without painting them again. */
 @keyframes sheen-band {
-  from { transform: translateX(-70%); animation-timing-function: steps(12, jump-none); }
-  35%, to { transform: translateX(70%); }
+  from { transform: translateX(-70%); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+  45%, to { transform: translateX(70%); }
 }
 @keyframes sheen-letters {
-  from { transform: translateX(70%); animation-timing-function: steps(12, jump-none); }
-  35%, to { transform: translateX(-70%); }
+  from { transform: translateX(70%); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+  45%, to { transform: translateX(-70%); }
 }
 @keyframes reduced-loader-pulse {
   0%, 100% { opacity: 0.45; }
@@ -2681,6 +2683,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
   mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
   animation: sheen-band var(--sheen-period) linear var(--sheen-delay) infinite;
+  will-change: transform;
 }
 .thinking-sheen > span::before {
   content: attr(data-text) / "";
@@ -2691,6 +2694,7 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   text-overflow: ellipsis;
   color: var(--color-ink);
   animation: sheen-letters var(--sheen-period) linear var(--sheen-delay) infinite;
+  will-change: transform;
 }
 /* Simple mode's typing row is quieter: the sheen runs from tertiary ink up to secondary. */
 .turn-phrase-quiet .thinking-shimmer { color: var(--color-ink-tertiary); }

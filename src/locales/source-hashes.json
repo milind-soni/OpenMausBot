@@ -48198,7 +48198,11 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "engineSetup.grokBuild.paidPlan": "8139011a30a39a2cdb8a81ab69a97e25616068532d926276131a99ce59b02c5d",
+      "engineSetup.grokBuild.paidPlanKey": "361a6a46933871884ba7b32221bd4d87c005688c3d41f8206a465d3d8da33b0b",
+      "engineSetup.grokBuild.seePlans": "343e116c51e95d37360cfc2977fa628d269e0cda793161417f232f8015221270",
+      "chat.notice.grokBuildPaidPlan": "8139011a30a39a2cdb8a81ab69a97e25616068532d926276131a99ce59b02c5d"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

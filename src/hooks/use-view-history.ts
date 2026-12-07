@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
-import { currentPlace, dropPlace, EMPTY_VIEW_HISTORY, placeKey, placeOpens, placeSettled, recordPlace, roomThreadShown, stepIndex, type ViewHistory, type ViewPlace } from "@/lib/view-history";
+import { currentPlace, dropPlace, EMPTY_VIEW_HISTORY, placeKey, placeOpens, placeSettled, recordPlace, roomThreadShown, stepIndex, type PlaceState, type ViewHistory, type ViewPlace } from "@/lib/view-history";
 import { isNewChatThread } from "@/state/new-chat";
 import type { Action, AppState } from "@/state/store";
 
@@ -106,7 +106,7 @@ export function stepViewHistory(step: 1 | -1): boolean {
 }
 
 /** Keeps the list of places the person opened, for Back and Forward. The app mounts it once. */
-export function useRecordViewHistory(state: AppState, dispatch: Dispatch): void {
+export function useRecordViewHistory(state: PlaceState, dispatch: Dispatch): void {
   const place = currentPlace(state);
   const key = placeKey(place);
   const settled = placeSettled(state);
