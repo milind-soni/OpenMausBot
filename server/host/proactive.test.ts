@@ -280,7 +280,8 @@ describe("the account a routine's checks read", () => {
     expect(gmailAccounts(expired)).toEqual([]);
     expect(result.trouble).toContain("Reconnect it in Connected apps");
     const limited = setup({ services: several });
-    limited.store.patchBot(limited.chief.id, { connectorScopes: { apps: { gmail: "read", googlecalendar: "read" }, accounts: { gmail: ["ca_newest"] } } });
+    const scopes: ConnectorScopes = { apps: { gmail: "read", googlecalendar: "read" }, accounts: { gmail: ["ca_newest"] } };
+    limited.store.patchBot(limited.chief.id, { connectorScopes: scopes });
     const held = limited.routines().update(limited.proactive.ensureWatch()!.id, { accounts: { gmail: "ca_chosen" } })!;
     await limited.proactive.checks.check(held, { manual: true });
     expect(gmailAccounts(limited)).toEqual([]);
