@@ -4,11 +4,11 @@ import { createContext, useCallback, useEffect, useRef, useState, type MutableRe
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Crosshair, Download, Globe, Loader2, Lock, Maximize2, Pin, PinOff, Share2, Trash2, X } from "lucide-react";
 
-import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { usePageOpener } from "@/lib/page-open";
 import { serverErrorText } from "@/lib/server-error";
 import { addPointedChip, usePointedChips } from "@/lib/pointed-chips";
 import { latestWebPanels, setWebPanels, useWebPanels } from "@/lib/web-panel-preferences";
@@ -236,6 +236,7 @@ export interface PageToolsProps {
 
 /** The card's toolbar: ‹ v2 › and Updated on the left; Point, Share, Open in new tab and Full screen on the right. */
 export function PageToolbar({ version, point, share, save, ready, fullScreen, room, pin, saveApp, className }: PageToolsProps & { className?: string }) {
+  const openPage = usePageOpener();
   const label = version.latest ? t("chat.preview.version", { n: version.rev + 1 }) : t("chat.preview.versionOf", { n: version.rev + 1, count: version.last + 1 });
   const busy = share.share.kind === "busy", owner = share.visibility === "owner";
   return (
@@ -277,7 +278,7 @@ export function PageToolbar({ version, point, share, save, ready, fullScreen, ro
           aria-label={t("chat.preview.save")} title={t("chat.preview.save")}>
           {save.busy ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
         </button>
-        <button type="button" className={TOOL} disabled={!share.url} onClick={() => share.url && void openExternalLink(share.url)}
+        <button type="button" className={TOOL} disabled={!share.url} onClick={() => share.url && openPage(share.url)}
           aria-label={t("chat.preview.openTab")} title={share.url ? t("chat.preview.openTab") : t("chat.preview.openTabNeedsLink")}>
           <ArrowUpRight size={15} />
         </button>
@@ -295,6 +296,7 @@ export function PageToolbar({ version, point, share, save, ready, fullScreen, ro
 /** Under the toolbar: the public link with Copy, Update link and Unpublish once shared, or why sharing failed; the Point
  * hint. */
 export function PageNotes({ version, point, share, save, room, className }: Pick<PageToolsProps, "version" | "point" | "share" | "save" | "room"> & { className?: string }) {
+  const openPage = usePageOpener();
   const dispatch = useStoreDispatch();
   const { state: copied, copy } = useCopyFeedback(share.url ?? "");
   const state = share.share, owner = share.visibility === "owner";
@@ -304,7 +306,7 @@ export function PageNotes({ version, point, share, save, room, className }: Pick
       <div key="link" data-page-link className="flex min-w-0 flex-wrap items-center gap-2 rounded-2xl bg-inset px-3 py-2 text-[13px]">
         {owner ? <Lock size={14} className="shrink-0 text-ink-tertiary" aria-hidden="true" /> : <Globe size={14} className="shrink-0 text-ink-tertiary" aria-hidden="true" />}
         <span className="shrink-0 font-medium text-ink">{share.again ? t("chat.preview.updatedLink") : t(owner ? "chat.page.ownerPublished" : "chat.preview.published")}</span>
-        <a href={share.url} dir="ltr" onClick={(event) => { event.preventDefault(); void openExternalLink(share.url!); }}
+        <a href={share.url} dir="ltr" onClick={(event) => { event.preventDefault(); openPage(share.url!); }}
           className="min-w-0 flex-1 truncate text-accent-text hover:underline">{share.url}</a>
         <button type="button" onClick={copy} className={cn(ASK_CHIP, ASK_CHIP_IDLE)}>
           {copied === "copied" ? <Check size={14} /> : <Copy size={14} />}{t(copied === "copied" ? "chat.page.copied" : "chat.page.copyLink")}

@@ -129,7 +129,7 @@
     "katex": "^0.16.47",
     "lucide-react": "^0.539.0",
     "mailparser": "3.14.1",
-    "mammoth": "1.9.0",
+    "mammoth": "^1.11.0",
     "mdast-util-from-markdown": "^2.0.3",
     "mermaid": "^12.1.0",
     "nodemailer": "10.3.1",

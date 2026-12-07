@@ -49,7 +49,7 @@ export function usablePageSize(width: number, height: number): { width: number; 
 /** The scale that fits a page of `pageWidth` points into `roomWidth` pixels, the inside of the viewer's scroll box with
  * its padding already taken off; 1 until the box has a real width. */
 export function fitToWidth(roomWidth: number, pageWidth: number): number {
-  return real(roomWidth) && real(pageWidth) ? Math.max(0.1, roomWidth / pageWidth) : 1;
+  return real(roomWidth) && real(pageWidth) ? roomWidth / pageWidth : 1;
 }
 
 /** The web and email links among a page's annotations; any other link kind is dropped. */

@@ -496,6 +496,14 @@ describe("message-linked files", () => {
     expect(messageFileDownloadName("setup.exe", "4e8d.zip")).toBe("setup.zip");
   });
 
+  it("downloads a code file stored as text under its own name, except a script Windows runs on open", () => {
+    expect(messageFileDownloadName("route.py", "4e8d.txt")).toBe("route.py");
+    expect(messageFileDownloadName("config.yaml", "4e8d.txt")).toBe("config.yaml");
+    expect(messageFileDownloadName("tool.js", "4e8d.txt")).toBe("tool.txt");
+    expect(messageFileDownloadName("setup.exe", "4e8d.txt")).toBe("setup.txt");
+    expect(messageFileDownloadName("route.py", "4e8d.zip")).toBe("route.zip");
+  });
+
   it("never lets a display name disguise the canonical file extension", () => {
     expect(messageFileDownloadName("Quarterly report.pdf", "4e8d.pdf")).toBe("Quarterly report.pdf");
     expect(messageFileDownloadName("setup.exe", "4e8d.pdf")).toBe("setup.pdf");

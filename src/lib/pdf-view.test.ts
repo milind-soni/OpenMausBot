@@ -40,6 +40,7 @@ describe("a page's width on screen", () => {
     expect(fitToWidth(Number.NaN, 612)).toBe(1);
     expect(fitToWidth(612, 612)).toBe(1);
     expect(fitToWidth(306, 612)).toBeCloseTo(0.5);
+    expect(fitToWidth(400, 14_400)).toBeCloseTo(400 / 14_400);
     const page = usablePageSize(0, 0);
     expect(page).toEqual({ width: 612, height: 792 });
     expect(Number.isNaN(Math.floor(page.width * fitToWidth(400, page.width)))).toBe(false);

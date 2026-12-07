@@ -80,8 +80,9 @@ export function htmlBrowserBridge(): ((source: string, name: string) => Promise<
 }
 
 /** The preview for an HTML, Markdown or PDF file in a message, opened by the eye button or by the file's name: beside the chat
- * when the window has room for it, else in a dialog. plainText: a plain text file opens it too. */
-export function useHtmlPreview(path: string, name: string, message?: MessageAttachmentContext, shownPath = path, plainText = false) {
+ * when the window has room for it, else in a dialog. plainText: a plain text file opens it too. code: a code file opens
+ * it (false where a link to one keeps Show in folder, like a text file outside the chat's folder). */
+export function useHtmlPreview(path: string, name: string, message?: MessageAttachmentContext, shownPath = path, plainText = false, code = true) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const beside = useFileBesideChat();
@@ -89,8 +90,9 @@ export function useHtmlPreview(path: string, name: string, message?: MessageAtta
     : isHtmlFile(name) || isHtmlFile(path) ? "html"
       : isMarkdownFile(name) || isMarkdownFile(path) ? "markdown"
         : (isPdfFile(name) || isPdfFile(path)) && showsPdf() ? "pdf"
-        : plainText && (isPlainTextFile(name) || isPlainTextFile(path)) ? "text"
-          : isCodeFile(name) || isCodeFile(path) ? "code"
+        : code && isCodeFile(name) ? "code"
+          : plainText && (isPlainTextFile(name) || isPlainTextFile(path)) ? "text"
+          : code && isCodeFile(path) ? "code"
             : isWordFile(name) || isWordFile(path) ? "word"
               : isSheetFile(name) || isSheetFile(path) ? "sheet" : null;
   return {

@@ -28,4 +28,11 @@ describe("a Python script a bot attached", () => {
     await act(async () => root.render(createElement(CodeViewer, { source, name: "route.py" })));
     expect(host.querySelector("[data-code-file]")?.textContent).toContain("def load(path):");
   });
+
+  it("treats a name ending in an Object property as plain text", () => {
+    for (const name of ["notes.constructor", "notes.toString", "notes.__proto__"]) {
+      expect(isCodeFile(name)).toBe(false);
+      expect(codeFileLanguage(name)).toBe("text");
+    }
+  });
 });

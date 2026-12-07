@@ -131,7 +131,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
         return;
       }
       if (!CARD_ROWS.has(change.message.kind)) {
-        if (change.type === "message" && withCards.has(change.threadId) && (personWrote(change.message) || routineReport(change.message))) refresh(change.threadId);
+        if (withCards.has(change.threadId) && (routineReport(change.message) || (change.type === "message" && personWrote(change.message)))) refresh(change.threadId);
         return;
       }
       withCards.add(change.threadId);

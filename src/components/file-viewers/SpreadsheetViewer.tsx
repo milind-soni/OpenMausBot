@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { RichTable } from "../RichTable";
 import { cn } from "@/lib/cn";
-import { t } from "@/lib/i18n";
+import { intlLocale, t } from "@/lib/i18n";
 import { OFFICE_WORKER_BUDGET_MS } from "@/lib/office-limits";
 import { cellName } from "@/lib/sheet-cells";
 import type { SheetData } from "@/lib/xlsx-sheets";
@@ -58,11 +58,14 @@ export default function SpreadsheetViewer({ data, name }: { data: Uint8Array; na
     };
   }, [sheet]);
   if (failed && !(failed === "size" && sheets)) return <p role="alert" className="p-8 text-center text-sm text-ink-secondary">{t(failed === "size" ? "preview.tooLarge" : "table.invalid")}</p>;
+  if (sheets?.length === 0 && !partial) return <p role="status" className="p-8 text-center text-sm text-ink-secondary">{t("table.empty")}</p>;
   if (!sheets || !table || !sheet) return <div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("table.loading")}</div>;
   const loading = partial && !failed;
-  const notice = loading ? t("sheet.readingRest", { count: table.rows.length.toLocaleString() })
-    : sheet.truncated || sheet.columnsCut || failed ? t("sheet.truncated", { count: table.rows.length.toLocaleString(), columns: table.columns.length.toLocaleString() })
-      : null;
+  const count = (value: number) => value.toLocaleString(intlLocale());
+  const cut = t("sheet.truncated", { count: count(table.rows.length), columns: count(table.columns.length) });
+  const notice = loading ? t("sheet.readingRest", { count: count(table.rows.length) })
+    : failed ? `${cut} ${t("preview.tooLarge")}`
+      : sheet.truncated || sheet.columnsCut ? cut : null;
   return <div className="flex min-w-0 flex-col gap-2">
     {sheets.length > 1 && <div role="tablist" aria-label={t("sheet.tabs")} className="flex gap-1 overflow-x-auto">
       {sheets.map((each, index) => (
