@@ -145,6 +145,14 @@ export function withoutCitationMarkers(text: string): string {
   return text.replace(CITATION_MARKER_LINE_RE, "");
 }
 
+/** A clipped text without an encoded citation the clip cut short: it can no longer be read, and would show as code. */
+export function withoutCutCitationMarker(text: string): string {
+  const at = text.lastIndexOf("<!--");
+  if (at < 0 || text.includes("-->", at)) return text;
+  const tail = text.slice(at);
+  return CITATION_MARKER.startsWith(tail) || tail.startsWith(CITATION_MARKER) ? text.slice(0, at) : text;
+}
+
 export function citationPreviewText(text: string): string {
   const cited = splitTranscriptCitations(text);
   if (!cited.citations.length) return text;

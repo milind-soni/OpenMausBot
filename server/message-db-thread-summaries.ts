@@ -57,8 +57,9 @@ function speakerOf(who: Who): RoomThreadSpeaker {
 }
 
 function clamp(row: LineRow, chars: number): RoomThreadLine {
-  const text = row.text ?? "";
-  return { text: text.slice(0, chars), ...(text.length > chars ? { clipped: true as const } : {}), speaker: speakerOf(row), at: Number(row.at) };
+  // SQLite's substr counts characters, not UTF-16 units: cut the same way so an emoji at the limit stays whole.
+  const text = [...(row.text ?? "")];
+  return { text: text.slice(0, chars).join(""), ...(text.length > chars ? { clipped: true as const } : {}), speaker: speakerOf(row), at: Number(row.at) };
 }
 
 const sameSpeaker = (a: Who, b: Who) => a.role === b.role && a.botId === b.botId && a.senderId === b.senderId && a.senderName === b.senderName;

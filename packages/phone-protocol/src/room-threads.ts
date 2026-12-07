@@ -27,7 +27,7 @@ export interface RoomThreadLine {
 
 /** One of a room's threads as its feed shows it. `first` is the thread's first conversation line, its text clamped to
  * ROOM_THREAD_FIRST_CHARS; null while the thread has no line yet. `replies` counts the conversation lines after it, on
- * every branch of the thread; `repliers` are the latest distinct speakers of those, newest first, at most
+ * the branch the thread shows; `repliers` are the latest distinct speakers of those, newest first, at most
  * ROOM_THREAD_REPLIERS. `latest` holds the last ROOM_THREAD_LATEST of those lines, oldest first, each clamped to
  * ROOM_THREAD_LATEST_CHARS; left out while the thread has no reply, and by servers older than it. */
 export interface RoomThreadSummary {

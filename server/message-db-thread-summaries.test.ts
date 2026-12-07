@@ -154,4 +154,13 @@ describe("room thread summaries", () => {
     expect(summary.latest?.[0]?.clipped).toBe(true);
     expect(summary.latest?.[1]).toEqual({ text: "short", speaker: { botId: "pip" }, at: expect.any(Number) });
   });
+
+  it("keeps an emoji at the reply limit whole and clips by characters", () => {
+    add("n", person("Start"));
+    add("n", answer("kiwi", `${"x".repeat(199)}\u{1F600}`));
+    add("n", answer("pip", `${"x".repeat(200)}\u{1F600}`));
+    const [summary] = roomThreadSummaries(["n"]);
+    expect(summary.latest?.[0]).toEqual({ text: `${"x".repeat(199)}\u{1F600}`, speaker: { botId: "kiwi" }, at: expect.any(Number) });
+    expect(summary.latest?.[1]).toMatchObject({ text: "x".repeat(200), clipped: true });
+  });
 });

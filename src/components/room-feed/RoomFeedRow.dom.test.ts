@@ -59,11 +59,20 @@ describe("a room feed row", () => {
     const lines = [...item().querySelectorAll("[data-feed-latest] li")].map((line) => line.lastElementChild?.textContent);
     expect(lines).toEqual(["Kiwi Friday works, with Ana", `Ana ${"y".repeat(200)}…`]);
     expect(item().textContent).toContain("3 replies");
+    expect(item().querySelector("button")!.getAttribute("aria-label"), "a screen reader hears the replies too")
+      .toBe(`Ana, Plan the launch, Kiwi, Friday works, with Ana, Ana, ${"y".repeat(200)}…, 3 replies`);
     act(() => item().querySelector("button")!.click());
     expect(onOpen).toHaveBeenCalledWith("t1");
     act(() => root!.unmount());
     render(row());
     expect(item().querySelector("[data-feed-latest]"), "a thread with no replies lists none").toBeNull();
+  });
+
+  it("leaves out a quote the reply's clip cut short instead of showing its code", () => {
+    render(row({ replies: 1, lastReplyAt: NOW - 60_000, repliers: [{ person: { name: "Ana" } }], latest: [
+      { text: "See this\n<!--omb-citation-v1:eyJraW5kIjoiY2l0YXRp", clipped: true, speaker: { person: { name: "Ana" } }, at: NOW - 60_000 },
+    ] }));
+    expect(item().querySelector("[data-feed-latest] li")!.lastElementChild?.textContent).toBe("Ana See this…");
   });
 
   it("names a bot in its colour, and a person with no name by the profile's", () => {
