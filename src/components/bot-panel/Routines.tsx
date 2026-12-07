@@ -37,8 +37,8 @@ function RoutinesSurface({ children }: { children: ReactNode }) {
 function RoutineLines({ bot, routines, onEdit }: { bot: Bot; routines: readonly Routine[]; onEdit: (routine: Routine) => void }) {
   const toggle = useToggleRoutine();
   return routines.map((routine) => (
-    <div key={routine.id} data-panel-routine={routine.id} className={cn(rowCls, "min-h-0 py-2")}>
-      <button type="button" onClick={() => onEdit(routine)} className="-my-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-[8px] py-1 text-start">
+    <div key={routine.id} data-panel-routine={routine.id} className={cn(rowCls, "min-h-0 py-2 hover:bg-ink/[0.03]")}>
+      <button type="button" onClick={() => onEdit(routine)} className="-my-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-start">
         <RowIcon icon={Clock} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] text-ink-secondary" title={`${routine.name} · ${scheduleLabel(routine.schedule)}`}>

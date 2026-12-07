@@ -838,6 +838,7 @@ describe("the Details tab", () => {
     const rendered = routinesCard(makeBot());
     expect([...rendered.html.matchAll(/data-panel-routine="(\w+)"/g)].map((match) => match[1])).toEqual(["r1", "r2", "r3"]);
     expect(rendered.html).toContain(">Morning brief<");
+    expect(rendered.html).toMatch(/data-panel-routine="r1" class="[^"]*hover:bg-ink\/\[0\.03\]/);
     expect(rendered.html).toContain(">Routines<");
     expect(rendered.html).not.toContain(">Fourth<");
     expect(switches(rendered.html)).toBe(3);
