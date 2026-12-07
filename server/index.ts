@@ -12264,15 +12264,15 @@ const liveCalls = new LiveCallController({
   store,
   send: async ({ auth, botId, threadId, text, callId }) => {
     if (!liveSignedIn(auth)) throw new LiveCallSignedOutError();
-    const receipt = await acceptDirectSend({
+    const handEdits = fileEdits.untoldBlock(threadId); const receipt = await acceptDirectSend({
       botId, threadId, text,
       sendId: phones.sendIdFor(auth),
       sender: messageSender(auth),
       trigger: usageTriggerFor(auth),
       via: "call",
       callId,
-      personPresent: true, admin: runActor(auth).admin,
-    });
+      personPresent: true, admin: runActor(auth).admin, ...(handEdits ? { app: { context: handEdits.block } } : {}),
+    }); handEdits?.deliver();
     if ("queued" in receipt) return { kind: "queued", queueId: receipt.queueId };
     return { kind: receipt.steered ? "steered" : "started", messageId: receipt.message.id };
   },
