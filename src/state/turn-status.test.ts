@@ -184,3 +184,10 @@ describe("a turn's stages before its first word", () => {
     expect(turnLive("t").status).toMatchObject({ activity: "command" });
   });
 });
+
+describe("an engine's start with no turn shown", () => {
+  it("says nothing of thinking for a thread whose turn it never saw start", () => {
+    note({ type: "session.started", sessionId: "s" } as Partial<RuntimeEvent>, "quiet");
+    expect(turnLive("quiet").status).toBeNull();
+  });
+});

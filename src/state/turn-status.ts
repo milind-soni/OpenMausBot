@@ -96,7 +96,7 @@ export function noteTurnEvent(event: RuntimeEvent): void {
     }
     case "session.started":
       // The engine is up and the model has the message: thinking until it says something.
-      if (live.ended || (live.status && live.status.activity !== "connecting")) return;
+      if (!sameTurn || live.ended || (live.status && live.status.activity !== "connecting")) return;
       return put(threadId, { ...live, turnId, status: { activity: "thinking" } });
     case "turn.completed":
     case "cap.exhausted":

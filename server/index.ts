@@ -2862,7 +2862,7 @@ const wireBot = (bot: BotRecord, onlyThreadId?: string): WireBot => {
   const awaiting = threadsAwaitingTeammates(), main = botMainThread(bot.id);
   return { ...visible, waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
     mainThreadId: main,
-    avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle((onlyThreadId === undefined ? tasks.filter((task) => !preparedThreads.hidden(task.threadId)) : tasks.filter((task) => task.threadId === onlyThreadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
+    avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle(tasks.filter((task) => (onlyThreadId === undefined || task.threadId === onlyThreadId) && !preparedThreads.hidden(task.threadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
 };
 
 function toolScopeForTurn(botId: string) {

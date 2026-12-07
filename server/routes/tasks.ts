@@ -258,9 +258,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const level = startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
-        auth.kind === "session" ? (created) => threadStarters.set(created.threadId, actorKey(auth)) : undefined, creationKey);
+        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, creationKey);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
-      if (body.prepare === true) deps.prepared?.threads.add(bot.id, task.threadId);
       madeThread(bot.id, task.threadId);
       if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);

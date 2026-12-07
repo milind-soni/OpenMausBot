@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDraft, recoverFailedComposerSend } from "@/lib/drafts";
 import { StoreProvider, useStore, type Action, type AppState, type Bot, type Message } from "./store";
 import { newChatBot, newChatThreadId } from "./new-chat";
+import { BOT_LIMIT_CODE } from "../../shared/bot-limit";
 
 class FixtureEventSource {
   static current: FixtureEventSource;
@@ -328,7 +329,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(sends).toEqual([]);
     expect(pepper().threadId).toBe("a");
     const shown = newChatBot(pepper(), state.newChat);
-    expect(shown.messages.map((message) => [message.text, message.id])).toEqual([["Hi", "unsent-send-Hi"]]);
+    expect(shown.messages.map((message) => [message.text, message.id])).toEqual([["Hi", "optimistic-unsent-send-Hi"]]);
 
     createAnswer = null;
     flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
@@ -336,6 +337,26 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(sends[0]).toMatchObject({ threadId: "made", text: "Hi", sendId: "send-Hi" });
     expect(creates.map((body) => body.sendId)).toEqual([creates[0]!.sendId, creates[0]!.sendId]);
     expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("gives the first message back when the bot limit refuses its conversation, as before", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room", code: BOT_LIMIT_CODE }, 409));
+    const failed = vi.fn();
+    openBlank();
+    send("Hi", { onError: failed });
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    expect(state.newChat?.pending).toBeUndefined();
+  });
+
+  it("gives a first message that could not be sent back to the composer when the person leaves it", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
+    const failed = vi.fn();
+    openBlank();
+    send("Hi", { onError: failed });
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    expect(failed).not.toHaveBeenCalled();
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
   });
 
   it("shows the first message at once, before its conversation is made", async () => {

@@ -1,7 +1,8 @@
 // When each tool server of an engine process first answered its tool list. The engine's process passes its environment
 // to the stdio servers it starts (Claude Code 2.1.337), so one folder named there reaches every server OpenMausBot
 // runs; each writes one small file the first time it lists its tools, and the driver reads the folder once the engine
-// reports its servers connected. A server that cannot write (a read-only sandbox) is simply not timed.
+// reports its servers connected. A server that cannot write (a read-only sandbox), or outlives the process's private
+// folder, is simply not timed.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -17,7 +18,7 @@ export function noteToolsListed(server: string, env: NodeJS.ProcessEnv = process
   if (!dir || noted.has(server) || !NAME.test(server)) return;
   noted.add(server);
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try { mkdirSync(dir, { mode: 0o700 }); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     writeFileSync(join(dir, `${server}.${process.pid}.json`), JSON.stringify({ server, at: now() }), { mode: 0o600 });
   } catch {}
 }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RuntimeEvent } from "../contracts.ts";
 import { MCP_CLOCK_ENV, noteToolsListed, readMcpClock } from "../mcp-start-clock.ts";
-import { claudeStartup, withMcpClock, withoutMcpClock } from "../drivers/claude-startup.ts";
+import { claudeStartup, withMcpClock } from "../drivers/claude-startup.ts";
 import { mcpStartsOf, parseStartMs, startStatsOf } from "./engine-start.ts";
 import { perfLines, turnLine } from "./perf-report.ts";
 import { createTurnTimings } from "./turn-timings.ts";
@@ -76,11 +76,13 @@ describe("the tool servers' start clock", () => {
     expect(readMcpClock(join(dir, "missing"), 0)).toEqual([]);
   });
 
-  it("names the folder in the process's environment, and never in the copy a fork is started from", () => {
+  it("names the folder in the process's environment, and leaves none behind once the process's own folder is gone", () => {
     const env: NodeJS.ProcessEnv = { PATH: "/bin" };
     const dir = withMcpClock(env, "/private/x");
     expect(env[MCP_CLOCK_ENV]).toBe(dir);
-    expect(withoutMcpClock(env)).toEqual({ PATH: "/bin" });
+    const gone = join(tempDir(), "removed", "mcp-clock");
+    noteToolsListed("data", { [MCP_CLOCK_ENV]: gone });
+    expect(readMcpClock(gone, 0)).toEqual([]);
     expect(withMcpClock({}, null)).toBeNull();
     expect(claudeStartup(1_000, null, () => 1_900)).toEqual({ initMs: 900 });
   });

@@ -9,7 +9,7 @@ export function NewChatUnsent({ botId }: { botId: string }) {
   return (
     <div className="flex justify-end" role="alert">
       <div className="ui-pill gap-2 text-danger">
-        <span title={failed}>{t("chat.newChatUnsent")}</span>
+        <span>{t("chat.newChatUnsent")} {failed}</span>
         <button type="button" className="underline" onClick={() => dispatch({ type: "retryNewChat", botId })}>{t("chat.retry")}</button>
       </div>
     </div>

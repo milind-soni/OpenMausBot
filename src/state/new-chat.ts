@@ -1,6 +1,8 @@
 import type { Dispatch } from "react";
 import { noteNewChatLanding } from "@/lib/drafts";
+import { isBotLimitRefusal } from "@/lib/bot-limit";
 import { randomUuid } from "@/lib/random-uuid";
+import { isNoAiRefusal } from "./chat-error";
 import { optimisticUserMessage } from "./optimistic-send";
 import type { Action, AppState, Bot, Message } from "./store";
 
@@ -61,8 +63,9 @@ export function newChatBot(bot: Bot, open: NewChat | null | undefined): Bot {
   return shown;
 }
 
-/** A first message that could not start its conversation is no longer waiting: the chat stops showing it as on its way. */
-const unsentMessageId = (message: Message) => `unsent-${message.sendId ?? message.id}`;
+/** A first message that could not start its conversation is no longer waiting: the chat stops showing it as on its way,
+ * and it is still no message to edit, branch from or answer again. */
+const unsentMessageId = (message: Message) => `optimistic-unsent-${message.sendId ?? message.id}`;
 
 type Effects = {
   state: () => AppState;
@@ -87,7 +90,7 @@ type Effects = {
 export function createNewChat(effects: Effects) {
   const making = new Map<number, Promise<string>>(), heldWhileMaking = new Map<number, HeldAction[]>();
   const keys = new Map<number, string>(), prepared = new Map<number, { botId: string; threadId: Promise<string | null> }>();
-  const firstSends = new Map<number, Extract<Action, { type: "send" }>>();
+  const firstSends = new Map<number, Extract<Action, { type: "send" }>>(), failed = new Set<number>();
   let sessions = 0;
   const keyOf = (session: number) => keys.get(session) ?? keys.set(session, randomUuid()).get(session)!;
   /** A blank chat left without a send: the conversation it made ahead goes. */
@@ -98,7 +101,12 @@ export function createNewChat(effects: Effects) {
       prepared.delete(session);
       void ahead.threadId.then((threadId) => (threadId ? effects.discard(ahead.botId, threadId) : undefined)).catch(() => {});
     }
-    for (const session of [...keys.keys(), ...firstSends.keys()]) if (session !== open && !making.has(session)) { keys.delete(session); firstSends.delete(session); }
+    for (const session of [...keys.keys(), ...firstSends.keys()]) {
+      if (session === open || making.has(session)) continue;
+      if (failed.delete(session)) firstSends.get(session)?.onError?.();
+      keys.delete(session);
+      firstSends.delete(session);
+    }
   };
   const make = (open: NewChat) => {
     heldWhileMaking.set(open.session, open.held);
@@ -126,7 +134,7 @@ export function createNewChat(effects: Effects) {
       if (open?.botId !== action.botId) return true;
       if (action.type === "retryNewChat") {
         const first = firstSends.get(open.session);
-        if (first && open.pending?.failed) run({ ...first, threadId: state.bots.find((bot) => bot.id === first.botId)?.threadId });
+        if (first && open.pending?.failed) { failed.delete(open.session); run({ ...first, threadId: state.bots.find((bot) => bot.id === first.botId)?.threadId }); }
         return true;
       }
       if (!making.has(open.session) && !prepared.has(open.session) && !open.pending) {
@@ -169,10 +177,13 @@ export function createNewChat(effects: Effects) {
       effects.dispatch({ ...sending, threadId });
     }, (error: unknown) => {
       const still = effects.state().newChat;
-      if (first && still?.session === open.session && still.pending?.message.sendId === first.sendId) {
+      // A refusal the app explains elsewhere (the bot limit, no AI to answer) gives the message back as before.
+      if (first && still?.session === open.session && still.pending?.message.sendId === first.sendId && !isBotLimitRefusal(error) && !isNoAiRefusal(error)) {
+        failed.add(open.session);
         effects.rawDispatch({ type: "newChatPending", session: open.session, pending: { message: still.pending.message, failed: error instanceof Error ? error.message : String(error) } });
         return;
       }
+      if (first && still?.session === open.session) effects.rawDispatch({ type: "newChatPending", session: open.session, pending: null });
       effects.showError(error);
       sending.onError?.();
     });

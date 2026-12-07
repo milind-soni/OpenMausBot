@@ -18,9 +18,3 @@ export function claudeStartup(spawnedAt: number, clockDir: string | null, now: (
   const mcp = (clockDir ? readMcpClock(clockDir, spawnedAt) : []).map(({ server, ms }) => ({ server: mcpKindOf(server), ms }));
   return { initMs: Math.max(0, Math.round(now() - spawnedAt)), ...(mcp.length ? { mcp } : {}) };
 }
-
-/** A copy of the environment for a process forked later from this one's settings, which must not note into its folder. */
-export function withoutMcpClock(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { [MCP_CLOCK_ENV]: _clock, ...rest } = env;
-  return rest;
-}
