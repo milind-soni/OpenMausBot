@@ -270,9 +270,9 @@ export function ModelPicker({
     const menu = menuRef.current;
     const wanted = focusOnPlace.current;
     focusOnPlace.current = null;
-    const find = (selector: string) => (selector ? menu?.querySelector<HTMLElement>(selector) : null);
+    const find = (selector: string) => (selector ? [...menu?.querySelectorAll<HTMLElement>(selector) ?? []].find((element) => !element.matches(":disabled")) : undefined);
     const target = wanted === MENU_ITSELF ? menu
-      : find(wanted) ?? find("[data-menu-search]") ?? find("[data-current-model]:not(:disabled)") ?? find("[data-menu-row]:not(:disabled)") ?? menu;
+      : find(wanted) ?? find("[data-menu-search]") ?? find("[data-current-model]") ?? find("[data-menu-row]") ?? menu;
     target?.focus({ preventScroll: true });
     target?.scrollIntoView?.({ block: "nearest" });
   }, [open, placement, steps.at]);
@@ -415,7 +415,10 @@ export function ModelPicker({
     steps.reset();
     setOpen(true);
   };
-  useImperativeHandle(composer?.handle, () => ({ open: openMenu }));
+  useImperativeHandle(composer?.handle, () => ({ open: () => {
+    press.last.current = "keyboard";
+    openMenu();
+  } }));
   const goStep = (at: ComposerStep) => {
     focusOnPlace.current = at === "root" ? `[data-composer-step="${steps.at}"]` : at === "reasoning" ? '[aria-pressed="true"]' : "";
     resetList();
@@ -910,7 +913,7 @@ export function ModelPicker({
       } : { width: popoverWidth }}
       className={cn(composer ? COMPOSER_POPOVER_CLASS :"menu-surface z-[80] flex flex-col overflow-hidden", motion.className)}
     >
-      <UsageMenuRows engine={selection.instanceId} />
+      {(!composer || steps.at === "root") && <UsageMenuRows engine={selection.instanceId} />}
       {composer ? (
         <ComposerModelSteps step={steps.at} motion={steps.motion} model={shortModelName(active, selection.model, selection.variant)} modelTitle={summary}
           busy={bot.busy ? t(threadId ? "model.threadBusy" : "model.busy") : undefined} reasoning={reasoningOptions(state, selection, threadId ?? bot.threadId)}
@@ -921,7 +924,7 @@ export function ModelPicker({
   );
 
   return (
-    <div ref={rootRef} className={cn(contained ? "w-full" : "relative", className)}>
+    <div ref={rootRef} className={cn(contained ? "w-full" : composer ? "relative flex min-w-0" : "relative", className)}>
       {contained ? (
         <div className="flex items-center justify-between gap-4">
           {label}
