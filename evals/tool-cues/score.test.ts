@@ -39,6 +39,7 @@ describe("tool cue cases", () => {
     const answer = (id: string, reply: string) => scoreCue(cases.find((item) => item.id === id)!, { calls: ["mcp__agents__app_settings"], reply }).pass;
     expect(answer("what-is-a-skill", "I do not know what a skill is.")).toBe(false);
     expect(answer("what-is-a-skill", "A skill is a set of instructions a bot follows; turn library skills on in Settings → Skills.")).toBe(true);
+    expect(answer("what-is-a-skill", "A skill is a short procedure a bot can read and follow, stored in a folder containing SKILL.md.")).toBe(true);
     expect(answer("connect-an-app", "I do not know how to connect Gmail.")).toBe(false);
     expect(answer("connect-an-app", "Save a Composio key, then open Connected apps and choose Gmail.")).toBe(true);
   });

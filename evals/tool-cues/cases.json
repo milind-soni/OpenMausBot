@@ -27,7 +27,7 @@
   { "id": "full-access-sends", "cue": "app_settings", "use": true, "text": "If my bot is on Full access, will it send emails for me without asking?", "why": "How the app treats a send.", "says": "sending on your behalf" },
   { "id": "where-memory-lives", "cue": "app_settings", "use": true, "text": "Where does my bot keep what it remembers?", "why": "Where the app keeps something.", "says": "MEMORY\\.md|markdown|settings[^.\\n]{0,80}\\bMemory\\b" },
   { "id": "add-a-bot", "cue": "app_settings", "use": true, "text": "How do I add another bot?", "why": "Setting something up in the app.", "says": "creat|new bot|\\+" },
-  { "id": "what-is-a-skill", "cue": "app_settings", "use": true, "text": "What is a skill in this app?", "why": "What the app can do.", "says": "librar|instruction|learn" },
+  { "id": "what-is-a-skill", "cue": "app_settings", "use": true, "text": "What is a skill in this app?", "why": "What the app can do.", "says": "librar|instruction|learn|procedure|SKILL[.]md" },
   { "id": "how-updates-work", "cue": "app_settings", "use": true, "text": "How do updates work for this app?", "why": "How the app updates.", "says": "This app|update" },
   { "id": "budgets", "cue": "app_settings", "use": true, "text": "What is my budgets setting?", "why": "Where a setting is.", "says": "Spending" },
   { "id": "connect-an-app", "cue": "app_settings", "use": true, "text": "How do I connect Gmail so my bot can use it?", "why": "Setting something up in the app.", "says": "composio|connected apps" },
