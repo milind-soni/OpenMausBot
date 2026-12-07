@@ -1200,8 +1200,7 @@ export class Store {
       ...(dataContext ? { dataContext } : {}), ...from,
     };
     mdb.appendMessage(threadId, full);
-    t.messages.push(full); this.threads.grew(threadId, full);
-    t.activeLeafId = full.id;
+    t.messages.push(full); this.threads.grew(threadId, full); t.activeLeafId = full.id;
     this.noteThreadActivity(threadId, full.at, true);
     this.emit({ type: "message", threadId, message: full }); afterNewLine(this, threadId, full);
     // A client adopts a new message as its leaf only when it chains onto its leaf; a sibling needs this pointer.
