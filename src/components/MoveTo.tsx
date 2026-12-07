@@ -135,18 +135,19 @@ function CopyDetail({ text }: { text: string }) {
 
 /** The quiet line under a row when its move needs the person: what stopped it and what to do (Try again, the detail to
  * copy, Cancel), or a bot back here with what stays off. While it goes it says so here only when the row has no second
- * line (`shown`: false). A move that went elsewhere needs nothing: the row it leaves says where the bot lives. */
-export function RowMoveNote({ move, shown = true }: { move: PlaceMoveView | null; shown?: boolean }) {
+ * line (`shown`: false). A move that went elsewhere needs nothing: the row it leaves says where the bot lives. `inset`:
+ * where the row's own words start, so the line sits under them. */
+export function RowMoveNote({ move, shown = true, inset = 32 }: { move: PlaceMoveView | null; shown?: boolean; inset?: number }) {
   if (!move) return null;
   const page = bridge();
   const line = placeMoveLine(move), sending = line.kind === "sending";
   if ((sending && shown) || (move.state === "done" && move.to.key !== HERE)) return null;
   const link = "font-medium text-accent-text underline underline-offset-2 hover:text-ink";
   return <div role="status" data-row-move-note={move.state} data-place-move-bot={move.bot.id}
-    className={cn("mb-1 ms-6 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 px-2 text-[12px] leading-4", line.kind === "failed" ? "text-ink-secondary" : "text-ink-tertiary")}>
+    style={{ paddingInlineStart: inset }} className={cn("mb-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pe-3 text-[12px] leading-4", line.kind === "failed" ? "text-ink-secondary" : "text-ink-tertiary")}>
     {sending && <Loader2 size={12} aria-hidden="true" className="shrink-0 animate-spin motion-reduce:animate-none" />}
     <span dir="auto" data-row-move-line="" className="min-w-0">{line.text}</span>
-    {line.kind === "done" && (move.offHere?.webhooks.length || move.offHere?.tools.length) ? <span dir="auto">{t("placeMove.line.offHere")}</span> : null}
+    {line.kind === "done" && (move.offHere?.webhooks.length || move.offHere?.tools.length) ? <span dir="auto" data-row-move-off-here="">{t("placeMove.line.offHere")}</span> : null}
     {move.state === "failed" && <button type="button" className={link} data-row-move-retry="" onClick={() => then(page?.retry())}>{t("cloudSend.strip.retry")}</button>}
     {line.kind === "failed" && move.detail && <CopyDetail text={`${line.text}\n${move.detail}`} />}
     {move.cancel && <button type="button" className="hover:text-ink" data-row-move-cancel="" onClick={() => then(page?.cancel(move.bot.id))}>{t(move.state === "refused" ? "cloudSend.strip.close" : "placeMove.cancel")}</button>}
@@ -154,8 +155,16 @@ export function RowMoveNote({ move, shown = true }: { move: PlaceMoveView | null
   </div>;
 }
 
-/** The second line a row shows instead of its preview while its move goes; null otherwise. */
-export const rowMoveLine = (move: PlaceMoveView | null): string | null => (move ? rowMoveText(move) : null);
+/** A row's second line: while its bot's move goes, where to and how far; otherwise the row's own line (`children`). */
+export function RowMoveLine({ bot, children }: { bot: Bot; children: ReactNode }) {
+  const move = useRowMove(bot), text = move ? rowMoveText(move) : null;
+  return text ? <RowMoveText text={text} /> : <>{children}</>;
+}
+
+/** The quiet line under a sidebar row, for that row's bot. */
+export function RowMoveNoteOf({ bot, shown, inset }: { bot: Bot; shown: boolean; inset: number }) {
+  return <RowMoveNote move={useRowMove(bot)} shown={shown} inset={inset} />;
+}
 
 /** A move that took a bot to another place is over once it is done: the row it leaves says so, so nothing waits to be
  * closed. Drawn once, beside the page's other move lines. */

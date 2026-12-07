@@ -1,14 +1,13 @@
 // One bot moved from this computer to a server of the person's own, in the desktop app only: "Move to {server}" in the
 // bot's menu and under Lives on · Change, the one confirm it opens (built from what main read of both places first),
-// the quiet line that says how the move goes with its Cancel, and the row a bot that moved leaves in the sidebar. Main
-// runs the move (electron/place-move-main.mjs).
+// and the row a bot that moved leaves in the sidebar. How the move goes is on the bot's own row (MoveTo.tsx). Main runs
+// the move (electron/place-move-main.mjs).
 import { useState, type ReactNode } from "react";
-import { ArrowRightLeft, Loader2, Server } from "lucide-react";
+import { Server } from "lucide-react";
 import { ipcErrorText } from "@/lib/cloud-send";
-import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { HERE, movedToPlace, moveOfRow, movesAlone, placeMoveLine, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveTarget, type PlaceMoveView } from "@/lib/place-move";
+import { movedToPlace, moveOfRow, movesAlone, refreshPlaceMoves, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveTarget, type PlaceMoveView } from "@/lib/place-move";
 import type { Bot } from "@/state/store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useOtherPlaceBots } from "@/lib/place-rows";
@@ -76,38 +75,6 @@ export function useMoveToPlace() {
       </span>}
       confirmLabel={t("cloudSend.botMove.confirm")} pending={busy} onCancel={() => setAsked(null)} onConfirm={confirm} />,
   };
-}
-
-function CopyDetail({ text }: { text: string }) {
-  const { state, copy } = useCopyFeedback(text);
-  return <button type="button" data-place-move-copy="" className="hover:text-ink" onClick={copy}>
-    {state === "copied" ? t("serverSetup.copied") : state === "failed" ? t("common.copyFailed") : t("serverSetup.copyDetails")}
-  </button>;
-}
-
-/** How one move goes: on its way (with Cancel until its switch), what stopped it and what to do, or done. */
-export function PlaceMoveLine({ move }: { move: PlaceMoveView }) {
-  const page = bridge();
-  const line = placeMoveLine(move);
-  const link = "font-medium text-accent-text underline underline-offset-2 hover:text-ink";
-  const then = (work: Promise<unknown> | undefined) => { void work?.then(refreshPlaceMoves, refreshPlaceMoves); };
-  return <div role="status" data-place-move-line={move.state} data-place-move-bot={move.bot.id} className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-hairline/40 bg-panel px-3 py-1.5 text-[13px] text-ink-secondary">
-    {line.kind === "sending" ? <Loader2 size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ArrowRightLeft size={14} aria-hidden="true" />}
-    <span dir="auto" data-place-move-text="">{line.text}</span>
-    {line.kind === "done" && (move.offHere?.webhooks.length || move.offHere?.tools.length) ? <span dir="auto" data-place-move-off-here="">{t("placeMove.line.offHere")}</span> : null}
-    {line.kind === "done" && move.to.key !== HERE && <button type="button" className={link} onClick={() => { void page?.open(move.to.key).catch(() => {}); }}>{t("placeMove.open", { place: move.to.name })}</button>}
-    {move.state === "failed" && <button type="button" className={link} data-place-move-retry="" onClick={() => then(page?.retry())}>{t("cloudSend.strip.retry")}</button>}
-    {line.kind === "failed" && move.detail && <CopyDetail text={`${line.text}\n${move.detail}`} />}
-    {move.cancel && <button type="button" className="hover:text-ink" data-place-move-cancel="" onClick={() => then(page?.cancel(move.bot.id))}>{t(move.state === "refused" ? "cloudSend.strip.close" : "placeMove.cancel")}</button>}
-    {line.kind === "done" && <button type="button" className="hover:text-ink" data-place-move-close="" onClick={() => then(page?.seen(move.bot.id))}>{t("cloudSend.strip.close")}</button>}
-  </div>;
-}
-
-/** Every move not closed yet, one quiet line each. Nothing off this computer's page or with the switch off. */
-export function PlaceMoveLines() {
-  const known = usePlaceMoves();
-  if (!known.on || !known.moves.length) return null;
-  return <>{known.moves.map((move) => <PlaceMoveLine key={move.bot.id} move={move} />)}</>;
 }
 
 /** The rows the bots that moved to a server leave in the sidebar: each says where it lives, and opens that place; its
