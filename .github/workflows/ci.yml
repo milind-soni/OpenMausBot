@@ -52,18 +52,18 @@ jobs:
   # aggregates the required jobs (see docs/ci.md for ruleset migration).
   static:
     name: >-
-      ${{ (vars.BOAT_CI == 'on' || github.head_ref == 'ci/boat-env-fix') && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
+      ${{ vars.BOAT_CI == 'on' && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
       && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.user.login == github.repository_owner)
       && 'preflight + Linux tests (Boat)' || 'preflight' }}
     runs-on: >-
-      ${{ (vars.BOAT_CI == 'on' || github.head_ref == 'ci/boat-env-fix') && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
+      ${{ vars.BOAT_CI == 'on' && contains(fromJSON('["push", "pull_request", "merge_group"]'), github.event_name)
       && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.user.login == github.repository_owner)
       && 'boat-xlarge' || 'ubuntu-latest' }}
-    timeout-minutes: ${{ (vars.BOAT_CI == 'on' || github.head_ref == 'ci/boat-env-fix') && 45 || 15 }}
+    timeout-minutes: ${{ vars.BOAT_CI == 'on' && 45 || 15 }}
     permissions:
       contents: read
       # ci-scope reads whether the commit before a push got its own green run,
