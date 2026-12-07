@@ -8,8 +8,10 @@ import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
 import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
 import { readDepartmentSkills } from "../department-skills.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, skillImportSummary } from "../skill-folder.ts";
-import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";import {
-  installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill, scanSkillText, setSkillEnabled,
+import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";
+import {
+  formatSkillScanWarning, installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill,
+  scanSkillText, setSkillEnabled,
   type SkillListing, type StagedSkillWrite,
 } from "../skills.ts";
 import type { BotRecord, Store } from "../store.ts";
@@ -215,7 +217,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
         license: skill.license,
         compatibility: skill.compatibility,
         tags: skill.tags,
-        warnings: scanSkillText(parsed.data.text),
+        warnings: scanSkillText(parsed.data.text).map((code) => formatSkillScanWarning(code)),
         reviewState: "disabled",
       });
       if ("error" in installed) return json(res, 422, { error: installed.error });

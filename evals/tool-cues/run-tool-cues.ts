@@ -1,7 +1,8 @@
 // Does a real model reach for a tool unasked when the request fits it, and leave it alone when it does not? Ordinary
 // requests that never name the tool or the form, one thread each on one bot, with a Finance teammate to hand work to. A
 // show_html request passes only when the page ran in the chat and no zip or HTML file was sent. A turn still running at
-// its deadline fails, and the run stops there so the next case never shares the bot with it.
+// its deadline fails, and the run stops there so the next case never shares the bot with it. A case with `says` passes
+// only when the reply also matches it.
 //
 //   OMB_EVAL_LIVE=1 OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-sonnet-5-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER"]}' \
 //     node --experimental-strip-types evals/tool-cues/run-tool-cues.ts [--only signups-trend,one-number] [--thrice signups-trend] [--out report.json]
@@ -14,11 +15,11 @@ import { fileURLToPath } from "node:url";
 import { loadLiveInstance } from "../live/run-live.ts";
 import { spawnLiveServer } from "../live/live-server.ts";
 import { bareToolName } from "../tool-choice/score.ts";
-import { scoreCue, type CueCase, type CueScore } from "./score.ts";
+import { median, scoreCue, type CueCase, type CueScore } from "./score.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-interface Row { id: string; cue: string; use: boolean; score: CueScore; calls: string[]; files: string[]; keeps: string; costUsd: number; reply: string }
+interface Row { id: string; cue: string; use: boolean; score: CueScore; calls: string[]; files: string[]; keeps: string; seconds: number; costUsd: number; reply: string }
 
 async function main(): Promise<void> {
   if (process.env.OMB_EVAL_LIVE !== "1") {
@@ -61,6 +62,7 @@ async function main(): Promise<void> {
     for (const item of cases) {
       const before = await spent();
       const { task } = await call("POST", `/api/bots/${bot.id}/tasks`, { title: item.id, select: false });
+      const started = Date.now();
       await call("POST", `/api/bots/${bot.id}/messages`, { text: item.text, threadId: task.threadId });
       const deadline = Date.now() + 420_000;
       let messages: any[] = [], done = false;
@@ -70,6 +72,7 @@ async function main(): Promise<void> {
         messages = await transcript(task.threadId);
         done = !state?.busy && messages.some((message) => message.role === "bot" && (message.kind === "text" || message.kind === "widget") && (message.text ?? "").trim());
       }
+      const seconds = Math.round((Date.now() - started) / 100) / 10;
       const activity = messages.filter((message) => message.kind === "activity" && message.tool?.name);
       const calls = activity.map((message) => String(message.tool.name));
       const failed = activity.filter((message) => message.tool.ok === false).map((message) => String(message.tool.name));
@@ -77,7 +80,7 @@ async function main(): Promise<void> {
       const files = messages.flatMap((message) => message.attachments ?? []).map((file: any) => String(file.name ?? file.path ?? ""));
       const pages = messages.filter((message) => message.kind === "activity" && bareToolName(String(message.tool?.name ?? "")) === "show_html").map((message) => String(message.tool.input ?? "")).join("\n");
       const keeps = /mausbot\.state/.test(pages) ? "state" : /localStorage/.test(pages) ? "localStorage" : "";
-      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, { calls, failed, reply, files, finished: done }), calls, files, keeps, costUsd: Number((await spent() - before).toFixed(4)), reply: reply.slice(-600) });
+      rows.push({ id: item.id, cue: item.cue, use: item.use, score: scoreCue(item, { calls, failed, reply, files, finished: done }), calls, files, keeps, seconds, costUsd: Number((await spent() - before).toFixed(4)), reply });
       if (!done) {
         console.log(`${item.id}: still running after 7 minutes; the cases after it did not run.`);
         break;
@@ -86,13 +89,15 @@ async function main(): Promise<void> {
   } finally {
     await session.close();
   }
-  console.log("| case | tool | should use | used | table in words | file sent | keeps with | pass | $ |");
-  console.log("|---|---|---|---|---|---|---|---|---|");
+  console.log("| case | tool | should use | used | table in words | file sent | keeps with | tool calls | seconds | pass | $ |");
+  console.log("|---|---|---|---|---|---|---|---|---|---|---|");
   for (const row of rows) {
-    console.log(`| ${row.id} | ${row.cue || "none"} | ${row.use ? "yes" : "no"} | ${row.score.used ? "yes" : "no"} | ${row.score.table ? "yes" : "no"} | ${row.files.join(" ") || "none"} | ${row.keeps || "none"} | ${row.score.pass ? "pass" : row.score.finished ? "MISS" : "TIMEOUT"} | ${row.costUsd} |`);
+    console.log(`| ${row.id} | ${row.cue || "none"} | ${row.use ? "yes" : "no"} | ${row.score.used ? "yes" : "no"} | ${row.score.table ? "yes" : "no"} | ${row.files.join(" ") || "none"} | ${row.keeps || "none"} | ${row.calls.length} | ${row.seconds} | ${row.score.pass ? "pass" : row.score.finished ? "MISS" : "TIMEOUT"} | ${row.costUsd} |`);
   }
   const firsts = rows.filter((row) => !row.id.includes("#"));
   const count = (pick: (row: Row) => boolean) => `${firsts.filter((row) => pick(row) && row.score.pass).length}/${firsts.filter(pick).length}`;
+  const asked = firsts.filter((row) => row.use);
+  console.log(`requests: tool calls median ${median(asked.map((row) => row.calls.length))}, highest ${Math.max(0, ...asked.map((row) => row.calls.length))}; seconds median ${median(asked.map((row) => row.seconds))}, highest ${Math.max(0, ...asked.map((row) => row.seconds))}`);
   console.log(`requests ${count((row) => row.use)}, near-misses ${count((row) => !row.use)}, $${rows.reduce((sum, row) => sum + row.costUsd, 0).toFixed(4)}`);
   const out = argument("--out");
   if (out) {

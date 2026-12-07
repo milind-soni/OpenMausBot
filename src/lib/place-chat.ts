@@ -13,7 +13,7 @@
 // A My Cloud that can't do this (an app from before it, a sign-in that fails, a route it lacks) opens as before: main
 // moves the window to My Cloud's own page at that bot. Nothing is half-shown.
 import type { Dispatch } from "react";
-import { CLOUD_PLACE, isPlaceId, ownId, placeEventsPath, placeId, placeKeyOf, type PlaceKey } from "../../shared/place-ids";
+import { CLOUD_PLACE, isPlaceId, isPlaceKey, ownId, placeBotsPath, placeEventsPath, placeId, placeKeyOf, type PlaceKey } from "../../shared/place-ids";
 import type { ServerFrame } from "../../shared/wire";
 import { placeFrame } from "./live-events";
 import { t } from "./i18n";
@@ -84,6 +84,32 @@ export async function openPlaceBot(id: string, dispatch: Dispatch<Action>, place
   chosen = key;
   keepLive(key, () => there());
   return "here";
+}
+
+/** The servers a new bot is being made on now: a second click waits for the first. */
+const making = new Set<PlaceKey>();
+
+/** Main's answer to a new bot asked of a server: the key of the place this page makes it on itself, or null when main
+ * opened that server's own page for it (or nothing). */
+export function madeHere(answer: unknown): PlaceKey | null {
+  const place = answer !== null && typeof answer === "object" ? (answer as { place?: unknown }).place : null;
+  return isPlaceKey(place) && place !== CLOUD_PLACE ? place : null;
+}
+
+/** A new bot on a server of the person's own, made there with that server's own defaults through this computer's server
+ * (main readied the session for it), then opened here. Nothing of this computer's New bot defaults is sent. Throws when
+ * the server did not make it; once it did, it opens here, or on that server's own page when it can't. */
+export async function makePlaceBot(place: PlaceKey, name: string, dispatch: Dispatch<Action>): Promise<void> {
+  if (making.has(place)) return;
+  making.add(place);
+  try {
+    const made = await api<{ bot?: { id?: unknown } }>(placeBotsPath(place), { method: "POST", body: "{}" });
+    const id = made?.bot?.id;
+    if (typeof id !== "string" || placeKeyOf(id) !== place) throw new Error(t("places.newBotFailed", { place: name }));
+    await openPlaceBot(ownId(id), dispatch, place);
+  } finally {
+    making.delete(place);
+  }
 }
 
 /** The person left the bot open in place: its stream ends, and it leaves the store. */
@@ -232,4 +258,5 @@ export function resetPlaceChatForTest(): void {
   live = null;
   chosen = null;
   clicks = 0;
+  making.clear();
 }

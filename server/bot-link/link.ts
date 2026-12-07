@@ -508,7 +508,7 @@ export function createBotLink(deps: BotLinkDeps) {
     const target = targetOf(peer);
     if (!told && target) rememberEnded([target]);
     if (stopped) stopWorkFor(peer, stopped);
-    if (!known.link && state.role === "dialer") { delete state.origin; delete state.token; delete state.account; delete state.sleeps; }
+    if (!known.link && state.role === "dialer") { delete state.origin; delete state.token; delete state.account; delete state.sleeps; delete state.dialed; }
     delete state.peers[peer];
     live.delete(peer);
     waking.delete(peer);
@@ -732,7 +732,9 @@ export function createBotLink(deps: BotLinkDeps) {
     /** For the transport: where to ask one place, and as whom. */
     targetOf,
     /** Every place this one asks: its key, and whether the sleep of a Cloud applies to it. */
-    dials: () => peersAs("dialer").map((peer) => ({ peer, cloud: kindOf(peer) === "cloud" })),
+    dials: () => peersAs("dialer").map((peer) => ({ peer, cloud: kindOf(peer) === "cloud", tunnel: state?.peers[peer]?.link?.via === "tunnel", dialed: (state?.peers[peer]?.link ?? (peer === cloudPeer() ? state : undefined))?.dialed === true })),
+    /** The identity a linked place was linked as. */
+    identityOf: (peer: string): string | null => state?.peers[peer]?.place.id ?? null,
     /** The place whose link this session is, where it asks this place. */
     peerOfSession: (sessionId: string) => peersAs("acceptor").find((peer) => state?.peers[peer]?.sessionId === sessionId) ?? null,
     /** `role`, `origin`, `account`, `peer` and `peers` are the first link's, as a version that knows one link reads them;
@@ -754,7 +756,7 @@ export function createBotLink(deps: BotLinkDeps) {
     /** This place asks another from now on: it keeps that place's address, its sign-in there and the account that was for.
      * A Cloud is the first link where this place has none or asks in it already; every other place is a link of its own.
      * The same place at the same address keeps its bots and work. Answers why not, or null. */
-    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel" }): string | null {
+    turnOn(input: { self: Place; origin: string; token: string; account?: string; peer: Place; kind?: PlaceKind; via?: "tunnel"; dialed?: boolean }): string | null {
       const key = peerKey(input.peer.id), kind = input.kind ?? "cloud", before = state?.peers[key];
       if (roleOf(key) === "acceptor") return `${placeName(key)} is linked to this place already, from its side.`;
       const firstLink = () => kind === "cloud" && (!state || state.role === "dialer");
@@ -765,9 +767,9 @@ export function createBotLink(deps: BotLinkDeps) {
       state ??= { v: 2, role: "dialer", self: input.self, peers: {}, threads: {}, work: {} };
       state.self = input.self;
       const sleeps = (same?.link ?? (same ? state : undefined))?.sleeps === true, known = { place: input.peer, bots: same?.bots ?? [], seenAt: now() };
-      const asks = { origin: input.origin, token: input.token, ...(input.account ? { account: input.account } : {}), ...(sleeps ? { sleeps } : {}) };
+      const asks = { origin: input.origin, token: input.token, ...(input.account ? { account: input.account } : {}), ...(sleeps ? { sleeps } : {}), ...(input.dialed ? { dialed: true as const } : {}) };
       if (firstLink()) {
-        delete state.account; delete state.sleeps;
+        delete state.account; delete state.sleeps; delete state.dialed;
         Object.assign(state, asks);
         state.peers[key] = known;
       } else state.peers[key] = { ...known, kind, link: { role: "dialer", ...asks, ...(input.via ? { via: input.via } : {}) } };

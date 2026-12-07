@@ -55,4 +55,10 @@ describe("cleanSuggestion", () => {
     expect(cleanSuggestion(null)).toBeNull();
     expect(cleanSuggestion("word ".repeat(20))).toBeNull();
   });
+
+  it("drops the model's own lead-in instead of showing it as the person's message", () => {
+    expect(cleanSuggestion("我这边的任务已经做完了，归档是用户自己的，不需要我再动。用户最可能的下一句：")).toBeNull();
+    expect(cleanSuggestion("The person would most likely say:")).toBeNull();
+    expect(cleanSuggestion("Here is the next message:\nSend it to Priya too")).toBeNull();
+  });
 });
