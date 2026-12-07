@@ -360,14 +360,15 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       });
     }
 
-    const memberPerBotVmAllowed = (caller: RequestAuth): boolean =>
-      ownerOrAdmin(caller) || (caller.kind === "session" && Boolean(caller.session.email?.trim()) && localVmMode(cfg) === "per-bot");
+    const memberPerBotVmAllowed = (caller: RequestAuth, bot?: { hidden?: boolean }): boolean =>
+      ownerOrAdmin(caller) || (caller.kind === "session" && Boolean(caller.session.email?.trim()) && localVmMode(cfg) === "per-bot" && !bot?.hidden);
 
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer$/);
     if (m && method === "GET") {
       if (!memberPerBotVmAllowed(auth)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       const bot = computerPreviewBot(m[1], url);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotVmAllowed(auth, bot)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       return json(res, 200, await localVmPayload(localVmTargetForStatus(bot.id, bot.threadId), auth));
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer\/(run|start|stop|remove)$/);
@@ -381,6 +382,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       }
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotVmAllowed(auth, bot)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       if (boatLifecycleBusyBots.has(bot.id)) {
         return json(res, 409, { error: "this bot's computer is being changed or deleted — wait for it to finish" });
       }
@@ -435,6 +437,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       if (!memberPerBotVmAllowed(auth)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       const bot = computerPreviewBot(m[1], url);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotVmAllowed(auth, bot)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       if (url.searchParams.has("threadId") && await computerPreviewSurface(bot, bot.threadId) !== "vm") {
         return json(res, 409, { error: "This conversation is not using the Local VM" });
       }
@@ -455,6 +458,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       }
       const bot = computerPreviewBot(m[1], url);
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (!memberPerBotVmAllowed(auth, bot)) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       const threadId = url.searchParams.has("threadId") ? bot.threadId : undefined;
       if (threadId && await computerPreviewSurface(bot, threadId) !== "vm") {
         return json(res, 409, { error: "This conversation is not using the Local VM" });

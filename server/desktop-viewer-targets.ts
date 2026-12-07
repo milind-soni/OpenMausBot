@@ -21,6 +21,7 @@ export function localVmViewerStatus<T extends { target_key: string; viewer_url: 
     ...viewer,
     ...("workspace_path" in viewer ? { workspace_path: "" } : {}),
     ...("viewer_port" in viewer ? { viewer_port: null } : {}),
+    ...("problem" in viewer && viewer.problem ? { problem: "Local VM is unavailable. Ask a server admin to check Local VM status." } : {}),
   };
 }
 
@@ -61,8 +62,8 @@ export function localDesktopTarget(target: LocalVmTarget, deps: {
 }
 
 export function desktopViewerTargets(deps: {
-  bots: () => ReadonlyArray<{ id: string; cloudBackend?: string }>;
-  bot: (id: string) => { id: string; cloudBackend?: string } | undefined | null;
+  bots: () => ReadonlyArray<{ id: string; cloudBackend?: string; hidden?: boolean }>;
+  bot: (id: string) => { id: string; cloudBackend?: string; hidden?: boolean } | undefined | null;
   cloudHome: boolean;
   localVmMode: () => "shared" | "per-bot" | "pool";
   localVmMaxInstances: () => number;
@@ -103,7 +104,7 @@ export function desktopViewerTargets(deps: {
       if (deps.cloudHome || deps.localVmMode() !== "per-bot") return false;
       if (auth.kind !== "session" || !auth.session.email?.trim()) return false;
       const bot = perBotVmOwner(id);
-      if (!bot) return false;
+      if (!bot || bot.hidden) return false;
       const level = deps.levelOf(auth, bot.id);
       return level === "chat" || level === "edit";
     },
@@ -112,18 +113,20 @@ export function desktopViewerTargets(deps: {
 
 export function memberPerBotControlAllowed(
   auth: RequestAuth,
-  ctx: { cloudHome: boolean; mode: "shared" | "per-bot" | "pool"; cloudBackend?: string; teamComputer: boolean; place?: string },
+  ctx: { cloudHome: boolean; mode: "shared" | "per-bot" | "pool"; cloudBackend?: string; hidden?: boolean; level?: BotAccessLevel; teamComputer: boolean; place?: string },
 ): boolean {
   if (ownerOrAdmin(auth)) return true;
+  const hasLevel = ctx.level === undefined || ctx.level === "chat" || ctx.level === "edit";
   return !ctx.cloudHome && ctx.mode === "per-bot" && auth.kind === "session" && Boolean(auth.session.email?.trim())
-    && ctx.cloudBackend !== "vps" && !ctx.teamComputer && ctx.place !== "cloud" && ctx.place !== "local";
+    && !ctx.hidden && hasLevel && ctx.cloudBackend !== "vps" && !ctx.teamComputer && ctx.place !== "cloud" && ctx.place !== "local";
 }
 
 export function memberPerBotViewerCloseAllowed(
   auth: RequestAuth,
-  ctx: { cloudHome: boolean; mode: "shared" | "per-bot" | "pool"; cloudBackend?: string },
+  ctx: { cloudHome: boolean; mode: "shared" | "per-bot" | "pool"; cloudBackend?: string; hidden?: boolean; level?: BotAccessLevel },
 ): boolean {
   if (ownerOrAdmin(auth)) return true;
+  const hasLevel = ctx.level === undefined || ctx.level === "chat" || ctx.level === "edit";
   return !ctx.cloudHome && ctx.mode === "per-bot" && auth.kind === "session" && Boolean(auth.session.email?.trim())
-    && ctx.cloudBackend !== "vps";
+    && !ctx.hidden && hasLevel && ctx.cloudBackend !== "vps";
 }

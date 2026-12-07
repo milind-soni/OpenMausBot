@@ -103,8 +103,8 @@ describe("per-bot Local VM routes for signed-in members", () => {
     scopes: ["client"],
   });
 
-  function vmFixture(mode: "per-bot" | "shared" | "pool") {
-    const bot = { id: "bot-1", threadId: "t-1", computer: "vm" } as unknown as BotRecord;
+  function vmFixture(mode: "per-bot" | "shared" | "pool", hidden = false) {
+    const bot = { id: "bot-1", threadId: "t-1", computer: "vm", ...(hidden ? { hidden: true } : {}) } as unknown as BotRecord;
     const localVmPayload = vi.fn(async () => ({ ready: true, mode, viewer_url: "/desktop-viewer#target=local%2Fbot-abc" }));
     const deps = {
       store: { bot: (id: string) => (id === "bot-1" ? bot : null), bots: [bot], sections: [] },
@@ -161,5 +161,15 @@ describe("per-bot Local VM routes for signed-in members", () => {
     for (const action of ["run", "stop", "remove"] as const) {
       expect((await perBot.call("POST", `/api/bots/bot-1/local-computer/${action}`, memberAuth("member@example.test"), {})).status, action).toBe(403);
     }
+  });
+
+  it("refuses hidden bots for signed-in members across all per-bot Local VM routes", async () => {
+    const hiddenBot = vmFixture("per-bot", true);
+    const caller = memberAuth("member@example.test");
+    expect((await hiddenBot.call("GET", "/api/bots/bot-1/local-computer", caller)).status).toBe(403);
+    expect((await hiddenBot.call("POST", "/api/bots/bot-1/local-computer/start", caller, {})).status).toBe(403);
+    expect((await hiddenBot.call("POST", "/api/bots/bot-1/local-computer/screenshot", caller, {})).status).toBe(403);
+    expect((await hiddenBot.call("POST", "/api/bots/bot-1/local-computer/join?controlLeaseId=lease-0123456789ab", caller, {})).status).toBe(403);
+    expect(hiddenBot.localVmPayload).not.toHaveBeenCalled();
   });
 });

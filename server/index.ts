@@ -14729,10 +14729,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const body = method === "POST" ? await readBody(req) : undefined;
+      if (auth.kind === "session" && !sessions.isLive(auth.session.id)) return json(res, 401, userError("serverError.auth.sessionExpired"));
       const bot = computerPreviewBot(m[1], url);
       if (!bot) return json(res, 404, { error: "no such bot" });
       const threadId = url.searchParams.get("threadId") ?? undefined;
-      if (!memberPerBotControlAllowed(auth, { cloudHome: Boolean(CLOUD_HOME), mode: localVmMode(cfg), cloudBackend: bot.cloudBackend, teamComputer: Boolean(inheritedTeamComputer(bot)), place: threadId ? turnSurfacePlan(bot, undefined, threadId).computer : bot.computer })) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
+      if (!memberPerBotControlAllowed(auth, { cloudHome: Boolean(CLOUD_HOME), mode: localVmMode(cfg), cloudBackend: bot.cloudBackend, hidden: bot.hidden, level: levelOf(auth, bot.id), teamComputer: Boolean(inheritedTeamComputer(bot)), place: threadId ? turnSurfacePlan(bot, undefined, threadId).computer : bot.computer })) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       const shown = <T extends ControlSnapshot>(snapshot: T) => sharedVm.shown(snapshot, bot.id, (id) => visibleTo(viewerFor(auth)).hides(id));
       if (method === "GET") return json(res, 200, shown(sharedVm.botSnapshot(bot.id)));
       if (method === "POST") {
@@ -14752,11 +14753,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         if (gone && !(action === "release" && controlLeaseId)) return json(res, 404, { error: "no such task" });
         if (action === "release") cloudComputerPower.renew(boatKey);
         if (action === "release" && controlLeaseId) {
-          const result = sharedVm.release(bot, threadId, controlLeaseId);
+          const result = ownerOrAdmin(auth) ? sharedVm.release(bot, threadId, controlLeaseId) : computerControl.releaseLease(bot.id, controlLeaseId);
           return json(res, 200, { ...shown(result.snapshot), released: result.released });
         }
         if (action === "check" && controlLeaseId) {
-          return json(res, 200, shown(sharedVm.check(bot, threadId, controlLeaseId)));
+          const checked = ownerOrAdmin(auth) ? sharedVm.check(bot, threadId, controlLeaseId) : { ...computerControl.snapshot(bot.id), owned: computerControl.beat(bot.id, controlLeaseId) };
+          return json(res, 200, shown(checked));
         }
         if (action !== "take" && action !== "release") return json(res, 400, { error: "action must be take, release, or check" });
         if (body.target !== undefined && (typeof body.target !== "string" || !DESKTOP_VIEWER_TARGET.test(body.target))) return json(res, 400, { error: "target is not a desktop" });
@@ -14781,7 +14783,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (m && method === "POST") {
       const bot = computerPreviewBot(m[1], url);
       if (!bot) return json(res, 404, { error: "no such bot" });
-      if (!memberPerBotViewerCloseAllowed(auth, { cloudHome: Boolean(CLOUD_HOME), mode: localVmMode(cfg), cloudBackend: bot.cloudBackend })) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
+      if (!memberPerBotViewerCloseAllowed(auth, { cloudHome: Boolean(CLOUD_HOME), mode: localVmMode(cfg), cloudBackend: bot.cloudBackend, hidden: bot.hidden, level: levelOf(auth, bot.id) })) return json(res, 403, { error: "forbidden: this session lacks the admin scope" });
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
