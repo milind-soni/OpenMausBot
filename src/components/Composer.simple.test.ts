@@ -20,6 +20,7 @@ const fixture = vi.hoisted(() => ({
   groupCall: null as Record<string, unknown> | null,
   liveCall: null as unknown,
   config: undefined as unknown,
+  instance: undefined as Record<string, unknown> | undefined,
 }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
@@ -27,13 +28,14 @@ vi.mock("@/state/store", async (importOriginal) => {
   return { ...original, useStore: () => ({
     state: { ...original.initialState, config: fixture.config ?? original.initialState.config, bots: [bot, peer], liveCall: fixture.liveCall, instances: [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: fixture.agentsMcp },
-      snapshot: { state: "available", authenticated: true }, models: { default: "fake", options: [{ id: "fake", label: "Claude Fake 5", effortLevels: ["low", "high"] }] },
+      snapshot: { state: "available", authenticated: true }, models: { default: "fake", options: [{ id: "fake", label: "Claude Fake 5", effortLevels: ["low", "high"] }, { id: "plain", label: "Claude Plain 4" }] },
+      ...fixture.instance,
     }] },
     dispatch: fixture.dispatch, refreshInstances: async () => {}, refreshModels: async () => {},
   }) };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("./EngineUsage", async (importOriginal) => ({ ...await importOriginal<typeof import("./EngineUsage")>(), UsageBars: () => null, UsageMenuRows: () => null }));
+vi.mock("./EngineUsage", async (importOriginal) => ({ ...await importOriginal<typeof import("./EngineUsage")>(), UsageBars: () => null, UsageMenuRows: () => createElement("div", { "data-usage-menu": "" }) }));
 vi.mock("@/lib/cloud-guest", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/cloud-guest")>(), useReactor: () => "user" }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: vi.fn() }));
@@ -93,6 +95,7 @@ beforeEach(() => {
   fixture.agentsMcp = true;
   fixture.liveCall = null;
   fixture.config = undefined;
+  fixture.instance = undefined;
   setCallMode("turns");
   fixture.call = null;
   fixture.groupCall = null;
@@ -144,6 +147,8 @@ describe("the Simple composer in a bot chat", () => {
     expect(pill.textContent).toBe("Fake 5, Context 90%");
     expect(pill.getAttribute("data-composer-model")).toBe("danger");
     expect(pill.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(pill.className.split(" ")).not.toContain("shrink-0");
+    expect(pill.querySelector("[data-composer-model-name]")!.className.split(" ")).toContain("@max-[28rem]/composer:sr-only");
     expect(container.querySelectorAll("[data-composer-context] button")).toHaveLength(1);
 
     pill.focus();
@@ -171,6 +176,97 @@ describe("the Simple composer in a bot chat", () => {
     flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(panel()).toBeNull();
     expect(document.activeElement).toBe(pill);
+  });
+
+  const modelPanel = () => document.body.querySelector<HTMLElement>("[data-model-picker-content]");
+  const modelPill = () => container.querySelector<HTMLButtonElement>("[data-composer-model]")!;
+  const key = (key: string) => flushSync(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+
+  it("keeps the pill open through a turn: Model waits, Reasoning still changes, and focus stays in the popover", () => {
+    render({ bot });
+    click(modelPill());
+    click(modelPanel()!.querySelector("[data-composer-step='model']"));
+    expect(modelPanel()!.querySelector("[data-composer-back]")).not.toBeNull();
+
+    render({ bot: { ...bot, busy: true } });
+    const model = modelPanel()!.querySelector<HTMLButtonElement>("[data-composer-step='model']")!;
+    expect(model.disabled).toBe(true);
+    expect(model.title).toBe("Stop this thread's turn before changing its model");
+    expect(document.activeElement?.getAttribute("data-composer-step")).toBe("reasoning");
+
+    key("Escape");
+    expect(modelPanel()).toBeNull();
+    click(modelPill());
+    click(modelPanel()!.querySelector("[data-composer-step='reasoning']"));
+    expect(modelPanel()!.textContent).toContain("Reasoning level applies from the next message");
+    click([...modelPanel()!.querySelectorAll<HTMLElement>("[data-composer-reasoning] [data-menu-row]")].find((row) => row.textContent === "Low")!);
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "setModel", selection: { instanceId: ENGINE, model: "fake", effort: "low" } }));
+  });
+
+  it("moves between steps with the arrow keys, and shows usage only on the first step", () => {
+    render({ bot });
+    click(modelPill());
+    expect(document.activeElement?.getAttribute("data-composer-step")).toBe("model");
+    expect(modelPanel()!.querySelector("[data-usage-menu]")).not.toBeNull();
+    key("ArrowDown");
+    key("ArrowRight");
+    expect(modelPanel()!.querySelector("[data-composer-reasoning]")).not.toBeNull();
+    expect(modelPanel()!.querySelector("[data-usage-menu]")).toBeNull();
+    key("ArrowLeft");
+    expect(modelPanel()!.querySelector("[data-composer-root]")).not.toBeNull();
+    expect(modelPanel()!.querySelector("[data-usage-menu]")).not.toBeNull();
+    expect(document.activeElement?.getAttribute("data-composer-step")).toBe("reasoning");
+  });
+
+  it("opens from /context into its rows, after a mouse open too, and gives the pill its focus ring back on Escape", () => {
+    render({ bot: { ...bot, tasks: [{ threadId: bot.threadId, title: "Chat", createdAt: 1 }] } });
+    flushSync(() => modelPill().dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", button: 0, bubbles: true })));
+    expect(document.activeElement).toBe(modelPanel());
+    key("Escape");
+    expect(modelPanel()).toBeNull();
+
+    flushSync(() => restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "/context", attachments: [] }));
+    const input = container.querySelector("textarea")!;
+    input.setSelectionRange(8, 8);
+    flushSync(() => input.dispatchEvent(new KeyboardEvent("keyup", { key: "/", bubbles: true })));
+    flushSync(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(input.value).toBe("");
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(document.activeElement?.getAttribute("data-composer-step")).toBe("model");
+    key("Escape");
+    expect(document.activeElement).toBe(modelPill());
+    expect(modelPill().hasAttribute("data-quiet-focus")).toBe(false);
+  });
+
+  it("returns to the first step after picking a model with reasoning levels, and closes after one without", () => {
+    const pickModel = (name: string) => {
+      click(modelPill().getAttribute("aria-expanded") === "true" ? null : modelPill());
+      click(modelPanel()!.querySelector("[data-composer-step='model']"));
+      click([...modelPanel()!.querySelectorAll<HTMLElement>("[data-menu-row]")].find((row) => row.getAttribute("aria-label")?.startsWith(name))!);
+    };
+    render({ bot: { ...bot, modelSelection: { instanceId: ENGINE, model: "plain" } } });
+    pickModel("Claude Fake 5");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", selection: expect.objectContaining({ model: "fake" }) }));
+    expect(modelPanel()!.querySelector("[data-composer-root]")).not.toBeNull();
+    key("Escape");
+
+    render({ bot });
+    pickModel("Claude Plain 4");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", selection: expect.objectContaining({ model: "plain" }) }));
+    expect(modelPanel()).toBeNull();
+    expect(document.activeElement).toBe(modelPill());
+  });
+
+  it("names a saved variant the engine no longer lists and explains it, as the full menu does", () => {
+    fixture.instance = { capabilities: { modelVariants: true }, models: { default: "fake", options: [{ id: "fake", label: "Claude Fake 5", variants: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] }] } };
+    render({ bot: { ...bot, modelSelection: { instanceId: ENGINE, model: "fake", variant: "turbo" } } });
+    click(modelPill());
+    expect(modelPanel()!.querySelector("[data-composer-step='reasoning']")!.textContent).toBe("Reasoningturbo (unverified)");
+    click(modelPanel()!.querySelector("[data-composer-step='reasoning']"));
+    const saved = [...modelPanel()!.querySelectorAll<HTMLButtonElement>("[data-composer-reasoning] [data-menu-row]")].find((row) => row.textContent === "turbo (unverified)")!;
+    expect(saved.disabled).toBe(true);
+    expect(saved.getAttribute("aria-pressed")).toBe("true");
+    expect(modelPanel()!.querySelector("[data-composer-variant-missing]")!.textContent).toBe("Saved variant has not been checked in this session.");
   });
 
   it("has no place picker, and only marks a conversation an Advanced choice put somewhere other than its bot", () => {
