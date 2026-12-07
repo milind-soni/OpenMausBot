@@ -128,6 +128,7 @@ export function createTeamBackup(store: Store, routines: Routine[], name: string
       ...((tasks) => ({ activeTask: tasks.some((task) => task.key === bot.threadId) ? bot.threadId : tasks[0]?.key ?? bot.threadId, tasks }))(histories.get(bot.id)!),
     })),
     groups,
+    // A routine's `accounts` name this installation's connected accounts, so a backup leaves them out.
     routines: validRoutines.map((routine) => ({
       name: routine.name, prompt: routine.prompt, target: routine.target, botId: routine.botId,
       ...((kept) => (kept && kept.length > 1 ? { botIds: kept } : {}))(routine.botIds?.filter((botId) => botIds.has(botId))),
