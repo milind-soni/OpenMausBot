@@ -9,7 +9,7 @@ import { CSP_META_PREFIX } from "../shared/app-frame/document.ts";
 import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE } from "../shared/app-frame/helper.ts";
 import { AppDocs } from "./app-docs.ts";
 import {
-  appContextBlock, appDocument, AppMessageRate, createAppCard, createChatApps, pageVersion, prepareAppMessage, publishablePage, rowRate, setAppContext,
+  appContextBlock, appDocument, AppMessageRate, chromeMeasurer, createAppCard, createChatApps, pageVersion, prepareAppMessage, publishablePage, rowRate, setAppContext,
   showPublishedPage, withAppContext, type ChatApps,
 } from "./chat-apps.ts";
 import { folderPageCsp } from "../shared/app-frame/csp.ts";
@@ -170,6 +170,48 @@ describe("a page in the reply (features.inlinePages)", () => {
     expect(rows(THREAD)).toHaveLength(0);
     expect(fitted({ tool: "show_html", html: "<p>a 100vh note in text</p><style>p::after{content:\"100vh\"}</style>", title: "Text" }).result)
       .toMatchObject({ ok: true });
+  });
+
+  it("measures a new page at the reply's widths before showing it, and a replacement is measured again", async () => {
+    const fake = setup();
+    const seen: string[] = [];
+    const measure = vi.fn(async (srcdoc: string) => { seen.push(srcdoc); return [[320, 300], [728, 256]] as Array<[number, number]>; });
+    const shown = createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure });
+    expect(shown).toBeInstanceOf(Promise);
+    expect(await shown).toEqual({ ok: true, messageId: "m1" });
+    expect(seen[0]).toContain("<h1>Sales</h1>");
+    expect(fake.row("m1").app).toMatchObject({ fit: true, heights: [[320, 300], [728, 256]] });
+    measure.mockResolvedValueOnce([[320, 500], [728, 400]]);
+    await createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "update_html", app_id: "m1", html: "<p>v2</p>" }, fit: true, measure });
+    expect(fake.row("m1").app).toMatchObject({ rev: 1, heights: [[320, 500], [728, 400]] });
+  });
+
+  it("shows the page unmeasured when measuring cannot, and never measures a card page", async () => {
+    const fake = setup();
+    const measure = vi.fn(async () => null);
+    expect(await createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Chart" }, fit: true, measure }))
+      .toEqual({ ok: true, messageId: "m1" });
+    expect(fake.row("m1").app!.heights).toBeUndefined();
+    expect(createAppCard({ store: fake.store, docs: fake.docs, bot: SCOUT, threadId: THREAD, input: { tool: "show_html", html: PAGE, title: "Card" }, measure }))
+      .toEqual({ ok: true, messageId: "m2" });
+    expect(measure).toHaveBeenCalledTimes(1);
+  });
+
+  it("measures in Chrome only when there is one, one at a time, and a failed measure shows the page unmeasured", async () => {
+    const order: string[] = [];
+    const run = vi.fn(async ({ srcdoc }: { srcdoc: string }) => {
+      order.push(`start ${srcdoc}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      order.push(`end ${srcdoc}`);
+      if (srcdoc === "bad") throw new Error("no draw");
+      return [[728, 120]] as Array<[number, number]>;
+    });
+    expect(await chromeMeasurer(() => null, run)("a")).toBeNull();
+    const measure = chromeMeasurer(() => "chrome.exe", run);
+    const [a, bad] = await Promise.all([measure("a"), measure("bad")]);
+    expect(a).toEqual([[728, 120]]);
+    expect(bad).toBeNull();
+    expect(order).toEqual(["start a", "end a", "start bad", "end bad"]);
   });
 
   it("does not check a card page, so the switch off changes nothing", () => {
