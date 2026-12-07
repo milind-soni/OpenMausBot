@@ -255,7 +255,9 @@ it("server to My Cloud and on to the other server: My Cloud takes it with one co
   expect(await where(bot.id)).toBe("garage");
   expect(((await garage.as("GET", "/api/bots")).body.bots as Bot[]).filter((entry) => entry.id === bot.id)).toHaveLength(1);
   expect(await lineHere(bot.id)).toMatchObject({ state: "moved", team: { id: `place-${garageKey}` } });
-  expect(grants, "My Cloud's session is opened again only for a move that needs it").toBeLessThanOrEqual(2);
+  // One for each move with My Cloud at one end, and one to check, before the garage's line is pointed on, that the bot is
+  // not live on My Cloud, which that line named.
+  expect(grants, "My Cloud's session is opened again only for a move that needs it").toBeLessThanOrEqual(3);
 }, hostTimeout(600_000));
 
 it("this computer sleeps half-way: the server's hold lapses, the bot goes on working there and is never stranded; on waking the move carries what it did meanwhile", async () => {
@@ -380,3 +382,27 @@ it("My Cloud out of reach after the server switched: the move waits without aski
   expect(grants).toBeLessThanOrEqual(2);
   await main.page("place-move:seen", bot.id);
 }, hostTimeout(400_000));
+
+it("this computer's line went stale and names a place that keeps only a line for the bot: the move from there is refused, nothing is held or pointed, and the bot stays live where it is", async () => {
+  const { bot } = await onGarage("Echo");
+  await moveTo(bot, "cloud");
+  await moveTo(bot, studioKey);
+  await moveTo(bot, garageKey);
+  expect(await where(bot.id)).toBe("garage");
+  expect(await botOn(fx.onCloud, bot.id)).toMatchObject({ movedTo: { state: "moved", team: { id: `place-${studioKey}` } } });
+  // This computer's line goes stale, as another computer's would, or one whose last re-point was refused: it names My Cloud.
+  expect((await fx.local("POST", `/api/bot-moves/${bot.id}`, { v: 1, state: "repoint", team: { id: "my-cloud", name: "My Cloud" }, from: `place-${garageKey}` })).status).toBe(200);
+  const studioLine = (await botOn(studio.as, bot.id))?.movedTo;
+  sent.length = 0;
+  const { seen } = await watching(bot.id, async () => {
+    await main.page("place-move:start", bot.id, studioKey).catch(() => {});
+    await settled(bot.id, ["done", "failed", "refused"]);
+  });
+  expect(view(bot.id), logs.slice(-2000)).toMatchObject({ state: "refused", code: "notThere", error: "Echo doesn't live on My Cloud any more: it lives on Studio. Nothing was moved." });
+  expect(twice(seen), "never live in two places").toEqual([]);
+  expect(await where(bot.id)).toBe("garage");
+  expect((await botOn(studio.as, bot.id))?.movedTo, "the studio's line is as it was").toEqual(studioLine);
+  expect(sent.filter((entry) => (entry.at === "studio" || entry.at === "cloud" || entry.at === "garage") && entry.method !== "GET" && entry.path.startsWith("/api/bot-moves/")), "nothing held or pointed anywhere").toEqual([]);
+  expect(existsSync(join(fx.root, pairFile(await (async () => (await described(fx.cloudBase)).environmentId)(), studioEnv)))).toBe(false);
+  await main.page("place-move:cancel", bot.id);
+}, hostTimeout(600_000));

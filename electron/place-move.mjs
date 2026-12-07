@@ -91,6 +91,9 @@ export const PLACE_MOVE_REFUSALS = Object.freeze({
   sharedThere: "native.placeMove.back.shared",
   updateCloud: "native.placeMove.back.updateCloud",
   cloudServers: "native.placeMove.relay.cloud",
+  notThere: "native.placeMove.relay.notThere",
+  liveThere: "native.placeMove.relay.liveThere",
+  unchecked: "native.placeMove.relay.unchecked",
 });
 
 const coded = (code, message, extra = {}) => Object.assign(new Error(message), { code, ...extra });
@@ -398,6 +401,9 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       if (!bot) throw refuse(far ? "goneThere" : "gone", names);
       if (bot.defaultBot) throw refuse(far ? "defaultThere" : "default", names);
       if (bot.chiefOfStaff) throw refuse("chief", names);
+      // Security: a line that says where the bot lives is not the bot. A move from it would carry an old copy and make it
+      // live a second time where it goes.
+      if (bot.movedTo?.state === "moved") throw refuse("notThere", { ...names, other: sentence(bot.movedTo.team?.name) ?? "" });
       if (bot.movedTo && bot.movedTo.team?.id !== move.team.id) throw refuse("elsewhere", { ...names, other: sentence(bot.movedTo.team?.name) ?? "" });
       return bot;
     }
@@ -434,13 +440,33 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       const line = kept.body?.movedTo;
       if (!line) throw refuse(arrivesHere ? "alreadyThereHere" : "alreadyThere", names);
       const leaving = { id: origin.id, name: origin.name };
-      // A line there that names a third place is out of date: the bot is where this move takes it from (movable).
-      if (line.state === "moved" && !line.back && line.team?.id !== origin.id) await call(there, "POST", route, { v: 1, state: "repoint", team: leaving, from: line.team.id });
+      // A line there that names a third place is out of date once the bot is live where this move takes it from (movable,
+      // which ran first) and not live at that third place.
+      if (line.state === "moved" && !line.back && line.team?.id !== origin.id) {
+        await notLiveAt(line.team);
+        await call(there, "POST", route, { v: 1, state: "repoint", team: leaving, from: line.team.id });
+      }
       const held = await call(there, "POST", route, { v: 1, state: said.arriving.returning, team: leaving });
       if (held.ok) return { name: move.bot.name };
       if (held.status === 400) throw refuse("update", at(toKey));
       if (held.body?.shared) throw refuse(arrivesHere ? "sharedHere" : "shared", names);
       throw refuse(arrivesHere ? "alreadyThereHere" : "alreadyThere", names, { detail: held.body?.error });
+    }
+
+    /** The place a line names has no live bot of this id: asked there, over its owner's session. One this app can't ask
+     * (another computer, or out of reach) leaves the line as it is and the move refused. */
+    async function notLiveAt(named) {
+      const key = named?.id === "my-cloud" ? "cloud" : /^place-(s[0-9a-f]{8})$/u.exec(String(named?.id))?.[1] ?? (named?.id === resolve(COMPUTER)?.id ? COMPUTER : null);
+      const naming = { ...names, other: sentence(named?.name) ?? "" };
+      const place = key && key !== fromKey && key !== toKey ? resolve(key) : null;
+      if (!place) throw refuse("unchecked", naming);
+      const listed = await Promise.resolve().then(async () => (await place.via(gate.through).session()).call("GET", "/api/bots?messages=0")).catch((error) => {
+        if (error?.cancelled) throw error;
+        return { ok: false };
+      });
+      if (!listed.ok) throw refuse("unchecked", naming);
+      const bot = list(listed.body?.bots).find((entry) => entry?.id === botId);
+      if (bot && !bot.movedTo) throw refuse("liveThere", naming);
     }
 
     /** Lets go of both holds, past the gate a cancel closed. The source's must end; the destination's copy stays hidden
@@ -489,7 +515,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       const since = moveOf(botId)?.holdAt;
       if (!far || since === undefined) return;
       const held = await call(here, "POST", route, { v: 1, state: said.leaving.moving, team, lapse: true });
-      if (!held.ok || held.body?.movedTo?.at !== since) throw lost();
+      if (!held.ok || held.body?.movedTo?.state !== "moving" || held.body.movedTo.at !== since) throw lost();
     }
     /** A step that relies on that hold: asked for before it, and now and then while it runs. */
     async function whileHeld(work) {
@@ -576,6 +602,8 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
               if (held.status === 409 && typeof held.body?.busy === "string") return held;
               if (held.status === 409 && held.body?.shared) throw refuse(far ? "sharedThere" : "sharedHere", far ? at(fromKey) : names);
               if (!held.ok) throw Object.assign(new Error(sentence(held.body?.error) ?? "No answer."), { status: held.status });
+              // A place the bot leaves holds the bot itself, never a line that says where it lives.
+              if (far && held.body?.movedTo?.state !== "moving") throw refuse("notThere", { ...names, other: sentence(held.body?.movedTo?.team?.name) ?? "" });
               if (far) note(botId, { holdAt: held.body?.movedTo?.at });
               return held;
             });
@@ -640,12 +668,12 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
           throw Object.assign(new Error(sentence(arrived.body?.error) ?? `${move.team.name} did not answer.`), { status: arrived.status });
         },
       },
-      /** Carried between two other places, the send's record of what went is deleted once the move is over, unless another
-       * move between the same two places still uses it. */
+      /** Carried between two other places, the send's record of what went is deleted once the move is over (done, cancelled
+       * or refused), unless another move between the same two places still uses it. */
       close: async () => {
         if (!carried) return;
         const kept = moveOf(botId);
-        if (kept && kept.phase !== "done" && !kept.cancelled) return;
+        if (kept && kept.phase !== "done" && !kept.cancelled && !kept.stopped) return;
         if (moves().some((other) => other.bot.id !== botId && other.phase !== "done" && !other.cancelled && sourceKey(other) === fromKey && other.to?.key === toKey)) return;
         try { const store = pairStore(); if (store.remove) store.remove(); else store.write(null); } catch (error) { log(`place move: ${error?.message ?? error}`); }
       },
@@ -679,10 +707,11 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
   /** The words for the place that can't be reached now; at a switch the place it leaves has made, the place it goes to. */
   const unreachedWords = (move) => {
     const key = unreached(move) ?? (leavesFar(move) && move.teamDone === true && move.arrived !== true ? move.to.key : null);
-    return key && key !== COMPUTER ? { place: wordsOf(move, key).place } : undefined;
+    return key === COMPUTER ? { here: true } : key ? { place: wordsOf(move, key).place } : undefined;
   };
 
   const failedLine = (code, move, params) => (code === "signed_out" ? t("native.placeMove.signedOut", { ...farWords(move), ...params })
+    : code === "unreachable" && params?.here === true ? t("native.placeMove.unreachableHere")
     : code === "unreachable" ? t("native.placeMove.unreachable", { ...farWords(move), ...params })
     : t(comesHere(move) ? "native.placeMove.back.failed" : leavesFar(move) ? "native.placeMove.relay.failed" : "native.placeMove.failed", words(move)));
 

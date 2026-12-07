@@ -631,10 +631,10 @@ const STUDIO_KEY = "s1122aabb", STUDIO = { id: `place-${STUDIO_KEY}`, name: "Stu
 /** Three places of one person's: this computer, which keeps a line for the bot naming where it lives, the server the bot
  * lives on (Mac mini) and the place it goes to (another server, or My Cloud), each answering as a server does. The send
  * between the two others makes the bot there, held. `cloud`: the place it goes to is My Cloud. */
-function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleThere = null } = {}) {
+function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleThere = null, farLine = null, hereLive = false } = {}) {
   let journal = null, at = 0;
   const to = cloud ? { key: "cloud", ...CLOUD, env: CLOUD_ENV } : { key: STUDIO_KEY, ...STUDIO, env: STUDIO_ENV };
-  const w = { calls: [], far: { held: null, bot: { ...ROVER } }, dest: { bot: staleThere ? { ...ROVER } : null, movedTo: staleThere ? { team: staleThere, state: "moved" } : null, arrived: null },
+  const w = { calls: [], far: { held: farLine, bot: { ...ROVER } }, dest: { bot: staleThere ? { ...ROVER } : null, movedTo: staleThere ? { team: staleThere, state: "moved" } : null, arrived: null },
     line: { team: MINI, state: "moved" }, sends: [], removed: [], during: null, reachable: { [KEY]: true, [to.key]: true }, down: new Set(), to };
   w.lapse = () => { w.far.held = null; };
   const log = (where, method, route, body) => w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}${body?.lapse ? " lapse" : ""}`);
@@ -695,6 +695,7 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
   const here = (method, route, body) => {
     log("here", method, route, body);
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: hereMoves ? { botMove: 1 } : {} });
+    if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...ROVER, ...(hereLive ? {} : { movedTo: w.line, hidden: true }) }] });
     if (bots(route) && method === "GET") return json(200, { v: 1, movedTo: w.line, holding: false });
     if (bots(route) && body?.state === "repoint") {
       if (w.line?.team.id !== body.from) return json(409, { error: "not that line" });
@@ -720,7 +721,7 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
   const mini = place({ key: KEY, ...MINI, environmentId: MINI_ENV }, far);
   const there = place({ key: to.key, id: to.id, name: to.name, environmentId: to.env }, dest);
   w.make = () => createPlaceMove({
-    from: () => laptop,
+    from: () => (w.reachable.computer === false ? null : laptop),
     to: (key) => (key === KEY && w.reachable[KEY] ? mini : key === to.key && w.reachable[to.key] ? there : null),
     journal: { read: () => structuredClone(journal), write: (value) => { w.beforeWrite?.(value); journal = structuredClone(value); } },
     sendState: (file) => ({ read: () => null, write: () => {}, remove: () => { w.removed.push(file); } }),
@@ -854,6 +855,50 @@ test("carried to a place whose line for the bot names a third place: that line i
   const pointed = w.calls.indexOf(`dest POST /api/bot-moves/${ROVER.id} repoint`);
   assert.ok(pointed >= 0 && w.calls.indexOf(`dest POST /api/bot-moves/${ROVER.id} place-returning`) > pointed, w.calls.join("\n"));
   assert.deepEqual(w.live(), [STUDIO_KEY]);
+});
+
+test("carried from a place that keeps only a line for the bot (it lives elsewhere): refused before anything is held, and nothing is made live", async () => {
+  const w = relayWorld({ farLine: { team: STUDIO, state: "moved" }, staleThere: MINI });
+  await w.moves.start({ bot: ROVER, key: STUDIO_KEY, from: KEY });
+  assert.deepEqual([w.view().state, w.view().code], ["refused", "notThere"]);
+  assert.match(w.view().error, /^Rover doesn't live on Mac mini any more: it lives on Studio\./u);
+  assert.equal(w.holds().length, 0, "nothing held, nothing pointed anywhere");
+  assert.equal(w.calls.some((call) => call.startsWith("dest POST")), false);
+  assert.deepEqual(w.dest.movedTo, { team: MINI, state: "moved" });
+  assert.deepEqual([...new Set(w.removed)], [pairFile(MINI_ENV, STUDIO_ENV)], "a refused move keeps no record of what went");
+});
+
+test("carried to a place whose line names a third place where the bot is live, or one this app can't ask: refused, and that line is left as it is", async () => {
+  const live = relayWorld({ staleThere: LAPTOP, hereLive: true });
+  await live.moves.start({ bot: ROVER, key: STUDIO_KEY, from: KEY });
+  assert.deepEqual([live.view().state, live.view().code], ["refused", "liveThere"]);
+  assert.equal(live.calls.some((call) => call.endsWith(" repoint")), false);
+  assert.deepEqual(live.dest.movedTo.team, LAPTOP);
+  assert.deepEqual(live.live(), ["mini"]);
+
+  const other = relayWorld({ staleThere: { id: "computer-inst-9", name: "Old laptop" } });
+  await other.moves.start({ bot: ROVER, key: STUDIO_KEY, from: KEY });
+  assert.deepEqual([other.view().state, other.view().code], ["refused", "unchecked"]);
+  assert.match(other.view().error, /Old laptop/u);
+  assert.equal(other.calls.some((call) => call.endsWith(" repoint")), false);
+});
+
+test("the hold of the place it leaves must be the bot itself: one that answers with a line of where it lives switches nothing", async () => {
+  const w = relayWorld();
+  w.beforeWrite = (value) => {
+    if (value.moves.some((move) => move.phase === "freeze")) { w.beforeWrite = null; w.far.held = { team: STUDIO, state: "moved", at: 99 }; }
+  };
+  await w.moves.start({ bot: ROVER, key: STUDIO_KEY, from: KEY });
+  assert.notEqual(w.view()?.state, "done");
+  assert.equal(w.calls.some((call) => / place-(moved|arrived)$/u.test(call)), false, "nothing switched");
+  assert.equal(w.dest.bot !== null && w.dest.movedTo === null, false, "the copy there is never made live");
+});
+
+test("this computer's own server not answering is said as that, not as the place the bot leaves", async () => {
+  const w = relayWorld();
+  w.beforeWrite = () => { w.beforeWrite = null; w.reachable.computer = false; };
+  await w.moves.start({ bot: ROVER, key: STUDIO_KEY, from: KEY });
+  assert.deepEqual([w.view().state, w.view().error], ["waiting", "OpenMausBot on this computer isn't answering. The move goes on when it is."]);
 });
 
 test("carried while someone else can sign in to this computer: refused before anything is held anywhere", async () => {

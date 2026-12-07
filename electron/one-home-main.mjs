@@ -28,6 +28,8 @@ const MOVE_LABEL = "Move to My Cloud";
 const HOME_LABEL = "Bring My Cloud home";
 const KEEP_LABEL = "Bring this computer's bots home";
 const ONE_BOT_LABEL = "Move one bot";
+/** After My Cloud's session for one bot's move could not be opened, it is not asked for again for this long. */
+const ONE_BOT_PAUSE_MS = 3 * 60_000;
 
 /** This computer as the Admin knows it, the same across sign-outs and sign-ins: a hash of its own server's identity, so
  * the identity itself never leaves it. */
@@ -249,7 +251,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
   // One bot to a server of the person's own, or back here from one or from My Cloud (place-move-main.mjs), behind its
   // switch. A bot coming back from My Cloud, or carried to or from it, has an owner session of its own there, kept for the
   // whole move.
-  const backSession = createMoveSession({ open: (place) => openOwnerSession(place, fetchImpl, { label: ONE_BOT_LABEL, background: false }) });
+  const backSession = createMoveSession({ open: (place) => openOwnerSession(place, fetchImpl, { label: ONE_BOT_LABEL, background: false }), pauseMs: ONE_BOT_PAUSE_MS });
   const myCloud = () => {
     const client = account(), mine = oneHomeCloud(client?.state());
     return client && mine?.verified && mine.ready && !mine.ended && mine.origin ? { origin: mine.origin, open: () => backSession.open({ origin: mine.origin, grant: () => client.pairHome() }), done: () => { void backSession.end(); } } : null;
