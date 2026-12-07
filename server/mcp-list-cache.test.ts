@@ -1,3 +1,4 @@
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { OWN_APPS_SERVER } from "../shared/own-apps.ts";
@@ -20,11 +21,18 @@ describe("where a slow mount's answers are kept", () => {
   it("is the same file for every conversation of a bot, whatever its bearers, and holds no credential or name", () => {
     const one = listCacheFile("/data", "bot", "composio", connectors(T1, "a".repeat(48)), T1);
     expect(listCacheFile("/data", "bot", "composio", connectors(T2, "b".repeat(48)), T2)).toBe(one);
-    expect(one).toMatch(/^\/data\/mcp-lists\/bot\/[a-f0-9]{12}\.[a-f0-9]{16}\.json$/);
+    expect(dirname(one)).toBe(join("/data", "mcp-lists", "bot"));
+    expect(basename(one)).toMatch(/^[a-f0-9]{12}\.[a-f0-9]{16}\.json$/);
     expect(JSON.stringify(listIdentity(connectors(T1, "a".repeat(48)), T1))).not.toMatch(/a{20}|11111111/);
     const custom = listCacheFile("/data", "bot", "my-secret-project", gated(T1, { MINE_API_KEY: "live-0123456789" }), T1);
     expect(custom).not.toContain("my-secret-project");
     expect(JSON.stringify(listIdentity(gated(T1, { MINE_API_KEY: "live-0123456789" }), T1))).not.toContain("live-0123456789");
+  });
+
+  it("is the same file after a restart on another loopback port", () => {
+    const moved = connectors(T1, "a".repeat(48));
+    moved.env.OMB_CONNECTOR_UPSTREAM_URL = "http://127.0.0.1:51234/api/internal/connectors/mcp";
+    expect(listCacheFile("/data", "bot", "composio", moved, T1)).toBe(listCacheFile("/data", "bot", "composio", connectors(T1, "a".repeat(48)), T1));
   });
 
   it("changes with the configuration: other connected apps, another command or setting, another tool selection, another bot", () => {
@@ -49,11 +57,12 @@ describe("which of a Claude turn's mounts answer from their last answers", () =>
     agents: { command: "/node", args: [SPAWNED_PROXIES.agents], env: {} }, browser: { command: "/node", args: [SPAWNED_PROXIES.harnessMcp, "browser"], env: {} },
   });
 
-  it("the slow ones behind OpenMausBot's proxies; never OpenMausBot's own servers, a URL server or one mounted without a proxy", () => {
+  it("the slow ones behind OpenMausBot's proxies; never OpenMausBot's own servers, a member's own apps, a URL server or one mounted without a proxy", () => {
     const servers: Record<string, any> = mounts();
     withListCaches(servers, turn, ["mine", "raw", "remote"], "/data");
     const cached = Object.keys(servers).filter((name) => servers[name].env?.[LIST_CACHE_ENV]);
-    expect(cached.sort()).toEqual(["composio", "computer", "mine", OWN_APPS_SERVER].sort());
+    // A team member's own apps are that member's: never kept in the bot's file.
+    expect(cached.sort()).toEqual(["composio", "computer", "mine"]);
     expect(servers.composio.env[LIST_CACHE_ENV]).toBe(listCacheFile("/data", "bot", "composio", turn.integrations.composio, T1));
   });
 

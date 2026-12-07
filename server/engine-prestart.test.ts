@@ -112,6 +112,7 @@ describe("starting a new conversation's engine from the bot's last launch", () =
     ["a turn no person sent", {}, false],
     ["a computer other than this one (a cloud or team computer)", { integrations: { localComputer: { command: "node", args: [], env: {} } } }, true],
     ["dweb", { integrations: { dweb: { url: "http://127.0.0.1:1" } } }, true],
+    ["a team member's own apps", { integrations: { composioOwn: { command: "node", args: ["connector-proxy.js"], env: {} } } }, true],
     ["a guest's confinement", { guestConfined: true }, true],
     ["a tool selection", { toolScope: { servers: [] } }, true],
     ["the person's own Claude MCP configuration", { mcpFromUserConfig: true }, true],
@@ -126,7 +127,6 @@ describe("starting a new conversation's engine from the bot's last launch", () =
   it.each([
     ["the bot's own MCP server", { custom: { mine: { command: "x", args: [], env: {} } } }],
     ["connected apps", { composio: { command: "node", args: ["connector-proxy.js"], env: {} } }],
-    ["a team member's own apps", { composioOwn: { command: "node", args: ["connector-proxy.js"], env: {} } }],
     ["this computer", { localComputer: { command: "node", args: ["local-computer-proxy.js"], env: {}, scope: "local-computer" as const } }],
   ])("goes by a launch that mounts %s, which answers from its last listing while it starts", (_what, mounted) => {
     const { prestart, started } = host();

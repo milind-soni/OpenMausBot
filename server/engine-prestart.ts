@@ -18,8 +18,8 @@
 // harness list again when the turn takes the engine (claude-prestart.ts).
 //
 // Not started ahead: a bot's very first conversation (no launch to go by), a launch that mounts another computer (a
-// cloud or team computer's bearer is the turn's own), the person's own Claude Code setup or dweb, a guest's or
-// tool-scoped turn, and any host where engines wait for memory or memory is short.
+// cloud or team computer's bearer is the turn's own), a team member's own apps, the person's own Claude Code setup or
+// dweb, a guest's or tool-scoped turn, and any host where engines wait for memory or memory is short.
 import { randomBytes } from "node:crypto";
 
 import type { ProviderAdapter, SendTurnInput } from "./contracts.ts";
@@ -77,9 +77,9 @@ export interface EnginePrestartDeps {
 
 /** What a launch started ahead may mount: OpenMausBot's own servers (the browser's lists through the harness and opens no
  * browser until a turn calls it), connected apps, the bot's own MCP servers, and this computer, whose driver acts only
- * on a call the turn's control check lets through. */
+ * on a call the turn's control check lets through. Not a team member's own apps, which only that member's turns mount. */
 const STARTS_AHEAD = new Set(["agents", "phone", "data", "device", "email", "hooks", "custom", "customResultBudgets", "mcpApps", "browser",
-  "composio", "composioOwn", "localComputer"]);
+  "composio", "localComputer"]);
 
 export function startsAhead(input: SendTurnInput): boolean {
   const mounted = input.integrations ?? {};

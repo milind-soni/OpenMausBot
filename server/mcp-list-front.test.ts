@@ -49,8 +49,10 @@ function harness(options: { file?: string; waitMs?: number; secrets?: string[] }
 describe("the saved answers on disk", () => {
   it("are written 0600 in a 0700 folder, read back while young, and dropped when older than a week", () => {
     expect(writeListRecord(file, record(["alpha"]), [])).toBe(true);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(statSync(join(dir, "bot")).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") {
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(statSync(join(dir, "bot")).mode & 0o777).toBe(0o700);
+    }
     expect(readListRecord(file)?.answers["tools/list"]).toEqual({ result: { tools: [tool("alpha")] } });
     expect(readListRecord(file, Date.now() + LIST_MAX_AGE_MS + 1)).toBeNull();
     expect(readdirSync(join(dir, "bot"))).toEqual([]);

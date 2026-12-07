@@ -1,7 +1,7 @@
 // Which of a Claude turn's MCP mounts answer the CLI from their last answers while the real server starts
 // (mcp-list-front.ts), and where those answers are kept: per bot, per server, per configuration. The slow ones only:
 // connected apps, the host computer's driver and the bot's own (the person's) servers, each behind one of OpenMausBot's
-// stdio proxies. OpenMausBot's own servers answer in a few hundred ms, and some list only during a turn, so they always
+// stdio proxies. A team member's own apps are left out: they are that member's, and the file is the bot's. OpenMausBot's own servers answer in a few hundred ms, and some list only during a turn, so they always
 // answer themselves. A server the CLI reaches by URL, or one mounted without a proxy (a result budget of 0), has no proxy
 // to answer for it and is not covered.
 import { createHash } from "node:crypto";
@@ -27,7 +27,9 @@ export function listIdentity(value: unknown, threadId: string, name = "", depth 
     if (/^\s*[[{]/.test(value)) {
       try { return { json: listIdentity(JSON.parse(value), threadId, name, depth + 1) }; } catch {}
     }
-    return threadId ? value.replaceAll(threadId, "<thread>") : value;
+    // The harness's loopback port can change between starts and changes nothing the server lists.
+    const portless = value.replace(/^(https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])):\d+/, "$1:<port>");
+    return threadId ? portless.replaceAll(threadId, "<thread>") : portless;
   }
   if (Array.isArray(value)) return value.map((item) => listIdentity(item, threadId, name, depth + 1));
   if (value && typeof value === "object") {
@@ -48,11 +50,12 @@ function proxied(server: unknown): server is { command: string; args: string[]; 
   return typeof spec?.command === "string" && Array.isArray(spec.args) && spec.args.slice(0, 2).some((arg) => PROXIES.includes(arg as string));
 }
 
-/** The names of a turn's slow mounts: its connected apps, the host computer, and the bot's own servers (`owned`). */
+/** The names of a turn's slow mounts: its connected apps, the host computer, and the bot's own servers (`owned`). Not a
+ * team member's own apps (OWN_APPS_SERVER): its file would be the bot's, and one member's apps are not another's to see. */
 export function slowMounts(turn: Pick<SendTurnInput, "integrations">, owned: Iterable<string>): Set<string> {
   const integrations = turn.integrations;
-  return new Set([...owned, ...(integrations?.composio ? ["composio"] : []), ...(integrations?.composioOwn ? [OWN_APPS_SERVER] : []),
-    ...(integrations?.localComputer?.scope === "local-computer" ? ["computer"] : [])]);
+  return new Set([...owned, ...(integrations?.composio ? ["composio"] : []), ...(integrations?.localComputer?.scope === "local-computer" ? ["computer"] : [])]
+    .filter((name) => name !== OWN_APPS_SERVER));
 }
 
 /** Names each slow mount's answer file in its proxy's environment, in place. The file depends only on the bot and the
