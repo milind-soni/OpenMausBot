@@ -238,6 +238,20 @@ describe("hand edits of a bot's file", () => {
     expect(edits().untoldBlock(thread)).toBeNull();
   });
 
+  it("never fails a send the bot already accepted when the note can't be marked as told", async () => {
+    const path = file("plan.md", "draft\n");
+    const store = edits();
+    const { sha } = await store.open(thread, path, [workspace]);
+    await store.save({ threadId: thread, target: path, roots: [workspace], text: "final\n", base: sha, force: false });
+    const told = store.untoldBlock(thread)!;
+    // Something in the way of the note's file: marking it told fails, and the note waits for the next send.
+    const untold = join(dataDir, thread, "untold.json");
+    rmSync(untold);
+    mkdirSync(untold);
+    writeFileSync(join(untold, "in-the-way"), "");
+    expect(() => told.deliver()).not.toThrow();
+  });
+
   it("still tells the bot about a save made in the same millisecond as the one its last note named", async () => {
     const path = file("fast.md", "one\n");
     const store = createFileEdits({ dir: dataDir, now: () => 1_000 });

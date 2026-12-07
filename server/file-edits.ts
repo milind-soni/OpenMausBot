@@ -234,7 +234,12 @@ export function createFileEdits({ dir, now = Date.now, alive = () => true }: {
           const left = readUntold(threadId);
           // A save that landed after this block was made still needs telling.
           for (const [canonical, { at, save }] of taken) if (left[canonical]?.at === at && left[canonical].save === save) delete left[canonical];
-          writeUntold(threadId, left);
+          // The send is already accepted: a note that can't be marked told is told again next time, never a failed send.
+          try {
+            writeUntold(threadId, left);
+          } catch (error) {
+            console.warn("[file-edits] could not mark the hand-edit note as told:", error);
+          }
         },
       };
     },
