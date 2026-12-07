@@ -191,7 +191,7 @@ export function ModelVariantRow({ bot, threadId, className, label, compact = fal
 }
 
 const POPOVER_WIDTH = 420;
-const POPOVER_HEIGHT = 600;
+const POPOVER_HEIGHT = 480;
 export const SIMPLE_POPOVER_WIDTH = 324;
 const MENU_ITSELF = ":scope";
 
@@ -252,7 +252,7 @@ export function ModelPicker({
       const menu = menuRef.current;
       if (!anchor || !menu) return;
       const viewport = { width: window.innerWidth, height: window.innerHeight };
-      setPlacement((locked) => pickerPlacement(anchor, { width: popoverWidth, height: menu.offsetHeight }, viewport, locked ?? undefined,
+      setPlacement((locked) => pickerPlacement(anchor, { width: popoverWidth, height: advanced ? POPOVER_HEIGHT : menu.offsetHeight }, viewport, locked ?? undefined,
         simpleView ? undefined : POPOVER_HEIGHT));
     };
     const settled = (event: Event) => {
@@ -919,6 +919,7 @@ export function ModelPicker({
         top: placement?.top,
         bottom: placement?.bottom,
         width: placement?.width ?? popoverWidth,
+        height: advanced ? placement?.maxHeight : undefined,
         maxHeight: placement?.maxHeight,
         transformOrigin: placement?.origin,
         visibility: placement ? undefined : "hidden",
