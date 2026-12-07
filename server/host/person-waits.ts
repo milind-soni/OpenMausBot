@@ -169,6 +169,9 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
       for (const threadId of deps.threadsWithCards(now() - NEEDS_YOU_WINDOW_MS)) {
         withCards.add(threadId);
         refresh(threadId);
+        const bot = store.botByThread(threadId);
+        const task = bot ? store.taskByThread(bot.id, threadId) : null;
+        if (resting.has(threadId) && task?.activity === "waiting-on-you") ownedActivity.add(threadId);
       }
     },
     /** Every conversation resting on the person, newest first, by its card's kind: what an inbox lists beside the questions

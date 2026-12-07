@@ -85,6 +85,19 @@ describe("a conversation resting on the person", () => {
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
   });
 
+  it("after a restart with an open card, answering clears waiting-on-you", () => {
+    const { store, known, bot, thread, task, card } = fixture();
+    const asked = card();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+    const restarted = createPersonWaits({ store, notify: () => {}, threadsWithCards: () => [...known] });
+    known.add(thread);
+    restarted.boot();
+    expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+    store.patchMessage(thread, asked.id, { secret: { ...SECRET, provided: true } });
+    expect(task()).toMatchObject({ activity: "idle", busy: false });
+    expect(store.bot(bot.id)).toMatchObject({ activity: "idle", busy: false });
+  });
+
   it("does not clear sign-in waiting-on-you when a later routine question settles on the same thread", () => {
     const { store, waits, bot, thread, task } = fixture();
     store.setTaskActivity(bot.id, thread, "waiting-on-you", true);
