@@ -176,11 +176,15 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     if (mine?.origin === home.origin) return Promise.resolve(mine.place);
     if (!mineAsking && now() - cloudSilentAt < CLOUD_AGAIN_MS) return Promise.resolve(null);
     const origin = home.origin;
+    const unreachable = () => Object.assign(new Error(t("native.placeMove.unreachable", { place: t("cloudSetup.myCloud") })), { code: "unreachable" });
     const open = async () => {
       const current = cloud();
-      if (!current || current.origin !== origin) throw Object.assign(new Error(t("native.placeMove.unreachable", { place: t("cloudSetup.myCloud") })), { code: "unreachable" });
+      if (!current || current.origin !== origin) throw unreachable();
+      // A session that could not be opened just now is not asked for again yet: each try may cost one of the Admin's codes,
+      // and a move that waits tries again by itself.
+      if (now() - cloudSilentAt < CLOUD_AGAIN_MS) throw unreachable();
       sessionOut = true;
-      return current.open();
+      try { return await current.open(); } catch (error) { cloudSilentAt = now(); throw error; }
     };
     return (mineAsking ??= (async () => {
       try {

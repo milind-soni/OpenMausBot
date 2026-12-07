@@ -56,8 +56,10 @@ interface Main {
   close(): void;
 }
 let main: Main;
-/** Each one-time code the fake Admin gave for My Cloud, by the label main asked it under. */
-let codes = 0;
+/** Each one-time code the fake Admin gave main for My Cloud. */
+let grants = 0;
+/** How far main's own clock runs ahead. */
+let skew = 0;
 
 /** Main's wiring for the move, as the app that is open now runs it. `beforeJournalWrite`: a look at each write of the
  * moves' journal before it lands; throwing there is the app killed at that point. */
@@ -79,7 +81,6 @@ function wire(): Main {
     const at = placeAt(String(url));
     if (at && down.has(at)) throw new TypeError("fetch failed");
     if (at) sent.push({ at, method: init.method ?? "GET", path: String(url).replace(/^http:\/\/127\.0\.0\.1:\d+/u, "") });
-    if (at === "cloud" && String(url).endsWith("/api/auth/pair")) codes++;
     return base(String(url), init);
   };
   const localRequest = (route: string, init: RequestInit = {}) => through((url, more) => fetch(url, { ...more, headers: { ...more.headers as Record<string, string>, "x-openmausbot-desktop-owner": fx.ownerCapability } }))(`${fx.desktopBase}${route}`, init);
@@ -94,9 +95,9 @@ function wire(): Main {
   // One owner session at My Cloud, held until no move needs it, as main's move session holds it.
   let held: ReturnType<typeof openOwnerSession> | null = null;
   const session = {
-    open: () => (held ??= openOwnerSession({ origin: fx.cloudBase, grant: () => fx.grant("Move one bot") } as never, edgeFetch, { label: "Move one bot", background: false })
+    open: () => (held ??= openOwnerSession({ origin: fx.cloudBase, grant: () => { grants++; return fx.grant("Move one bot"); } } as never, edgeFetch, { label: "Move one bot", background: false })
       .catch((error: unknown) => { held = null; throw error; })),
-    end: async () => { const was = held; held = null; await (await was?.catch(() => null))?.close(); },
+    end: async () => { const was = held; held = null; await (await was?.catch(() => null))?.close().catch(() => {}); },
   };
   const own = createOwnPlaces({
     environments: () => servers.map((server) => server.place), fetch: windowFetch, local: localRequest, seen: file("places-seen.json"),
@@ -106,7 +107,7 @@ function wire(): Main {
     ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => { handlers.set(channel, handler); } }, cloudPage: () => "local",
     localRequest, fetch: windowFetch, ownPlaces: () => own, installation: async () => installationOf(laptopEnv),
     cloud: () => ({ origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } }),
-    journal: file("relay-moves.json"), sendState: (name: string) => file(name), log: (line: string) => { logs += `[main] ${line}\n`; }, lookMs: 50,
+    journal: file("relay-moves.json"), sendState: (name: string) => file(name), log: (line: string) => { logs += `[main] ${line}\n`; }, lookMs: 50, now: () => Date.now() + skew,
   } as never);
   return {
     moves, own,
@@ -227,7 +228,7 @@ it("server to server: the bot goes with what it did there, nothing of the person
 it("server to My Cloud and on to the other server: My Cloud takes it with one code, the line the other server kept for it is pointed on, never a second bot", async () => {
   const { bot, routine } = await onGarage("Juno");
   await turn(garage.as, bot, "Notes from the garage.");
-  codes = 0;
+  grants = 0;
   sent.length = 0;
   const toCloud = await watching(bot.id, () => moveTo(bot, "cloud"));
   expect(twice(toCloud.seen)).toEqual([]);
@@ -236,7 +237,7 @@ it("server to My Cloud and on to the other server: My Cloud takes it with one co
   expect((await routinesOf(fx.onCloud, bot.id)).find((entry) => entry.id === routine)?.enabled, "routines run on My Cloud now").toBe(true);
   expect(await botOn(garage.as, bot.id)).toMatchObject({ hidden: true, movedTo: { state: "moved", team: { id: "my-cloud" } } });
   expect(await lineHere(bot.id)).toMatchObject({ state: "moved", team: { id: "my-cloud" } });
-  expect(codes, "one session at My Cloud for the whole move").toBeLessThanOrEqual(1);
+  expect(grants, "one session at My Cloud for the whole move").toBeLessThanOrEqual(1);
   expect(sent.filter((entry) => entry.at === "cloud" && entry.method !== "GET" && SECRET_ROUTES.test(entry.path))).toEqual([]);
   await turn(fx.onCloud, bot, "Notes from My Cloud.");
 
@@ -254,7 +255,7 @@ it("server to My Cloud and on to the other server: My Cloud takes it with one co
   expect(await where(bot.id)).toBe("garage");
   expect(((await garage.as("GET", "/api/bots")).body.bots as Bot[]).filter((entry) => entry.id === bot.id)).toHaveLength(1);
   expect(await lineHere(bot.id)).toMatchObject({ state: "moved", team: { id: `place-${garageKey}` } });
-  expect(codes, "My Cloud's session is opened again only for a move that needs it").toBeLessThanOrEqual(2);
+  expect(grants, "My Cloud's session is opened again only for a move that needs it").toBeLessThanOrEqual(2);
 }, hostTimeout(600_000));
 
 it("this computer sleeps half-way: the server's hold lapses, the bot goes on working there and is never stranded; on waking the move carries what it did meanwhile", async () => {
@@ -349,4 +350,33 @@ it("cancelled before the switch: the bot goes on working where it was, the copy 
   expect(await botOn(studio.as, bot.id), "the copy is hidden, as the line of where it lives").toMatchObject({ hidden: true, movedTo: { state: "moved" } });
   expect(await lineHere(bot.id), "this computer's line is as it was").toMatchObject({ state: "moved", team: { id: `place-${garageKey}` } });
   expect(existsSync(join(fx.root, pairFile(garageEnv, studioEnv)))).toBe(false);
+}, hostTimeout(400_000));
+
+it("My Cloud out of reach after the server switched: the move waits without asking the Admin for code after code, and finishes once My Cloud is back", async () => {
+  const { bot } = await onGarage("Courier");
+  let dropped = false;
+  main.beforeJournalWrite = (value) => {
+    const move = (value?.moves ?? []).find((entry: any) => entry.bot.id === bot.id);
+    if (!dropped && move?.teamDone === true) { dropped = true; down.add("cloud"); }
+  };
+  await main.page("place-move:start", bot.id, "cloud");
+  await expect.poll(() => view(bot.id)?.state === "finishing" && Boolean(view(bot.id)?.error), { timeout: 120_000, interval: 50 }).toBe(true);
+  main.beforeJournalWrite = null;
+  expect(view(bot.id)).toMatchObject({ cancel: false, error: "My Cloud can't be reached. The move goes on when it's back." });
+  // The app starts again while My Cloud is still down, and the move is tried again and again.
+  main.close();
+  main = wire();
+  await placesKnown();
+  grants = 0;
+  for (let tries = 0; tries < 6; tries++) { await main.page("place-move:retry"); await main.moves.kick(); await sleep(250); }
+  expect(grants, "at most one code while My Cloud does not answer").toBeLessThanOrEqual(1);
+  expect(await where(bot.id), "between the two switch steps: live nowhere").toBe("none");
+  down.delete("cloud");
+  skew += 4 * 60_000;
+  await main.page("place-move:retry");
+  await settled(bot.id, ["done", "failed", "refused"]);
+  expect(view(bot.id), logs.slice(-2000)).toMatchObject({ state: "done" });
+  expect(await where(bot.id)).toBe("cloud");
+  expect(grants).toBeLessThanOrEqual(2);
+  await main.page("place-move:seen", bot.id);
 }, hostTimeout(400_000));
