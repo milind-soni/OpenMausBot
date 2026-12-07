@@ -22,7 +22,7 @@ export function BotKeeps({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageI
   const memoryValue = bot.memoryEnabled === false ? t("botPanel.memory.off")
     : remembers === false || (remembers === null && memory.error) ? t("botPanel.memory.nothingYet") : undefined;
   return (
-    <section data-panel-card="keeps">
+    <>
       <NavRow data-panel-page="memory" icon={Brain} title={t("botPanel.memoryRow")} value={memoryValue} onClick={() => onOpen("memory")} />
       <NavRow
         data-panel-page="skills"
@@ -38,6 +38,6 @@ export function BotKeeps({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageI
         value={bot.cwd ? shortPath(bot.cwd, capabilities.host?.homeDir) : t("botPanel.folder.private")}
         onClick={() => onOpen("folder")}
       />
-    </section>
+    </>
   );
 }

@@ -22,8 +22,8 @@ export function ModelRows({ bot }: { bot: Bot }) {
   const newChat = useStoreSelector((state) => state.newChat);
   const thread = currentTaskBot(newChatBot(bot, newChat));
   return (
-      <section data-panel-card="model">
-        <div data-panel-row="model" className={cn(rowCls, "rounded-[8px]")}>
+      <>
+        <div data-panel-row="model" className={rowCls}>
           <ModelPicker
             key={thread.threadId}
             bot={thread}
@@ -37,10 +37,10 @@ export function ModelRows({ bot }: { bot: Bot }) {
           bot={thread}
           threadId={thread.threadId}
           compact
-          className={cn(rowCls, "min-w-0 flex-1 rounded-[8px]")}
+          className={cn(rowCls, "min-w-0 flex-1")}
           label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.reasoning")} /></span>}
         />
-      </section>
+      </>
   );
 }
 

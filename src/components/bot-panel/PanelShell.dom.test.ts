@@ -72,7 +72,7 @@ const press = (element: Element | null, key: string) => {
   flushSync(() => element.dispatchEvent(event));
   return event;
 };
-const menu = () => host.querySelector('[role="menu"]');
+const menu = () => document.querySelector('[role="menu"]');
 const moreButton = () => host.querySelector("[data-panel-more]")?.closest("button") ?? null;
 const menuKeys = () => [...menu()!.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
 const openSettings = () => {
@@ -104,6 +104,7 @@ afterEach(() => {
   window.removeEventListener("keydown", onWindowKey);
   flushSync(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   // A link without a page lands where its section does, so no test sees another's page.
   openBotSettings(vi.fn(), "overview");
 });
@@ -243,6 +244,47 @@ describe("the panel's top", () => {
     expect([tab(), page()]).toEqual(["details", null]);
     click(moreButton());
     expect(menu()!.querySelector('[data-menu-key="bot-settings"]')!.className).not.toContain("bg-menu-active");
+  });
+
+  it.each([
+    ["ltr", { left: 60, right: 94 }, 60],
+    ["rtl", { left: 900, right: 934 }, 934 - 288],
+  ] as const)("opens the ⋯ menu from its start edge into the panel in %s, under the button", async (dir, edges, left) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(288);
+    host.dir = dir;
+    host.style.direction = dir;
+    render(null);
+    await settle();
+    vi.spyOn(moreButton()!, "getBoundingClientRect").mockReturnValue({ ...edges, top: 13, bottom: 47, width: 34, height: 34, x: edges.left, y: 13, toJSON: () => ({}) });
+    click(moreButton());
+    await settle();
+    const sheet = menu() as HTMLElement;
+    expect(sheet.getAttribute("data-sidebar-popover-menu")).toBe("anchored");
+    expect(sheet.style.left).toBe(`${left}px`);
+    expect(sheet.style.top).toBe("53px");
+    press(moreButton(), "Escape");
+  });
+
+  it("opens the ⋯ menu from the keyboard on its first item, closes it on Tab, and gives focus back to ⋯", async () => {
+    render(null);
+    await settle();
+    moreButton()!.focus();
+    press(moreButton(), "ArrowDown");
+    await settle();
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement?.getAttribute("data-menu-key")).toBe("bot-settings");
+    press(document.activeElement, "Tab");
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(moreButton());
+  });
+
+  it("closes an open ⋯ menu when the panel moves to another thread", async () => {
+    render(null);
+    await settle();
+    click(moreButton());
+    expect(menu()).not.toBeNull();
+    flushSync(() => root.render(createElement("aside", { role: "dialog" }, createElement(BotPanel, { bot: { ...bot, threadId: "thread-other" }, derived, linkedSection: null, onClose }))));
+    expect(menu()).toBeNull();
   });
 
   it("puts the name right under the avatar, with no call button beside it", async () => {
