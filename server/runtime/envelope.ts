@@ -78,13 +78,14 @@ function levelLine(a: Assignment): string {
   return `Your level for this is ${LEVEL_LABEL[a.level]}${from}: nothing it allows needs confirmation.`;
 }
 
-/** A worker asks the person nothing: what it cannot settle goes back to its requester, and it carries on with the answer. A
- * coordinator may split its brief across workers of its own; a leaf opens none. */
+/** A worker asks the person nothing: what it cannot settle goes back to its requester, and it carries on with the answer,
+ * except what only the person can give (personOnly), which waits on them. A coordinator may split its brief across workers
+ * of its own; a leaf opens none. */
 function workerLine(person: string, requester: string, role: "coordinator" | "leaf"): string {
   const open = role === "coordinator"
     ? "You may split this brief across workers of your own (start_thread with report_back) and answer their questions; hand nothing to anyone else."
     : "Open no other worker and hand nothing on.";
-  return `${open} Ask ${person} nothing: if you truly cannot go on, end with \`NEEDS INPUT:\`, the question and \`Default:\` your pick; ${requester} answers and you carry on here.`;
+  return `${open} Ask ${person} nothing: if you truly cannot go on, end with \`NEEDS INPUT:\`, the question and \`Default:\` your pick; ${requester} answers and you carry on here. What only ${person} can do (sign in, pay, a secret, their own account) waits on them instead.`;
 }
 
 /** At Full access nothing waits on the person that a bot can settle: a choice left open falls to the requester, and the

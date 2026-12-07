@@ -37,7 +37,7 @@ describe("composeEnvelope: assignment with person lineage", () => {
       expect(worker).not.toContain("Ship the CSV export and push it");
       expect(worker).not.toContain("ask_user");
       expect(opening(worker)).toContain("Your brief below is the whole of this task, a part you split off Milind's request: do only what it asks, with your own tools and permissions.");
-      expect(opening(worker)).toContain("Open no other worker and hand nothing on. Ask Milind nothing: if you truly cannot go on, end with `NEEDS INPUT:`, the question and `Default:` your pick; @Chief (you) answers and you carry on here.");
+      expect(opening(worker)).toContain("Open no other worker and hand nothing on. Ask Milind nothing: if you truly cannot go on, end with `NEEDS INPUT:`, the question and `Default:` your pick; @Chief (you) answers and you carry on here. What only Milind can do (sign in, pay, a secret, their own account) waits on them instead.");
       expect(worker).toContain("Brief from @Chief (you):\nAdd a CSV export to the reports page and push the branch.");
     }
   });
