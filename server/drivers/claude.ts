@@ -15,7 +15,7 @@ import { claudeSignIn, readClaudeAccount, type ClaudeAccountRead } from "./claud
 import { ClaudeInput, claudeSpawner, loadClaudeSdk, runClaudeOnce, withoutCanUseToolShadowedWarning, type ClaudeChild, type ClaudeQuery, type ClaudeQueryOptions, type SDKUserMessage } from "./claude-sdk.ts";
 import { ASK_SERVER, ASK_TOOL, claudeAskServer, claudeAsks, claudeCanUseTool, type Ask, type ClaudeAsks } from "./claude-asks.ts";
 import { projectMcpServers } from "./claude-project-mcp.ts";
-import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { claudeHookSettings, resolveClaudeConfigDir, withUserClaudeHooks } from "./claude-hooks.ts";
+import { botSettingsFor, folderSettingsEnv, withBotSettings } from "./claude-bot-settings.ts"; import { withoutSessionNaming } from "./claude-session-naming.ts"; import { claudeHookSettings, resolveClaudeConfigDir, withUserClaudeHooks } from "./claude-hooks.ts";
 import { claudeBilling, claudeCallUsage } from "./claude-billing.ts";
 import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalFrame, refusedSignedOut, type RefusalRead } from "./claude-auth-recovery.ts"; import { sumNativeTurnResults, type NativeTurnResult } from "./claude-turn-result.ts"; import { AWS_CREDENTIAL_ENV_KEYS, bedrockResultError, withBedrockCredentialError } from "./claude-bedrock-aws.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
@@ -123,7 +123,7 @@ export function claudeEnvironment(
   // token from the environment would run every member on one person's plan.
   if (teamHomes) for (const key of CLAUDE_ACCOUNT_ENV_KEYS) if (key.startsWith("CLAUDE_CODE_OAUTH_")) delete env[key];
   delete env.CLAUDECODE;
-  delete env.CLAUDE_CODE_ENTRYPOINT;
+  delete env.CLAUDE_CODE_ENTRYPOINT; withoutSessionNaming(env);
   stripWorkspaceCredentialEnv(env);
   const applied = applyClaudeInject(env, model);
   // An inherited ANTHROPIC_API_KEY would flip a subscription login to pay-as-you-go.

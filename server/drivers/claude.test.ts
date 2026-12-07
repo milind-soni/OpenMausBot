@@ -2763,6 +2763,15 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(seen.sdkMcpServers).toEqual(["ogb"]);
   });
 
+  it("turns off Claude Code's own session naming, a model call per thread nobody reads", async () => {
+    const dump = join(scratch, "title-policy.json");
+    await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "0" });
+    await instance.adapter.sendTurn({ threadId: "t-title-policy", text: "hi" });
+    await recorder.until((e) => e.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE).toBe("1");
+  });
+
   it("keeps native background workers inside the harness-owned turn", async () => {
     const dump = join(scratch, "background-policy.json");
     await create(undefined, { FAKE_CLAUDE_DUMP: dump, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "0" });
