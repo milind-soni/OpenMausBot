@@ -414,6 +414,15 @@ describe("saveBotAttachment at Full access on a self-hosted install", () => {
     expect(opened).toEqual(["outside"]);
   });
 
+  it("keeps a file saved this turn on the saved-this-turn rule, not the outside reach", async () => {
+    const fresh = join(SHARED, "made-now.txt"), opened: string[] = [];
+    writeFileSync(fresh, "new");
+    const savedThisTurn = { since: Date.now() - 1_000, refuse: anyReadable };
+    await saveBotAttachment({ path: fresh, roots: [WORK], savedThisTurn, anyReadable, onOutsideRead: () => opened.push("fresh") });
+    await saveBotAttachment({ path: old, roots: [WORK], savedThisTurn, anyReadable, onOutsideRead: () => opened.push("old") });
+    expect(opened).toEqual(["old"]);
+  });
+
   it("stays refused at other approval levels and for a VM turn", async () => {
     const refusal = { status: 403, code: "outside_workspace" };
     await expect(saveBotAttachment({ path: old, roots: [WORK], savedThisTurn: { since: Date.now(), refuse: anyReadable } })).rejects.toMatchObject(refusal);

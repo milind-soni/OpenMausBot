@@ -131,13 +131,17 @@ async function openSource(path: string, roots: readonly string[], savedThisTurn:
     if (received) return { ...received, mime: mimeFor(received.name) };
     const stored = outside || status === 404 ? await openAttached(path, attached) : null;
     if (stored) return stored;
-    if (outside && anyReadable) {
-      const opened = await openOutsideWorkspaceMessageFile(href, anyReadable, FILE_MAX_BYTES);
-      onOutsideRead?.();
-      return opened;
+    if (!outside) throw error;
+    // The saved-this-turn rule first: a file it allows does not depend on Full access, so a later drop to Edits keeps it.
+    if (savedThisTurn && !anyReadable) return openFileSavedSince(href, savedThisTurn, FILE_MAX_BYTES);
+    if (!anyReadable) throw error;
+    if (savedThisTurn) {
+      const saved = await openFileSavedSince(href, savedThisTurn, FILE_MAX_BYTES).catch(() => null);
+      if (saved) return saved;
     }
-    if (!savedThisTurn || !outside) throw error;
-    return openFileSavedSince(href, savedThisTurn, FILE_MAX_BYTES);
+    const opened = await openOutsideWorkspaceMessageFile(href, anyReadable, FILE_MAX_BYTES);
+    onOutsideRead?.();
+    return opened;
   }
 }
 
