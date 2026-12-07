@@ -335,6 +335,53 @@ describe("startup model catalogs", () => {
     }
   });
 
+  it("picks up a provider added to opencode.json while OpenCode is already running", async () => {
+    seedBots();
+    const instanceId = "opencode-live-config";
+    const checkedAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+    writeStartupModelCache(instanceId, CACHED, { checkedAt });
+    const modelId = "bailian/qwen4-max";
+    let offered = CACHED;
+    const loadCatalog = vi.fn(async () => offered);
+    const driver = createOpenCodeDriver(loadCatalog, { everyMs: Infinity, liveLists: [] });
+    const configHome = mkdtempSync(join(tmpdir(), "omb-opencode-live-"));
+    const registry = new ProviderRegistry([driver]);
+    try {
+      const configDir = join(configHome, "opencode");
+      const configPath = join(configDir, "opencode.json");
+      mkdirSync(configDir);
+      writeFileSync(configPath, JSON.stringify({ provider: {} }));
+      const older = checkedAt / 1000 - 5;
+      utimesSync(configPath, older, older);
+      await registry.load({
+        [instanceId]: { driver: "opencodeGo", environment: { XDG_CONFIG_HOME: configHome } },
+      });
+      const instance = registry.get(instanceId);
+      expect(instance).not.toBeNull();
+      instance!.snapshot = async () => ({ state: "available", version: "0", authenticated: true });
+      const reuse = { ms: 60_000, changed() {} };
+      const listed = async () => (await registry.describe({ reuse })).find((row) => row.instanceId === instanceId)?.models;
+      expect(loadCatalog).not.toHaveBeenCalled();
+      expect(await listed()).toEqual(CACHED);
+      expect(loadCatalog).not.toHaveBeenCalled();
+      offered = {
+        default: CACHED.default,
+        options: [...CACHED.options, { id: modelId, label: "Qwen4 Max" }],
+      };
+      writeFileSync(configPath, JSON.stringify({
+        provider: { bailian: { models: { "qwen4-max": { name: "Qwen4 Max" } } } },
+      }));
+      expect((await listed())?.options.map(({ id }) => id)).toContain(modelId);
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+      expect((await listed())?.options.map(({ id }) => id)).toContain(modelId);
+      expect(loadCatalog).toHaveBeenCalledTimes(1);
+      expect(readStartupModelCache(instanceId)?.options.map(({ id }) => id)).toContain(modelId);
+    } finally {
+      await registry.disposeAll();
+      rmSync(configHome, { recursive: true, force: true });
+    }
+  });
+
   it("still waits for discovery on the first run, when nothing is cached", async () => {
     const gate = deferredCatalog();
     const { driver } = slowDriver(gate.promise);

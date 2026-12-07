@@ -5,6 +5,7 @@ import { openCodeModelId } from "../../../shared/opencode-model-id.ts";
 import { writeFileAtomic } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
+import { readStartupModelCacheEntry } from "../../startup-model-catalog.ts";
 import { declareOpenCodeModels } from "./opencode-typed-model.ts";
 
 export interface LiveModelList {
@@ -157,18 +158,73 @@ export interface OpenCodeModelSources {
 export interface OpenCodeRefreshSchedule extends OpenCodeModelSources {
   everyMs?: number;
   checkMs?: number;
+  /** mtime of the engine's model config. A newer file re-reads the catalog without waiting out `everyMs`. */
+  configMtimeMs?: () => number | undefined;
 }
 
-/** Reads the instance's models again past every cache once they are `everyMs` old: checked once its start-up read is
- * done and every `checkMs` after, on the wall clock, which keeps counting while a Cloud is suspended. */
-export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: string, schedule: OpenCodeRefreshSchedule = {}): void {
+const CONFIG_REFRESH_RETRY_MS = 60_000;
+
+/** Reads the instance's models again past every cache once they are `everyMs` old, and when `configMtimeMs` is newer
+ * than the list already saved. Checked once its start-up read is done and every `checkMs` after, on the wall clock,
+ * which keeps counting while a Cloud is suspended. Returns the check a model list runs, so an unchanged file does not
+ * discover again. */
+export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: string, schedule: OpenCodeRefreshSchedule = {}): () => Promise<void> {
   const now = schedule.now ?? Date.now;
+  const everyMs = schedule.everyMs ?? OPENCODE_MODEL_REFRESH_MS;
   let disposed = false;
-  const refreshWhenDue = () => {
-    if (!disposed && now() - openCodeCatalogRefreshedAt(instanceId) >= (schedule.everyMs ?? OPENCODE_MODEL_REFRESH_MS)) {
-      void instance.refreshModels?.().catch(() => {});
-    }
+  let covered: number | null = null;
+  let inflight: Promise<void> | null = null;
+  let retryAt = 0;
+
+  const mtime = () => schedule.configMtimeMs?.() ?? Number.NEGATIVE_INFINITY;
+
+  const remember = (seen: number) => {
+    if (covered === null || seen > covered) covered = seen;
   };
+
+  const refreshIfEdited = (): Promise<void> => {
+    if (disposed) return Promise.resolve();
+    if (inflight) return inflight;
+    const edited = mtime();
+    if (covered !== null && !(edited > covered)) return Promise.resolve();
+    if (now() < retryAt) return Promise.resolve();
+    const pending = (async () => {
+      if (instance.startupModelRefresh) await instance.startupModelRefresh.catch(() => {});
+      if (disposed) return;
+      const seen = mtime();
+      if (covered === null) {
+        const checkedAt = readStartupModelCacheEntry(instanceId)?.checkedAt ?? 0;
+        covered = checkedAt > 0 ? checkedAt : seen;
+      }
+      if (!(seen > covered) || now() < retryAt) return;
+      try {
+        await instance.refreshModels?.();
+        covered = seen;
+        retryAt = 0;
+      } catch {
+        retryAt = now() + CONFIG_REFRESH_RETRY_MS;
+      }
+    })().finally(() => {
+      if (inflight === pending) inflight = null;
+    });
+    inflight = pending;
+    return pending;
+  };
+
+  const refreshWhenDue = () => {
+    if (disposed) return;
+    if (now() - openCodeCatalogRefreshedAt(instanceId) >= everyMs) {
+      if (inflight) return;
+      const seen = mtime();
+      const pending = Promise.resolve(instance.refreshModels?.()).then(() => remember(seen), () => undefined).finally(() => {
+        if (inflight === pending) inflight = null;
+      });
+      inflight = pending;
+      return;
+    }
+    void refreshIfEdited();
+  };
+
   const timer = setInterval(refreshWhenDue, schedule.checkMs ?? REFRESH_CHECK_MS);
   timer.unref?.();
   void (instance.startupModelRefresh ?? Promise.resolve()).then(refreshWhenDue, refreshWhenDue);
@@ -178,4 +234,5 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     clearInterval(timer);
     await dispose();
   };
+  return refreshIfEdited;
 }

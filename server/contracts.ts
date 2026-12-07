@@ -671,6 +671,8 @@ export interface ProviderInstance {
   readonly quickModelsUsable?: () => boolean;
   /** Refresh a live catalog without recreating the provider instance. */
   readonly refreshModels?: () => Promise<void>;
+  /** Awaited before this instance's model list is sent, so a catalog it refreshes is the one the caller reads. */
+  prepareModelList?(): Promise<void>;
   /** Set while the last run's catalog is still refreshing; a turn awaits it, listen does not. */
   readonly startupModelRefresh?: Promise<void>;
   /** Optional first-party runtime installation and account setup. */

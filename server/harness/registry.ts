@@ -710,6 +710,7 @@ export class ProviderRegistry {
           };
         }
         const inst = entry.live;
+        if (inst.prepareModelList) await inst.prepareModelList();
         const cli = this.cliByInstance.get(inst.instanceId);
         const snapshot = withWslNotice(await statusOf(inst), cli);
         return {

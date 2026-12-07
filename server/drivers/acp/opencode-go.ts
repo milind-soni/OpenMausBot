@@ -398,6 +398,14 @@ function opencodeConfigDir(env: Record<string, string | undefined>): string {
   return join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode");
 }
 
+function openCodeConfigMtimeMs(env: Record<string, string | undefined>): number | undefined {
+  try {
+    return statSync(join(opencodeConfigDir(env), "opencode.json")).mtimeMs;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Upsert an openai-compatible provider so OpenCode can select host/model. */
 export function ensureOpenCodeInjectModel(
   modelId: string,
@@ -788,13 +796,7 @@ const support = (
     promptUnreachedModel: openCodePromptUnreachedModel,
     limitFacts: (text, model) => openCodeLimitFacts(text, model, priceCatalog),
     describeAccountError: describeOpenCodeAccountError,
-    modelConfigMtimeMs: (env) => {
-      try {
-        return statSync(join(opencodeConfigDir(env), "opencode.json")).mtimeMs;
-      } catch {
-        return undefined;
-      }
-    },
+    modelConfigMtimeMs: openCodeConfigMtimeMs,
     resolveModels: async (environment, config, instanceId, fresh, allowEnv) => {
       priceCatalog = undefined;
       generation++;
@@ -901,7 +903,10 @@ export function createOpenCodeDriver(
       const instance = await createAcpDriver(support(discover, ownAccess, schedule)).create(input);
       const dispose = instance.dispose.bind(instance);
       instance.dispose = async () => { disposed = true; await dispose(); };
-      keepOpenCodeModelsFresh(instance, input.instanceId, schedule);
+      instance.prepareModelList = keepOpenCodeModelsFresh(instance, input.instanceId, {
+        ...schedule,
+        configMtimeMs: () => openCodeConfigMtimeMs({ ...process.env, ...input.environment }),
+      });
       const read = instance.snapshot.bind(instance);
       instance.snapshot = async () => {
         const snapshot = await read();
