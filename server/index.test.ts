@@ -8534,6 +8534,9 @@ describe("harness HTTP API", () => {
       const free = await api("PUT", "/api/config", { tts: { fishModel: "s2.1-pro-free" } });
       expect(free.status).toBe(200);
       expect(free.body.tts).toMatchObject({ provider: "fish", fishModel: "s2.1-pro-free" });
+      const s3Free = await api("PUT", "/api/config", { tts: { fishModel: "s3-pro-free" } });
+      expect(s3Free.status).toBe(200);
+      expect(s3Free.body.tts).toMatchObject({ provider: "fish", fishModel: "s3-pro-free" });
       expect((await api("PUT", "/api/config", { tts: { fishModel: "s1" } })).status).toBe(400);
 
       const fishSynthesis = { temperature: 0.6, speed: 1.5 };
