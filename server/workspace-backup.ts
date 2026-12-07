@@ -46,8 +46,8 @@ export const EXCLUDED = new Set([ // exported so a test can add a name that a la
   "claude-user-skills",
   // The bot box's live sockets and seccomp filter (bot-box/box.ts), made again each time the server starts.
   "box",
-  // The processes this machine's servers started (engine-records.ts), stopped by its next start.
-  "engine-runs",
+  // The processes this machine's servers started (engine-records.ts), stopped by its next start, and the port it bound (listen-url.ts).
+  "engine-runs", "listen-url.json",
   // Engines started ahead (engine-prestart-saved.ts, prepared-threads.ts) and cached tool lists (mcp-list-cache.ts):
   // this machine's own, made again as it is used.
   "engine-launches.json", "prepared-threads.json", "mcp-lists",
