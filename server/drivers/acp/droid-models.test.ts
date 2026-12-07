@@ -28,7 +28,7 @@ describe("droid model list at start", () => {
     const instance = await DroidAgentDriver.create({
       instanceId,
       displayName: undefined,
-      environment: { HOME: home, USERPROFILE: home },
+      environment: { HOME: home, USERPROFILE: home, FACTORY_HOME_OVERRIDE: home },
       enabled: true,
       config: { cli: FAKE_CLI, fullAuto: false },
     });
@@ -60,7 +60,7 @@ describe("droid model list at start", () => {
     const instance = await DroidAgentDriver.create({
       instanceId,
       displayName: undefined,
-      environment: { HOME: home, USERPROFILE: home },
+      environment: { HOME: home, USERPROFILE: home, FACTORY_HOME_OVERRIDE: home },
       enabled: true,
       config: { cli: FAKE_CLI, fullAuto: false },
     });
@@ -87,7 +87,7 @@ describe("droid model list at start", () => {
     const instance = await DroidAgentDriver.create({
       instanceId,
       displayName: undefined,
-      environment: { HOME: home, USERPROFILE: home },
+      environment: { HOME: home, USERPROFILE: home, FACTORY_HOME_OVERRIDE: home },
       enabled: true,
       config: { cli: FAKE_CLI, fullAuto: false },
     });
