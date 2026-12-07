@@ -1244,7 +1244,8 @@
             "type": "string",
             "enum": [
               "list",
-              "events"
+              "events",
+              "script"
             ]
           },
           "trigger_id": {
@@ -1436,6 +1437,15 @@
             ]
           },
           "run_on_startup": {
+            "type": "boolean"
+          },
+          "script": {
+            "type": "string"
+          },
+          "script_args": {
+            "type": "object"
+          },
+          "clear_script": {
             "type": "boolean"
           },
           "app": {
