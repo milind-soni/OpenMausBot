@@ -241,7 +241,7 @@ const sidebarOf = (current: Bot) => createElement(BotThreadList, { ...botRowProp
 
 it("keeps a busy conversation's preview on screen while its newer messages load", async () => {
   const pending: Array<(page: unknown) => void> = [];
-  const tree = (current: Bot) => createElement(StoreProvider, null, sidebarOf(current), createElement(BotConversations, { bot: current }));
+  const tree = (current: Bot) => createElement(StoreProvider, null, sidebarOf(current), createElement(ThreadsPage, { bot: current }));
   await act(async () => root.render(tree(busyFirst(20))));
   await visible("first");
   expect(row("first").textContent).toContain("First answer");
@@ -268,7 +268,7 @@ it("keeps an idle conversation's cached preview while another conversation updat
 it("does not let a late answer for an older update replace a newer preview", async () => {
   const pending = new Map<number, (page: unknown) => void>();
   network.mockImplementation(() => new Promise((resolve) => { pending.set(network.mock.calls.length - 1, resolve); }));
-  const tree = (current: Bot, sidebar: boolean) => createElement(StoreProvider, null, sidebar ? sidebarOf(current) : null, createElement(BotConversations, { bot: current }));
+  const tree = (current: Bot, sidebar: boolean) => createElement(StoreProvider, null, sidebar ? sidebarOf(current) : null, createElement(ThreadsPage, { bot: current }));
   await act(async () => root.render(tree(busyFirst(30), false)));
   await act(async () => root.render(tree(busyFirst(31), false)));
   const [stale, newest] = network.mock.calls.flatMap(([path], i) => String(path).includes("/first/") ? [i] : []);
