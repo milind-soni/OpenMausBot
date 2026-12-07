@@ -3,6 +3,7 @@ import { createServer } from "node:net";
 import { test } from "node:test";
 
 import { createDevicePreview } from "./device-preview.mjs";
+import { ownPorts } from "./lent-mcp.mjs";
 
 async function devServer(t, host = "127.0.0.1") {
   const server = createServer((socket) => { socket.on("error", () => {}); socket.end("hi"); });
@@ -28,6 +29,17 @@ test("never opens a port below 1024, one of this computer's own, or any port whe
   }
   assert.deepEqual(await createDevicePreview({ connect, ownPorts: async () => [8799, port] }).open({ preview: port }), { refused: "port" });
   assert.deepEqual(await createDevicePreview({ connect, ownPorts: async () => { throw new Error("unreadable"); } }).open({ preview: port }), { refused: "port" });
+});
+
+test("security: refuses every port while Chrome's DevTools port file is there but can't be read", async (t) => {
+  const port = await devServer(t);
+  const door = (readFile) => createDevicePreview({ ownPorts: () => ownPorts({ dirs: ["/chrome"], readFile }) });
+  const unreadable = Object.assign(new Error("denied"), { code: "EACCES" });
+  assert.deepEqual(await door(async () => { throw unreadable; }).open({ preview: port }), { refused: "port" }, "unreadable");
+  assert.deepEqual(await door(async () => `${port}\n`).open({ preview: port }), { refused: "port" }, "half written");
+  const missing = await door(async () => { throw Object.assign(new Error("none"), { code: "ENOENT" }); }).open({ preview: port });
+  assert.ok(missing.socket, "no file: Chrome isn't running");
+  missing.socket.destroy();
 });
 
 test("says a dev server that stopped is refused", async () => {
