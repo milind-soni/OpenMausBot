@@ -21,17 +21,18 @@ afterEach(async () => {
 });
 
 it.each([
-  { status: 503, length: 1024, error: "HTTP 503" },
-  { status: 200, length: 20 * 1024 * 1024 + 1, error: "exceeded 20 MB" },
-])("closes the rejected upstream body for $error", async ({ status, length, error }) => {
+  { scenario: "HTTP error", status: 503, length: 1024, bytes: 1, error: "HTTP 503" },
+  { scenario: "oversized Content-Length", status: 200, length: 20 * 1024 * 1024 + 1, bytes: 1, error: "exceeded 20 MB" },
+  { scenario: "oversized chunked body", status: 200, length: undefined, bytes: 20 * 1024 * 1024 + 1, error: "exceeded 20 MB" },
+])("closes the rejected upstream body for $scenario", async ({ status, length, bytes, error }) => {
   let closed!: () => void;
   const bodyClosed = new Promise<void>((resolve) => { closed = resolve; });
   server = createServer((request, response) => {
     request.resume();
     request.on("end", () => {
       response.once("close", closed);
-      response.writeHead(status, { "content-type": "application/json", "content-length": length });
-      response.write("{");
+      response.writeHead(status, { "content-type": "application/json", ...(length === undefined ? {} : { "content-length": length }) });
+      response.write(Buffer.alloc(bytes, "{"));
     });
   });
   server.listen(0, "127.0.0.1");
