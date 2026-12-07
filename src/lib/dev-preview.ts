@@ -17,7 +17,9 @@ export function devPreviewOffers(transcript: readonly OfferSource[]): Map<string
   let work: DevPreviewLink[] = [];
   for (const message of transcript) {
     if (message.role === "user") { if (!message.steered) work = []; continue; }
-    if (message.tool?.output) work = addNew(work, devPreviewLinks(message.tool.output));
+    // A step clipped for the chat keeps the addresses it printed past the cut.
+    const printed = message.tool?.previews?.join("\n") ?? message.tool?.output;
+    if (printed) work = addNew(work, devPreviewLinks(printed));
     if (message.kind !== "text" || isLiveReply(message) || message.publishedPage || message.template) continue;
     const links = addNew(devPreviewLinks(message.text ?? ""), work);
     if (links.length) offers.set(message.id, links);

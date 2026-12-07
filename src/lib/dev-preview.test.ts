@@ -31,6 +31,12 @@ describe("devPreviewOffers", () => {
     expect(ports(offers)).toEqual({ [first.id]: [5173] });
   });
 
+  it("offers the addresses a clipped step kept, which its shown output no longer has", () => {
+    const answer = reply("Ready.");
+    const clipped = { ...tool("vite building…"), tool: { name: "Bash", output: "vite building…", clipped: true, previews: ["http://localhost:5173/"] } } as Message;
+    expect(ports(devPreviewOffers([user("run it"), clipped, answer]))).toEqual({ [answer.id]: [5173] });
+  });
+
   it("keeps what the work printed across a message that steers the running turn", () => {
     const answer = reply("Ready.");
     const steer = { ...user("use the blue theme"), steered: true } as Message;
