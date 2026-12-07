@@ -1,6 +1,6 @@
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
-import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions";
+import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
 import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { readChatSnapshot } from "./chat-snapshot";
 import { appendPeripheralUpdate, peripheralUpdate } from "./peripheral-snapshot";
@@ -18,7 +18,7 @@ import { DATA_ROUTES, type DataSheet, type DataTable } from "../../shared/data-s
 import type { NotificationLogEntry } from "../../shared/notification";
 import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
-import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
+import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, focusSwitchedWait, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
 import { patchGroupTask } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread, launchNavigation } from "./read-visible";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
@@ -302,7 +302,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "mascotFaceColor" |
   busy?: boolean;
   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
   turnStartedAt?: number | null;
-  modelSelection: ModelSelection;
+  modelSelection: ModelSelection; imageModelSelection?: ModelSelection;
   computer?: "cloud" | "vm" | "local" | "browser" | "off";
   cloudBackend?: CloudBackend;
   autoStartVps?: boolean;
@@ -426,12 +426,12 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   snapshot: {
     state: "available" | "unavailable";
     reason?: string;
-    authenticated?: boolean; /** Its status check could not finish (a busy machine): not a sign that it is missing. */ busy?: true; /** Installed, not yet confirmed. */ unverified?: true; /** The CLI path runs another program, not this engine's CLI. */ notEngineCli?: true; /** Runs Google's native Antigravity CLI. */ nativeCli?: true; /** Its runtime is being installed now. */ installing?: true;
+    authenticated?: boolean; /** Its status check could not finish (a busy machine): not a sign that it is missing. */ busy?: true; /** Installed, not yet confirmed. */ unverified?: true; /** The CLI path runs another program, not this engine's CLI. */ notEngineCli?: true; /** Runs Google's native Antigravity CLI. */ nativeCli?: true; /** Runs the Antigravity CLI the person installed on that machine themselves. */ ownCli?: true; /** Its runtime is being installed now. */ installing?: true; /** Its runtime is not installed yet. */ missing?: true; /** With `missing`: the person's own CLI found there, too old. */ oldCli?: { path: string; version: string };
     chatgptPlan?: boolean;
     /** Ready only through OpenCode's free no-login models: a backup, never "an AI already works". */
     freeFallback?: boolean;
     authenticationUnavailableReason?: string;
-    account?: { email?: string; organization?: string; method?: "login" | "api-key" };
+    account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
     version?: string | null;
     update?: { title: string; message: string; command?: string; serverInstall?: false };
     billing?: "metered" | "subscription";
@@ -449,7 +449,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
     /** the engine can mount the native Email tools (a connected app without Composio), the paired phone's app tools and the Data tools */
     emailMcp?: boolean; deviceMcp?: boolean; dataMcp?: boolean;
     browserMcp?: boolean;
-    images?: boolean;
+    images?: boolean; nativeImageInput?: boolean;
     effortLevels?: readonly EffortLevel[];
     modelVariants?: boolean;
     queueing?: boolean;
@@ -505,7 +505,7 @@ export interface AppState {
   bots: Bot[];
   groups: Group[];
   sections?: string[]; departmentMeta: DepartmentMetaSnapshot;
-  instances: InstanceInfo[];
+  instances: InstanceInfo[]; /** How this viewer signs Claude in, from the last read of the AI list. */ claudeSignIn?: ClaudeSignInWay;
   instancesLoaded: boolean;
   modelVariantSessions: Record<string, ModelVariantSession>;
   config: ConfigStatus | null;
@@ -656,7 +656,7 @@ export type Action =
   | { type: "deleteGroupTask"; groupId: string; threadId: string }
   | { type: "interruptGroup"; groupId: string; threadId?: string; onError?: () => void }
   | { type: "setGroupHold"; groupId: string; botId: string; held: boolean }
-  | { type: "instances"; instances: InstanceInfo[] }
+  | { type: "instances"; instances: InstanceInfo[]; claudeSignIn?: ClaudeSignInWay }
   | { type: "configStatus"; config: ConfigStatus }
   | { type: "liveCall"; call: LiveCallState | null }
   /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
@@ -700,7 +700,7 @@ export type Action =
       onError?: (message: string) => void;
     }
   | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; blankChat?: number }
-  | { type: "switchTask"; botId: string; threadId: string; whole?: true; auto?: true }
+  | { type: "switchTask"; botId: string; threadId: string; whole?: true; auto?: true; focusWait?: true }
   | { type: "switchTaskFailed"; botId: string; threadId: string }
   | { type: "taskSwitched"; bot: Bot }
   | { type: "renameTask"; botId: string; threadId: string; title: string }
@@ -1025,7 +1025,7 @@ function reduceApp(state: AppState, action: Action): AppState {
     case "instances": {
       const supported = new Set(action.instances.filter(instance => instance.capabilities?.modelVariants).map(instance => instance.instanceId));
       const modelVariantSessions = Object.fromEntries(Object.entries(state.modelVariantSessions).filter(([, session]) => supported.has(session.instanceId)));
-      return { ...state, instances: action.instances, instancesLoaded: true, modelVariantSessions };
+      return { ...state, instances: action.instances, instancesLoaded: true, modelVariantSessions, ...(action.claudeSignIn ? { claudeSignIn: action.claudeSignIn } : {}) };
     }
     case "configStatus":
       return sameJson(state.config, action.config) ? state : { ...state, config: action.config };
@@ -1546,14 +1546,14 @@ function reduceApp(state: AppState, action: Action): AppState {
         acknowledgeLocalAuto: _localAck,
         applyToAllThreads: _allThreads,
         keepThreadModels: _keepThreadModels, threadId: _threadId, mainThreadChoice,
-        computer,
+        computer, imageModelSelection,
         connectorTools,
         connectorScopes, phoneApps, liveOverride,
         defaultBot,
         ...rest
       } = action.patch;
       const next = action.patch.chiefOfStaff ? { ...animated, bots: withOneChief(animated.bots, { ...target, ...rest, id: action.botId }) } : animated;
-      const botPatch: Partial<Bot> = { ...rest, ...(phoneApps !== undefined && { phoneApps: phoneApps ?? undefined }), ...(liveOverride !== undefined && { liveOverride: liveOverride ?? undefined }), ...(typeof mainThreadChoice === "string" && { mainThreadId: mainThreadChoice }) };
+      const botPatch: Partial<Bot> = { ...rest, ...(imageModelSelection !== undefined && { imageModelSelection: imageModelSelection ?? undefined }), ...(phoneApps !== undefined && { phoneApps: phoneApps ?? undefined }), ...(liveOverride !== undefined && { liveOverride: liveOverride ?? undefined }), ...(typeof mainThreadChoice === "string" && { mainThreadId: mainThreadChoice }) };
       if (computer === null) botPatch.computer = undefined;
       else if (computer !== undefined) botPatch.computer = computer;
       if (defaultBot === null) botPatch.defaultBot = undefined;
@@ -2724,9 +2724,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const revision = (navigation.get(action.botId) ?? 0) + 1;
           navigation.set(action.botId, revision);
           const selectedAtStart = selectionRevision.current;
-          const ready = action.type === "newTask"
-            ? botPatchQueue.flush(action.botId)
-            : Promise.resolve();
+          const ready = action.type === "newTask" ? botPatchQueue.flush(action.botId) : Promise.resolve();
           void ready.then(() => api<{ bot: Bot }>(action.type === "newTask"
             ? `/api/bots/${action.botId}/tasks`
             : `/api/bots/${action.botId}/tasks/${action.threadId}${action.whole ? (action.auto ? "?seen=0" : "") : `?messages=${SWITCH_MESSAGE_COUNT}${action.auto ? "&seen=0" : ""}`}`, { method: "POST", body: JSON.stringify(action.type === "newTask" ? { projectId: action.projectId, cwd: action.cwd } : {}) }))
@@ -2738,6 +2736,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (selectsAfterCreation && selectionRevision.current !== selectedAtStart) return;
               dispatch({ type: "taskSwitched", bot: r.bot });
               if (selectsAfterCreation) rawDispatch({ type: "select", id: action.botId });
+              else if (action.type === "switchTask" && action.focusWait && selectionRevision.current === selectedAtStart)
+                focusSwitchedWait(rawDispatch, store.getState(), action.botId, action.threadId, action.whole ? undefined : dispatch);
             })
             .catch((error) => {
               if (action.type === "switchTask" && navigation.get(action.botId) === revision) {
@@ -2864,10 +2864,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       {
         key: "instances",
         request: async () => {
-          const answer = await unlessRefused<{ instances: InstanceInfo[] } | null>("/api/instances", async () => snapshotArrays<{ instances: InstanceInfo[] }>(await api("/api/instances"), "instances"), null);
+          const answer = await unlessRefused<{ instances: InstanceInfo[]; claudeSignIn?: unknown } | null>("/api/instances", async () => snapshotArrays<{ instances: InstanceInfo[] }>(await api("/api/instances"), "instances"), null);
           return () => {
-            const { instances, instancesLoaded } = store.getState();
-            if (answer && (!instancesLoaded || !sameJson(instances, answer.instances))) rawDispatch({ type: "instances", instances: answer.instances });
+            const { instances, instancesLoaded, claudeSignIn } = store.getState(), way = claudeSignInWay(answer?.claudeSignIn);
+            if (answer && (!instancesLoaded || claudeSignIn !== way || !sameJson(instances, answer.instances))) rawDispatch({ type: "instances", instances: answer.instances, claudeSignIn: way });
           };
         },
       },
@@ -3195,9 +3195,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const instanceProbes = useRef(new Map<string, Promise<void>>());
   const refreshInstances = useCallback(async (options?: { reportErrors?: boolean; cached?: boolean }) => {
     const path = options?.cached ? "/api/instances" : "/api/instances?fresh=1", probes = instanceProbes.current;
-    const probe = probes.get(path) ?? api(path, { timeoutMs: 120_000 }).then(({ instances }) => {
+    const probe = probes.get(path) ?? api(path, { timeoutMs: 120_000 }).then(({ instances, claudeSignIn }) => {
       if (!Array.isArray(instances)) throw new Error(t("engineSetup.invalidStatus"));
-      rawDispatch({ type: "instances", instances });
+      rawDispatch({ type: "instances", instances, claudeSignIn: claudeSignInWay(claudeSignIn) });
     });
     probes.set(path, probe);
     await probe.catch((error) => { if (options?.reportErrors) throw error; })

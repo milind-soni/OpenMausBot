@@ -20,7 +20,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const SCOUT = { id: "scout", name: "Scout", threadId: "scout-main", modelSelection: { instanceId: "claude", model: "claude-opus-5-5" }, composio: true };
 const ROVER = { id: "rover", name: "Rover", threadId: "rover-main", modelSelection: { instanceId: "codex", model: "gpt-5.5", effort: "high" } };
 
-function fixture(options: { dataDir?: string; sections?: string[]; allowed?: () => boolean; outcomes?: SendOutcome[]; sessions?: PublicSession[]; ownerKey?: string | null; team?: boolean;
+function fixture(options: { dataDir?: string; sections?: string[]; allowed?: () => boolean; offTheGrid?: boolean; outcomes?: SendOutcome[]; sessions?: PublicSession[]; ownerKey?: string | null; team?: boolean;
   profileEmail?: string; automated?: boolean; lineLanguage?: DevsReportsDeps["lineLanguage"]; appVersion?: string; clock?: number;
   /** The conversations, kept across a restart (another fixture on the same data). */
   threads?: Map<string, Message[]>;
@@ -71,7 +71,7 @@ function fixture(options: { dataDir?: string; sections?: string[]; allowed?: () 
     send: async (payload) => { sent.push(payload); return outcomes.shift() ?? { ok: true, id: `report-${sent.length}` }; },
     askStatus: async (question) => { asked.push(question); return options.answer?.(question) ?? null; },
     tell: (threadId, text, person) => { told.push({ threadId, text, ...(person ? { person } : {}) }); },
-    now: () => clock, timer: false, ...(options.allowed ? { allowed: options.allowed } : {}),
+    now: () => clock, timer: false, ...(options.allowed ? { allowed: options.allowed } : {}), ...(options.offTheGrid ? { offTheGrid: () => true } : {}),
   };
   const reports = createDevsReports(deps);
   const person = (threadId: string, text: string, extra: Partial<Message> = {}) =>
@@ -371,6 +371,18 @@ describe("with \"Share usage data and fetch website icons\" off", () => {
     await fx.settle();
     expect(fx.sent).toHaveLength(0);
     expect(existsSync(join(fx.dataDir, DEVS_REPORTS_FILE)), "nothing of the message is kept").toBe(false);
+    fx.stop();
+  });
+
+  it("with Off the grid on, sends nothing and names that switch as the one to turn off", async () => {
+    const fx = fixture({ allowed: () => false, offTheGrid: true });
+    fx.person("scout-main", "@devs the send button froze");
+    const said = fx.store.activePath("scout-main").at(-1)!.text ?? "";
+    expect(said).toContain("Off the grid is on");
+    expect(said).toContain("(openmausbot://settings/privacy)");
+    fx.advance(LONGEST_WAIT_MS * 2);
+    await fx.settle();
+    expect([fx.sent.length, fx.asked.length]).toEqual([0, 0]);
     fx.stop();
   });
 

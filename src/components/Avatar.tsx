@@ -89,7 +89,7 @@ export type MausAvatarProps = {
   faceColor?: MascotFaceColor | null;
   /** A custom `#rrggbb` body colour; it wins over `color` for the body only. */
   bodyColor?: string | null;
-  /** The finish (matte, metallic or fluffy fur) of a body the engine draws (the shapes and objects); the cursor and festival bodies stay flat. */
+  /** The finish (matte, metallic or fluffy fur) of a body the engine draws (the shapes and objects); festival bodies stay flat. A flat cursor keeps its gradient renderer, and a finish moves it onto the engine. */
   material?: MascotMaterial | null;
   /** Whose face this is; a decorative mascot has none. */
   kind?: AvatarKind;
@@ -117,12 +117,14 @@ function MausAvatarComponent(props: MausAvatarProps, ref: React.Ref<MausAvatarHa
     );
   }
   const definition = engineBody(bodyId);
-  if (definition) {
+  const material = mascotMaterialSchema.safeParse(props.material).data;
+  const flatCursor = bodyId === "cursor" && !material;
+  if (definition && !flatCursor) {
     return (
       <ObjectAvatar
         definition={definition}
         fill={customFill(props.bodyColor) ?? vivid(MAUS_COLORS[color] ?? MAUS_COLORS.green)}
-        material={mascotMaterialSchema.safeParse(props.material).data}
+        material={material}
         faceColor={props.faceColor}
         size={size}
         state={state}
@@ -267,7 +269,7 @@ export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotPr
   if (outcome !== "flatImage") {
     return (
       <MausAvatar
-        bodyId={wornBody(bot.mascotBody, bot.color, festival)}
+        bodyId={wornBody(bot.mascotBody, bot.color, festival) ?? "cursor"}
         {...mascotProps}
         color={bot.color}
         faceColor={bot.mascotFaceColor}

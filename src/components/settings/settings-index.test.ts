@@ -267,3 +267,10 @@ describe("search", () => {
 it("the boot-light page list names every Settings page and no other", () => {
   expect([...SETTINGS_PAGE_IDS].sort()).toEqual(SETTINGS_PAGES.map((page) => page.id).sort());
 });
+
+describe("Off the grid", () => {
+  it.each(["off the grid", "stealth", "privacy", "telemetry", "tracking", "analytics"])("is found on Privacy by \"%s\"", (query) => {
+    expect(find(query).slice(0, 4).map((hit) => hit.entry.id)).toContain(query === "privacy" ? "page:privacy" : "off-the-grid");
+    expect(find(query).some((hit) => hit.entry.page === "privacy")).toBe(true);
+  });
+});
