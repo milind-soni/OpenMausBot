@@ -43,21 +43,24 @@ export function rememberRoutineWake(userData, keepAwake) {
  * `deps`:
  * - fetchStatus(): Promise<{hold, reason?, at?} | null> — the server's answer, null when unreachable
  * - isOnBattery(): boolean
- * - blocker: { start(type): id, stop(id), isStarted(id): boolean } — Electron's powerSaveBlocker
+ * - blocker: { start(type): id, stop(id), isStarted(id): boolean }
  * - settings(): { keepAwake: boolean }
  * - log(line)
  */
 export function createRoutineWakeHold(deps) {
   let blockerId = null;
   let timer = null;
+  let pollGeneration = 0;
   let last = { hold: false, reason: "idle", at: null };
 
+  const holding = () => blockerId !== null && deps.blocker.isStarted(blockerId);
+
   const apply = (decision) => {
-    if (decision.hold && blockerId === null) {
+    if (decision.hold && !holding()) {
       blockerId = deps.blocker.start(ROUTINE_WAKE_BLOCKER);
-      deps.log?.(`routine wake: holding this computer awake (${decision.reason}${decision.at ? ` at ${new Date(decision.at).toISOString()}` : ""})`);
+      deps.log?.(`routine wake: requested an awake hold (${decision.reason}${decision.at ? ` at ${new Date(decision.at).toISOString()}` : ""})`);
     } else if (!decision.hold && blockerId !== null) {
-      if (deps.blocker.isStarted(blockerId)) deps.blocker.stop(blockerId);
+      if (holding()) deps.blocker.stop(blockerId);
       blockerId = null;
       deps.log?.(`routine wake: released (${decision.reason})`);
     }
@@ -65,9 +68,11 @@ export function createRoutineWakeHold(deps) {
   };
 
   const poll = async () => {
+    const generation = pollGeneration;
     const status = await Promise.resolve()
       .then(() => deps.fetchStatus())
       .catch(() => null);
+    if (generation !== pollGeneration) return state();
     apply(routineWakeDecision({ enabled: deps.settings().keepAwake, onBattery: deps.isOnBattery(), status }));
     return state();
   };
@@ -82,12 +87,13 @@ export function createRoutineWakeHold(deps) {
       timer.unref?.();
     },
     stop() {
+      pollGeneration++;
       if (timer) clearInterval(timer);
       timer = null;
       apply({ hold: false, reason: "stopped", at: null });
     },
     poll,
     state,
-    holding: () => blockerId !== null,
+    holding,
   };
 }

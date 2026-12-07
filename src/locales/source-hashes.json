@@ -5001,6 +5001,7 @@
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
       "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
       "officeNetwork.title": "606fa77fb33589a24af3fb5f3efa3421992a26197c367db80d41726e7c5108d8",
+      "server.compaction.thrashing": "a6524305266231a62375fbd772fb2ca156d7f0c2532f60ac6c0ed7556ce660d2",
       "engineSetup.grok.security": "edabcd0e357454162094af61aee4e9bbe6cb92ddfb7a8f4afb013c56e5b61bf8",
       "engineSetup.grok.connectedAccount": "f944eb57a7678785aa3e4c3c6c521c01a1dcbc023dbf76d70ccf92182e321b20",
       "engineSetup.grok.failed": "66813646fa8302e5f2afcc01d82077e68ce039f6d5c0bf237692f9177a0356b5",
@@ -5031,6 +5032,17 @@
       "serverSetup.next.noexec": "98ed7125ee61b5682b618ccb74170781f1b0741dac592e0343ecadf544dfad98",
       "serverSetup.uninstallAsk": "10968cedf88b1a9c573479c8d58c6841d9f4ee1dd5d6742e0c85ff91f3ec4ff3",
       "serverSetup.uninstallAskBody": "8fd02d90c512c68d6e27ddaf0c25e39400df30a5d98bc7f741ba9220013bf6da",
+      "server.skillReview.started": "08d95371b4b85d58b3df01d71df65d747148c1bbf1632af4e81e24917619077b",
+      "server.skillReview.nothing": "612338d7e25a3bfd0932a7a6fc0db600dfbf8d3222c1e108186498510420e54e",
+      "server.skillReview.queued": "9520eab7d653539b5c1ed8b24d2915b9c72616fa72050b9e01e109020a94bed1",
+      "server.skillReview.failed": "68be53ec678520515a9157020f87e5d425f57aad25a61b9c856ef1d4a8295365",
+      "chat.reviewNow": "d663f534e9ca72a10af60767f25f80232917df8bd4aa8b66301814dd70aaab50",
+      "chat.reviewNow.hint": "0d316e3f84566546aa69159f03fd03e6871467566bb09ab6099217ffccef9817",
+      "chat.reviewNow.running": "fcc53388888f70fd48f45c7c506544268292118ffcae179e2d6172ba700c960f",
+      "chat.reviewNow.applied": "6f5fc94a84b7fb7221e940a13f78a0ab8097d3df5f262f54ad5ade17689554d7",
+      "chat.reviewNow.nothing": "78aa4421bbb4811cd620ea2f50d0898619bc93bc2acbdf8cee4db2d3faed219d",
+      "chat.reviewNow.queued": "b518f94297e26432025e744f354052470877e2c767ed23cceffa6a6d2fe46a6f",
+      "chat.reviewNow.failed": "19563d785a516a0674dc3fea9181ae030b04c5d3e6ebda204492eddd0445aed2",
       "keys.composio.keyLabel": "8805e5b7dccf765c80684163b128ad4dee399db0cc8465a0c46fd512476ce566",
       "keys.composio.note": "233f7710c1208b63e1c20263535acb24ad6a3e2662d14d19b30eb0554cb4e79a",
       "keys.composio.signIn.button": "61e52b10367337554790b1bc5c9a39576ed24eecfaf0b418ec08f7644a6035dd",
@@ -5101,7 +5113,22 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "engineSetup.cliUpdate.available": "ff8b555d818f0b25bbdd1bec8b479660bac7fc276acbe993e759bf67fed32c34",
+      "engineSetup.cliUpdate.versions": "01346c8c576353f8ac4cb66b2097f1e08ac3e61d8e4f929e5794053e74c1130a",
+      "engineSetup.cliUpdate.update": "c1c1009d3f37ec058070a62e22caf9ac9dae2169d452487c5c271a8bcf57a291",
+      "engineSetup.cliUpdate.updateAria": "4ea4787c1bcef5fd1cc62b522d08626e7d6c5eb7b319bd5ffcbc4164ae299056",
+      "engineSetup.cliUpdate.updating": "b0b13ca99eb4d9ab08c2bb9ef2f0435182ee53600fafe029717eae55e9654790",
+      "engineSetup.cliUpdate.manual": "f81a0f773ee01c95d3b37c54b7f5c4bee8a53579cdbb93fefe0a35ddd34428c4",
+      "engineSetup.cliUpdate.failed": "878d741ab24129d89115bf0948b908398ab53b9fab58b0da7adb6d3f505dd714",
+      "engineSetup.cliUpdate.waitingShort": "612ffc5ce9d47467c4e089f2e7c29dce87509c5d3fc44f07e92c269c2c72c119",
+      "engineSetup.cliUpdate.waitingFor": "b3bf8b251d8362d525794a0b2dc48fcad89b76e69722e6db93f776b00940111c",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -12358,7 +12385,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -17035,7 +17068,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -21570,7 +21609,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -22199,7 +22244,7 @@
       "teamsNew.sharedBot": "5f471653fe41bbc7a7aa2b31e50e80ce760de84ff106fa74898906c54c8c941e",
       "teamsNew.files": "49c6fe5360358960d2d456e59df8dec8b917f08ea6efecc63ebcc3b6d0db3e1e",
       "teamsNew.private": "b6f66354a0516e30718d27fcbb0a803b1c1c52f258af075df1670743151a09ea",
-      "teamsNew.price": "9fe15e4106510af9edc7f26faf041dc9f203aed15110acecabc09f98a612ff8f",
+      "teamsNew.price": "528d0a752e04ac9a923c23950efc51541e348e704645107a2cdec49ca86ca723",
       "teamsNew.invite": "8caa939a811754ad72f19e7390498ee9e48368810bf0697b7ead376b15204367",
       "teamsNew.gotIt": "5ad3dbd1242a4cea217e8b68a9fd2c8187f2c337258279193f6d9a31a9f1a69c",
       "teamsNew.start": "94e695b0490232da2c6136013e0ecbe008c106a01554d526428690d3ab7df5fb",
@@ -34791,7 +34836,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -35464,7 +35515,7 @@
       "teamsNew.sharedBot": "5f471653fe41bbc7a7aa2b31e50e80ce760de84ff106fa74898906c54c8c941e",
       "teamsNew.files": "49c6fe5360358960d2d456e59df8dec8b917f08ea6efecc63ebcc3b6d0db3e1e",
       "teamsNew.private": "b6f66354a0516e30718d27fcbb0a803b1c1c52f258af075df1670743151a09ea",
-      "teamsNew.price": "9fe15e4106510af9edc7f26faf041dc9f203aed15110acecabc09f98a612ff8f",
+      "teamsNew.price": "528d0a752e04ac9a923c23950efc51541e348e704645107a2cdec49ca86ca723",
       "teamsNew.invite": "8caa939a811754ad72f19e7390498ee9e48368810bf0697b7ead376b15204367",
       "teamsNew.gotIt": "5ad3dbd1242a4cea217e8b68a9fd2c8187f2c337258279193f6d9a31a9f1a69c",
       "teamsNew.seePlans": "68ffe0f5bdaabf5ecb833f78d1f2b15fdb9120681e9203e62d6e7efc68af1d6d",
@@ -48067,6 +48118,7 @@
       "settings.vault.connect.onePassword.keptHere": "303da84984675e878dcc6797961ecb7c75b96f194f1fce11198bc629af2e664e",
       "settings.vault.connect.bitwarden.keptHere": "fbc3270e486b08dd67c09ee08f1cf724bc5877a357ed74896fb828ff2823ed44",
       "settings.vault.connect.secrets.keptHere": "7853d9f5a75372d12084bb1d2319cd5a23843c385c4c84c17813df86a9ad42ee",
+      "server.compaction.thrashing": "a6524305266231a62375fbd772fb2ca156d7f0c2532f60ac6c0ed7556ce660d2",
       "cloudSignIn.superGrok": "3a6c7fd3b9edc784056c307ba2823e556eff334bf0fa882f9ef4936e31d1003c",
       "cloudSignIn.superGrokHint": "dc9a6c3c0cad8efda4f265c66241b8b98c64a9983ae0b645a28c680706a82429",
       "botPanel.backups.incompatible": "6d13a088eebcd88fd41b85986d85486586eceaa25a4220b113b568de2d243fa0",
@@ -48185,7 +48237,17 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "engineSetup.grokBuild.paidPlan": "8139011a30a39a2cdb8a81ab69a97e25616068532d926276131a99ce59b02c5d",
+      "engineSetup.grokBuild.paidPlanKey": "361a6a46933871884ba7b32221bd4d87c005688c3d41f8206a465d3d8da33b0b",
+      "engineSetup.grokBuild.seePlans": "343e116c51e95d37360cfc2977fa628d269e0cda793161417f232f8015221270",
+      "chat.notice.grokBuildPaidPlan": "8139011a30a39a2cdb8a81ab69a97e25616068532d926276131a99ce59b02c5d",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -48844,7 +48906,7 @@
       "teamsNew.sharedBot": "5f471653fe41bbc7a7aa2b31e50e80ce760de84ff106fa74898906c54c8c941e",
       "teamsNew.files": "49c6fe5360358960d2d456e59df8dec8b917f08ea6efecc63ebcc3b6d0db3e1e",
       "teamsNew.private": "b6f66354a0516e30718d27fcbb0a803b1c1c52f258af075df1670743151a09ea",
-      "teamsNew.price": "9fe15e4106510af9edc7f26faf041dc9f203aed15110acecabc09f98a612ff8f",
+      "teamsNew.price": "528d0a752e04ac9a923c23950efc51541e348e704645107a2cdec49ca86ca723",
       "teamsNew.invite": "8caa939a811754ad72f19e7390498ee9e48368810bf0697b7ead376b15204367",
       "teamsNew.gotIt": "5ad3dbd1242a4cea217e8b68a9fd2c8187f2c337258279193f6d9a31a9f1a69c",
       "teamsNew.start": "94e695b0490232da2c6136013e0ecbe008c106a01554d526428690d3ab7df5fb",
@@ -60925,7 +60987,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -72056,7 +72124,7 @@
       "teamsNew.sharedBot": "5f471653fe41bbc7a7aa2b31e50e80ce760de84ff106fa74898906c54c8c941e",
       "teamsNew.files": "49c6fe5360358960d2d456e59df8dec8b917f08ea6efecc63ebcc3b6d0db3e1e",
       "teamsNew.private": "b6f66354a0516e30718d27fcbb0a803b1c1c52f258af075df1670743151a09ea",
-      "teamsNew.price": "9fe15e4106510af9edc7f26faf041dc9f203aed15110acecabc09f98a612ff8f",
+      "teamsNew.price": "528d0a752e04ac9a923c23950efc51541e348e704645107a2cdec49ca86ca723",
       "teamsNew.invite": "8caa939a811754ad72f19e7390498ee9e48368810bf0697b7ead376b15204367",
       "teamsNew.gotIt": "5ad3dbd1242a4cea217e8b68a9fd2c8187f2c337258279193f6d9a31a9f1a69c",
       "teamsNew.start": "94e695b0490232da2c6136013e0ecbe008c106a01554d526428690d3ab7df5fb",
@@ -73769,7 +73837,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -78718,7 +78792,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -85647,7 +85727,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -92396,7 +92482,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -100344,7 +100436,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -108346,7 +108444,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -109003,7 +109107,7 @@
       "teamsNew.sharedBot": "5f471653fe41bbc7a7aa2b31e50e80ce760de84ff106fa74898906c54c8c941e",
       "teamsNew.files": "49c6fe5360358960d2d456e59df8dec8b917f08ea6efecc63ebcc3b6d0db3e1e",
       "teamsNew.private": "b6f66354a0516e30718d27fcbb0a803b1c1c52f258af075df1670743151a09ea",
-      "teamsNew.price": "9fe15e4106510af9edc7f26faf041dc9f203aed15110acecabc09f98a612ff8f",
+      "teamsNew.price": "528d0a752e04ac9a923c23950efc51541e348e704645107a2cdec49ca86ca723",
       "teamsNew.invite": "8caa939a811754ad72f19e7390498ee9e48368810bf0697b7ead376b15204367",
       "teamsNew.gotIt": "5ad3dbd1242a4cea217e8b68a9fd2c8187f2c337258279193f6d9a31a9f1a69c",
       "teamsNew.start": "94e695b0490232da2c6136013e0ecbe008c106a01554d526428690d3ab7df5fb",
@@ -121411,7 +121515,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -129879,7 +129989,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -130506,7 +130622,7 @@
       "teamsNew.sharedBot": "5f471653fe41bbc7a7aa2b31e50e80ce760de84ff106fa74898906c54c8c941e",
       "teamsNew.files": "49c6fe5360358960d2d456e59df8dec8b917f08ea6efecc63ebcc3b6d0db3e1e",
       "teamsNew.private": "b6f66354a0516e30718d27fcbb0a803b1c1c52f258af075df1670743151a09ea",
-      "teamsNew.price": "9fe15e4106510af9edc7f26faf041dc9f203aed15110acecabc09f98a612ff8f",
+      "teamsNew.price": "528d0a752e04ac9a923c23950efc51541e348e704645107a2cdec49ca86ca723",
       "teamsNew.invite": "8caa939a811754ad72f19e7390498ee9e48368810bf0697b7ead376b15204367",
       "teamsNew.gotIt": "5ad3dbd1242a4cea217e8b68a9fd2c8187f2c337258279193f6d9a31a9f1a69c",
       "teamsNew.start": "94e695b0490232da2c6136013e0ecbe008c106a01554d526428690d3ab7df5fb",
@@ -142637,7 +142753,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -143231,7 +143353,7 @@
       "teamsNew.sharedBot": "5f471653fe41bbc7a7aa2b31e50e80ce760de84ff106fa74898906c54c8c941e",
       "teamsNew.files": "49c6fe5360358960d2d456e59df8dec8b917f08ea6efecc63ebcc3b6d0db3e1e",
       "teamsNew.private": "b6f66354a0516e30718d27fcbb0a803b1c1c52f258af075df1670743151a09ea",
-      "teamsNew.price": "9fe15e4106510af9edc7f26faf041dc9f203aed15110acecabc09f98a612ff8f",
+      "teamsNew.price": "528d0a752e04ac9a923c23950efc51541e348e704645107a2cdec49ca86ca723",
       "teamsNew.invite": "8caa939a811754ad72f19e7390498ee9e48368810bf0697b7ead376b15204367",
       "teamsNew.gotIt": "5ad3dbd1242a4cea217e8b68a9fd2c8187f2c337258279193f6d9a31a9f1a69c",
       "teamsNew.start": "94e695b0490232da2c6136013e0ecbe008c106a01554d526428690d3ab7df5fb",
@@ -145040,7 +145162,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -145660,7 +145788,7 @@
       "teamsNew.sharedBot": "5f471653fe41bbc7a7aa2b31e50e80ce760de84ff106fa74898906c54c8c941e",
       "teamsNew.files": "49c6fe5360358960d2d456e59df8dec8b917f08ea6efecc63ebcc3b6d0db3e1e",
       "teamsNew.private": "b6f66354a0516e30718d27fcbb0a803b1c1c52f258af075df1670743151a09ea",
-      "teamsNew.price": "9fe15e4106510af9edc7f26faf041dc9f203aed15110acecabc09f98a612ff8f",
+      "teamsNew.price": "528d0a752e04ac9a923c23950efc51541e348e704645107a2cdec49ca86ca723",
       "teamsNew.invite": "8caa939a811754ad72f19e7390498ee9e48368810bf0697b7ead376b15204367",
       "teamsNew.gotIt": "5ad3dbd1242a4cea217e8b68a9fd2c8187f2c337258279193f6d9a31a9f1a69c",
       "teamsNew.start": "94e695b0490232da2c6136013e0ecbe008c106a01554d526428690d3ab7df5fb",
@@ -158111,7 +158239,13 @@
       "placeMove.line.failed": "de2b294476fe9987fe613efe1a4fa3eae8b7171db53e29490db079e2cffca0ae",
       "placeMove.cancel": "34813111198796ba03d4c093318869e9055cbeaf318e6d1dc061d49b52688ed7",
       "placeMove.open": "4a9c1ff6f7d7b6527c649646f4987c8844393b55721fde90e38348b6a5746b70",
-      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307"
+      "placeMove.movedOne": "2ab59926c44e2374c7e4a6ae90c0912d8ebf23b9364a0e268518310efdc4c307",
+      "routines.accounts.mail": "7415999fad556be395ad96bc5ed7abcee777386fecdb18b03c1b6bdcaca4fe45",
+      "routines.accounts.outlook": "3f9efec15391a2ecdce033cab33fb4314ca4069d750dfa854c91e9af2cbc0f3d",
+      "routines.accounts.calendar": "f95c45ab04dacd2318996d6e5983c26b98532d9ae4af4ab7daf374f065b350a7",
+      "routines.accounts.automatic": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",
+      "routines.accounts.unavailable": "80ee04102ad6fa7ecfb247f5127b6903f31bd866f931382a5b83d66894919de4",
+      "routines.accounts.help": "f46130bafae7edb816dc6a28ffd640696616fe8b4afa675915557cc3cc5733bc"
     }
   }
 }

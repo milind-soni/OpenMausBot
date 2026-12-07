@@ -997,3 +997,4 @@ export async function toolkitCard(cfg: AppConfig, slug: string): Promise<Toolkit
 }
 
 export const CURATED_SLUGS = CURATED.map((c) => c.slug);
+export const CURATED_APPS = CURATED.map(({ slug, label }) => ({ slug, label }));

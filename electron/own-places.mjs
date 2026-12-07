@@ -194,11 +194,13 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
       if (tunnel !== "up") return failing();
     }
     const server = serverRequests(entry, fetchImpl), get = (route) => server.request("GET", route, { timeoutMs: TIMEOUT_MS }).then(answered);
+    // Who answers there, asked with no sign-in: this window's goes only to the server pinned for that entry.
     let session, described;
-    try { [session, described] = await Promise.all([get("/api/auth/session"), get("/.well-known/openmausbot/environment")]); } catch { return failing(); }
+    try { described = await fetchImpl(`${entry.origin}/.well-known/openmausbot/environment`, { redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" } }).then(answered); } catch { return failing(); }
     const environmentId = described.ok && typeof described.body?.environmentId === "string" && ENVIRONMENT_ID.test(described.body.environmentId) ? described.body.environmentId : null;
     if (!environmentId) return failing();
     if (environmentId === self || (pin && environmentId !== pin)) return { drop: true };
+    try { session = await get("/api/auth/session"); } catch { return failing(); }
     if (refused(session.status)) return pin && last ? stay("signed-out") : { skip: true };
     if (!session.ok) return failing();
     // Through an ssh tunnel a request without this window's sign-in can be answered as the server's own loopback: that
@@ -285,6 +287,18 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
   return {
     on,
     look,
+    /** Asks every place now, outside the minute's pacing, after any read under way: a bot was just made at one. */
+    async again() {
+      if (!on() || !self) return;
+      sameScope();
+      load();
+      if (reading) await reading;
+      askedAt = now();
+      const mine = epoch;
+      const work = readAll().catch((error) => log(`own places: ${error?.message ?? error}`)).finally(() => { if (mine === epoch && reading === work) reading = null; });
+      reading = work;
+      await work;
+    },
     /** The places as a page draws them, in the saved order; null while off. Never an address or a saved entry's id. */
     places() {
       if (!on() || !self) return null;

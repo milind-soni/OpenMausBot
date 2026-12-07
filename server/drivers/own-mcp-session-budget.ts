@@ -4,6 +4,7 @@
 // that share: a browser engine listing more than the estimate here only cuts its own. The agents list is sized exactly;
 // the others by the catalogs their endpoints serve (email and phone show fewer when the bot may use fewer, and
 // agent-browser's own list replaces the browser catalog).
+import { withScriptTool } from "../browser/script-tool.ts";
 import { TOOL_LIST as BROWSER_TOOLS } from "../browser/tools.ts";
 import { CLOUD_COMPUTER_TOOLS } from "../cloud-computer-tools.ts";
 import { DATA_TOOLS } from "../data/tools.ts";
@@ -19,8 +20,11 @@ import { ownMcpOverHttp, type AcpMcpServer } from "./turn-mcp.ts";
 
 type OwnKind = "agents" | HarnessMcpKind;
 
+/** The browser's list as its endpoint serves it: the engine's tools and the script tool the router adds. */
+export const BROWSER_CATALOG = (withScriptTool({ tools: BROWSER_TOOLS }, true) as { tools: ListedTool[] }).tools;
+
 const CATALOGS: Record<HarnessMcpKind, readonly ListedTool[]> = {
-  browser: BROWSER_TOOLS, data: DATA_TOOLS as readonly ListedTool[], computer: CLOUD_COMPUTER_TOOLS as readonly ListedTool[],
+  browser: BROWSER_CATALOG, data: DATA_TOOLS as readonly ListedTool[], computer: CLOUD_COMPUTER_TOOLS as readonly ListedTool[],
   email: EMAIL_TOOLS as readonly ListedTool[], device: PHONE_TOOLS as readonly ListedTool[],
 };
 

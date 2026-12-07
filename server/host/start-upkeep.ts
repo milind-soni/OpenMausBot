@@ -53,13 +53,17 @@ export function startUpkeep(deps: StartUpkeepDeps): void {
   function* workspaceCandidates() {
     for (const bot of deps.bots()) {
       for (const task of bot.tasks ?? []) {
+        const botId = bot.id, threadId = task.threadId;
+        const current = () => deps.bots().find((one) => one.id === botId)?.tasks?.find((one) => one.threadId === threadId);
         yield {
-          botId: bot.id,
-          threadId: task.threadId,
-          lastActiveAt: Math.max(task.updatedAt ?? task.createdAt ?? 0, task.closedBy?.at ?? 0, task.archivedAt ?? 0),
-          unread: task.unread === true,
-          busy: deps.busy(bot.id, task.threadId),
-          openDirectHandoff: deps.openDirectHandoff(task.threadId),
+          botId,
+          threadId,
+          // The same workspace can wake while its walk yields or a previous folder is being removed.
+          // Model changes replace task objects; a task no longer registered is not this sweep's to remove.
+          get lastActiveAt() { const latest = current(); return latest ? Math.max(latest.updatedAt ?? latest.createdAt ?? 0, latest.closedBy?.at ?? 0, latest.archivedAt ?? 0) : Infinity; },
+          get unread() { return current()?.unread === true; },
+          get busy() { return deps.busy(botId, threadId); },
+          get openDirectHandoff() { return deps.openDirectHandoff(threadId); },
         };
       }
     }
