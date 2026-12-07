@@ -790,8 +790,8 @@ const MARKDOWN_COMPONENTS: Components = {
   ul({ node, children }: BlockProps) {
     return <ul dir={blockDirection(node)} className="list-disc space-y-1 ps-5">{children}</ul>;
   },
-  ol({ node, children }: BlockProps) {
-    return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5">{children}</ol>;
+  ol({ node, children, start }: BlockProps & { start?: number }) {
+    return <ol dir={blockDirection(node)} className="list-decimal space-y-1 ps-5" start={start}>{children}</ol>;
   },
   h1({ node, children }: BlockProps) {
     return <div dir={blockDirection(node)} className="md-heading mt-3 text-[20px] font-semibold leading-[26px] tracking-[-0.01em]">{children}</div>;

@@ -63,6 +63,14 @@ export function pingWasWarm(read: number, write: number): boolean {
   return read > 0 && write < MAX_WRITE_RATIO * read;
 }
 
+/** A warm ping forks its own session, so a turn in another thread of the same bot does not make this thread busy. */
+export function keepWarmBusy(
+  target: KeepWarmTarget,
+  busy: { thread: (botId: string, threadId: string) => boolean; group: (threadId: string) => boolean },
+): boolean {
+  return busy.thread(target.botId, target.threadId) || busy.group(target.threadId);
+}
+
 export function createCacheKeepWarm(deps: KeepWarmDeps) {
   const windows = new Map<string, Window>();
   const lastPing = new Map<string, { target: KeepWarmTarget; ping: NonNullable<KeepWarmStatus["last"]> }>();

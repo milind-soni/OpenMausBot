@@ -23,7 +23,7 @@ class FakeApiError extends Error {
 }
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
-vi.mock("@/lib/app-links", () => ({ openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
+vi.mock("@/lib/app-links", async (actual) => ({ ...await actual<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
 vi.mock("@/lib/app-preview", () => ({ openAppPreview: (preview: unknown) => { fixture.previews.push(preview); }, closeAppPreview: () => {}, useAppPreview: () => null }));
 
 const { chatFor, PublishedAppsPage } = await import("./PublishedAppsPage");
