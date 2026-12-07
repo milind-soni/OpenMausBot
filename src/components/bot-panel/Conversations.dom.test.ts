@@ -222,6 +222,7 @@ describe("a bot's conversations in its panel", () => {
     expect(row("launch").querySelector("[data-thread-status] time")).not.toBeNull();
     page(research({ tasks: tasks.map((task) => task.threadId === "launch" ? { ...task, activity: "waiting-on-you" as const } : task) }));
     expect(row("launch").querySelector("[data-thread-status]")!.textContent).toBe("Waiting");
+    expect(row("launch").textContent!.match(/Waiting/g)).toHaveLength(1);
   });
 
   it("marks the bot's main thread on the page with the same star as the sidebar's thread list, and no other row", () => {

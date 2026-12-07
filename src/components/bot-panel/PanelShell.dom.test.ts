@@ -104,6 +104,7 @@ afterEach(() => {
   window.removeEventListener("keydown", onWindowKey);
   flushSync(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   // A link without a page lands where its section does, so no test sees another's page.
   openBotSettings(vi.fn(), "overview");
 });
