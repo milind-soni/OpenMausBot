@@ -2,7 +2,8 @@ import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { utils, write } from "xlsx";
 import { assertOfficeZipFits, assertOfficeZipInflates, clampSheetRange, SHEET_MAX_CELLS, SHEET_MAX_COLUMNS, zipExpandedSize } from "./office-limits";
-import { readWorkbook, type SheetData } from "./workbook";
+import { readWorkbook } from "./workbook";
+import type { SheetData } from "./xlsx-sheets";
 
 function workbook(rows: number): Uint8Array {
   const book = utils.book_new();
