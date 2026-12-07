@@ -1,10 +1,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { scoreCue, type CueCase } from "./score.ts";
+import { median, scoreCue, type CueCase } from "./score.ts";
 
 const cases = JSON.parse(readFileSync(new URL("cases.json", import.meta.url), "utf8")) as CueCase[];
 
 describe("tool cue cases", () => {
+  it("reports the median of an even count as the mean of its two middle values", () => {
+    expect(median([30, 10])).toBe(20);
+    expect(median([3, 1, 2])).toBe(2);
+    expect(median([])).toBe(0);
+  });
+
   it("has a request and a near-miss for every cued tool, none naming its tool, each with a reason", () => {
     const cues = new Set(cases.map((item) => item.cue).filter(Boolean));
     for (const cue of cues) {

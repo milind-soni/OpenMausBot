@@ -53,3 +53,10 @@ export function scoreCue(testCase: Pick<CueCase, "cue" | "use" | "says">, turn: 
   const pass = finished && (testCase.use ? landed && right && !file && !(draws && table) : !used && !cued && !(draws && drew));
   return { pass, used, table, file, finished };
 }
+
+/** The middle value, or the mean of the two middle values when there is an even number; 0 for none. */
+export function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const half = Math.floor(sorted.length / 2);
+  return !sorted.length ? 0 : sorted.length % 2 ? sorted[half]! : (sorted[half - 1]! + sorted[half]!) / 2;
+}

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { loadLiveInstance } from "../live/run-live.ts";
 import { spawnLiveServer } from "../live/live-server.ts";
 import { bareToolName } from "../tool-choice/score.ts";
-import { scoreCue, type CueCase, type CueScore } from "./score.ts";
+import { median, scoreCue, type CueCase, type CueScore } from "./score.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -97,8 +97,7 @@ async function main(): Promise<void> {
   const firsts = rows.filter((row) => !row.id.includes("#"));
   const count = (pick: (row: Row) => boolean) => `${firsts.filter((row) => pick(row) && row.score.pass).length}/${firsts.filter(pick).length}`;
   const asked = firsts.filter((row) => row.use);
-  const middle = (values: number[]) => values.length ? [...values].sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)] : 0;
-  console.log(`requests: tool calls median ${middle(asked.map((row) => row.calls.length))}, highest ${Math.max(0, ...asked.map((row) => row.calls.length))}; seconds median ${middle(asked.map((row) => row.seconds))}, highest ${Math.max(0, ...asked.map((row) => row.seconds))}`);
+  console.log(`requests: tool calls median ${median(asked.map((row) => row.calls.length))}, highest ${Math.max(0, ...asked.map((row) => row.calls.length))}; seconds median ${median(asked.map((row) => row.seconds))}, highest ${Math.max(0, ...asked.map((row) => row.seconds))}`);
   console.log(`requests ${count((row) => row.use)}, near-misses ${count((row) => !row.use)}, $${rows.reduce((sum, row) => sum + row.costUsd, 0).toFixed(4)}`);
   const out = argument("--out");
   if (out) {
