@@ -5,6 +5,14 @@ image:
   tag: latest
   pullPolicy: IfNotPresent
 
+# -- Labels added to every rendered resource. Merged with the standard
+# openmausbot.labels helper. Existing labels are preserved.
+commonLabels: {}
+
+# -- Annotations added to every rendered resource. Existing annotations are
+# preserved.
+commonAnnotations: {}
+
 # -- Public HTTPS origin for pairing links and webhook URLs. Must be an
 # https:// URL without a path, query string or fragment. Required.
 publicURL: ""

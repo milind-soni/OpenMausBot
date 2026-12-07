@@ -15,6 +15,7 @@ app.kubernetes.io/name: {{ include "openmausbot.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{- define "openmausbot.selectorLabels" -}}
@@ -58,6 +59,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- define "openmausbot.hostFromPublicURL" -}}
 {{- .Values.publicURL | trimPrefix "https://" | trimSuffix "/" -}}
 {{- end -}}
+
+{{- define "openmausbot.commonLabels" -}}
+{{- merge (include "openmausbot.labels" . | fromYaml) .Values.commonLabels | toYaml }}
+{{- end }}
+
+{{- define "openmausbot.commonAnnotations" -}}
+{{- .Values.commonAnnotations | toYaml }}
+{{- end }}
 
 {{- define "openmausbot.validateComputerProvider" -}}
 {{- if .Values.computerProvider.enabled -}}

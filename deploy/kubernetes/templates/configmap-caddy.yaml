@@ -3,7 +3,11 @@ kind: ConfigMap
 metadata:
   name: {{ include "openmausbot.fullname" . }}-caddy
   labels:
-    {{- include "openmausbot.labels" . | nindent 4 }}
+    {{- include "openmausbot.commonLabels" . | nindent 4 }}
+  {{- with include "openmausbot.commonAnnotations" . | fromYaml }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 data:
   Caddyfile: |
     :8080 {
