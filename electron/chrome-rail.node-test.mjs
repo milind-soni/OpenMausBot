@@ -161,7 +161,7 @@ test("the rail's foot: only the rail's own page asks the page beside to open one
   for (const event of [{ sender: w.page, senderFrame: w.page.mainFrame }, { sender: view.webContents, senderFrame: { id: "an-iframe" } }, { sender: other, senderFrame: other.mainFrame }, {}]) {
     assert.throws(() => w.handlers.get("rail:act")(event, "plan"), /only available to the window's rail/);
   }
-  assert.throws(() => fromRail("rail:act", "javascript:alert(1)"), /opens only plan, announcements, shortcuts, about/);
+  assert.throws(() => fromRail("rail:act", "javascript:alert(1)"), /opens only team-map, plan, announcements, shortcuts, about/);
   fromRail("rail:act", "plan");
   fromRail("rail:act", "announcements");
   assert.deepEqual(w.page.acts, ["plan", "announcements"]);
@@ -311,7 +311,7 @@ test("main's own wiring: the choice is this desktop's, and the pages hear the ra
     path: { join: (...parts) => parts.join("/") }, __dirname: "/app", slog: () => {}, desktopCompanionRendererArguments: () => [],
     app: { isPackaged: true, getVersion: () => "0.1.133" }, desktopRemoteAccess: null, rendererOrigin: () => "http://127.0.0.1:8799", serverReady: true,
     railList: () => [{ id: "local" }, { id: "home" }], desktopPrefs: { railHidden: () => kept.hidden, setRailHidden: (hidden) => { kept.hidden = hidden; } },
-    rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) } });
+    rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, placesTogether: { railCovered: () => false } });
   const chromeRail = vm.runInContext(`${main.slice(start, end)}chromeRail.install(ipcMain); chromeRail`, context);
   const { win, page } = appWindow();
   chromeRail.attach(win);

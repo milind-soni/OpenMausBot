@@ -29,7 +29,7 @@ link from the avatar editor opens it in Simple mode too). Choose:
 - **Images per reply**: the most images a bot may create in one turn (1–10,
   default 4). Images still being made count, so parallel calls cannot pass it.
   Images an engine makes with its own tool count toward the same limit.
-- **A day's images**: bots make at most 50 images a day on one installation,
+- **A day's images**: bots make at most 100 images a day on one installation,
   counted on disk so a restart does not reset it, starting again at local
   midnight. There is no setting for it. Avatars made in Settings are not
   counted; images an engine makes with its own tool are.

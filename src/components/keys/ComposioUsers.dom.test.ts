@@ -63,7 +63,7 @@ describe("the Composio users row under the key", () => {
     const select = host.querySelector<HTMLSelectElement>("[data-composio-users-pick] select")!;
     expect([...select.options].map((option) => option.textContent)).toEqual(["Apps: 2 · default", "Apps: 1 · pg-test-1"]);
     expect(text()).toContain("Your Composio account already has connected apps. Use them here:");
-    expect(text()).toContain("gmail, slack");
+    expect(text()).toContain("Gmail, Slack");
 
     fx.api.mockResolvedValueOnce({
       available: true, current: { userId: "default", apps: ["gmail", "slack"], accounts: 2, overCap: [], foreign: true },
@@ -73,7 +73,7 @@ describe("the Composio users row under the key", () => {
     await settle();
     expect(fx.api).toHaveBeenLastCalledWith("/api/connectors/composio-users", { method: "POST", body: JSON.stringify({ userId: "default" }) });
     expect(host.querySelector("[data-composio-users-current]")!.textContent).toContain("Using the apps already connected in your Composio account (2)");
-    expect(host.querySelector("[data-composio-users-current]")!.textContent).toContain("gmail, slack · default");
+    expect(host.querySelector("[data-composio-users-current]")!.textContent).toContain("Gmail, Slack · default");
     expect(host.querySelector("[data-composio-users-back]")).not.toBeNull();
     expect(fx.dispatch).not.toHaveBeenCalled();
   });
@@ -103,7 +103,7 @@ describe("the Composio users row under the key", () => {
   it("says when an app has more accounts than can be used", async () => {
     fx.api.mockResolvedValueOnce({ available: true, current: { userId: "default", apps: ["gmail"], accounts: 12, overCap: ["gmail"], foreign: true }, others: [], truncated: false });
     await render();
-    expect(host.querySelector("[data-composio-users-cap]")!.textContent).toBe("gmail: more than 10 accounts each. Only 10 per app can be used here.");
+    expect(host.querySelector("[data-composio-users-cap]")!.textContent).toBe("Gmail: more than 10 accounts each. Only 10 per app can be used here.");
   });
 
   it("shows nothing with the managed service, on a shared server, or for someone the route refuses", async () => {
@@ -116,5 +116,62 @@ describe("the Composio users row under the key", () => {
     fx.api.mockRejectedValueOnce(new Error("forbidden"));
     await render();
     expect(host.innerHTML).toBe("");
+  });
+
+  it("says a personal key is in use, with the For You apps by name, and that project apps are kept apart", async () => {
+    fx.config = { composio: { configured: true, mode: "self-hosted", last4: "abcd", personal: { orgName: "Acme" } } };
+    fx.api.mockImplementation(async (path: string) => path.endsWith("/organizations")
+      ? { organizations: [{ id: "org_acme", name: "Acme" }], current: "org_acme" }
+      : { available: true, current: { userId: "cu_me", apps: ["github", "googlecalendar"], accounts: 2, overCap: [], foreign: true }, others: [], truncated: false, unattributed: false, choose: false, personal: { orgName: "Acme" } });
+    await render();
+    const row = host.querySelector("[data-composio-personal]")!.textContent;
+    expect(row).toContain("In use: your personal key, with your Composio For You apps in Acme, as on composio.dev (2)");
+    expect(row).toContain("GitHub, Google Calendar");
+    expect(row).toContain("Apps in a Composio project are kept apart");
+    expect(host.querySelector("[data-composio-organization]")).toBeNull();
+    expect(host.querySelector("[data-composio-project-in-use]")).toBeNull();
+  });
+
+  it("asks which organization while a personal key has several and none of its own, and uses the one chosen", async () => {
+    fx.config = { composio: { configured: true, mode: "unavailable", last4: "abcd", personal: { orgName: "", choose: true } } };
+    fx.api.mockImplementation(async (path: string, init?: { method?: string }) => path.endsWith("/organizations")
+      ? { organizations: [{ id: "org_home", name: "Home" }, { id: "org_work", name: "Work" }], current: init?.method === "POST" ? "org_home" : null }
+      : {});
+    await render();
+    expect(text()).toContain("Your personal key belongs to several Composio organizations");
+    flushSync(() => host.querySelector<HTMLButtonElement>("[data-composio-organization-use]")!.click());
+    await settle();
+    expect(fx.api).toHaveBeenCalledWith("/api/connectors/composio-users/organizations", { method: "POST", body: JSON.stringify({ orgId: "org_home" }) });
+    expect(fx.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "configStatus" }));
+  });
+
+  it("says a held personal key is not used, and asks Composio nothing", async () => {
+    fx.config = { composio: { configured: false, mode: "unavailable", last4: "abcd", personal: { orgName: "Acme", held: true } } };
+    await render();
+    expect(host.querySelector("[data-composio-personal-held]")!.textContent).toContain("saved but not used: several people use this computer");
+    expect(fx.api).not.toHaveBeenCalled();
+  });
+
+  it("says a project key is in use", async () => {
+    fx.api.mockResolvedValueOnce({ available: true, current: ownUser, others: [], truncated: false });
+    await render();
+    expect(host.querySelector("[data-composio-project-in-use]")!.textContent).toContain("In use: a project key");
+  });
+
+  it("shows why the organizations could not be read, and reads them again on Try again", async () => {
+    fx.config = { composio: { configured: true, mode: "unavailable", last4: "abcd", personal: { orgName: "", choose: true } } };
+    let fail = true;
+    fx.api.mockImplementation(async () => {
+      if (fail) throw new Error("Composio did not accept this personal key");
+      return { organizations: [{ id: "org_home", name: "Home" }, { id: "org_work", name: "Work" }], current: null };
+    });
+    await render();
+    expect(host.querySelector("[data-composio-organizations-failed]")!.textContent).toContain("Couldn't read your Composio organizations: Composio did not accept this personal key");
+    expect(host.querySelector("[data-composio-organization]")).toBeNull();
+    fail = false;
+    flushSync(() => host.querySelector<HTMLButtonElement>("[data-composio-organizations-retry]")!.click());
+    await settle();
+    expect(host.querySelector("[data-composio-organizations-failed]")).toBeNull();
+    expect(host.querySelector("[data-composio-organization]")).not.toBeNull();
   });
 });

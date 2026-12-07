@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import { applyDroidLocalAuthEnv, DroidAgentDriver, ensureDroidInjectModel } from "./acp/droid.ts";
+import { ensureGrokInjectSlug, GrokAgentDriver } from "./acp/grok.ts";
 import { applyKimiLocalModelEnv, ensureKimiInjectAlias, KimiAgentDriver } from "./acp/kimi.ts";
 import { ensureOpenCodeInjectModel } from "./acp/opencode-go.ts";
 
@@ -482,6 +484,74 @@ describe("codexLocalProviderArgs", () => {
     expect(rendered).not.toContain("model_providers.ollama.base_url");
     expect(rendered).not.toContain("model_providers.lmstudio.base_url");
     expect(env.OPENMAUSBOT_LOCAL_UNSLOTH_API_KEY).toBe("unsloth-secret");
+  });
+});
+
+describe("ensureGrokInjectSlug", () => {
+  it("writes a config block the first time and reuses it after", () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-grok-inject-"));
+    scratchDirs.push(home);
+    mkdirSync(join(home, ".grok"), { recursive: true });
+    writeFileSync(join(home, ".grok", "config.toml"), "[cli]\nchannel = \"alpha\"\n");
+    const first = ensureGrokInjectSlug("omlx::GLM-5.2-fp8", { HOME: home });
+    const again = ensureGrokInjectSlug("omlx::GLM-5.2-fp8", { HOME: home });
+    expect(first).toBe(again);
+    const text = readFileSync(join(home, ".grok", "config.toml"), "utf8");
+    expect(text).toContain(`model = "GLM-5.2-fp8"`);
+    expect(text).toContain(`base_url = "http://127.0.0.1:8080/v1"`);
+  });
+
+  it("writes the resolved Unsloth credential instead of a placeholder", () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-grok-unsloth-"));
+    scratchDirs.push(home);
+    mkdirSync(join(home, ".grok"), { recursive: true });
+    ensureGrokInjectSlug("unsloth::local-model", {
+      HOME: home,
+      UNSLOTH_STUDIO_AUTH_TOKEN: "unsloth-secret",
+    });
+    const text = readFileSync(join(home, ".grok", "config.toml"), "utf8");
+    expect(text).toContain(`api_key = "unsloth-secret"`);
+  });
+
+  it("puts the resolved oMLX slug after agent on the Grok child argv", async () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-grok-argv-"));
+    scratchDirs.push(home);
+    mkdirSync(join(home, ".grok"), { recursive: true });
+    const dump = join(home, "dump.json");
+    const instance = await GrokAgentDriver.create({
+      instanceId: "grok-omlx-argv",
+      displayName: "Grok",
+      environment: { HOME: home, USERPROFILE: home, FAKE_ACP_DUMP: dump },
+      enabled: true,
+      config: { cli: FAKE_ACP, fullAuto: false },
+    });
+    const recorder = recordEvents(instance.adapter);
+    try {
+      await instance.adapter.sendTurn({
+        threadId: "t-omlx",
+        text: "hi",
+        model: "omlx::GLM-5.2-fp8",
+      });
+      await recorder.until((e) => e.type === "turn.completed");
+      const argv = JSON.parse(readFileSync(dump, "utf8")).argv as string[];
+      const agent = argv.indexOf("agent");
+      const modelFlag = argv.indexOf("-m");
+      expect(agent).toBeGreaterThan(-1);
+      expect(modelFlag).toBeGreaterThan(agent);
+      expect(argv.indexOf("stdio")).toBeGreaterThan(modelFlag);
+      expect(argv[modelFlag + 1]).toBe("omlx-glm-5.2-fp8");
+      const configCalls = JSON.parse(readFileSync(`${dump}.config.json`, "utf8")) as Array<{
+        method: string;
+        params: { modelId?: string };
+      }>;
+      expect(configCalls).toContainEqual({
+        method: "session/set_model",
+        params: { sessionId: "fake-acp-session", modelId: "omlx-glm-5.2-fp8" },
+      });
+      expect(readFileSync(join(home, ".grok", "config.toml"), "utf8")).toContain(`model = "GLM-5.2-fp8"`);
+    } finally {
+      await instance.dispose();
+    }
   });
 });
 
@@ -1062,6 +1132,41 @@ describe("ensureHermesInjectProvider", () => {
     expect(text).not.toContain("nested: keep-sibling-not-this");
     expect(text).not.toContain("http://old");
     expect(text.match(/^  omlx:$/gm)?.length).toBe(1);
+  });
+
+  it("registers Ollama inside providers when another section has an ollama key", () => {
+    const home = mkdtempSync(join(tmpdir(), "omb-hermes-provider-scope-"));
+    scratchDirs.push(home);
+    const path = join(home, "config.yaml");
+    writeFileSync(
+      path,
+      [
+        "model:",
+        "  provider: custom",
+        "  default: qwen-64k",
+        "  base_url: http://localhost:11434/v1",
+        "other:",
+        "  ollama:",
+        "    value: keep",
+        "providers:",
+        "  sibling:",
+        "    base_url: http://example.invalid/v1",
+        "",
+      ].join("\n"),
+    );
+    const env = { HERMES_HOME: home };
+    const native = ensureHermesInjectProvider("ollama::qwen-64k:latest", env);
+    expect(native).toBe("custom:ollama:qwen-64k:latest");
+    const text = readFileSync(path, "utf8");
+    expect(ensureHermesInjectProvider("ollama::qwen-64k:latest", env)).toBe(native);
+    expect(readFileSync(path, "utf8")).toBe(text);
+    expect(parseYaml(text)).toMatchObject({
+      other: { ollama: { value: "keep" } },
+      providers: {
+        sibling: { base_url: "http://example.invalid/v1" },
+        ollama: { base_url: "http://127.0.0.1:11434/v1" },
+      },
+    });
   });
 });
 

@@ -10,7 +10,9 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { createComputerSharing, ownServerSession } from "./computer-sharing.mjs";
+import { placeKey } from "./bot-link-address.mjs";
 import { createLendingIndicator } from "./lending-indicator.mjs";
+import { createLinkCommandsFact } from "./link-commands-fact.mjs";
 import { installServerLending } from "./server-lending.mjs";
 import { ownServerRefusal } from "./own-server-refusal.mjs";
 import { cloudPageSenderAllowed } from "./cloud-home.mjs";
@@ -218,6 +220,26 @@ test("Pause holds a server of the person's own as it holds Clouds, across restar
   assert.equal(server.disconnects.length, 1, "nothing even dials it while paused");
   await mac.sharing.resume();
   await until(() => server.connects.length === 2, "Resume to lend again");
+});
+
+test("a server of their own that is lent the terminal may run commands for work it sends over the link; one that is not, or lending paused, may not", async t => {
+  const server = selfHosted();
+  const mac = await desktop(t, server);
+  const posted = [];
+  const fact = createLinkCommandsFact({ server: () => ({ postMessage: message => posted.push(message) }), log: () => {} });
+  await mac.sharing.lendOwn(garage, { folders: [], terminal: false, computer: true });
+  assert.equal("serverCommands" in mac.summaries.at(-1), false, "lending the screen lends no commands");
+  fact.observe(mac.summaries.at(-1));
+  assert.deepEqual(posted.at(-1), { type: "openmausbot:link-commands", on: false });
+  await mac.sharing.lendOwn(garage, { folders: [], terminal: true, computer: true });
+  assert.deepEqual(mac.summaries.at(-1).serverCommands, [server.environmentId], "named by the identity it was proven as, never by its address");
+  assert.equal(mac.summaries.at(-1).terminal, false, "the Clouds' switch is not this server's");
+  fact.observe(mac.summaries.at(-1));
+  assert.deepEqual(posted.at(-1), { type: "openmausbot:link-commands", on: false, places: { cloud: false, [`s${placeKey(server.environmentId)}`]: true } });
+  mac.sharing.pause();
+  assert.equal("serverCommands" in mac.summaries.at(-1), false, "paused lends nothing");
+  fact.observe(mac.summaries.at(-1));
+  assert.deepEqual(posted.at(-1), { type: "openmausbot:link-commands", on: false });
 });
 
 test("the menu-bar item keeps its Clouds' terminal switch only while a Cloud is signed in here", () => {
