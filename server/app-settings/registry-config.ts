@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 
+import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts.ts";
 import { IMAGE_COMPLEXITIES, IMAGE_PROVIDERS } from "../../shared/image-generation.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { DEFAULT_WINDOW_MINUTES } from "../cache-keepwarm.ts";
@@ -11,6 +12,7 @@ import { botsTowardLimit } from "../../shared/bot-limit.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { CONFIG_PATCH_FIELDS as F, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../config.ts";
 import { DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls, MIN_MAX_TURN_TOOL_CALLS, TEAMMATE_SKILLS_MODES, teammateSkillsMode } from "../config-switches.ts";
+import { deciderConfigSchema } from "../decider/config.ts";
 import { display, withoutKeys, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
 
 /** Security: what a bot or card reads of a section never carries a key, token, secret or password field. */
@@ -27,7 +29,7 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
   const cfg = deps.cfg;
   /** A setting saved with PUT /api/config; `says` is the applied card's line, else it shows before → after. */
   const section = <V,>(spec: { id: string; label: string; help: string; where: Where; synonyms: string[]; value: z.ZodType<V>; allowed: string;
-    current(): unknown; patch(value: V): Record<string, unknown>; says?(value: V): string; read?(): string }) => writable({
+    current(value?: V): unknown; patch(value: V): Record<string, unknown>; says?(value: V): string; read?(): string }) => writable({
     id: spec.id, label: spec.label, help: spec.help, where: spec.where, synonyms: spec.synonyms, value: spec.value, allowed: spec.allowed,
     current: spec.current, read: spec.read ?? (() => display(visible(spec.current()))), write: (value: V) => deps.saveConfig(spec.patch(value)),
     ...(spec.says ? { describe: (value: V) => ({ change: spec.says!(value) }) } : {}),
@@ -58,9 +60,15 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       id: "ai.routing", label: "Decision and extraction", help: "The small model that decides who answers in rooms and sorts the inbox (Jev, OpenRouter or the person's custom endpoint). Its keys, and a custom endpoint's address, are set only in Settings.", where: "routing",
       synonyms: ["decision", "extraction", "routing", "who answers", "jev", "openrouter", "workers ai", "cloudflare", "custom endpoint", "system one"],
       // Security: a custom endpoint's address is where its key goes, so only the person sets it.
-      value: nonEmpty(withoutKeys(F.decider.unwrap().omit({ key: true, openrouterKey: true, workersAiToken: true, customKey: true, customBaseUrl: true }).strict())),
-      allowed: '{"enabled"?,"provider"?:"jev"|"openrouter"|"custom"|"off","openrouterModel"?,"openrouterApi"?:"chat"|"decisions","customModel"?,"customApi"?:"systemone"|"decisions"|"chat","jobs"?:{"roomRouting"?,"inboxTriage"?},"workersAiAccountId"?, addresses?}',
-      current: () => cfg().decider ?? {}, patch: (decider) => ({ decider }),
+      value: nonEmpty(withoutKeys(deciderConfigSchema.omit({ key: true, openrouterKey: true, workersAiToken: true, customKey: true, customBaseUrl: true }).strict())),
+      allowed: `{"enabled"?,"provider"?:"jev"|"openrouter"|"custom"|"off","openrouterModel"?,"openrouterApi"?:"chat"|"decisions","customModel"?,"customApi"?:"systemone"|"decisions"|"chat","jobs"?:{"roomRouting"?,"inboxTriage"?},"timeouts"?:{"roomRoutingMs"?,"turnEffortMs"?},"workersAiAccountId"?, addresses?}. Each timeout is a whole number from ${MIN_DECIDER_TIMEOUT_MS} to ${MAX_DECIDER_TIMEOUT_MS} milliseconds.`,
+      current: (change) => {
+        const decider = cfg().decider ?? {};
+        if (!change?.timeouts) return decider;
+        const restore = { timeouts: decider.timeouts ?? {}, replaceTimeouts: true };
+        return Object.keys(change).length === 1 ? restore : { ...decider, ...restore };
+      },
+      patch: (decider) => ({ decider }),
       says: (decider) => `Decision and extraction: ${fields(decider)}. Decisions send conversation text to the chosen provider, off this computer`,
     }),
     section({

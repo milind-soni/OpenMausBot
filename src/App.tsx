@@ -63,6 +63,8 @@ import { CloudHowTo } from "@/components/CloudHowTo";
 import { DesktopCapabilitiesProvider, useCaptionChrome, useDesktopCapabilities, WindowDragStrip, windowFramed } from "@/components/DesktopCapabilities";
 import { WindowCaptionButtons } from "@/components/WindowCaptionButtons";
 import { WindowFrameBar } from "@/components/WindowFrameBar";
+import { sidebarCorner } from "@/components/SidebarSimpleTop";
+import { useSidebarDensity } from "@/lib/sidebar-preferences";
 import { cn } from "@/lib/cn";
 import { cloudIntentDue, cloudIntentShown, useCloudIntent } from "@/lib/cloud-intent";
 import { CloudSetup } from "@/components/CloudSetup";
@@ -239,6 +241,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const panelOpen = anySidePanel(sidePanels);
   // On a phone, back closes the open list or side panel, and from a chat picked in the list goes back to the list.
   const phoneLayout = useMediaQuery(PHONE_LAYOUT, false);
+  const sidebarDensity = useSidebarDensity();
   const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
   const appPreview = useAppPreview();
   const filePreview = useFilePreview();
@@ -453,6 +456,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const framed = windowFramed(capabilities);
   // The sidebar is on screen, so its update button is too. In Simple that button is the one; the top bar leaves its own out.
   const sidebarShown = !calendarFocus && (sidebarInline || drawerOpen);
+  const railInSidebar = sidebarShown && sidebarCorner({ framed, advanced, phone: phoneLayout, icons: collapseSidebar || sidebarDensity === "icons" });
   const strips = <>
     <UpdateBanner sidebarIndicator={framed || sidebarShown} />
     <CloudAsleepStrip />
@@ -464,7 +468,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   </>;
   return (
     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
-      <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
+      <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} railInSidebar={railInSidebar} />
       <BotLimitPopup />
       <LazyConversationShareDialogs />
       <LazyPublishTemplateHost />

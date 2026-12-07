@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
@@ -5,14 +7,16 @@ import { DATA_DIR, type AppConfig } from "../config.ts";
 import * as probeModule from "../mcp-probe.ts";
 import { McpOAuthManager } from "../mcp-oauth.ts";
 import { listMcpServers, type StoredMcpServer } from "../mcp-registry.ts";
+import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
+import { startFakeOAuth } from "../testing/fake-oauth-server.ts";
 import { createMcpConfig } from "./mcp-config.ts";
 import type { TeamConnectionsHost } from "./team-connections-host.ts";
 
 const remote = (url = "https://data.example.com/mcp"): StoredMcpServer => ({ type: "http", url, headers: {}, enabled: false }) as StoredMcpServer;
 
-function fixture(options: { refuse?: (name: string) => string | undefined; personal?: string[]; keys?: Parameters<typeof createMcpConfig>[0]["keys"] } = {}) {
+function fixture(options: { refuse?: (name: string) => string | undefined; personal?: string[]; keys?: Parameters<typeof createMcpConfig>[0]["keys"]; mcpOAuth?: McpOAuthManager } = {}) {
   const cfg: Pick<AppConfig, "mcpServers" | "postiz"> = { mcpServers: {} };
-  const mcpOAuth = new McpOAuthManager({ file: join(DATA_DIR, "mcp-config-oauth.json") });
+  const mcpOAuth = options.mcpOAuth ?? new McpOAuthManager({ file: join(DATA_DIR, "mcp-config-oauth.json") });
   const forget = vi.spyOn(mcpOAuth, "forget");
   const changed = vi.fn();
   let busy = false;
@@ -170,6 +174,66 @@ describe("shared MCP config", () => {
     expect(forget).not.toHaveBeenCalled();
     config.replace("warehouse", remote("https://elsewhere.example.com/mcp"));
     expect(forget).toHaveBeenCalledWith("warehouse");
+  });
+});
+
+describe("Test of a signed-in MCP server that refuses the access token it was sent", () => {
+  async function signedIn(options: { rejectRefresh?: boolean; refuseEveryToken?: boolean } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "mcp-config-refused-"));
+    const oauth = await startFakeOAuth({ rejectRefresh: options.rejectRefresh });
+    const mcp = await startFakeHttpMcp({ acceptBearer: (header) => !options.refuseEveryToken && oauth.isValid(header), wwwAuthenticate: oauth.challenge });
+    const mcpOAuth = new McpOAuthManager({ file: join(dir, "mcp-oauth.json") });
+    const started = await mcpOAuth.start("granola", mcp.url);
+    await fetch(started.authorizationUrl!, { redirect: "follow" });
+    await vi.waitFor(() => expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in"));
+    const record = mcpOAuth.signInRecord("granola", mcp.url)!;
+    await fetch(`${oauth.issuer}/revoke`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: record.tokens!.access, client_id: record.clientId! }) });
+    expect(oauth.isValid(`Bearer ${record.tokens!.access}`)).toBe(false);
+    const { cfg, config } = fixture({ mcpOAuth });
+    cfg.mcpServers = { granola: { ...remote(mcp.url), enabled: true } };
+    const test = async () => {
+      const result = await config.test("granola", { signal: AbortSignal.timeout(10_000), person: () => null });
+      return "body" in result ? result.body as { ok: boolean; auth?: string } : null;
+    };
+    const close = async () => { mcpOAuth.dispose(); await mcp.close(); await oauth.close(); rmSync(dir, { recursive: true, force: true }); };
+    return { oauth, mcp, mcpOAuth, test, close };
+  }
+
+  it("refreshes the sign-in and passes when the refresh token still works", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn();
+    try {
+      expect(await test()).toMatchObject({ ok: true });
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
+    } finally { await close(); }
+  });
+
+  it("keeps the sign-in another Test renewed while this one was refused", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn();
+    try {
+      const results = await Promise.all([test(), test()]);
+      expect(results.some((result) => result?.ok)).toBe(true);
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
+    } finally { await close(); }
+  });
+
+  it("ends the sign-in when the refresh is refused", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn({ rejectRefresh: true });
+    try {
+      expect(await test()).toMatchObject({ ok: false, auth: "required" });
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("needs-sign-in");
+    } finally { await close(); }
+  });
+
+  it("ends the sign-in when the server refuses the renewed token too", async () => {
+    const { oauth, mcp, mcpOAuth, test, close } = await signedIn({ refuseEveryToken: true });
+    try {
+      expect(await test()).toMatchObject({ ok: false, auth: "required" });
+      expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("needs-sign-in");
+    } finally { await close(); }
   });
 });
 
