@@ -10,9 +10,10 @@ import { scheduleLabel } from "@/lib/schedule-label";
 import type { Bot } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { RoutineEditor } from "../RoutinesPage";
+import { RoutineList } from "../routines/RoutineList";
 import type { useBotSettingsDerived } from "../bot-settings/useBotSettingsDerived";
 import type { SimplePageId } from "./page-registry";
-import { BotSwitch, labelIconButtonCls, ListHeading, NoteRow, panelCardSurfaceCls, RowIcon, rowCls, RowText, ShowMoreRow } from "./rows";
+import { BotSwitch, labelIconButtonCls, ListHeading, NoteRow, panelCardSurfaceCls, RowIcon, rowCls, ShowMoreRow } from "./rows";
 
 const ROUTINES_SHOWN = 3;
 
@@ -26,27 +27,6 @@ function BotRoutineEditor({ bot, editing, onClose }: { bot: Bot; editing: Editin
 function useToggleRoutine() {
   const dispatch = useStoreDispatch();
   return (routine: Routine) => dispatch({ type: "updateRoutine", routineId: routine.id, patch: { enabled: !routine.enabled } });
-}
-
-function RoutineRows({ bot, routines, onEdit }: { bot: Bot; routines: readonly Routine[]; onEdit: (routine: Routine) => void }) {
-  const toggle = useToggleRoutine();
-  return routines.map((routine) => (
-    <div key={routine.id} data-panel-routine={routine.id} className={cn(rowCls, "min-h-0 py-2")}>
-      <button type="button" onClick={() => onEdit(routine)} className="-my-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-[8px] py-1 text-start">
-        <RowIcon icon={Clock} />
-        <RowText
-          title={<span className="block truncate">{routine.name}</span>}
-          hint={<>
-            <span className="block truncate">{scheduleLabel(routine.schedule)}</span>
-            {!!routine.failureStreak && <span className="block text-danger">{t("routines.failureStreak", { count: routine.failureStreak })}</span>}
-          </>}
-        />
-      </button>
-      {routineFinished(routine)
-        ? <span className="shrink-0 text-[12px] text-ink-tertiary">{routineScheduleState(routine)}</span>
-        : <BotSwitch color={bot.color} checked={routine.enabled} aria-label={t("routines.toggle", { name: routine.name })} onClick={() => toggle(routine)} />}
-    </div>
-  ));
 }
 
 function RoutinesSurface({ children }: { children: ReactNode }) {
@@ -118,19 +98,28 @@ export function RoutinesPage({ bot, derived, adding = false, onAdding }: {
   adding?: boolean;
   onAdding?: (open: boolean) => void;
 }) {
-  const state = useStoreSelector((s) => ({ config: s.config, routinesLoadState: s.routinesLoadState }), sameFields);
+  const state = useStoreSelector((s) => ({ config: s.config, routineRuns: s.routineRuns, routinesLoadState: s.routinesLoadState }), sameFields), dispatch = useStoreDispatch();
+  const toggle = useToggleRoutine();
   const routines = derived.botRoutines;
   const [editing, setEditing] = useState<Editing>(null);
   const loading = state.routinesLoadState === "loading" && routines.length === 0;
+  const failed = state.routinesLoadState === "error" || Boolean(state.config?.routinesUnreadable);
   return (
     <>
-      <RoutinesSurface>
-        {state.routinesLoadState === "error" && <NoteRow tone="warn">{t("routines.loadError")}</NoteRow>}
-        {state.config?.routinesUnreadable && <NoteRow tone="warn">{t("routines.unreadable")}</NoteRow>}
-        {loading ? <NoteRow>{t("routines.loading")}</NoteRow>
-          : routines.length === 0 ? <NoteRow>{t("botPanel.routines.emptyHint")}</NoteRow>
-          : <RoutineRows bot={bot} routines={routines} onEdit={setEditing} />}
-      </RoutinesSurface>
+      {routines.length === 0 && !loading && !failed
+        ? <RoutinesSurface><NoteRow>{t("botPanel.routines.emptyHint")}</NoteRow></RoutinesSurface>
+        : <RoutineList
+            routines={[...routines]}
+            runs={state.routineRuns}
+            pausedBots={state.config?.pausedBots}
+            heldBots={state.config?.heldBots}
+            loading={loading}
+            error={state.routinesLoadState === "error"}
+            unreadable={state.config?.routinesUnreadable}
+            onOpen={setEditing}
+            onLogs={(routine) => dispatch({ type: "showRoutines", section: "logs", botId: bot.id, routineId: routine.id })}
+            onToggle={toggle}
+          />}
       <p className="mx-1 text-[13px] leading-normal text-ink-secondary">{t("botPanel.routines.ask", { name: bot.name })}</p>
       <BotRoutineEditor bot={bot} editing={adding ? "new" : editing} onClose={() => { setEditing(null); onAdding?.(false); }} />
     </>
