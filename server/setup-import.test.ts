@@ -495,8 +495,8 @@ describe("bringing skills in", () => {
     for (const bot of [first, second]) expect(importedSkillsFor(bot, new Set()).map((skill) => skill.name)).toEqual(["clean"]);
     const listed = Object.fromEntries(importedSkillListings(first, new Set()).map((skill) => [skill.name, skill]));
     expect(listed.flagged).toMatchObject({ enabled: false });
-    expect(listed.flagged!.warnings.join(" ")).toMatch(/pipes a download straight into a shell.*invisible Unicode/);
-    expect(listed["script-only"]!.warnings).toEqual([expect.stringMatching(/^scripts\/go\.sh: pipes a download straight into a shell/)]);
+    expect(listed.flagged!.warnings.join(" ")).toMatch(/curl-pipe-sh.*invisible-unicode/);
+    expect(listed["script-only"]!.warnings).toEqual(["scripts/go.sh:curl-pipe-sh"]);
     // Read and switched on for one bot: only that bot, and only for the files that person read.
     expect(setImportedSkillEnabled(first, "flagged", true)).toMatchObject({ enabled: true });
     expect(importedSkillsFor(first, new Set()).map((skill) => skill.name)).toEqual(["clean", "flagged"]);

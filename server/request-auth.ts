@@ -335,6 +335,11 @@ export function clearSessionCookie(name: string): string {
   return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
+/** One Skill Burger's name segment, as `shared/skill-md.ts` defines it. */
+const SKILL_BURGER_NAME = "[a-z0-9]+(?:-[a-z0-9]+)*";
+const SKILL_BURGER_NAME_PATH = new RegExp(`^/api/skill-burgers/${SKILL_BURGER_NAME}$`);
+const SKILL_BURGER_PATHS_PATH = new RegExp(`^/api/skill-burgers/${SKILL_BURGER_NAME}/paths$`);
+
 /** What a `client` session may do. Default deny: a new route is admin-only until listed here. */
 export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: RegExp; feature?: "sharedComputers" }> = [
   { methods: ["GET"], path: /^\/api\/auth\/session$/ },
@@ -411,6 +416,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/active-branch$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/compact$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/start-fresh$/ },
+  { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/skill-review$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/context$/ },
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/helper-followup$/ }, // MausBot's own person only: see mayFollowUp
   { methods: ["POST"], path: /^\/api\/bots\/[\w-]+\/interrupt$/ },
@@ -574,8 +580,11 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/slack\/team\/bots$/ },
   // Skill Burgers: the routes check who may change which (a bot's own: its editors; every chat: an admin).
   { methods: ["GET", "POST"], path: /^\/api\/skill-burgers$/ },
-  { methods: ["GET", "PATCH", "DELETE"], path: /^\/api\/skill-burgers\/[^/]+$/ },
-  { methods: ["POST"], path: /^\/api\/skill-burgers\/[^/]+\/paths$/ },
+  // A name is lowercase letters, digits and single hyphens (shared/skill-md.ts). This path is still percent-encoded while
+  // the handler decodes it, so a rule spelled [^/]+ would let %2F stand for the separator that opens /paths, /fix and
+  // /runs to a client session.
+  { methods: ["GET", "PATCH", "DELETE"], path: SKILL_BURGER_NAME_PATH },
+  { methods: ["POST"], path: SKILL_BURGER_PATHS_PATH },
   { methods: ["POST"], path: /^\/api\/skill-burger-summary$/ },
   { methods: ["POST"], path: /^\/api\/slack\/team\/messages(?:\/[0-9a-f-]{36}\/stop)?$/ },
   // GitHub sign-in: a Team Cloud member's own only; anywhere else the handler takes the owner or an admin alone and never

@@ -203,12 +203,15 @@ describe("thinking shimmer box", () => {
     expect(copy).toContain("content: attr(data-text) / \"\"");
   });
 
-  it("moves the sheen by transform alone, in steps, so a turn does not redraw the page every display frame", () => {
+  it("sweeps the sheen smoothly by transform alone, on promoted layers, so the compositor runs it", () => {
     for (const name of ["sheen-band", "sheen-letters"]) {
-      const frames = css.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? "";
+      const frames = css.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\r?\\n\\}`))?.[1] ?? "";
       const properties = [...frames.matchAll(/([a-z-]+):/g)].map((match) => match[1]);
       expect(new Set(properties)).toEqual(new Set(["transform", "animation-timing-function"]));
-      expect(frames).toMatch(/steps\(\d+/);
+      expect(frames).not.toMatch(/steps\(/);
+    }
+    for (const layer of [/\.thinking-sheen > span \{[^}]*\}/, /\.thinking-sheen > span::before \{[^}]*\}/]) {
+      expect(css.match(layer)?.[0]).toContain("will-change: transform");
     }
   });
 
@@ -237,5 +240,34 @@ describe("TurnPresence arriving", () => {
     act(() => root.render(createElement(Probe, { visible: true })));
     expect(atCommit[0]).toBe(true);
     expect(host.querySelector(".turn-mascot-out")).toBeNull();
+  });
+});
+
+describe("TurnPresence's room", () => {
+  const tail = () => host.querySelector<HTMLElement>("[data-turn-tail]");
+
+  it("keeps the line's room while it is gone, in the same place and size, so nothing moves as it comes and goes", () => {
+    render({ visible: false, simple: true, reserve: true, className: "-mt-3" });
+    expect(host.querySelector(".turn-presence")).toBeNull();
+    expect(tail()!.getAttribute("aria-hidden")).toBe("true");
+    expect([...tail()!.classList]).toEqual(expect.arrayContaining(["h-9", "-mt-3"]));
+    expect(tail()!.childElementCount).toBe(0);
+
+    render({ visible: true, simple: true, reserve: true, className: "-mt-3" });
+    expect(tail()).toBeNull();
+    const line = host.querySelector<HTMLElement>(".turn-presence")!;
+    expect(line.classList).toContain("-mt-3");
+    expect(line.firstElementChild!.classList, "the line is as tall as the room it takes").toContain("h-9");
+
+    render({ visible: false, simple: true, reserve: true, className: "-mt-3" });
+    expect(host.querySelector(".turn-presence"), "fading out, it still holds the room").not.toBeNull();
+    act(() => void vi.advanceTimersByTime(300));
+    expect(host.querySelector(".turn-presence")).toBeNull();
+    expect([...tail()!.classList]).toEqual(expect.arrayContaining(["h-9", "-mt-3"]));
+  });
+
+  it("leaves nothing behind unless asked to keep its room", () => {
+    render({ visible: false });
+    expect(host.innerHTML).toBe("");
   });
 });

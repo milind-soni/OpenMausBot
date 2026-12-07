@@ -4,15 +4,17 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, r
 import { basename, dirname, join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { readDepartmentSkills } from "./department-skills.ts";
 import { skillFolderDigest } from "./skill-folder.ts";
 import {
   installLibrarySkill,
   libraryArchiveDirectory,
+  libraryGrantFor,
   librarySkillDirectory,
-  librarySkillOptOuts,
   listLibrarySkills,
   readSkillLibraryIndex,
   skillsLibraryRoot,
+  type LibraryBot,
   type SkillLibraryEntry,
 } from "./skill-library.ts";
 import {
@@ -341,19 +343,16 @@ function adoptSkillDirectory(source: string, skillsRoot: string, name: string): 
 
 /** Puts back the copies a switched-off library would otherwise hide: archived ones, then approved ones the bot has. */
 export function restoreBotSkillsFromLibrary(
-  bot: { id: string; assignedSkills?: readonly string[] },
+  bot: LibraryBot & { assignedSkills?: readonly string[] },
   root: string = skillsLibraryRoot(),
   archivedOnly = false,
 ): SkillsRollbackReport {
   const outcomes: SkillRestoreOutcome[] = [];
   const index = readSkillLibraryIndex(root);
-  const optedOut = librarySkillOptOuts(bot.id);
+  const grant = libraryGrantFor(bot, bot.assignedSkills ?? [], { departments: readDepartmentSkills(root) });
   const skillsRoot = join(workspaceDir(bot.id), "skills");
   const pending = new Set(readPendingAssignments(root)[bot.id] ?? []);
-  const wanted = (name: string) =>
-    bot.assignedSkills?.includes(name) === true ||
-    pending.has(name) ||
-    (index[name]?.everyBot === true && !optedOut.has(name));
+  const wanted = (name: string) => pending.has(name) || grant({ name, everyBot: index[name]?.everyBot }) !== null;
   const skip = (name: string, detail: string) => outcomes.push({ botId: bot.id, name, outcome: "skipped", detail });
   const restore = (name: string, source: string, entry: SkillManifestEntry) => {
     const target = adoptSkillDirectory(source, skillsRoot, name);

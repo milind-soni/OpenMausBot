@@ -158,6 +158,18 @@ linuxBox("the box's egress gate", () => {
     expect(BOX_EGRESS_RULES.allowed("10.0.0.1", 443)).toBe(false);
   });
 
+  it("routes and checks a CONNECT host as the address a resolver would reach, as the plain-HTTP path does", async () => {
+    const routed: string[] = [], resolved: string[] = [];
+    const opened = await gate({ upstream: (target) => { routed.push(target.host); return null; }, resolve: async (host) => { resolved.push(host); return []; } });
+    for (const target of ["10.10.010.5:443", "0x0a.10.10.5:443", "10.10.10.05:443", "10.10.10.5.:443", "SnipeIT.Corp:443", "[::1]:443"]) {
+      expect((await connectVia(opened.socketPath, target)).status, target).toBe("502");
+    }
+    expect(routed).toEqual(["10.10.8.5", "10.10.10.5", "10.10.10.5", "10.10.10.5", "snipeit.corp", "::1"]);
+    expect(resolved).toEqual(routed);
+    for (const target of ["a/b.corp:443", "user@snipeit.corp:443", "10.10.10.256:443"]) expect((await connectVia(opened.socketPath, target)).status, target).toBe("400");
+    expect(routed).toHaveLength(6);
+  });
+
   it("refuses a CONNECT it cannot parse and a non-absolute request", async () => {
     const opened = await gate();
     expect((await connectVia(opened.socketPath, "no-port")).status).toBe("400");

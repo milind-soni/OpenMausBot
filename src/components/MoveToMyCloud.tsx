@@ -10,6 +10,7 @@ import { t } from "@/lib/i18n";
 import { useListedOnMyCloud } from "@/lib/place-rows";
 import type { Bot } from "@/state/store";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { MovedRow, useMoveBack } from "./MoveBack";
 import { useMoveChanges } from "./MoveChanges";
 import { NotNowButton, PRIMARY_BUTTON } from "./NoticeCard";
 
@@ -149,19 +150,24 @@ export function useMoveToMyCloud() {
   };
 }
 
-/** The one row the bots that moved to My Cloud leave in the sidebar: however many there are, it opens My Cloud. */
+/** The one row the bots that moved to My Cloud leave in the sidebar: however many there are, it opens My Cloud; its menu
+ * brings each back to this computer. */
 export function MovedToMyCloudRow({ bots }: { bots: readonly Bot[] }) {
   // With the one list on, a bot that moved and that My Cloud's rows already list (it keeps its id there) is not said twice.
   const listed = useListedOnMyCloud();
+  const back = useMoveBack();
   const moved = bots.filter((bot) => bot.movedTo?.state === "moved" && bot.movedTo.team.id === MY_CLOUD_TEAM && !listed.has(bot.id));
   if (!moved.length) return null;
   const page = bridge();
   return <div className="flex flex-col px-2 pb-1">
-    <button type="button" data-moved-to-my-cloud={moved.length} disabled={!page?.openMyCloud} onClick={() => { void page?.openMyCloud?.().catch(() => {}); }}
-      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-ink-secondary enabled:hover:bg-menu-hover enabled:hover:text-ink">
-      <ArrowRightLeft size={14} aria-hidden="true" className="shrink-0" />
-      <span className="truncate" dir="auto">{moved.length === 1 ? t("cloudSend.botMove.movedOne", { bot: moved[0]!.name }) : t("cloudSend.botMove.movedMany", { count: moved.length })}</span>
-    </button>
+    <MovedRow back={back} bots={moved}>
+      <button type="button" data-moved-to-my-cloud={moved.length} disabled={!page?.openMyCloud} onClick={() => { void page?.openMyCloud?.().catch(() => {}); }}
+        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-ink-secondary enabled:hover:bg-menu-hover enabled:hover:text-ink">
+        <ArrowRightLeft size={14} aria-hidden="true" className="shrink-0" />
+        <span className="truncate" dir="auto">{moved.length === 1 ? t("cloudSend.botMove.movedOne", { bot: moved[0]!.name }) : t("cloudSend.botMove.movedMany", { count: moved.length })}</span>
+      </button>
+    </MovedRow>
+    {back.dialog}
   </div>;
 }
 

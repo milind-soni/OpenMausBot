@@ -324,12 +324,13 @@ export function createBotMoves(deps: BotMovesDeps) {
       set(botId, undefined, { hidden: held.archived ?? false });
       return { arrived: facts };
     },
-    /** My Cloud ended: a bot that moved there is here again as it was when it went, its automations left off. */
-    back(botId: string): { released: true } | { refused: string } {
+    /** My Cloud ended: a bot that moved there is here again as it was when it went, its automations left off. Only a line
+     * that names the place that ended (`team`): one that went on elsewhere since lives there. */
+    back(botId: string, team: Team): { released: true } | { refused: string } {
       const bot = deps.store.bot(botId);
       const held = movedOf(bot);
       if (!bot || !held) return { released: true };
-      if (!personalTeam(held.team.id)) return { refused: botMoveRefusal(bot)! };
+      if (!personalTeam(held.team.id) || held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       // A try to bring it back that stopped left the newer side's fields on its line: command servers it did not use here
       // before stay off.
       if (guarded) switchOffServers(bot, newCommandServers(bot, held.had));

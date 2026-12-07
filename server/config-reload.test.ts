@@ -1,9 +1,12 @@
+import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { type BoxBroker } from "./bot-box/box.ts";
+import { brokerRemoteMcp, forgetBrokeredMcp } from "./bot-box/broker-mcp.ts";
 import { DATA_DIR, engineLaunches, instanceConfigs, loadConfig, type AppConfig } from "./config.ts";
-import { jsonErrorMessage, jsonErrorOffset, reloadConfig, RESTART_SECTIONS } from "./config-reload.ts";
+import { formatConfigReloadLog, installConfigReloadSignal, jsonErrorMessage, jsonErrorOffset, reloadConfig, RESTART_SECTIONS } from "./config-reload.ts";
 
 const FILE = join(DATA_DIR, "config.json");
 const SECRET = "sk-test-do-not-show-9f2c";
@@ -112,5 +115,166 @@ describe("jsonErrorOffset", () => {
     expect(jsonErrorOffset('{"a":1,}')).toBe(7);
     expect(jsonErrorOffset("[1 2]")).toBe(3);
     expect(jsonErrorMessage('{\n  "a": 1\n  "b": 2\n}')).toBe("config.json line 3, column 3: unexpected quote (a comma before it may be missing)");
+  });
+});
+
+describe("installConfigReloadSignal and formatConfigReloadLog", () => {
+  it("formats summaries cleanly without leaking secrets", () => {
+    expect(formatConfigReloadLog({ ok: true, applied: ["everyBotRules"], restart: [] })).toBe("config: reloaded (applied everyBotRules)");
+    expect(formatConfigReloadLog({ ok: true, applied: [], restart: ["instances"] })).toBe("config: reloaded (restart required for instances)");
+    expect(formatConfigReloadLog({ ok: true, applied: ["rooms"], restart: ["instances", "signIn"] })).toBe("config: reloaded (applied rooms; restart required for instances, signIn)");
+    expect(formatConfigReloadLog({ ok: true, applied: [], restart: [] })).toBe("config: reload found no changes");
+    expect(formatConfigReloadLog({ ok: false, code: "json", error: "config.json line 2, column 3: unexpected quote" })).toBe(
+      "config: reload ignored (json: config.json line 2, column 3: unexpected quote); keeping the last working settings",
+    );
+    const schemaLog = formatConfigReloadLog({ ok: false, code: "schema", error: `openaiCompat.headers.Authorization: invalid placeholder {${SECRET}}` });
+    expect(schemaLog).toBe("config: reload ignored (schema: config.json schema validation failed); keeping the last working settings");
+    expect(schemaLog).not.toContain(SECRET);
+    expect(formatConfigReloadLog({ ok: false, code: "missing", error: "There is no config.json on this computer yet." })).toBe(
+      "config: reload ignored (missing: config.json missing); keeping the last working settings",
+    );
+    expect(formatConfigReloadLog({ ok: false, code: "unreadable", error: `EACCES: ${SECRET}` })).toBe(
+      "config: reload ignored (unreadable: config.json unreadable); keeping the last working settings",
+    );
+  });
+
+  it("reloads config.json on SIGHUP on POSIX, skips restart-only/broken files, and unregisters cleanly", () => {
+    write({ everyBotRules: "Be brief." });
+    const cfg = loadConfig();
+    const signals = new EventEmitter();
+    const logs: string[] = [];
+    let changedCalls = 0;
+    const dispose = installConfigReloadSignal({
+      cfg,
+      file: FILE,
+      load: loadConfig,
+      engines: (config) => engineLaunches(instanceConfigs(config)),
+      changed: () => { changedCalls += 1; },
+      log: (line) => logs.push(line),
+      platform: "linux",
+      signals: signals as unknown as NodeJS.Process,
+    });
+    expect(signals.listenerCount("SIGHUP")).toBe(1);
+
+    write({ everyBotRules: "Be concise.", rooms: { turnTimeoutMinutes: 15 } });
+    signals.emit("SIGHUP");
+    expect(cfg.everyBotRules).toBe("Be concise.");
+    expect(cfg.rooms?.turnTimeoutMinutes).toBe(15);
+    expect(changedCalls).toBe(1);
+    expect(logs.at(-1)).toBe("config: reloaded (applied everyBotRules, rooms)");
+
+    // No-op reload leaves changed() uncalled.
+    signals.emit("SIGHUP");
+    expect(changedCalls).toBe(1);
+    expect(logs.at(-1)).toBe("config: reload found no changes");
+
+    // Restart-only section changes log what needs a restart without calling changed().
+    write({ everyBotRules: "Be concise.", rooms: { turnTimeoutMinutes: 15 }, instances: { claude: { driver: "claude", enabled: true } } });
+    signals.emit("SIGHUP");
+    expect(changedCalls).toBe(1);
+    expect(logs.at(-1)).toBe("config: reloaded (restart required for instances)");
+
+    // Schema validation error uses fixed safe text without leaking credential-bearing values (e.g. header placeholders).
+    write({ everyBotRules: "Be concise.", rooms: { turnTimeoutMinutes: 15 }, openaiCompat: { customHeaders: { Authorization: `{${SECRET}}` } } });
+    signals.emit("SIGHUP");
+    expect(changedCalls).toBe(1);
+    expect(logs.at(-1)).toBe("config: reload ignored (schema: config.json schema validation failed); keeping the last working settings");
+    expect(logs.at(-1)).not.toContain(SECRET);
+
+    // Invalid JSON keeps the last working settings and never leaks secrets.
+    write(`{"anthropic": {"key": "${SECRET}"}\n "everyBotRules": "oops"}`);
+    signals.emit("SIGHUP");
+    expect(changedCalls).toBe(1);
+    expect(cfg.everyBotRules).toBe("Be concise.");
+    expect(logs.at(-1)).toContain("config: reload ignored (json:");
+    expect(logs.at(-1)).not.toContain(SECRET);
+
+    dispose();
+    expect(signals.listenerCount("SIGHUP")).toBe(0);
+  });
+
+  it("catches errors thrown by listeners and registers nothing on win32", () => {
+    write({ everyBotRules: "Initial." });
+    const cfg = loadConfig();
+    const signals = new EventEmitter();
+    const logs: string[] = [];
+    const disposeWin = installConfigReloadSignal({
+      cfg, file: FILE, load: loadConfig, engines: () => ({}), changed: () => {}, platform: "win32", signals: signals as unknown as NodeJS.Process,
+    });
+    expect(signals.listenerCount("SIGHUP")).toBe(0);
+    disposeWin();
+
+    const dispose = installConfigReloadSignal({
+      cfg,
+      file: FILE,
+      load: loadConfig,
+      engines: () => ({}),
+      changed: () => { throw new Error(`boom: ${SECRET}`); },
+      log: (line) => logs.push(line),
+      platform: "linux",
+      signals: signals as unknown as NodeJS.Process,
+    });
+    write({ everyBotRules: "Updated." });
+    expect(() => signals.emit("SIGHUP")).not.toThrow();
+    expect(logs.at(-1)).toBe("config: reload failed (Error)");
+    expect(logs.at(-1)).not.toContain(SECRET);
+    dispose();
+  });
+
+  it("revokes brokered MCP grants when reload changes or removes a server, including via SIGHUP", () => {
+    const notion = { type: "http" as const, url: "https://mcp.notion.example/mcp", headers: { Authorization: `Bearer ${SECRET}` } };
+    const extra = { type: "http" as const, url: "https://mcp.other.example/mcp", headers: { Authorization: "Bearer other" } };
+    write({ mcpServers: { notion } });
+    const cfg = loadConfig();
+    const revoked: string[] = [];
+    const liveTokens = new Set<string>();
+    let seq = 0;
+    const broker = {
+      port: 18080,
+      mintForThread: () => {
+        const token = `omb_t0_test_${++seq}`;
+        liveTokens.add(token);
+        return { token };
+      },
+      touchThread: () => 0,
+      revoke: (token: string) => {
+        revoked.push(token);
+        return liveTokens.delete(token);
+      },
+      revokeThread: () => 0,
+      lookup: (token: string) => ({ ok: liveTokens.has(token) }),
+    } as unknown as BoxBroker;
+    try {
+      brokerRemoteMcp({ notion }, { botId: "b1", threadId: "t1" }, broker);
+      expect(liveTokens.size).toBe(1);
+
+      // Unrelated edits and adding another server keep the unchanged server's grant alive.
+      write({ everyBotRules: "Be concise.", mcpServers: { notion, extra } });
+      expect(reload(cfg)).toEqual({ ok: true, applied: ["everyBotRules", "mcpServers"], restart: [] });
+      expect(revoked).toEqual([]);
+
+      // Grant-neutral edits (such as resultBudget) apply without revoking the active token.
+      write({ everyBotRules: "Be concise.", mcpServers: { notion: { ...notion, resultBudget: 8000 }, extra } });
+      expect(reload(cfg)).toEqual({ ok: true, applied: ["mcpServers"], restart: [] });
+      expect(revoked).toEqual([]);
+
+      // Rotating headers revokes the old token.
+      write({ everyBotRules: "Be concise.", mcpServers: { notion: { ...notion, headers: { Authorization: "Bearer rotated" } }, extra } });
+      expect(reload(cfg)).toEqual({ ok: true, applied: ["mcpServers"], restart: [] });
+      expect(revoked).toEqual(["omb_t0_test_1"]);
+
+      // Re-minting then removing via SIGHUP also revokes the grant.
+      brokerRemoteMcp({ notion: { ...notion, headers: { Authorization: "Bearer rotated" } } }, { botId: "b1", threadId: "t1" }, broker);
+      const signals = new EventEmitter();
+      const dispose = installConfigReloadSignal({
+        cfg, file: FILE, load: loadConfig, engines: () => ({}), changed: () => {}, log: () => {}, platform: "linux", signals: signals as unknown as NodeJS.Process,
+      });
+      write({ everyBotRules: "Be concise.", mcpServers: { extra } });
+      signals.emit("SIGHUP");
+      expect(revoked).toEqual(["omb_t0_test_1", "omb_t0_test_2"]);
+      dispose();
+    } finally {
+      forgetBrokeredMcp();
+    }
   });
 });
