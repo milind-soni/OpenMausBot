@@ -48,7 +48,7 @@ export async function runBridged(argv: readonly string[]): Promise<number> {
   for (const server of servers) server.unref();
   if (relay) dialRelay(relay);
   // Inherited stdout/stderr would share one open file description with this process, and Node marks its own stdout and
-  // stderr non-blocking as soon as it writes to them, so the engine's large writes would fail with EAGAIN.
+  // stderr non-blocking once it uses them, so the engine's large writes would fail with EAGAIN.
   const child = spawn(command[0]!, command.slice(1), { stdio: ["inherit", "pipe", "pipe"] });
   child.stdout.pipe(process.stdout, { end: false });
   child.stderr.pipe(process.stderr, { end: false });
