@@ -11,15 +11,46 @@ export const BUNDLED_MODEL_MANIFEST: ModelManifestData = parsedBundle.manifest;
 export function engineCatalogFrom(manifest: ModelManifestData, engine: ManifestEngine): ModelCatalog | null {
   const section = manifest.engines[engine];
   if (!section) return null;
+  const current = section.models.filter((model) => model.status === "current");
+  const older = olderModelIds(current.map((model) => model.id), section.default);
   return {
     default: section.default,
-    options: section.models.filter((model) => model.status === "current").map((model) => ({
+    options: current.map((model) => ({
       id: model.id,
       label: model.name,
+      ...(older.has(model.id) ? { older: true as const } : {}),
       ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
       ...(model.variants?.length ? { variants: model.variants } : {}),
     })),
   };
+}
+
+/** A model's line is its id without the version numbers ("claude-opus-5-5[1m]" -> "claude-opus[1m]", version 5.5). */
+function modelLine(id: string): { line: string; version: number[] } | null {
+  const suffix = /\[[^\]]*\]$/.exec(id)?.[0] ?? "";
+  const parts = id.slice(0, id.length - suffix.length).split(/[-.]/);
+  const version = parts.filter((part) => /^\d+$/.test(part)).map(Number);
+  if (version.length === 0) return null;
+  return { line: parts.filter((part) => !/^\d+$/.test(part)).join("-") + suffix, version };
+}
+
+function newerVersion(a: readonly number[], b: readonly number[]): boolean {
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
+
+/** Models with a newer model in the same line; the engine's default is never one of them. */
+export function olderModelIds(ids: readonly string[], defaultId: string): Set<string> {
+  const lines = ids.map((id) => ({ id, parsed: modelLine(id) }));
+  const older = new Set<string>();
+  for (const { id, parsed } of lines) {
+    if (!parsed || id === defaultId) continue;
+    if (lines.some((other) => other.parsed?.line === parsed.line && newerVersion(other.parsed.version, parsed.version))) older.add(id);
+  }
+  return older;
 }
 
 export function bundledEngineCatalog(engine: ManifestEngine): ModelCatalog {

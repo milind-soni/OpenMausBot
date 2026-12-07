@@ -581,6 +581,8 @@ export interface ModelCatalog {
     orgBlocked?: true;
     /** The installed CLI is too old for this model: the version it needs. */
     needsCliUpdate?: string;
+    /** A newer model of the same line exists: the picker leaves it out of its suggested models. */
+    older?: true;
     local?: LocalModelFacts;
   }>;
 }

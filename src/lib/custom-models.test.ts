@@ -45,6 +45,13 @@ describe("suggestedModels", () => {
     expect(suggestedModels(options, "b", "f", 4).map((option) => option.id)).toEqual(["f", "b", "a", "c"]);
   });
 
+  it("leaves older models to the full list unless one is in use or the default", () => {
+    const options: Array<{ id: string; older?: true }> = [{ id: "a-2" }, { id: "a-1", older: true }, { id: "b-2" }, { id: "b-1", older: true }, { id: "c" }];
+    expect(suggestedModels(options, "b-2", undefined, 4).map((option) => option.id)).toEqual(["b-2", "a-2", "c"]);
+    expect(suggestedModels(options, "b-2", "a-1", 4).map((option) => option.id)).toEqual(["a-1", "b-2", "a-2", "c"]);
+    expect(suggestedModels(options, "b-1", undefined, 4).map((option) => option.id)).toEqual(["b-1", "a-2", "b-2", "c"]);
+  });
+
   it("does not duplicate a current default", () => {
     const options = ["a", "b", "c"].map((id) => ({ id }));
     expect(suggestedModels(options, "b", "b", 3).map((option) => option.id)).toEqual(["b", "a", "c"]);

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { BUNDLED_MODEL_MANIFEST, engineCatalogFrom } from "./bundled.ts";
+import { BUNDLED_MODEL_MANIFEST, engineCatalogFrom, olderModelIds } from "./bundled.ts";
 import {
   MANIFEST_DISABLE_ENV,
   MANIFEST_ON_DEMAND_TTL_MS,
@@ -261,6 +261,20 @@ describe("the picker list", () => {
     const claude = engineCatalogFrom(BUNDLED_MODEL_MANIFEST, "claude")!;
     expect(claude.default).toBe("claude-sonnet-5-5");
     expect(BUNDLED_MODEL_MANIFEST.engines.claude.models.find((model) => model.id === claude.default)?.minCliVersion).toBeUndefined();
+  });
+
+  it("marks a model older when a newer one of the same line is listed", () => {
+    const older = (engine: "claude" | "grok" | "cursor" | "kimi") =>
+      engineCatalogFrom(BUNDLED_MODEL_MANIFEST, engine)!.options.filter((option) => option.older).map((option) => option.id);
+    expect(older("claude")).toEqual(["claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"]);
+    expect(older("grok")).toEqual(["grok-4.6", "grok-4.5"]);
+    expect(older("cursor")).toEqual([]);
+    expect(older("kimi")).toEqual([]);
+  });
+
+  it("never marks the default older, and a context-size variant is its own line", () => {
+    expect([...olderModelIds(["m-2", "m-1", "m-1[1m]"], "m-1")]).toEqual([]);
+    expect([...olderModelIds(["m-2", "m-1-5", "m-1-5[1m]", "m-1"], "m-2")]).toEqual(["m-1-5", "m-1"]);
   });
 });
 

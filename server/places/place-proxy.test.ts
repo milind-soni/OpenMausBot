@@ -670,6 +670,7 @@ describe("the model of a conversation opened in place", () => {
         models: { default: "opus", options: [
           { id: "opus", label: "Claude Opus", effortLevels: ["low", "high", "bogus"], local: { size: 1 }, pricing: { input: 1 } },
           { id: "sonnet", label: "Claude Sonnet", provider: "Anthropic", variants: [{ id: "fast", label: "Fast", secret: "x" }] },
+          { id: "sonnet-old", label: "Claude Sonnet Old", older: true },
           { id: "blocked", label: "Blocked", orgBlocked: true },
         ] },
         capabilities: { effortLevels: ["low", "medium", "high"], computerMcp: true, images: true },
@@ -694,6 +695,7 @@ describe("the model of a conversation opened in place", () => {
       models: { default: "opus", options: [
         { id: "opus", label: "Claude Opus", effortLevels: ["low", "high"] },
         { id: "sonnet", label: "Claude Sonnet", provider: "Anthropic", variants: [{ id: "fast", label: "Fast" }] },
+        { id: "sonnet-old", label: "Claude Sonnet Old", older: true },
       ] },
       capabilities: { effortLevels: ["low", "medium", "high"] },
     }] });
