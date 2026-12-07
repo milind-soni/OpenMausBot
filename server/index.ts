@@ -513,7 +513,7 @@ import {
   guardTurnDispatch,
   isTurnEventQuarantined, TURN_ENDED_REFUSAL,
 } from "./turn-dispatch-guard.ts";
-import { createGracefulShutdown } from "./graceful-shutdown.ts"; import { listenChallengeResponse, publishListenUrl, unpublishListenUrl } from "./listen-url.ts";
+import { createGracefulShutdown } from "./graceful-shutdown.ts"; import { publishListenUrl } from "./listen-url.ts";
 import { acquireDataDirLeaseForProcess, releaseOnceAtExit } from "./data-dir-lease.ts"; import { markEngineRunClean, startEngineRecords } from "./engine-records.ts";
 import { createWorkspaceAccess, describeEdition, editionForSettings, editionStatus, entitled, hostedWorkspaceConfiguration, hostedWorkspaceConfigured, licenseWarning, sharedWorkspaceFullAccessConfigured, licenseRefreshWanted, loadEnterpriseLayer, refreshLicense, workspaceMembership, type WorkspaceAccess } from "./enterprise.ts"; import { licensePlace, startLicenseRefresh } from "./license-source.ts";
 import { environmentDescriptor, loadEnvironmentId, OWNER_LENDING, serverInstall, serverVersion } from "./environment.ts"; import { checkinSilenced, createDailyCheckin } from "./daily-checkin.ts"; import { dataFormatAtStart } from "./data-format.ts"; import { doctorAtStart } from "./doctor/start.ts"; import { createSelfHelpHost } from "./host/self-help-host.ts"; import { aboutDocsDir } from "./self-help.ts"; import { serverUpdateChecker } from "./routes/update-check.ts";
@@ -12538,8 +12538,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         res.setHeader("set-cookie", serializeSessionCookie(SESSION_COOKIE, presented, { secure, maxAgeSeconds: cookieMaxAgeSeconds(gate.auth.session) }));
       }
     }
-    // Public probe: app name only. A listen-url nonce gets a bare digest (no JSON); MCP timingSafeEquals before a bearer.
-    if (method === "GET" && path === "/api/health" && !gate.auth) { const nonce = req.headers["x-omb-listen-nonce"]; if (typeof nonce === "string") { res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); return res.end(listenChallengeResponse(nonce)); } return json(res, 200, { app: "openmausbot" }); }
+    // Public reachability probe: a stranger learns only the app name; pid and the static flag stay behind the gate.
+    if (method === "GET" && path === "/api/health" && !gate.auth) {
+      return json(res, 200, { app: "openmausbot" });
+    }
     // Public: the sign-in page needs the deployment's name and icon, and it holds nothing secret.
     if (method === "GET" && path === "/api/brand" && !gate.auth) {
       return json(res, 200, loadBrand());
@@ -14777,7 +14779,7 @@ if (CLOUD_HOME) registerCloudPower(cloudPower = createCloudPower({ dataDir: DATA
 botLink.start(); let pausedSent = starterAwake.paused().join(); store.onChange((change) => { if (change.type === "bot.deleted") botHolds.forget("bot", change.botId); if (change.type !== "bot" && change.type !== "bot.deleted") return; const paused = starterAwake.paused().join(); if (paused !== pausedSent) { pausedSent = paused; broadcast({ kind: "config", ...configStatus() }); } });
 server.listen(PORT, listenHost(server), async () => {
   utilityParentPort?.seal(); companyRuntimeReady(); cloudHealth?.speed.ready(); signInTrace?.recover(); void tailnetShare.start(process.env); void lanShare.start();
-  { const bound = server.address(); const port = typeof bound === "object" && bound ? bound.port : PORT; console.log(`openmausbot server on http://127.0.0.1:${port}`); try { await publishListenUrl(`http://127.0.0.1:${port}`, DATA_DIR); } catch (error) { console.error(`openmausbot could not write listen-url.json: ${error instanceof Error ? error.message : error}`); } if (companyShutdown) return; launchListening(); startThreadRows(); } // thread rows (registry-dual.ts): after listening, never on the way to it
+  console.log(`openmausbot server on http://127.0.0.1:${PORT}`); publishListenUrl(server, DATA_DIR); launchListening(); startThreadRows(); // thread rows (registry-dual.ts): after listening, never on the way to it
   personWaits.boot(); handoffRequests.boot(); browserSweep.start(); startCloudTeamPolicy({ cloudHome: CLOUD_HOME, dataDir: DATA_DIR, managed: managedPolicy, sessions }); if (CLOUD_TEAM) { let rosterModels: { engine: string; id: string; label: string }[] = []; const readModels = () => void registry.describe({ known: true }).then((all) => { rosterModels = selectableInstances<SelectableInstance>(all).filter((one) => one.enabled !== false).flatMap((one) => one.models.options.filter((option) => !option.custom).map((option) => ({ engine: one.driverKind, id: option.id, label: option.label || option.id }))); }, () => {}); readModels(); setTeamModels(() => { readModels(); return rosterModels; }); } startCloudTeamRoster({ cloudHome: CLOUD_HOME, sessions }); moveFreeze.hold(() => appTriggers.start(), () => void appTriggers.stop()); startCloudHomeConnectedApps({ cloudHome: CLOUD_HOME !== null, dataDir: DATA_DIR, cloudGrant: CLOUD_ENV.OMB_CLOUD_CONNECTED_APPS_GRANT, ownKey: () => composio.connectionMode(cfg) === "self-hosted", apply: (access) => { composio.setManagedBrokerAccess(access); broadcast({ kind: "config", ...configStatus() }); } });
   void afterFirstEngineRead().then(() => { if (builtInBrowserEnabled(cfg)) chromeLauncher.start(); checkpointSeeds.start(); });
   followupsReady = true; afterLaunchSettles(() => engineUpdates.start());
@@ -14836,8 +14838,9 @@ function runtimeHoldsRoot(threadId: string): boolean {
 
 const gracefulShutdown = createGracefulShutdown({
   cleanup: [
-    async () => {
-      followupsReady = false; companyShutdown = true; await unpublishListenUrl(DATA_DIR);
+    () => {
+      followupsReady = false;
+      companyShutdown = true;
       // Before any provider is torn down, so what the teardown fails stays cut for the next start.
       coordinator.close(); botLink.close(); checkpointSeeds.stop(); checkpoints.stopCollections();
       noteTurnsCutByShutdown(); signInTrace?.stopping();

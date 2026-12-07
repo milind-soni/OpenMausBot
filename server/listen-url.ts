@@ -1,225 +1,61 @@
-// The loopback origin this process is listening on, written so local clients (MCP, CLI) can find a
-// desktop fallback port without probing and sending a bearer token to whoever answers.
-import { createHash, randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync } from "node:fs";
+// listen-url.json: the loopback address this server bound, in its own data folder and readable only by the person.
+// `openmausbot mcp` with OPENMAUSBOT_TOKEN and no OPENMAUSBOT_URL / OMB_PORT reads it to find a port that moved (a
+// desktop fallback port, an update restart), so where the token goes rests on who can write the person's data folder,
+// not on whoever answers a probed port. Security: the file holds no secret, only the address and the server's pid.
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import type { Server } from "node:http";
 import { join } from "node:path";
-import { writeFileAtomic } from "./atomic.ts";
-import { dataHome, defaultDataDir } from "./data-dir.ts";
 
 export const LISTEN_URL_FILE = "listen-url.json";
-const LISTEN_URL_LOCK = "listen-url.lock";
 
-export type ListenUrlRecord = {
-  url: string;
-  pid: number;
-  /** Server-held secret mirrored into the file so MCP can challenge /api/health before attaching a bearer. */
-  proof: string;
-};
+export interface ListenUrlRecord { url: string; pid: number }
 
-let activeProof: string | undefined;
-let publishEpoch = 0;
-let publishInFlight: Promise<void> | null = null;
-
-/** Where token-only MCP looks when OMB_DATA_DIR is unset (ignores a named environment's OMB_DATA_DIR). */
-export function listenDiscoveryDir(): string {
-  return join(dataHome(), ".openmausbot");
-}
-
-export function listenUrlPath(dataDir: string = defaultDataDir()): string {
+export function listenUrlPath(dataDir: string): string {
   return join(dataDir, LISTEN_URL_FILE);
 }
 
-/** Same directory only when both exist and share device+inode. Fail toward "different" so the discovery mirror is kept. */
-function sameDataDir(a: string, b: string): boolean {
-  try {
-    const left = statSync(a);
-    const right = statSync(b);
-    return left.isDirectory() && right.isDirectory() && left.dev === right.dev && left.ino === right.ino;
-  } catch {
-    return false;
-  }
-}
-
-function readListenRecord(dataDir: string): ListenUrlRecord | null {
-  let raw: string;
-  try { raw = readFileSync(listenUrlPath(dataDir), "utf8"); } catch { return null; }
-  let record: unknown;
-  try { record = JSON.parse(raw); } catch { return null; }
-  if (!record || typeof record !== "object") return null;
-  const url = (record as { url?: unknown }).url;
-  const pid = (record as { pid?: unknown }).pid;
-  const proof = (record as { proof?: unknown }).proof;
-  if (typeof url !== "string" || !url.trim()) return null;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return null;
-  if (typeof proof !== "string" || !/^[0-9a-f]{32,128}$/i.test(proof)) return null;
-  return { url: url.trim(), pid, proof };
-}
-
-const DUMMY_PROOF = "0".repeat(64);
-
-/** sha256(proof || nonce) for the unauthenticated health challenge. */
-export function listenChallengeDigest(proof: string, nonce: string): string {
-  return createHash("sha256").update(proof).update("\0").update(nonce).digest("hex");
-}
-
-/** Always 64 hex chars (dummy proof when unpublished/invalid) so callers can timingSafeEqual. */
-export function listenChallengeResponse(nonce: string): string {
-  const usable = typeof nonce === "string" && nonce.length >= 8 && nonce.length <= 128 && /^[0-9a-fA-F]+$/.test(nonce);
-  return listenChallengeDigest(activeProof ?? DUMMY_PROOF, usable ? nonce : DUMMY_PROOF);
-}
-
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-function withExclusiveListenLock<T>(dataDir: string, fn: () => T): T {
-  mkdirSync(dataDir, { recursive: true });
-  const path = join(dataDir, LISTEN_URL_LOCK);
-  let fd: number | undefined;
-  const deadline = Date.now() + 1_000;
-  while (fd === undefined) {
-    try {
-      fd = openSync(path, "wx", 0o600);
-    } catch (error) {
-      if (Date.now() >= deadline) throw error;
-      sleepSync(5);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    closeSync(fd);
-    try { unlinkSync(path); } catch { /* already gone */ }
-  }
-}
-
-export function writeListenUrl(
-  url: string,
-  dataDir: string = defaultDataDir(),
-  pid: number = process.pid,
-  proof: string = randomBytes(32).toString("hex"),
-): string {
-  mkdirSync(dataDir, { recursive: true });
-  const record: ListenUrlRecord = { url, pid, proof };
-  writeFileAtomic(listenUrlPath(dataDir), `${JSON.stringify(record)}\n`, { mode: 0o600, durable: false });
-  return proof;
-}
-
-/** True only while the recorded pid is alive and its URL still answers as OpenMausBot (PID reuse alone is not enough). */
-async function listenRecordHeld(record: ListenUrlRecord): Promise<boolean> {
-  if (!pidAlive(record.pid)) return false;
-  try {
-    const origin = new URL(record.url).origin;
-    const response = await fetch(`${origin}/api/health`, {
-      signal: AbortSignal.timeout(500),
-      headers: { Accept: "application/json" },
-    });
-    if (!response.ok) return false;
-    const health = await response.json() as { app?: unknown };
-    return health?.app === "openmausbot";
-  } catch {
-    return false;
-  }
-}
-
-function sameListenRecord(a: ListenUrlRecord | null, b: ListenUrlRecord | null): boolean {
-  return Boolean(a && b && a.pid === b.pid && a.url === b.url && a.proof === b.proof);
-}
-
-/** Write only when no other live OpenMausBot owns the record. Returns false when a held foreign owner kept it. */
-async function claimListenUrl(url: string, dataDir: string, pid: number, proof: string, epoch: number): Promise<boolean> {
-  if (epoch !== publishEpoch) return false;
-  const existing = readListenRecord(dataDir);
-  if (existing && existing.pid !== pid) {
-    if (await listenRecordHeld(existing)) return false;
-  }
-  if (epoch !== publishEpoch) return false;
-  const probed = existing;
-  return withExclusiveListenLock(dataDir, () => {
-    if (epoch !== publishEpoch) return false;
-    const current = readListenRecord(dataDir);
-    if (current && current.pid !== pid) {
-      if (!sameListenRecord(current, probed)) return false;
-    }
-    writeListenUrl(url, dataDir, pid, proof);
-    return true;
-  });
-}
-
-/** Remove the record only while this pid still owns it (re-check inode so a replacement mid-cleanup is left alone). */
-function clearOwnedListenUrl(dataDir: string, pid: number): void {
+/** Records the port `server` actually bound (not the configured one, which a fallback can move), and removes the record
+ * when this process exits. Never throws: a server that cannot write it still serves, and the MCP client asks for a port. */
+export function publishListenUrl(server: Pick<Server, "address">, dataDir: string, pid: number = process.pid): void {
+  const bound = server.address();
+  if (!bound || typeof bound !== "object") return;
   const path = listenUrlPath(dataDir);
-  let before;
-  try { before = statSync(path); } catch { return; }
-  const record = readListenRecord(dataDir);
-  if (!record || record.pid !== pid) return;
-  let after;
-  try { after = statSync(path); } catch { return; }
-  if (before.dev !== after.dev || before.ino !== after.ino) return;
-  try { unlinkSync(path); } catch { /* already gone */ }
-}
-
-/** Also publish under the account data folder so token-only MCP finds a named-environment server. */
-export async function publishListenUrl(url: string, dataDir: string = defaultDataDir(), pid: number = process.pid): Promise<void> {
-  const epoch = ++publishEpoch;
-  const proof = randomBytes(32).toString("hex");
-  const run = (async () => {
-    const discovery = listenDiscoveryDir();
-    if (sameDataDir(dataDir, discovery)) {
-      if (!await claimListenUrl(url, discovery, pid, proof, epoch)) {
-        if (epoch === publishEpoch) {
-          console.warn("openmausbot: listen-url discovery record is held by another live instance; token-only MCP may not find this server");
-        }
-        return;
-      }
-      if (epoch === publishEpoch) activeProof = proof;
-      return;
-    }
-    if (epoch !== publishEpoch) return;
-    writeListenUrl(url, dataDir, pid, proof);
-    if (!await claimListenUrl(url, discovery, pid, proof, epoch)) {
-      if (epoch === publishEpoch) {
-        console.warn("openmausbot: listen-url discovery record is held by another live instance; token-only MCP may not find this server");
-      }
-      return;
-    }
-    if (epoch === publishEpoch) activeProof = proof;
-  })();
-  publishInFlight = run;
+  const temp = `${path}.${pid}.tmp`;
   try {
-    await run;
-  } finally {
-    if (publishInFlight === run) publishInFlight = null;
+    writeFileSync(temp, `${JSON.stringify({ url: `http://127.0.0.1:${bound.port}`, pid } satisfies ListenUrlRecord)}\n`, { mode: 0o600 });
+    renameSync(temp, path);
+  } catch (error) {
+    try { unlinkSync(temp); } catch { /* never written */ }
+    console.error(`openmausbot could not write ${LISTEN_URL_FILE}: ${error instanceof Error ? error.message : String(error)}`);
+    return;
   }
+  process.once("exit", () => unpublishListenUrl(dataDir, pid));
 }
 
-export function clearListenUrl(dataDir: string = defaultDataDir()): void {
+/** Removes the record only while it is still this process's, so a newer server's stays. */
+export function unpublishListenUrl(dataDir: string, pid: number = process.pid): void {
+  if (readRecord(dataDir)?.pid !== pid) return;
   try { unlinkSync(listenUrlPath(dataDir)); } catch { /* already gone */ }
 }
 
-export async function unpublishListenUrl(dataDir: string = defaultDataDir(), pid: number = process.pid): Promise<void> {
-  publishEpoch += 1;
-  const pending = publishInFlight;
-  if (pending) await pending.catch(() => undefined);
-  activeProof = undefined;
-  clearOwnedListenUrl(dataDir, pid);
-  const discovery = listenDiscoveryDir();
-  if (!sameDataDir(dataDir, discovery)) clearOwnedListenUrl(discovery, pid);
+/** The address a live server on this machine recorded, or null when there is none, its pid is gone, or the file holds
+ * anything but a plain loopback origin. */
+export function readListenUrl(dataDir: string, alive: (pid: number) => boolean = pidAlive): string | null {
+  const record = readRecord(dataDir);
+  return record && alive(record.pid) ? record.url : null;
 }
 
-/** Full live listen record, or null when missing/stale/unreadable. */
-export function readListenUrlRecord(
-  dataDir: string = defaultDataDir(),
-  alive: (pid: number) => boolean = pidAlive,
-): ListenUrlRecord | null {
-  const record = readListenRecord(dataDir);
-  if (!record || !alive(record.pid)) return null;
-  return record;
-}
-
-/** The URL recorded by a live OpenMausBot on this machine, or null when missing/stale/unreadable. */
-export function readListenUrl(dataDir: string = defaultDataDir(), alive: (pid: number) => boolean = pidAlive): string | null {
-  return readListenUrlRecord(dataDir, alive)?.url ?? null;
+function readRecord(dataDir: string): ListenUrlRecord | null {
+  let record: unknown;
+  try {
+    record = JSON.parse(readFileSync(listenUrlPath(dataDir), "utf8"));
+  } catch {
+    return null;
+  }
+  const { url, pid } = (record ?? {}) as { url?: unknown; pid?: unknown };
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || typeof url !== "string") return null;
+  const port = /^http:\/\/127\.0\.0\.1:(\d{1,5})$/.exec(url)?.[1];
+  return port && Number(port) >= 1 && Number(port) <= 65_535 ? { url, pid } : null;
 }
 
 function pidAlive(pid: number): boolean {
@@ -227,6 +63,7 @@ function pidAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch {
+    // ESRCH: gone. EPERM: another user's process, which this person's server never is.
     return false;
   }
 }

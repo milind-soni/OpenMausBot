@@ -65,11 +65,11 @@ client:
 
    If the desktop selected a fallback port, replace `8799` with the port shown
    in Settings. Copy the returned `token`; the pairing code is single-use.
-3. Pin the token in the MCP configuration. When the app is running it writes
-   `listen-url.json` in the data folder (and mirrors it into `~/.openmausbot`
-   when a named local environment uses another folder) so `openmausbot mcp`
-   can find the current port without probing; you can still set `OMB_PORT` /
-   `OPENMAUSBOT_URL` to pin it:
+3. Put the token in the MCP configuration. While the app runs it records the
+   port it bound in `listen-url.json` in its data folder, so `openmausbot mcp`
+   follows a port that moves without probing. For a named local environment,
+   also set `OMB_DATA_DIR` to that environment's folder, or pin the port with
+   `OMB_PORT` / `OPENMAUSBOT_URL`:
 
    ```json
    "env": {
@@ -116,13 +116,10 @@ fallback when another local process already owns port 8799.
 
 Set `OMB_PORT` to force one local port, or `OPENMAUSBOT_URL` to use an explicit HTTP(S) origin. Plain HTTP is
 accepted only for loopback and private networks (LAN addresses, Tailscale, `*.local`); anything else needs HTTPS. An optional
-`OPENMAUSBOT_TOKEN` is sent as a bearer token for authenticated reverse proxies. When a token is set without
-`OPENMAUSBOT_URL` / `OMB_PORT`, the client reads the app’s user-owned `listen-url.json` and challenges
-`/api/health` with a nonce header; the server answers with a bare hex digest (no JSON fields). The client
-compares that digest with `timingSafeEqual` against the record’s proof before attaching the bearer, so
-credentials are never sent to a process that only echoes the app name.
-Set an explicit endpoint only when that listen record is unavailable. `OPENMAUSBOT_MCP_TIMEOUT_MS` can set an
-HTTP timeout between 1,000 and 120,000 milliseconds. In packaged builds, `OPENMAUSBOT_TOKEN` is required for
+`OPENMAUSBOT_TOKEN` is sent as a bearer token for authenticated reverse proxies. With a token, the client never probes
+ports: it uses `OPENMAUSBOT_URL` or `OMB_PORT`, or else the loopback port the running app recorded in `listen-url.json`
+in its data folder (a file only the person can write), after a health check that carries no token.
+`OPENMAUSBOT_MCP_TIMEOUT_MS` can set an HTTP timeout between 1,000 and 120,000 milliseconds. In packaged builds, `OPENMAUSBOT_TOKEN` is required for
 mutating tools as described above; it is not a generic reverse-proxy secret.
 
 ## Tools

@@ -1,7 +1,6 @@
 import { allowedServerOrigin, EXAMPLE_ADDRESS } from "../electron/server-address.mjs";
 import { defaultDataDir } from "../server/data-dir.ts";
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { listenChallengeDigest, readListenUrlRecord } from "../server/listen-url.ts";
+import { readListenUrl } from "../server/listen-url.ts";
 
 /** A server's base URL: https anywhere, http only on loopback or a private network (LAN, Tailscale). */
 export function validateBaseUrl(url: string): string {
@@ -83,23 +82,13 @@ export async function fetchJson(url: string, options: RequestInit = {}): Promise
   }
 }
 
-/** Health probe with no Authorization header — used before a bearer is ever attached. */
-async function confirmOpenMausBot(origin: string, proof: string, signal?: AbortSignal): Promise<boolean> {
+/** Health probe with no Authorization header, before the bearer goes to a recorded port: a crashed server's record can
+ * outlive it, and whatever took the port since must not be handed the token unasked. */
+async function answersAsOpenMausBot(origin: string, signal?: AbortSignal): Promise<boolean> {
   try {
-    const nonce = randomBytes(16).toString("hex");
     const timeout = AbortSignal.timeout(Math.min(requestTimeoutMs(), 2_000));
-    const response = await fetch(`${origin}/api/health`, {
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: { Accept: "text/plain", "x-omb-listen-nonce": nonce },
-    });
-    if (!response.ok) return false;
-    const body = await response.text();
-    const expected = listenChallengeDigest(proof, nonce);
-    try {
-      return timingSafeEqual(Buffer.from(body, "utf8"), Buffer.from(expected, "utf8"));
-    } catch {
-      return false;
-    }
+    const response = await fetch(`${origin}/api/health`, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, headers: { Accept: "application/json" } });
+    return response.ok && (await response.json() as { app?: unknown } | null)?.app === "openmausbot";
   } catch (error) {
     // Caller cancellation must stay AbortError so processMcpMessage returns -32800, not TOKEN_LISTEN_FOREIGN.
     if (signal?.aborted) throw error;
@@ -127,26 +116,19 @@ export async function probeBaseUrls(candidates: string[]): Promise<string> {
   throw new Error(`Could not find a running OpenMausBot server. ${failures.join("; ")}`);
 }
 
-const TOKEN_LISTEN_MISSING = "Set OPENMAUSBOT_URL or OMB_PORT when using OPENMAUSBOT_TOKEN so credentials are never sent during port discovery (or keep the app running so it can write listen-url.json in the data folder)";
+const TOKEN_LISTEN_MISSING = "Set OPENMAUSBOT_URL or OMB_PORT when using OPENMAUSBOT_TOKEN so credentials are never sent during port discovery (or keep the app running so it can write listen-url.json in its data folder)";
 const TOKEN_LISTEN_FOREIGN = "listen-url.json points at a port that is not OpenMausBot; set OPENMAUSBOT_URL or OMB_PORT, or restart the app";
 
 export async function resolveBaseUrl(dataDir: string = defaultDataDir(), options: { signal?: AbortSignal } = {}): Promise<string> {
-  const tokenOnly = Boolean(process.env.OPENMAUSBOT_TOKEN?.trim() && !configuredUrl);
-  if (tokenOnly) {
+  if (process.env.OPENMAUSBOT_TOKEN?.trim() && !configuredUrl) {
+    // Security: with a token, only the port the app recorded in the person's own data folder, never a probed one.
     // Re-read every time: a restart can move the port, and a stale cache must not keep sending the bearer there.
-    const recorded = readListenUrlRecord(dataDir);
-    if (!recorded) {
-      discoveredBaseUrl = undefined;
-      discoveredFromListenFile = false;
-      throw new Error(TOKEN_LISTEN_MISSING);
-    }
-    const origin = validateBaseUrl(recorded.url);
-    // Prove the endpoint holds the listen-url proof before requestHeaders can attach the bearer.
-    if (!(await confirmOpenMausBot(origin, recorded.proof, options.signal))) {
-      discoveredBaseUrl = undefined;
-      discoveredFromListenFile = false;
-      throw new Error(TOKEN_LISTEN_FOREIGN);
-    }
+    discoveredBaseUrl = undefined;
+    discoveredFromListenFile = false;
+    const recorded = readListenUrl(dataDir);
+    if (!recorded) throw new Error(TOKEN_LISTEN_MISSING);
+    const origin = validateBaseUrl(recorded);
+    if (!(await answersAsOpenMausBot(origin, options.signal))) throw new Error(TOKEN_LISTEN_FOREIGN);
     discoveredBaseUrl = origin;
     discoveredFromListenFile = true;
     return origin;
