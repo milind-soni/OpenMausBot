@@ -1,0 +1,125 @@
+{
+  "schema": "omb-memory-replay/1",
+  "measuredAt": "2026-12-07",
+  "base": "c4ec7ec5c",
+  "bytesPerToken": 4,
+  "before": {
+    "shape": {
+      "seed": 20261207,
+      "turns": 600,
+      "facts": 260,
+      "corrections": 30,
+      "earlyFacts": 40
+    },
+    "turns": 600,
+    "saved": 260,
+    "corrections": {
+      "total": 30,
+      "superseded": 27,
+      "appended": 3,
+      "ofArchived": 3
+    },
+    "memory": {
+      "lines": 200,
+      "bytes": 12907,
+      "movedToArchive": 90,
+      "promptTokens": 3955
+    },
+    "quiz": {
+      "asked": 120,
+      "prompt": 82,
+      "recalled": 0,
+      "stale": 0,
+      "searchOnly": 19,
+      "lost": 19,
+      "conflicting": 0
+    },
+    "early": {
+      "asked": 40,
+      "current": 17
+    },
+    "corrected": {
+      "asked": 27,
+      "current": 21,
+      "stale": 0
+    },
+    "tokensPerAnswer": {
+      "median": 3955,
+      "max": 4146
+    },
+    "forgetting": {
+      "neverAsked": 113,
+      "neverRecalled": [
+        "Keiko's birthday is on November 13.",
+        "The Yarrow weekly sync is in room 281.",
+        "The Saffron weekly sync is in room 252.",
+        "Our contact at Glasshouse Studio is Ines Lindqvist.",
+        "Vesna's birthday is on February 4.",
+        "Ulrike on my team looks after payroll questions.",
+        "Lorenzo's usual lunch order is lentil soup.",
+        "Zora lives in Tallinn.",
+        "Ines on my team looks after billing.",
+        "Farah's usual lunch order is sushi.",
+        "Niamh on my team looks after the data warehouse.",
+        "Jonas on my team looks after the office move."
+      ],
+      "skillsNeverUsed": [
+        "invoice-check",
+        "release-checklist"
+      ]
+    }
+  },
+  "after": {
+    "shape": {
+      "seed": 20261207,
+      "turns": 600,
+      "facts": 260,
+      "corrections": 30,
+      "earlyFacts": 40
+    },
+    "turns": 600,
+    "saved": 260,
+    "corrections": {
+      "total": 30,
+      "superseded": 30,
+      "appended": 0,
+      "ofArchived": 3
+    },
+    "memory": {
+      "lines": 200,
+      "bytes": 12907,
+      "movedToArchive": 90,
+      "promptTokens": 3955
+    },
+    "quiz": {
+      "asked": 120,
+      "prompt": 82,
+      "recalled": 38,
+      "stale": 0,
+      "searchOnly": 0,
+      "lost": 0,
+      "conflicting": 0
+    },
+    "early": {
+      "asked": 40,
+      "current": 40
+    },
+    "corrected": {
+      "asked": 27,
+      "current": 27,
+      "stale": 0
+    },
+    "tokensPerAnswer": {
+      "median": 4011,
+      "max": 4156
+    },
+    "forgetting": {
+      "neverAsked": 113,
+      "neverRecalled": [],
+      "skillsNeverUsed": [
+        "invoice-check",
+        "release-checklist"
+      ]
+    }
+  }
+}

@@ -413,16 +413,36 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   const dir = ensureWorkspace(botId);
   // Not readMemoryFile's fallback: a failed read must never become an overwrite of old notes.
   const raw = readMemoryText(join(dir, "MEMORY.md"));
-  const edit = editMemoryText(isMemorySeed(raw) ? "" : raw, update, opts, botId);
+  const current = isMemorySeed(raw) ? "" : raw;
+  const today = memoryDate(opts.now);
+  const archived = update.action === "supersede" && update.oldText !== undefined && !current.includes(update.oldText)
+    && struckInArchive(botId, update.oldText, today) !== null;
+  const edit = editMemoryText(current, archived ? { action: "append", text: update.text, ...(update.until ? { until: update.until } : {}) } : update, opts, botId);
   if (!edit.ok) return edit;
   const { next, entry } = edit;
-  const today = memoryDate(opts.now);
   const room = makeRoom(next, today, entry);
   // Archive first, with no await before MEMORY.md: a line never leaves MEMORY.md before it is in the archive.
   if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)));
   writeMemoryFile(botId, room.text);
+  // Struck only once the new value is saved: a failed write leaves both values, never neither.
+  const struck = archived ? struckInArchive(botId, update.oldText!, today) : null;
+  if (struck !== null) writeMemoryTopic(botId, ARCHIVE_TOPIC, struck);
   const undated = room.moved.length ? undatedLines(redactSecretsInText(room.text, botId)) : [];
   return { ok: true, truncated: memoryOverBudget(room.text), entry, moved: room.moved, ...(undated.length ? { undated } : {}) };
+}
+
+/** The archive with `oldText`'s entry struck through, when it names exactly one live single-line entry there. */
+function struckInArchive(botId: string, oldText: string, today: string): string | null {
+  const archive = readMemoryTopic(botId, ARCHIVE_TOPIC);
+  if (archive === null || oldText.includes("\n")) return null;
+  const index = archive.indexOf(oldText);
+  if (index === -1 || archive.indexOf(oldText, index + 1) !== -1) return null;
+  const line = archive.slice(0, index).split("\n").length - 1;
+  const entry = parseMemoryEntries(archive).find((candidate) => candidate.line === line && candidate.end === line + 1);
+  if (!entry || entry.struck) return null;
+  const lines = archive.split("\n");
+  lines[line] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}`;
+  return lines.join("\n");
 }
 
 function makeRoom(text: string, today: string, keep: string | undefined): { text: string; moved: string[] } {

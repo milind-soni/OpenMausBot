@@ -127,3 +127,14 @@ By default it runs the scripted engine through a real server, like tier 1. The r
 `evals/turn-routing` runs `classifyTurn` (`server/turn-route.ts`) over labelled messages. Each case says the tier a person would pick: `simple` when a quick model answers as well as the full one. A miss is `cautious` (the full model for a simple turn, which costs only money) or `eager` (the quick model for a turn that needed the full one, which costs the answer). The cases lean towards the hard ones: short weighty decisions, tool requests whose verb is not in the action list, and other languages. So the counts are a baseline for a router to beat, not an accuracy rate. The test pins today's misses; a router change updates them in the same PR.
 
     npx vitest run --config evals/vitest.config.ts evals/turn-routing
+
+## Memory replay: does a long history still remember?
+
+`evals/memory-replay` replays 600 turns of a synthetic conversation (invented people, projects and companies, fixed seed) through OMB's own memory. 260 facts are saved with `memory_update`, 30 of them corrected later, skills run now and then, and the last 120 turns ask about every early fact, every corrected fact and a sample of the rest. A scripted writer follows OMB's memory rules using only what a turn shows it: it supersedes an old entry it can see and appends when it cannot. No model runs.
+
+Each question gets what a real turn gets: MEMORY.md in the system prompt and the passages automatic recall adds. An answer counts when the fact's latest value is in one of them. Otherwise the replay tries `session_search` with the question, to tell a fact the model could still dig up from one that is lost. It reports tokens per answer (memory rules, notes and recall, at about 4 bytes per token), and a forgetting check: saved facts never asked about, asked facts that never reached the model, and installed skills with no recorded use.
+
+    npx vitest run --config evals/vitest.config.ts evals/memory-replay
+    node --experimental-strip-types evals/memory-replay/run-memory-replay.ts [--seed N] [--turns N] [--out FILE]
+
+`results/` keeps a before and after for 7 Dec 2026. What it leaves out: the conversation itself (the model also sees recent turns and Claude Code's own compaction), memory upkeep (it needs a model) and whether a model picks the right line from what it is shown.

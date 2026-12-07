@@ -2,8 +2,8 @@
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
-import { listMemoryTopics, memoryDate, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
-import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
+import { ARCHIVE_TOPIC, listMemoryTopics, memoryDate, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
+import { isExpired, parseMemoryEntries, withoutExpired, withoutSuperseded } from "./memory-entries.ts";
 import { hasCjk } from "./cjk-search.ts";
 import { join } from "node:path";
 
@@ -29,6 +29,8 @@ export const RECALL_MIN_CHARS = 8;
 export const RECALL_QUERY_CHARS = 500;
 export const RECALL_MAX_CHARS = 6_000;
 const MEMORY_HITS = 4;
+const ARCHIVE_HITS = 2;
+const RETIRED_MARK = / · expired \d{4}-\d{2}-\d{2}/;
 const CONVERSATION_HITS = 4;
 export const MIN_TERMS_FOR_TWO = 5;
 const NOT_RECALLED = new Set(["MEMORY.md", "memory/archive.md"]);
@@ -155,6 +157,31 @@ export function topicPassages(botId: string, query: string): RecallPassage[] {
   return out;
 }
 
+/** Entries MEMORY.md moved out once it filled up: still true, but no longer in the prompt. A struck, expired or retired
+ * entry never comes back. An entry needs two of the message's words, or its only one, and the newest wins a tie. */
+export function archivePassages(botId: string, query: string): RecallPassage[] {
+  const terms = recallTerms(query);
+  const archive = terms.length ? readMemoryTopic(botId, ARCHIVE_TOPIC) : null;
+  if (!archive) return [];
+  const today = memoryDate();
+  const needed = Math.min(2, terms.length);
+  const heads = terms.map((term) => term.slice(0, 4));
+  return parseMemoryEntries(archive)
+    .filter((entry) => !entry.struck && !isExpired(entry, today) && !RETIRED_MARK.test(entry.raw))
+    .filter((entry) => {
+      const body = entry.body.toLowerCase();
+      return heads.filter((head) => body.includes(head)).length >= needed;
+    })
+    .map((entry) => {
+      const words = recallTerms(entry.body);
+      return { entry, matched: terms.filter((term) => words.some((word) => sameWord(term, word))).length };
+    })
+    .filter(({ matched }) => matched >= needed)
+    .sort((a, b) => b.matched - a.matched || b.entry.line - a.entry.line)
+    .slice(0, ARCHIVE_HITS)
+    .map(({ entry }) => ({ source: "memory" as const, memoryId: botId, label: `memory/${ARCHIVE_TOPIC}`, at: Date.parse(`${entry.date}T12:00:00`), snippet: entry.body }));
+}
+
 export function memoryPassages(botId: string, query: string): RecallPassage[] {
   let hits: MemoryHit[] = [];
   try {
@@ -191,7 +218,7 @@ export function buildRecall(input: RecallInput): RecallResult | null {
   if (!query) return null;
   const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
   const topics = memoryIds.flatMap((id) => topicPassages(id, query));
-  const notes = selectMemoryPassages(memoryIds.flatMap((id) => memoryPassages(id, query)), topics);
+  const notes = selectMemoryPassages(memoryIds.flatMap((id) => [...archivePassages(id, query), ...memoryPassages(id, query)]), topics);
   return renderRecall([...notes, ...conversationPassages(input, query)]);
 }
 

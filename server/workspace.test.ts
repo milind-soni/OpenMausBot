@@ -271,6 +271,22 @@ describe("workspace", () => {
     expect(updateMemory(BOT, { action: "supersede", oldText: "Office: Lisbon" }, later)).toMatchObject({ ok: false, code: "invalid" });
   });
 
+  it("supersede reaches an entry that already moved to the archive: struck there, the new value in MEMORY.md", () => {
+    writeMemoryFile(BOT, "- 2026-09-20 · from chat \"Move\" · Office: Lisbon\n");
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · from chat \"Setup\" · Office: Berlin · moved 2026-09-15\n- 2026-09-02 · Desk: 4B · moved 2026-09-15\n");
+    const later = { source: 'chat "Move"', now: new Date(2026, 8, 25, 12) };
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Desk: 4B", text: "Desk: 7C" }, later)).toMatchObject({
+      ok: true, entry: '- 2026-09-25 · from chat "Move" · Desk: 7C',
+    });
+    expect(readMemoryTopic(BOT, "archive.md")).toBe(
+      "- 2026-09-01 · from chat \"Setup\" · Office: Berlin · moved 2026-09-15\n" +
+      "- 2026-09-02 · ~~Desk: 4B~~ · superseded 2026-09-25\n",
+    );
+    expect(readMemoryFile(BOT).text).toBe('- 2026-09-20 · from chat "Move" · Office: Lisbon\n- 2026-09-25 · from chat "Move" · Desk: 7C\n');
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Desk: 4B", text: "Desk: 9A" }, later)).toMatchObject({ ok: false, code: "conflict" });
+    expect(updateMemory(BOT, { action: "supersede", oldText: "Desk: 5F", text: "Desk: 9A" }, later)).toMatchObject({ ok: false, code: "conflict" });
+  });
+
   it("rejects ambiguous, invalid and over-long memory changes without changing saved notes", () => {
     writeMemoryFile(BOT, "repeated repeated");
     for (const action of ["replace", "remove"] as const) {

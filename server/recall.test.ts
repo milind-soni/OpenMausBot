@@ -4,7 +4,7 @@ import { citationAttachment, serializeCitation } from "../src/lib/citations.ts";
 
 import { DATA_DIR } from "./config.ts";
 import { closeMessageDb, recallMatchTerm, recallTerms } from "./message-db.ts";
-import { buildRecall, enoughMatches, memoryPassages, RECALL_CLOSE, RECALL_OPEN, recallQuery, renderRecall, topicPassages } from "./recall.ts";
+import { archivePassages, buildRecall, enoughMatches, memoryPassages, RECALL_CLOSE, RECALL_OPEN, recallQuery, renderRecall, topicPassages } from "./recall.ts";
 import { appendMemoryLog, searchMemoryFiles, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 const BOT = "bot-recall-test";
@@ -190,6 +190,31 @@ describe("recall from memory files", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("brings back a live entry MEMORY.md moved to the archive, never a struck, expired or retired one", () => {
+    writeMemoryFile(BOT, "- 2026-09-20 · Office: Lisbon\n");
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Our contact at Mosaic Travel is Hedda Moreno. · moved 2026-09-15\n" +
+      "- 2026-09-02 · ~~Avery's birthday is on March 3.~~ · superseded 2026-09-10\n" +
+      "- 2026-09-03 · Dentist is Dr Old · expired 2026-09-05\n" +
+      "- 2026-09-04 · Avery lives in Porto. · moved 2026-09-15\n");
+    expect(archivePassages(BOT, "Who is our contact at Mosaic Travel?").map((p) => p.snippet)).toEqual(["Our contact at Mosaic Travel is Hedda Moreno."]);
+    expect(archivePassages(BOT, "Which city does Avery live in?").map((p) => p.snippet)).toEqual(["Avery lives in Porto."]);
+    expect(archivePassages(BOT, "When is Avery's birthday?")).toEqual([]);
+    expect(archivePassages(BOT, "who is my dentist")).toEqual([]);
+    expect(archivePassages(BOT, "Avery's travel plans")).toEqual([]);
+    const block = buildRecall({ botId: BOT, message: "Who is our contact at Mosaic Travel?", threadIds: [], label: () => "", author: () => "" });
+    expect(block?.text).toContain("memory/archive.md (2026-09-01): Our contact at Mosaic Travel is Hedda Moreno.");
+  });
+
+  it("puts the newer of two archived values first", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Project Heron ships on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-05 · Project Heron ships on May 9. · moved 2026-09-20\n");
+    expect(archivePassages(BOT, "When does Project Heron ship?").map((p) => p.snippet)).toEqual([
+      "Project Heron ships on May 9.", "Project Heron ships on March 3.",
+    ]);
   });
 
   it("is null for a short message or nothing matching", () => {
