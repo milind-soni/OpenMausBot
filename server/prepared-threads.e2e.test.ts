@@ -78,6 +78,32 @@ posixOnly("a blank chat's conversation made ahead of its first message", () => {
     expect(await listed(bot.id)).toContain(threadId);
   });
 
+  it("is never sent into from another folder: that send gets a fresh conversation there, and the one made ahead goes", async () => {
+    const bot = (await api("POST", "/api/bots")).body.bot, key = randomUUID();
+    const folder = (await api("POST", `/api/bots/${bot.id}/projects`, { name: "Launch" })).body.project;
+    const ahead = (await api("POST", `/api/bots/${bot.id}/tasks`, { sendId: key, select: false, prepare: true })).body.prepared;
+    expect(typeof ahead).toBe("string");
+
+    const sent = await api("POST", `/api/bots/${bot.id}/tasks`, { sendId: key, projectId: folder.id });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+    expect(sent.body.task.threadId).not.toBe(ahead);
+    expect(sent.body.task.projectId).toBe(folder.id);
+    expect(sent.body.bot.threadId).toBe(sent.body.task.threadId);
+    expect(await listed(bot.id)).toContain(sent.body.task.threadId);
+    expect((await api("POST", `/api/bots/${bot.id}/tasks/${ahead}?messages=0`)).status).toBe(404);
+    // A retry of the same send lands in the conversation it made, not another.
+    expect((await api("POST", `/api/bots/${bot.id}/tasks`, { sendId: key, projectId: folder.id })).body.task.threadId).toBe(sent.body.task.threadId);
+  });
+
+  it("made ahead in a folder is still sent into from that folder", async () => {
+    const bot = (await api("POST", "/api/bots")).body.bot, key = randomUUID();
+    const folder = (await api("POST", `/api/bots/${bot.id}/projects`, { name: "Launch" })).body.project;
+    const ahead = (await api("POST", `/api/bots/${bot.id}/tasks`, { sendId: key, select: false, prepare: true, projectId: folder.id })).body.prepared;
+    const sent = await api("POST", `/api/bots/${bot.id}/tasks`, { sendId: key, projectId: folder.id });
+    expect(sent.status).toBe(200);
+    expect(sent.body.task.threadId).toBe(ahead);
+  });
+
   it("is removed when the blank chat closes unused, and refuses a prepare without a key", async () => {
     const bot = (await api("POST", "/api/bots")).body.bot, key2 = randomUUID();
     expect((await api("POST", `/api/bots/${bot.id}/tasks`, { select: false, prepare: true })).status).toBe(400);
