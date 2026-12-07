@@ -457,3 +457,20 @@ test("while every place works together, each server says how its links stand, an
   assert.equal(sets.length, 2);
   assert.deepEqual(lent, [true]);
 });
+
+test("a read outside the minute's pacing, after a bot was made at a place, lists it at once; with the list off it asks nobody", async () => {
+  const f = setup();
+  await f.look();
+  const own = f.together.ownPlaces();
+  f.servers[A].bots = [...f.servers[A].bots, bot("nova", "Nova")];
+  assert.equal(own.row(KEY_A, "nova"), null);
+  const before = f.askedOf(A);
+  await own.again();
+  assert.equal(own.row(KEY_A, "nova")?.name, "Nova");
+  assert.ok(f.askedOf(A) > before);
+
+  const off = setup({ flag: false });
+  await off.look();
+  await off.together.ownPlaces().again();
+  assert.equal(off.asked.length, 0);
+});

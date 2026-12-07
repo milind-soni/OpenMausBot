@@ -191,9 +191,9 @@ export function newBotInOtherPlace(): void {
   void bridge()?.newBot?.().catch(() => {});
 }
 
-/** Makes a new bot on a server of the person's own, by its place's key: the window opens it, and it makes the bot.
- * Rejects, or answers false, when it did not open. */
-export function newBotOnOwnPlace(place: string): Promise<boolean> {
+/** Makes a new bot on a server of the person's own, by its place's key: the window opens it, and it makes the bot; or,
+ * `{ place }`, this page makes it there itself (place-chat.ts makePlaceBot). Rejects, or answers false, when neither. */
+export function newBotOnOwnPlace(place: string): Promise<boolean | { place: string }> {
   return bridge()?.newBot?.(place) ?? Promise.resolve(false);
 }
 

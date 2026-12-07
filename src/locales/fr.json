@@ -4761,11 +4761,18 @@
   "places.newBotOn": "Nouveau bot sur {name}",
   "places.actions": "Actions pour {name}",
   "places.empty": "Pas encore de bots ici.",
+  "places.newBotFailed": "{place} n'a pas créé le bot. Réessayez dans un instant.",
   "places.add": "Ajouter un ordinateur ou un serveur",
   "places.health.asleep": "En veille. Ouvrez un bot pour le réveiller.",
   "places.health.waking": "Réveil en cours…",
   "places.health.offline": "Hors ligne",
   "places.health.offlineSeen": "Hors ligne · vu pour la dernière fois {when}",
   "places.health.signedOut": "Déconnecté. Ouvrez {name} pour vous reconnecter.",
-  "places.health.outdated": "Une mise à jour est nécessaire pour afficher ses bots ici. Ouvrez Appareils pour mettre à jour {name}."
+  "places.health.outdated": "Une mise à jour est nécessaire pour afficher ses bots ici. Ouvrez Appareils pour mettre à jour {name}.",
+  "routines.accounts.mail": "Compte e-mail",
+  "routines.accounts.outlook": "Compte Outlook",
+  "routines.accounts.calendar": "Compte d'agenda",
+  "routines.accounts.automatic": "Automatique",
+  "routines.accounts.unavailable": "{account} (indisponible)",
+  "routines.accounts.help": "Le compte connecté que cette routine lit et dans lequel elle rédige des brouillons. Automatique continue de lire le premier compte lu."
 }
