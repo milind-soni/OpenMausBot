@@ -8,6 +8,7 @@ import { CELLS, FILE_COMMENT_LIMITS, fileCommentPlace } from "../shared/file-com
 import { appRow } from "./chat-apps.ts";
 import type { AgentCardStore } from "./chat-widgets.ts";
 import { clean, recordsBlock } from "./records-block.ts";
+import { conversationLanguage, serverLine } from "./server-lines.ts";
 import { userError, type UserError } from "./user-errors.ts";
 
 const part = z.object({
@@ -67,14 +68,15 @@ function fileBlock(comments: ReadonlyArray<{ comment: Comment; number: number }>
   ].join("\n");
 }
 
-function fileRefs(comments: readonly Comment[]): AppPointedRef[] {
+function fileRefs(threadId: string, comments: readonly Comment[]): AppPointedRef[] {
+  const language = conversationLanguage(threadId);
   const byPath = new Map<string, Comment[]>();
   for (const comment of comments) byPath.set(comment.path, [...(byPath.get(comment.path) ?? []), comment]);
   return [...byPath].map(([path, list]) => {
     const name = clean(path.split(/[\\/]/).pop() || path, 40);
     const notes = list.map((comment) => comment.note.trim()).filter(Boolean).join("; ");
-    const count = list.length === 1 ? "1 comment" : `${list.length} comments`;
-    return { appId: "", label: clean(`${count} on ${name}${notes ? `: ${notes}` : ""}`, 200) };
+    const count = list.length === 1 ? serverLine(language, "server.fileComments.one", { file: name }) : serverLine(language, "server.fileComments.many", { count: list.length, file: name });
+    return { appId: "", label: clean(`${count}${notes ? `: ${notes}` : ""}`, 200) };
   });
 }
 const NOTE = "While writing this message the person pointed at parts of your page. To change them, call show_html with that page's app_id.";
@@ -123,7 +125,7 @@ export function preparePointed(store: Pick<AgentCardStore, "messagesFor">, threa
     block: `${blocks.length ? `${NOTE}\n${blocks.join("\n")}\n\n` : ""}${comments.length ? `${fileBlock(comments)}\n\n` : ""}`,
     refs: [
       ...parsed.data.flatMap((item) => (isComment(item) ? [] : [{ appId: item.appId, label: pointedLabel(item) ?? `<${item.tag}>` }])),
-      ...fileRefs(comments.map(({ comment }) => comment)),
+      ...fileRefs(threadId, comments.map(({ comment }) => comment)),
     ],
   };
 }
