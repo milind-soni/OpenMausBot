@@ -120,6 +120,7 @@
   cursor: pointer;
 }
 .table-action:hover, .table-action[aria-pressed="true"] { background: var(--color-raised); color: var(--color-ink); }
+::highlight(omb-file-comment) { background-color: color-mix(in srgb, var(--color-warning) 32%, transparent); }
 .table-action:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .table-action:disabled, .table-action:disabled:hover { opacity: 0.4; background: transparent; color: var(--color-ink-secondary); cursor: default; }
 @media (pointer: coarse) { .table-action { min-width: 40px; min-height: 40px; } }

@@ -19,11 +19,13 @@ td, th { border: 1px solid ${token("--color-hairline", "#c8c8c8")}; padding: 6px
 tr:first-child td, th { background: ${token("--color-raised", "#f3f3f3")}; font-weight: 600; }
 td p, th p { margin: 0; }
 a { color: ${token("--color-accent", "#0b57d0")}; }
+::highlight(omb-file-comment) { background-color: color-mix(in srgb, ${token("--color-warning", "#b26b00")} 32%, transparent); }
 @media (max-width: 480px) { body { padding: 18px; } }
 </style>`;
 }
 
-/** A Word file, turned into HTML by Mammoth in a worker and drawn in the same script-free frame as an HTML file. */
+/** A Word file, turned into HTML by Mammoth in a worker and drawn in a script-free frame whose text the app can select
+ * and comment on. */
 export default function WordViewer({ data, name, fill = false }: { data: Uint8Array; name: string; fill?: boolean }) {
   const [html, setHtml] = useState<string | null>(null);
   const [failed, setFailed] = useState<"size" | "format" | null>(null);
@@ -55,6 +57,8 @@ export default function WordViewer({ data, name, fill = false }: { data: Uint8Ar
   }, [data]);
   if (failed) return <p role="alert" className="p-8 text-center text-sm text-ink-secondary">{t(failed === "size" ? "preview.tooLarge" : "word.cannotOpen")}</p>;
   if (html === null) return <div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("markdown.loading")}</div>;
-  return <iframe sandbox="" referrerPolicy="no-referrer" srcDoc={htmlPreviewDocument(`${documentStyle()}${html}`)} title={t("html.frameTitle", { name })}
+  // Security: allow-same-origin without allow-scripts lets the app read the selection in the frame while nothing in it
+  // runs. The frame's policy still blocks every request, and it still cannot submit forms, open windows or navigate the app.
+  return <iframe data-commentable="passage" sandbox="allow-same-origin" referrerPolicy="no-referrer" srcDoc={htmlPreviewDocument(`${documentStyle()}${html}`)} title={t("html.frameTitle", { name })}
     className={cn(previewHeight(fill), "w-full rounded-lg border border-hairline/40 bg-panel")} />;
 }

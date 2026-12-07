@@ -115,12 +115,13 @@ export interface PlacesTogetherBridge {
   state(): Promise<PlacesTogetherState>;
   /** Turning it on is this computer's page's alone; main refuses it from My Cloud's page. */
   set(on: boolean, from?: "notice"): Promise<PlacesTogetherState>;
-  /** Opens the other place at one of its listed bots. False when main does not list that bot. */
+  /** Opens the other place at one of its listed bots. False when main does not list that bot. `place` (this computer's
+   * page only): a listed server of the person's own, whose own page opens at that bot. */
   open(botId: string, place?: string): Promise<boolean>;
   /** This computer's page only: gets one of My Cloud's listed bots ready to open in this window (main opens the session
    * this computer's server forwards it with, waking My Cloud first if it sleeps). `ok` false: open it with `open` instead.
-   * Older apps lack it. */
-  openInPlace?(botId: string, fresh?: boolean): Promise<{ ok: boolean }>;
+   * `key`: a listed server of the person's own instead of My Cloud, whose bot opens the same way. Older apps lack it. */
+  openInPlace?(botId: string, fresh?: boolean, key?: string): Promise<{ ok: boolean }>;
   /** This computer's page only: turns one listed place (`cloud` or a server's key) off or back on by itself. Older apps lack it. */
   setPlace?(key: string, on: boolean): Promise<PlacesTogetherState>;
   /** This computer's page only: whether My Cloud is awake now, by the Admin's word (never asking My Cloud). */
@@ -173,7 +174,9 @@ export interface PlacesTogether {
   commandsChanged(on: boolean): void;
   switchedOff(): boolean;
   chosen(): boolean | null;
-  openInPlace(asking: BotHome, botId: string, options?: { fresh?: boolean }): Promise<{ ok: boolean }>;
+  open(asking: BotHome, botId: string, key?: string): boolean;
+  openInPlace(asking: BotHome, botId: string, options?: { fresh?: boolean; place?: string }): Promise<{ ok: boolean }>;
+  reconcile(): void;
   cloudAwake(asking: BotHome): Promise<boolean>;
   setPlace(asking: BotHome, key: string, value: boolean): PlacesTogetherState;
   open(asking: BotHome, botId: string, key?: string): boolean;

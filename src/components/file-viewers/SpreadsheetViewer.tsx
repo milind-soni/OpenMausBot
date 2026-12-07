@@ -4,7 +4,8 @@ import { RichTable } from "../RichTable";
 import { cn } from "@/lib/cn";
 import { intlLocale, t } from "@/lib/i18n";
 import { OFFICE_WORKER_BUDGET_MS } from "@/lib/office-limits";
-import type { SheetData } from "@/lib/workbook";
+import { cellName } from "@/lib/sheet-cells";
+import type { SheetData } from "@/lib/xlsx-sheets";
 
 /** A workbook read by SheetJS in a worker: its first rows show while the rest is read, one tab per sheet. */
 export default function SpreadsheetViewer({ data, name }: { data: Uint8Array; name: string }) {
@@ -75,6 +76,8 @@ export default function SpreadsheetViewer({ data, name }: { data: Uint8Array; na
     {notice && <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
       {loading && <LoaderCircle size={12} className="animate-spin" />}{notice}
     </p>}
-    <RichTable key={sheet.name} {...table} name={name} expanded downloadable={false} />
+    <div data-commentable="cells" data-sheet={sheet.name} className="min-w-0">
+      <RichTable key={sheet.name} {...table} name={name} expanded downloadable={false} cellName={(row, column) => cellName(sheet, row === null ? 0 : row + 1, column)} />
+    </div>
   </div>;
 }
