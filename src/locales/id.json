@@ -13129,6 +13129,7 @@
   "places.newBotOn": "Bot baru di {name}",
   "places.actions": "Tindakan untuk {name}",
   "places.empty": "Belum ada bot di sini.",
+  "places.newBotFailed": "{place} tidak membuat bot. Coba lagi sebentar lagi.",
   "places.add": "Tambahkan komputer atau server",
   "places.health.asleep": "Sedang tidur. Buka bot untuk membangunkannya.",
   "places.health.waking": "Sedang bangun…",

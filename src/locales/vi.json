@@ -6989,6 +6989,7 @@
   "places.newBotOn": "Bot mới trên {name}",
   "places.actions": "Thao tác cho {name}",
   "places.empty": "Chưa có bot nào ở đây.",
+  "places.newBotFailed": "{place} chưa tạo được bot. Hãy thử lại sau giây lát.",
   "places.add": "Thêm máy tính hoặc máy chủ",
   "places.health.asleep": "Đang ngủ. Mở một bot để đánh thức.",
   "places.health.waking": "Đang thức dậy…",

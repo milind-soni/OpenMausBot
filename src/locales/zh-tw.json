@@ -12983,6 +12983,7 @@
   "places.newBotOn": "在 {name} 新增機器人",
   "places.actions": "{name} 的操作",
   "places.empty": "這裡還沒有機器人。",
+  "places.newBotFailed": "{place} 沒有建立機器人。請稍後再試一次。",
   "places.add": "新增電腦或伺服器",
   "places.health.asleep": "休眠中，開啟任一機器人即可喚醒。",
   "places.health.waking": "正在喚醒…",

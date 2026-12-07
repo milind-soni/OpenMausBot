@@ -6809,6 +6809,7 @@
   "places.newBotOn": "{name} üzerinde yeni bot",
   "places.actions": "{name} için işlemler",
   "places.empty": "Burada henüz bot yok.",
+  "places.newBotFailed": "{place} botu oluşturmadı. Birazdan tekrar deneyin.",
   "places.add": "Bilgisayar veya sunucu ekle",
   "places.health.asleep": "Uykuda. Uyandırmak için bir bot açın.",
   "places.health.waking": "Uyanıyor…",

@@ -12817,6 +12817,7 @@
   "places.newBotOn": "在 {name} 新建机器人",
   "places.actions": "{name} 的操作",
   "places.empty": "这里还没有机器人。",
+  "places.newBotFailed": "{place} 未能创建机器人。请稍后再试。",
   "places.add": "添加电脑或服务器",
   "places.health.asleep": "已休眠。打开一个机器人即可唤醒。",
   "places.health.waking": "正在唤醒…",

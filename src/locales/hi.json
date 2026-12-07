@@ -4595,6 +4595,7 @@
   "places.newBotOn": "{name} पर नया बॉट",
   "places.actions": "{name} के लिए कार्रवाइयाँ",
   "places.empty": "यहाँ अभी कोई बॉट नहीं है।",
+  "places.newBotFailed": "{place} ने बॉट नहीं बनाया। थोड़ी देर में फिर कोशिश करें।",
   "places.add": "कंप्यूटर या सर्वर जोड़ें",
   "places.health.asleep": "स्लीप में है। इसे जगाने के लिए कोई बॉट खोलें।",
   "places.health.waking": "जाग रहा है…",

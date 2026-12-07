@@ -13559,6 +13559,7 @@
   "places.newBotOn": "Novo bot em {name}",
   "places.actions": "Ações de {name}",
   "places.empty": "Ainda não há bots aqui.",
+  "places.newBotFailed": "{place} não criou o bot. Tente de novo em instantes.",
   "places.add": "Adicionar um computador ou servidor",
   "places.health.asleep": "Em repouso. Abra um bot para ativá-lo.",
   "places.health.waking": "Ativando…",

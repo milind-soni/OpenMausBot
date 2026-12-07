@@ -13137,6 +13137,7 @@
   "places.newBotOn": "Nuovo bot su {name}",
   "places.actions": "Azioni per {name}",
   "places.empty": "Qui non ci sono ancora bot.",
+  "places.newBotFailed": "{place} non ha creato il bot. Riprova tra un momento.",
   "places.add": "Aggiungi un computer o un server",
   "places.health.asleep": "In sospensione. Apri un bot per riattivarlo.",
   "places.health.waking": "Riattivazione…",

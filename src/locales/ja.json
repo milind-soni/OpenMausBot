@@ -13299,6 +13299,7 @@
   "places.newBotOn": "{name} に新しいボット",
   "places.actions": "{name} の操作",
   "places.empty": "ここにはまだボットがありません。",
+  "places.newBotFailed": "{place} でボットを作成できませんでした。少し待ってからもう一度お試しください。",
   "places.add": "コンピューターまたはサーバーを追加",
   "places.health.asleep": "スリープ中です。ボットを開くと起動します。",
   "places.health.waking": "起動中…",
