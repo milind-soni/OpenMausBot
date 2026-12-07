@@ -74,6 +74,7 @@ export function snapshotFrom(value: unknown): ProviderSnapshot | null {
     ...(raw.unverified === true && raw.state === "available" ? { unverified: true as const } : {}),
     ...(raw.busy === true && raw.state === "unavailable" ? { busy: true as const } : {}),
     ...(text(raw.authenticationUnavailableReason) ? { authenticationUnavailableReason: raw.authenticationUnavailableReason } : {}),
+    ...(raw.paidPlanRequired === "login" || raw.paidPlanRequired === "api-key" ? { paidPlanRequired: raw.paidPlanRequired } : {}),
     ...(signedInAs ? { account: signedInAs } : {}),
     ...(text(raw.version) || raw.version === null ? { version: raw.version } : {}),
     ...(update ? { update: { ...update, ...(skipServerInstall ? { serverInstall: false as const } : {}) } } : {}),

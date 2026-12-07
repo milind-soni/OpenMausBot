@@ -16,14 +16,16 @@
 // this server's own page (the same proof request-auth.ts asks of a change). A shell, a phone, a remote session, a bot's
 // browser or another site never reaches My Cloud through here, reads included.
 //
-// A bot on a server of the person's own (`s<8 hex>:<id>`) goes the same way, through the same routes and no more.
+// A bot on a server of the person's own (`s<8 hex>:<id>`) goes the same way, through the same routes, and one more: a
+// new bot made there (`POST /api/places/<key>/bots`, forwarded as that server's `POST /api/bots` and nothing else),
+// asked for by name at most, so the server makes it with its own defaults and nothing of this computer's goes with it.
 // Security: this server cannot tell whose a server is; the desktop app can (electron/own-places.mjs), and a server's
 // key is forwarded only while main has handed this process a session for it over the private port. Any other key is
 // answered here and never forwarded.
 import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
-import { CLOUD_PLACE, intoPlace, isPlaceKey, outOfPlace, ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
+import { CLOUD_PLACE, intoPlace, isPlaceKey, outOfPlace, ownId, placeFilePrefix, placeKeyOf, placeKeyOfFile, placeOfBotsPath, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
 import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
 import { userError, type UserErrorKey } from "../user-errors.ts";
@@ -83,6 +85,13 @@ const ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
 /** The frames of My Cloud's stream that are about one bot's conversations. Anything else (its other bots, its rooms,
  * routines, settings, notifications, queues) is never this page's to apply. */
 const BOT_FRAMES = new Set(["message", "message.patch", "thread"]);
+
+/** What a new bot on a server of the person's own may be asked for. Security: nothing else of this computer's (its New
+ * bot defaults, a model, a folder, tools, an id) is ever sent: the server makes the bot with its own defaults. */
+const NEW_BOT_FIELDS = new Set(["name"]);
+const NEW_BOT_NAME_MAX = 80;
+const newBotAsked = (body: unknown): boolean => record(body) && Object.keys(body).every((key) => NEW_BOT_FIELDS.has(key))
+  && (body.name === undefined || (typeof body.name === "string" && body.name.length <= NEW_BOT_NAME_MAX));
 
 /** `name`: what the person calls a server of their own, for the words of a refusal. My Cloud has none. */
 export interface PlaceSession { origin: string; token: string; name?: string }
@@ -353,10 +362,11 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     res.end();
   }
 
-  async function forward(ctx: RouteContext, place: PlaceKey, own: PlaceSession, path: string): Promise<void> {
+  /** `made`: a new bot's body, already checked and sent exactly as it is, with no query. */
+  async function forward(ctx: RouteContext, place: PlaceKey, own: PlaceSession, path: string, made?: string): Promise<void> {
     const { req, res, url, method, json, readBody } = ctx;
-    let body: string | undefined;
-    if (method !== "GET" && method !== "HEAD") {
+    let body: string | undefined = made;
+    if (made === undefined && method !== "GET" && method !== "HEAD") {
       const type = String(req.headers["content-type"] ?? "");
       if (type && !/^application\/json\b/i.test(type)) { req.resume(); return refuse(res, json, 415, "serverError.place.unsupported", "place_unsupported", place); }
       let parsed: unknown;
@@ -364,7 +374,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
       body = JSON.stringify(outOfPlace(parsed, recall(place), place));
     }
     const search = new URLSearchParams();
-    for (const [name, value] of url.searchParams) search.append(name, placeKeyOf(value) === place ? ownId(value) : value);
+    if (made === undefined) for (const [name, value] of url.searchParams) search.append(name, placeKeyOf(value) === place ? ownId(value) : value);
     const query = search.size ? `?${search}` : "";
     const stop = new AbortController();
     const gone = () => { if (!res.writableEnded) stop.abort(); };
@@ -418,6 +428,17 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     } catch {
       if (!res.headersSent && !res.destroyed) refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
     } finally { clearTimeout(timer); res.off("close", gone); }
+  }
+
+  /** A new bot on a server of the person's own, made there by its own `POST /api/bots`. */
+  async function create(ctx: RouteContext, place: PlaceKey, own: PlaceSession): Promise<void> {
+    const { req, res, json, readBody } = ctx;
+    const type = String(req.headers["content-type"] ?? "");
+    if (type && !/^application\/json\b/i.test(type)) { req.resume(); return refuse(res, json, 415, "serverError.place.unsupported", "place_unsupported", place); }
+    let asked: unknown;
+    try { asked = await readBody(req, BODY_MAX); } catch (error) { return json(res, (error as { status?: number }).status ?? 400, { error: (error as Error).message }); }
+    if (!newBotAsked(asked)) return refuse(res, json, 400, "serverError.place.unsupported", "place_unsupported", place);
+    return forward(ctx, place, own, "/api/bots", JSON.stringify(asked));
   }
 
   /** The bot's live stream: My Cloud's own stream, opened as the person, cut to this bot's frames and passed on frame by
@@ -480,11 +501,14 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     const { path, method, res, json } = ctx;
     const events = placeOfEventsPath(path);
     const listing = events ? null : placeOfModelsPath(path);
-    const placed = events || listing ? null : placedRequest(path);
-    if (!events && !listing && placed === null) return PASS;
+    const making = events || listing ? null : placeOfBotsPath(path);
+    const placed = events || listing || making ? null : placedRequest(path);
+    if (!events && !listing && !making && placed === null) return PASS;
     if (placed === "") { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     if (!ownWindow(ctx)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
-    const place = events ?? listing ?? placed!.place;
+    const place = events ?? listing ?? making ?? placed!.place;
+    // A new bot is made only on a server of the person's own; My Cloud makes its own on its own page.
+    if (making === CLOUD_PLACE) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     const session = sessions.get(place);
     // My Cloud without a session is one main has not opened yet. A server's key without one is no place this server
     // knows: main never said it is the person's own.
@@ -492,6 +516,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (!session) { ctx.req.resume(); return refuse(res, json, 503, "serverError.place.offline", "place_closed"); }
     if (events) return method === "GET" ? stream(ctx, place, session) : json(res, 405, { error: "Use GET." });
     if (listing) { if (method !== "GET") ctx.req.resume(); return method === "GET" ? models(ctx, place, session) : json(res, 405, { error: "Use GET." }); }
+    if (making) { if (method !== "POST") ctx.req.resume(); return method === "POST" ? create(ctx, place, session) : json(res, 405, { error: "Use POST." }); }
     if (!allowed(method, placed!.path)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
     return forward(ctx, place, session, placed!.path);
   };

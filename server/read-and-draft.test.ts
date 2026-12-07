@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createReadAndDraft, draftReply, READ_AND_DRAFT_REFUSAL, recordsAnswer, refusedConnectorCall } from "./read-and-draft.ts";
+import { createReadAndDraft, draftReply, READ_AND_DRAFT_REFUSAL, readAppOf, recordsAnswer, refusedConnectorCall, wrongAccountCall } from "./read-and-draft.ts";
 import type { RoutineRun } from "./routines.ts";
 
 const call = (slug: string, args: Record<string, unknown> = {}) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: slug, arguments: args }] } } });
@@ -136,5 +136,62 @@ describe("the fence around a new Cloud's first look", () => {
     expect(wrote).toEqual([["chief", 1], ["chief", 1], ["chief", 1]]);
     expect(gate.refusesConnectorCall(bot, "another-chat", call("GMAIL_SEND_EMAIL"))).toBe(false);
     expect(gate.confines("chief-chat")).toBe(false);
+  });
+});
+
+describe("the account a checked run reads and drafts in", () => {
+  const named = (slug: string, account?: string, args: Record<string, unknown> = {}) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL",
+    arguments: { tools: [{ tool_slug: slug, arguments: args, ...(account ? { account } : {}) }] } } });
+  const accounts = { gmail: "ca_mail", googlecalendar: "ca_cal" };
+  const never = () => false;
+
+  it("refuses a call to an app with a named account that names none or another, and lets the right one through", () => {
+    expect(refusedConnectorCall(named("GMAIL_FETCH_EMAILS", "ca_mail"), never, accounts)).toBeNull();
+    expect(refusedConnectorCall(named("GMAIL_FETCH_EMAILS"), never, accounts)).toBe("GMAIL_FETCH_EMAILS");
+    expect(refusedConnectorCall(named("GMAIL_FETCH_EMAILS", "ca_other"), never, accounts)).toBe("GMAIL_FETCH_EMAILS");
+    expect(refusedConnectorCall(named("GOOGLECALENDAR_EVENTS_LIST", "ca_mail"), never, accounts)).toBe("GOOGLECALENDAR_EVENTS_LIST");
+    expect(refusedConnectorCall(named("GOOGLECALENDAR_EVENTS_LIST", "ca_cal"), never, accounts)).toBeNull();
+    // An app the checks named no account for reads as before.
+    expect(refusedConnectorCall(named("OUTLOOK_LIST_MESSAGES"), never, accounts)).toBeNull();
+    expect(refusedConnectorCall(named("GMAIL_FETCH_EMAILS"), never)).toBeNull();
+    // A draft in the right thread, written in another account, is refused before the draft check.
+    const draft = vi.fn(() => true);
+    expect(refusedConnectorCall(named("GMAIL_CREATE_EMAIL_DRAFT", "ca_other", { thread_id: "t-ada", recipient_email: "ada@x.test" }), draft, accounts)).toBe("GMAIL_CREATE_EMAIL_DRAFT");
+    expect(draft).not.toHaveBeenCalled();
+  });
+
+  it("matches tool names in any case, so a lower-case name meets the same rules", () => {
+    expect(refusedConnectorCall(named("gmail_fetch_emails", "ca_other"), never, accounts)).toBe("gmail_fetch_emails");
+    expect(refusedConnectorCall(named("gmail_fetch_emails", "ca_mail"), never, accounts)).toBeNull();
+    expect(refusedConnectorCall(named("googlecalendar_events_list"), never, accounts)).toBe("googlecalendar_events_list");
+    expect(refusedConnectorCall(named("gmail_send_email", "ca_mail"), never, accounts)).toBe("gmail_send_email");
+    expect(readAppOf("Gmail_Fetch_Emails")).toBe("gmail");
+  });
+
+  it("takes an account's alias for its id", () => {
+    expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS", account: "Sales" }], accounts, { gmail: "Sales" })).toBeNull();
+    expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS", account: "Other" }], accounts, { gmail: "Sales" })).toEqual({ slug: "GMAIL_FETCH_EMAILS", account: "Other" });
+    expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS" }], accounts, { gmail: "Sales" })).toEqual({ slug: "GMAIL_FETCH_EMAILS" });
+    expect(refusedConnectorCall(named("GMAIL_FETCH_EMAILS", "Sales"), never, accounts, { gmail: "Sales" })).toBeNull();
+  });
+
+  it("knows which app a tool belongs to, and finds the first wrong call", () => {
+    expect([readAppOf("GMAIL_FETCH_EMAILS"), readAppOf("GOOGLECALENDAR_EVENTS_LIST"), readAppOf("OUTLOOK_GET_MESSAGE"), readAppOf("SLACK_SEND_MESSAGE")]).toEqual(["gmail", "googlecalendar", "outlook", undefined]);
+    expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS", account: "ca_mail" }, { slug: "GOOGLECALENDAR_EVENTS_LIST" }], accounts)).toEqual({ slug: "GOOGLECALENDAR_EVENTS_LIST" });
+    expect(wrongAccountCall([{ slug: "SLACK_SEND_MESSAGE" }], accounts)).toBeNull();
+    expect(wrongAccountCall([{ slug: "GMAIL_FETCH_EMAILS" }], null)).toBeNull();
+  });
+
+  it("the fence asks for the run's accounts by its check key and refuses a call in another account", () => {
+    const decided: unknown[] = [];
+    const gate = createReadAndDraft({
+      runFor: (threadId) => (threadId === "run-thread" ? run("read-and-draft") : null),
+      adapter: () => undefined, stale: () => false, decide: (row) => decided.push(row), release: () => {},
+      mayDraft: () => true, drafted: () => {}, accountsOf: (key) => (key === "chk-1" ? accounts : null),
+    });
+    expect(gate.refusesConnectorCall(bot, "run-thread", named("GMAIL_FETCH_EMAILS", "ca_other"))).toBe(true);
+    expect(decided).toHaveLength(1);
+    expect(gate.refusesConnectorCall(bot, "run-thread", named("GMAIL_FETCH_EMAILS", "ca_mail"))).toBe(false);
+    expect(gate.refusesConnectorCall(bot, "another-thread", named("GMAIL_FETCH_EMAILS", "ca_other"))).toBe(false);
   });
 });
