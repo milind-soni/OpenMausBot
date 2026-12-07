@@ -1382,6 +1382,15 @@ function handle(msg: any) {
         result(msg.id, process.env.FAKE_ACP_EMPTY_MODE_ACK ? {} : { configOptions: configOptions() });
         break;
       }
+      if (typeof configId === "string" && (process.env.FAKE_ACP_EXTRA_CONFIG_IDS ?? "").split(",").includes(configId)) {
+        configCalls.push({ method: msg.method, params: msg.params });
+        if (process.env.FAKE_ACP_DUMP) {
+          writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
+        }
+        const echoed = { id: configId, name: configId, type: "select", currentValue: value, options: [] };
+        result(msg.id, process.env.FAKE_ACP_EMPTY_MODE_ACK ? {} : { configOptions: [...(configOptions() ?? []), echoed] });
+        break;
+      }
       if (configId === "autopilot" && process.env.FAKE_ACP_AUTOPILOT === "1" && (value === "on" || value === "off")) {
         configCalls.push({ method: msg.method, params: msg.params });
         if (process.env.FAKE_ACP_DUMP) {
