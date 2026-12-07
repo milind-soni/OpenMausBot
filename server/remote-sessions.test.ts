@@ -234,6 +234,9 @@ describe("before pairing", () => {
       botMove: 1,
       // The same server takes the link its owner's other places make to it, several at once.
       botLink: 3,
+      // It mints a one-time pairing for one of its owner's servers, and its owner's app can have it link My Cloud itself.
+      botLinkInvite: 1,
+      botLinkDial: 1,
     });
     const refused = await call("/api/bots", { headers: remote("10.0.0.1") });
     expect(refused.status).toBe(403);
