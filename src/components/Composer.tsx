@@ -943,7 +943,7 @@ export function Composer({
               callBotId={callShown && bot && !group && !placed ? bot.id : undefined}
               onPin={pinPlace} />
           )}
-          <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "gap-2" : "gap-1", stacked && "ms-auto")}>
+          <div data-composer-actions style={composerOrderStyle(composerLayout.order)} className={cn("flex items-center", simpleDock ? "min-w-0 gap-2" : "gap-1", stacked && "ms-auto")}>
           {(simpleDock ? stoppable : busy && mayStop) && !locked && (
           <button
             onClick={() => { tapHaptic(); interruptTurn(); }} data-composer-end="stop"

@@ -53,7 +53,7 @@ export function ComposerModelTrigger({ active, label, tone, toneLabel, attention
       data-composer-model={warning ?? ""}
       title={[title, toneLabel].filter(Boolean).join("\n")}
       className={cn(
-        "group flex h-7 min-w-0 max-w-44 shrink-0 items-center gap-1 rounded-full bg-ink/[0.06] ps-2 pe-2 text-[13px] leading-[18px] text-ink-secondary inset-ring-[0.5px] inset-ring-ink/[0.08]",
+        "group flex h-7 max-w-44 items-center gap-1 rounded-full bg-ink/[0.06] ps-2 pe-2 text-[13px] leading-[18px] text-ink-secondary inset-ring-[0.5px] inset-ring-ink/[0.08]",
         "transition-colors duration-(--motion-pill-hover) ease-out hover:bg-ink/[0.09] hover:text-ink aria-expanded:bg-ink/[0.09] aria-expanded:text-ink motion-reduce:transition-none",
         className,
       )}
@@ -64,18 +64,26 @@ export function ComposerModelTrigger({ active, label, tone, toneLabel, attention
           {warning && <span aria-hidden="true" className={cn("absolute -bottom-0.5 -end-0.5 size-1.5 rounded-full ring-[1.5px] ring-composer", warning === "danger" ? "bg-danger" : "bg-warning")} />}
         </span>
       ) : warning && <span aria-hidden="true" className={cn("me-0.5 size-1.5 shrink-0 rounded-full", warning === "danger" ? "bg-danger" : "bg-warning")} />}
-      <span className="min-w-0 truncate">{label}</span>
+      <span data-composer-model-name className="min-w-0 truncate @max-[28rem]/composer:sr-only">{label}</span>
       {said && <span className="sr-only">, {said}</span>}
       <UsageBars engine={engine} className="ms-0.5" />
-      <ChevronUp size={12} aria-hidden="true" className="shrink-0" />
+      <ChevronUp size={12} aria-hidden="true" className="shrink-0 text-ink-tertiary transition-[color,rotate] duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:text-ink-secondary group-aria-expanded:rotate-180 motion-reduce:transition-none @max-[28rem]/composer:hidden" />
     </button>
   );
 }
 
-function reasoningRows(reasoning: Reasoning, selection: ModelSelection) {
+type SavedVariant = { variant: string; unavailable: boolean };
+
+function savedVariantMissing(reasoning: Reasoning, selection: ModelSelection): SavedVariant | undefined {
+  if (reasoning.kind !== "variant" || selection.variant === undefined || reasoning.options.some((option) => option.id === selection.variant)) return undefined;
+  return { variant: selection.variant, unavailable: reasoning.reported !== undefined };
+}
+
+function reasoningRows(reasoning: Reasoning, selection: ModelSelection, missing: SavedVariant | undefined): { key: string; label: string; hint: string | undefined; next: ModelSelection | undefined }[] {
   return reasoning.kind === "variant"
     ? [
       { key: "", label: t("model.variant.session"), hint: undefined, next: withVariant(selection, undefined) },
+      ...missing ? [{ key: missing.variant, label: `${missing.variant} (${t(missing.unavailable ? "model.variant.unavailable" : "model.variant.unverified")})`, hint: undefined, next: undefined }] : [],
       ...reasoning.options.map((option) => ({ key: option.id, label: variantLabel(option, reasoning.instance.driverKind), hint: undefined, next: withVariant(selection, option.id) })),
     ]
     : [
@@ -129,17 +137,20 @@ export function ComposerModelSteps({ step, motion, model, modelTitle, busy, reas
 }) {
   const back = () => onStep("root");
   if (step === "model") return <StepFrame title={t("model.simple.model")} motion={motion} back={!wide} onBack={back}>{modelList}</StepFrame>;
-  const rows = reasoning ? reasoningRows(reasoning, selection) : [];
+  const missing = reasoning ? savedVariantMissing(reasoning, selection) : undefined;
+  const rows = reasoning ? reasoningRows(reasoning, selection, missing) : [];
   const current = reasoning ? currentReasoning(reasoning, selection) : "";
   if (step === "reasoning" && reasoning) return (
     <StepFrame title={t("model.simple.reasoning")} motion={motion} back onBack={back}>
       <div data-composer-reasoning className={STEP_BODY}>
         {rows.map((row) => (
-          <button key={row.key} type="button" data-menu-row aria-pressed={row.key === current} title={row.hint} onClick={() => onReasoning(row.next)} className={MENU_ROW}>
+          <button key={row.key} type="button" data-menu-row aria-pressed={row.key === current} disabled={!row.next} title={row.hint}
+            onClick={() => row.next && onReasoning(row.next)} className={MENU_ROW}>
             <span className="min-w-0 flex-1 truncate">{row.label}</span>
             {row.key === current && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
           </button>
         ))}
+        {missing && <p data-composer-variant-missing className={MENU_NOTE}>{t(missing.unavailable ? "model.variant.unavailableHelp" : "model.variant.unverifiedHelp")}</p>}
         {busy && <p className={MENU_NOTE}>{t("model.reasoningNextTurn")}</p>}
       </div>
     </StepFrame>
