@@ -8,12 +8,20 @@ const CODE_EXTENSIONS = new Set([
   "yaml", "yml", "toml", "xml", "sql", "graphql", "gql", "proto",
 ]);
 
-/** Security: Windows Script Host runs a `.js` file on double-click, so a downloaded copy keeps `.txt` instead. */
-const RUNS_ON_OPEN = new Set(["js"]);
+/** Security: a downloaded copy keeps its own name only when no installed interpreter would run it on double-click
+ * (Windows Script Host runs `.js`, and Python, Ruby, PHP, Lua, R, Kotlin or a shell can claim their own scripts); every
+ * other code file saves as `.txt`. */
+const SAFE_TO_OPEN = new Set([
+  "ts", "mts", "cts", "tsx", "jsx", "jsonc", "json5", "go", "rs", "java", "swift", "dart",
+  "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "css", "scss", "sass", "less",
+  "yaml", "yml", "toml", "xml", "sql", "graphql", "gql", "proto",
+]);
 
 const extensionOf = (name: string) => /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
 
 export const isCodeName = (name: string): boolean => CODE_EXTENSIONS.has(extensionOf(name));
 
+export const codeExtensionOf = (name: string): string => (isCodeName(name) ? extensionOf(name) : "");
+
 /** A code file's own name is safe to download under when its stored copy is plain text. */
-export const downloadsAsCode = (name: string): boolean => isCodeName(name) && !RUNS_ON_OPEN.has(extensionOf(name));
+export const downloadsAsCode = (name: string): boolean => SAFE_TO_OPEN.has(extensionOf(name));

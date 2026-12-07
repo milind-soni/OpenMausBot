@@ -82,6 +82,24 @@ describe("office zip limits", () => {
     await expect(assertOfficeZipInflates(short)).rejects.toThrow("format");
   });
 
+  it("refuses a central directory with more records than it counts, and a part whose two headers disagree", async () => {
+    const zip = zipOf(new TextEncoder().encode("hello"));
+    const centralAt = 30 + 17 + new DataView(zip.buffer).getUint32(18, true);
+    const central = zip.slice(centralAt, centralAt + 46 + 17);
+    const end = zip.slice(centralAt + central.length);
+    const doubled = new Uint8Array(centralAt + central.length * 2 + end.length);
+    doubled.set(zip.subarray(0, centralAt), 0);
+    doubled.set(central, centralAt);
+    doubled.set(central, centralAt + central.length);
+    doubled.set(end, centralAt + central.length * 2);
+    const view = new DataView(doubled.buffer);
+    view.setUint32(doubled.length - 22 + 12, central.length * 2, true);
+    expect(zipExpandedSize(doubled)).toBeNull();
+    const mixed = zipOf(new TextEncoder().encode("hello"));
+    new DataView(mixed.buffer).setUint16(8, 0, true);
+    await expect(assertOfficeZipInflates(mixed)).rejects.toThrow("format");
+  });
+
   it("finds the real end record when a comment holds a stray end signature, and refuses an end record that does not fit", () => {
     const stray = new Uint8Array(40);
     new DataView(stray.buffer).setUint32(4, 0x06054b50, true);

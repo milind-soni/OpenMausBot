@@ -496,10 +496,12 @@ describe("message-linked files", () => {
     expect(messageFileDownloadName("setup.exe", "4e8d.zip")).toBe("setup.zip");
   });
 
-  it("downloads a code file stored as text under its own name, except a script Windows runs on open", () => {
-    expect(messageFileDownloadName("route.py", "4e8d.txt")).toBe("route.py");
+  it("downloads a code file stored as text under its own name, except a script an interpreter would run on open", () => {
+    expect(messageFileDownloadName("route.ts", "4e8d.txt")).toBe("route.ts");
     expect(messageFileDownloadName("config.yaml", "4e8d.txt")).toBe("config.yaml");
-    expect(messageFileDownloadName("tool.js", "4e8d.txt")).toBe("tool.txt");
+    for (const script of ["tool.js", "route.py", "task.rb", "index.php", "run.sh"]) {
+      expect(messageFileDownloadName(script, "4e8d.txt")).toBe(`${script.split(".")[0]}.txt`);
+    }
     expect(messageFileDownloadName("setup.exe", "4e8d.txt")).toBe("setup.txt");
     expect(messageFileDownloadName("route.py", "4e8d.zip")).toBe("route.zip");
   });

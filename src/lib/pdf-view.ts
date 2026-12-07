@@ -8,6 +8,23 @@ export function findInPage(text: string, needle: string, page: number, found: Pd
   }
 }
 
+/** `text` lower-cased a character at a time, with `origin[i]` the offset in `text` that folded unit `i` came from and
+ * one more entry for the end, so a match found in the folded text marks the same characters in the original even where
+ * lower-casing changes a character's length ("İ" becomes two units). */
+export function foldCase(text: string): { folded: string; origin: Uint32Array } {
+  const parts: string[] = [];
+  const origin: number[] = [];
+  let at = 0;
+  for (const char of text) {
+    const lower = char.toLocaleLowerCase();
+    parts.push(lower);
+    for (let unit = 0; unit < lower.length; unit += 1) origin.push(at);
+    at += char.length;
+  }
+  origin.push(text.length);
+  return { folded: parts.join(""), origin: Uint32Array.from(origin) };
+}
+
 /** Where each page starts, in pixels, when page `n` is `heights[n - 1] * scale` tall and pages sit `gap` apart.
  * The array holds one more entry than there are pages: the last is where a page after the end would start. */
 export function pageTops(heights: ArrayLike<number>, scale: number, gap: number): Float64Array {
