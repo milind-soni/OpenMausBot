@@ -16,8 +16,9 @@ export interface SavedLaunch {
   bearers: Array<{ slot: string; grants: string; token: string }>;
 }
 
-/** A launch's bearers as OpenMausBot mints them (randomBytes(24) as hex), or a key-shaped value of any kind. */
-const SECRET_VALUE = /\b[a-f0-9]{40,}\b|\bsk-[A-Za-z0-9_-]{16,}|\bBearer\s+[A-Za-z0-9._-]{16,}/;
+/** A launch's bearers as OpenMausBot mints them (randomBytes(24) as hex), or a key-shaped value of any kind; a placeholder
+ * in an authorization header (connected apps) is not one. */
+const SECRET_VALUE = /\b[a-f0-9]{40,}\b|\bsk-[A-Za-z0-9_-]{16,}|\bBearer\s+(?!omb-bearer-)[A-Za-z0-9._-]{16,}/;
 /** An environment entry named like a credential, unless its value is a placeholder or a file's path. */
 const SECRET_NAME = /"(?:[A-Z0-9]+_)*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY|AUTH|AUTHORIZATION|CREDENTIALS?|COOKIE)(?:_[A-Z0-9]+)*":"(?!omb-bearer-|\/|[A-Za-z]:\\\\)[^"]+"/;
 const PLACEHOLDER = /^omb-bearer-[a-f0-9]{16}-\d{1,3}$/;

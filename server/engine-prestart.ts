@@ -13,9 +13,13 @@
 // The launches are kept across restarts (engine-prestart-saved.ts, never a bearer), so the first conversation after the
 // app starts is started ahead too.
 //
-// Not started ahead: a bot's very first conversation (no launch to go by), a launch that mounts anything beyond
-// OpenMausBot's own tool servers and its browser (a person's MCP servers, connected apps or a computer would be started
-// early), a guest's or tool-scoped turn, and any host where engines wait for memory or memory is short.
+// A launch that mounts the slow servers (connected apps, this computer, the bot's own MCP servers) is started ahead too:
+// on Claude each answers from its last answers while it starts (mcp-list-front.ts), and those that list through the
+// harness list again when the turn takes the engine (claude-prestart.ts).
+//
+// Not started ahead: a bot's very first conversation (no launch to go by), a launch that mounts another computer (a
+// cloud or team computer's bearer is the turn's own), the person's own Claude Code setup or dweb, a guest's or
+// tool-scoped turn, and any host where engines wait for memory or memory is short.
 import { randomBytes } from "node:crypto";
 
 import type { ProviderAdapter, SendTurnInput } from "./contracts.ts";
@@ -71,13 +75,15 @@ export interface EnginePrestartDeps {
 }
 
 
-/** The tool servers OpenMausBot runs itself: starting them early starts nothing of the person's. The browser's server
- * lists through the harness and opens no browser until a turn calls it. */
-const OWN_SERVERS = new Set(["agents", "phone", "data", "device", "email", "hooks", "custom", "customResultBudgets", "mcpApps", "browser"]);
+/** What a launch started ahead may mount: OpenMausBot's own servers (the browser's lists through the harness and opens no
+ * browser until a turn calls it), connected apps, the bot's own MCP servers, and this computer, whose driver acts only
+ * on a call the turn's control check lets through. */
+const STARTS_AHEAD = new Set(["agents", "phone", "data", "device", "email", "hooks", "custom", "customResultBudgets", "mcpApps", "browser",
+  "composio", "composioOwn", "localComputer"]);
 
-function startsOnlyOwnServers(input: SendTurnInput): boolean {
+export function startsAhead(input: SendTurnInput): boolean {
   const mounted = input.integrations ?? {};
-  return Object.keys(mounted).every((name) => OWN_SERVERS.has(name)) && Object.keys(mounted.custom ?? {}).length === 0
+  return Object.keys(mounted).every((name) => STARTS_AHEAD.has(name)) && (!mounted.localComputer || mounted.localComputer.scope === "local-computer")
     && !input.guestConfined && !input.linkLimited && !input.mcpFromUserConfig && input.toolScope === undefined;
 }
 
@@ -173,7 +179,7 @@ export function createEnginePrestart(deps: EnginePrestartDeps) {
       unused.delete(input.threadId);
       const botId = input.botId;
       if (!botId) return input;
-      const shape = person && startsOnlyOwnServers(input) ? deps.shape(botId, input.threadId) : null;
+      const shape = person && startsAhead(input) ? deps.shape(botId, input.threadId) : null;
       if (shape === null) {
         if (person && launches.delete(botId)) kept.save(() => launches);
         return input;
