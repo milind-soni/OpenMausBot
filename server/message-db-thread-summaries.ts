@@ -48,7 +48,7 @@ const PATH_SPEAKERS = `${ON_PATH}, ${spoken(LINES + PATH_ONLY)}`;
 const PATH_LASTS = `${ON_PATH} ${lasts(LINES + PATH_ONLY)}`;
 
 type Who = { role: string; botId: string | null; senderId: string | null; senderName: string | null };
-type FirstRow = Who & { threadId: string; row: number; at: number; text: string | null };
+type LineRow = Who & { threadId: string; row: number; at: number; text: string | null };
 type SpeakerRow = Who & { threadId: string; lines: number; lastRow: number; lastAt: number };
 
 function speakerOf(who: Who): RoomThreadSpeaker {
@@ -56,7 +56,7 @@ function speakerOf(who: Who): RoomThreadSpeaker {
   return { person: { ...(who.senderId ? { id: who.senderId } : {}), ...(who.senderName ? { name: who.senderName } : {}) } };
 }
 
-function clamp(row: FirstRow, chars: number): RoomThreadLine {
+function clamp(row: LineRow, chars: number): RoomThreadLine {
   const text = row.text ?? "";
   return { text: text.slice(0, chars), ...(text.length > chars ? { clipped: true as const } : {}), speaker: speakerOf(row), at: Number(row.at) };
 }
@@ -72,19 +72,19 @@ export function roomThreadSummaries(threadIds: readonly string[]): RoomThreadSum
   const branched = new Set((prepared(BRANCHED).all(JSON.stringify(ids)) as Array<{ threadId: string }>).map((row) => row.threadId));
   const plain = JSON.stringify(ids.filter((id) => !branched.has(id)));
   const onPath = JSON.stringify([...branched]);
-  const firstRows = prepared(FIRSTS).all(plain) as FirstRow[];
+  const firstRows = prepared(FIRSTS).all(plain) as LineRow[];
   const speakerRows = prepared(SPEAKERS).all(plain) as SpeakerRow[];
-  const lastRows = prepared(LASTS).all(plain) as FirstRow[];
+  const lastRows = prepared(LASTS).all(plain) as LineRow[];
   if (branched.size > 0) {
-    firstRows.push(...(prepared(PATH_FIRSTS).all(onPath, onPath) as FirstRow[]));
+    firstRows.push(...(prepared(PATH_FIRSTS).all(onPath, onPath) as LineRow[]));
     speakerRows.push(...(prepared(PATH_SPEAKERS).all(onPath, onPath) as SpeakerRow[]));
-    lastRows.push(...(prepared(PATH_LASTS).all(onPath, onPath) as FirstRow[]));
+    lastRows.push(...(prepared(PATH_LASTS).all(onPath, onPath) as LineRow[]));
   }
   const firsts = new Map(firstRows.map((row) => [row.threadId, row]));
   const speakers = new Map<string, SpeakerRow[]>();
   for (const row of speakerRows) speakers.set(row.threadId, [...(speakers.get(row.threadId) ?? []), row]);
-  const lasts = new Map<string, FirstRow[]>();
-  for (const row of lastRows) lasts.set(row.threadId, [...(lasts.get(row.threadId) ?? []), row]);
+  const latestRows = new Map<string, LineRow[]>();
+  for (const row of lastRows) (latestRows.get(row.threadId) ?? latestRows.set(row.threadId, []).get(row.threadId)!).push(row);
   return ids.map((threadId) => {
     const first = firsts.get(threadId);
     if (!first) return { threadId, first: null, replies: 0, lastReplyAt: null, repliers: [] };
@@ -92,7 +92,7 @@ export function roomThreadSummaries(threadIds: readonly string[]): RoomThreadSum
       const lines = sameSpeaker(row, first) ? Number(row.lines) - 1 : Number(row.lines);
       return lines > 0 ? [{ ...row, lines }] : [];
     }).sort((a, b) => Number(b.lastRow) - Number(a.lastRow));
-    const latest = (lasts.get(threadId) ?? []).filter((row) => Number(row.row) !== Number(first.row))
+    const latest = (latestRows.get(threadId) ?? []).filter((row) => Number(row.row) !== Number(first.row))
       .sort((a, b) => Number(a.row) - Number(b.row)).slice(-ROOM_THREAD_LATEST).map((row) => clamp(row, ROOM_THREAD_LATEST_CHARS));
     return {
       threadId,

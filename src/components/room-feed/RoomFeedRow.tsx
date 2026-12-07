@@ -139,7 +139,7 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
   const latest = useMemo(() => (row.latest ?? []).map((line) => {
     const fromBotLine = "botId" in line.speaker;
     const said = previewText(line, fromBotLine);
-    return { who: who(line.speaker, bots, you, yourPicture), text: (fromBotLine ? plainPreviewText(said) : said) || t("room.feed.attachment") };
+    return { who: who(line.speaker, bots, you, yourPicture), bot: fromBotLine, text: fromBotLine ? plainPreviewText(said) : said };
   }), [row.latest, bots, you, yourPicture]);
   const workingBot = row.workingBotId ? bots.find((bot) => bot.id === row.workingBotId) : undefined;
   const replies = row.replies === 1 ? t("room.feed.replyOne") : t("room.feed.replyMany", { count: row.replies });
@@ -191,7 +191,8 @@ export const RoomFeedRow = memo(function RoomFeedRow({ row, groupId, bots, you, 
         {!renaming && latest.length > 0 && <ul data-feed-latest="" className="mt-1.5 flex flex-col gap-1 border-s-2 border-ink/[0.08] ps-2.5">
           {latest.map((line, index) => <li key={index} dir="auto" className="flex min-w-0 items-start gap-1.5 text-[13px] leading-[18px]">
             <span className="mt-px inline-flex shrink-0"><Face who={line.who} size={16} /></span>
-            <span className="line-clamp-2 min-w-0 text-ink-secondary [overflow-wrap:anywhere]"><span className="font-semibold text-ink">{line.who.name}</span> {line.text}</span>
+            <span className="line-clamp-2 min-w-0 text-ink-secondary [overflow-wrap:anywhere]"><span className="font-semibold text-ink">{line.who.name}</span>{" "}
+              {!line.text ? t("room.feed.attachment") : line.bot ? line.text : <ThreadRefText text={line.text} peers={bots} everyone />}</span>
           </li>)}
         </ul>}
         <div className="mt-1.5 flex min-w-0 items-center gap-2 text-[12px] leading-4">
