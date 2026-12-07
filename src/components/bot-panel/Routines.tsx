@@ -55,8 +55,13 @@ function RoutineLines({ bot, routines, onEdit }: { bot: Bot; routines: readonly 
   ));
 }
 
+function useRoutinesFailure() {
+  return useStoreSelector((s) => s.config?.routinesUnreadable ? "unreadable" as const : s.routinesLoadState === "error" ? "error" as const : null);
+}
+
 export function RoutinesCard({ bot, routines, onOpen }: { bot: Bot; routines: readonly Routine[]; onOpen: (page: SimplePageId) => void }) {
   const [editing, setEditing] = useState<Editing>(null);
+  const failure = useRoutinesFailure();
   const title = t("botSettings.simple.routines");
   const newRoutine = t("routines.newRoutine");
   const add = (
@@ -66,7 +71,15 @@ export function RoutinesCard({ bot, routines, onOpen }: { bot: Bot; routines: re
   );
   return (
     <section data-panel-card="routines" aria-label={title}>
-      {routines.length === 0 ? (
+      {routines.length === 0 && failure ? <>
+        <ListHeading>{title}</ListHeading>
+        <RoutinesSurface>
+          <div role="alert" data-panel-routines-failed={failure} className="px-3.5 py-2 text-[13px] leading-[1.35] text-danger">
+            {t(failure === "unreadable" ? "routines.unreadable" : "routines.loadError")}
+          </div>
+          <ShowMoreRow data-panel-page="routines" onClick={() => onOpen("routines")} />
+        </RoutinesSurface>
+      </> : routines.length === 0 ? (
         <div data-panel-routines-empty="" className="mx-3.5 flex min-h-6 items-center justify-between gap-3">
           <span className="min-w-0 truncate text-[13px] text-ink-secondary">{t("botPanel.routines.none")}</span>
           <div className="-me-1 flex shrink-0">{add}</div>
@@ -75,7 +88,7 @@ export function RoutinesCard({ bot, routines, onOpen }: { bot: Bot; routines: re
         <ListHeading action={add}>{title}</ListHeading>
         <RoutinesSurface>
           <RoutineLines bot={bot} routines={routines.slice(0, ROUTINES_SHOWN)} onEdit={setEditing} />
-          {routines.length > ROUTINES_SHOWN && <ShowMoreRow data-panel-page="routines" onClick={() => onOpen("routines")} />}
+          <ShowMoreRow data-panel-page="routines" onClick={() => onOpen("routines")} />
         </RoutinesSurface>
       </>}
       <BotRoutineEditor bot={bot} editing={editing} onClose={() => setEditing(null)} />

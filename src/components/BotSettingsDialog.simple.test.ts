@@ -833,7 +833,7 @@ describe("the Details tab", () => {
     expect(editorOf(routinesCard(makeBot()))!.props).toMatchObject({ lockedBotId: "scout", routine: undefined });
   });
 
-  it("lists the first three routines, each its name and schedule on one line and a switch, and Show more opens the Routines page", () => {
+  it("lists the first three routines, each its name and schedule on one line and a switch, and Show more opens the Routines page, even with one routine", () => {
     fixture.derived.botRoutines = [routine(), routine({ id: "r2", name: "Inbox sweep", enabled: false }), routine({ id: "r3", name: "Weekly recap" }), routine({ id: "r4", name: "Fourth" })];
     const rendered = routinesCard(makeBot());
     expect([...rendered.html.matchAll(/data-panel-routine="(\w+)"/g)].map((match) => match[1])).toEqual(["r1", "r2", "r3"]);
@@ -846,7 +846,21 @@ describe("the Details tab", () => {
     click(find(rendered, "data-panel-page", "routines"));
     expect(onOpen).toHaveBeenLastCalledWith("routines");
     fixture.derived.botRoutines = [routine()];
-    expect(has(routinesCard(makeBot()), "data-panel-page", "routines")).toBe(false);
+    onOpen.mockClear();
+    click(find(routinesCard(makeBot()), "data-panel-page", "routines"));
+    expect(onOpen).toHaveBeenCalledWith("routines");
+  });
+
+  it("shows why routines are missing instead of No routines yet when they failed to load or could not be read", () => {
+    fixture.storeState = { ...fixture.storeState, routinesLoadState: "error" };
+    const failed = routinesCard(makeBot());
+    expect(failed.html).not.toContain(">No routines yet<");
+    expect(failed.html).toContain('data-panel-routines-failed="error"');
+    expect(failed.html).toContain("Couldn&#x27;t refresh routines.");
+    click(find(failed, "data-panel-page", "routines"));
+    expect(onOpen).toHaveBeenLastCalledWith("routines");
+    fixture.storeState = { ...fixture.storeState, routinesLoadState: "ready", config: { routinesUnreadable: true } };
+    expect(routinesCard(makeBot()).html).toContain('data-panel-routines-failed="unreadable"');
   });
 
   it("pauses and resumes a routine from its switch, and opens its editor from its row", () => {
