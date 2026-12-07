@@ -130,6 +130,10 @@ jobs:
         run: |
           sudo rm -f /usr/bin/bwrap /usr/local/bin/{agent,claude,codex,cua-driver,cursor-agent,hermes,hermes-acp,hermes-agent,kimi,openclaw,opencode,pi,prime-agent,vibe,vibe-acp}
           sudo rm -f $(type -ap ffmpeg ffprobe)
+          # All eight lanes share one machine, so outgoing connections draw local ports far more often than on a
+          # runner. Linux draws them from 32768-60999, where the tests' own ports (server/testing/worker-port.ts, all
+          # below 50000) sit, so a test's server could find its port taken (EADDRINUSE). Draw them above instead.
+          sudo sysctl -w net.ipv4.ip_local_port_range="50000 65000"
       - name: Prepare Electron test runtime
         if: steps.scope.outputs.linux_lanes
         run: node --input-type=commonjs -e "require('electron')"

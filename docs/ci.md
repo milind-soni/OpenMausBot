@@ -464,7 +464,10 @@ instead (Settings → Secrets and variables → Actions → Variables; anything 
   a proxy", pairing 401s, `EADDRINUSE`, a different suite each run).
   `ci-linux-lanes.mjs` gives each lane `OMB_TEST_WORKER_BASE`, which numbers
   its workers after the lanes before it, and `server/testing/worker-port.ts`
-  then splits ports among all of them.
+  then splits ports among all of them. All those lanes' outgoing connections
+  also draw local ports from Linux's range (32768-60999), where the tests' own
+  ports sit, so the Boat step moves that range to 50000-65000, above every
+  port the tests pick.
 - **Cost.** One Boat start per run, and the account's daily start limit is
   shared with customers' Cloud computers: keep it to one job. The job takes
   about 25 minutes: 4 for setup and the checks, 21 for the lanes, whose
