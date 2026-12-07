@@ -54,7 +54,9 @@ helm install my-omb ./deploy/kubernetes \
 | `ingress.enabled` | `false` | Enable TLS Ingress |
 | `ingress.className` | `""` | Ingress class name (required when enabled) |
 | `ingress.tls.secretName` | `""` | TLS secret name (required when ingress.enabled is true) |
-| `ingress.annotations` | `{}` | Additional Ingress annotations |
+| `commonLabels` | `{}` | Labels added to every rendered resource. Merged with the standard `openmausbot.labels` helper. Existing labels are preserved |
+| `commonAnnotations` | `{}` | Annotations added to every rendered resource. Existing annotations are preserved. For Ingress, merged with `ingress.annotations`; ingress-specific values win |
+| `ingress.annotations` | `{}` | Additional Ingress annotations. Merged with `commonAnnotations`; these values take precedence |
 | `computerProvider.enabled` | `false` | Enable the Kubernetes computer provider. When true, the harness gets RBAC permissions and environment variables for managing ComputerClass and Computer resources |
 | `computerProvider.className` | `""` | Name of the ComputerClass to use (required when enabled) |
 | `caddy.image.repository` | `caddy` | Caddy image repository |
@@ -106,6 +108,28 @@ deployments.
 
 The Ingress host is derived from `publicURL`. TLS is always configured when
 the Ingress is enabled.
+
+### Example: mausbot.mxmfarm.dev
+
+```sh
+helm install mausbot ./deploy/kubernetes \
+  --set publicURL=https://mausbot.mxmfarm.dev \
+  --set ingress.enabled=true \
+  --set ingress.className=nginx-system-team-internal-dev \
+  --set ingress.tls.secretName=mausbot-tls \
+  --set ingress.annotations.external-dns\.alpha\.kubernetes\.io/hostname=mausbot.mxmfarm.dev \
+  --set ingress.annotations."nginx.ingress.kubernetes.io/ssl-redirect"=true \
+  --set ingress.annotations."nginx.ingress.kubernetes.io/proxy-buffering"=off \
+  --set ingress.annotations."nginx.ingress.kubernetes.io/proxy-read-timeout"=3600 \
+  --set ingress.annotations."nginx.ingress.kubernetes.io/proxy-send-timeout"=3600
+```
+
+This configures:
+- Ingress class `nginx-system-team-internal-dev`
+- `external-dns` annotation for automatic DNS record management
+- Force SSL redirect (HTTP to HTTPS)
+- Proxy buffering disabled for streaming compatibility
+- Read and send timeouts set to 3600 seconds (1 hour) for long-lived connections
 
 ## Pairing
 

@@ -5,7 +5,11 @@ kind: Deployment
 metadata:
   name: {{ include "openmausbot.fullname" . }}
   labels:
-    {{- include "openmausbot.labels" . | nindent 4 }}
+    {{- include "openmausbot.commonLabels" . | nindent 4 }}
+  {{- with include "openmausbot.commonAnnotations" . | fromYaml }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   replicas: 1
   strategy:

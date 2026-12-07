@@ -285,6 +285,85 @@ if (typeof noTLS === "object" && noTLS.status) {
   assert(false, "expected failure for ingress without tls.secretName");
 }
 
+console.log("--- common labels/annotations: default render (no commonLabels set) ---");
+const noCommonOut = helm(["template", "test-omb", chartDir, "--set", "publicURL=https://maus.example.com"]);
+assert(typeof noCommonOut === "string", "helm template (no common) produces output");
+if (typeof noCommonOut !== "string") process.exit(1);
+const noCommonDocs = parseManifests(noCommonOut);
+for (const doc of noCommonDocs) {
+  const labels = doc.metadata?.labels || {};
+  assert(labels["helm.sh/chart"] === "openmausbot-0.1.0", `${doc.kind} ${doc.metadata.name} has helm.sh/chart label`);
+  assert(labels["app.kubernetes.io/name"] === "openmausbot", `${doc.kind} ${doc.metadata.name} has app.kubernetes.io/name`);
+  assert(labels["app.kubernetes.io/instance"] === "test-omb", `${doc.kind} ${doc.metadata.name} has app.kubernetes.io/instance`);
+}
+
+console.log("--- common labels/annotations: with commonLabels and commonAnnotations ---");
+const commonOut = helm([
+  "template", "test-omb", chartDir,
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "commonLabels.team=infra",
+  "--set", "commonLabels.environment=prod",
+  "--set", "commonAnnotations.owner=platform-team",
+  "--set", "commonAnnotations.scanned=true",
+]);
+assert(typeof commonOut === "string", "helm template (common) produces output");
+if (typeof commonOut !== "string") process.exit(1);
+const commonDocs = parseManifests(commonOut);
+for (const doc of commonDocs) {
+  const labels = doc.metadata?.labels || {};
+  assert(labels.team === "infra", `${doc.kind} ${doc.metadata.name} has common label team=infra`);
+  assert(labels.environment === "prod", `${doc.kind} ${doc.metadata.name} has common label environment=prod`);
+  assert(labels["helm.sh/chart"] === "openmausbot-0.1.0", `${doc.kind} ${doc.metadata.name} preserves helm.sh/chart`);
+  const annotations = doc.metadata?.annotations || {};
+  assert(annotations.owner === "platform-team", `${doc.kind} ${doc.metadata.name} has common annotation owner`);
+  assert(annotations.scanned === true, `${doc.kind} ${doc.metadata.name} has common annotation scanned`);
+}
+
+console.log("--- common labels/annotations: ingress override ---");
+const ingressOverrideOut = helm([
+  "template", "test-omb", chartDir,
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "commonAnnotations.owner=platform-team",
+  "--set", "commonAnnotations.nginx-ingress-kubernetes-io/ssl-redirect=false",
+  "--set", "ingress.enabled=true",
+  "--set", "ingress.className=nginx",
+  "--set", "ingress.tls.secretName=omb-tls",
+  "--set", "ingress.annotations.nginx-ingress-kubernetes-io/ssl-redirect=true",
+  "--set", "ingress.annotations.nginx-ingress-kubernetes-io/proxy-buffering=off",
+]);
+assert(typeof ingressOverrideOut === "string", "helm template (ingress override) produces output");
+if (typeof ingressOverrideOut !== "string") process.exit(1);
+const ingressOverrideDocs = parseManifests(ingressOverrideOut);
+const ingOverride = ingressOverrideDocs.find((d) => d.kind === "Ingress");
+assert(ingOverride, "Ingress found in override render");
+const ingAnns = ingOverride.metadata.annotations || {};
+assert(ingAnns["nginx-ingress-kubernetes-io/ssl-redirect"] === true, "ingress-specific annotation wins over commonAnnotation (ssl-redirect=true)");
+assert(ingAnns["nginx-ingress-kubernetes-io/proxy-buffering"] === "off", "ingress-specific annotation present (proxy-buffering=off)");
+assert(ingAnns.owner === "platform-team", "commonAnnotation owner is preserved on ingress");
+
+console.log("--- common labels/annotations: computer provider RBAC ---");
+const commonRbacOut = helm([
+  "template", "test-omb", chartDir,
+  "--namespace", "default",
+  "--set", "publicURL=https://maus.example.com",
+  "--set", "commonLabels.team=infra",
+  "--set", "commonAnnotations.owner=platform-team",
+  "--set", "computerProvider.enabled=true",
+  "--set", "computerProvider.className=linux-desktop-standard",
+]);
+assert(typeof commonRbacOut === "string", "helm template (common RBAC) produces output");
+if (typeof commonRbacOut !== "string") process.exit(1);
+const commonRbacDocs = parseManifests(commonRbacOut);
+for (const doc of commonRbacDocs) {
+  if (["ServiceAccount", "Role", "RoleBinding"].includes(doc.kind)) {
+    const labels = doc.metadata?.labels || {};
+    assert(labels.team === "infra", `${doc.kind} ${doc.metadata.name} has common label team=infra`);
+    assert(labels["helm.sh/chart"] === "openmausbot-0.1.0", `${doc.kind} ${doc.metadata.name} has helm.sh/chart`);
+    const annotations = doc.metadata?.annotations || {};
+    assert(annotations.owner === "platform-team", `${doc.kind} ${doc.metadata.name} has common annotation owner`);
+  }
+}
+
 console.log("--- helm lint (computer provider enabled) ---");
 const lintProvider = helm([
   "lint", chartDir,
