@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { POINT_LIMITS } from "../../shared/app-frame/point";
 import { anchorIn, locateQuote, type FileComment } from "../../shared/file-comment";
-import { addFileComment, fileCommentsFor, forgetPointedChips, queueFileComments, reattachFileComments, setFileCommentStatus, takePointedChips } from "./pointed-chips";
+import { addFileComment, addPointedChip, fileCommentsFor, forgetPointedChips, queueFileComments, reattachFileComments, setFileCommentStatus, takePointedChips } from "./pointed-chips";
 
 const SOURCE = "# Plan\n\nWe ship on Friday.\n\n- The installer is slow.\n- Support has no runbook.\n";
 
@@ -106,5 +107,34 @@ describe("comments on files", () => {
     expect(fileCommentsFor("t")).toEqual([expect.objectContaining({ moved: true, anchor: expect.objectContaining({ startLine: 3 }) })]);
     queueFileComments("t", "/w/x.md");
     expect(takePointedChips("t")!.comments[0]).not.toHaveProperty("moved");
+  });
+
+  it("are flagged when an edit adds a second copy without moving the first, and the flag clears when the copy goes", () => {
+    const first = anchorIn("fix this\n", "fix this", "", "")!;
+    addFileComment("t", { kind: "file", threadId: "t", path: "/w/x.md", quote: "fix this", note: "", anchor: first.anchor, before: first.before, after: first.after });
+    reattachFileComments("t", "/w/x.md", "fix this\n\nfix this\n");
+    expect(fileCommentsFor("t")[0]).toMatchObject({ moved: true, anchor: expect.objectContaining({ start: 0 }) });
+    reattachFileComments("t", "/w/x.md", "fix this\n");
+    expect(fileCommentsFor("t")[0]).toMatchObject({ moved: false });
+  });
+
+  it("keep one comment in a send whose page chips fill the message, so a send of comments alone still goes", () => {
+    for (let index = 0; index < POINT_LIMITS.perMessage; index += 1) {
+      addPointedChip("t", { appId: "m-page", rev: 0, tag: "li", role: "", text: `row ${index}`, selector: `li:nth-child(${index + 1})`, html: "", title: "List" });
+    }
+    addFileComment("t", comment("installer is slow", ""));
+    const taken = takePointedChips("t")!;
+    expect(taken.comments).toHaveLength(1);
+    expect(taken.pointed.length + taken.comments.length).toBe(POINT_LIMITS.perMessage);
+    expect(takePointedChips("t")!.pointed).toHaveLength(1);
+  });
+
+  it("go back to the message box when a send fails after an edit took their quote away, still marked gone", () => {
+    addFileComment("t", comment("installer is slow", "Which laptops?"));
+    const taken = takePointedChips("t")!;
+    reattachFileComments("t", "/w/notes.md", "# Plan\n\nWe ship on Friday.\n");
+    expect(fileCommentsFor("t")[0]).toMatchObject({ status: "resolved", gone: true });
+    taken.restore();
+    expect(fileCommentsFor("t")[0]).toMatchObject({ status: "queued", gone: true, note: "Which laptops?" });
   });
 });

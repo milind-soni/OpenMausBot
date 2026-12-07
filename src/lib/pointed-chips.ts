@@ -69,27 +69,38 @@ export function removePointedChip(threadId: string, id: string): void {
 }
 
 /** The chips a send carries, taken out of the composer; `restore` puts them back when the send fails. Comments on files
- * ride along unless `files` is false; a sent comment stays in its file's list until it is resolved. */
-export function takePointedChips(threadId: string, { files = true } = {}): { pointed: PointedElement[]; comments: FileComment[]; restore(): void } | null {
-  const list = chips[threadId] ?? EMPTY;
+ * ride along unless `files` is false, at least one of them when any waits, since a send of comments alone needs one; the
+ * page chips and comments that do not fit wait for the next message. A sent comment stays in its file's list until it
+ * is resolved. */
+export function takePointedChips(threadId: string, { files = true } = {}): { pointed: PointedElement[]; comments: FileComment[]; commentIds: string[]; restore(): void } | null {
+  const all = chips[threadId] ?? EMPTY;
   const queued = files ? commentsOf(threadId).filter((comment) => comment.status === "queued") : [];
-  if (!list.length && !queued.length) return null;
-  const room = Math.max(0, POINT_LIMITS.perMessage - list.length);
-  const sent = queued.slice(0, room);
+  if (!all.length && !queued.length) return null;
+  const sent = queued.slice(0, Math.max(queued.length ? 1 : 0, POINT_LIMITS.perMessage - all.length));
+  const list = all.slice(0, POINT_LIMITS.perMessage - sent.length);
   const sentIds = new Set(sent.map((comment) => comment.id));
   if (list.length) {
     const { [threadId]: _taken, ...rest } = chips;
-    set(rest);
+    set(all.length > list.length ? { ...rest, [threadId]: all.slice(list.length) } : rest);
   }
   if (sent.length) setComments(threadId, (each) => (sentIds.has(each.id) ? { ...each, status: "sent" } : each));
   return {
     pointed: list.map(({ id: _id, title: _title, note, ...element }) => (note?.trim() ? { ...element, note: note.trim() } : element)),
     comments: sent.map(({ id: _id, status: _status, moved: _moved, gone: _gone, ...comment }) => ({ ...comment, note: comment.note.trim() })),
+    commentIds: [...sentIds],
     restore: () => {
       if (list.length) set({ ...chips, [threadId]: [...list, ...(chips[threadId] ?? EMPTY)].slice(0, POINT_LIMITS.perMessage) });
-      if (sent.length) setComments(threadId, (each) => (sentIds.has(each.id) && each.status === "sent" ? { ...each, status: "queued" } : each));
+      requeueFileComments(threadId, [...sentIds]);
     },
   };
+}
+
+/** Comments a send took that never arrived go back to the message box, a sent one whose quote left the file meanwhile
+ * included, still marked gone. */
+export function requeueFileComments(threadId: string, ids: readonly string[]): void {
+  if (!ids.length) return;
+  const taken = new Set(ids);
+  setComments(threadId, (each) => (taken.has(each.id) && (each.status === "sent" || (each.status === "resolved" && each.gone)) ? { ...each, status: "queued" } : each));
 }
 
 export function forgetPointedChips(): void {
@@ -186,11 +197,15 @@ export function reattachFileComments(threadId: string, path: string, source: str
     if (comment.path !== path || comment.status === "resolved" || comment.anchor.kind !== "lines") return comment;
     const old = comment.anchor;
     const found = anchorIn(source, comment.quote, comment.before, comment.after, old.start);
-    if (!found) return comment.status !== "queued" ? { ...comment, status: "resolved" } : comment.gone ? comment : { ...comment, gone: true };
+    if (!found) {
+      if (comment.status === "sent") return { ...comment, status: "resolved", gone: true };
+      return comment.status !== "queued" ? { ...comment, status: "resolved" } : comment.gone ? comment : { ...comment, gone: true };
+    }
     const { ambiguous, ...placed } = found;
     const { anchor } = placed;
     const { gone: _gone, ...here } = comment;
-    if (!comment.gone && anchor.kind === "lines" && anchor.start === old.start && anchor.end === old.end && anchor.startLine === old.startLine && anchor.endLine === old.endLine) return comment;
+    if (!comment.gone && anchor.kind === "lines" && anchor.start === old.start && anchor.end === old.end && anchor.startLine === old.startLine && anchor.endLine === old.endLine
+      && Boolean(comment.moved) === ambiguous && placed.before === comment.before && placed.after === comment.after) return comment;
     return { ...here, ...placed, moved: ambiguous };
   });
 }
