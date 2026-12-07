@@ -4,6 +4,7 @@ import { requestMessageFile, useLocalFileSave, type MessageAttachmentContext } f
 import { OutsideWorkspacePreview, canOpenOutsideWorkspace, refusedAsOutsideWorkspace } from "./OutsideWorkspacePreview";
 import { ChatMarkdown } from "./ChatMarkdown";
 import CodeViewer from "./file-viewers/CodeViewer";
+import { CommentableFile } from "./FileComments";
 import { previewHeight } from "./HtmlFilePreview";
 import { readTableResponse } from "./TableFilePreview";
 import { cn } from "@/lib/cn";
@@ -67,13 +68,15 @@ export default function MarkdownFileContent({ path, shownPath = path, name, mess
       <button type="button" className="table-action" aria-label={t("attach.saveAria", { name })} title={t("attach.saveAria", { name })} disabled={save.state === "saving"} onClick={() => void save.save(allowOutside ? { allowOutsideWorkspace: true } : undefined)}><Download size={14} /></button>
     </div>
     {save.state === "failed" && <p role="alert" className="text-end text-[12px] text-danger">{save.reason}</p>}
-    {code ? <CodeViewer source={source} name={name} fill={fill} /> : <MarkdownFileView source={source} showSource={showSource} fill={fill} />}
+    <CommentableFile enabled={fill} message={message} copy={path} shownPath={shownPath} text={source}>
+      {code ? <CodeViewer source={source} name={name} fill={fill} /> : <MarkdownFileView source={source} showSource={showSource} fill={fill} />}
+    </CommentableFile>
   </div>;
 }
 
 /** The file itself: drawn as Markdown, or its raw text. */
 export function MarkdownFileView({ source, showSource, fill }: { source: string; showSource: boolean; fill?: boolean }) {
   return showSource
-    ? <pre className={cn(previewHeight(fill), "overflow-auto rounded-lg border border-hairline/40 bg-inset p-3 text-[12px] leading-5 whitespace-pre-wrap break-words text-ink")}>{source}</pre>
-    : <div data-markdown-file className={cn(previewHeight(fill), "overflow-auto rounded-lg border border-hairline/40 bg-panel px-5 py-4 text-[14px] leading-6 text-ink")}><ChatMarkdown text={source} /></div>;
+    ? <pre data-commentable="lines" className={cn(previewHeight(fill), "overflow-auto rounded-lg border border-hairline/40 bg-inset p-3 text-[12px] leading-5 whitespace-pre-wrap break-words text-ink")}>{source}</pre>
+    : <div data-markdown-file data-commentable="lines" className={cn(previewHeight(fill), "overflow-auto rounded-lg border border-hairline/40 bg-panel px-5 py-4 text-[14px] leading-6 text-ink")}><ChatMarkdown text={source} /></div>;
 }
