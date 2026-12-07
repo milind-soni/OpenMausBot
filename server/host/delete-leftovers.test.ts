@@ -150,6 +150,15 @@ describe("a deleted conversation's uploads", () => {
     expect([existsSync(dirname(mine)), existsSync(others)]).toEqual([false, true]);
   });
 
+  it("take the earlier versions of files the person edited by hand there, and leave another conversation's", async () => {
+    const { dataDir, bots, deleteThreads } = fixture();
+    bots.push({ id: "scout", tasks: [{ threadId: "t1" }, { threadId: "t2" }] });
+    const mine = put(join(dataDir, "file-edits", "t1", "abc", "v1.bin"));
+    const others = put(join(dataDir, "file-edits", "t2", "abc", "v1.bin"));
+    await deleteThreads("t1");
+    expect([existsSync(join(dataDir, "file-edits", "t1")), existsSync(mine), existsSync(others)]).toEqual([false, false, true]);
+  });
+
   it("take the conversation's own notes, and leave the bot's memory and its other conversations' notes", async () => {
     const { dataDir, bots, deleteThreads } = fixture();
     bots.push({ id: "counsel", tasks: [{ threadId: "t1" }, { threadId: "t2" }] });

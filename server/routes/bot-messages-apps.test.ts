@@ -47,7 +47,7 @@ class DirectSendRefused extends Error {
 
 type AcceptInput = Parameters<BotMessageRouteDeps["acceptDirectSend"]>[0];
 
-async function fixture() {
+async function fixture(extra: Partial<BotMessageRouteDeps> = {}) {
   const store = new Store(() => sonnet);
   const bot = store.createBot({ name: "Scout" });
   const threadId = bot.threadId;
@@ -106,6 +106,7 @@ async function fixture() {
     phoneSecretSubmissions: { hasThread: () => false },
     fromPhone: () => false,
     notePhoneSend: () => {},
+    ...extra,
   } as unknown as BotMessageRouteDeps;
   const routes = [createBotMessageRoutes(deps)];
   const server = createServer(async (req, res) => {
@@ -430,5 +431,31 @@ describe("POST /api/bots/:id/messages with openPage", () => {
     expect((await post({ threadId, sendId: sendId(), text: "x", openPage: "page" })).status).toBe(400);
     expect((await post({ threadId, sendId: sendId(), appMessage: { messageId: appId, text: "hi" }, openPage: { appId, rev: 0 } })).status).toBe(400);
     expect(sent().length).toBe(before);
+  });
+});
+
+describe("POST /api/bots/:id/messages after a hand edit", () => {
+  const EDITED = "Since you last saw them, the person edited these files by hand.\n/work/report.md";
+  it("tells the bot which files the person edited, on the next accepted send only", async () => {
+    const delivered: string[] = [];
+    let untold = true;
+    const handEdits = (thread: string) => untold
+      ? { block: `${EDITED}\n\n`, deliver: () => { delivered.push(thread); untold = false; } }
+      : null;
+    const { threadId, state, post } = await fixture({ handEdits });
+
+    state.refuse = new DirectSendRefused(409, { error: "spend cap" });
+    expect((await post({ threadId, sendId: sendId(), text: "is it right now?" })).status).toBe(409);
+    expect(delivered).toEqual([]);
+
+    state.refuse = null;
+    const id = sendId();
+    expect((await post({ threadId, sendId: id, text: "is it right now?" })).status).toBe(202);
+    expect(state.prompts.at(-1)!.startsWith(EDITED)).toBe(true);
+    expect(state.prompts.at(-1)!.endsWith("is it right now?")).toBe(true);
+    expect(delivered).toEqual([threadId]);
+
+    expect((await post({ threadId, sendId: sendId(), text: "thanks" })).status).toBe(202);
+    expect(state.prompts.at(-1)).not.toContain("edited these files by hand");
   });
 });

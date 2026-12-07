@@ -75,8 +75,8 @@ const DATA_FOLDERS: Readonly<Record<string, StorageCategory>> = {
   "claude-user-skills": "settings", box: "settings", github: "settings",
   // engine-homes/layout.ts (a Team Cloud's per-audience engine homes); drivers/pi-session.ts.
   "engine-homes": "engine_state", "pi-sessions": "engine_state",
-  // host/team-files.ts (container-computer.ts's vm-home and vm-homes are placed in dataPlacement).
-  "team-files": "bot_files",
+  // host/team-files.ts (container-computer.ts's vm-home and vm-homes are placed in dataPlacement); file-edits.ts.
+  "team-files": "bot_files", "file-edits": "bot_files",
   // attachments.ts, attachment-originals.ts, box-uploads (attachments.ts), host/browser.ts, tool-results
   // (mcp-gate-config.ts), meetings/manager.ts, evidence (browser-evidence.ts: the browser steps' screenshots a
   // conversation still shows).
