@@ -116,7 +116,8 @@ export function ensureVideo(key: string, file: GalleryFile, message: MessageAtta
     if (controller.signal.aborted) return;
     entry.source = typeof loaded === "string" ? loaded : URL.createObjectURL(loaded);
     video.src = entry.source;
-    if (entry.playWhenReady) { entry.playWhenReady = false; void video.play()?.catch(() => undefined); }
+    // A clip plays once it is somewhere on screen: one started while detached can be paused by the browser.
+    if (entry.playWhenReady && video.isConnected) { entry.playWhenReady = false; void video.play()?.catch(() => undefined); }
     notify();
   }).catch((reason: unknown) => {
     if (controller.signal.aborted) return;
@@ -133,7 +134,7 @@ export function ensureVideo(key: string, file: GalleryFile, message: MessageAtta
 export function requestPlay(key: string): void {
   const entry = entries.get(key);
   if (!entry) return;
-  if (entry.video.getAttribute("src")) void entry.video.play()?.catch(() => undefined);
+  if (entry.video.getAttribute("src") && entry.video.isConnected) void entry.video.play()?.catch(() => undefined);
   else entry.playWhenReady = true;
 }
 
@@ -163,6 +164,10 @@ export function hostVideo(key: string, container: HTMLElement): () => void {
   }
   entry.hosts = [...entry.hosts.filter((host) => host !== container), container];
   if (entry.video.parentElement !== container) container.appendChild(entry.video);
+  if (entry.playWhenReady && entry.video.getAttribute("src") && entry.video.isConnected) {
+    entry.playWhenReady = false;
+    void entry.video.play()?.catch(() => undefined);
+  }
   notify();
   return () => {
     const current = entries.get(key);
@@ -175,8 +180,9 @@ export function hostVideo(key: string, container: HTMLElement): () => void {
         if (still) entry.still = still;
         back.appendChild(entry.video);
       } else {
-        releaseVideo(key);
-        return;
+        // Released only if no place takes it within this task: a place handing over to the next in one commit (or React
+        // remounting an effect) must not drop a playing clip.
+        queueMicrotask(() => { if (entries.get(key) === entry && entry.hosts.length === 0) releaseVideo(key); });
       }
     }
     notify();

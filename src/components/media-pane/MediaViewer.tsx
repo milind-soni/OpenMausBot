@@ -111,7 +111,8 @@ export function ImageStage({ src, name, full, onNavigate }: { src: string; name:
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if (!picture.current) return;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    // A touch pointer is already held by what it landed on, and a synthetic one cannot be captured: either way, carry on.
+    try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* not capturable */ }
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.current.size === 2) {
       const { distance, mid } = pinchOf();

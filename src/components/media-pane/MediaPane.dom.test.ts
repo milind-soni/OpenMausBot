@@ -152,6 +152,23 @@ describe("an image in the chat", () => {
     expect(pane()).toBeNull();
   });
 
+  it("zooms with two fingers and steps on a sideways swipe", async () => {
+    await render({ images: IMAGES });
+    await loadThumbnails();
+    await act(async () => button(host, "Preview attached image harbour-dawn.png").click());
+    await vi.waitFor(() => expect(pane()?.querySelector("[data-media-stage=image]")).not.toBeNull());
+    const stage = () => document.querySelector<HTMLElement>("[data-media-stage=image]")!;
+    const touch = (type: string, pointerId: number, clientX: number, clientY: number) =>
+      stage().dispatchEvent(new PointerEvent(type, { pointerId, clientX, clientY, pointerType: "touch", bubbles: true }));
+    await act(async () => { touch("pointerdown", 1, 100, 100); touch("pointerdown", 2, 140, 100); });
+    await act(async () => { touch("pointermove", 1, 60, 100); touch("pointermove", 2, 180, 100); });
+    expect(stage().querySelector("img")!.style.transform).toContain("scale(3)");
+    await act(async () => { touch("pointerup", 1, 60, 100); touch("pointerup", 2, 180, 100); });
+    await act(async () => { stage().dispatchEvent(new KeyboardEvent("keydown", { key: "0", bubbles: true })); });
+    await act(async () => { touch("pointerdown", 3, 300, 100); touch("pointermove", 3, 180, 104); touch("pointerup", 3, 180, 104); });
+    expect(pane()!.querySelector("h2")!.textContent).toBe("harbour-noon.png");
+  });
+
   it("takes Full view on a picture already open beside the chat", async () => {
     await render({ images: IMAGES });
     await loadThumbnails();
@@ -242,6 +259,7 @@ describe("a clip in the chat", () => {
     expect(liveVideoCount()).toBe(1);
     Object.defineProperty(videoEntry(key)!.video, "currentTime", { value: 7, configurable: true });
     unhost();
+    await Promise.resolve();
     expect(liveVideoCount()).toBe(0);
     expect(revoke).toHaveBeenCalled();
     expect(readPlayback(key)).toEqual({ time: 7, playing: false });
