@@ -6,8 +6,9 @@ import { purgeImportedSkill, readImportedSkills, removeImportedSkillForBot, setI
 import { setNativeSkillEnabled } from "../native-skill-choices.ts";
 import { botSkillTemplateSchema } from "../new-bot-defaults.ts";
 import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
+import { readDepartmentSkills } from "../department-skills.ts";
 import { planSkillFolder, SKILL_FOLDER_LIMITS, skillImportSummary } from "../skill-folder.ts";
-import { installLibrarySkill, librarySkillOptOuts, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, unassignLibrarySkill } from "../skill-library.ts";import {
+import { installLibrarySkill, libraryGrantFor, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, setLibrarySkillDepartments, setLibrarySkillEveryBot, setLibrarySkillOptOut, setLibrarySkillReviewState, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot, unassignLibrarySkill } from "../skill-library.ts";import {
   installSkill, listBotSkillsWithOrigin, listSkills, listStagedSkillWrites, parseSkillMd, removeSkill, scanSkillText, setSkillEnabled,
   type SkillListing, type StagedSkillWrite,
 } from "../skills.ts";
@@ -65,7 +66,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       const asked = url.searchParams.get("threadId");
       const threadId = asked && store.taskByThread(bot.id, asked) ? asked : bot.threadId;
       if (skillsLibraryEnabled(cfg)) {
-        const { skills, library } = listBotSkillsWithOrigin(m[1]!, store.bot(m[1])!.assignedSkills);
+        const { skills, library } = listBotSkillsWithOrigin(bot, bot.assignedSkills);
         const names = new Set(skills.map((skill) => skill.name));
         return json(res, 200, {
           skills: withAllBotsOffer(bot, auth, [...skills, ...listBotSkills(bot, threadId).filter((skill) => !names.has(skill.name))]),
@@ -148,7 +149,7 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (!("error" in removed)) return json(res, 200, { ok: true });
       if (listSkills(bot.id).some((skill) => skill.name === name)) return json(res, 409, { error: removed.error });
       if (skillsLibraryEnabled(cfg)) {
-        const unassigned = unassignLibrarySkill(bot.id, name, bot.assignedSkills);
+        const unassigned = unassignLibrarySkill(bot, name, bot.assignedSkills);
         if ("unassigned" in unassigned) {
           if ("assignedSkills" in unassigned) store.patchBot(bot.id, { assignedSkills: unassigned.assignedSkills });
           return json(res, 200, { ok: true });
@@ -177,6 +178,8 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
       const index = readSkillLibraryIndex();
       const usage = skillUsageFor();
+      const departments = readDepartmentSkills(skillsLibraryRoot());
+      const grants = store.bots.map((bot) => ({ bot, grant: libraryGrantFor(bot, bot.assignedSkills ?? [], { departments }) }));
       const skills: SkillsLibrarySkillUsageWire[] = listLibrarySkills()
         .map((listing): SkillsLibrarySkillUsageWire => ({
           name: listing.name,
@@ -184,15 +187,16 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
           source: listing.source,
           enabled: listing.enabled,
           everyBot: index[listing.name]?.everyBot === true,
+          departments: departments.withSkill(listing.name),
           tags: listing.tags ?? [],
           version: index[listing.name]?.package?.release ?? null,
           importedAt: listing.importedAt,
           ...(listing.license ? { license: listing.license } : {}),
           ...(listing.compatibility ? { compatibility: listing.compatibility } : {}),
           warnings: listing.warnings,
-          assignedBots: store.bots
-            .filter((bot) => bot.assignedSkills?.includes(listing.name) || (index[listing.name]?.everyBot === true && !librarySkillOptOuts(bot.id).has(listing.name)))
-            .map((bot) => ({ id: bot.id, name: bot.name })),
+          assignedBots: grants
+            .filter(({ grant }) => grant(listing) !== null)
+            .map(({ bot }) => ({ id: bot.id, name: bot.name })),
           ...(usage[listing.name] ? { usage: usage[listing.name] } : {}),
         }))
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -229,13 +233,21 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       const parsed = z.object({
         enabled: z.boolean().optional(),
         everyBot: z.boolean().optional(),
+        departments: z.array(z.string().min(1).max(60)).max(200).optional(),
         rename: z.string().min(1).max(64).optional(),
         sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       }).safeParse(await readBody(req));
-      if (!parsed.success) return json(res, 400, { error: "send exactly one of enabled, everyBot or rename" });
+      const oneOf = "send exactly one of enabled, everyBot, departments or rename";
+      if (!parsed.success) return json(res, 400, { error: oneOf });
       const body = parsed.data;
-      const set = [body.enabled !== undefined, body.everyBot !== undefined, body.rename !== undefined];
-      if (set.filter(Boolean).length !== 1) return json(res, 400, { error: "send exactly one of enabled, everyBot or rename" });
+      const set = [body.enabled !== undefined, body.everyBot !== undefined, body.departments !== undefined, body.rename !== undefined];
+      if (set.filter(Boolean).length !== 1) return json(res, 400, { error: oneOf });
+      if (body.departments !== undefined) {
+        const given = setLibrarySkillDepartments(m[1]!, body.departments);
+        if ("absent" in given) return json(res, 404, { error: `no library skill named "${m[1]}"` });
+        if ("error" in given) return json(res, 422, { error: given.error });
+        return json(res, 200, given);
+      }
       if (body.rename !== undefined) {
         if (!body.sha256) return json(res, 400, { error: "sha256 is required to rename a library skill" });
         const renamed = renameLibrarySkill({
@@ -269,6 +281,16 @@ export function createBotSkillsRoutes(deps: BotSkillsRouteDeps): RouteHandler {
       for (const name of names) setLibrarySkillOptOut(m[1]!, name, false);
       store.patchBot(m[1]!, { assignedSkills: names });
       return json(res, 200, { assignedSkills: names });
+    }
+    m = path.match(/^\/api\/bots\/([\w-]+)\/skills-library\/([a-z0-9-]+)$/);
+    if (m && method === "DELETE") {
+      if (!skillsLibraryEnabled(cfg)) return json(res, 404, { error: "skills library is not enabled" });
+      const bot = store.bot(m[1]!);
+      if (!bot) return json(res, 404, { error: "no such bot" });
+      const unassigned = unassignLibrarySkill(bot, m[2]!, bot.assignedSkills);
+      if ("absent" in unassigned) return json(res, 404, { error: "this bot does not have that library skill" });
+      if ("assignedSkills" in unassigned) store.patchBot(bot.id, { assignedSkills: unassigned.assignedSkills });
+      return json(res, 200, { ok: true });
     }
     return PASS;
   };
