@@ -108,12 +108,20 @@ describe("the Inbox row", () => {
 
   it("is a quiet icon beside Search in Simple, its dot standing for the count", async () => {
     setInboxView(placeView([approval]));
-    await mount(createElement(SidebarInboxButton, { className: "size-9" }));
+    await mount(createElement(SidebarInboxButton, { className: "size-9", running: false }));
     expect(inboxButton()!.getAttribute("aria-label")).toBe("Inbox, 1 waiting");
     expect(document.querySelector("[data-inbox-count]")?.getAttribute("data-inbox-count")).toBe("1");
     expect(document.querySelector("[data-inbox-count]")?.textContent).toBe("");
     setInboxView(placeView([]));
-    await mount(createElement(SidebarInboxButton, { className: "size-9" }));
+    await mount(createElement(SidebarInboxButton, { className: "size-9", running: false }));
+    expect(document.querySelector("[data-inbox-count]")).toBeNull();
+    expect(document.querySelector("[data-inbox-running]")).toBeNull();
+  });
+
+  it("keeps the row's green working dot on the Simple icon while any bot is at work", async () => {
+    setInboxView(placeView([]));
+    await mount(createElement(SidebarInboxButton, { className: "size-9", running: true }));
+    expect(document.querySelector("[data-inbox-running]")).not.toBeNull();
     expect(document.querySelector("[data-inbox-count]")).toBeNull();
   });
 

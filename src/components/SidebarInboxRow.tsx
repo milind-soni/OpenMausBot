@@ -32,7 +32,7 @@ function useInboxEntry(onOpened?: () => void) {
   return { count, activity, shown, label, open, toggle };
 }
 
-export function SidebarInboxButton({ className }: { className: string }) {
+export function SidebarInboxButton({ className, running }: { className: string; running: boolean }) {
   const entry = useInboxEntry();
   if (!entry) return null;
   const { count, activity, shown, label, open, toggle } = entry;
@@ -41,6 +41,7 @@ export function SidebarInboxButton({ className }: { className: string }) {
       className={cn("relative", className, open && "bg-ink/[0.06] text-ink")}>
       <Inbox size={16} aria-hidden="true" />
       {(count > 0 || activity) && <span aria-hidden="true" data-inbox-count={count > 0 ? shown : undefined} className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-accent" />}
+      {running && <span data-inbox-running="" aria-hidden="true" className="absolute bottom-1 end-1 size-2 rounded-full border-[1.5px] border-panel bg-success" />}
     </button>
   );
 }

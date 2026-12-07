@@ -13,10 +13,10 @@ export function SidebarRailSeparator() {
 }
 
 /** The top of Simple's collapsed rail: Inbox, Search and New, stacked. */
-export function SidebarRailTop({ onSearch, plus, style }: { onSearch: () => void; plus: ReactNode; style?: CSSProperties }) {
+export function SidebarRailTop({ onSearch, plus, running, style }: { onSearch: () => void; plus: ReactNode; running: boolean; style?: CSSProperties }) {
   return (
     <div data-sidebar-rail-top className="flex flex-col items-center gap-1 pt-1" style={style}>
-      <SidebarInboxButton className={SIMPLE_TOP_BUTTON} />
+      <SidebarInboxButton className={SIMPLE_TOP_BUTTON} running={running} />
       <button type="button" onClick={onSearch} aria-label={t("sidebar.searchAria")} title={t("sidebar.searchAria")} className={SIMPLE_TOP_BUTTON}>
         <Search size={16} aria-hidden="true" />
       </button>
