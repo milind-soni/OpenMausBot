@@ -24,7 +24,7 @@ import { newEventId, newId } from "../contracts.ts";
 import { ASK_USER_TOOL, MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQuestion } from "../../shared/ask-question.ts";
 import { allowsTool, parseToolScope, type ToolScope } from "../../shared/tool-scope.ts";
 import { noticeFailure } from "../chat-notices.ts";
-import { LISTED_BY_HARNESS } from "./claude-prestart.ts";
+import { OWN_LISTED_BY_HARNESS } from "./claude-prestart.ts";
 import { piToolTitle } from "./pi-mcp-servers.ts";
 import { withOwnPiAgentDir } from "./pi-agent-dir.ts";
 import { piModelId } from "./pi-model-id.ts";
@@ -611,7 +611,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
     const prestartTurn = async (turn: SendTurnInput, waitMs: number): Promise<boolean> => {
       const { threadId } = turn;
       const mounted = Object.keys(turn.integrations ?? {}).filter((name) => turn.integrations?.[name as keyof typeof turn.integrations] !== undefined);
-      if (disposing || active.has(threadId) || warm.peek(threadId) || turn.toolScope !== undefined || mounted.some((name) => LISTED_BY_HARNESS.has(name))) return false;
+      if (disposing || active.has(threadId) || warm.peek(threadId) || turn.toolScope !== undefined || mounted.some((name) => OWN_LISTED_BY_HARNESS.has(name))) return false;
       const launch = launchFor(turn, undefined);
       const proc = launch.spawn();
       proc.spare = { at: Date.now(), ms: waitMs };
