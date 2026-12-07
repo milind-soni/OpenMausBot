@@ -1,5 +1,6 @@
 // The config pins one deliberately unknown driver, so the suite is deterministic with or without agent CLIs installed.
 import { EMAIL_TOOLS } from "./email/tools.ts";
+import { storedThread } from "./testing/registry.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -256,8 +257,7 @@ const api = async (method: string, path: string, body?: unknown): Promise<{ stat
 /** A conversation's saved title: a bot's main thread shows as Main on the wire until a person names it. */
 const storedTitle = (botId: string, threadId: string): string | undefined => {
   try {
-    const bots = JSON.parse(readFileSync(join(home, ".openmausbot", "bots.json"), "utf8")) as Array<{ id: string; tasks?: Array<{ threadId: string; title?: string }> }>;
-    return bots.find((bot) => bot.id === botId)?.tasks?.find((task) => task.threadId === threadId)?.title;
+    return storedThread(join(home, ".openmausbot"), botId, threadId)?.title;
   } catch {
     return undefined;
   }
@@ -1463,9 +1463,9 @@ describe("harness HTTP API", () => {
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(true);
 
       const dump = z.object({
-        mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }),
+        askSocket: z.string(),
       }).parse(await readJsonFileWhenReady(isolatedDump));
-      questionSocket = connect(dump.mcpConfig.mcpServers.ogb.args[1]!);
+      questionSocket = connect(dump.askSocket);
       questionSocket.on("data", (chunk) => {
         socketBuffer += chunk.toString();
         const newline = socketBuffer.indexOf("\n");
@@ -1497,8 +1497,8 @@ describe("harness HTTP API", () => {
       writeFileSync(isolatedFinishGate, "finish");
       await expect.poll(async () => (await isolatedApi("GET", "/api/bots?messages=0")).body.bots
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(false);
-      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "answer" });
-      expect(providerReply?.message).toContain("turn is ending");
+      // The turn ended with the question open: Claude gets it back with no answer filled in, never one made up.
+      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "allow", updatedInput: { answers: {} } });
       const settled = (await isolatedApi("GET", `/api/threads/${bot.threadId}/messages`)).body.messages
         .find((message: { id: string }) => message.id === cardId)?.card;
       expect(settled).toMatchObject({ requestType: "question", requestId });
@@ -2375,9 +2375,7 @@ describe("harness HTTP API", () => {
       await releaseTurn(bot.id);
       await expect.poll(() => existsSync(oneShotTextDump), { timeout: 5_000 }).toBe(true);
       const seen = JSON.parse(readFileSync(oneShotTextDump, "utf8"));
-      const outputAt = seen.argv.indexOf("--output-format");
-      expect(outputAt).toBeGreaterThan(-1);
-      expect(seen.argv[outputAt + 1]).toBe("json");
+      expect(seen.argv).toContain("--no-session-persistence");
       expect(seen.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("512");
       expect(seen.prompt).toContain("Name the conversation");
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -8536,6 +8534,9 @@ describe("harness HTTP API", () => {
       const free = await api("PUT", "/api/config", { tts: { fishModel: "s2.1-pro-free" } });
       expect(free.status).toBe(200);
       expect(free.body.tts).toMatchObject({ provider: "fish", fishModel: "s2.1-pro-free" });
+      const s3Free = await api("PUT", "/api/config", { tts: { fishModel: "s3-pro-free" } });
+      expect(s3Free.status).toBe(200);
+      expect(s3Free.body.tts).toMatchObject({ provider: "fish", fishModel: "s3-pro-free" });
       expect((await api("PUT", "/api/config", { tts: { fishModel: "s1" } })).status).toBe(400);
 
       const fishSynthesis = { temperature: 0.6, speed: 1.5 };
@@ -9419,9 +9420,9 @@ describe("harness HTTP API", () => {
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "count my notes" })).status).toBe(202);
       const dump = z.object({
-        mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }),
+        askSocket: z.string(),
       }).parse(await readJsonFileWhenReady(fakeClaudeDump));
-      const socketPath = dump.mcpConfig.mcpServers.ogb.args[1];
+      const socketPath = dump.askSocket;
       const raise = async (
         id: string,
         command: string,
@@ -9430,7 +9431,7 @@ describe("harness HTTP API", () => {
       ) => {
         const conn = connect(socketPath);
         conns.push(conn);
-        const answered = new Promise<{ behavior: string; always?: boolean }>((resolve) => {
+        const answered = new Promise<{ behavior: string; updatedPermissions?: unknown[] }>((resolve) => {
           let buf = "";
           conn.on("data", (chunk) => {
             buf += chunk;
@@ -9464,7 +9465,7 @@ describe("harness HTTP API", () => {
       expect(notices[0].tool!.name).toContain("asks before each action");
 
       expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: card.requestId, behavior: "allow", always: true })).status).toBe(200);
-      await expect(first).resolves.toMatchObject({ behavior: "allow", always: true });
+      await expect(first).resolves.toMatchObject({ behavior: "allow", updatedPermissions: [expect.objectContaining({ behavior: "allow" })] });
 
       const second = raise("ask-ls", "ls memory");
       await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "ls memory")?.card?.title).toBe("Approval needed");
@@ -9473,7 +9474,7 @@ describe("harness HTTP API", () => {
       expect((await api("POST", `/api/bots/${bot.id}/respond`, { requestId: secondCard.requestId, behavior: "allow" })).status).toBe(200);
       const plain = await second;
       expect(plain).toMatchObject({ behavior: "allow" });
-      expect(plain).not.toHaveProperty("always");
+      expect(plain).not.toHaveProperty("updatedPermissions");
 
       const firstLinear = raise("ask-linear-list-1", "list KAT issues", { team: "KAT" }, "mcp__linear__list_issues");
       const linearCard = await expect.poll(async () => (await messages()).find((m) => m.card?.subtitle === "list KAT issues")?.card).toBeTruthy()
@@ -9588,9 +9589,9 @@ describe("harness HTTP API", () => {
       expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: { instanceId: "claude", model: "claude-haiku-4-5" }, approvalMode: "auto" })).status).toBe(200);
       rmSync(fakeClaudeDump, { force: true });
       expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "read my ledger" })).status).toBe(202);
-      const dump = z.object({ mcpConfig: z.object({ mcpServers: z.object({ ogb: z.object({ args: z.array(z.string()) }) }) }) }).parse(await readJsonFileWhenReady(fakeClaudeDump));
+      const dump = z.object({ askSocket: z.string() }).parse(await readJsonFileWhenReady(fakeClaudeDump));
       const raise = async (id: string, summary: string, tool: string) => {
-        const conn = connect(dump.mcpConfig.mcpServers.ogb.args[1]);
+        const conn = connect(dump.askSocket);
         conns.push(conn);
         const answered = new Promise<{ behavior: string }>((resolve) => {
           let buf = "";
@@ -10155,7 +10156,7 @@ describe("harness HTTP API", () => {
   it("keeps skill authoring on by default and persists an explicit opt-out", async () => {
     const before = await api("GET", "/api/config");
     expect(before.status).toBe(200);
-    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(before.body.features).toEqual({ browser: false, skillAuthoring: true, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
     const untouched = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     expect(untouched.features?.skillAuthoring).toBeUndefined();
     expect(untouched.features?.skillReview).toBeUndefined();
@@ -10165,7 +10166,7 @@ describe("harness HTTP API", () => {
       features: { skillAuthoring: false },
     });
     expect(saved.status).toBe(200);
-    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(saved.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: false, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const disk = JSON.parse(readFileSync(join(home, ".openmausbot", "config.json"), "utf8"));
     // Earlier browser coverage may have persisted its own toggle: opting out must preserve sibling settings.
@@ -10187,7 +10188,7 @@ describe("harness HTTP API", () => {
 
     const tools = await api("PATCH", "/api/config", { features: { showToolCalls: true } });
     expect(tools.status).toBe(200);
-    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
+    expect(tools.body.features).toEqual({ browser: false, skillAuthoring: false, skillReview: false, skillReviewSteps: 10, skillsLibrary: false, shareLearnedSkills: "off", showToolCalls: true, sharedComputers: false, claudeUserMcp: false, continueAfterLimit: false, claudeUserSkills: false, autoRecall: true, roomMemoryCapture: false, parallelRoomJobs: true, savedSteps: true, savedStepsHere: process.platform === "darwin", skillBurger: true, threadTabs: false, suggestedReplies: true, promotions: true, allPlaces: false, placesWorkTogether: false, moveBetweenPlaces: false, roomFeed: true, roomFeedSince: expect.any(Number), usbPhoneTakeover: false });
 
     const bot = (await api("POST", "/api/bots", {})).body.bot;
     try {
@@ -13729,6 +13730,8 @@ describe("bot memory API", () => {
       const old = join(designs, "last-week.jpg");
       writeFileSync(old, "jpeg-old");
       utimesSync(old, new Date(Date.now() - 3_600_000), new Date(Date.now() - 3_600_000));
+      // Full access may send any readable file; below it, only a file saved this turn.
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
 
       const plain = await mintTestCapability(BASE, bot.id, bot.threadId);
       writeFileSync(join(designs, "PREVIEW.jpg"), "jpeg-new");
@@ -13761,6 +13764,38 @@ describe("bot memory API", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ path: join(designs, "PREVIEW.jpg") }),
       })).status).toBe(403);
+    } finally {
+      await api("DELETE", `/api/bots/${bot.id}`);
+    }
+  });
+
+  it("delivers any readable file at Full access on a self-hosted install, and only there", async () => {
+    const bot = (await api("POST", "/api/bots", {})).body.bot;
+    try {
+      const attachWith = (token: string, path: string) => fetch(`${BASE}/api/internal/attach-file`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      mkdirSync(workspaceOf(bot.id), { recursive: true });
+      const shared = join(home, "Team", "Shared");
+      mkdirSync(shared, { recursive: true });
+      const old = join(shared, "report.pdf");
+      writeFileSync(old, "%PDF-shared");
+      utimesSync(old, new Date(Date.now() - 86_400_000), new Date(Date.now() - 86_400_000));
+      writeFileSync(join(shared, ".env"), "TOKEN=x");
+
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "ask" })).status).toBe(200);
+      const asking = await mintTestCapability(BASE, bot.id, bot.threadId, { deliversSavedFiles: true });
+      expect((await attachWith(asking, old)).status).toBe(403);
+
+      expect((await api("PATCH", `/api/bots/${bot.id}`, { approvalMode: "full" })).status).toBe(200);
+      const hosted = await mintTestCapability(BASE, bot.id, bot.threadId);
+      expect((await attachWith(hosted, old)).status).toBe(403);
+      const full = await mintTestCapability(BASE, bot.id, bot.threadId, { deliversSavedFiles: true });
+      expect((await attachWith(full, old)).status).toBe(200);
+      expect((await attachWith(full, join(shared, ".env"))).status).toBe(403);
+      expect(readFileSync(old, "utf8")).toBe("%PDF-shared");
     } finally {
       await api("DELETE", `/api/bots/${bot.id}`);
     }

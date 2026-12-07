@@ -215,7 +215,12 @@ export interface AccountsBridge {
   onOpenSheet(callback: () => void): () => void;
 }
 /** Any place's own page, from the person's click: the accounts sheet opens on the rail's page, and this page learns nothing of them. */
-export interface AccountSheetBridge { offered(): Promise<boolean>; open(): Promise<void> }
+export interface AccountSheetBridge {
+  offered(): Promise<boolean>;
+  open(): Promise<void>;
+  /** Who is signed in to the account on this device; null on a page that is not the person's own. */
+  who(): Promise<{ signedIn: boolean; email: string | null } | null>;
+}
 /** On the person's own Cloud, open in this app's window: the plan, read
  * only, Manage in the browser, and Sign in again. No account, credential or address. */
 /** `signin`: this computer's sign-in ended; `tier` names the plan last verified, if any. */

@@ -149,29 +149,34 @@ Such a change ships in **two releases**:
 2. **Write it one release later.** Start writing the new format and raise
    `writes` to match. The release before can already read it.
 
-**Clouds need one more step.** The Cloud Admin keeps its own list of data
-formats (`DATA_FORMATS` in the `openmaus-cloud` repo's
-`server/cloud-home-image.ts`): for each format, its first reader and first
-writer release. With it, a Cloud below the reader updates to the reader first,
-and a failed update never rolls a Cloud back to a version that refuses its
-data. Add the new format there, and deploy the Admin, **before** the release
-that raises `writes` is published.
+**Clouds need one more step.** Each server and Cloud home image carries
+`org.openmausbot.data-format.reads` and `org.openmausbot.data-format.writes`
+labels (emitted from `server/data-format.ts` by `scripts/record-data-format.mjs --labels`),
+and the Cloud health report (`server/cloud-health.ts`) reports
+`dataFormat: { marker, reads, writes }`. The Cloud Admin reads those labels
+directly to step a Cloud through a reader release first and to hold each
+Cloud's rollback floor. Before publishing a release that raises `writes`:
 
-For Vault values over 4 KiB, **Prepare next release** advances `writes` to 2
-when the preceding published release's tag confirms format 2 read support.
+1. Confirm a reader release (`reads >= N`) has been adopted on Clouds and
+   cleared its canary, and raise `MAX_KNOWN_FORMAT` in the Cloud Admin to `N`.
+2. Update the Cloud Admin's backup and pre-update copy lists if the new format
+   introduces new state files that must travel together with the existing ones.
 
-The rule is between one release and the next. The stable channel may skip
-releases, so going back from one stable version to the one before it can cross
-both steps; there the updater's copy of the data is the way back, and the
-marker makes the old version say so instead of running on data it would
-damage.
+The rule is between one **published** release and the next — not merely the
+last version bump, since a bumped version can go unpublished. **Prepare next
+release** resolves the latest published (non-draft, non-prerelease) stable
+release tag and passes its `server/data-format.ts` to
+`scripts/record-data-format.mjs --published`, refusing the bump if `DATA_FORMAT`
+would skip past an unpublished reader. The stable channel may skip releases, so
+going back from one stable version to the one before it can cross both steps;
+there the updater's copy of the data is the way back, and the marker makes the
+old version say so instead of running on data it would damage.
 
 `server/data-format.test.ts` fails the build on any other step. It compares
-the two numbers with `server/data-format-released.json`, the numbers of the
-last release, which **Prepare next release** records with the version bump
-(`scripts/record-data-format.mjs`); do not edit that file by hand. Raising
-`writes` past what the last release reads fails with the two steps spelled
-out.
+the two numbers with `server/data-format-released.json` (which **Prepare next
+release** writes with the version bump and its confirmed published baseline;
+do not edit that file by hand). Raising `writes` past what the last release
+reads fails with the two steps spelled out.
 
 What exists today, all of it format 1: the server has no numbered migrations.
 Each store repairs or extends its own files when it opens them, and decides
