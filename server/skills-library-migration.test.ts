@@ -72,8 +72,8 @@ describe("skills library migration", () => {
     expect(Object.keys(index)).toEqual(["shared-review"]);
     expect(reportA.assignments[botA]).toEqual(["shared-review"]);
     expect(reportB.assignments[botB]).toEqual(["shared-review"]);
-    expect(skills.resolveBotSkills(botA, reportA.assignments[botA]).map((skill) => skill.sha256)).toEqual([index["shared-review"]!.sha256]);
-    expect(skills.resolveBotSkills(botB, reportB.assignments[botB]).map((skill) => skill.sha256)).toEqual([index["shared-review"]!.sha256]);
+    expect(skills.resolveBotSkills({ id: botA }, reportA.assignments[botA]).map((skill) => skill.sha256)).toEqual([index["shared-review"]!.sha256]);
+    expect(skills.resolveBotSkills({ id: botB }, reportB.assignments[botB]).map((skill) => skill.sha256)).toEqual([index["shared-review"]!.sha256]);
   });
 
   it("assigns by each bot's own copy.enabled, so identical bytes are order-independent", () => {
@@ -232,14 +232,14 @@ describe("skills library migration", () => {
     skills.setSkillEnabled(botA, "own-skill", true);
 
     const listingBefore = skills.listSkills(botA);
-    const promptBefore = skillsSystemPrompt(botA);
+    const promptBefore = skillsSystemPrompt({ id: botA });
 
     library.installLibrarySkill({ name: "flag-off-skill", instructions: content, source: "lib", reviewState: "approved" });
     library.installLibrarySkill({ name: "own-skill", instructions: SKILL("own-skill", "Library impostor."), source: "lib", reviewState: "approved" });
 
     expect(skills.listSkills(botA)).toEqual(listingBefore);
-    expect(skillsSystemPrompt(botA)).toBe(promptBefore);
-    expect(skills.resolveBotSkills(botA, undefined)).toEqual(listingBefore);
+    expect(skillsSystemPrompt({ id: botA })).toBe(promptBefore);
+    expect(skills.resolveBotSkills({ id: botA }, undefined)).toEqual(listingBefore);
   });
 });
 
@@ -251,7 +251,7 @@ describe("skills library boot sweep", () => {
     migration.runSkillsLibraryBootSweep({ bots: [{ id: botA }], patch: (_id, names) => patched.push(names) });
     expect(patched).toEqual([]);
     expect(library.setLibrarySkillReviewState(name, "approved")).not.toHaveProperty("error");
-    expect(skills.resolveBotSkills(botA, undefined)).toEqual([]);
+    expect(skills.resolveBotSkills({ id: botA }, undefined)).toEqual([]);
     expect(migration.readPendingAssignments()[botA]).toBeUndefined();
   });
 
@@ -361,8 +361,8 @@ describe("skills library rollback", () => {
     expect(skills.readSkillFile(botA, name)).toBe(content);
     expect(skills.readManifest(botA)[name]).toMatchObject({ enabled: true, sha256, source: "private:test" });
     expect(skills.listSkills(botA).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
-    expect(skills.resolveBotSkills(botA, undefined).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
-    expect(skillsSystemPrompt(botA)).toContain(JSON.stringify(join(workspaceDir(botA), "skills", name, "SKILL.md")));
+    expect(skills.resolveBotSkills({ id: botA }, undefined).map((skill) => [skill.name, skill.enabled])).toEqual([[name, true]]);
+    expect(skillsSystemPrompt({ id: botA })).toContain(JSON.stringify(join(workspaceDir(botA), "skills", name, "SKILL.md")));
   });
 
   it("does not put back a restored copy the person deleted while the library was off", () => {
@@ -520,7 +520,7 @@ describe("skills library rollback", () => {
 
     migration.restoreBotSkillsFromLibrary({ id: botA, assignedSkills: [name] });
     expect(skills.listSkills(botA).map((skill) => [skill.name, skill.enabled])).toEqual([[name, false]]);
-    expect(skills.resolveBotSkills(botA, undefined)).toEqual([expect.objectContaining({ name, enabled: false })]);
+    expect(skills.resolveBotSkills({ id: botA }, undefined)).toEqual([expect.objectContaining({ name, enabled: false })]);
   });
 
   it("does not resurrect an archived copy the bot is no longer assigned", () => {

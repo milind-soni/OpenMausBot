@@ -7,13 +7,16 @@ export interface MovePlace {
   name: string;
   environmentId: string;
   read(route: string, init?: RequestInit & { timeoutMs?: number }): Promise<Response>;
-  session(): Promise<{ call(method: string, route: string, body?: unknown, options?: { timeoutMs?: number }): Promise<Answer>; upload?(route: string, bytes: Uint8Array, type: string): Promise<Answer>; close(): Promise<void> }>;
+  session(): Promise<{ call(method: string, route: string, body?: unknown, options?: { timeoutMs?: number }): Promise<Answer>; upload?(route: string, bytes: Uint8Array, type: string): Promise<Answer>;
+    fetch?(route: string, init?: RequestInit & { timeoutMs?: number }): Promise<Response>; close(): Promise<void> }>;
   via(through: <T>(work: (signal: AbortSignal) => Promise<T>) => Promise<T>): MovePlace;
 }
 
 export interface PlaceMoveEngineView {
   bot: { id: string; name: string };
   to: { key: string; name: string };
+  /** Only on a move that brings the bot to this computer: the place it comes from. */
+  from?: { key: string; name: string };
   state: "moving" | "waiting" | "finishing" | "cancelling" | "failed" | "refused" | "done";
   step: string;
   cancel: boolean;
@@ -21,11 +24,14 @@ export interface PlaceMoveEngineView {
   error?: string;
   code?: string;
   detail?: string;
+  /** Once it arrived on this computer: what was on where it came from and stays off here, by name. */
+  offHere?: { webhooks: string[]; tools: string[] };
 }
 
 export const PLACE_MOVE_LIMITS: Readonly<{ bytes: number; files: number }>;
 export const FREE_MARGIN_BYTES: number;
 export const PLACE_WAIT_MS: number;
+export const HOLD_RENEW_MS: number;
 export const PLACE_MOVE_REFUSALS: Readonly<Record<string, string>>;
 export function pairFile(fromEnvironmentId: string, toEnvironmentId: string): string;
 export function bothSignals(signal: AbortSignal, own?: AbortSignal | null): AbortSignal;
@@ -48,6 +54,7 @@ export function createPlaceMove(deps: {
   onChange?(): void;
   limits?: { bytes: number; files: number };
   lookMs?: number;
+  renewMs?: number;
   now?(): number;
   timers?: { set(work: () => void, ms: number): unknown; clear(timer: unknown): void };
   patience?: object;
@@ -57,10 +64,11 @@ export function createPlaceMove(deps: {
 }): {
   kick(): Promise<void>;
   views(): PlaceMoveEngineView[];
-  start(input: { bot: { id: string; name: string }; key: string }): Promise<void>;
+  start(input: { bot: { id: string; name: string }; key: string; from?: string }): Promise<void>;
   cancel(botId: string): boolean;
   retry(): Promise<void>;
   seen(botId: string): void;
   moving(): string[];
+  movingWith(key: string): string[];
   close(): void;
 };
