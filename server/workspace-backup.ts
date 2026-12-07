@@ -13,7 +13,7 @@ import { Worker } from "node:worker_threads";
 import { writeFileAtomic } from "./atomic.ts";
 import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
-import { INSTRUCTION_FILE, restorePaths, validRelative } from "./workspace-backup-paths.ts";
+import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
 import { setAsideRegistryCopy, threadRowsFile, browserProfileFolder, bytecodeCache, carriedTwice, dataEngineSpillPath, dataRelativePath, dataRelativePaths, examplePaths, ephemeralWorkspaceTokenPath, excludedWorkspaceAuthPath, installedDependencyFolder, legacyMailboxCredentialPath, managedTaskSkillLink, pathUnder, portableWorkspaceConfig, redownloadedOrgLibraryPath, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
@@ -740,7 +740,7 @@ function prepareRestore(dataDir: string, id: string, manifest: Manifest): string
     change(value);
     writeJson(path, value);
   };
-  const paths = restorePaths(manifest.sourceDataDir, resolve(dataDir));
+  const paths = restoreWorkspacePaths(manifest.sourceDataDir, resolve(dataDir));
   const roster = (part: RegistryPart) => () => readRegistryFolder(prepared, { read: privateText }).records(part); changeJson("bots.json", (value) => {
     if (!Array.isArray(value)) throw new Error("Invalid bot definitions in workspace backup.");
     for (const bot of value) if (record(bot)) {
@@ -906,7 +906,7 @@ function finishRestore(dataDir: string, id: string, consumePending = true): Last
     try {
       const value: unknown = JSON.parse(draftAttachments);
       const manifest = validateManifest(privateJson(join(jobPath(dataDir, id), "staged", "manifest.json")));
-      restorePaths(manifest.sourceDataDir, resolve(dataDir)).fields(value);
+      restoreWorkspacePaths(manifest.sourceDataDir, resolve(dataDir)).fields(value);
       clientState["omb-draft-attachments"] = JSON.stringify(value);
     } catch {}
   }

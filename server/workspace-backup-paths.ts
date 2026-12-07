@@ -115,3 +115,29 @@ export function restorePaths(source: string, destination: string) {
     leftBehind: (): WorkspaceLeftBehind | null => left.size || bots.size ? { bots: bots.size, paths: [...left.values()] } : null,
   };
 }
+
+const USER_HOMES = [/^\/Users\/[^/]+$/, /^\/home\/[^/]+$/, /^[A-Za-z]:\\Users\\[^\\]+$/];
+const homeOf = (dataDir: string) => /^(.+)[\\/]\.openmausbot$/.exec(dataDir)?.[1] ?? null;
+
+/** Both data folders at the default place in a person's home folder of the same kind of computer, under another name:
+ * the old home folder and the new one. A Cloud home or a data folder set elsewhere gives null. */
+export function movedHome(source: string, destination: string): [string, string] | null {
+  const from = homeOf(source), to = homeOf(destination);
+  if (!from || !to || !USER_HOMES.some((home) => home.test(from) && home.test(to))) return null;
+  return from.toLowerCase() === to.toLowerCase() ? null : [from, to];
+}
+
+/** restorePaths, and then paths in the old home folder outside the data folder (working folders) move to the new one. */
+export function restoreWorkspacePaths(source: string, destination: string): ReturnType<typeof restorePaths> {
+  const paths = restorePaths(source, destination);
+  const homes = movedHome(source, destination);
+  if (!homes) return paths;
+  const home = restorePaths(...homes);
+  return {
+    fields: (value) => { paths.fields(value); home.fields(value); },
+    definitions: (value, bot) => { paths.definitions(value, bot); home.definitions(value, bot); },
+    text: (value) => home.text(paths.text(value)),
+    message: (value) => { paths.message(value); home.message(value); },
+    leftBehind: paths.leftBehind,
+  };
+}
