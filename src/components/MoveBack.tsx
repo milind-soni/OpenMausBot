@@ -100,7 +100,7 @@ export function MovedRow({ back, bots, children }: { back: ReturnType<typeof use
     {children}
     <button type="button" data-moved-row-actions="" aria-label={label} title={label} aria-haspopup="menu"
       onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setAt({ x: rect.left, y: rect.bottom }); }}
-      className={cn("absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink",
+      className={cn("absolute end-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded text-ink-secondary hover:bg-raised hover:text-ink",
         at ? "opacity-100" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-md:pointer-events-auto max-md:opacity-70 touch:pointer-events-auto touch:opacity-70")}>
       <MoreHorizontal size={16} />
     </button>

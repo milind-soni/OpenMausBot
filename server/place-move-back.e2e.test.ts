@@ -312,3 +312,24 @@ it("once the server switched, the move finishes here even while the server can't
     await placesKnown();
   }
 }, hostTimeout(120_000));
+
+it("once someone else can sign in on the server, no bot comes back from it: refused before anything is held, and the bot goes on there", async () => {
+  const { bot } = await onGarage("Guarded");
+  const made = await garage.as("POST", "/api/share/link", { address: "https://garage.example.test", audience: "guest" });
+  expect(made.status, JSON.stringify(made.body)).toBe(200);
+  const code = new URL(made.body.link).searchParams.get("code") ?? String(made.body.link).split("code=")[1];
+  expect((await fetch(`${garage.base}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, label: "A friend's laptop" }) })).status).toBe(200);
+  main.close();
+  main = wire();
+  await placesKnown();
+  expect((await main.page("place-move:state")).sources).toContainEqual({ key: garageKey, name: "Garage server", state: "shared" });
+  sent.length = 0;
+  await expect(main.page("place-move:start", bot.id, "computer")).rejects.toThrow("Garage server has other people on it, so its bots don't move.");
+  await main.moves.start({ bot: { id: bot.id, name: bot.name }, key: "computer", from: garageKey });
+  await settled(bot.id, ["refused", "done", "failed"]);
+  expect(view(bot.id)).toMatchObject({ state: "refused", code: "sharedThere" });
+  expect(await where(bot.id)).toBe("server");
+  expect((await botOn(garage.as, bot.id))?.movedTo, "never held there").toBeUndefined();
+  expect(await botOn(fx.local, bot.id), "still the line of where it lives").toMatchObject({ hidden: true, movedTo: { state: "moved", team: { id: `place-${garageKey}` } } });
+  expect(sent.filter((entry) => entry.at === "server" && entry.method !== "GET" && !entry.path.startsWith("/api/bot-moves/")), "nothing written there").toEqual([]);
+}, hostTimeout(120_000));
