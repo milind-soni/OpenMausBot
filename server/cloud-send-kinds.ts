@@ -25,6 +25,7 @@ import { keptDefaultBot, retireUnusedStarter, takeArrivingDefaultBot } from "./d
 import { watchAsMade } from "./host/default-watch.ts";
 import { IMPORTED_SKILLS_DIR, readImportedSkills, storeImportedSkills, type ImportedSkillInput } from "./imported-skills.ts";
 import type { RequestAuth } from "./request-auth.ts";
+import { routineBots } from "./routine-lanes.ts";
 import { withCheckFields } from "./routine-load.ts";
 import { routineOf, runsByRoutine } from "./routine-list.ts";
 import type { Routine, RoutineManager, RoutineRun } from "./routines.ts";
@@ -38,7 +39,7 @@ import { restorePaths, validRelative } from "./workspace-backup-paths.ts";
 const SHARED_ROOT = "/omb-data";
 const FINISHED = new Set(["completed", "failed", "cancelled", "missed"]);
 const KIND_BODY_MAX = 8 * 1024 * 1024;
-const ROUTINE_FIELDS = ["name", "prompt", "target", "botId", "groupId", "runOn", "schedule", "durationMinutes", "timeoutMinutes", "attachments", "continuity", "sameConversation", "modelSelection",
+const ROUTINE_FIELDS = ["name", "prompt", "target", "botId", "botIds", "groupId", "runOn", "schedule", "durationMinutes", "timeoutMinutes", "attachments", "continuity", "sameConversation", "modelSelection",
   "overlap", "runOnStartup", "sourceThreadId", "resultsThreadId", "createdAt", "checks", "access", "deliver"] as const;
 const CALL_FIELDS = ["name", "description", "botIds", "schedule", "durationMinutes", "attachments", "roomId", "createdAt"] as const;
 const WEBHOOK_FIELDS = ["name", "prompt", "botId", "runOn", "delivery", "groupId", "eventTypes", "payloadFilter", "maxPendingRuns", "sameConversation", "resultsThreadId", "createdAt"] as const;
@@ -156,7 +157,7 @@ export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?:
   // The runs are listed once, at the first routine that goes, and shared out: not listed again for every routine.
   const routines = deps.routines(); let runsOf: Map<string, RoutineRun[]> | undefined;
   for (const routine of routines?.listRoutines() ?? []) {
-    if (!bots.has(routine.botId) || (only && (routine.botId !== only.id || routine.target !== "bot"))) continue;
+    if (!routineBots(routine).every((botId) => bots.has(botId)) || (only && (routine.botId !== only.id || routine.target !== "bot" || routine.botIds))) continue; // goes once all its bots do
     add("routine", routine.id, routine.name, { def: definitionHash(routine, ROUTINE_FIELDS, deps.dataDir),
       runs: hashOf(((runsOf ??= runsByRoutine(routines!.listRuns())).get(routine.id) ?? []).filter(finished).map((run) => run.id).sort()) }, routine.botId);
   }
@@ -239,8 +240,8 @@ class Refused extends Error {
 const refuse = (status: number, message: string, final = false): never => { throw new Refused(status, message, final); };
 
 const routineSchema = z.object({ id: z.string().regex(/^[\w-]{1,128}$/u), name: z.string().max(200), prompt: z.string().max(100_000), target: z.enum(["bot", "room-goal"]),
-  botId: z.string().min(1).max(128), groupId: z.string().max(128).optional(), runOn: z.enum(["maus", "cloud"]), schedule: z.record(z.string(), z.unknown()),
-  durationMinutes: z.number().finite(), createdAt: z.number().finite() }).passthrough();
+  botId: z.string().min(1).max(128), botIds: z.array(z.string().min(1).max(128)).max(10).optional(), groupId: z.string().max(128).optional(), runOn: z.enum(["maus", "cloud"]),
+  schedule: z.record(z.string(), z.unknown()), durationMinutes: z.number().finite(), createdAt: z.number().finite() }).passthrough();
 const runSchema = z.object({ id: z.string().min(1).max(200), routineId: z.string(), status: z.string(), botId: z.string(), scheduledFor: z.number().finite(),
   createdAt: z.number().finite() }).passthrough();
 const playbookSchema = z.object({ key: z.string().max(200), name: z.string().max(200), summary: z.string().max(4000), triggers: z.array(z.string().max(400)).max(50),
@@ -327,7 +328,7 @@ function adoptRoutine(deps: MoveKindsDeps, raw: unknown, runs: unknown, from: st
   const parsed = routineSchema.safeParse(raw);
   if (!parsed.success) refuse(400, "send the routine as this computer holds it");
   const routine = withCheckFields(rebased({ id: parsed.data!.id, ...pick(parsed.data!, ROUTINE_FIELDS) }, from, deps.dataDir) as unknown as Routine);
-  if (!deps.store.bot(routine.botId)) refuse(409, "This routine's bot is not on My Cloud yet.");
+  if (!routineBots(routine).every((botId) => deps.store.bot(botId))) refuse(409, "This routine's bot is not on My Cloud yet.");
   if (routine.target === "room-goal" && routine.groupId && !deps.store.group(routine.groupId)) refuse(409, "This routine's room is not on My Cloud yet.");
   const arriving = (Array.isArray(runs) ? runs : []).flatMap((run) => {
     const checked = runSchema.safeParse(run);

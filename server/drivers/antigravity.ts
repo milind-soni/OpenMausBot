@@ -446,7 +446,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         // The engine updater (or another account's card) is installing a runtime here now.
         if (snapshot.state === "unavailable" && antigravityInstallRunning()) return { ...snapshot, installing: true };
         return snapshot.state === "unavailable" && installFailure
-          ? { ...snapshot, reason: installFailure, missing: undefined, oldCli: undefined }
+          ? { ...snapshot, reason: installFailure, reasonCode: undefined, missing: undefined, oldCli: undefined }
           : snapshot;
       },
       ...(antigravityManagedInstallAvailable()

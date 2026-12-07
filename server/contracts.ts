@@ -8,6 +8,7 @@ import type {
 } from "../shared/runtime-events.ts";
 import type { LocalModelFacts, OllamaProblem } from "../shared/local-model.ts";
 import type { ProviderIcon } from "../shared/provider-icon.ts";
+import type { EngineCliReason } from "../shared/engine-cli-reason.ts";
 import type { ContextBreakdown } from "../shared/context-breakdown.ts";
 import type { SignInOutcome } from "../shared/sign-in-outcome.ts";
 
@@ -410,6 +411,8 @@ export interface ProviderSnapshot {
   paidPlanRequired?: "login" | "api-key";
   state: "available" | "unavailable";
   reason?: string;
+  /** `reason` as a code the desktop app translates; the English `reason` stays for everyone else. */
+  reasonCode?: EngineCliReason;
   authenticated?: boolean;
   /** The CLI path runs another program: it answered --version as something other than this engine's own CLI. */
   notEngineCli?: true;
