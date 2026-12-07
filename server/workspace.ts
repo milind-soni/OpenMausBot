@@ -129,6 +129,16 @@ function regularFile(path: string): boolean {
   }
 }
 
+/** On a Cloud home the workspace and its memory folder must be real folders, not links out of it. */
+function ownMemoryFolder(botId: string): boolean {
+  if (!regularMemoryFilesOnly) return true;
+  try {
+    return lstatSync(workspaceDir(botId)).isDirectory() && lstatSync(join(workspaceDir(botId), "memory")).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function memoryEntryStat(path: string) {
   return regularMemoryFilesOnly ? lstatSync(path) : statSync(path);
 }
@@ -445,6 +455,7 @@ export interface ArchiveFile {
 
 /** The archive files that recall ranking and supersede read, oldest first. */
 export function archiveFiles(botId: string): ArchiveFile[] {
+  if (!ownMemoryFolder(botId)) return [];
   try {
     const path = join(workspaceDir(botId), "memory", ARCHIVE_TOPIC);
     const stat = regularMemoryFilesOnly ? lstatSync(path, { bigint: true }) : statSync(path, { bigint: true });
@@ -459,8 +470,9 @@ export function archiveFiles(botId: string): ArchiveFile[] {
 
 interface ArchivedEntry {
   file: ArchiveFile;
-  text: string;
   entry: MemoryEntryLine;
+  /** The whole entry as found, the lines under it included. */
+  span: string;
 }
 
 /** The one live archived entry whose text holds `oldText`; null when none or several do. */
@@ -472,27 +484,36 @@ function archivedEntryNamed(botId: string, oldText: string, today: string): Arch
     const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
     for (const entry of parseMemoryEntries(text)) {
       if (entry.struck || isExpired(entry, today) || isRetired(entry)) continue;
-      if (!lines.slice(entry.line, entry.end).join("\n").includes(oldText.replace(/\r\n/g, "\n"))) continue;
+      const span = lines.slice(entry.line, entry.end).join("\n");
+      if (!span.includes(oldText.replace(/\r\n/g, "\n"))) continue;
       if (found) return null;
-      found = { file, text, entry };
+      found = { file, entry, span };
     }
   }
   return found;
 }
 
-/** False when the entry no longer reads as it did when supersede found it: another process changed it meanwhile. */
+/** False when the entry no longer reads as it did when supersede found it, lines under it included, or the archive could
+ * not be written: another process changed it meanwhile, or the file stayed locked. Writers in this process never
+ * interleave with it (nothing here awaits); an editor or a shell in another process can, so the archive is read again
+ * just before the write and the strike is given up rather than built on a stale copy. */
 function strikeArchived(botId: string, archived: ArchivedEntry, today: string): boolean {
-  const text = archived.file.read();
-  if (text === null) return false;
-  const lines = text.split("\n");
-  const { entry } = archived;
-  const same = (index: number) => lines[index]?.replace(/\r$/, "") === entry.raw;
-  const moved = lines.flatMap((_, index) => (same(index) ? [index] : []));
-  const at = same(entry.line) ? entry.line : moved.length === 1 ? moved[0]! : -1;
-  if (at < 0) return false;
-  lines[at] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}${lines[at]!.endsWith("\r") ? "\r" : ""}`;
-  writeMemoryTopic(botId, archived.file.name, lines.join("\n"));
-  return true;
+  try {
+    const text = archived.file.read();
+    if (text === null) return false;
+    const lines = text.split("\n");
+    const plain = lines.map((line) => line.replace(/\r$/, ""));
+    const same = parseMemoryEntries(text).filter((entry) => !entry.struck && plain.slice(entry.line, entry.end).join("\n") === archived.span);
+    if (same.length !== 1) return false;
+    const { entry } = archived;
+    const at = same[0]!.line;
+    lines[at] = `${entry.prefix}~~${entry.body}~~${SEP}superseded ${today}${lines[at]!.endsWith("\r") ? "\r" : ""}`;
+    if (archived.file.read() !== text) return false;
+    writeMemoryTopic(botId, archived.file.name, lines.join("\n"));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function makeRoom(text: string, today: string, keep: string | undefined): { text: string; moved: string[] } {
@@ -628,6 +649,7 @@ export function noteTopicWrite(botId: string): void {
 
 export function writeMemoryTopic(botId: string, name: string, text: string): void {
   if (!isMemoryTopicName(name)) throw new Error("invalid topic name");
+  if (!ownMemoryFolder(botId)) throw new Error("the memory folder is a link");
   ensureWorkspace(botId);
   writeFileAtomic(join(workspaceDir(botId), "memory", name), redactSecretsInText(text, botId), { mode: 0o600 });
   noteTopicWrite(botId);
@@ -635,7 +657,7 @@ export function writeMemoryTopic(botId: string, name: string, text: string): voi
 }
 
 export function readMemoryTopic(botId: string, name: string): string | null {
-  if (!isMemoryTopicName(name)) return null;
+  if (!isMemoryTopicName(name) || !ownMemoryFolder(botId)) return null;
   try {
     return readMemoryText(join(workspaceDir(botId), "memory", name));
   } catch {

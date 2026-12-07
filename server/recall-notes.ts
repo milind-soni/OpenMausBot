@@ -1,5 +1,5 @@
 import { hasCjk } from "./cjk-search.ts";
-import { factIdentity, foldForMatch, isExpired, isRetired, parseMemoryEntries } from "./memory-entries.ts";
+import { factIdentity, foldForMatch, isExpired, isRetired, lastChanged, parseMemoryEntries } from "./memory-entries.ts";
 import { recallTerms, recallWords } from "./message-db.ts";
 import { archiveFiles } from "./workspace.ts";
 
@@ -13,6 +13,7 @@ export function sameWord(term: string, word: string): boolean {
 
 export interface DatedNote {
   file: string;
+  /** When it last changed: a replace keeps the first date and adds an updated mark. */
   date: string;
   until: string | null;
   body: string;
@@ -28,7 +29,7 @@ export interface NoteIndex {
 export interface NoteMatch {
   note: DatedNote;
   matched: number[];
-  words: Set<string>;
+  tokens: string[];
 }
 
 const SNIPPET_CHARS = 280;
@@ -42,12 +43,26 @@ const foldPossessive = (word: string) => word.replace(/'s$/u, "");
 function noteWords(text: string): string[] {
   const folded = foldForMatch(text);
   const plain = folded.split(/[^\p{L}\p{N}']+/u).map((word) => foldPossessive(word.replace(/^'+|'+$/g, "")));
-  return [...plain, ...contentWords(folded)].filter((word) => word.length >= 2 || /\d/.test(word));
+  return [...plain, ...recallWords(folded).words.map(foldPossessive)].filter((word) => word.length >= 2 || /\d/.test(word));
 }
 
-/** The words that say what a note is about: no stop words, and "Avery's" as "Avery". */
-function contentWords(text: string): string[] {
-  return recallWords(foldForMatch(text)).words.map(foldPossessive);
+/** A note's words in order, each CJK character on its own; "Avery's" as "Avery". */
+function slotTokens(text: string): string[] {
+  const spaced = foldForMatch(text).replace(/([\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])/gu, " $1 ");
+  return (spaced.match(/[\p{L}\p{N}']+/gu) ?? []).map((token) => foldPossessive(token.replace(/^'+|'+$/g, "")));
+}
+
+const CJK_CHAR = /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]$/u;
+
+/** How many words two notes open with alike, a CJK word counted as about two characters. */
+function sharedOpening(a: readonly string[], b: readonly string[]): number {
+  let words = 0;
+  let chars = 0;
+  for (let at = 0; at < Math.min(a.length, b.length) && a[at] === b[at]; at += 1) {
+    if (CJK_CHAR.test(a[at]!)) chars += 1;
+    else words += 1;
+  }
+  return words + Math.ceil(chars / 2);
 }
 
 /** A message's words with "Avery's", "Avery’s" and "Avery" as one. */
@@ -64,7 +79,7 @@ export function indexNotes(files: ReadonlyArray<{ name: string; text: string }>)
     for (const entry of parseMemoryEntries(file.text)) {
       if (entry.struck || isRetired(entry)) continue;
       const more = lines.slice(entry.line + 1, entry.end).map((line) => line.trim()).filter(Boolean);
-      const note = { file: file.name, date: entry.date, until: entry.until, body: entry.body, text: [entry.body, ...more].join("\n") };
+      const note = { file: file.name, date: lastChanged(entry), until: entry.until, body: entry.body, text: [entry.body, ...more].join("\n") };
       for (const word of new Set(noteWords(note.text))) {
         const ids = postings.get(word);
         if (ids) ids.push(notes.length);
@@ -117,18 +132,19 @@ function termsIn(terms: readonly string[], text: string): number[] {
 }
 
 const covers = (newer: readonly number[], older: readonly number[]) => older.every((term) => newer.includes(term));
-const OVERLAP = 0.5;
+/** "Avery lives in", "Office is in", "Project Heron ships on": the subject and what is said of it. */
+const SAME_SLOT_OPENING = 3;
 
-/** `newer` replaces `older` when it holds every message word `older` matched and the two share at least half the content
- * words of the shorter: "Avery lives in Ghent now" replaces "Avery lives in Porto", "Heron uses PostgreSQL 16" leaves
- * "Heron ships on May 9" alone. */
-export function replaces(newer: Pick<NoteMatch, "matched" | "words">, older: Pick<NoteMatch, "matched" | "words">): boolean {
-  if (!covers(newer.matched, older.matched)) return false;
-  const shared = [...older.words].filter((word) => newer.words.has(word)).length;
-  return shared >= OVERLAP * Math.min(newer.words.size, older.words.size);
+/** `newer` replaces `older` when it holds every message word `older` matched and both open with the same three words,
+ * so they say the same thing of the same subject and differ only in the value: "Avery lives in Ghent now" replaces
+ * "Avery lives in Porto"; "Bruno lives in Porto" and "Project Heron uses Postgres" replace nothing of Avery's or of
+ * "Project Heron ships Friday". */
+export function replaces(newer: Pick<NoteMatch, "matched" | "tokens">, older: Pick<NoteMatch, "matched" | "tokens">): boolean {
+  return covers(newer.matched, older.matched) && sharedOpening(newer.tokens, older.tokens) >= SAME_SLOT_OPENING;
 }
 
-/** An entry answers the message when it holds two of its words (or its only one), one of them rare among the entries, and
+/** An entry answers the message when it holds two of its words (or its only one), one of them held by at most a tenth of
+ * the entries (at most two in an archive of twenty or fewer), and
  * at least half the weight of the message's words, each weighted by how few entries hold it (a word none holds weighs
  * most). An entry is left out when a newer one, here or in `notebook` (MEMORY.md, every layer the turn reads), replaces it,
  * or when `notebook` holds it struck. Null when no entry answers; empty when every one that does was replaced. Newest first. */
@@ -139,7 +155,7 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
   const holders = terms.map((term) => holding(term, index).filter((id) => live(index.notes[id]!)));
   const weight = holders.map((ids) => Math.log(1 + total / Math.max(1, ids.length)));
   const allWeight = weight.reduce((sum, w) => sum + w, 0);
-  const rare = Math.max(5, total * RARE_SHARE);
+  const rare = Math.max(2, total * RARE_SHARE);
   const needed = Math.min(2, terms.length);
   const answers = (matched: readonly number[]) => matched.length >= needed
     && matched.some((term) => holders[term]!.length > 0 && holders[term]!.length <= rare)
@@ -147,7 +163,7 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
   const byNote = new Map<number, number[]>();
   holders.forEach((ids, term) => { for (const id of ids) byNote.set(id, [...byNote.get(id) ?? [], term]); });
   const found = [...byNote].filter(([, matched]) => answers(matched))
-    .map(([id, matched]) => ({ id, note: index.notes[id]!, matched, words: new Set(contentWords(index.notes[id]!.text)) }))
+    .map(([id, matched]) => ({ id, note: index.notes[id]!, matched, tokens: slotTokens(index.notes[id]!.text) }))
     .sort((a, b) => b.note.date.localeCompare(a.note.date) || b.id - a.id);
   if (!found.length) return null;
   const text = notebook();
@@ -156,14 +172,14 @@ export function matchNotes(index: NoteIndex, terms: readonly string[], notebook:
   const struck = new Set(entries.filter((entry) => entry.struck).map((entry) => factIdentity(entry.body)));
   const current = entries.filter((entry) => !entry.struck && !isExpired(entry, today)).map((entry) => {
     const body = [entry.body, ...lines.slice(entry.line + 1, entry.end)].join("\n");
-    return { date: entry.date, matched: termsIn(terms, body), words: new Set(contentWords(body)) };
+    return { date: lastChanged(entry), matched: termsIn(terms, body), tokens: slotTokens(body) };
   }).filter(({ matched }) => answers(matched));
   const newer = (a: (typeof found)[number], b: (typeof found)[number]) => a.note.date > b.note.date || (a.note.date === b.note.date && a.id > b.id);
   return found.filter((hit) => !struck.has(factIdentity(hit.note.body))
       && !found.some((other) => newer(other, hit) && replaces(other, hit))
       && !current.some((entry) => entry.date >= hit.note.date && replaces(entry, hit)))
     .slice(0, limit)
-    .map(({ note, matched, words }) => ({ note, matched, words }));
+    .map(({ note, matched, tokens }) => ({ note, matched, tokens }));
 }
 
 export function noteSnippet(text: string, terms: readonly string[]): string {

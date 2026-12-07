@@ -101,9 +101,13 @@ right below it. The archive is written before
 `session_search` still finds a moved entry, automatic recall brings it back
 when a message asks about it (see below), and `memory_update` with `supersede`
 still reaches it: the new value goes into `MEMORY.md` and only then is the
-archived entry struck through. When another program changed that entry in
-between, the new value stays saved and the bot is told the old one is still
-live. `replace` and `remove` change `MEMORY.md` only. Lines you wrote by hand (no date), health
+archived entry struck through, found again by its whole text wherever it now
+sits. When another program changed that entry in between, or held the archive
+locked, the new value stays saved once and the bot is told the old one is
+still live. Writes from OpenMausBot itself never interleave with this; an
+editor or a shell saving `memory/archive.md` in the same instant can still
+win, so the archive is read again just before the write. `replace` and
+`remove` change `MEMORY.md` only. Lines you wrote by hand (no date), health
 and safety facts, and the entry just written never move. The bot is told which
 entries moved (the first few, and how many), so it can add back anything that
 should stay loaded. One entry is at most 1,000 characters and 20 lines, so a
@@ -140,14 +144,20 @@ logs are never recalled (`session_search` finds logs when the bot asks).
 `memory/archive.md` is recalled entry by entry, after the topic notes, at most
 two entries for a message. An archived entry comes back when it holds two of
 the message's words (or its only one), one of them held by at most a tenth of
-the archived entries, and at least half the message's word weight, where a word
+the archived entries (at most two in an archive of twenty entries or fewer),
+and at least half the message's word weight, where a word
 weighs more the fewer archived entries hold it and most when none does; so an
 ordinary request that shares two everyday words with an old entry recalls
 nothing. A struck, expired or retired entry never comes back. Neither does one
-that a newer entry replaces: newer, in the archive or in any `MEMORY.md` the
-turn reads, holding every message word the older one matched and at least half
-its content words, as "Avery lives in Ghent now" replaces "Avery lives in
-Porto" while "Heron uses PostgreSQL 16" leaves "Heron ships on May 9" alone.
+that a newer entry replaces: newer (by its last update), in the archive or in
+any `MEMORY.md` the turn reads, holding every message word the older one
+matched and opening with the same three words, so it says the same thing of the
+same subject. "Avery lives in Ghent now" replaces "Avery lives in Porto";
+"Bruno lives in Porto" and "Project Heron uses Postgres" replace nothing of
+Avery's or of "Project Heron ships Friday". On a Team Cloud turn the turn's own
+memory wins a tie on the same day. A correction worded without those three
+words cannot replace the old one this way; both then come back, each with its
+date.
 "Avery's", "Avery’s" and "Avery" match, and so do tokens like `C++` and
 `eu-west-1`. The archive is read again only when it changes.
 

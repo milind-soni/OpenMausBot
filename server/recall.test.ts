@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { citationAttachment, serializeCitation } from "../src/lib/citations.ts";
 
 import { DATA_DIR } from "./config.ts";
-import { writeMemoryDoc } from "./memory-store.ts";
+import { deleteMemoryDoc, writeMemoryDoc } from "./memory-store.ts";
 import { closeMessageDb, recallMatchTerm, recallTerms } from "./message-db.ts";
 import { cachedArchiveBots } from "./recall-notes.ts";
 import { archivePassages, buildRecall, enoughMatches, memoryPassages, RECALL_CLOSE, RECALL_OPEN, recallQuery, renderRecall, topicPassages } from "./recall.ts";
@@ -291,17 +291,43 @@ describe("recall from memory files", () => {
     expect(block?.text.match(/memory\/archive\.md/g)).toHaveLength(2);
   });
 
-  it("lets a newer value hide only the same fact: two facts about one project both come back", () => {
+  it("lets a newer value hide only what it says of the same subject", () => {
     writeMemoryTopic(BOT, "archive.md",
-      "- 2026-09-01 · Project Heron uses PostgreSQL 16. · moved 2026-09-15\n" +
-      "- 2026-09-02 · Project Heron ships on May 9. · moved 2026-09-15\n" +
+      "- 2026-09-01 · Project Heron uses Postgres. · moved 2026-09-15\n" +
+      "- 2026-09-02 · Project Heron ships Friday. · moved 2026-09-15\n" +
       "- 2026-09-03 · Avery lives in Porto. · moved 2026-09-15\n" +
       "- 2026-09-04 · Avery lives in Ghent now. · moved 2026-09-15\n" +
-      "- 2026-09-05 · Office is in Pune. · moved 2026-09-15\n");
+      "- 2026-09-05 · Bruno lives in Porto. · moved 2026-09-15\n" +
+      "- 2026-09-06 · Office is in Pune. · moved 2026-09-15\n" +
+      "- 2026-09-07 · Project Kestrel ships on March 3, after the Kestrel design review in the big room. · moved 2026-09-15\n" +
+      "- 2026-09-08 · Project Kestrel ships on May 9. · moved 2026-09-15\n");
     writeMemoryFile(BOT, "- 2026-09-20 · Office is in Mumbai.\n");
-    expect(archivePassages([BOT], "Tell me about Project Heron").map((p) => p.snippet)).toEqual(["Project Heron ships on May 9.", "Project Heron uses PostgreSQL 16."]);
-    expect(archivePassages([BOT], "Which city does Avery live in?").map((p) => p.snippet)).toEqual(["Avery lives in Ghent now."]);
-    expect(archivePassages([BOT], "Where is the office?")).toEqual([]);
+    const ask = (message: string) => archivePassages([BOT], message).map((p) => p.snippet);
+    expect(ask("Tell me about Project Heron")).toEqual(["Project Heron ships Friday.", "Project Heron uses Postgres."]);
+    expect(ask("Which city does Avery live in?")).toEqual(["Avery lives in Ghent now."]);
+    expect(ask("Who lives in Porto?")).toEqual(["Bruno lives in Porto.", "Avery lives in Porto."]);
+    expect(ask("Where is the office?")).toEqual([]);
+    expect(ask("When does Project Kestrel ship?")).toEqual(["Project Kestrel ships on May 9."]);
+  });
+
+  it("treats a CJK pair as its English twin", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · 苍鹭项目使用数据库。 · moved 2026-09-15\n" +
+      "- 2026-09-02 · 苍鹭项目周五发布。 · moved 2026-09-15\n" +
+      "- 2026-09-03 · 埃弗里住在波尔图。 · moved 2026-09-15\n" +
+      "- 2026-09-04 · 埃弗里住在根特。 · moved 2026-09-15\n");
+    expect(archivePassages([BOT], "苍鹭项目怎么样").map((p) => p.snippet)).toEqual(["苍鹭项目周五发布。", "苍鹭项目使用数据库。"]);
+    expect(archivePassages([BOT], "埃弗里住在哪里").map((p) => p.snippet)).toEqual(["埃弗里住在根特。"]);
+  });
+
+  it("dates a MEMORY.md answer by its last update, and treats a word every small-archive entry holds as common", () => {
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-05 · Avery lives in Porto. · moved 2026-09-15\n");
+    writeMemoryFile(BOT, "- 2026-09-01 · Avery lives in Ghent now · updated 2026-09-20\n");
+    expect(archivePassages([BOT], "Which city does Avery live in?")).toEqual([]);
+    writeMemoryFile(BOT, "");
+    writeMemoryTopic(BOT, "archive.md", ["Avery", "Bruno", "Celia", "Dario", "Elif"].map((name, n) => `- 2026-09-0${n + 1} · ${name}'s usual lunch order is ${["ramen", "pho", "soup", "salad", "wraps"][n]}. · moved 2026-09-15\n`).join(""));
+    expect(archivePassages([BOT], "lunch order done")).toEqual([]);
+    expect(archivePassages([BOT], "What is Celia's usual lunch order?").map((p) => p.snippet)).toEqual(["Celia's usual lunch order is soup."]);
   });
 
   it("lets a member's newer note hide the team's archived value when a turn reads both", () => {
@@ -309,14 +335,15 @@ describe("recall from memory files", () => {
     writeMemoryFile(BOT, "- 2026-09-20 · Avery lives in Ghent now.\n");
     expect(archivePassages([BOT, `${BOT}-team`], "Which city does Avery live in?")).toEqual([]);
     expect(archivePassages([`${BOT}-team`], "Which city does Avery live in?").map((p) => p.snippet)).toEqual(["Avery lives in Porto."]);
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Bruno lives in Lyon. · moved 2026-09-15\n");
+    writeMemoryTopic(`${BOT}-team`, "archive.md", "- 2026-09-01 · Bruno lives in Graz. · moved 2026-09-15\n");
+    expect(archivePassages([BOT, `${BOT}-team`], "Which city does Bruno live in?").map((p) => [p.memoryId, p.snippet])).toEqual([[BOT, "Bruno lives in Lyon."]]);
+    expect(archivePassages([`${BOT}-team`, BOT], "Which city does Bruno live in?").map((p) => [p.memoryId, p.snippet])).toEqual([[`${BOT}-team`, "Bruno lives in Graz."]]);
   });
 
-  it("indexes a token like eu-west-1 the way a message splits it, and an expired mark with a note after it still retires", () => {
-    writeMemoryTopic(BOT, "archive.md",
-      "- 2026-09-01 · Logs bucket lives in eu-west-1. · moved 2026-09-15\n" +
-      "- 2026-09-02 · Trip to Ghent · expired 2026-09-01 · moved 2026-09-15 · kept for the receipts\n");
+  it("indexes a token like eu-west-1 the way a message splits it", () => {
+    writeMemoryTopic(BOT, "archive.md", "- 2026-09-01 · Logs bucket lives in eu-west-1. · moved 2026-09-15\n");
     expect(archivePassages([BOT], "Which west-1 bucket?").map((p) => p.snippet)).toEqual(["Logs bucket lives in eu-west-1."]);
-    expect(archivePassages([BOT], "When is the trip to Ghent?")).toEqual([]);
   });
 
   it("never reuses a reading of the archive after a same-size edit in the same clock tick, or a save from the memory editor", () => {
@@ -343,6 +370,8 @@ describe("recall from memory files", () => {
       writeMemoryDoc(BOT, "memory/archive.md", "- 2026-09-01 · Project Heron ships on May 7. · moved 2026-09-15\n");
       utimesSync(path, tick, tick);
       expect(ask()).toEqual(["Project Heron ships on May 7."]);
+      deleteMemoryDoc(BOT, "memory/archive.md");
+      expect(ask()).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

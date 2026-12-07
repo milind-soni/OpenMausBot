@@ -150,17 +150,17 @@ export function topicPassages(botId: string, query: string): RecallPassage[] {
 }
 
 /** Entries MEMORY.md moved out once it filled up: still true, but no longer in the prompt. Each memory a turn reads is
- * checked against every MEMORY.md it reads, so a member's newer value hides the team's archived one; the newest two that
- * nothing replaced come back. Every archived line that reaches a prompt passes through here. */
+ * checked against every MEMORY.md it reads, so a member's newer value hides the team's archived one, and on the same day
+ * the first memory in `memoryIds` (the turn's own) wins; the newest two that nothing replaced come back. Every archived line that reaches a prompt passes through here. */
 export function archivePassages(memoryIds: readonly string[], query: string): RecallPassage[] {
   const terms = noteTerms(query);
   if (!terms.length) return [];
   const notebook = () => memoryIds.map((id) => readMemoryFile(id).text).join("\n");
-  const found = memoryIds.flatMap((id) => {
+  const found = memoryIds.flatMap((id, layer) => {
     const index = archiveIndex(id);
-    return index ? (matchNotes(index, terms, notebook, memoryDate(), ARCHIVE_HITS) ?? []).map((match) => ({ id, ...match })) : [];
-  }).sort((a, b) => b.note.date.localeCompare(a.note.date));
-  return found.filter((hit) => !found.some((other) => other.note.date > hit.note.date && replaces(other, hit)))
+    return index ? (matchNotes(index, terms, notebook, memoryDate(), ARCHIVE_HITS) ?? []).map((match) => ({ id, layer, ...match })) : [];
+  }).sort((a, b) => b.note.date.localeCompare(a.note.date) || a.layer - b.layer);
+  return found.filter((hit, at) => !found.slice(0, at).some((other) => replaces(other, hit)))
     .slice(0, ARCHIVE_HITS)
     .map(({ id, note }) => ({
       source: "memory" as const, memoryId: id, label: `memory/${note.file}`, at: Date.parse(`${note.date}T12:00:00`), snippet: noteSnippet(note.text, terms),
