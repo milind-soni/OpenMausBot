@@ -9,7 +9,7 @@ const nameSchema = z.string().refine(isSkillName);
 const MAX_RECOVERY_BYTES = 16 * 1024 * 1024;
 const botIdSchema = z.string().min(1).max(256).regex(/^[\w-]+$/);
 const referenceSchema = z.object({
-  file: z.enum(["pending-assignments.json", "shared-assignments.json", "share-notes.json", "skill-burger-savers.json", "library-opt-out.json"]),
+  file: z.enum(["pending-assignments.json", "shared-assignments.json", "share-notes.json", "skill-burger-savers.json", "department-skills.json", "library-opt-out.json"]),
   botId: botIdSchema.optional(),
   before: z.string().max(MAX_RECOVERY_BYTES).nullable(),
   after: z.string().max(MAX_RECOVERY_BYTES).nullable(),

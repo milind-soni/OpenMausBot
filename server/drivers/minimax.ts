@@ -11,6 +11,7 @@ const DRIVER_KIND = "minimax";
 const API_KEY_ENV = "MINIMAX_API_KEY";
 const DEFAULT_URL = "https://api.minimax.io/v1";
 const CN_URL = "https://api.minimaxi.com/v1";
+const M4_MODEL = "MiniMax-M4";
 const FLASH_MODEL = "MiniMax-M3.1-Flash";
 const M3_MODEL = "MiniMax-M3";
 /** The thinking depths MiniMax's own API takes for `reasoning_effort`; it answers 400 to any other value. */
@@ -19,6 +20,14 @@ const MODELS: ModelCatalog = {
   default: M3_MODEL,
   // `custom: true` is load-bearing: a custom-access engine's picker pane lists only custom-flagged models.
   options: [
+    {
+      id: M4_MODEL,
+      label: "MiniMax M4",
+      contextWindow: 1_000_000,
+      custom: true,
+      // MiniMax-M4 always thinks; only its depth is a choice.
+      variants: THINKING_DEPTHS.map((id) => ({ id, label: titleCaseModelId(id, /[-_ ]+/) })),
+    },
     {
       id: FLASH_MODEL,
       label: "MiniMax M3.1 Flash",
@@ -40,12 +49,12 @@ const MODELS: ModelCatalog = {
   ],
 };
 
-/** MiniMax's own thinking controls: `reasoning_effort` sets the depth on MiniMax-M3.1-Flash, and
- * `thinking: { type: "disabled" }` answers straight on MiniMax-M3. The API answers 400 to
- * `reasoning_effort: "none"` and to a disabled thinking on MiniMax-M3.1-Flash, which always thinks. */
+/** MiniMax's own thinking controls: `reasoning_effort` sets the depth on MiniMax-M4 and MiniMax-M3.1-Flash,
+ * and `thinking: { type: "disabled" }` answers straight on MiniMax-M3. The API answers 400 to
+ * `reasoning_effort: "none"` and to a disabled thinking on MiniMax-M4 and MiniMax-M3.1-Flash, which always think. */
 function thinkingParams(model: string, variant: string | undefined): Record<string, unknown> {
   if (!variant) return {};
-  if (model === FLASH_MODEL) return THINKING_DEPTHS.includes(variant) ? { reasoning_effort: variant } : {};
+  if (model === M4_MODEL || model === FLASH_MODEL) return THINKING_DEPTHS.includes(variant) ? { reasoning_effort: variant } : {};
   if (model === M3_MODEL) return variant === "off" ? { thinking: { type: "disabled" } } : {};
   return {};
 }

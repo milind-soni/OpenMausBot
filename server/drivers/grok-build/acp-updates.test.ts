@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ToolCall } from "@cursor/sdk";
 import { interactionUpdates, promptUsage, streamMessageUpdates } from "./acp-updates.ts";
-import { catalogFromModels, readGrokBuildModels } from "./account.ts";
+import { catalogFromModels, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { promptMessage, sdkMcpServers } from "./agent-host.ts";
 
 const call = (value: unknown) => value as ToolCall;
@@ -83,5 +83,19 @@ describe("Grok Build account", () => {
   it("says a refused key is a sign-out", async () => {
     const fetch = vi.fn(async () => ({ ok: false, status: 401, text: async () => "{}" }));
     await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ signedOut: true });
+  });
+});
+
+describe("Grok Build plan refusals", () => {
+  it("reads the plan code from api.cursor.com's error answer, and the run codes the SDK names", async () => {
+    const body = JSON.stringify({ error: { code: "plan_required", message: "[plan_required] Cloud Agent is not available for free users. Please upgrade to Pro." } });
+    const fetch = vi.fn(async () => ({ ok: false, status: 403, text: async () => body }));
+    await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ status: 403, code: "plan_required", planRequired: true, signedOut: false });
+    const other = vi.fn(async () => ({ ok: false, status: 403, text: async () => JSON.stringify({ code: "feature_unavailable" }) }));
+    await expect(readGrokBuildModels("key_x", other)).rejects.toMatchObject({ planRequired: false });
+    expect(refusesPlan("PRO_USER_ONLY")).toBe(true);
+    expect(refusesPlan("FREE_TIER_UPGRADE_REQUIRED")).toBe(true);
+    expect(refusesPlan(undefined, "Cloud Agent is not available for free users.")).toBe(true);
+    expect(refusesPlan("rate_limited", "Too many requests")).toBe(false);
   });
 });

@@ -154,15 +154,19 @@ describe("VoiceSettings", () => {
 });
 
 
-it("offers Drama 3 in the Fish Audio model picker, with no synthesis knobs", async () => {
+it("offers the Fish Audio models, with no synthesis knobs", async () => {
   fixture.config = { tts: { configured: true, provider: "fish", voice: "fish-1" } };
   fixture.api.mockResolvedValue({ voices: [] });
   await render(bot("pepper"), vi.fn());
   const model = host.querySelector<HTMLSelectElement>('select[aria-label="Fish Audio model"]')!;
+  expect([...model.options].find((option) => option.value === "s3-pro-free")?.textContent).toBe("s3-pro-free (free for developers)");
   expect([...model.options].find((option) => option.value === "drama-3")?.textContent).toBe("Drama 3");
   model.value = "drama-3";
   await act(async () => model.dispatchEvent(new Event("change", { bubbles: true })));
   expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel: "drama-3" } }) });
+  model.value = "s3-pro-free";
+  await act(async () => model.dispatchEvent(new Event("change", { bubbles: true })));
+  expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { fishModel: "s3-pro-free" } }) });
   expect(host.querySelector('input[name="topP"]')).toBeNull();
 });
 
