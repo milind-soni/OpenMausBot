@@ -5,9 +5,13 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
+import { PublishedPagesStore } from "./pages/store.ts";
 import { FAKE_DESKTOP_TOKEN, fakePagesService } from "./testing/fake-pages.ts";
+import { hostTimeout } from "./testing/host-timeout.ts";
+import { launchRestartableServer } from "./testing/restartable-server.ts";
 
 const owner = randomBytes(32).toString("base64url");
 const CAPABILITY_KEY = randomBytes(16).toString("hex");
@@ -15,9 +19,9 @@ const realFetch = globalThis.fetch;
 let stub: Awaited<ReturnType<typeof serveStub>>;
 let fixture: Awaited<ReturnType<typeof launchVerificationServer>>;
 
-async function serveStub() {
+async function serveStub(localView = false) {
   let service!: ReturnType<typeof fakePagesService>;
-  let hold: { committed: boolean; arrived: () => void; aborted: () => void; released: Promise<void> } | null = null;
+  let hold: { committed: boolean; arrived: () => void; aborted: () => void; released: Promise<"send" | "drop"> } | null = null;
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     let gone = false;
@@ -29,14 +33,14 @@ async function serveStub() {
       const body = Buffer.concat(chunks);
       if (held && !held.committed) {
         held.arrived();
-        await held.released;
+        if (await held.released === "drop") { res.destroy(); return; }
         if (gone) return;
       }
       const answer = await service.fetch(new Request(`${url}${req.url}`, { method: req.method, headers: req.headers as Record<string, string>,
         ...(body.length ? { body } : {}) })).catch(() => new Response("{}", { status: 404 }));
       if (held?.committed) {
         held.arrived();
-        await held.released;
+        if (await held.released === "drop") { res.destroy(); return; }
         if (gone) return;
       }
       res.writeHead(answer.status, { "content-type": "application/json" });
@@ -47,12 +51,13 @@ async function serveStub() {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("no stub port");
   const url = `http://127.0.0.1:${address.port}`;
-  service = fakePagesService({ admin: url, upload: url });
+  service = fakePagesService({ admin: url, upload: url, ...(localView ? { view: url } : {}) });
   /** Keeps the next upload unanswered until `release`, the way a large upload is still in flight. */
   const holdUpload = (committed: boolean) => {
-    let arrived!: () => void, aborted!: () => void, release!: () => void;
-    const upload = { arrived: new Promise<void>((resolve) => { arrived = resolve; }), aborted: new Promise<void>((resolve) => { aborted = resolve; }), release: () => release() };
-    hold = { committed, arrived, aborted, released: new Promise<void>((resolve) => { release = resolve; }) };
+    let arrived!: () => void, aborted!: () => void, release!: (reply: "send" | "drop") => void;
+    const upload = { arrived: new Promise<void>((resolve) => { arrived = resolve; }), aborted: new Promise<void>((resolve) => { aborted = resolve; }),
+      release: () => release("send"), drop: () => release("drop") };
+    hold = { committed, arrived, aborted, released: new Promise<"send" | "drop">((resolve) => { release = resolve; }) };
     return upload;
   };
   return { server, url, service, holdUpload };
@@ -209,3 +214,61 @@ it.each([false, true])("keeps an Unpublish card when Stop aborts an upload whose
   expect(after.messages.find((message: any) => message.id === cards[0].id).publishedPage.state).toBe("unpublished");
   expect(JSON.parse(readFileSync(join(fixture.info.dataDir, "published-pages.json"), "utf8")).pages.some((page: any) => page.pageId === record.pageId)).toBe(false);
 }, 60_000);
+
+it("recovers a committed report after the upload response is lost and the server restarts, with only one upload", async () => {
+  const reportService = await serveStub(true);
+  const restartable = await launchRestartableServer({ scripted: true, env: { ...process.env, OMB_TEST_DESKTOP_OWNER_TOKEN: owner,
+    OMB_TEST_DESKTOP_PAGES_ACCESS: JSON.stringify({ url: `${reportService.url}/api/cloud/pages/token`, token: FAKE_DESKTOP_TOKEN }) } }).catch((error: unknown) => {
+    reportService.server.close();
+    throw error;
+  });
+  const cli = (...args: string[]) => runControlOmb([...args, "--url", restartable.url]);
+  const upload = reportService.holdUpload(true);
+  try {
+    const { bot } = await cli("new-bot", "--name", "Report publisher") as { bot: { id: string; activeTaskId: string } };
+    const source = join(restartable.dataDir, "workspaces", bot.id, "report.html");
+    mkdirSync(join(source, ".."), { recursive: true });
+    const html = "<!doctype html><h1>Release check report</h1><p>2 checks passed.</p>";
+    writeFileSync(source, html);
+    const ready = join(restartable.dataDir, "publish-response-lost");
+    const stopBeforeSettlement = join(restartable.dataDir, "finish-first-attempt");
+    const tool = { tool: "publish_page", arguments: { path: "report.html", title: "Release check report" } };
+    writeFileSync(restartable.planPath, JSON.stringify({ [bot.id]: { script: [
+      { key: "retry", match: ["restarted while your previous turn"], steps: [{ ...tool, capture: { result: "(Confirmed [^\\n]+)" } }], reply: "{{result}}" },
+      { key: "first", match: ["PUBLISH-RELEASE-REPORT"], steps: [{ ...tool, expectError: true }], readyFile: ready, gateFile: stopBeforeSettlement, reply: "Interrupted." },
+    ] } }));
+    const readAssignment = () => {
+      const db = new DatabaseSync(join(restartable.dataDir, "runtime.db"), { readOnly: true });
+      try {
+        return (db.prepare("SELECT json FROM assignments").all() as Array<{ json: string }>).map(({ json }) => JSON.parse(json))
+          .find((row) => row.assignee.botId === bot.id);
+      } finally { db.close(); }
+    };
+
+    await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "PUBLISH-RELEASE-REPORT: publish the completed report.");
+    await expect.poll(() => reportService.service.uploads.length, { timeout: 30_000 }).toBe(1);
+    await upload.arrived;
+    const [pageId] = reportService.service.uploads;
+    const savedPages = () => new PublishedPagesStore(join(restartable.dataDir, "published-pages.json"));
+    expect(savedPages().get(pageId!)).toMatchObject({ uncertain: true, pendingCreate: { digest: expect.any(String) } });
+    upload.drop();
+    await expect.poll(() => existsSync(ready), { timeout: 20_000 }).toBe(true);
+    const first = readAssignment();
+    expect(first).toMatchObject({ status: "running", executions: 1 });
+
+    await restartable.stop();
+    await restartable.start();
+    await expect.poll(() => readAssignment()?.status, { timeout: 35_000 }).toBe("completed");
+    expect(readAssignment()).toMatchObject({ id: first.id, executions: 2, restarts: 1, result: expect.stringContaining("is already published") });
+    expect(reportService.service.views).toEqual([pageId]);
+    expect(reportService.service.uploads).toEqual([pageId]);
+    expect([...reportService.service.pages.keys()]).toEqual([pageId]);
+    expect(reportService.service.pages.get(pageId!)?.files.get("index.html")).toBe(html);
+    expect(savedPages().get(pageId!)?.uncertain).toBeUndefined();
+  } finally {
+    upload.release();
+    await restartable.close();
+    reportService.server.closeAllConnections();
+    reportService.server.close();
+  }
+}, hostTimeout(120_000));
