@@ -6601,7 +6601,7 @@
   "mcp.claudeSkills.desc": "On: Claude bots also load every skill in your ~/.claude/skills folder, straight from the folder: scripts and reference files included, and your edits reach them right away. Only skills come along; your hooks, MCP servers and CLAUDE.md stay out, so bots with tool limits keep working.",
   "mcp.claudeSkills.aria": "Use my Claude Code skills",
   "mcp.codexSkills.title": "Also use my Codex skills",
-  "mcp.codexSkills.desc": "On: Codex bots also load every skill in your ~/.codex/skills and ~/.agents/skills folders, straight from the folder. Turn this off when you want OpenMausBot to use only skills you bring in or assign here; your Codex folders stay as they are.",
+  "mcp.codexSkills.desc": "On: Codex bots also load every skill in ~/.codex/skills and ~/.agents/skills where OpenMausBot runs, straight from the folder. Turn this off when you want OpenMausBot to use only skills you bring in or assign here; those folders stay as they are.",
   "mcp.codexSkills.aria": "Use my Codex skills",
   "mcp.paste.prompt": "Paste the server's link, or the setup command you were given",
   "mcp.paste.label": "Server link or setup command",

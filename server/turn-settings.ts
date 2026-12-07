@@ -132,6 +132,7 @@ export function forgetClaudeUserSkillsDir(dataDir: string): void {
 export function settingsTurnFields(cfg: AppConfig, dataDir: string, restrictsMcp: boolean, home = homedir(), cwd?: string): {
   mcpFromUserConfig: boolean;
   userSkillsDir?: string;
+  codexUserSkills?: false;
   mcpCallTimeoutMs: number;
   toolErrorCorrectiveRounds: number;
 } {
@@ -140,6 +141,7 @@ export function settingsTurnFields(cfg: AppConfig, dataDir: string, restrictsMcp
   return {
     mcpFromUserConfig: claudeUserMcpEnabled(cfg) && !restrictsMcp,
     ...(userSkillsDir ? { userSkillsDir } : {}),
+    ...(codexUserSkillsEnabled(cfg) ? {} : { codexUserSkills: false as const }),
     mcpCallTimeoutMs: mcpCallTimeoutMinutes(cfg) * 60_000,
     toolErrorCorrectiveRounds: correctiveRounds(cfg),
   };

@@ -136,8 +136,10 @@ describe("skills brought in from this computer", () => {
     expect(codex()).toEqual(["pdf"]);
     expect(codex({ authMode: "chatgpt-plan" })).toEqual(["pdf"]);
     expect(codex(undefined, { CODEX_HOME: join(DATA_DIR, "providers", "company", "codex") })).toEqual(["pdf", "review"]);
-    // "Also use my Codex skills" off: personal Codex folders stay out, so imported copies remain.
+    // "Also use my Codex skills" off: personal Codex folders stay out (admin /etc may remain), so imported copies remain.
     expect(codex(undefined, undefined, false)).toEqual(["pdf", "review"]);
+    expect(nativeSkillFolders({ driverKind: "codex" }, { claudeUserSkills: true, codexUserSkills: false, home: HOME, env: {} }))
+      .toEqual(process.platform === "win32" ? [] : ["/etc/codex/skills"]);
     expect(names(importedSkillsFor(bot, new Set(), nativeSkillFolders({ driverKind: "geminiAgent" }, { claudeUserSkills: true, home: HOME, env: {} })))).toEqual(["pdf", "review"]);
     // Gone from ~/.claude/skills: Claude no longer has it, so the copy stays in.
     rmSync(join(HOME, ".claude", "skills", "pdf"), { recursive: true });

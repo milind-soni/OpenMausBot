@@ -108,5 +108,7 @@ describe("Codex personal skills", () => {
     expect(codexUserSkillsEnabled({ features: {} } as AppConfig)).toBe(true);
     expect(codexUserSkillsEnabled({ features: { codexUserSkills: true } } as AppConfig)).toBe(true);
     expect(codexUserSkillsEnabled({ features: { codexUserSkills: false } } as AppConfig)).toBe(false);
+    expect(settingsTurnFields({} as AppConfig, temp(), false, temp())).not.toHaveProperty("codexUserSkills");
+    expect(settingsTurnFields({ features: { codexUserSkills: false } } as AppConfig, temp(), false, temp()).codexUserSkills).toBe(false);
   });
 });

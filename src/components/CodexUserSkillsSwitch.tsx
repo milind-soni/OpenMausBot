@@ -5,7 +5,7 @@ import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { Switch } from "./SettingsPrimitives";
 
-/** Whether Codex bots keep loading skills from this computer's Codex folders in place. */
+/** Whether Codex bots keep loading skills from the Codex folders where OpenMausBot runs. */
 export function CodexUserSkillsSwitch() {
   const config = useStoreSelector((s) => s.config);
   const dispatch = useStoreDispatch();

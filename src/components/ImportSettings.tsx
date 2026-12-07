@@ -254,7 +254,7 @@ export function ImportSettings({ client = setupImportApi, children }: { client?:
       <SettingsRows>
         <GrokImportSection />
         <AiAppsImport client={client} local={local} />
-        {local && <CodexUserSkillsSwitch />}
+        <CodexUserSkillsSwitch />
         {children}
       </SettingsRows>
     );
@@ -263,7 +263,7 @@ export function ImportSettings({ client = setupImportApi, children }: { client?:
     <div className="flex flex-col gap-4">
       <GrokImportSection />
       <AiAppsImport client={client} local={local} />
-      {local && <CodexUserSkillsSwitch />}
+      <CodexUserSkillsSwitch />
       {children}
     </div>
   );
