@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Check, Code2, Download, ExternalLink, Eye, LoaderCircle, RotateCcw } from "lucide-react";
 import { requestMessageFile, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { OutsideWorkspacePreview, canOpenOutsideWorkspace, refusedAsOutsideWorkspace } from "./OutsideWorkspacePreview";
@@ -114,8 +114,8 @@ export function useHtmlPreview(path: string, name: string, message?: MessageAtta
 }
 
 /** A file's preview, in the dialog or in the pane beside the chat, which it fills. */
-export function FilePreviewContent({ kind, path, shownPath = path, name, message, original, media, full, onClose, fill = false }: Pick<FilePreview, "kind" | "path" | "shownPath" | "name" | "message" | "original" | "media" | "full"> & { fill?: boolean; onClose?: () => void }) {
-  if ((kind === "image" || kind === "video") && media) return <Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center"><LoaderCircle size={16} className="animate-spin text-ink-secondary" /></div>}><MediaPaneContent item={media} startFull={full} onClose={onClose ?? noop} /></Suspense>;
+export function FilePreviewContent({ kind, path, shownPath = path, name, message, original, media, full, onClose, fill = false, mediaHost }: Pick<FilePreview, "kind" | "path" | "shownPath" | "name" | "message" | "original" | "media" | "full"> & { fill?: boolean; onClose?: () => void; mediaHost?: Omit<ComponentProps<typeof MediaPaneContent>, "item" | "onClose" | "full"> }) {
+  if ((kind === "image" || kind === "video") && media) return <Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center"><LoaderCircle size={16} className="animate-spin text-ink-secondary" /></div>}><MediaPaneContent item={media} full={full} onClose={onClose ?? noop} {...mediaHost} /></Suspense>;
   const key = `${message.threadId}:${message.messageId}:${path}`;
   if (kind === "changes") return original ? <MarkdownPreviewBoundary><Suspense fallback={<div role="status" className="flex items-center justify-center gap-2 p-12 text-sm text-ink-secondary"><LoaderCircle size={16} className="animate-spin" />{t("changes.loading")}</div>}><WhatChangedContent key={`${key}:${original.path}`} edited={{ path, name, message }} original={{ path: original.path, name: original.name, message: { threadId: message.threadId, messageId: original.messageId } }} fill={fill} /></Suspense></MarkdownPreviewBoundary> : null;
   if (kind === "html") return <HtmlFileContent key={key} path={path} shownPath={shownPath} name={name} message={message} fill={fill} />;
