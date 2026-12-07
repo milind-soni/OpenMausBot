@@ -134,9 +134,10 @@ export function partitionSidebarBots<T extends SidebarBot>(
   return { unsectionedChief, pinnedBots, sectionChiefs, sectionedBots, unsectionedBots };
 }
 
-/** Simple's tiles: the main Chief, or else the person's default bot, is pinned until they unpin it. */
-export const tilePinned = (bot: Pick<SidebarBot, "pinned" | "chiefOfStaff" | "section">): boolean =>
-  bot.chiefOfStaff && !bot.section ? bot.pinned !== false : Boolean(bot.pinned);
+/** Simple's tiles: the main Chief is pinned until they unpin it, and so is `primary`, the bot on the main tile (the
+ * person's default bot when there is no Chief). */
+export const tilePinned = (bot: Pick<SidebarBot, "id" | "pinned" | "chiefOfStaff" | "section">, primary?: string | null): boolean =>
+  bot.id === primary || (bot.chiefOfStaff && !bot.section ? bot.pinned !== false : Boolean(bot.pinned));
 
 export function withPrimaryTile<T extends SidebarBot>(parts: ReturnType<typeof partitionSidebarBots<T>>, defaultBotId: string | undefined) {
   const chief = parts.unsectionedChief;

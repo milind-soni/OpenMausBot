@@ -50,6 +50,7 @@ export function BotContextMenu({
   onNewTaskFolder,
   onRename,
   onNewSection,
+  tiles,
 }: {
   menu: MenuState | null;
   onClose: () => void;
@@ -61,6 +62,8 @@ export function BotContextMenu({
   onRename?: (botId: string) => void;
   /** Simple: "New department…" names a department in the sidebar, with this bot in it. */
   onNewSection?: (botId: string) => void;
+  /** Where the sidebar draws tiles (Simple, desktop): the main tile's bot, so Pin and Unpin follow the tiles. */
+  tiles?: { primary: string | null };
 }) {
   const motion = useHeldMenuMotion(menu);
   const simpleMenu = !useAdvancedMode();
@@ -96,7 +99,7 @@ export function BotContextMenu({
       config: state.config,
     };
   }, sameFields);
-  const pinned = bot ? (simpleMenu ? tilePinned(bot) : Boolean(bot.pinned)) : false;
+  const pinned = bot ? (tiles ? tilePinned(bot, tiles.primary) : Boolean(bot.pinned)) : false;
   const departments = useStoreSelector(
     (state) => (shown ? departmentNames(state) : EMPTY_DEPARTMENTS),
     sameStrings,

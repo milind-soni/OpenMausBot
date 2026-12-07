@@ -23,6 +23,7 @@ import {
   simpleOrderedSections,
   simpleSidebarSections,
   sectionsInUse,
+  tilePinned,
   sidebarBotRows,
   nextUnreadHold,
   unreadBotsApart,
@@ -333,6 +334,15 @@ describe("the primary tile", () => {
     const tiled = withPrimaryTile(parts, "mausbot");
     expect(tiled.primary).toBeNull();
     expect(tiled.unsectionedBots.map((candidate) => candidate.id)).toEqual(["chief", "mausbot", "bea"]);
+  });
+
+  it("counts the main tile's bot as pinned, so its menu offers Unpin, and the main Chief until it is unpinned", () => {
+    expect(tilePinned({ id: "mausbot" }, "mausbot")).toBe(true);
+    expect(tilePinned({ id: "mausbot", pinned: false })).toBe(false);
+    expect(tilePinned({ id: "bea" }, "mausbot")).toBe(false);
+    expect(tilePinned({ id: "chief", chiefOfStaff: true })).toBe(true);
+    expect(tilePinned({ id: "chief", chiefOfStaff: true, pinned: false })).toBe(false);
+    expect(tilePinned({ id: "lead", chiefOfStaff: true, section: "Work" })).toBe(false);
   });
 
   it("falls back to the person's MausBot, and leaves a department's Chief in its department", () => {
