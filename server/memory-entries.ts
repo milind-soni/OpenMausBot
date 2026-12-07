@@ -76,7 +76,7 @@ export function isExpired(entry: Pick<MemoryEntryLine, "until" | "struck">, toda
 }
 
 export function isRetired(entry: Pick<MemoryEntryLine, "raw">): boolean {
-  return / · expired \d{4}-\d{2}-\d{2}/.test(entry.raw);
+  return / · expired \d{4}-\d{2}-\d{2}/.test(TRAILING_MARKS.exec(entry.raw)?.[0] ?? "");
 }
 
 export function withoutExpired(text: string, today: string): { text: string; hidden: number } {

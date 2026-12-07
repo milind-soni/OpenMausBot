@@ -37,15 +37,18 @@ const INDEXED_BOTS = 64;
 
 const foldPossessive = (word: string) => word.replace(/'s$/u, "");
 
+/** Plain words, plus tokens that keep their symbols ("c++", "-10", "v2.1") as recallTerms makes them from a message. */
 function noteWords(text: string): string[] {
-  return foldForMatch(text).split(/[^\p{L}\p{N}']+/u)
-    .map((word) => foldPossessive(word.replace(/^'+|'+$/g, "")))
-    .filter((word) => word.length >= 2 || /\d/.test(word));
+  const folded = foldForMatch(text);
+  const plain = folded.split(/[^\p{L}\p{N}']+/u).map((word) => foldPossessive(word.replace(/^'+|'+$/g, "")));
+  const symbols = folded.split(/\s+/).map((token) => token.replace(/^[.,;:!?()[\]{}'`"]+|[.,;:!?()[\]{}'`"]+$/g, ""))
+    .filter((token) => /[\p{L}\p{N}]/u.test(token) && /[^\p{L}\p{N}']/u.test(token));
+  return [...plain, ...symbols].filter((word) => word.length >= 2 || /\d/.test(word));
 }
 
-/** A message's words with "Avery's" and "Avery" as one. */
+/** A message's words with "Avery's", "Avery’s" and "Avery" as one. */
 export function noteTerms(query: string): string[] {
-  return [...new Set(recallTerms(query).map(foldPossessive))];
+  return [...new Set(recallTerms(query).map((term) => foldPossessive(term.replace(/[‘’ʼ]/g, "'"))))];
 }
 
 /** Live dated entries only: struck and retired ones never come back. */

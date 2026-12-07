@@ -13,7 +13,7 @@ function archive(name: string, text: string) {
 
 function run(files: readonly ArchiveFile[], answers: string[], opts: Partial<ArchiveTidyInput> = {}) {
   const prompts: string[] = [];
-  const state: ArchiveTidyState = opts.state ?? { cursors: {}, checked: {} };
+  const state: ArchiveTidyState = opts.state ?? { cursors: {}, checked: {}, sweeps: {} };
   const input: ArchiveTidyInput = {
     today: TODAY, files, state, memory: () => "", checksLeft: 4, deadline: Date.now() + 60_000,
     ask: async (prompt) => { prompts.push(prompt); return answers.shift() ?? '{"pairs": []}'; },
@@ -53,6 +53,28 @@ describe("archive tidy", () => {
     const second = run([file], [], { state: first.state, memory: () => memory });
     await second.done;
     expect(second.prompts).toHaveLength(1);
+  });
+
+  it("strikes nothing when MEMORY.md changed while the model answered", async () => {
+    const file = archive("archive.md", `${entry(0, "Office is in Pune")}\n`);
+    let memory = "- 2026-09-20 · Office is in Mumbai\n";
+    const { done } = run([file], [], { memory: () => memory, ask: async () => { memory = ""; return '{"pairs":[{"a":0,"b":1,"keep":"b"}]}'; } });
+    expect(await done).toMatchObject({ superseded: 0, deferredChecks: 1 });
+    expect(file.text).not.toContain("~~");
+  });
+
+  it("counts a sweep complete only against the MEMORY.md it began with", async () => {
+    const file = archive("archive.md", `${Array.from({ length: ARCHIVE_CHECK_ENTRIES + 1 }, (_, n) => entry(n, `Visited museum ${n}`)).join("\n")}\n`);
+    let memory = "- 2026-09-20 · Office is in Mumbai\n";
+    const first = run([file], [], { memory: () => memory });
+    await first.done;
+    memory += "- 2026-09-24 · Visited museum 0 again\n";
+    const second = run([file], [], { state: first.state, memory: () => memory });
+    await second.done;
+    expect(second.state.checked).toEqual({});
+    const third = run([file], [], { state: second.state, memory: () => memory });
+    await third.done;
+    expect(third.prompts[0]).toMatch(/^\[0\] \(2026-08-01\) Visited museum 0$/m);
   });
 
   it("never overwrites an archive that changed while it waited to write", async () => {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_SHAPE, generateConversation } from "./conversation.ts";
-import { replayMemory } from "./replay.ts";
+import { writeMemoryTopic } from "../../server/workspace.ts";
+import { DEFAULT_SHAPE, generateConversation, shapeFromOptions } from "./conversation.ts";
+import { neverRecalledFacts, replayMemory, valuesIn } from "./replay.ts";
 
 describe("generateConversation", () => {
   it("is the same conversation for the same seed, and a different one for another", () => {
@@ -22,6 +23,45 @@ describe("generateConversation", () => {
     for (const fact of conversation.facts.values()) {
       if (fact.order <= DEFAULT_SHAPE.earlyFacts || fact.values.length > 1) expect(quizzed.has(fact.id)).toBe(true);
     }
+  });
+});
+
+describe("shapes and options", () => {
+  it("refuses a turn count the quiz cannot fill exactly, and options that are not whole numbers", () => {
+    expect(() => generateConversation({ ...DEFAULT_SHAPE, turns: 100 })).toThrow(/quiz/);
+    expect(() => generateConversation({ ...DEFAULT_SHAPE, turns: 2000 })).toThrow(/quiz/);
+    expect(shapeFromOptions({ seed: "7", turns: "600" })).toMatchObject({ seed: 7, turns: 600 });
+    for (const bad of [{ turns: "invalid" }, { turns: "0" }, { seed: "1.5" }, { seed: "NaN" }]) expect(() => shapeFromOptions(bad)).toThrow();
+  });
+});
+
+describe("scoring", () => {
+  it("finds a whole value, never one that is the start of another", () => {
+    const fact = { statement: (v: string) => `Avery's birthday is on ${v}.` };
+    expect(valuesIn("Avery's birthday is on March 19.", fact, ["March 1", "March 19"])).toEqual(["March 19"]);
+  });
+
+  it("counts a fact as never recalled when only an older value reached the model", () => {
+    const answers = [{ fact: "f1", value: "Porto", outcome: "prompt" as const }, { fact: "f1", value: "Ghent", outcome: "lost" as const }];
+    expect(neverRecalledFacts(answers, new Map([["f1", "Ghent"]]))).toEqual(["f1"]);
+  });
+
+  it("never recalls the chat a question is asked in, as production leaves out the active chat", () => {
+    const fact = {
+      id: "f1", order: 1, savedAt: 0, values: ["Porto"], pool: ["Porto", "Ghent"],
+      statement: (v: string) => `Avery lives in ${v}.`, question: "Which city does Avery live in?", paraphrase: (v: string) => `Avery moved to ${v}.`,
+    };
+    const report = replayMemory("memory-replay-active", DEFAULT_SHAPE, {
+      shape: DEFAULT_SHAPE, facts: new Map([["f1", fact]]),
+      turns: [{ kind: "say", fact: "f1" }, { kind: "correct", fact: "f1", value: "Ghent", form: "plain" }, { kind: "ask", fact: "f1", quiz: true }],
+    });
+    expect(report.quiz).toMatchObject({ asked: 1, prompt: 1, conversationStale: 0 });
+  });
+
+  it("counts the topic index in the prompt even when MEMORY.md is empty", () => {
+    writeMemoryTopic("memory-replay-empty", "travel.md", "---\ntitle: Travel\ndescription: Trips and bookings\n---\n- Lisbon in May\n");
+    const empty = replayMemory("memory-replay-empty", DEFAULT_SHAPE, { shape: DEFAULT_SHAPE, facts: new Map(), turns: [] });
+    expect(empty.memory.promptTokens).toBeGreaterThan(replayMemory("memory-replay-none", DEFAULT_SHAPE, { shape: DEFAULT_SHAPE, facts: new Map(), turns: [] }).memory.promptTokens);
   });
 });
 

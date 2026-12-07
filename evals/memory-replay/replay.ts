@@ -3,19 +3,23 @@ import { insertMessage, type RecallHit } from "../../server/message-db.ts";
 import { buildRecall } from "../../server/recall.ts";
 import { skillsLibraryRoot } from "../../server/skill-library.ts";
 import { recordSkillUse, skillUsageFor } from "../../server/skill-usage.ts";
-import { loadMemory, memoryNotesPrompt, memoryRulesPrompt, readMemoryFile, searchMemoryFiles, updateMemory, writeMemoryTopic } from "../../server/workspace.ts";
+import { memoryNotesPrompt, memoryRulesPrompt, readMemoryFile, searchMemoryFiles, updateMemory, writeMemoryTopic } from "../../server/workspace.ts";
 import { DEFAULT_SHAPE, generateConversation, SKILLS, type Conversation, type ConversationShape, type CorrectionForm, type Fact } from "./conversation.ts";
 
 /** English notes run about 4 bytes per token; an estimate, as no model counts them here. */
 export const BYTES_PER_TOKEN = 4;
 const START = Date.UTC(2026, 9, 1, 9);
 const TURNS_PER_DAY = 20;
+/** Turns per chat. A turn's own chat is never recalled, as in production; the chats before it are. */
+const CHAT_TURNS = 100;
 
 export type Outcome = "prompt" | "recalled" | "stale" | "searchOnly" | "lost";
 
 export interface Answer {
   turn: number;
   fact: string;
+  /** The fact's latest value when asked. */
+  value: string;
   order: number;
   quiz: boolean;
   corrected: boolean;
@@ -81,17 +85,25 @@ function spread(values: readonly number[]): Spread {
   return { median: sorted[Math.floor(sorted.length / 2)] ?? 0, p95: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0, max: sorted.at(-1) ?? 0 };
 }
 
-/** Which of the fact's values a reader of `text` would find, newest first. */
-function valuesIn(text: string, fact: Fact, values: readonly string[]): string[] {
+/** Which of the fact's values a reader of `text` would find, newest first: "March 1" is not in "March 19". */
+export function valuesIn(text: string, fact: Pick<Fact, "statement">, values: readonly string[]): string[] {
   const live = withoutStruck(text);
-  return [...new Set(values)].reverse().filter((value) => live.includes(fact.statement(value).replace(/\.$/, "")));
+  const said = (value: string) => new RegExp(`${fact.statement(value).replace(/\.$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(live);
+  return [...new Set(values)].reverse().filter(said);
+}
+
+/** Facts asked about whose latest value never reached the model, though an earlier value may have. */
+export function neverRecalledFacts(answers: ReadonlyArray<Pick<Answer, "fact" | "value" | "outcome">>, latest: ReadonlyMap<string, string>): string[] {
+  const reached = new Set(answers.filter((answer) => answer.outcome === "prompt" || answer.outcome === "recalled").map((answer) => `${answer.fact}\0${answer.value}`));
+  return [...new Set(answers.map((answer) => answer.fact))].filter((id) => !reached.has(`${id}\0${latest.get(id)}`));
 }
 
 /** Replays the conversation through OMB's own memory: every save is a memory_update, every message gets the notes and
- * automatic recall a real turn would get, over the chat's own earlier messages too. A scripted writer follows OMB's memory
+ * automatic recall a real turn would get, over earlier chats too. A scripted writer follows OMB's memory
  * rules with only what it is shown: it supersedes an old entry it can see and appends when it cannot. No model runs. */
 export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_SHAPE, conversation: Conversation = generateConversation(shape)): ReplayReport {
-  const thread = `${botId}-chat`;
+  const chat = (turn: number) => `${botId}-chat-${Math.floor(turn / CHAT_TURNS)}`;
+  let turnAt = 0;
   const current = new Map<string, string[]>();
   const forms = new Map<string, Set<CorrectionForm>>();
   const answers: Answer[] = [];
@@ -105,12 +117,12 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
   const skillsRoot = skillsLibraryRoot();
   const rules = memoryRulesPrompt(botId, { managedWrites: true });
   const recall = (message: string, conversations: boolean) => buildRecall({
-    botId, message, threadIds: conversations ? [thread] : [], label: () => "this chat", author: (hit: RecallHit) => (hit.role === "user" ? "Person" : "You"),
+    botId, message, threadIds: conversations ? Array.from({ length: Math.floor(turnAt / CHAT_TURNS) }, (_, n) => `${botId}-chat-${n}`) : [], label: () => "an earlier chat", author: (hit: RecallHit) => (hit.role === "user" ? "Person" : "You"),
   })?.text ?? "";
   const notes = () => memoryNotesPrompt(botId, { managedWrites: true });
   /** What a turn on `message` shows the model of its memory: the notes in the system prompt and the passages recalled for it. */
   const seen = (message: string) => `${notes()}\n${recall(message, true)}`;
-  const say = (text: string, now: Date, role: Message["role"] = "user") => insertMessage(thread, { id: `m${said++}`, role, kind: "text", text, at: now.getTime() });
+  const say = (text: string, now: Date, role: Message["role"] = "user") => insertMessage(chat(turnAt), { id: `m${said++}`, role, kind: "text", text, at: now.getTime() });
   const turnCost = (kind: string, message: string) => turnTokens.push({ kind, tokens: tokens(rules + notes() + recall(message, true)) });
 
   const upgrade = [...conversation.facts.values()].filter((fact) => fact.before);
@@ -129,6 +141,7 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
   };
 
   conversation.turns.forEach((turn, index) => {
+    turnAt = index;
     const now = at(index);
     if (turn.kind === "say") {
       const fact = conversation.facts.get(turn.fact)!;
@@ -192,7 +205,7 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
     const cost = tokens(rules + shown + whole);
     turnTokens.push({ kind: "ask", tokens: cost });
     answers.push({
-      turn: index, fact: fact.id, order: fact.order, quiz: turn.quiz, corrected: forms.has(fact.id), possessive: Boolean(turn.possessive), outcome,
+      turn: index, fact: fact.id, value: latest, order: fact.order, quiz: turn.quiz, corrected: forms.has(fact.id), possessive: Boolean(turn.possessive), outcome,
       conflicting: found.includes(latest) && found.some((value) => value !== latest),
       conversationStale: valuesIn(whole, fact, history).some((value) => value !== latest),
       tokens: cost,
@@ -210,9 +223,7 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
   const early = quiz.filter((answer) => answer.order <= shape.earlyFacts);
   const corrected = quiz.filter((answer) => answer.corrected);
   const asked = new Set(answers.map((answer) => answer.fact));
-  const everReached = new Set(answers.filter(reached).map((answer) => answer.fact));
   const usage = skillUsageFor(skillsRoot);
-  const memory = loadMemory(botId);
   const raw = readMemoryFile(botId).text;
   return {
     shape,
@@ -221,7 +232,7 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
     corrections: { total: superseded + appended, superseded, appended, ofArchived },
     memory: {
       lines: raw.split("\n").filter(Boolean).length, bytes: Buffer.byteLength(raw), movedToArchive: moved,
-      promptTokens: tokens(rules + (memory ? notes() : "")),
+      promptTokens: tokens(rules + notes()),
     },
     quiz: {
       asked: quiz.length,
@@ -246,7 +257,7 @@ export function replayMemory(botId: string, shape: ConversationShape = DEFAULT_S
     },
     forgetting: {
       neverAsked: [...conversation.facts.keys()].filter((id) => !asked.has(id)).length,
-      neverRecalled: [...asked].filter((id) => !everReached.has(id)).map((id) => conversation.facts.get(id)!.statement(current.get(id)!.at(-1)!)),
+      neverRecalled: neverRecalledFacts(answers, new Map([...current].map(([id, values]) => [id, values.at(-1)!]))).map((id) => conversation.facts.get(id)!.statement(current.get(id)!.at(-1)!)),
       skillsNeverUsed: SKILLS.filter((skill) => !(usage[skill]?.uses)),
     },
   };

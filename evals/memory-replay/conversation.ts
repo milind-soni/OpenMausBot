@@ -51,6 +51,17 @@ export const DEFAULT_SHAPE: ConversationShape = { seed: 20261207, turns: 600, fa
 /** Installed skills; the conversation only ever runs the first four, so the last two are never used. */
 export const SKILLS = ["weekly-report", "trip-planner", "expense-sheet", "meeting-notes", "invoice-check", "release-checklist"] as const;
 
+/** The default shape with `--seed` and `--turns` from the command line, each a whole number. */
+export function shapeFromOptions(options: { seed?: string; turns?: string }): ConversationShape {
+  const whole = (name: string, raw: string | undefined, min: number) => {
+    if (raw === undefined) return {};
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw.trim()) || !Number.isSafeInteger(value) || value < min) throw new Error(`--${name} must be a whole number of at least ${min}, not ${JSON.stringify(raw)}`);
+    return { [name]: value };
+  };
+  return { ...DEFAULT_SHAPE, ...whole("seed", options.seed, 0), ...whole("turns", options.turns, 1) };
+}
+
 export function mulberry32(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -165,6 +176,9 @@ export function generateConversation(shape: ConversationShape = DEFAULT_SHAPE): 
   const quiz = new Set([...facts.values()].filter((fact) => fact.order <= shape.earlyFacts || fact.values.length > 1).map((fact) => fact.id));
   const rest = [...facts.keys()].filter((id) => !quiz.has(id));
   while (quiz.size < shape.turns - liveTurns && rest.length) quiz.add(rest.splice(Math.floor(rng() * rest.length), 1)[0]!);
+  if (quiz.size !== shape.turns - liveTurns) {
+    throw new Error(`${shape.turns} turns leave ${shape.turns - liveTurns} for the quiz, which needs ${quiz.size} to ask every early and corrected fact and has ${facts.size} facts: change turns, facts, earlyFacts or corrections`);
+  }
   for (const id of quiz) turns.push({ kind: "ask", fact: id, quiz: true });
   return { shape, facts, turns: withHardCases(shape, facts, turns) };
 }

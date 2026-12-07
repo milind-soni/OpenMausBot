@@ -195,7 +195,8 @@ export function buildRecall(input: RecallInput): RecallResult | null {
   if (!query) return null;
   const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
   const topics = memoryIds.flatMap((id) => topicPassages(id, query));
-  const notes = selectMemoryPassages(memoryIds.flatMap((id) => [...memoryPassages(id, query), ...archivePassages(id, query)]), topics);
+  const archived = memoryIds.flatMap((id) => archivePassages(id, query)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, ARCHIVE_HITS);
+  const notes = selectMemoryPassages([...memoryIds.flatMap((id) => memoryPassages(id, query)), ...archived], topics);
   return renderRecall([...notes, ...conversationPassages(input, query)]);
 }
 

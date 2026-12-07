@@ -12,6 +12,8 @@ export interface ArchiveTidyState {
   cursors: Record<string, number>;
   /** Per archive file: the file and MEMORY.md as of the last sweep that reached its end with nothing deferred. */
   checked: Record<string, string>;
+  /** Per archive file: MEMORY.md when the current sweep began; a sweep counts as complete only against that MEMORY.md. */
+  sweeps: Record<string, string>;
 }
 
 export interface ArchiveTidyInput {
@@ -59,10 +61,13 @@ export function archivePlan(pairs: readonly Contradiction[], listed: readonly Me
 }
 
 /** Empty maps and zero cursors are left out, so an untouched archive leaves the saved state as it was. */
-export function savedArchiveState(state: ArchiveTidyState): { archiveCursors?: Record<string, number>; archiveChecks?: Record<string, string> } {
-  const cursors = Object.entries(state.cursors).filter(([, cursor]) => cursor > 0);
-  const checked = Object.entries(state.checked);
-  return { archiveCursors: cursors.length ? Object.fromEntries(cursors) : undefined, archiveChecks: checked.length ? Object.fromEntries(checked) : undefined };
+export function savedArchiveState(state: ArchiveTidyState): { archiveCursors?: Record<string, number>; archiveChecks?: Record<string, string>; archiveSweeps?: Record<string, string> } {
+  const kept = <T>(entries: Array<[string, T]>) => (entries.length ? Object.fromEntries(entries) : undefined);
+  return {
+    archiveCursors: kept(Object.entries(state.cursors).filter(([, cursor]) => cursor > 0)),
+    archiveChecks: kept(Object.entries(state.checked)),
+    archiveSweeps: kept(Object.entries(state.sweeps).filter(([name]) => (state.cursors[name] ?? 0) > 0)),
+  };
 }
 
 const fingerprint = (name: string, archive: string, memory: string) => createHash("sha256").update(`${name}\0${archive}\0${memory}`).digest("base64url");
@@ -87,11 +92,12 @@ export async function tidyArchive(input: ArchiveTidyInput): Promise<ArchiveTidyR
     }
     report.checks++;
     const start = cursor < archived.length ? cursor : 0;
+    if (start === 0) state.sweeps[file.name] = fingerprint("", "", memory);
     const window = archived.slice(start, start + ARCHIVE_CHECK_ENTRIES);
     const listed = [...window, ...notebook.slice(-(PROMPT_ENTRIES - window.length))];
     const answer = await input.ask(contradictionPrompt(listed), remaining);
     if (input.stopped()) return { ...report, stopped: true };
-    if (answer === null || file.read() !== before) {
+    if (answer === null || file.read() !== before || input.memory() !== memory) {
       report.deferredChecks++;
       continue;
     }
@@ -100,7 +106,7 @@ export async function tidyArchive(input: ArchiveTidyInput): Promise<ArchiveTidyR
     if (planChanges(plan)) {
       const text = applyTidy(before, plan, today).text;
       const saved = await input.locked(() => {
-        if (file.read() !== before) return false;
+        if (file.read() !== before || input.memory() !== memory) return false;
         input.save(file, text, before);
         return true;
       });
@@ -115,7 +121,7 @@ export async function tidyArchive(input: ArchiveTidyInput): Promise<ArchiveTidyR
     const gone = plan.superseded.filter((entry) => !entry.remainder).length;
     const next = start + window.length - gone;
     state.cursors[file.name] = next >= archived.length - gone ? 0 : next;
-    if (state.cursors[file.name] === 0) state.checked[file.name] = fingerprint(file.name, file.read() ?? "", memory);
+    if (state.cursors[file.name] === 0 && state.sweeps[file.name] === fingerprint("", "", memory)) state.checked[file.name] = fingerprint(file.name, file.read() ?? "", memory);
   }
   return report;
 }

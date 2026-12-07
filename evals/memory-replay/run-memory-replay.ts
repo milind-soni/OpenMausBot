@@ -11,13 +11,9 @@ process.env.USERPROFILE = home;
 process.env.OMB_DATA_DIR = join(home, "data");
 
 try {
-  const { DEFAULT_SHAPE } = await import("./conversation.ts");
+  const { shapeFromOptions } = await import("./conversation.ts");
   const { replayMemory } = await import("./replay.ts");
-  const shape = {
-    ...DEFAULT_SHAPE,
-    ...(values.seed ? { seed: Number(values.seed) } : {}),
-    ...(values.turns ? { turns: Number(values.turns) } : {}),
-  };
+  const shape = shapeFromOptions(values);
   const report = replayMemory("replay-bot", shape);
   const out = resolve(values.out ?? join(fileURLToPath(new URL("../reports/runs", import.meta.url)), `memory-replay-${shape.seed}.json`));
   mkdirSync(dirname(out), { recursive: true });

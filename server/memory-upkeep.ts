@@ -121,6 +121,7 @@ interface UpkeepState {
     topicCursor?: string;
     archiveCursors?: ArchiveTidyState["cursors"];
     archiveChecks?: ArchiveTidyState["checked"];
+    archiveSweeps?: ArchiveTidyState["sweeps"];
     lastDream?: DreamReport;
     lastModel?: MemoryModelRun;
     /** The last time a dream's model call answered: the next dream reads the chats after it. */
@@ -705,7 +706,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     let topicCursor = loaded().bots[botId]?.topicCursor;
     const deadline = Date.now() + MODEL_TIMEOUT_MS;
     const saved = loaded().bots[botId];
-    const archive: ArchiveTidyState = { cursors: { ...saved?.archiveCursors }, checked: { ...saved?.archiveChecks } };
+    const archive: ArchiveTidyState = { cursors: { ...saved?.archiveCursors }, checked: { ...saved?.archiveChecks }, sweeps: { ...saved?.archiveSweeps } };
     const archived = await tidyArchive({
       today, files: engine?.generateText ? archiveFiles(botId) : [], state: archive, memory: () => readRaw(botId, "MEMORY.md") ?? "", checksLeft: MAX_TOPIC_CHECKS, deadline,
       ask: (prompt, remaining) => ask(botId, engine!, prompt, remaining), stopped: () => cancelled(started) || !upkeepEnabled(deps.bot(botId)),

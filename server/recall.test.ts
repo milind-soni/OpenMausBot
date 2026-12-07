@@ -266,6 +266,28 @@ describe("recall from memory files", () => {
     expect(archivePassages(BOT, "What is the Kestrel release command?")).toEqual([]);
   });
 
+  it("reads an expired marker only in an entry's trailing marks, and matches symbols and curly apostrophes", () => {
+    writeMemoryTopic(BOT, "archive.md",
+      "- 2026-09-01 · Search command: rg ' · expired 2026-08-01' memory · moved 2026-09-15\n" +
+      "- 2026-09-02 · C++ compiler is Clang. · moved 2026-09-15\n" +
+      "- 2026-09-03 · Avery's birthday is on March 3. · moved 2026-09-15\n" +
+      "- 2026-09-04 · Trip to Ghent · until 2026-08-30 · expired 2026-09-01 · moved 2026-09-15\n");
+    expect(archivePassages(BOT, "What is the search command?").map((p) => p.snippet)).toEqual(["Search command: rg ' · expired 2026-08-01' memory"]);
+    expect(archivePassages(BOT, "Which C++ compiler?").map((p) => p.snippet)).toEqual(["C++ compiler is Clang."]);
+    expect(archivePassages(BOT, "When is Avery’s birthday?").map((p) => p.snippet)).toEqual(["Avery's birthday is on March 3."]);
+    expect(archivePassages(BOT, "When is the trip to Ghent?")).toEqual([]);
+  });
+
+  it("recalls at most two archived entries for a message, across every memory it reads", () => {
+    for (const [id, who] of [[BOT, "Hedda Moreno"], [`${BOT}-team`, "Ines Brandt"]] as const) {
+      writeMemoryTopic(id, "archive.md",
+        `- 2026-09-01 · Our contact at Mosaic Travel is ${who}. · moved 2026-09-15\n` +
+        `- 2026-09-02 · Mosaic Travel invoices go to ${who}'s accountant. · moved 2026-09-15\n`);
+    }
+    const block = buildRecall({ botId: BOT, memoryIds: [BOT, `${BOT}-team`], message: "Mosaic Travel contact and invoices", threadIds: [], label: () => "", author: () => "" });
+    expect(block?.text.match(/memory\/archive\.md/g)).toHaveLength(2);
+  });
+
   it("brings back a multi-line entry whole and cuts a long one around the words it matched", () => {
     writeMemoryTopic(BOT, "archive.md",
       "- 2026-09-01 · Deploy steps for Kestrel:\n  ```\n  make kestrel-release\n  ```\n" +
