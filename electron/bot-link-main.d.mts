@@ -32,6 +32,8 @@ export interface BotLinkMainDeps {
     environments(): Array<{ id: string; origin?: string; name?: string; kind?: string; ssh?: unknown }>;
     tunnels?(): Record<string, { state: string }> | null;
     lentAs?(entryId: string): string | null;
+    /** Where main keeps which servers it had link My Cloud (server-cloud-links.mjs). */
+    cloudLinks?: { read(): unknown; write(value: unknown): void } | null;
   } | null;
 }
 
