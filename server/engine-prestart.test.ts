@@ -110,9 +110,9 @@ describe("starting a new conversation's engine from the bot's last launch", () =
 
   it.each([
     ["a turn no person sent", {}, false],
-    ["a person's own MCP server", { integrations: { custom: { mine: { command: "x", args: [] } } } }, true],
-    ["a computer", { integrations: { localComputer: { command: "node", args: [], env: {} } } }, true],
-    ["connected apps", { integrations: { composio: { command: "node", args: [], env: {} } } }, true],
+    ["a computer other than this one (a cloud or team computer)", { integrations: { localComputer: { command: "node", args: [], env: {} } } }, true],
+    ["dweb", { integrations: { dweb: { url: "http://127.0.0.1:1" } } }, true],
+    ["a team member's own apps", { integrations: { composioOwn: { command: "node", args: ["connector-proxy.js"], env: {} } } }, true],
     ["a guest's confinement", { guestConfined: true }, true],
     ["a tool selection", { toolScope: { servers: [] } }, true],
     ["the person's own Claude MCP configuration", { mcpFromUserConfig: true }, true],
@@ -122,6 +122,18 @@ describe("starting a new conversation's engine from the bot's last launch", () =
     prestart.note("claude", firstTurn(extra as Partial<SendTurnInput>), person);
     prestart.threadMade("bot", NEXT);
     expect(started).toHaveLength(person ? 0 : 1);
+  });
+
+  it.each([
+    ["the bot's own MCP server", { custom: { mine: { command: "x", args: [], env: {} } } }],
+    ["connected apps", { composio: { command: "node", args: ["connector-proxy.js"], env: {} } }],
+    ["this computer", { localComputer: { command: "node", args: ["local-computer-proxy.js"], env: {}, scope: "local-computer" as const } }],
+  ])("goes by a launch that mounts %s, which answers from its last listing while it starts", (_what, mounted) => {
+    const { prestart, started } = host();
+    prestart.note("claude", firstTurn({ integrations: { ...firstTurn().integrations, ...mounted } }), true);
+    prestart.threadMade("bot", NEXT);
+    expect(started).toHaveLength(1);
+    expect(started[0]!.integrations).toMatchObject(mounted);
   });
 
   it("goes by a launch that mounts the bot's browser, whose server opens no browser until a turn calls it", () => {
@@ -486,11 +498,28 @@ describe("a bot's last launch, kept across a restart", () => {
     const before = host({ file });
     before.prestart.note("claude", firstTurn(), true);
     vi.advanceTimersByTime(1_500);
-    before.prestart.note("claude", firstTurn({ integrations: { composio: { command: "node", args: [], env: {} } } }), true);
+    before.prestart.note("claude", firstTurn({ mcpFromUserConfig: true }), true);
     vi.advanceTimersByTime(1_500);
     const after = host({ file });
     after.prestart.threadMade("bot", NEXT);
     expect(after.started).toEqual([]);
+  });
+
+  it("keeps a launch with connected apps and this computer, whose bearers are placeholders, but not one whose own server holds a key", () => {
+    const connectors = "c".repeat(48), control = "e".repeat(48);
+    const input = { integrations: {
+      composio: { command: "node", args: ["connector-proxy.js"], env: { OMB_CONNECTOR_UPSTREAM_HEADERS: JSON.stringify({ authorization: `Bearer ${connectors}` }), OMB_CONNECTOR_TOKEN: connectors, OMB_THREAD_ID: FIRST } },
+      localComputer: { command: "node", args: ["local-computer-proxy.js"], env: { OMB_CONTROL_TOKEN: control, OMB_CONTROL_URL: "http://127.0.0.1:1/api/internal/computer-control?botId=bot" }, scope: "local-computer" },
+    } };
+    const launch = { instanceId: "claude", threadId: FIRST, shape: "s", input: JSON.stringify(input),
+      bearers: [{ slot: "bot connectors", grants: "{}", token: connectors }, { slot: "bot computer", grants: "{}", token: control }] };
+    const kept = redactLaunch(launch);
+    expect(kept).not.toBeNull();
+    expect(kept!.input).not.toContain(connectors);
+    expect(kept!.input).not.toContain(control);
+    expect(kept!.input).toMatch(/Bearer omb-bearer-[a-f0-9]{16}-0/);
+    const custom = { ...launch, input: JSON.stringify({ integrations: { ...input.integrations, custom: { mine: { command: "x", args: [], env: { MINE_API_KEY: "live-123456789" } } } } }) };
+    expect(redactLaunch(custom)).toBeNull();
   });
 
   it.each([
