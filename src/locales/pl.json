@@ -7369,6 +7369,7 @@
   "places.commands.cloudsHere": "Pozwól swoim Cloud uruchamiać polecenia na tym komputerze",
   "places.commands.cloudsHereOn": "Boty Twoich Cloud mogą uruchamiać dowolne polecenie na tym komputerze jako Ty.",
   "places.commands.cloudsHereOff": "Wyłączone. Praca z Twoich Cloud działa na tym komputerze bez poleceń i bez sterowania komputerem.",
+  "places.commands.cloudsHereAsk": "Boty Twoich Cloud będą mogły uruchamiać dowolne polecenie na tym komputerze jako Ty, w tym zmieniać lub usuwać dowolne Twoje pliki.",
   "places.commands.title": "Pozwól {from} uruchamiać polecenia na {to}",
   "places.commands.on": "Jego boty mogą uruchamiać dowolne polecenie na {to} jako Ty.",
   "places.commands.off": "Wyłączone. Praca z {from} działa na {to} bez poleceń i bez sterowania komputerem.",

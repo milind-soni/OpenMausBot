@@ -12116,6 +12116,7 @@
   "places.commands.cloudsHere": "Cloud にこのコンピュータでのコマンド実行を許可",
   "places.commands.cloudsHereOn": "Cloud のボットは、このコンピュータであなたとして任意のコマンドを実行できます。",
   "places.commands.cloudsHereOff": "オフ。Cloud からの仕事は、このコンピュータでコマンドやコンピュータ操作なしで実行されます。",
+  "places.commands.cloudsHereAsk": "Cloud のボットが、このコンピュータであなたとして任意のコマンドを実行できるようになり、あなたのどのファイルも変更・削除できます。",
   "places.commands.title": "{from} に {to} でのコマンド実行を許可",
   "places.commands.on": "ここのボットは {to} であなたとして任意のコマンドを実行できます。",
   "places.commands.off": "オフ。{from} からの仕事は、{to} でコマンドやコンピュータ操作なしで実行されます。",

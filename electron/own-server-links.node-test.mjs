@@ -19,7 +19,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Main's link wiring between a fake of this computer's server (its link switch, as server/routes/bot-link.ts answers it)
  * and fakes of the places: My Cloud, and servers of the person's own at their saved addresses. */
-function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remote", name: "Box", origin: SERVER }], servers = { [SERVER]: { environmentId: ID_A } }, places, tunnels = null, lent = {} } = {}) {
+function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remote", name: "Box", origin: SERVER }], servers = { [SERVER]: { environmentId: ID_A } }, places, tunnels = null, lent = {}, admin = false } = {}) {
   const the = {
     flag, list: true, switch: true, cloud, entries, servers, tunnels, lent, clock: 1_000_000, localFails: false,
     places: places ?? [{ key: KEY_A, kind: "own-server", name: "Box", environmentId: ID_A, state: "ready" }],
@@ -33,6 +33,8 @@ function harness({ flag = true, cloud = null, entries = [{ id: "a", kind: "remot
     return { on: true, role: "dialer", origin: the.cloudLink?.origin ?? null, account: the.cloudLink?.account ?? null, peer: the.cloudLink?.peer ?? null, asleep: false, needsPairing: false, links };
   };
   const main = createBotLinkMain({
+    // The Admin's word that My Cloud is awake, asked just now.
+    ...(admin ? { powerChecked: async () => { the.adminAsked = (the.adminAsked ?? 0) + 1; return the.adminAwake !== false; } } : {}),
     wanted: () => the.switch && Boolean(the.cloud) && !the.unseen,
     switchedOff: () => !the.switch,
     chosen: () => the.switch,
@@ -539,6 +541,7 @@ test("commands between My Cloud and a server: read and set where each is kept, o
   await assert.rejects(between.set(KEY_A, KEY_A, true), /does not work with My Cloud/);
 
   // My Cloud asleep: not asked, and its switches say so.
+  h.the.clock += 60_000;
   h.the.asleep = true;
   h.asked.length = 0;
   const asleep = await between.read();
@@ -550,6 +553,7 @@ test("commands between My Cloud and a server: read and set where each is kept, o
 
   // A server on a version without them: said so, and nothing is sent there with a sign-in.
   delete h.the.servers[SERVER].grants;
+  h.the.clock += 60_000;
   h.asked.length = 0;
   assert.deepEqual((await between.read()).find((one) => one.to === KEY_A), { from: "cloud", to: KEY_A, on: false, state: "outdated" });
   assert.deepEqual(h.asked.filter((call) => call.origin === SERVER && call.credentials === "include"), []);
@@ -559,4 +563,30 @@ test("commands between My Cloud and a server: read and set where each is kept, o
   h.asked.length = 0;
   await assert.rejects(between.set("cloud", KEY_A, true), /unreached/);
   assert.deepEqual(h.asked.filter((call) => call.origin === SERVER && call.credentials === "include"), []);
+});
+
+test("My Cloud's switches are read only once the Admin said just now that it is awake, and what they said is kept a moment", async (t) => {
+  const h = harness({ cloud: CLOUD, admin: true, servers: { [SERVER]: { environmentId: ID_A, dial: { on: false }, grants: {} } } });
+  h.the.cloudGrants = {};
+  t.after(() => h.main.close());
+  for (let i = 0; i < 3; i += 1) { await h.look(); h.the.clock += 2 * 60_000; }
+  const between = h.main.commands();
+  assert.ok(between, JSON.stringify(h.main.placeLink(KEY_A, ID_A)));
+  // The Admin's word lags: My Cloud may sleep though the word says awake. Not asked, and its switch says so.
+  h.the.adminAwake = false;
+  h.asked.length = 0;
+  assert.deepEqual((await between.read()).find((one) => one.to === "cloud"), { from: KEY_A, to: "cloud", on: false, state: "asleep" });
+  assert.deepEqual(h.asked.filter((call) => call.origin === CLOUD), []);
+  await assert.rejects(between.set(KEY_A, "cloud", true), /asleep/);
+  assert.deepEqual(h.asked.filter((call) => call.origin === CLOUD), []);
+  // Awake: read, and kept for a moment: a page drawn again does not ask again.
+  h.the.adminAwake = true;
+  h.the.clock += 60_000;
+  assert.equal((await between.read()).find((one) => one.to === "cloud").state, "ready");
+  const asked = h.asked.length;
+  await between.read();
+  assert.equal(h.asked.length, asked);
+  // A change is read back at once, never from before it.
+  await between.set(KEY_A, "cloud", true);
+  assert.equal((await between.read()).find((one) => one.to === "cloud").on, true);
 });

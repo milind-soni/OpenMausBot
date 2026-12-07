@@ -12314,6 +12314,7 @@
   "places.commands.cloudsHere": "Let your Clouds run commands on this computer",
   "places.commands.cloudsHereOn": "Your Clouds' bots can run any command on this computer as you.",
   "places.commands.cloudsHereOff": "Off. Work from your Clouds runs on this computer without commands or computer use.",
+  "places.commands.cloudsHereAsk": "Your Clouds' bots will be able to run any command on this computer as you, including changing or deleting any of your files.",
   "places.commands.title": "Let {from} run commands on {to}",
   "places.commands.on": "Its bots can run any command on {to} as you.",
   "places.commands.off": "Off. Work from {from} runs on {to} without commands or computer use.",

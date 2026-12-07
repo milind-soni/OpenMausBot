@@ -425,8 +425,9 @@ test("the file is read back strictly, and written for this person only", () => {
 test("while every place works together, each server says how its links stand, and Settings' commands go only between places listed and on", async () => {
   const sets = [];
   const between = { read: async () => [{ from: "cloud", to: KEY_A, on: false, state: "ready" }], set: async (...args) => { sets.push(args); return []; } };
+  const lent = [];
   let together = true;
-  const f = setup({ links: { place: (key, id) => (together && key === KEY_A && id === ID_A ? { link: "linked", cloud: "asleep" } : null), commands: () => (together ? between : null) } });
+  const f = setup({ links: { place: (key, id) => (together && key === KEY_A && id === ID_A ? { link: "linked", cloud: "asleep" } : null), commands: () => (together ? between : null), cloudsHere: async (on) => { lent.push(on); } } });
   const state = await f.look();
   assert.deepEqual(state.places.find((place) => place.key === KEY_A).link, { link: "linked", cloud: "asleep" });
   assert.equal(state.places.some((place) => place.key !== KEY_A && "link" in place), false, "only a server says it");
@@ -435,6 +436,10 @@ test("while every place works together, each server says how its links stand, an
   await f.together.setCommandsBetween("computer", "cloud", KEY_A, true);
   await f.together.setCommandsBetween("computer", KEY_A, "cloud", false);
   assert.deepEqual(sets, [["cloud", KEY_A, true], [KEY_A, "cloud", false]]);
+  // The Clouds' own switch for this computer: lending's, turned after its row asked, from this computer's page alone.
+  await f.together.setCommandsBetween("computer", "cloud", "computer", true);
+  await assert.rejects(f.together.setCommandsBetween("cloud", "cloud", "computer", true), /this computer's page/);
+  assert.deepEqual(lent, [true]);
   await assert.rejects(f.together.setCommandsBetween("cloud", "cloud", KEY_A, true), /this computer's page/);
   await assert.rejects(f.together.setCommandsBetween("computer", "cloud", KEY_B, true), /this computer's page/, "only a server main lists");
   await assert.rejects(f.together.setCommandsBetween("computer", KEY_A, KEY_A, true), /this computer's page/);
@@ -448,5 +453,7 @@ test("while every place works together, each server says how its links stand, an
   assert.equal("link" in (await f.look()).places.find((place) => place.key === KEY_A), false);
   assert.deepEqual(await f.together.commandsBetween("computer"), []);
   await assert.rejects(f.together.setCommandsBetween("computer", "cloud", KEY_A, true), /this computer's page/);
+  await assert.rejects(f.together.setCommandsBetween("computer", "cloud", "computer", true), /this computer's page/);
   assert.equal(sets.length, 2);
+  assert.deepEqual(lent, [true]);
 });

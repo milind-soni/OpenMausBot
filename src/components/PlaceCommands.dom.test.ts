@@ -119,12 +119,18 @@ it("Advanced: turning one on asks first, in its row, in one sentence; only Allow
   expect(q(row)!.getAttribute("data-place-commands-on")).toBe("off");
 });
 
-it("Advanced: the Clouds' own switch for this computer goes through lending's own question, as before", async () => {
+it("Advanced: the Clouds' own switch for this computer asks the same way, in its row, then turns lending's switch with no other question", async () => {
   setAdvancedMode(true);
+  page.setCommandsBetween.mockImplementation(async (from: string, to: string, on: boolean) => { if (from === "cloud" && to === "computer") said = { ...said, commands: on }; return between; });
   await render(true, true);
-  await click("[data-place-commands='cloud>computer'] [role=switch]");
-  expect(page.setCommands.mock.calls).toEqual([[true]]);
-  expect(q("[data-place-commands='cloud>computer'] [data-place-commands-ask]")).toBeNull();
+  const row = "[data-place-commands='cloud>computer']";
+  await click(`${row} [role=switch]`);
+  expect(page.setCommandsBetween).not.toHaveBeenCalled();
+  expect(page.setCommands, "never lending's own native question").not.toHaveBeenCalled();
+  expect(q(`${row} [data-place-commands-ask]`)!.textContent).toContain("Your Clouds' bots will be able to run any command on this computer as you, including changing or deleting any of your files.");
+  await click(`${row} [data-place-commands-allow]`);
+  expect(page.setCommandsBetween.mock.calls).toEqual([["cloud", "computer", true]]);
+  expect(page.setCommands).not.toHaveBeenCalled();
 });
 
 it("Advanced: a switch that can't be read or set now says why and can't be turned; a failed one says so in its row", async () => {

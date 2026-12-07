@@ -27,12 +27,18 @@ const request = { cache: "no-store", redirect: "error" };
  *   servers(): Array<{ key: string, environmentId: string, origin: string, up?(): boolean }>,
  *   cloudOf(environmentId: string): { on: boolean, cloud: string | null } | null,
  *   cloud(): { origin: string | null, asleep: boolean, signedOut?: boolean },
+ *   awake(): Promise<boolean>,
  *   log?(line: string): void,
+ *   now?(): number,
  * }} deps `fetch`: this window's own requests, with its sign-ins. `servers()`: the servers this computer's link to holds
  * and asks now (own-server-links.mjs `ready`). `cloudOf(id)`: what that server said last of its link to My Cloud, with
- * the Cloud's identity there (server-cloud-links.mjs `status`). `cloud()`: My Cloud as the person has it now.
+ * the Cloud's identity there (server-cloud-links.mjs `status`). `cloud()`: My Cloud as the person has it now. `awake()`:
+ * the Admin said just now that My Cloud is awake (its word on sleep lags, and any request would wake it).
  */
-export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud, log = () => {} }) {
+/** What every switch said is shown again, unasked, for this long: a page asks each time it is drawn or focused. */
+export const COMMANDS_FRESH_MS = 20_000;
+
+export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud, awake, log = () => {}, now = Date.now }) {
   const answer = async (origin, method, payload) => {
     try {
       const response = await fetchImpl(`${origin}${COMMANDS}`, { ...request, method, credentials: "include", signal: AbortSignal.timeout(20_000),
@@ -58,11 +64,11 @@ export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud,
     if (server.up?.() === false) return { status: 0, places: null };
     return answer(server.origin, method, payload);
   }
-  /** One request to My Cloud's own grants; never while it sleeps. */
-  function atCloud(method, payload) {
+  /** One request to My Cloud's own grants, only once the Admin said just now that it is awake. */
+  async function atCloud(method, payload) {
     const mine = cloud();
-    if (!mine.origin || mine.signedOut) return Promise.resolve({ status: 0, places: null });
-    if (mine.asleep) return Promise.resolve({ status: -1, places: null });
+    if (!mine.origin || mine.signedOut) return { status: 0, places: null };
+    if (mine.asleep || !(await awake().catch(() => false)) || cloud().asleep) return { status: -1, places: null };
     return answer(mine.origin, method, payload);
   }
   const stateOf = (status) => (status === 200 ? "ready" : status === -1 ? "asleep" : status === 404 ? "outdated" : status === 401 || status === 403 ? "refused" : "unreached");
@@ -74,7 +80,7 @@ export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud,
   /** A place's grant as the place keeping it listed it: on, off, or null when it does not list that place. */
   const granted = (places, id, kind) => { const one = places?.find((place) => place.id === id && place.kind === kind); return one ? one.on === true : null; };
 
-  let reading = null;
+  let reading = null, last = null;
   async function read() {
     const linked = pairs();
     if (!linked.length) return [];
@@ -94,8 +100,12 @@ export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud,
     /** Each switch between My Cloud and a server that links it, as the place keeping it says now: `on`, and `state`
      * (`ready`, or why it can't be read or set now: `asleep`, `outdated`, `refused`, `unreached`). */
     read() {
-      reading ??= read().finally(() => { reading = null; });
-      return reading;
+      const linked = JSON.stringify(pairs());
+      if (last && last.linked === linked && now() - last.at < COMMANDS_FRESH_MS) return Promise.resolve(last.rows);
+      if (reading) return reading;
+      const mine = read().then((rows) => { if (reading === mine) last = { at: now(), linked, rows }; return rows; }).finally(() => { if (reading === mine) reading = null; });
+      reading = mine;
+      return mine;
     },
     /** Turns one on or off at the place that keeps it; what every switch says after. Throws when that place did not keep it. */
     async set(from, to, on) {
@@ -109,6 +119,9 @@ export function createPlaceCommands({ fetch: fetchImpl, servers, cloudOf, cloud,
         log(`bot link: running commands between places was not changed (${stateOf(done.status)})`);
         throw new Error(stateOf(done.status));
       }
+      // A read that started before this change would say what was there before it.
+      reading = null;
+      last = null;
       return api.read();
     },
   };

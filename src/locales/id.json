@@ -11991,6 +11991,7 @@
   "places.commands.cloudsHere": "Izinkan Cloud-mu menjalankan perintah di komputer ini",
   "places.commands.cloudsHereOn": "Bot dari Cloud-mu bisa menjalankan perintah apa pun di komputer ini atas namamu.",
   "places.commands.cloudsHereOff": "Nonaktif. Pekerjaan dari Cloud-mu berjalan di komputer ini tanpa perintah atau kontrol komputer.",
+  "places.commands.cloudsHereAsk": "Bot dari Cloud-mu akan bisa menjalankan perintah apa pun di komputer ini atas namamu, termasuk mengubah atau menghapus file mana pun milikmu.",
   "places.commands.title": "Izinkan {from} menjalankan perintah di {to}",
   "places.commands.on": "Botnya bisa menjalankan perintah apa pun di {to} atas namamu.",
   "places.commands.off": "Nonaktif. Pekerjaan dari {from} berjalan di {to} tanpa perintah atau kontrol komputer.",

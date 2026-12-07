@@ -7,6 +7,8 @@ export interface CommandsBetween {
   state: "ready" | "asleep" | "outdated" | "refused" | "unreached";
 }
 
+export const COMMANDS_FRESH_MS: number;
+
 export interface PlaceCommands {
   read(): Promise<CommandsBetween[]>;
   set(from: string, to: string, on: boolean): Promise<CommandsBetween[]>;
@@ -17,5 +19,7 @@ export function createPlaceCommands(deps: {
   servers(): Array<{ key: string; environmentId: string; origin: string; up?(): boolean }>;
   cloudOf(environmentId: string): { on: boolean; cloud: string | null } | null;
   cloud(): { origin: string | null; asleep: boolean; signedOut?: boolean };
+  awake(): Promise<boolean>;
   log?(line: string): void;
+  now?(): number;
 }): PlaceCommands;

@@ -201,6 +201,25 @@ it("the server links My Cloud as main brokers it, and their bots hand each other
   const answered = JSON.stringify(novaTurns().at(-1));
   expect(answered).toContain("The bucket key is");
   expect(answered).not.toContain(secret);
+
+  // Once the owner lets My Cloud run commands on the server (Settings, over their own sign-in there), its work runs there
+  // at the bot's own level; turned off again, confined again.
+  const atlasTurns = () => boxTurns().filter((turn) => turn.botId === atlas.id);
+  const askAtlas = async (key: string) => {
+    const before = atlasTurns().length, novaBefore = novaTurns().length;
+    boxPlan(atlas.id, { reply: "Atlas did it." });
+    cloud!.plan(nova.id, { steps: [{ tool: "coordinate_bots", arguments: { bot_ids: ["Atlas"], request_key: key, message: "Count again." } }], reply: "Asked Atlas." }, { reply: "Done." });
+    expect((await cloud!.api("POST", `/api/bots/${nova.id}/messages`, { text: "Ask Atlas to count again.", threadId: nova.threadId })).status).toBe(202);
+    await until(() => atlasTurns().length > before, `Atlas works for Nova (${key})`, hostTimeout(60_000));
+    // Nova has Atlas's answer before anything else is asked of it.
+    await until(() => novaTurns().length >= novaBefore + 2, `Nova has Atlas's answer (${key})`, hostTimeout(60_000));
+    return atlasTurns().at(-1)!;
+  };
+  const allow = (on: boolean) => boxAs("PUT", COMMANDS_PATH, { peer: peerKey(cloudId), on });
+  expect((await allow(true)).body.places).toEqual([{ key: peerKey(cloudId), kind: "cloud", id: cloudId, name: "My Cloud", on: true }]);
+  expect((await askAtlas("granted")).restricted).not.toBe(true);
+  expect((await allow(false)).status).toBe(200);
+  expect(await askAtlas("ungranted")).toMatchObject({ restricted: true });
 }, hostTimeout(300_000));
 
 it("refuses every sign-in at the server's dial and commands routes but its owner's own, and the owner too once someone else can sign in", async () => {

@@ -261,7 +261,8 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  * own switch to that saved server, whose page opens the bot `target` names once it has loaded; `newBotThere(id)`, a new bot asked of it (new-bot-there.mjs); `circles()`, the rail's
  * circles now; and `cloudCircle()`, the id of My Cloud's. `links`: how each listed server works with the person's other
  * places (bot-link-main.mjs `placeLink`), and Settings' switches for running commands between them (`commands()`), each
- * null while `features.placesWorkTogether` is off.
+ * null while `features.placesWorkTogether` is off; `cloudsHere(on)`, lending's switch for the Clouds' commands on this
+ * computer, turned from that same Settings after its own row asked.
  *
  * Security: My Cloud is never asked while it sleeps, since any request would wake it and run up its hours. It is asked
  * only right after the Admin said it is awake, at most once a minute, and only while the person is using the window. What
@@ -593,6 +594,12 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
      * now and not turned off, one of them is My Cloud; main finds each place, and the key it is known by, itself. */
     async setCommandsBetween(asking, from, to, value) {
       const between = asking === "computer" && active() && own?.on() ? links?.commands?.() : null;
+      // The Clouds' own switch for this computer (lending's), asked first in its row as the others are.
+      if (between && from === "cloud" && to === "computer" && links.cloudsHere && !placeOff("cloud")) {
+        await links.cloudsHere(value === true);
+        tell();
+        return between.read();
+      }
       const server = from === "cloud" ? to : to === "cloud" ? from : null;
       if (!between || typeof server !== "string" || !own.knows(server) || placeOff(server) || placeOff("cloud")) throw new Error("Choose this from Settings on this computer's page.");
       const after = await between.set(from, to, value === true);

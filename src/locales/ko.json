@@ -7892,6 +7892,7 @@
   "places.commands.cloudsHere": "내 Cloud가 이 컴퓨터에서 명령을 실행하도록 허용",
   "places.commands.cloudsHereOn": "내 Cloud의 봇이 이 컴퓨터에서 나로서 어떤 명령이든 실행할 수 있습니다.",
   "places.commands.cloudsHereOff": "꺼짐. 내 Cloud에서 온 일은 이 컴퓨터에서 명령이나 컴퓨터 제어 없이 실행됩니다.",
+  "places.commands.cloudsHereAsk": "내 Cloud의 봇이 이 컴퓨터에서 나로서 어떤 명령이든 실행할 수 있게 되며, 내 파일을 무엇이든 바꾸거나 삭제할 수도 있습니다.",
   "places.commands.title": "{from}이(가) {to}에서 명령을 실행하도록 허용",
   "places.commands.on": "이곳의 봇이 {to}에서 나로서 어떤 명령이든 실행할 수 있습니다.",
   "places.commands.off": "꺼짐. {from}에서 온 일은 {to}에서 명령이나 컴퓨터 제어 없이 실행됩니다.",

@@ -6160,6 +6160,7 @@
   "places.commands.cloudsHere": "Cho phép các Cloud của bạn chạy lệnh trên máy tính này",
   "places.commands.cloudsHereOn": "Bot trên các Cloud của bạn có thể chạy mọi lệnh trên máy tính này với tư cách là bạn.",
   "places.commands.cloudsHereOff": "Tắt. Công việc từ các Cloud của bạn chạy trên máy tính này mà không có lệnh hay điều khiển máy tính.",
+  "places.commands.cloudsHereAsk": "Bot trên các Cloud của bạn sẽ có thể chạy mọi lệnh trên máy tính này với tư cách là bạn, kể cả thay đổi hoặc xóa bất kỳ tệp nào của bạn.",
   "places.commands.title": "Cho phép {from} chạy lệnh trên {to}",
   "places.commands.on": "Bot của nó có thể chạy mọi lệnh trên {to} với tư cách là bạn.",
   "places.commands.off": "Tắt. Công việc từ {from} chạy trên {to} mà không có lệnh hay điều khiển máy tính.",

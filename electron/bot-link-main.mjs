@@ -99,7 +99,9 @@ export function createBotLinkMain({ wanted, pref = null, switchedOff = null, cho
   // Each of those servers links My Cloud itself, as main brokers it.
   const cloudLinks = servers ? createServerCloudLinks({ fetch: fetchImpl, file: servers.cloudLinks ?? null, log, now }) : null;
   let saidLinks = "";
-  const placeCommands = serverLinks && cloudLinks ? createPlaceCommands({ fetch: fetchImpl, servers: () => serverLinks.ready(), cloudOf: (id) => cloudLinks.status(id), cloud, log }) : null;
+  const placeCommands = serverLinks && cloudLinks ? createPlaceCommands({ fetch: fetchImpl, servers: () => serverLinks.ready(), cloudOf: (id) => cloudLinks.status(id), cloud,
+    // Asked of the Admin each time, not of the link's own minute: Settings reads at most every COMMANDS_FRESH_MS.
+    awake: async () => !cloud().asleep && (!powerChecked || await powerChecked()) && !cloud().asleep, log, now }) : null;
 
   async function pair() {
     const mine = cloud();
