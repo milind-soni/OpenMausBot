@@ -14,6 +14,11 @@ export function codexUserSkillsEnabled(cfg: AppConfig): boolean {
   return cfg.features?.codexUserSkills !== false;
 }
 
+/** The personal-skills switches as the config status reports them. */
+export function userSkillsStatus(cfg: AppConfig): { claudeUserSkills: boolean; codexUserSkills: boolean } {
+  return { claudeUserSkills: claudeUserSkillsEnabled(cfg), codexUserSkills: codexUserSkillsEnabled(cfg) };
+}
+
 /** A folder whose `.claude/skills` links to the person's own `~/.claude/skills`, for Claude Code's `--add-dir`: each skill
  * loads as it is on disk, scripts and references included, and edits arrive live. Null when there is nothing to link.
  * A skill the project in `cwd` ships under the same name stays the project's. */
