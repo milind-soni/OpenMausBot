@@ -51,6 +51,21 @@ describe("a room feed row", () => {
     expect(item().textContent).toContain("Last reply just now");
   });
 
+  it("shows the last replies under the first line, keeps the count, and still opens the thread", () => {
+    const onOpen = render(row({ replies: 3, lastReplyAt: NOW - 60_000, repliers: [{ botId: "kiwi" }, { person: { name: "Ana" } }], latest: [
+      { text: "Friday works, with **Ana**", speaker: { botId: "kiwi" }, at: NOW - 120_000 },
+      { text: "y".repeat(200), clipped: true, speaker: { person: { name: "Ana" } }, at: NOW - 60_000 },
+    ] }));
+    const lines = [...item().querySelectorAll("[data-feed-latest] li")].map((line) => line.lastElementChild?.textContent);
+    expect(lines).toEqual(["Kiwi Friday works, with Ana", `Ana ${"y".repeat(200)}…`]);
+    expect(item().textContent).toContain("3 replies");
+    act(() => item().querySelector("button")!.click());
+    expect(onOpen).toHaveBeenCalledWith("t1");
+    act(() => root!.unmount());
+    render(row());
+    expect(item().querySelector("[data-feed-latest]"), "a thread with no replies lists none").toBeNull();
+  });
+
   it("names a bot in its colour, and a person with no name by the profile's", () => {
     render(row({ speaker: { botId: "pip" }, text: "**Morning** brief" }));
     expect(item().querySelector('[data-bot-color="purple"]')?.textContent).toBe("Pip");
