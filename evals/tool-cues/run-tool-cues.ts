@@ -45,6 +45,15 @@ async function main(): Promise<void> {
     return Number((usage.total ?? usage.totals ?? {}).costUsd ?? 0);
   };
   const modelSelection = { instanceId: instance.instanceId, model: instance.model, ...(process.env.OMB_EVAL_EFFORT ? { effort: process.env.OMB_EVAL_EFFORT } : {}) };
+  const transcript = async (threadId: string) => {
+    let page = await call("GET", `/api/threads/${threadId}/messages`);
+    const all: any[] = [...(page.messages ?? [])];
+    while (page.hasMore && all.length) {
+      page = await call("GET", `/api/threads/${threadId}/messages?before=${encodeURIComponent(all[0].id)}`);
+      all.unshift(...(page.messages ?? []));
+    }
+    return all;
+  };
   const rows: Row[] = [];
   try {
     const { bot } = await call("POST", "/api/bots", { name: "Helper", modelSelection });
@@ -57,8 +66,8 @@ async function main(): Promise<void> {
       let messages: any[] = [], done = false;
       while (Date.now() < deadline && !done) {
         await new Promise((resolve) => setTimeout(resolve, 1_500));
-        messages = (await call("GET", `/api/threads/${task.threadId}/messages`)).messages ?? [];
         const state = (await call("GET", "/api/bots?messages=0")).bots.find((entry: any) => entry.id === bot.id);
+        messages = await transcript(task.threadId);
         done = !state?.busy && messages.some((message) => message.role === "bot" && (message.kind === "text" || message.kind === "widget") && (message.text ?? "").trim());
       }
       const activity = messages.filter((message) => message.kind === "activity" && message.tool?.name);
