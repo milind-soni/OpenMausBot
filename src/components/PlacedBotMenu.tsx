@@ -1,23 +1,28 @@
 // A My Cloud bot's row in this computer's one list: its ⋯ menu (and right-click) offers My Cloud's own page at that bot,
 // the way every click opened it before bots opened in place (src/lib/place-chat.ts). Nothing on that menu changes
 // anything here: the bot's settings, files and everything else not in its conversation stay on its own page.
-// PlaceChatKeeper lets the bot open in place go once the person chooses anything else.
+// PlaceChatKeeper lets the bot open in place go once the person chooses anything else. A bot on a server of the
+// person's own has the same menu, panel and model pill, with that server's name where My Cloud's would be. With moves
+// between places on, a bot that moved there from this computer also has "Move to ›" with this computer, and Try again
+// or Cancel while it comes (MoveTo.tsx): main moves only a bot this computer keeps a line for.
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, MoreHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { closePlaceBot, isPlaceId, noteChosen, placeOwnId } from "@/lib/place-chat";
-import { openOtherPlaceBot } from "@/lib/places-together";
+import { closePlaceBot, isPlaceId, noteChosen, openPlacedBotThere, placedWords } from "@/lib/place-chat";
 import { isPlacedBot, type PlacedBot } from "@/lib/place-rows";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { sidePanelCls } from "./bot-panel/side-panel";
 import type { Bot } from "@/state/store";
 import { MENU_ITEM, MENU_SHEET } from "./menu-recipe";
+import { livesOnKey } from "@/lib/place-move";
+import { useMoveBack } from "./MoveBack";
+import { backRows, moveActions, MoveActionItems, MoveToFlyout, useRowMove } from "./MoveTo";
 import type { MenuState } from "./Sidebar";
 
-let open: { menu: MenuState; ownId: string; name: string } | null = null;
+let open: { menu: MenuState; key: string; name: string; bot: PlacedBot } | null = null;
 const listeners = new Set<() => void>();
 const set = (next: typeof open) => { open = next; for (const listener of listeners) listener(); };
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -28,13 +33,13 @@ const rows = new Map<string, PlacedBot>();
 /** What a row of the other place opens as its menu: right-click or its ⋯ button. */
 export function openPlacedMenu(menu: MenuState): void {
   const bot = rows.get(menu.botId);
-  if (bot) set({ menu, ownId: bot.placedFrom.id, name: bot.name });
+  if (bot) set({ menu, key: bot.id, name: bot.name, bot });
 }
 
 /** The ⋯ button on a My Cloud row of this computer's page. Elsewhere (My Cloud's own page lists this computer's bots)
  * its row keeps no menu, as before. */
 export function PlacedRowActions({ bot, selected, simpleRow }: { bot: Bot; selected: boolean; simpleRow: boolean }) {
-  const placed = isPlacedBot(bot) && bot.placedFrom.place.kind === "my-cloud" && Boolean(window.ogb?.placesTogether?.openInPlace) ? bot : null;
+  const placed = isPlacedBot(bot) && bot.placedFrom.place.kind !== "this-computer" && isPlaceId(bot.id) && Boolean(window.ogb?.placesTogether?.openInPlace) ? bot : null;
   useEffect(() => {
     if (!placed) return;
     rows.set(placed.id, placed);
@@ -51,6 +56,11 @@ export function PlacedRowActions({ bot, selected, simpleRow }: { bot: Bot; selec
 export function PlacedBotMenuHost() {
   const shown = useSyncExternalStore(subscribe, () => open, () => null);
   const sheet = useRef<HTMLDivElement>(null);
+  const back = useMoveBack();
+  const placed = shown?.bot.placedFrom ?? null;
+  // This computer's own line for the bot, when it moved there from here: the only way back main knows.
+  const line = useStoreSelector((state) => (placed ? state.bots.find((bot) => bot.id === placed.id && livesOnKey(bot) === placed.place.key) ?? null : null));
+  const move = useRowMove(shown?.bot ?? ({ id: "" } as Bot));
   useLayoutEffect(() => {
     const element = sheet.current;
     if (!shown || !element) return;
@@ -69,13 +79,16 @@ export function PlacedBotMenuHost() {
     window.addEventListener("blur", close);
     return () => { window.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onKey); window.removeEventListener("blur", close); };
   }, [shown]);
-  if (!shown) return null;
-  return createPortal(<div ref={sheet} data-placed-menu="" data-sidebar="" role="menu" data-look="menu" aria-label={t("sidebar.bot.actions", { name: shown.name })}
+  if (!shown) return back.dialog;
+  const going = move && move.state !== "done" ? move : null;
+  return <>{back.dialog}{createPortal(<div ref={sheet} data-placed-menu="" data-sidebar="" role="menu" data-look="menu" aria-label={t("sidebar.bot.actions", { name: shown.name })}
     className={cn(MENU_SHEET, "fixed z-50 min-w-[220px]")} style={{ left: shown.menu.x, top: shown.menu.y }}>
-    <button type="button" role="menuitem" className={cn(MENU_ITEM, "hover:bg-menu-hover")} onClick={() => { const id = shown.ownId; set(null); openOtherPlaceBot(id); }}>
-      <ExternalLink size={16} className="shrink-0 text-ink-secondary" aria-hidden="true" />{t("together.openThere")}
+    <button type="button" role="menuitem" className={cn(MENU_ITEM, "hover:bg-menu-hover")} onClick={() => { const key = shown.key; set(null); openPlacedBotThere(key); }}>
+      <ExternalLink size={16} className="shrink-0 text-ink-secondary" aria-hidden="true" />{placedWords(shown.key, "openThere")}
     </button>
-  </div>, document.body);
+    <MoveActionItems actions={moveActions(going)} onClose={() => set(null)} />
+    <MoveToFlyout rows={going ? [] : backRows({ bot: line, back, onPicked: () => set(null) })} marker="data-placed-menu" />
+  </div>, document.body)}</>;
 }
 
 /** Keeps the store to what the person has open: a My Cloud bot opened in place goes once they choose anything else. */
@@ -102,10 +115,10 @@ export function PlacedBotPanel({ bot }: { bot: Bot }) {
       <button type="button" onClick={close} aria-label={t("botSettings.simple.close")} className="rounded-md p-1 text-ink-secondary hover:bg-control hover:text-ink"><X size={18} className="pointer-events-none" /></button>
     </div>
     <div className="flex flex-col gap-3 px-4 pb-4 text-[13px] leading-[18px] text-ink-secondary">
-      <p>{t("together.inPlace.panel", { name: bot.name })}</p>
-      <button type="button" onClick={() => { close(); openOtherPlaceBot(placeOwnId(bot.id)); }}
+      <p>{placedWords(bot.id, "panel", bot.name)}</p>
+      <button type="button" onClick={() => { close(); openPlacedBotThere(bot.id); }}
         className="flex h-9 items-center justify-center gap-2 self-start rounded-full bg-raised px-3.5 text-[13px] font-medium text-ink hover:bg-raised-hover">
-        <ExternalLink size={14} aria-hidden="true" />{t("together.openThere")}
+        <ExternalLink size={14} aria-hidden="true" />{placedWords(bot.id, "openThere")}
       </button>
     </div>
   </aside>;

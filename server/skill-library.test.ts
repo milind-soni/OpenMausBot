@@ -528,7 +528,7 @@ describe("renaming a library skill", () => {
     const optOut = join(optOutDirectory, "library-opt-out.json");
     writeFileSync(optOut, `${JSON.stringify(["old-name"])}\n`);
     const bot = { id: "bot-a", assignedSkills: ["old-name"] };
-    expect(librarySkillsForBot("bot-c", new Set(), new Set(), dataDir)).toEqual([]);
+    expect(librarySkillsForBot({ id: "bot-c" }, new Set(), new Set(), dataDir)).toEqual([]);
 
     let renamed: ReturnType<typeof renameLibrarySkill>;
     try {
@@ -554,16 +554,16 @@ describe("renaming a library skill", () => {
     if (failure === "opt-out migration") {
       // The index rollback worked, so the skill stays on its old name and the opted-out bot still has nothing.
       expect(renamed!).toEqual({ error: expect.stringContaining("the rename could not be completed") });
-      expect(librarySkillsForBot("bot-c", new Set(), new Set(), dataDir)).toEqual([]);
-      expect(librarySkillsForBot("bot-a", new Set(), new Set(), dataDir).map((skill) => skill.name)).toEqual(["old-name"]);
+      expect(librarySkillsForBot({ id: "bot-c" }, new Set(), new Set(), dataDir)).toEqual([]);
+      expect(librarySkillsForBot({ id: "bot-a" }, new Set(), new Set(), dataDir).map((skill) => skill.name)).toEqual(["old-name"]);
       return;
     }
     // The index rollback failed: nothing is exposed until the record is recovered, then the opt-out follows the skill.
     expect(renamed!).toEqual({ error: expect.stringContaining("unresolved") });
-    expect(librarySkillsForBot("bot-a", new Set(), new Set(), dataDir)).toEqual([]);
-    expect(librarySkillsForBot("bot-c", new Set(), new Set(), dataDir)).toEqual([]);
+    expect(librarySkillsForBot({ id: "bot-a" }, new Set(), new Set(), dataDir)).toEqual([]);
+    expect(librarySkillsForBot({ id: "bot-c" }, new Set(), new Set(), dataDir)).toEqual([]);
     expect(recoverLibrarySkillRename({ root, dataDir, bots: [bot], patchAssigned: () => {} })).toEqual({ recovered: true });
-    expect(librarySkillsForBot("bot-c", new Set(), new Set(), dataDir)).toEqual([]);
-    expect(librarySkillsForBot("bot-a", new Set(), new Set(), dataDir).map((skill) => skill.name)).toEqual(["new-name"]);
+    expect(librarySkillsForBot({ id: "bot-c" }, new Set(), new Set(), dataDir)).toEqual([]);
+    expect(librarySkillsForBot({ id: "bot-a" }, new Set(), new Set(), dataDir).map((skill) => skill.name)).toEqual(["new-name"]);
   });
 });

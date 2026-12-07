@@ -207,6 +207,74 @@ test("a peer that ignores flow control loses the stream, and a credit for bytes 
   assert.equal(device.size, 0, "room beyond a window is a peer not counting");
 });
 
+test("a frame with no bytes is dropped: it takes no room, so it must not queue a write behind a stalled socket", async () => {
+  const slow = slowSocket();
+  const writes = [];
+  slow.write = (bytes, done) => { writes.push(bytes.length); slow.taken += bytes.length; slow.waiting.push(done); return false; };
+  const sent = [];
+  const device = createLinkMux({ send: (frame) => sent.push(frame), accept: async () => ({ socket: slow }) });
+  device.receive(JSON.stringify({ t: "open", id: 5, host: "example.test", port: 443 }));
+  await until(() => sent.some((frame) => frame === JSON.stringify({ t: "opened", id: 5 })), "the stream to open");
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(5);
+  for (let i = 0; i < 100_000; i++) device.receive(header);
+  assert.deepEqual(writes, [], "nothing written for empty frames");
+  device.receive(Buffer.concat([header, Buffer.from("x")]));
+  assert.deepEqual(writes, [1]);
+  assert.equal(device.size, 1);
+  device.close();
+});
+
+test("a peer sending a byte a frame to a stalled socket makes a few writes of whole blocks, not a write per byte", async () => {
+  const slow = slowSocket();
+  const writes = [];
+  slow.write = (bytes, done) => { writes.push(bytes.length); slow.taken += bytes.length; slow.waiting.push(done); return false; };
+  let ended = false;
+  slow.end = () => { ended = true; };
+  const sent = [];
+  const device = createLinkMux({ send: (frame) => sent.push(frame), accept: async () => ({ socket: slow }) });
+  device.receive(JSON.stringify({ t: "open", id: 6, host: "example.test", port: 443 }));
+  await until(() => sent.some((frame) => frame === JSON.stringify({ t: "opened", id: 6 })), "the stream to open");
+  const frame = Buffer.from([0, 0, 0, 6, 0x61]);
+  for (let i = 0; i < STREAM_WINDOW; i++) device.receive(frame);
+  device.receive(JSON.stringify({ t: "end", id: 6 }));
+  assert.equal(device.size, 1, "a window of one-byte frames is within the window");
+  assert.equal(writes.length, 64, "only so many writes wait on the socket at once");
+  assert.equal(ended, false, "the socket is not ended while bytes still wait for it");
+  for (let rounds = 0; slow.taken < STREAM_WINDOW && rounds < 100; rounds++) slow.finish();
+  assert.equal(slow.taken, STREAM_WINDOW, "every byte is written");
+  assert.ok(writes.length <= 64 + Math.ceil(STREAM_WINDOW / MAX_CHUNK), `${writes.length} writes`);
+  slow.finish();
+  assert.equal(ended, true, "the peer's end follows its last byte");
+  assert.ok(sent.some((entry) => typeof entry === "string" && entry.includes('"credit"')), "room is given back as the bytes are written");
+  device.close();
+});
+
+test("a target that ends its side first still gets every byte that was waiting for it, then the peer's end", async () => {
+  // A real stream as Node makes sockets by default: its writable side would end with its readable one.
+  const written = [];
+  let finished = false;
+  const target = new Duplex({
+    allowHalfOpen: false,
+    read() {},
+    write(chunk, _encoding, done) { written.push(chunk.length); setTimeout(done, 1); },
+    final(done) { finished = true; done(); },
+  });
+  const sent = [];
+  const device = createLinkMux({ send: (frame) => sent.push(frame), accept: async () => ({ socket: target }) });
+  device.receive(JSON.stringify({ t: "open", id: 4, host: "example.test", port: 443 }));
+  await until(() => sent.some((frame) => frame === JSON.stringify({ t: "opened", id: 4 })), "the stream to open");
+  const frame = Buffer.concat([Buffer.from([0, 0, 0, 4]), Buffer.alloc(1024, 0x62)]);
+  for (let i = 0; i < 200; i++) device.receive(frame);
+  target.push(null); // the target's FIN, with most of those bytes still waiting here
+  await delay(20);
+  assert.equal(finished, false, "the target's own end does not end what is written to it");
+  device.receive(JSON.stringify({ t: "end", id: 4 }));
+  await until(() => finished, "the peer's end to reach the target");
+  assert.equal(written.reduce((sum, size) => sum + size, 0), 200 * 1024, "every byte arrived before the end");
+  device.close();
+});
+
 test("a refusal, a failure, a full link and a link that ends all answer at once: nothing waits", async () => {
   const { cloud } = linked({ accept: async ({ host }) => host === "lan.test" ? { refused: "home-network" } : host === "down.test" ? { failed: "unreachable" } : new Promise(() => {}), maxStreams: 3 });
   assert.deepEqual(await cloud.open({ host: "lan.test", port: 443 }), { refused: "home-network" });

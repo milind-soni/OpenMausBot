@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Loader2, Menu } from "lucide-react";
-import { CLOUD_LINK_SETTINGS, openBot, StoreProvider, useStore } from "@/state/store";
+import { CLOUD_LINK_SETTINGS, openBot, StoreProvider } from "@/state/store";
+import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -62,6 +63,8 @@ import { CloudHowTo } from "@/components/CloudHowTo";
 import { DesktopCapabilitiesProvider, useCaptionChrome, useDesktopCapabilities, WindowDragStrip, windowFramed } from "@/components/DesktopCapabilities";
 import { WindowCaptionButtons } from "@/components/WindowCaptionButtons";
 import { WindowFrameBar } from "@/components/WindowFrameBar";
+import { sidebarCorner } from "@/components/SidebarSimpleTop";
+import { useSidebarDensity } from "@/lib/sidebar-preferences";
 import { cn } from "@/lib/cn";
 import { cloudIntentDue, cloudIntentShown, useCloudIntent } from "@/lib/cloud-intent";
 import { CloudSetup } from "@/components/CloudSetup";
@@ -102,23 +105,54 @@ import { replaceUrl } from "@/lib/replace-url";
 import { api } from "@/state/api";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
-  const { state, dispatch } = useStore();
-  useTeamChats(state.config);
-  const needsYou = needsYouVersion(state.bots, state.groups, state.notifications);
-  useTeamPeopleLoader(state.config, needsYou);
-  useInboxLoader(`${inboxVersion(state.bots) ?? ""}|${needsYou}`);
+  const store = useStoreRef();
+  const dispatch = store.dispatch;
+  const {
+    config, bots, groups, notifications, forkPanel, hydrated, connected, cloudAdd,
+    activeView, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
+    computerOpen, inspectorOpen, activityOpen, routinesFocus, instances,
+    shortcutsOpen, webPanelId, appSettingsOpen, notice,
+  } = useStoreSelector((s) => ({
+    config: s.config,
+    bots: s.bots,
+    groups: s.groups,
+    notifications: s.notifications,
+    forkPanel: s.forkPanel,
+    hydrated: s.hydrated,
+    connected: s.connected,
+    cloudAdd: s.cloudAdd,
+    activeView: s.activeView,
+    selectedId: s.selectedId,
+    newChat: s.newChat,
+    pluginsOpen: s.pluginsOpen,
+    settingsOpen: s.settingsOpen,
+    notificationsOpen: s.notificationsOpen,
+    computerOpen: s.computerOpen,
+    inspectorOpen: s.inspectorOpen,
+    activityOpen: s.activityOpen,
+    routinesFocus: s.routinesFocus,
+    instances: s.instances,
+    shortcutsOpen: s.shortcutsOpen,
+    webPanelId: s.webPanelId,
+    appSettingsOpen: s.appSettingsOpen,
+    notice: s.notice,
+  }), sameFields);
+  useTeamChats(config);
+  const needsYou = needsYouVersion(bots, groups, notifications);
+  useTeamPeopleLoader(config, needsYou);
+  useInboxLoader(`${inboxVersion(bots) ?? ""}|${needsYou}`);
   useEffect(() => { refreshPublishedApps(); }, []);
   const inboxReady = useInboxReady();
   const inboxPanel = useInboxPanel();
   const inboxShown = inboxPanel.open && inboxReady;
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
-  useAiSwitchKeeper({ bots: state.bots, dispatch });
+  useAiSwitchKeeper({ bots, dispatch });
   const showThreads = useShowThreads();
   const { capabilities } = useDesktopCapabilities();
   const captionChrome = useCaptionChrome();
   const unreadCount =
-    state.bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id)).reduce((sum, bot) => sum + botUnreadCount(bot), 0) +
-    state.groups.filter((group) => group.unread).length;
+    bots.filter((bot) => !bot.hidden && !isPlaceId(bot.id)).reduce((sum, bot) => sum + botUnreadCount(bot), 0) +
+    groups.filter((group) => group.unread).length;
   const remoteClient = window.ogb?.remoteClient?.active === true;
   const twoSidePanelsFit = useMediaQuery(TWO_SIDE_PANELS_FIT, true);
   const sidebarAndPanelFit = useMediaQuery(SIDEBAR_AND_PANEL_FIT, true);
@@ -126,9 +160,9 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const sidebarAndBotPanelFit = useMediaQuery(SIDEBAR_AND_BOT_PANEL_FIT, true);
   const sidebarInline = useMediaQuery(SIDEBAR_INLINE, false);
   useEffect(() => {
-    if (!sidebarInline && state.forkPanel) dispatch({ type: "closeForkPanel" });
-  }, [sidebarInline, state.forkPanel, dispatch]);
-  useRememberedSidePanel(state, dispatch, { enabled: sidebarInline, inspector: !remoteClient });
+    if (!sidebarInline && forkPanel) dispatch({ type: "closeForkPanel" });
+  }, [sidebarInline, forkPanel, dispatch]);
+  useRememberedSidePanel({ activeView, computerOpen, inspectorOpen, appSettingsOpen }, dispatch, { enabled: sidebarInline, inspector: !remoteClient });
   useEffect(() => {
     if (!window.ogb?.environments) return;
     const open = (computerId?: string | null) => {
@@ -160,57 +194,61 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     replaceUrl(rest);
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
-  useConnectLink(dispatch, Boolean(state.config?.team));
-  useExternalChatLinks(state, dispatch); useDesktopNotificationOpens(state, dispatch); useNewBotFromOtherPlace(state.hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
-  usePresence(state, dispatch); useTeamPresence(state);
-  usePageLanguage(effectiveLanguage(useLanguageChoice(), state.config?.language), true);
+  useConnectLink(dispatch, Boolean(config?.team));
+  useExternalChatLinks({ hydrated, read: store.state }, dispatch);
+  useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
+  useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
+  usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
+  useTeamPresence({ activeView, selectedId, bots, groups });
+  usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // Stays mounted once opened: a Cloud bought in it can arrive after the sheet is closed.
   const cloudAddOpened = useRef(false);
-  cloudAddOpened.current ||= Boolean(state.cloudAdd && cloudAccountBridge());
+  cloudAddOpened.current ||= Boolean(cloudAdd && cloudAccountBridge());
   // A layout effect runs inside the tap that asked, so a browser lets it open a tab.
   useLayoutEffect(() => {
-    if (!state.cloudAdd || cloudAccountBridge()) return;
-    openCloudOnWeb(state.cloudAdd, { cloudHome: state.config?.cloudHome === true, teamCloudPage: state.config?.team?.cloudPage });
+    if (!cloudAdd || cloudAccountBridge()) return;
+    openCloudOnWeb(cloudAdd, { cloudHome: config?.cloudHome === true, teamCloudPage: config?.team?.cloudPage });
     dispatch({ type: "closeCloudAdd" });
-  }, [state.cloudAdd]);
+  }, [cloudAdd]);
   const [localVmWorkspaceBotId, setLocalVmWorkspaceBotId] = useState<string | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const previousViewRef = useRef(state.activeView);
+  const previousViewRef = useRef(activeView);
   const freshPending = useRef(new Set<string>());
   const calendarOriginRef = useRef<"chat" | "team-map" | "web-panel">("chat");
-  const loading = loadingLine({ connected: state.connected, hydrated: state.hydrated === true, developer: import.meta.env.DEV });
-  const group = state.groups.find((g) => g.id === state.selectedId);
-  const bot = group ? undefined : (state.bots.find((b) => b.id === state.selectedId) ?? state.bots[0]);
-  const chatBot = useMemo(() => bot && newChatBot(bot, state.newChat), [bot, state.newChat]);
+  const loading = loadingLine({ connected, hydrated: hydrated === true, developer: import.meta.env.DEV });
+  const group = groups.find((g) => g.id === selectedId);
+  const bot = group ? undefined : (bots.find((b) => b.id === selectedId) ?? bots[0]);
+  const chatBot = useMemo(() => bot && newChatBot(bot, newChat), [bot, newChat]);
   // A switch to a conversation still being read keeps the chat on screen until it lands (hooks/use-switch-hold).
   const drawnChat = usePrefetchedSwitch(chatBot);
-  useReadAhead(state);
-  const shownChat = useSwitchHold(state.activeView === "chat" ? drawnChat : undefined, (id) => state.bots.find((held) => held.id === id)) ?? drawnChat;
-  const { open: drawerOpen, show: openDrawer, hide: hideDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId: state.selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
-    view: state.activeView, pluginsOpen: state.pluginsOpen, settingsOpen: state.settingsOpen });
+  useReadAhead(store.state);
+  const shownChat = useSwitchHold(activeView === "chat" ? drawnChat : undefined, (id) => bots.find((held) => held.id === id)) ?? drawnChat;
+  const { open: drawerOpen, show: openDrawer, hide: hideDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
+    view: activeView, pluginsOpen, settingsOpen });
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
   const notificationFeed = useNotificationFeed() && !remoteClient;
   const advanced = useAdvancedMode(), skillBurger = useFeature("skillBurger"), roomFeed = useRoomFeed(group);
   // A thread opened from a room's feed sits beside it while both fit, and takes the feed's place when they don't.
-  const feedThreadFull = useFeedThreadFull(group && roomFeed && sidebarInline && state.forkPanel?.kind === "group" && state.forkPanel.ownerId === group.id ? state.forkPanel.threadId : null);
-  const roomPanelOpen = useRoomPanelShown({ group, state, simple: !advanced && !remoteClient });
+  const feedThreadFull = useFeedThreadFull(group && roomFeed && sidebarInline && forkPanel?.kind === "group" && forkPanel.ownerId === group.id ? forkPanel.threadId : null);
+  const roomPanelOpen = useRoomPanelShown({ group, state: { selectedId, activeView, settingsOpen }, simple: !advanced && !remoteClient });
   const sidePanels: OpenSidePanels = {
-    simple: !advanced, remoteClient, bot: Boolean(bot) && state.settingsOpen, room: roomPanelOpen, inbox: inboxShown, inboxWide: inboxPanel.wide === true,
-    notifications: notificationFeed && state.notificationsOpen,
-    wide: (Boolean(bot) && (state.computerOpen || state.inspectorOpen || state.activityOpen)) || Boolean(state.forkPanel),
+    simple: !advanced, remoteClient, bot: Boolean(bot) && settingsOpen, room: roomPanelOpen, inbox: inboxShown, inboxWide: inboxPanel.wide === true,
+    notifications: notificationFeed && notificationsOpen,
+    wide: (Boolean(bot) && (computerOpen || inspectorOpen || activityOpen)) || Boolean(forkPanel),
   };
   const panelOpen = anySidePanel(sidePanels);
   // On a phone, back closes the open list or side panel, and from a chat picked in the list goes back to the list.
   const phoneLayout = useMediaQuery(PHONE_LAYOUT, false);
-  const calendarFocus = state.activeView === "routines" && state.routinesFocus.view === "calendar";
+  const sidebarDensity = useSidebarDensity();
+  const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
   const appPreview = useAppPreview();
   const filePreview = useFilePreview();
-  const preview = state.activeView === "chat" && (appPreview !== null || filePreview !== null);
-  const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: state.pluginsOpen, drawerSteps: drawerBackSteps };
+  const preview = activeView === "chat" && (appPreview !== null || filePreview !== null);
+  const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: pluginsOpen, drawerSteps: drawerBackSteps };
   usePhoneBack(phoneLayout, phoneBackSteps(backPlace), () => {
     const step = phoneBackStep(backPlace);
-    if (step === "calendar") return dispatch({ type: "showRoutines", view: "list", botId: state.routinesFocus.botId });
+    if (step === "calendar") return dispatch({ type: "showRoutines", view: "list", botId: routinesFocus.botId });
     if (step === "apps-page") dispatch({ type: "togglePlugins", open: false });
     if (step !== "panels") return drawerBack();
     closeSidePanels(dispatch);
@@ -228,26 +266,26 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const notificationTray = notificationFeed && !calendarFocus;
 
   // Only engines truly absent, never status checks that could not finish on a busy machine (onboarding.ts).
-  const noEngines = noEnginesDue(state);
-  const cloudSignIn = cloudSignInDue(viewer, state, (instance) => engineReady(instance) || instance.snapshot.busy === true || (workedEarlier(instance) && instance.snapshot.authenticated !== false));
+  const noEngines = noEnginesDue({ connected, instances });
+  const cloudSignIn = cloudSignInDue(viewer, { connected, instances }, (instance) => engineReady(instance) || instance.snapshot.busy === true || (workedEarlier(instance) && instance.snapshot.authenticated !== false));
   const cloudIntent = useCloudIntent();
   const cloudAsk = cloudIntentShown(cloudIntentDue({
-    viewer, connected: state.connected, enginesKnown: state.instances.length > 0,
-    onboarding: state.config?.onboarding, reopened: false,
+    viewer, connected, enginesKnown: instances.length > 0,
+    onboarding: config?.onboarding, reopened: false,
   }), cloudIntent);
   const cloudJobWaiting = Boolean(viewer?.cloudHome && viewer.canSave && cloudIntent.pending);
   const welcome = useCloudWelcome();
-  const welcomeOnScreen = cloudWelcomeVisible({ viewer, connected: state.connected, enginesKnown: state.instances.length > 0, onboarding: state.config?.onboarding }, welcome)
-    && state.activeView === "chat" && !(!remoteClient && localVmWorkspaceBotId);
+  const welcomeOnScreen = cloudWelcomeVisible({ viewer, connected, enginesKnown: instances.length > 0, onboarding: config?.onboarding }, welcome)
+    && activeView === "chat" && !(!remoteClient && localVmWorkspaceBotId);
   const firstRun = cloudFirstRun({ welcome: welcomeOnScreen, intent: cloudAsk, signIn: cloudSignIn || cloudJobWaiting });
-  const team = state.config?.team ?? null;
+  const team = config?.team ?? null;
   const invited = invitedToTeam(viewer);
   const teamWelcomeRecord = useTeamWelcomeRecord(team && invited ? team.id : null);
-  const teamWelcomeOn = teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && state.activeView === "chat";
+  const teamWelcomeOn = teamWelcomeDue({ team, invited, record: teamWelcomeRecord }) && activeView === "chat";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || state.shortcutsOpen) return;
+      if (e.defaultPrevented || e.isComposing || shortcutsOpen) return;
       if (shouldOpenKeyboardShortcuts(e)) {
         e.preventDefault();
         dispatch({ type: "toggleShortcuts", open: true });
@@ -262,13 +300,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
 
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
-      const bots = shortcutBots(state.bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
+      const visibleBots = shortcutBots(bots.filter((b) => !b.hidden), shownBotIds(document.querySelector("[data-sidebar-root]")));
       const step = e.shiftKey ? botCycleStep(e) : null;
       const newThreadKey = e.key.toLowerCase() === "t" && !e.shiftKey && !e.altKey;
       if (isStartFreshShortcut(e)) {
-        const selected = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
+        const selected = bots.find((candidate) => candidate.id === selectedId && !candidate.hidden);
         if (
-          !e.repeat && selected && chatBot && state.activeView === "chat"
+          !e.repeat && selected && chatBot && activeView === "chat"
           && selected.yourAccess !== "view" && !chatBot.switchingTo && startFreshRefusal(chatBot) === null
           && !freshPending.current.has(selected.id)
         ) {
@@ -286,19 +324,19 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       if ((e.key.toLowerCase() === "n" || newThreadKey) && !e.altKey) {
         e.preventDefault();
         if (e.shiftKey || newThreadKey) {
-          const selected = state.bots.find((bot) => bot.id === state.selectedId && !bot.hidden);
+          const selected = bots.find((candidate) => candidate.id === selectedId && !candidate.hidden);
           if (!e.repeat && selected && selected.yourAccess !== "view") dispatch({ type: "newTask", botId: selected.id });
         } else {
           dispatch({ type: "newBot" });
         }
       } else if (/^[1-9]$/.test(e.key)) {
-        const target = bots[Number(e.key) - 1];
+        const target = visibleBots[Number(e.key) - 1];
         if (target) {
           e.preventDefault();
           openBot(dispatch, target, showThreads);
         }
       } else if (step !== null) {
-        const next = nextShortcutBot(bots, state.selectedId, step);
+        const next = nextShortcutBot(visibleBots, selectedId, step);
         if (next) {
           e.preventDefault();
           openBot(dispatch, next, showThreads);
@@ -307,7 +345,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.bots, state.selectedId, state.activeView, state.shortcutsOpen, chatBot, showThreads, dispatch]);
+  }, [bots, selectedId, activeView, shortcutsOpen, chatBot, showThreads, dispatch]);
 
   useThreadCycleKeys();
   useReadShownChatOnFocus();
@@ -317,28 +355,28 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   }, [unreadCount]);
 
   useEffect(() => {
-    if (!state.connected) return;
+    if (!connected) return;
     void preloadConnectedApps(false, true).catch(() => {}); // a background read: a reconnect is nobody using a Cloud home
-  }, [state.connected]);
+  }, [connected]);
   useUsageSnapshot();
 
   useEffect(() => preloadScreens(), []);
 
   useEffect(() => {
-    if (state.activeView === "routines" && previousViewRef.current !== "routines") {
+    if (activeView === "routines" && previousViewRef.current !== "routines") {
       calendarOriginRef.current = previousViewRef.current === "team-map" || previousViewRef.current === "web-panel" ? previousViewRef.current : "chat";
     }
-    previousViewRef.current = state.activeView;
-  }, [state.activeView]);
+    previousViewRef.current = activeView;
+  }, [activeView]);
 
   useEffect(() => {
     if (
       localVmWorkspaceBotId &&
-      (state.activeView !== "chat" || state.selectedId !== localVmWorkspaceBotId)
+      (activeView !== "chat" || selectedId !== localVmWorkspaceBotId)
     ) {
       setLocalVmWorkspaceBotId(null);
     }
-  }, [localVmWorkspaceBotId, state.activeView, state.selectedId]);
+  }, [localVmWorkspaceBotId, activeView, selectedId]);
 
   const openLocalVmWorkspace = (botId: string) => {
     dispatch({ type: "toggleComputer", open: false });
@@ -356,12 +394,12 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       dispatch({ type: "showTeamMap" });
       return;
     }
-    if (calendarOriginRef.current === "web-panel" && state.webPanelId) {
-      dispatch({ type: "showWebPanel", id: state.webPanelId });
+    if (calendarOriginRef.current === "web-panel" && webPanelId) {
+      dispatch({ type: "showWebPanel", id: webPanelId });
       return;
     }
-    dispatch({ type: "select", id: state.selectedId });
-  }, [dispatch, state.selectedId, state.webPanelId]);
+    dispatch({ type: "select", id: selectedId });
+  }, [dispatch, selectedId, webPanelId]);
   const openCalendarRoom = useCallback((id: string) => {
     dispatch({ type: "select", id });
   }, [dispatch]);
@@ -369,12 +407,12 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const nativeViewOverlayOpen =
     drawerOpen ||
     paletteOpen ||
-    state.settingsOpen ||
-    state.computerOpen ||
-    state.inspectorOpen ||
-    state.activityOpen ||
-    state.appSettingsOpen ||
-    state.pluginsOpen;
+    settingsOpen ||
+    computerOpen ||
+    inspectorOpen ||
+    activityOpen ||
+    appSettingsOpen ||
+    pluginsOpen;
 
   useEffect(() => {
     return window.ogb?.onOpenAppSettings?.(section => dispatch(section === "phone" ? phonePairingSettingsAction() : (section === "cloud-add" || section === "cloud-add-howto") && window.ogb?.cloudAccount && !remoteClient
@@ -411,18 +449,19 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const framed = windowFramed(capabilities);
   // The sidebar is on screen, so its update button is too. In Simple that button is the one; the top bar leaves its own out.
   const sidebarShown = !calendarFocus && (sidebarInline || drawerOpen);
+  const railInSidebar = sidebarShown && sidebarCorner({ framed, advanced, phone: phoneLayout, icons: collapseSidebar || sidebarDensity === "icons" });
   const strips = <>
     <UpdateBanner sidebarIndicator={framed || sidebarShown} />
     <CloudAsleepStrip />
-    <LiveConnectionStrip connected={state.connected} hydrated={state.hydrated === true} />
-    <CloudSendStrip cloudHome={state.config?.cloudHome === true} />
+    <LiveConnectionStrip connected={connected} hydrated={hydrated === true} />
+    <CloudSendStrip cloudHome={config?.cloudHome === true} />
     <HomeLine />
     <LazyAppNotices quiet={paletteOpen || drawerOpen || Boolean(localVmWorkspaceBotId)} viewer={viewer} />
     <CliLoginCard />
   </>;
   return (
     <div data-look="app" className={cn("flex h-full flex-col", framed && "bg-frame")} onClickCapture={drawerOpen ? noteDrawerAction : undefined} onKeyDownCapture={drawerOpen ? noteDrawerAction : undefined}>
-      <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} />
+      <WindowFrameBar notifications={notificationTray} sidebarUpdate={!advanced && sidebarShown} railInSidebar={railInSidebar} />
       <BotLimitPopup />
       <LazyConversationShareDialogs />
       <LazyPublishTemplateHost />
@@ -462,21 +501,21 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
-      {state.activeView === "team-map" ? (
+      {activeView === "team-map" ? (
         <TeamMapPage />
-      ) : state.activeView === "files" ? (
+      ) : activeView === "files" ? (
         <FilesView />
-      ) : state.activeView === "web-panel" ? (
+      ) : activeView === "web-panel" ? (
         <WebPanelPage />
-      ) : state.activeView === "skill-burgers" && skillBurger ? (
+      ) : activeView === "skill-burgers" && skillBurger ? (
         <SkillBurgersPage />
-      ) : state.activeView === "published-apps" ? (
+      ) : activeView === "published-apps" ? (
         <PublishedAppsPage />
-      ) : state.activeView === "announcements" ? (
+      ) : activeView === "announcements" ? (
         <AnnouncementsPage />
-      ) : state.activeView === "team-files" && state.config?.team ? (
+      ) : activeView === "team-files" && config?.team ? (
         <TeamFilesPage />
-      ) : state.activeView === "routines" ? (
+      ) : activeView === "routines" ? (
         <TriggersPage onBack={closeCalendar} onOpenRoom={openCalendarRoom} />
       ) : !remoteClient && localVmWorkspaceBotId ? (
         <LocalVmWorkspace
@@ -504,7 +543,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       ) : (
         <main data-app-loading={loading.text} className="relative flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-3 bg-app text-ink-secondary">
           <WindowDragStrip />
-          <div className="w-full max-w-md"><ChatNotice notice={state.notice} /></div>
+          <div className="w-full max-w-md"><ChatNotice notice={notice} /></div>
           {loading.busy && <Loader2 size={20} className="animate-spin" />}
           <div className="text-[14px]">{t(loading.text)}</div>
           {loading.command && (
@@ -515,12 +554,12 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         </main>
       )}
       {/* Sibling panels need distinct keys: two keyed `bot.id` collide in React's keyed reconciliation. */}
-      <PlaceChatKeeper />{(state.settingsOpen || state.computerOpen) && bot && isPlaceId(bot.id) && <PlacedBotPanel key={`placed:${bot.id}`} bot={bot} />}{state.settingsOpen && bot && !isPlaceId(bot.id) && (
+      <PlaceChatKeeper />{(settingsOpen || computerOpen) && bot && isPlaceId(bot.id) && <PlacedBotPanel key={`placed:${bot.id}`} bot={bot} />}{settingsOpen && bot && !isPlaceId(bot.id) && (
         remoteClient
-          ? <RemoteAgentSettingsPanel bot={bot} overlay={state.computerOpen && !twoSidePanelsFit} />
-          : <BotSettingsDialog key="settings" bot={bot} overlay={((state.inspectorOpen || state.computerOpen || (notificationFeed && state.notificationsOpen)) && !twoSidePanelsFit) || botPanelFloats(sidePanels, sidebarAndBotPanelFit)} />
+          ? <RemoteAgentSettingsPanel bot={bot} overlay={computerOpen && !twoSidePanelsFit} />
+          : <BotSettingsDialog key="settings" bot={bot} overlay={((inspectorOpen || computerOpen || (notificationFeed && notificationsOpen)) && !twoSidePanelsFit) || botPanelFloats(sidePanels, sidebarAndBotPanelFit)} />
       )}
-      {state.computerOpen && bot && !isPlaceId(bot.id) && (
+      {computerOpen && bot && !isPlaceId(bot.id) && (
         remoteClient ? (
           <RemoteDesktopPanel key={`computer:${bot.id}`} bot={bot} />
         ) : (
@@ -533,27 +572,27 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       )}
       <AppPreviewPanel />
       <FilePreviewPanel threadId={group?.threadId ?? bot?.threadId} />
-      {state.forkPanel && sidebarInline && !feedThreadFull && <ForkPanel />}
-      {!state.forkPanel && roomPanelOpen && group && (
-        <RoomPanel key={`room:${group.id}`} group={group} overlay={notificationFeed && state.notificationsOpen && !twoSidePanelsFit} />
+      {forkPanel && sidebarInline && !feedThreadFull && <ForkPanel />}
+      {!forkPanel && roomPanelOpen && group && (
+        <RoomPanel key={`room:${group.id}`} group={group} overlay={notificationFeed && notificationsOpen && !twoSidePanelsFit} />
       )}
-      {!remoteClient && !state.forkPanel && state.inspectorOpen && bot && !isPlaceId(bot.id) && <InspectorPanel key={bot.threadId} bot={bot} />}
-      {!remoteClient && state.activityOpen && bot && !isPlaceId(bot.id) && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
+      {!remoteClient && !forkPanel && inspectorOpen && bot && !isPlaceId(bot.id) && <InspectorPanel key={bot.threadId} bot={bot} />}
+      {!remoteClient && activityOpen && bot && !isPlaceId(bot.id) && <ActivityPanel key={`activity:${bot.id}`} bot={bot} />}
       {inboxShown && <InboxPanel />}
-      {notificationTray && state.notificationsOpen && <NotificationsPanel />}
+      {notificationTray && notificationsOpen && <NotificationsPanel />}
       {notificationTray && !framed && <NotificationRail />}
       </div>
       </div>
-      {state.appSettingsOpen && <SettingsModal />}
+      {appSettingsOpen && <SettingsModal />}
       {cloudAddOpened.current && <CloudAddDialog />}
       <CloudHowTo />
       <CloudSetup viewer={viewer} welcomeShown={welcomeOnScreen} />
       <WelcomeKeeper viewer={viewer} />
-      {state.pluginsOpen && (team && viewer?.canSave === false ? <MemberApps /> : <PluginsPanel />)}
+      {pluginsOpen && (team && viewer?.canSave === false ? <MemberApps /> : <PluginsPanel />)}
       <AppGrantNotice />
-      {state.shortcutsOpen && (
+      {shortcutsOpen && (
         <KeyboardShortcutsModal
-          open={state.shortcutsOpen}
+          open={shortcutsOpen}
           onClose={() => dispatch({ type: "toggleShortcuts", open: false })}
         />
       )}
