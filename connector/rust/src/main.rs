@@ -81,6 +81,11 @@ fn write_config_0600(path: &Path, config: &ConnectorConfig) -> Result<(), String
             .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
         f.write_all(payload.as_bytes())
             .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        // `mode` applies only to a new file: one that was already there is narrowed too, since
+        // it now holds the secret.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("Failed to restrict {}: {e}", path.display()))?;
     }
     #[cfg(not(unix))]
     {
@@ -182,5 +187,33 @@ async fn shutdown_signal() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn narrows_an_existing_config_file_to_its_owner() {
+        let dir = env::temp_dir().join(format!("omb-connector-0600-{}", process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("network-connector.json");
+        fs::write(&path, "{}\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let config = ConnectorConfig {
+            cloud: "https://cloud.example".into(),
+            id: "nc_aaaaaaaaaaaa".into(),
+            secret: "fresh-secret".into(),
+            name: "Head office".into(),
+            allow: vec!["10.1.2.0/24:443".into()],
+        };
+        write_config_0600(&path, &config).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let saved = fs::read_to_string(&path).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(mode, 0o600);
+        assert!(saved.contains("fresh-secret"));
     }
 }

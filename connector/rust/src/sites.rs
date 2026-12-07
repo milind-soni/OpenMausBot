@@ -3,7 +3,13 @@
 //! Matches `shared/network-sites.ts` and `allowed()` in `scripts/network-connector.mjs`:
 //! a site is `host:port`, where `host` is a DNS name (`snipeit.corp`), a wildcard name
 //! (`*.corp.local`), an IPv4 address (`10.1.2.3`), or an IPv4 CIDR range (`10.1.2.0/24`, `/8`..`/32`).
+//!
+//! Security: an address is only ever its plain dotted-quad form. The system resolver reads other
+//! forms its own way (`10.1.010.3` is 10.1.8.3 to glibc, `0x0a.1.2.3` is 10.1.2.3), so a host
+//! written like a number in any other form matches nothing, and an address that matched is
+//! connected as the `Ipv4Addr` that was checked, never as the string the Cloud sent.
 
+use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -19,12 +25,33 @@ pub struct Target<'a> {
     pub port: u16,
 }
 
+/// Where an allowed connection goes: the checked address, or a listed name (connected by name).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    Address(Ipv4Addr),
+    Name(String),
+}
+
+impl fmt::Display for Destination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Destination::Address(address) => write!(f, "{address}"),
+            Destination::Name(name) => f.write_str(name),
+        }
+    }
+}
+
+/// Four decimal octets, each 0..=255 with no leading zero: the only way an address is written here.
 pub fn parse_ipv4_u32(value: &str) -> Option<u32> {
     let mut octets = [0u8; 4];
     let mut parts = value.split('.');
     for slot in &mut octets {
         let part = parts.next()?;
-        if part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+        if part.is_empty()
+            || part.len() > 3
+            || (part.len() > 1 && part.starts_with('0'))
+            || !part.bytes().all(|b| b.is_ascii_digit())
+        {
             return None;
         }
         let n: u16 = part.parse().ok()?;
@@ -37,6 +64,40 @@ pub fn parse_ipv4_u32(value: &str) -> Option<u32> {
         return None;
     }
     Some(u32::from_be_bytes(octets))
+}
+
+/// Whether a resolver may read `host` as a number: every label decimal (any zeros) or `0x` hex.
+fn looks_numeric(host: &str) -> bool {
+    host.split('.').all(|label| {
+        let hex = label
+            .strip_prefix("0x")
+            .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
+        hex || (!label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// A host a connection asks for, as it is matched and connected: lower case, one trailing dot
+/// dropped. An address only in its plain dotted-quad form; a host written like a number any
+/// other way, IPv6, or anything that can't be a name is `None`.
+pub fn network_host(raw: &str) -> Option<Destination> {
+    let lowered = raw.to_ascii_lowercase();
+    let host = lowered.strip_suffix('.').unwrap_or(&lowered);
+    let labels_ok = host.split('.').all(|label| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    });
+    if !labels_ok {
+        return None;
+    }
+    if let Some(address) = parse_ipv4_u32(host) {
+        return Some(Destination::Address(Ipv4Addr::from(address)));
+    }
+    if looks_numeric(host) {
+        return None;
+    }
+    Some(Destination::Name(host.to_owned()))
 }
 
 fn is_valid_dns_label(label: &str) -> bool {
@@ -65,16 +126,17 @@ fn is_valid_name(host: &str) -> bool {
     if !rest.split('.').all(is_valid_dns_label) {
         return false;
     }
-    // Matches `!/^\d+(?:\.\d+)*$/` in shared/network-sites.ts
-    let all_numeric = host
-        .split('.')
-        .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()));
-    !all_numeric
+    // A name a resolver would read as a number (decimal or hex labels) is not a name.
+    !looks_numeric(rest)
 }
 
 fn parse_cidr(host: &str) -> Option<(u32, u8)> {
     let (addr_str, bits_str) = host.split_once('/')?;
-    if bits_str.is_empty() || bits_str.len() > 2 || !bits_str.bytes().all(|b| b.is_ascii_digit()) {
+    if bits_str.is_empty()
+        || bits_str.len() > 2
+        || bits_str.starts_with('0')
+        || !bits_str.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let addr = parse_ipv4_u32(addr_str)?;
@@ -122,41 +184,36 @@ pub fn format_network_site(site: &NetworkSite) -> String {
     format!("{}:{}", site.host, site.port)
 }
 
-/// Whether `target` directly matches `site` without DNS resolution.
-pub fn site_matches(site: &NetworkSite, target: Target<'_>) -> bool {
-    if site.port != target.port {
-        return false;
+fn destination_matches(site: &NetworkSite, wanted: &Destination) -> bool {
+    match wanted {
+        Destination::Address(address) => {
+            let address = u32::from(*address);
+            if let Some((base, bits)) = parse_cidr(&site.host) {
+                let mask = u32::MAX << (32 - u32::from(bits));
+                return (address & mask) == (base & mask);
+            }
+            parse_ipv4_u32(&site.host) == Some(address)
+        }
+        Destination::Name(host) => {
+            if let Some(suffix) = site.host.strip_prefix('*') {
+                // site.host is "*.foo.local", suffix is ".foo.local"
+                return host.ends_with(suffix) && host.len() > suffix.len();
+            }
+            !site.host.contains('/') && *host == site.host
+        }
     }
-    let lowered = target.host.to_ascii_lowercase();
-    let host = lowered.strip_suffix('.').unwrap_or(&lowered);
-    if let Some(suffix) = site.host.strip_prefix('*') {
-        // site.host is "*.foo.local", suffix is ".foo.local"
-        return host.ends_with(suffix) && host.len() > suffix.len();
-    }
-    if let Some((base, bits)) = parse_cidr(&site.host) {
-        let Some(address) = parse_ipv4_u32(host) else {
-            return false;
-        };
-        let mask = if bits == 0 {
-            0u32
-        } else {
-            u32::MAX << (32 - bits)
-        };
-        return (address & mask) == (base & mask);
-    }
-    host == site.host
 }
 
-fn is_ip_literal(host: &str) -> bool {
-    let trimmed = host
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(host);
-    trimmed.parse::<IpAddr>().is_ok()
+/// Whether `target` directly matches `site` without DNS resolution.
+pub fn site_matches(site: &NetworkSite, target: Target<'_>) -> bool {
+    site.port == target.port
+        && network_host(target.host).is_some_and(|wanted| destination_matches(site, &wanted))
 }
 
 /// Resolves whether `target` may be connected under `allow`:
-/// - returns `Some(target.host)` for a direct match (name, wildcard, IPv4, or IPv4 inside CIDR),
+/// - a host written like a number in any form but the plain dotted quad is refused first, before
+///   anything is looked up,
+/// - a direct match gives the checked address, or the listed name (connected by name),
 /// - for a DNS name when CIDR ranges exist for `target.port`, resolves all addresses and returns
 ///   the first resolved IPv4 address iff every resolved address falls inside an allowed CIDR range,
 /// - otherwise returns `None`.
@@ -164,45 +221,47 @@ pub async fn allowed_with_resolver<F, Fut>(
     allow: &[NetworkSite],
     target: Target<'_>,
     resolve: F,
-) -> Option<String>
+) -> Option<Destination>
 where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Vec<IpAddr>>,
 {
-    if allow.iter().any(|site| site_matches(site, target)) {
-        return Some(target.host.to_owned());
+    let wanted = network_host(target.host)?;
+    if allow
+        .iter()
+        .any(|site| site.port == target.port && destination_matches(site, &wanted))
+    {
+        return Some(wanted);
     }
+    let Destination::Name(name) = wanted else {
+        return None;
+    };
     let ranges: Vec<&NetworkSite> = allow
         .iter()
         .filter(|site| site.host.contains('/') && site.port == target.port)
         .collect();
-    if ranges.is_empty() || is_ip_literal(target.host) {
+    if ranges.is_empty() {
         return None;
     }
-    let addresses = resolve(target.host.to_owned()).await;
-    if addresses.is_empty() {
-        return None;
+    let addresses = resolve(name).await;
+    let mut checked = Vec::with_capacity(addresses.len());
+    for address in &addresses {
+        let IpAddr::V4(v4) = address else {
+            return None;
+        };
+        let destination = Destination::Address(*v4);
+        if !ranges
+            .iter()
+            .any(|site| destination_matches(site, &destination))
+        {
+            return None;
+        }
+        checked.push(destination);
     }
-    let all_allowed = addresses.iter().all(|addr| {
-        let addr_str = addr.to_string();
-        ranges.iter().any(|site| {
-            site_matches(
-                site,
-                Target {
-                    host: &addr_str,
-                    port: target.port,
-                },
-            )
-        })
-    });
-    if all_allowed {
-        Some(addresses[0].to_string())
-    } else {
-        None
-    }
+    checked.into_iter().next()
 }
 
-pub async fn allowed(allow: &[NetworkSite], target: Target<'_>) -> Option<String> {
+pub async fn allowed(allow: &[NetworkSite], target: Target<'_>) -> Option<Destination> {
     let port = target.port;
     allowed_with_resolver(allow, target, move |host| async move {
         tokio::net::lookup_host((host.as_str(), port))
@@ -213,10 +272,18 @@ pub async fn allowed(allow: &[NetworkSite], target: Target<'_>) -> Option<String
     .await
 }
 
-/// Helper for tests and direct callers needing normalized IPv4 formatting.
-#[allow(dead_code)]
-pub fn ipv4_from_u32(v: u32) -> Ipv4Addr {
-    Ipv4Addr::from(v)
+/// A host the Cloud sent, safe to print: control and non-ASCII characters escaped, and never
+/// longer than a name.
+pub fn shown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().min(253));
+    for c in text.chars().take(253) {
+        if c == ' ' || c.is_ascii_graphic() {
+            out.push(c);
+        } else {
+            out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -357,7 +424,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(ok.as_deref(), Some("10.1.2.10"));
+        assert_eq!(ok, Some(Destination::Address(Ipv4Addr::new(10, 1, 2, 10))));
 
         // Any address outside CIDR (e.g. dual-homed public IP or IPv6) -> refused!
         let mixed = allowed_with_resolver(
@@ -403,5 +470,148 @@ mod tests {
         )
         .await;
         assert_eq!(lit, None);
+    }
+
+    const NOT_CANONICAL: &[&str] = &[
+        "10.10.010.5",
+        "127.0.010.1",
+        "010.10.10.5",
+        "0x0a.10.10.5",
+        "10.10.10.05",
+        "0xa0a0a05",
+        "168430085",
+        "10.10.10.5..",
+        "10.10.10.5 x",
+        "::1",
+    ];
+
+    #[test]
+    fn takes_an_address_only_in_its_plain_dotted_quad_form() {
+        for bad in [
+            "10.10.010.0/24:80",
+            "010.10.10.5:80",
+            "10.10.10.05:80",
+            "0x0a.10.10.5:80",
+            "*.0x0a.10:80",
+            "10.1.2.0/08:443",
+            "167772165:80",
+            "0x0a:80",
+        ] {
+            assert_eq!(parse_network_site(bad), None, "{bad}");
+        }
+        assert_eq!(
+            parse_network_site("0x0a.corp:80"),
+            Some(NetworkSite {
+                host: "0x0a.corp".into(),
+                port: 80
+            })
+        );
+        assert!(parse_network_site("0.0.0.0/8:80").is_some());
+    }
+
+    #[test]
+    fn matches_nothing_for_a_host_written_like_a_number_any_other_way() {
+        let sites: Vec<NetworkSite> = [
+            "10.10.10.0/24:80",
+            "127.0.10.0/24:80",
+            "10.10.10.5:80",
+            "*.corp:80",
+        ]
+        .iter()
+        .map(|raw| parse_network_site(raw).unwrap())
+        .collect();
+        for host in NOT_CANONICAL {
+            assert!(
+                !sites
+                    .iter()
+                    .any(|site| site_matches(site, Target { host, port: 80 })),
+                "{host}"
+            );
+            assert_eq!(network_host(host), None, "{host}");
+        }
+        assert_eq!(
+            network_host("10.10.10.5."),
+            Some(Destination::Address(Ipv4Addr::new(10, 10, 10, 5)))
+        );
+        assert_eq!(
+            network_host("SnipeIT.corp."),
+            Some(Destination::Name("snipeit.corp".into()))
+        );
+        for host in ["10.10.10.5", "10.10.10.5.", "10.10.10.200", "127.0.10.1"] {
+            assert!(
+                sites
+                    .iter()
+                    .any(|site| site_matches(site, Target { host, port: 80 })),
+                "{host}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_a_non_canonical_number_before_looking_anything_up() {
+        let allow: Vec<NetworkSite> = [
+            "10.10.10.0/24:80",
+            "127.0.10.0/24:80",
+            "10.10.10.5:80",
+            "*.corp:80",
+        ]
+        .iter()
+        .map(|raw| parse_network_site(raw).unwrap())
+        .collect();
+        for host in NOT_CANONICAL {
+            let got = allowed_with_resolver(&allow, Target { host, port: 80 }, |name| async move {
+                panic!("looked up {name}")
+            })
+            .await;
+            assert_eq!(got, None, "{host}");
+        }
+        let addr = |a, b, c, d| Some(Destination::Address(Ipv4Addr::new(a, b, c, d)));
+        let no_lookup = |name: String| async move { panic!("looked up {name}") };
+        assert_eq!(
+            allowed_with_resolver(
+                &allow,
+                Target {
+                    host: "10.10.10.5.",
+                    port: 80
+                },
+                no_lookup
+            )
+            .await,
+            addr(10, 10, 10, 5)
+        );
+        assert_eq!(
+            allowed_with_resolver(
+                &allow,
+                Target {
+                    host: "127.0.10.1",
+                    port: 80
+                },
+                no_lookup
+            )
+            .await,
+            addr(127, 0, 10, 1)
+        );
+        assert_eq!(
+            allowed_with_resolver(
+                &allow,
+                Target {
+                    host: "Help.Corp.",
+                    port: 80
+                },
+                no_lookup
+            )
+            .await,
+            Some(Destination::Name("help.corp".into()))
+        );
+    }
+
+    #[test]
+    fn shows_a_cloud_host_with_control_characters_escaped() {
+        assert_eq!(
+            shown("evil\n2026 open snipeit.corp:443"),
+            "evil\\u{a}2026 open snipeit.corp:443"
+        );
+        assert_eq!(shown("\u{1b}[31m"), "\\u{1b}[31m");
+        assert_eq!(shown(&"x".repeat(400)).len(), 253);
     }
 }
