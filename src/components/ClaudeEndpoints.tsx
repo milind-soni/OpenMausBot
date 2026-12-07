@@ -35,6 +35,7 @@ function EndpointForm({ instance, engine, onDone }: { instance?: InstanceInfo; e
   const dispatch = useStoreDispatch();
   const official = OFFICIAL[engine];
   const [draft, setDraft] = useState<Draft>(instance ? draftOf(instance) : EMPTY);
+  const [webSearchTouched, setWebSearchTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = (key: "name" | "url" | "token" | "model") => ({
@@ -49,7 +50,7 @@ function EndpointForm({ instance, engine, onDone }: { instance?: InstanceInfo; e
     if (saving || !ready) return;
     setSaving(true);
     setError(null);
-    const webSearch = engine !== "codex" ? undefined
+    const webSearch = engine !== "codex" || !webSearchTouched ? undefined
       : draft.webSearch ? (instance?.codexEndpoint?.webSearch === false ? null : undefined)
       : false;
     const body = {
@@ -102,7 +103,10 @@ function EndpointForm({ instance, engine, onDone }: { instance?: InstanceInfo; e
             type="checkbox"
             checked={draft.webSearch}
             disabled={saving}
-            onChange={(event) => setDraft((current) => ({ ...current, webSearch: event.target.checked }))}
+            onChange={(event) => {
+              setWebSearchTouched(true);
+              setDraft((current) => ({ ...current, webSearch: event.target.checked }));
+            }}
             aria-label={t("agentEndpoints.codexWebSearch")}
           />
           <span className="text-ink">

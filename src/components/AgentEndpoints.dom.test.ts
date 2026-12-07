@@ -55,6 +55,21 @@ it("saves OpenAI for Codex when the URL is left empty, without an OAuth step", a
   await click("Save");
   expect(fixture.posts).toEqual([{ path: "/api/instances/codex-endpoint", body: { displayName: "OpenAI", baseUrl: "https://api.openai.com/v1", token: "fixture-api-key" } }]);
 });
+it("sends webSearch only when the Codex checkbox was changed", async () => {
+  await act(async () => root.render(createElement(CodexEndpoints)));
+  await click("Add endpoint");
+  await input("Name", "No search");
+  await input("Token", "fixture-api-key");
+  const box = container.querySelector<HTMLInputElement>('input[aria-label="Allow Codex web search"]')!;
+  expect(box.checked).toBe(true);
+  await act(async () => { box.click(); });
+  expect(box.checked).toBe(false);
+  await click("Save");
+  expect(fixture.posts).toEqual([{
+    path: "/api/instances/codex-endpoint",
+    body: { displayName: "No search", baseUrl: "https://api.openai.com/v1", token: "fixture-api-key", webSearch: false },
+  }]);
+});
 it.each([
   { Component: ClaudeEndpoints, path: "/api/instances/claude-endpoint" },
   { Component: CodexEndpoints, path: "/api/instances/codex-endpoint" },
