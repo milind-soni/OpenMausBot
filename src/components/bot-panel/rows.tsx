@@ -345,7 +345,7 @@ export function TextRow({ value, placeholder, label, action, disabled, onChange,
   );
 }
 
-export const headerIconButtonCls = "flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink motion-reduce:transition-none";
+export const headerIconButtonCls = "flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-secondary transition-colors duration-[120ms] hover:bg-ink/[0.06] hover:text-ink active:bg-ink/[0.08] touch:size-10 motion-reduce:transition-none";
 
 export function PageHeader({ back, title, action, onBack }: { back: string; title: string; action?: ReactNode; onBack: () => void }) {
   const backTo = t("botPanel.backTo", { page: back });
@@ -357,11 +357,11 @@ export function PageHeader({ back, title, action, onBack }: { back: string; titl
         onClick={onBack}
         aria-label={backTo}
         title={backTo}
-        className="-ms-1.5 flex size-8 shrink-0 items-center justify-center rounded-lg text-ink transition-colors hover:bg-ink/[0.06] motion-reduce:transition-none"
+        className={cn(headerIconButtonCls, "-ms-1.5 text-ink")}
       >
         <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />
       </button>
-      <h3 className="min-w-0 flex-1 truncate text-[17px] font-semibold text-ink" title={title}>{title}</h3>
+      <h3 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em] text-ink" title={title}>{title}</h3>
       {action && <div className="-me-1.5 flex shrink-0 items-center gap-0.5">{action}</div>}
     </div>
   );
