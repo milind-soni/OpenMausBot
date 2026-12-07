@@ -53,8 +53,63 @@ export function isFileComment(item: PointedItem): item is FileComment {
   return "kind" in item && item.kind === "file";
 }
 
-const MARKUP_GAP = "(?:\\s|[*_`~#>|\\[\\]!+\\-]|\\d+[.)]|\\]\\([^)\\s]*\\))+";
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Security: a selection is matched by walking the text, never by a regular expression, so no file can make the
+ * match backtrack. These bound the work: the copies of the first word tried, and the run of space and markup allowed
+ * between two words. */
+const MATCH_STARTS_MAX = 2_000;
+const GAP_MAX = 64;
+const MARKS = new Set(["*", "_", "`", "~", "#", ">", "|", "[", "]", "!", "+", "-"]);
+const isSpace = (char: string | undefined) => char !== undefined && /\s/u.test(char);
+const isDigit = (char: string | undefined) => char !== undefined && char >= "0" && char <= "9";
+
+/** How many characters of Markdown markup or space start at `at`: one mark or space, a list number ("12."), or a link
+ * target ("](url)"); 0 when the text there is not markup. */
+function markupAt(text: string, at: number): number {
+  const char = text[at];
+  if (char === "]" && text[at + 1] === "(") {
+    let end = at + 2;
+    while (end < text.length && end - at <= GAP_MAX && text[end] !== ")" && !isSpace(text[end])) end += 1;
+    if (text[end] === ")") return end - at + 1;
+  }
+  if (isSpace(char) || (char !== undefined && MARKS.has(char))) return 1;
+  let end = at;
+  while (isDigit(text[end])) end += 1;
+  return end > at && (text[end] === "." || text[end] === ")") ? end - at + 1 : 0;
+}
+
+const spaceAt = (text: string, at: number) => (isSpace(text[at]) ? 1 : 0);
+
+export interface QuoteSpan { start: number; end: number }
+
+/** Every place, overlapping ones included, where `quote`'s words occur in order in `text` with only space, or with
+ * `markup` also Markdown marks, between them: at least one character of it when `markup`, any amount otherwise. */
+export function quoteSpans(text: string, quote: string, markup: boolean): QuoteSpan[] {
+  const words = quote.trim().split(/\s+/).filter(Boolean);
+  const first = words[0];
+  if (!first) return [];
+  const gapAt = markup ? markupAt : spaceAt;
+  const spans: QuoteSpan[] = [];
+  let tried = 0;
+  for (let start = text.indexOf(first); start !== -1 && tried < MATCH_STARTS_MAX; start = text.indexOf(first, start + 1), tried += 1) {
+    let at = start + first.length;
+    for (let index = 1; index < words.length && at !== -1; index += 1) {
+      const word = words[index]!;
+      let next = at;
+      let found = -1;
+      if (!markup && text.startsWith(word, next)) found = next;
+      while (found === -1 && next - at < GAP_MAX) {
+        const step = gapAt(text, next);
+        if (!step) break;
+        next += step;
+        if (text.startsWith(word, next)) found = next;
+      }
+      at = found === -1 ? -1 : found + word.length;
+    }
+    if (at !== -1) spans.push({ start, end: at });
+  }
+  return spans;
+}
+
 const letters = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
 
 function sharedEnd(a: string, b: string): number {
@@ -80,16 +135,11 @@ export interface QuoteMatch {
  * Among several matches the one whose surroundings agree best with `before` and `after` wins, then the one closest to
  * `near` (a source offset). null when it is gone. */
 export function locateQuote(source: string, quote: string, before: string, after: string, near = 0): QuoteMatch | null {
-  const words = quote.trim().split(/\s+/).filter(Boolean).slice(0, 400);
-  if (!words.length) return null;
-  const pattern = new RegExp(words.map(escape).join(MARKUP_GAP), "gu");
   const wantBefore = letters(before);
   const wantAfter = letters(after);
   let best: { start: number; end: number; score: number; distance: number } | null = null;
   let ambiguous = false;
-  for (const match of source.matchAll(pattern)) {
-    const start = match.index;
-    const end = start + match[0].length;
+  for (const { start, end } of quoteSpans(source, quote, true)) {
     const score = sharedEnd(letters(source.slice(Math.max(0, start - 4 * FILE_COMMENT_LIMITS.context), start)), wantBefore)
       + sharedStart(letters(source.slice(end, end + 4 * FILE_COMMENT_LIMITS.context)), wantAfter);
     const distance = Math.abs(start - near);
