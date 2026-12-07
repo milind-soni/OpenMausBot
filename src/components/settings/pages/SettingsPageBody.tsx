@@ -7,24 +7,29 @@ import { OverviewPage } from "./OverviewPage";
 type PageComponent = () => ReactNode;
 
 interface LazyPage {
-  /** The one component this page is drawn as, before and after its code arrives, so it never remounts on arrival. */
-  Page: () => ReactNode;
-  loaded: () => boolean;
+  /** The one component this page is drawn as, before and after its code arrives, so it never remounts on arrival.
+   * `onShown` is called when it mounts after having had to wait for its code. */
+  Page: (props: { onShown?: () => void }) => ReactNode;
   preload: () => Promise<void>;
 }
 
 function lazyPage(load: () => Promise<PageComponent>): LazyPage {
   let pending: Promise<PageComponent> | null = null;
   let resolved: PageComponent | null = null;
-  const start = () => (pending ??= load().then(
-    (component) => (resolved = component),
-    (error: unknown) => { pending = null; throw error; },
-  ));
-  function Page() {
+  let waited = false;
+  // A failed load stays failed, as React.lazy's does, so the error reaches a boundary instead of loading forever.
+  const start = () => (pending ??= load().then((component) => (resolved = component)));
+  function Page({ onShown }: { onShown?: () => void }) {
+    if (!resolved) waited = true;
     const Resolved = resolved ?? use(start());
+    useEffect(() => {
+      if (!waited) return;
+      waited = false;
+      onShown?.();
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on arrival
     return <Resolved />;
   }
-  return { Page, loaded: () => resolved !== null, preload: () => start().then(() => {}) };
+  return { Page, preload: () => start().then(() => {}) };
 }
 
 const LAZY_PAGES: Partial<Record<SettingsPageId, LazyPage>> = {
@@ -56,24 +61,15 @@ export function preloadSettingsPages(): Promise<void> {
   return Promise.all(Object.values(LAZY_PAGES).map((entry) => entry?.preload())).then(() => {});
 }
 
-/** Tells the window once a page it had to wait for is on screen, so a link into that page can land on its row. */
-function Shown({ onShown }: { onShown: () => void }) {
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
-  useEffect(() => { onShown(); }, []);
-  return null;
-}
-
 /** `onShown` is called when a page whose code was still loading arrives; a page already loaded draws at once and never calls it. */
 export function SettingsPageBody({ page, onShown }: { page: SettingsPageId; onShown?: () => void }) {
   const { place } = useSettingsShell();
   if (page === "overview") return <OverviewPage />;
   const entry = LAZY_PAGES[page];
   if (!entry) return null;
-  const waiting = !entry.loaded();
   return (
     <Suspense fallback={<><SettingsSkeletonCard place={place.name} /><SettingsSkeletonCard place={place.name} /></>}>
-      <entry.Page />
-      {waiting && onShown ? <Shown onShown={onShown} /> : null}
+      <entry.Page onShown={onShown} />
     </Suspense>
   );
 }

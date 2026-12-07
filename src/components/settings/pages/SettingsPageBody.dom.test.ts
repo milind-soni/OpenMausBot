@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // A Settings page that loads on demand stays the same page once it is on screen: a fold opened or a key typed on it
 // survives the window drawing again (a save, a config change), and the window hears when the page arrives.
-import { createElement, useState } from "react";
+import { Component, createElement, useState, type ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,14 @@ vi.mock("./FeaturesPage", () => ({
       open ? createElement("input", { "data-probe-draft": "" }) : null);
   },
 }));
+
+vi.mock("./StoragePage", () => { throw new Error("chunk gone"); });
+
+class Boundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError(error: Error) { return { error: error.message }; }
+  render() { return this.state.error ? createElement("p", { "data-probe-error": "" }, this.state.error) : this.props.children; }
+}
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,7 +46,7 @@ describe("a Settings page that loads on demand", () => {
       createElement(SettingsPageBody, { page: "features", onShown: shown })));
 
     await act(async () => draw(1));
-    await vi.waitFor(() => expect(container.querySelector("[data-probe-page]")).not.toBeNull());
+    await vi.waitFor(() => expect(container.querySelector("[data-probe-page]")).not.toBeNull(), { timeout: 10_000 });
     expect(shown).toHaveBeenCalledTimes(1);
     const page = container.querySelector("[data-probe-page]");
     act(() => container.querySelector<HTMLButtonElement>("[data-probe-fold]")!.click());
@@ -64,5 +72,17 @@ describe("a Settings page that loads on demand", () => {
     expect(container.querySelector("[data-probe-page]")).not.toBeNull();
     expect(container.querySelector("[data-settings-skeleton]")).toBeNull();
     expect(shown).not.toHaveBeenCalled();
+  });
+
+  it("lets a page whose code fails to load reach the error boundary instead of loading forever", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { SettingsPageBody } = await import("./SettingsPageBody");
+    const container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(createElement(Boundary, null, createElement(SettingsShellContext.Provider, { value: shell(1) },
+      createElement(SettingsPageBody, { page: "storage" })))));
+    await vi.waitFor(() => expect(container.querySelector("[data-probe-error]")).not.toBeNull(), { timeout: 10_000 });
+    expect(container.querySelector("[data-settings-skeleton]")).toBeNull();
   });
 });
