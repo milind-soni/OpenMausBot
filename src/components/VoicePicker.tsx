@@ -131,7 +131,7 @@ export function VoicePicker({
   const selected = listed ?? (lastSelected.current?.id === value ? lastSelected.current : undefined);
   const searching = query.trim() !== "";
   const { rows, mineStart, libraryStart } = voiceRows(voices, defaultLabel, searching);
-  const hasPreviews = rows.some((voice) => voice.previewUrl);
+  const hasPreviews = voices.some((voice) => voice.previewUrl);
   // The highlight follows a voice, not a slot: with none chosen by the keys or the pointer it rests on the top match
   // while searching, else on the current voice.
   const held = activeId === null ? -1 : rows.findIndex((voice) => voice.id === activeId);
