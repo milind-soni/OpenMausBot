@@ -278,6 +278,32 @@ describe("with every place in one list, another place's row of a bot that moved 
     expect(all("[data-placed-menu] [role=menuitem]").map((item) => item.textContent)).toEqual(["Open on My Cloud's page"]);
   });
 
+  it.each([false, true])("advanced %s: My Cloud's row of Ivy also lists the servers of the person's own, and this computer carries it there", async (advanced) => {
+    mode.advanced = advanced;
+    known.now = ON;
+    window.ogb = { placeMove, cloudSendPage, placesTogether } as never;
+    await render([...OWN, onCloud("ivy")]);
+    await click(q('[data-placed-actions="cloud:ivy"]'));
+    await click(q("[data-move-to-open]"));
+    expect(all("[data-placed-menu] [data-move-to], [data-move-to-sheet] [data-move-to]").map((row) => `${row.dataset.moveTo}${row.hasAttribute("disabled") ? " (dimmed)" : ""}: ${row.textContent}`))
+      .toEqual(["computer: This computerWhere you are", `${MINI.key}: Mac miniYour own server`, `${OLD.key} (dimmed): Old boxUpdate Old box to move bots here`]);
+    await click(q(`[data-move-to=${MINI.key}]`));
+    expect(placeMove.facts).toHaveBeenCalledWith("ivy", MINI.key);
+    expect(document.body.textContent).toContain("Move Ivy to Mac mini?");
+    expect(document.body.textContent).toContain("This computer carries it, so keep it awake until the move is done.");
+    await click([...document.body.querySelectorAll<HTMLElement>("button")].find((entry) => entry.textContent === "Move") ?? null);
+    expect(placeMove.start).toHaveBeenCalledWith("ivy", MINI.key);
+  });
+
+  it("while Ivy is carried to a server, its row on My Cloud says where to, and its menu cancels", async () => {
+    known.now = { ...ON, moves: [{ bot: { id: "ivy", name: "Ivy" }, to: MINI, from: { key: "cloud", name: "My Cloud" }, state: "moving", step: "copy", cancel: true, progress: { done: 1, total: 2 } }] };
+    window.ogb = { placeMove, cloudSendPage, placesTogether } as never;
+    await render([...OWN, onCloud("ivy")]);
+    expect(q('[data-sidebar-bot-row="cloud:ivy"] [data-row-move-text]')!.textContent).toBe("Moving to Mac mini… 50%");
+    await click(q('[data-placed-actions="cloud:ivy"]'));
+    expect(all("[data-placed-menu] [role=menuitem]").map((item) => item.textContent)).toEqual(["Open on My Cloud's page", "Cancel move"]);
+  });
+
   it("while Ivy comes, its row there says how far, and its menu cancels", async () => {
     known.now = { ...ON, moves: [{ bot: { id: "ivy", name: "Ivy" }, to: { key: "computer", name: "Work laptop" }, from: { key: "cloud", name: "My Cloud" }, state: "moving", step: "copy", cancel: true }] };
     window.ogb = { placeMove, cloudSendPage, placesTogether } as never;

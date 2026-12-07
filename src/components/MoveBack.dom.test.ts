@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ADVANCED_MODE_KEY } from "@/lib/interface-mode";
 import { resetPlaceMovesForTest, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveState, type PlaceMoveView } from "@/lib/place-move";
-import { backLines } from "./MoveBack";
+import { backLines, carriedLines } from "./MoveBack";
 import { MovedToMyCloudRow } from "./MoveToMyCloud";
 import { MovedToPlaceRows } from "./MoveToPlace";
 import { RowMoveNote } from "./MoveTo";
@@ -58,7 +58,7 @@ it.each([false, true])("advanced %s: a bot on a server has Move to this computer
   await click(q("[data-moved-row-actions]"));
   expect(all("[data-moved-row-menu] [role=menuitem]").map((item) => item.textContent)).toEqual(["Move to"]);
   await click(q("[data-move-to-open]"));
-  expect(all("[data-move-to]").map((item) => item.textContent)).toEqual(["This computerWhere you are"]);
+  expect(all("[data-move-to]").map((item) => item.textContent)).toEqual(["This computerWhere you are", "My CloudWorks when this computer is off"]);
   await click(q("[data-move-to=computer]"));
   expect(page.facts).toHaveBeenCalledWith("rover", "computer");
   expect(q("[data-moved-row-menu]")).toBeNull();
@@ -144,4 +144,70 @@ it("Simple keeps the two lines that matter most; with nothing special, both mode
   const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, ai: null, folder: null, webhooks: 0 };
   expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, false)).toEqual(["Sign-ins and connected apps stay on Mac mini."]);
   expect(backLines(null, { bot: "Rover", from: "My Cloud" }, true)).toEqual(["Sign-ins and connected apps stay on My Cloud."]);
+});
+
+const STUDIO = { key: "s1122aabb", name: "Studio" }, OLD = { key: "s99887766", name: "Old box" };
+
+it.each([false, true])("advanced %s: a bot on a server can be carried to My Cloud or another server of the person's own; the confirm says this computer carries it", async (on) => {
+  advanced(on);
+  state.now = { ...state.now, places: [{ ...MINI, state: "ready" }, { ...STUDIO, state: "ready" }, { ...OLD, state: "update" }],
+    sources: [{ ...MINI, state: "ready" }, { ...STUDIO, state: "ready" }, { ...OLD, state: "update" }, { ...CLOUD, state: "ready" }] };
+  state.facts = { bot: { id: "rover", name: "Rover" }, to: STUDIO, from: MINI, ai: { name: "Codex", kind: "codex" }, folder: null, webhooks: 1 };
+  await show(createElement(MovedToPlaceRows, { bots: [onMini("rover", "Rover")] as never }));
+  await click(q("[data-moved-row-actions]"));
+  await click(q("[data-move-to-open]"));
+  expect(all("[data-move-to]").map((item) => item.textContent)).toEqual(["This computerWhere you are", "My CloudWorks when this computer is off", "StudioYour own server", "Old boxUpdate Old box to move bots here"]);
+  expect(all("[data-move-to]").map((item) => (item as HTMLButtonElement).disabled)).toEqual([false, false, false, true]);
+  await click(q(`[data-move-to=${STUDIO.key}]`));
+  expect(page.facts).toHaveBeenCalledWith("rover", STUDIO.key);
+  expect(document.body.textContent).toContain("Move Rover to Studio?");
+  expect(q("[data-move-carried-confirm]")!.textContent).toContain("Rover moves with its chats, memory, files and routines, and works on Studio from then on.");
+  const lines = all("[data-move-back-line]").map((line) => line.textContent);
+  expect(lines, on ? "Advanced lists every line that applies" : "Simple shows the one that matters most, and who carries it").toEqual(on
+    ? ["Codex isn't signed in on Studio, so Rover will ask you to choose an AI there.", "Its webhooks stay off on Studio until you turn them on.", "Sign-ins and connected apps stay on Mac mini.",
+      "This computer carries it, so keep it awake until the move is done."]
+    : ["Codex isn't signed in on Studio, so Rover will ask you to choose an AI there.", "This computer carries it, so keep it awake until the move is done."]);
+  await click(button("Move"));
+  expect(page.start).toHaveBeenCalledWith("rover", STUDIO.key);
+  expect(q("[data-move-carried-confirm]")).toBeNull();
+});
+
+it.each([false, true])("advanced %s: a bot on My Cloud can go to a server of the person's own, never to My Cloud again; a refusal stays in the confirm", async (on) => {
+  advanced(on);
+  state.facts = { bot: { id: "ada", name: "Ada" }, to: MINI, from: CLOUD, ai: null, folder: null, webhooks: 0 };
+  page.start.mockRejectedValueOnce(new Error("Error invoking remote method 'place-move:start': Error: Mac mini has other people on it, so bots don't move there."));
+  await show(createElement(MovedToMyCloudRow, { bots: [onCloud("ada", "Ada")] as never }));
+  await click(q("[data-moved-row-actions]"));
+  await click(q("[data-move-to-open]"));
+  expect(all("[data-move-to]").map((item) => item.getAttribute("data-move-to"))).toEqual(["computer", MINI.key]);
+  await click(q(`[data-move-to=${MINI.key}]`));
+  expect(document.body.textContent).toContain("Move Ada to Mac mini?");
+  expect(all("[data-move-back-line]").map((line) => line.textContent)).toEqual(["Sign-ins and connected apps stay on My Cloud.", "This computer carries it, so keep it awake until the move is done."]);
+  await click(button("Move"));
+  expect(q("[role=alert]")!.textContent).toBe("Mac mini has other people on it, so bots don't move there.");
+});
+
+it("while a bot is carried on, its row says where to and how far, its menu cancels, and a failure says it still works where it was", async () => {
+  state.now = { ...state.now, places: [{ ...MINI, state: "ready" }, { ...STUDIO, state: "ready" }], sources: [{ ...MINI, state: "ready" }, { ...STUDIO, state: "ready" }] };
+  const carried: PlaceMoveView = { bot: { id: "rover", name: "Rover" }, to: STUDIO, from: MINI, state: "moving", step: "copy", cancel: true, progress: { done: 3, total: 4 } };
+  state.now = { ...state.now, moves: [carried] };
+  await show(createElement(MovedToPlaceRows, { bots: [onMini("rover", "Rover")] as never }));
+  expect(q("[data-moved-row-text]")!.textContent).toBe("Moving Rover to Studio… 75%");
+  await click(q("[data-moved-row-actions]"));
+  expect(all("[data-moved-row-menu] [role=menuitem]").map((item) => item.textContent)).toEqual(["Cancel move"]);
+  await click(q("[data-move-action=cancel]"));
+  expect(page.cancel).toHaveBeenCalledWith("rover");
+  state.now = { ...state.now, moves: [{ ...carried, state: "failed", progress: undefined }] };
+  await show(createElement(MovedToPlaceRows, { bots: [onMini("rover", "Rover")] as never }));
+  expect(q("[data-row-move-line]")!.textContent).toBe("Rover couldn't move to Studio yet. It's still working on Mac mini.");
+  state.now = { ...state.now, moves: [{ ...carried, state: "done", step: "done", cancel: false, progress: undefined }] };
+  await show(createElement(Notes));
+  expect(q("[data-row-move-line]"), "the row it leaves says where it lives: nothing waits to be closed").toBeNull();
+});
+
+it("the confirm of a bot carried on always says this computer carries it, in both modes", () => {
+  const names = { bot: "Rover", place: "My Cloud", from: "Mac mini" };
+  const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: CLOUD, from: MINI, ai: null, folder: null, webhooks: 3 };
+  expect(carriedLines(facts, names, true, false)).toEqual(["Sign-ins and connected apps stay on Mac mini.", "This computer carries it, so keep it awake until the move is done."]);
+  expect(carriedLines(null, names, true, true), "webhooks come on at My Cloud: nothing to say of them").toEqual(["Sign-ins and connected apps stay on Mac mini.", "This computer carries it, so keep it awake until the move is done."]);
 });
