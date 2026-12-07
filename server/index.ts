@@ -12272,7 +12272,7 @@ const liveCalls = new LiveCallController({
       via: "call",
       callId,
       personPresent: true, admin: runActor(auth).admin, ...(handEdits ? { app: { context: handEdits.block } } : {}),
-    }); handEdits?.deliver();
+    }); if (!("stopped" in receipt)) handEdits?.deliver();
     if ("queued" in receipt) return { kind: "queued", queueId: receipt.queueId };
     return { kind: receipt.steered ? "steered" : "started", messageId: receipt.message.id };
   },
