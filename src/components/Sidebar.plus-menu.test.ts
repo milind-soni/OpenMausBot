@@ -103,7 +103,7 @@ describe("the sidebar's + menu with a long bot name (simple mode)", () => {
 
   it("keeps the right-anchored menu no wider than the sidebar, so it can't run off the left edge", () => {
     const menu = withLongBot().find((node) => node.props.role === "menu")!;
-    expect(menu.props.className).toContain("right-0");
+    expect(menu.props.className).toContain("end-0");
     expect(menu.props.className).toContain("md:max-w-[calc(min(var(--sidebar-width),var(--sidebar-max))_-_48px)]");
     // Below md the sidebar fills the window, so the menu is capped by the window instead.
     expect(menu.props.className).toMatch(/(^|\s)max-w-\[calc\(100vw_-_48px\)\]/);

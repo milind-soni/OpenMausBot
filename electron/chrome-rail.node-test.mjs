@@ -5,7 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 import { THEME_COLOR_ROLES } from "../shared/theme-tokens.ts";
-import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, createChromeRail, readLook } from "./chrome-rail.mjs";
+import { CHROME_RAIL_PATH, CHROME_RAIL_WIDTH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, RAIL_STRIP_MAX_BOTTOM, RAIL_STRIP_MAX_HEIGHT, createChromeRail, readLook, readStrip, stripAt } from "./chrome-rail.mjs";
 import { TRAFFIC_LIGHTS } from "./window-chrome.mjs";
 
 const RAIL = "http://127.0.0.1:8799/rail";
@@ -68,6 +68,41 @@ test("two places or more: the rail's own page in a view at the window's left edg
   w.win.emit("resize");
   assert.deepEqual(view.bounds, { x: 0, y: 0, width: CHROME_RAIL_WIDTH, height: 700 }, "the rail follows the window's height");
   assert.equal(w.rail.shown(), true);
+});
+
+test("on its side: the page beside leaves room in its top bar, the view sits there and the page has its whole width, until its next document", async () => {
+  const w = world({ hidden: true });
+  w.rail.attach(w.win);
+  w.ask("rail:offer");
+  assert.equal(w.rail.shown(), false, "the person hid the rail at the left edge");
+  w.win.webContents.getZoomFactor = () => 1.25;
+  w.ask("rail:top", { x: 80, width: 400, height: 28 });
+  const [view] = w.made, strips = () => view.webContents.sent.filter(([channel]) => channel === "rail:strip").map(([, value]) => value);
+  assert.equal(w.rail.shown(), true, "tabs have no button that hides them");
+  assert.deepEqual(view.bounds, { x: 100, y: 0, width: 500, height: 35 }, "the room in the window's own points, at the page's zoom");
+  assert.equal(w.page.told.at(-1), 0, "nothing stands beside the page");
+  assert.deepEqual(strips().at(-1), { x: 100, y: 0, width: 500, height: 35 }, "the rail's page hears where it sits");
+  w.win.size = [400, 900];
+  w.win.emit("resize");
+  assert.deepEqual(view.bounds, { x: 100, y: 0, width: 300, height: 35 }, "never past the window's edge");
+  w.rail.expand(true);
+  assert.deepEqual(view.bounds, { x: 0, y: 0, width: 400, height: 900 }, "a sheet still covers the window");
+  w.rail.expand(false);
+  assert.deepEqual(view.bounds, { x: 100, y: 0, width: 300, height: 35 });
+  w.ask("rail:top", { x: 8, y: 32, width: 200, height: 24 });
+  assert.deepEqual(view.bounds, { x: 10, y: 40, width: 250, height: 30 }, "a row under the top bar: the sidebar's first");
+  w.ask("rail:top", { x: 80, width: 400, height: 28 });
+  for (const room of [{ x: 0, y: RAIL_STRIP_MAX_BOTTOM - 19, width: 10, height: 20 }, { x: 0, y: -1, width: 10, height: 20 }, { x: 0, y: "0", width: 10, height: 20 }, { x: 0, width: 400, height: RAIL_STRIP_MAX_HEIGHT + 1 }, { x: -1, width: 10, height: 20 }, { x: 0, width: 0, height: 20 }, { x: "0", width: 10, height: 20 }, "top", null]) {
+    assert.equal(readStrip(room), null, "only a thin strip at the top: never a cover for the page");
+  }
+  assert.throws(() => w.handlers.get("rail:top")({ sender: view.webContents, senderFrame: view.webContents.mainFrame }, { x: 0, width: 10, height: 20 }), /only available to the page beside/);
+  w.page.emit("did-navigate");
+  assert.equal(strips().at(-1), null, "the next document has to ask again");
+  assert.equal(w.rail.shown(), false, "and until it does the rail is as the person left it");
+  w.ask("rail:top", { x: 80, width: 400, height: 28 });
+  w.ask("rail:top", null);
+  assert.equal(w.rail.shown(), false);
+  assert.equal(strips().at(-1), null);
 });
 
 test("a sheet of the rail's covers the whole window until it closes; only the rail's page may ask", async () => {
@@ -180,10 +215,13 @@ test("the rail's foot: only the rail's own page asks the page beside to open one
   assert.deepEqual(said(), [null, false, true], "the page beside answers (it can open them); only a real true lights the dot");
   view.webContents.emit("did-finish-load");
   assert.deepEqual(said().at(-1), true, "a rail's page that loads again hears it too");
+  w.ask("rail:unread", null);
+  assert.deepEqual(said().at(-1), null, "a page that shows the foot's buttons itself takes its word back");
+  w.ask("rail:unread", true);
   w.page.emit("did-navigate");
   assert.deepEqual(said().at(-1), null, "the next document has to say again: an older Cloud's page never does");
   w.page.emit("did-navigate");
-  assert.equal(said().length, 5, "said once, not again for each document that stays quiet");
+  assert.equal(said().length, 7, "said once, not again for each document that stays quiet");
 });
 
 test("Switch to This computer: only the page beside the rail may ask, and main gets a settings page's plain name or nothing", () => {
@@ -419,7 +457,7 @@ test("the rail's own page keeps its size at any zoom of this app's page (Chromiu
 
 test("every page beside the rail, from any server, gets the button's bridge, learns only whether there is a rail to hide, and says when it draws the frame; the rail's own channels stay this app's", async () => {
   const remote = pageWithPreload("https://bots.example.test", "/", (channel) => (channel === "rail:offer" ? { available: "yes", hidden: 1, places: [{ id: "home" }] } : { available: true, hidden: true }));
-  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "showLook"]);
+  assert.deepEqual(Object.keys(remote.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "top", "showLook"]);
   /** A value made in the page's own context, as this one sees it. */
   const plain = (value) => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(await remote.bridge.rail.state()), { available: false, hidden: false }, "two plain answers, nothing else main might send");
@@ -440,7 +478,7 @@ test("every page beside the rail, from any server, gets the button's bridge, lea
   remote.hear("rail:state", { available: true, hidden: true });
   assert.deepEqual(plain(heard), [{ available: true, hidden: false }]);
   const local = pageWithPreload("http://127.0.0.1:8799", "/");
-  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "showLook", "act", "onUnread", "expand", "onLook", "onSkin", "onFramed"]);
+  assert.deepEqual(Object.keys(local.bridge.rail), ["state", "drawsFrame", "setHidden", "onState", "openComputer", "onAct", "setUnread", "top", "showLook", "act", "onUnread", "expand", "onStrip", "onLook", "onSkin", "onFramed"]);
   const framed = [];
   const unheard = local.bridge.rail.onFramed((value) => framed.push(value));
   local.hear("rail:framed", false);
@@ -523,4 +561,14 @@ test("the rail's page that couldn't load (this app's server was restarting) load
   contents.emit("did-finish-load");
   w.rail.refresh();
   assert.equal(loads(), 3, "and the load that worked stays");
+});
+
+test("a strip slides along its row: it starts where it was, eases out, and ends exactly where the page asked", () => {
+  const from = { x: 80, y: 0, width: 190, height: 28 }, to = { x: 12, y: 0, width: 258, height: 28 };
+  assert.deepEqual(stripAt(to, { from, done: 0 }), from);
+  const mid = stripAt(to, { from, done: 0.5 });
+  assert.ok(mid.x < 46 && mid.x > 12, "past halfway by the middle: eased out");
+  assert.deepEqual(stripAt(to, { from, done: 1 }), to);
+  assert.deepEqual(stripAt(to, null), to);
+  assert.equal(stripAt(null, { from, done: 0.5 }), null);
 });

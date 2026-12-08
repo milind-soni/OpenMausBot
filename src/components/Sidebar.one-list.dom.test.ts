@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The one list in the real Sidebar: with "This computer and My Cloud together" on, the other place's bots land in a
+// The one list in the real Sidebar: with "Local cloud and My Cloud together" on, the other place's bots land in a
 // department named after their place and can be dragged anywhere from there, and both pages draw the same list; with it
 // off, or with main never answering, the sidebar is exactly as it was.
 import { act, createElement } from "react";
@@ -410,7 +410,7 @@ describe("switch on: one list", () => {
     const stored: ArrangedBot[] = [{ key: "computer:git", section: "Design", after: null }, { key: "computer:ledger", section: "Design", after: "computer:git" }];
     answer = async () => said({ here: "computer", home: "cloud", arranged: stored, other: { home: "cloud", state: "ready", sections: ["Research"], bots: [row("scout")] } });
     await render([bot("mausbot", { chiefOfStaff: true }), bot("git"), bot("ledger"), bot("finn")]);
-    expect(ids('[data-sidebar-section-id="section:This computer"]')).toEqual(["git", "ledger", "finn"]);
+    expect(ids('[data-sidebar-section-id="section:Local cloud"]')).toEqual(["git", "ledger", "finn"]);
     dragBelow("finn", "git");
     const sent = page.arrange.mock.calls.flatMap(([entries]) => entries);
     expect(sent.map((entry) => entry.key)).toEqual(["computer:finn"]);
@@ -474,12 +474,12 @@ describe("switch on: one list", () => {
     expect(ids(MY_CLOUD)).toEqual(["cloud:tech", "cloud:nova"]);
   });
 
-  it("with My Cloud as home, this computer's bots land in a \"This computer\" department on either page", async () => {
+  it("with My Cloud as home, this computer's bots land in a \"Local cloud\" department on either page", async () => {
     window.ogb = { placesTogether: page } as never;
     answer = async () => said({ here: "computer", home: "cloud", other: { home: "cloud", state: "ready", bots: [row("scout"), row("tech")] } });
     await render();
     expect(ids(OWN_BOTS)).toEqual(["cloud:scout", "cloud:tech"]);
-    expect(ids('[data-sidebar-section-id="section:This computer"]')).toEqual(["git", "ledger"]);
+    expect(ids('[data-sidebar-section-id="section:Local cloud"]')).toEqual(["git", "ledger"]);
   });
 
   it("rows of the other place come in below this place's own and show their marks at once, with the pointer on the list, moving no row", async () => {

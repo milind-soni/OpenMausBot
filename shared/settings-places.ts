@@ -13,7 +13,7 @@ export interface SettingsPlace {
   note?: string;
 }
 
-export const SETTINGS_HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Its first entry is named after the place (This computer, My Cloud, or the server's name).";
+export const SETTINGS_HOW_TO_OPEN = "Settings opens from the menu under the person's name at the bottom of the sidebar (or Cmd+, on a Mac, Ctrl+, elsewhere). Its first entry is named after the place (Local cloud, My Cloud, or the server's name).";
 
 export const SETTINGS_PLACES = [
   {"id":"page:overview","path":"Settings → (the place's own name, at the top)","words":["overview","place","status","version","domain","address","sidebar"]},
@@ -91,7 +91,7 @@ export const SETTINGS_PLACES = [
   {"id":"organization","path":"Settings → Your account → Organization","words":["company","organisation","managed"],"only":"a company's managed MausBot"},
   {"id":"emails","path":"Settings → Your account → Emails from MausBot","words":["newsletter","product updates","email updates"],"only":"the desktop app"},
   {"id":"plan","path":"Settings → Plan & billing","words":["billing","subscription","invoice","receipt","payment","card","upgrade","plan","trial","cancel","cancel plan","cancel subscription","cancel trial","unsubscribe","refund","usage & billing","manage subscription"]},
-  {"id":"together","path":"Settings → Plan & billing → This computer and My Cloud together","words":["together","one list","both places","cloud bots","sidebar"]},
+  {"id":"together","path":"Settings → Plan & billing → Local cloud and My Cloud together","words":["together","one list","both places","cloud bots","sidebar"]},
   {"id":"this-week","path":"Settings → Plan & billing → This week","words":["usage","weekly","limits","cloud desktop hours","voice replies"]},
   {"id":"updates","path":"Settings → This app → Updates","words":["update","version","check for updates","release","automatic updates","auto update","turn off updates","stop updates"],"only":"the desktop app"},
   {"id":"your-computers","path":"Settings → This app → Your computers","words":["servers","connect to another computer","connect to a server","environments","switch"],"only":"the desktop app"},

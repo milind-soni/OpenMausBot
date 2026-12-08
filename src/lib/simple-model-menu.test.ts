@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceInfo, ModelSelection } from "@/state/store";
 import { favoriteKey, favoriteModels, forgetFavoriteModelsForTest, toggleFavoriteModel } from "./favorite-models";
-import { modelName, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
+import { modelName, nameBesideMark, simpleModelMenu, SIMPLE_SEARCH_AFTER } from "./simple-model-menu";
 
 vi.hoisted(() => {
   vi.stubGlobal("window", {});
@@ -339,6 +339,44 @@ describe("the Simple model menu", () => {
       .toEqual([["Sonnet 5", true]]);
     expect(found.results).toBe(1);
     expect(menu([claude(), codex, many], { query: "zzz" })).toMatchObject({ groups: [], results: 0 });
+  });
+});
+
+describe("the paged menu's AI page and Model page", () => {
+  it("lists every AI in a steady order with the model switching to it selects: its default, else its first it may pick", () => {
+    const blockedDefault = engine("router", "openai-compat", "OpenRouter", "api", [{ id: "r-1", label: "Router 1", orgBlocked: true }, { id: "r-2", label: "Router 2" }]);
+    const built = menu([codex, pi, blockedDefault, claude()]);
+    expect(built.ais.map((ai) => [ai.label, ai.current, ai.pick, ai.meta])).toEqual([
+      ["OpenAI", false, "gpt-5.6", undefined], ["Claude", true, "sonnet-5", undefined], ["OpenRouter · API key", false, "r-2", undefined], ["pi", false, "gemma", undefined],
+    ]);
+  });
+
+  it("says why an AI cannot be switched to as it is, and offers no model for it", () => {
+    const missing = { ...cursor, snapshot: { state: "unavailable" as const, reason: "not found" } };
+    const signedOut = { ...codex, snapshot: { state: "available" as const, authenticated: false } };
+    const managed = { ...openaiKey, policy: { organizationName: "Acme", reason: "Company models only." } };
+    const plan = engine("chatgpt", "codex", "ChatGPT plan", "subscription", [], { snapshot: { state: "available", authenticated: true, chatgptPlan: true } });
+    const built = menu([claude(), missing, signedOut, managed, plan]);
+    expect(Object.fromEntries(built.ais.map((ai) => [ai.instance.instanceId, [ai.meta, ai.pick]]))).toEqual({
+      claude: [undefined, "sonnet-5"], cursor: ["Setup required", undefined], codex: ["Sign-in required", undefined],
+      openai: ["Managed by Acme", undefined], chatgpt: ["No models to show here yet.", undefined],
+    });
+  });
+
+  it("searches once the selected AI alone has more than eight models, whatever the others hold", () => {
+    const nine = [...claudeModels, { id: "opus-4", label: "Claude Opus 4" }];
+    const big = engine("router", "openai-compat", "OpenRouter", "api", Array.from({ length: 20 }, (_, index) => ({ id: `model-${index}`, label: `Router ${index}` })));
+    expect(menu([claude(), big], { paged: true }).search).toBe(false);
+    expect(menu([claude(), big]).search).toBe(true);
+    expect(menu([claude({}, nine)], { paged: true }).search).toBe(true);
+    expect(menu([claude({}, nine)]).search).toBe(false);
+    expect(menu([claude({}, nine)], { paged: true, query: "opus" }).results).toBe(3);
+  });
+
+  it("names a model beside its AI's logo without the provider's word", () => {
+    expect(nameBesideMark(claude(), "Claude Sonnet 5")).toBe("Sonnet 5");
+    expect(nameBesideMark(codex, "GPT-5.6")).toBe("GPT-5.6");
+    expect(nameBesideMark(undefined, "Claude Sonnet 5")).toBe("Claude Sonnet 5");
   });
 });
 

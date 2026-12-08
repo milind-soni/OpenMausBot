@@ -1,4 +1,5 @@
 import { t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
 
 export interface ConnectorStatus {
   connected: boolean;
@@ -25,6 +26,14 @@ const UNFINISHED = /^(initiated|initializing|pending)$/i;
 export function hasActiveConnection(state: ConnectorStatus | undefined): boolean {
   const accounts = state?.accounts ?? [];
   return accounts.length ? accounts.some((account) => ACTIVE.test(account.status)) : state?.connected === true;
+}
+
+const STATUS_WORD: Record<string, string> = { active: "active", initiated: "pending", initializing: "pending", pending: "pending", expired: "expired", failed: "failed", inactive: "inactive" };
+
+/** An account's status in the reader's language; a status this app does not know shows as the server sent it. */
+export function accountStatusLabel(status: string): string {
+  const word = STATUS_WORD[status.trim().toLowerCase()];
+  return word ? t(`connectors.accountStatus.${word}` as LocaleKey) : status.toLowerCase();
 }
 
 export function needsReconnect(account: ConnectorAccount): boolean {

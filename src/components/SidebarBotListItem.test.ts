@@ -210,14 +210,14 @@ describe("BotListItem", () => {
 
     it("says Allowed once it was allowed", () => {
       const markup = renderRow(approval({ answered: "allow" }));
-      expect(markup).toContain("Allowed");
+      expect(markup).toContain("Approved");
       expect(markup).not.toContain("Approval needed");
     });
 
     it("says Denied once it was denied, or closed by Stop", () => {
       for (const answered of ["deny", "unavailable"]) {
         const markup = renderRow(approval({ answered, dismissed: answered === "unavailable" }));
-        expect(markup).toContain("Denied");
+        expect(markup).toContain("Declined");
         expect(markup).not.toContain("Approval needed");
       }
     });

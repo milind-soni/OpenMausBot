@@ -18,10 +18,10 @@ beforeEach(() => setLocale("en"));
 const cloudKey = (key: string) => key.startsWith("cloud:");
 const NOFALL: ReadonlySet<string> = new Set();
 
-// This computer is home: Git Tasks outside any department, Ledger in Finance. My Cloud has Scout and Atlas.
+// Local cloud is home: Git Tasks outside any department, Ledger in Finance. My Cloud has Scout and Atlas.
 const computer = [bot("git"), bot("ledger", { section: "Finance" })];
 const cloud = [bot("scout"), bot("atlas")];
-/** This computer's page: its own bots, and My Cloud's as rows. */
+/** Local cloud's page: its own bots, and My Cloud's as rows. */
 const onComputer = (arranged: ArrangedBot[], cloudBots = cloud) => {
   const keyOf = keyed("computer");
   return drawn(layOneList({ certain: true, homeBots: computer, homeSections: ["Finance"], otherBots: cloudBots.map((b) => bot(`cloud:${b.id}`, b.section ? { section: b.section } : {})), arranged, keyOf, landing: placeDepartment("cloud") }), keyOf);
@@ -35,7 +35,7 @@ const onCloud = (arranged: ArrangedBot[], cloudBots = cloud) => {
 describe("the one list's departments", () => {
   it("the other place's bots land in a department named after their place, after the home place's departments", () => {
     expect(onComputer([])).toEqual(["computer:git", "# Finance", "computer:ledger", "# My Cloud", "cloud:scout", "cloud:atlas"]);
-    expect(placeDepartment("computer")).toBe("This computer");
+    expect(placeDepartment("computer")).toBe("Local cloud");
   });
 
   it("their own department there does not count here: until moved, they are in their place's department", () => {
@@ -110,7 +110,7 @@ describe("what main keeps when bots move", () => {
     expect(deletedEntries([], ["computer:git"])).toBeNull();
   });
 
-  /** This computer's page laid out with `arranged`, as the sidebar holds it. */
+  /** Local cloud's page laid out with `arranged`, as the sidebar holds it. */
   const laidOut = (arranged: ArrangedBot[], homeSections = ["Finance"]) => layOneList({ certain: true, homeBots: computer, homeSections,
     otherBots: cloud.map((b) => bot(`cloud:${b.id}`)), arranged, keyOf: keyed("computer"), landing: "My Cloud" }).bots;
 
@@ -176,14 +176,14 @@ describe("departments that change elsewhere, and the language", () => {
   });
 
   it("the place's own department is kept as a mark, drawn in the person's language; one kept under its name before still reads as it", async () => {
-    // Home is My Cloud: this computer's bots land in "This computer".
+    // Home is My Cloud: this computer's bots land in "Local cloud".
     const keyOf = keyed("cloud");
-    const arranged: ArrangedBot[] = [{ key: "computer:git", section: LANDING_SECTION, after: null }, { key: "computer:ledger", section: "This computer", after: "computer:git" }];
+    const arranged: ArrangedBot[] = [{ key: "computer:git", section: LANDING_SECTION, after: null }, { key: "computer:ledger", section: "Local cloud", after: "computer:git" }];
     const lay = (landing: string) => drawn(layOneList({ certain: true, homeBots: [], homeSections: [], otherBots: [bot("computer:ledger"), bot("computer:git")], arranged, keyOf, landing }), keyOf);
-    expect(lay(placeDepartment("computer"))).toEqual(["# This computer", "computer:git", "computer:ledger"]);
+    expect(lay(placeDepartment("computer"))).toEqual(["# Local cloud", "computer:git", "computer:ledger"]);
     await loadLocale("pt-br");
     const there = placeDepartment("computer");
-    expect(there).not.toBe("This computer");
+    expect(there).not.toBe("Local cloud");
     // Another language: the marked bot follows the name; the one kept as text goes back to the place's own department.
     expect(lay(there)).toEqual([`# ${there}`, "computer:git", "computer:ledger"]);
     expect(arrangedEntries(there, ["computer:git"], (id) => id.includes(":"), (id) => id, there)).toEqual([{ key: "computer:git", section: LANDING_SECTION, after: null }]);

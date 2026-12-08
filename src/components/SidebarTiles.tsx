@@ -162,7 +162,9 @@ function useBesideCorner(corner: boolean, count: number) {
   return { ref, beside };
 }
 
-export function SidebarTileGrid({ primary, pinned, row, corner = false }: { primary: Bot | null; pinned: Bot[]; row: (bot: Bot) => BotRowProps; corner?: boolean }) {
+const NO_PINNED: Bot[] = [];
+
+export function SidebarTileGrid({ primary, pinned = NO_PINNED, row, corner = false }: { primary: Bot | null; pinned?: Bot[]; row: (bot: Bot) => BotRowProps; corner?: boolean }) {
   const order = usePinnedCircleDrag(pinned);
   const besideCorner = useBesideCorner(corner, (primary ? 1 : 0) + order.ranked.length);
   if (!primary && order.ranked.length === 0) return null;

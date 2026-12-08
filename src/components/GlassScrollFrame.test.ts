@@ -158,7 +158,7 @@ describe("Simple mode's floating chat header", () => {
   it("draws no band, and the transcript fades in linearly over the 60px above the bar's bottom edge", () => {
     expect(rule(".glass-bar[data-chathead-float]::before")).toContain("content: none");
     const fade = rule(".glass-scroller[data-top-fade]");
-    expect(fade).toContain("--top-fade: 60px");
+    expect(fade).toContain("--top-fade: 16px");
     const gradient = "linear-gradient(to bottom, transparent calc(var(--glass-top, 0px) - var(--top-fade)), #000 var(--glass-top, 0px))";
     expect(fade).toContain(`--scroller-top-mask: ${gradient}`);
     expect(fade).toContain("-webkit-mask-image: var(--scroller-top-mask)");

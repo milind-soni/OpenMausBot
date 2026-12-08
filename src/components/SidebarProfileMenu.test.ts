@@ -409,9 +409,9 @@ describe("Announcements in the profile menu", () => {
     expect(rows.filter((item) => item.separatorBefore).map((item) => item.key)).toEqual(["update"]);
   });
 
-  it("raises the avatar's dot red, and names it on the button, while an announcement is new", () => {
-    expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: true })).toBe("danger");
-    expect(accountDot({ automationsNeedYou: false, update: "news", move: null, announcements: true })).toBe("danger");
+  it("raises the avatar's dot in the accent colour, and names it on the button, while an announcement is new", () => {
+    expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: true })).toBe("accent");
+    expect(accountDot({ automationsNeedYou: false, update: "news", move: null, announcements: true })).toBe("accent");
     expect(accountDot({ automationsNeedYou: false, update: null, move: null, announcements: false })).toBeNull();
     expect(accountLabel("Ada", { automationsNeedYou: false, update: null, announcements: true })).toBe("Ada · New announcements");
     expect(accountLabel("Ada", { automationsNeedYou: false, update: null })).toBe("Ada");

@@ -36,7 +36,7 @@ describe("a run of one sender's bubbles", () => {
   });
 
   it("pulls a bubble in the same run up from the 16px between senders to 4px", () => {
-    expect(SIMPLE_STACKED).toBe("-mt-3");
+    expect(SIMPLE_STACKED).toBe("-mt-2");
   });
 });
 

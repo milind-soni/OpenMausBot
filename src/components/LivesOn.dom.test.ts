@@ -16,7 +16,7 @@ import type { Bot } from "@/state/store";
 import { LivesOnLine, NewBotItems } from "./LivesOn";
 
 let container: HTMLDivElement, root: Root, said: PlacesTogetherState | null, choice: NewBotChoice | null, saved: Array<Record<string, unknown>>, status: ServerStatus[], offers: string[];
-const LOCAL = { id: "local", kind: "local", name: "This computer" }, CLOUD = { id: "my-cloud", kind: "remote", name: "My Cloud", origin: "https://sam.cloud.example", home: true };
+const LOCAL = { id: "local", kind: "local", name: "Local cloud" }, CLOUD = { id: "my-cloud", kind: "remote", name: "My Cloud", origin: "https://sam.cloud.example", home: true };
 const MINI = { id: "mini", kind: "remote", name: "Mac mini", origin: "https://mini.example" };
 const online = (over: Partial<ServerStatus> = {}): ServerStatus => ({ id: "mini", state: "connected", since: 0, version: "0.1.193", behind: false, install: null, ...over });
 const joined = (here: "computer" | "cloud", over: Partial<NonNullable<PlacesTogetherState["other"]>> = {}): PlacesTogetherState =>
@@ -29,7 +29,7 @@ const environments = {
   state: vi.fn(async () => ({ localOrigin: "", remote: false, packaged: true, activeId: "local", environments: saved })),
   status: vi.fn(async () => status), onStatus: vi.fn(() => () => {}), newBotThere: vi.fn(async () => true),
 };
-const workspaces = { places: vi.fn(async () => ({ places: [], add: { cloud: false, link: false, address: false } })), state: vi.fn(async () => ({ local: true, name: "This computer" })), onChanged: vi.fn(() => () => {}), homeOffers: vi.fn(async () => offers), makeHome: vi.fn(async () => ({ started: true })) };
+const workspaces = { places: vi.fn(async () => ({ places: [], add: { cloud: false, link: false, address: false } })), state: vi.fn(async () => ({ local: true, name: "Local cloud" })), onChanged: vi.fn(() => () => {}), homeOffers: vi.fn(async () => offers), makeHome: vi.fn(async () => ({ started: true })) };
 const cloudSendPage = { botMoveState: vi.fn(async () => ({ available: true, moving: [] as string[] })), moveChanges: vi.fn(async () => null), moveBots: vi.fn() };
 const onNewBot = vi.fn(), onClose = vi.fn(), onChoosing = vi.fn();
 const settle = async () => { for (let i = 0; i < 4; i++) await act(async () => {}); };
@@ -77,7 +77,7 @@ it("New bot says where it makes the bot; New bot on… lists every place, this o
   const rows = all("[data-new-bot-place]");
   expect(rows.map((row) => row.getAttribute("data-new-bot-place"))).toEqual(["computer", "cloud", "mini"]);
   expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
-  expect(rows[0]!.textContent).toBe("This computerWhere you are");
+  expect(rows[0]!.textContent).toBe("Local cloudWhere you are");
   expect(rows[2]!.textContent).toBe("Mac miniYour own server");
   expect(document.activeElement).toBe(rows[0]);
 });
@@ -209,14 +209,14 @@ it("a My Cloud page that wouldn't hear the request is dimmed with one plain line
   expect(row.textContent).toBe("My CloudNeeds its next update for this");
 });
 
-it("on My Cloud's page the Cloud is here and This computer is the other place", async () => {
+it("on My Cloud's page the Cloud is here and Local cloud is the other place", async () => {
   said = joined("cloud");
   choice = { home: "computer", state: "ready", ais: [] };
   window.ogb = { placesTogether: together, workspaces: { ...workspaces, state: vi.fn(async () => ({ local: false, name: "My Cloud" })) } } as never;
   await renderMenu();
   expect(q("[data-new-bot]")!.textContent).toBe("New botOn My Cloud");
   await choose();
-  expect(all("[data-new-bot-place]").map((row) => row.textContent)).toEqual(["My CloudWhere you are", "This computerNo AI is signed in there yet."]);
+  expect(all("[data-new-bot-place]").map((row) => row.textContent)).toEqual(["My CloudWhere you are", "Local cloudNo AI is signed in there yet."]);
   await renderLine();
   expect(q("[data-lives-on]")!.textContent).toBe("Lives on My Cloud");
   expect(q("[data-lives-on-change]")).toBeNull();

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Loader2, RefreshCw, Search, Server, Triangle
 import { api, type Bot, type InstanceInfo } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
+import { ToolPageHeader } from "./ToolPageShell";
 import { glassPopupFrameStyle } from "@/lib/glass-popup";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -113,7 +114,11 @@ export function botsUsingService(bots: Bot[], instances: InstanceInfo[], slug: s
   return botsForApps(bots, instances).filter((bot) => botAppScope(bot, slug) !== null);
 }
 
-export function PluginsPanel() {
+/** The page keeps the pop-up's column on a wide window; the padding takes the rest, so the scrollbar stays at the edge. */
+const PAGE_COLUMN = "sm:px-[max(1.75rem,calc((100%_-_724px)/2))]";
+
+/** `paged`: drawn as a page filling its host (the window's card) instead of a pop-up over the window. */
+export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const surface = useStoreSelector((state) => state.pluginsSurface);
   const bots = useStoreSelector((state) => state.bots);
   const instances = useStoreSelector((state) => state.instances);
@@ -503,12 +508,12 @@ export function PluginsPanel() {
 
   return (
     <div
-      className="glass-popup-frame"
-      style={glassPopupFrameStyle()}
+      className={paged ? "absolute inset-0 z-40 flex flex-col bg-app" : "glass-popup-frame"}
+      style={paged ? undefined : glassPopupFrameStyle()}
       onMouseDown={(event) => event.target === event.currentTarget && close()}
     >
       {/* A sibling, not the parent: a backdrop-filter on an ancestor would stop the pop-up's own glass from seeing the app behind it. */}
-      <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />
+      {!paged && <div aria-hidden="true" className="glass-scrim pointer-events-none absolute inset-0" />}
       <div
         ref={dialogRef}
         data-tour="apps-panel"
@@ -516,12 +521,14 @@ export function PluginsPanel() {
         aria-modal="true"
         aria-labelledby="plugins-title"
         tabIndex={-1}
-        className="glass-surface glass-popup animate-pop-in relative flex max-w-[780px] flex-col overflow-hidden rounded-2xl"
+        className={cn("relative flex flex-col overflow-hidden", paged ? "min-h-0 flex-1" : "glass-surface glass-popup animate-pop-in max-w-[780px] rounded-2xl")}
       >
-        <header className="flex flex-col gap-4 px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
+        {paged && <ToolPageHeader backLabel={t("connectors.closeAria")} onBack={close}><span aria-hidden="true" className="text-[17px] font-semibold leading-6 text-ink">{t("apps.title")}</span></ToolPageHeader>}
+        <header className={cn("flex flex-col gap-4 px-5 pb-4 pt-5 sm:px-7 sm:pt-6", paged && PAGE_COLUMN)}>
           <div>
           <div className="flex items-center justify-between gap-3">
-            <h2 id="plugins-title" className="shrink-0 whitespace-nowrap text-[20px] font-semibold leading-7 tracking-[-0.01em] text-ink">{t("apps.title")}</h2>
+            <h2 id="plugins-title" className={paged ? "sr-only" : "shrink-0 whitespace-nowrap text-[20px] font-semibold leading-7 tracking-[-0.01em] text-ink"}>{t("apps.title")}</h2>
+            {paged && <p className="min-w-0 text-[13px] leading-5 text-ink-secondary">{t("apps.subtitle")}</p>}
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
@@ -556,16 +563,16 @@ export function PluginsPanel() {
               >
                 <RefreshCw size={16} className={cn(refreshing && "animate-spin")} />
               </button>
-              <button data-tour="apps-close"
+              {!paged && <button data-tour="apps-close"
                 onClick={close}
                 aria-label={t("connectors.closeAria")}
                 className="flex size-8 items-center justify-center rounded-full text-ink-secondary hover:bg-raised hover:text-ink"
               >
                 <X size={18} />
-              </button>
+              </button>}
             </div>
           </div>
-          <p className="mt-0.5 text-[13px] leading-5 text-ink-secondary">{t("apps.subtitle")}</p>
+          {!paged && <p className="mt-0.5 text-[13px] leading-5 text-ink-secondary">{t("apps.subtitle")}</p>}
           </div>
           <div className="flex items-center gap-2">
             <label className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-full bg-control/70 px-3.5 focus-within:ring-1 focus-within:ring-accent">
@@ -626,7 +633,7 @@ export function PluginsPanel() {
           </div>
         </header>
 
-        <div ref={tileWindow.scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-7 sm:px-7">
+        <div ref={tileWindow.scrollRef} className={cn("min-h-0 flex-1 overflow-y-auto px-5 pb-7 sm:px-7", paged && PAGE_COLUMN)}>
           {stale ? (
             <div className="mb-3 flex items-start gap-2 rounded-xl bg-warning/10 px-3 py-2 text-[13px] text-warning">
               <TriangleAlert size={14} className="mt-px shrink-0" />

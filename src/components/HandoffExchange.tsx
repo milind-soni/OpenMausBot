@@ -169,7 +169,7 @@ export function HandoffExchangeView({ exchange: { asker, helper, threadId, id, e
           }}
         >
           <div role="log" aria-live="polite" aria-label={label} data-simple-rows=""
-            className="glass-scroller-content chat-column relative flex w-full flex-col gap-4 pb-8">
+            className="glass-scroller-content chat-column relative flex w-full flex-col gap-5 pb-8">
             {rows.map((row, index) => {
               const previous = rows[index - 1], next = rows[index + 1];
               const day = !previous || localDay(row.at) !== localDay(previous.at);

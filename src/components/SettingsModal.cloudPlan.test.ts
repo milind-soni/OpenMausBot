@@ -50,3 +50,13 @@ describe.each(["Simple", "Advanced"] as const)("%s Settings → Plan & billing o
     expect(html).toContain(reachable);
   });
 });
+
+it("drawn as a page it fills its host under a Back bar, with no scrim, sheet or close X", () => {
+  vi.stubGlobal("window", { ogb: {} });
+  const sheet = render(), page = renderToStaticMarkup(createElement(SettingsModal, { paged: true }));
+  expect(sheet).toContain("glass-popup-frame"); expect(sheet).toContain("glass-scrim");
+  expect(page).toContain("data-settings-paged"); expect(page).toContain("absolute inset-0");
+  for (const gone of ["glass-popup-frame", "glass-surface glass-popup", "glass-scrim"]) expect(page).not.toContain(gone);
+  expect(page).not.toContain('aria-label="Close settings" title="Close settings (');
+  expect(page).toContain("lucide-arrow-left"); expect(page).toContain('role="dialog"');
+});

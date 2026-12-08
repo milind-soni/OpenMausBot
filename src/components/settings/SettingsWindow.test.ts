@@ -59,7 +59,7 @@ describe("the Settings window", () => {
     fixture.advanced = true;
     const html = render();
     expect(navPages(html)).toEqual(["overview", "devices", "ai", "bots", "desktops", "vault", "usage", "transfer", "data", "features", "account", "app", "general", "appearance", "privacy"]);
-    expect(html).toContain("This computer");
+    expect(html).toContain("Local cloud");
     expect(html).toContain("Your account");
     expect(html).toContain("This app");
     expect(html).toContain('aria-current="page"');
@@ -67,13 +67,13 @@ describe("the Settings window", () => {
 
   it("titles Overview with the place's name and its status line, never For …", () => {
     const html = render("overview");
-    expect(html).toMatch(/<h2[^>]*>This computer<\/h2>/);
+    expect(html).toMatch(/<h2[^>]*>Local cloud<\/h2>/);
     expect(html).toContain("Updates with the app");
     expect(html).not.toMatch(/data-settings-scope[^>]*>[^<]*For /);
   });
 
   it("says which place a place page changes, and that account and app pages stay the same, without “place” for a person with one place", () => {
-    expect(render("devices")).toContain("This computer");
+    expect(render("devices")).toContain("Local cloud");
     const account = render("account");
     expect(account).toContain("Your MausBot account");
     expect(account).not.toContain("Same on every place");
@@ -83,7 +83,7 @@ describe("the Settings window", () => {
   const SIMPLE_NAV = ["overview", "devices", "ai", "vault", "usage", "transfer", "features", "account", "plan", "app", "appearance", "privacy"];
   const SIMPLE_PEOPLE: Array<[string, () => void]> = [
     ["a person with only this computer", () => vi.stubGlobal("window", desktopHere({ cloudAccount: { state: () => new Promise(() => {}), onState: () => () => {} } }))],
-    ["This computer's rail, with My Cloud", () => vi.stubGlobal("window", desktopHere({ cloudAccount: { state: () => new Promise(() => {}), onState: () => () => {} }, workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}) } }))],
+    ["Local cloud's rail, with My Cloud", () => vi.stubGlobal("window", desktopHere({ cloudAccount: { state: () => new Promise(() => {}), onState: () => () => {} }, workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}) } }))],
     ["My Cloud's rail in the desktop window", () => { vi.stubGlobal("window", { ogb: { platform: "darwin", cloudPlan: { state: () => new Promise(() => {}) }, workspaces: { state: () => new Promise(() => {}), places: () => new Promise(() => {}) } } }); fixture.config = { cloudHome: true }; }],
     ["My Cloud in a browser", () => { vi.stubGlobal("window", {}); fixture.config = { cloudHome: true }; }],
   ];
@@ -221,7 +221,7 @@ describe("the Settings window", () => {
     expect(render("app")).toMatch(/Logs and diagnostics[\s\S]*data-settings-reason/);
     cloudPage(true);
     expect(render("general")).not.toContain('data-settings-inert=""');
-    expect(render("account")).not.toContain("On This computer");
+    expect(render("account")).not.toContain("On Local cloud");
   });
 
   it("in a browser: This browser, saved in this browser, with no startup or window rows", () => {

@@ -149,7 +149,7 @@ describe("room message actions", () => {
     expect(html.match(/aria-label="Save a copy of notes\.md"/g)).toHaveLength(1);
     expect(html).toContain('aria-label="1 attachment"');
     expect(html.match(/aria-label="Save a copy of report\.pdf"/g)).toHaveLength(1);
-    expect(html).toMatch(/<section[^>]*class="mt-2\.5 /);
+    expect(html, "the files stand under the reply's bubble as a card of their own").toMatch(/data-reply-bubble.*<section[^>]*class="[^"]* mt-0 w-full"/s);
     expect(html).toContain('data-testid="message-actions"');
     expect(html).toContain("Reply to message");
     expect(html).toContain('aria-haspopup="menu"');

@@ -10,7 +10,7 @@ beforeEach(() => { host = document.createElement("div"); document.body.append(ho
 afterEach(async () => { await act(async () => root?.unmount()); root = null; host.remove(); vi.resetModules(); });
 
 const look = (over: Partial<PlaceLook> = {}): PlaceLook => ({ name: "Client A", color: "teal", swatch: "green", change: "admin", ...over });
-const COMPUTER: PlaceLook = { name: "This computer", color: null, swatch: null, change: "local" };
+const COMPUTER: PlaceLook = { name: "Local cloud", color: null, swatch: null, change: "local" };
 const COLOR: Record<string, PlaceLook["color"]> = { blue: "blue", green: "teal", amber: "yellow", rose: "red", violet: "purple", slate: null };
 const saved = (from: PlaceLook) => (swatch: string | null) => ({ outcome: "saved", look: { ...from, color: COLOR[swatch ?? "slate"] ?? null, swatch: COLOR[swatch ?? "slate"] ? swatch as PlaceLook["swatch"] : null } });
 const SET = { version: "v1", width: 1200, height: 300 };
@@ -25,8 +25,8 @@ async function page(start: PlaceLook | null, { answer = saved(start ?? COMPUTER)
   vi.doMock("@/lib/place-banner", async (original) => ({ ...(await original<typeof import("@/lib/place-banner")>()),
     prepareBanner: async (file: Blob) => ({ ok: true, blob: file }), uploadBanner: pictures.upload, removeBanner: pictures.remove }));
   const heard = new Set<() => void>();
-  const workspaces = { state: vi.fn(async () => ({ local: own, name: start?.name ?? "This computer" })), look: vi.fn(async () => start), color: vi.fn(async (swatch: string | null) => answer(swatch)), onChanged: vi.fn((callback: () => void) => { heard.add(callback); return () => { heard.delete(callback); }; }) };
-  // This computer's own page has its phone link (the place-name source reads it), a Cloud's page does not.
+  const workspaces = { state: vi.fn(async () => ({ local: own, name: start?.name ?? "Local cloud" })), look: vi.fn(async () => start), color: vi.fn(async (swatch: string | null) => answer(swatch)), onChanged: vi.fn((callback: () => void) => { heard.add(callback); return () => { heard.delete(callback); }; }) };
+  // Local cloud's own page has its phone link (the place-name source reads it), a Cloud's page does not.
   Object.assign(window, { ogb: { app: { version: "0.1.131", ownPage: own }, workspaces, ...(own ? { companion: {} } : {}) } });
   const { setLocale } = await import("@/lib/i18n");
   setLocale("en");
@@ -93,7 +93,7 @@ it("this computer takes a colour and a picture, both shown at once; None and Rem
 
 it("a solo Cloud's owner changes both its colour (on the Admin) and its picture", async () => {
   const { workspaces } = await page(look({ name: "My Cloud", color: null, swatch: null }));
-  // One line per row on every place (the same words as This computer's).
+  // One line per row on every place (the same words as Local cloud's).
   expect(host.textContent).toContain("Tints the top of the sidebar and My Cloud's circle.");
   expect(host.textContent).toContain("An image faded into the top of the sidebar.");
   expect([swatch("rose").disabled, button("Use an image")?.disabled]).toEqual([false, false]);
@@ -172,9 +172,9 @@ it("main's word that the place changed (another window, the Admin, the rail): th
   expect(tint()).toContain("var(--identity-purple)");
 });
 
-it("names this computer by the one place-name source: a rail entry still called This Mac reads This computer", async () => {
+it("names this computer by the one place-name source: a rail entry still called This Mac reads Local cloud", async () => {
   await page({ ...COMPUTER, name: "This Mac" }, { own: true });
   const words = host.querySelector("[data-sidebar-look]")!.textContent!;
-  expect(words).toContain("Tints the top of the sidebar and This computer's circle.");
+  expect(words).toContain("Tints the top of the sidebar and Local cloud's circle.");
   expect(words).not.toContain("This Mac");
 });

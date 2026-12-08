@@ -143,7 +143,7 @@ describe("all places", () => {
     await shows(said([computer, cloud(), mini()]));
     expect(q("[data-place-filter]")?.dataset.placeFilter).toBe("all");
     expect(all("[data-place-header]").map((header) => header.dataset.placeHeader)).toEqual(["computer", "cloud", MINI]);
-    expect(all("[data-place-header]").map((header) => header.textContent)).toEqual(["This computer", "My Cloud", "Mac mini"]);
+    expect(all("[data-place-header]").map((header) => header.textContent)).toEqual(["Local cloud", "My Cloud", "Mac mini"]);
     expect(rows(group("cloud"))).toEqual(["cloud:mausbot", "cloud:atlas"]);
     expect(rows(group(MINI))).toEqual([`${MINI}:mausbot`, `${MINI}:forge`, `${MINI}:render`]);
     expect(q(`${group(MINI)} [data-section="Studio"]`)).not.toBeNull();
@@ -266,7 +266,7 @@ describe("all places", () => {
 
   it("hides the place switcher once main took the rail away for the list", async () => {
     mode.advanced = true;
-    window.ogb = { placesTogether: page, workspaces: { state: async () => ({ local: true, name: "This computer" }), places: async () => ({ places: [], add: {} }), menu: async () => {}, onChanged: () => () => {} } } as never;
+    window.ogb = { placesTogether: page, workspaces: { state: async () => ({ local: true, name: "Local cloud" }), places: async () => ({ places: [], add: {} }), menu: async () => {}, onChanged: () => () => {} } } as never;
     answer = async () => said([computer, cloud()]);
     await render();
     expect(q("[data-place-filter]")).not.toBeNull();

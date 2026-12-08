@@ -3,7 +3,7 @@ import { isTypeaheadKey, TYPEAHEAD_RESET_MS, typeaheadMatch, typeaheadText, type
 import { nextMenuIndex } from "./SidebarPopoverMenu";
 
 const FOCUSABLE = "button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]";
-const FORWARD_ROWS = "[data-simple-set-up], [data-simple-sign-in], [data-simple-manage], [data-model-local-entry]";
+const FORWARD_ROWS = "[data-simple-go], [data-simple-set-up], [data-simple-sign-in], [data-simple-manage], [data-model-local-entry]";
 
 /** A model menu's keys other than Escape: Tab past its last stop closes it; the arrows, Home and End move between its
  * rows, its search box and its thinking pills; Enter picks; typing jumps to a row, or into the search box. A blocked

@@ -85,7 +85,7 @@ export function ServerList({ saved, busy, sharingOffered, ownServers = [], appVe
   const statusOf = (id: string) => statuses.find((status) => status.id === id);
   const pairAgain = (entry: Entry) => setSheet({ address: entry.origin!, locked: true, title: t("servers.pairAgainTitle", { name: entry.name }) });
   const editAddress = (entry: Entry) => setSheet({ address: entry.origin!.replace(/^http:/, "https:"), locked: false, title: t("connect.otherTitle") });
-  const rows: Entry[] = [{ id: "local", name: t("place.local"), kind: "local" }, ...saved.environments.filter((entry) => entry.kind !== "local")];
+  const rows: Entry[] = [{ id: "local", name: t("rail.thisComputer"), kind: "local" }, ...saved.environments.filter((entry) => entry.kind !== "local")];
   return <>
     <SettingsRows icons>
       {rows.map((entry) => {

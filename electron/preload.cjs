@@ -75,6 +75,10 @@ function hearRailLook(cb) {
   if (railLook) cb(railLook);
   return () => ipcRenderer.removeListener("rail:look", handler);
 }
+// Likewise where the rail sits as a strip in the page beside's top bar (null: at the window's left edge).
+const railStripOf = (strip) => (strip && typeof strip === "object" && [strip.x, strip.y, strip.width, strip.height].every(Number.isFinite) ? { x: strip.x, y: strip.y, width: strip.width, height: strip.height } : null);
+let railStrip = null;
+if (isLocalPage) ipcRenderer.on("rail:strip", (_event, strip) => { railStrip = railStripOf(strip); });
 // Likewise the page beside's news dot, for the rail's foot: null until that page says (main, electron/chrome-rail.mjs).
 const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
 let railUnread = null;
@@ -98,7 +102,8 @@ function leaveRailRoom() {
 }
 const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about"]);
 const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
-ipcRenderer.on("rail:beside", (_event, width, framed) => {
+ipcRenderer.on("rail:beside", (_event, width, framed, fullScreen) => {
+  document.documentElement?.toggleAttribute?.("data-window-fullscreen", fullScreen === true);
   railBeside = Math.max(0, Math.min(200, Number(width) || 0));
   railFramed = framed !== false;
   leaveRailRoom();
@@ -275,7 +280,10 @@ const bridge = {
       ipcRenderer.on("rail:act", handler);
       return () => ipcRenderer.removeListener("rail:act", handler);
     },
-    setUnread: (unread) => ipcRenderer.invoke("rail:unread", unread === true),
+    setUnread: (unread) => ipcRenderer.invoke("rail:unread", unread === null ? null : unread === true),
+    // The room the page leaves for the rail near its own top ({ x, y, width, height } in the page's pixels), or null: the
+    // rail sits there as a strip of tabs, or back at the window's left edge.
+    top: (room) => ipcRenderer.invoke("rail:top", room && typeof room === "object" ? { x: Number(room.x), y: Number(room.y ?? 0), width: Number(room.width), height: Number(room.height) } : null),
     showLook: (look) => ipcRenderer.send("rail:look", look),
     ...(isLocalPage ? {
       act: (action) => navigator.userActivation?.isActive === true && RAIL_ACTIONS.has(action)
@@ -288,6 +296,12 @@ const bridge = {
         return () => ipcRenderer.removeListener("rail:unread", handler);
       },
       expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
+      onStrip: (cb) => {
+        const handler = (_event, strip) => cb(railStripOf(strip));
+        ipcRenderer.on("rail:strip", handler);
+        cb(railStrip);
+        return () => ipcRenderer.removeListener("rail:strip", handler);
+      },
       onLook: hearRailLook,
       // The older name, for a rail page of an earlier release: the skin of that look alone.
       onSkin: (cb) => hearRailLook((look) => cb(look.skin)),

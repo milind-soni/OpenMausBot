@@ -1,13 +1,14 @@
-import { useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, ChevronUp, Download, Lightbulb, Loader2, LogIn, RefreshCw, Search, Settings, Star, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Lightbulb, Loader2, LogIn, RefreshCw, Search, Settings, Sparkles, Star, X } from "lucide-react";
 import type { Bot, InstanceInfo } from "@/state/store";
 import type { EffortLevel } from "../../shared/wire";
-import type { MenuGroup, MenuModelRow, SimpleMenu } from "@/lib/simple-model-menu";
+import { nameBesideMark, type MenuGroup, type MenuModelRow, type SimpleMenu } from "@/lib/simple-model-menu";
 import { FavoriteStar } from "./FavoriteStar";
 import { modelOptionLabel } from "@/lib/model-label";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { BotAvatar } from "./Avatar";
+import { UsageAtLimit, UsageGauges } from "./EngineUsage";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { MENU_GUTTER, MENU_ICON, MENU_LABEL, MENU_LINE, MENU_NOTE, MENU_ROW, MENU_SEPARATOR, MENU_TRAILING, SIMPLE_MENU_META, SIMPLE_MENU_ROW } from "./menu-recipe";
 import { effortLabel } from "./ModelPicker";
@@ -29,13 +30,23 @@ export interface SimpleMenuActions {
   onResetVariant?: () => void;
 }
 
-export interface SimpleModelMenuProps extends SimpleMenuActions {
+export interface SimpleModelListProps extends SimpleMenuActions {
   menu: SimpleMenu;
   query: string;
   bot: Pick<Bot, "name" | "color" | "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "mascotBody">;
   botModel: { label: string; title: string };
   thinking?: SimpleThinking | null;
   idPrefix: string;
+  /** Left out where the list is one AI's and something above it already names that AI. */
+  headings?: boolean;
+}
+
+/** The menu asks three things on its first page, and opens a page of choices for the AI and for the model. */
+export type SimplePage = "main" | "ai" | "model";
+
+export interface SimpleModelMenuProps extends SimpleModelListProps {
+  page: SimplePage;
+  onPage: (page: SimplePage, keyboard: boolean) => void;
 }
 
 const Gutter = ({ children }: { children?: ReactNode }) => <span className={MENU_GUTTER}>{children}</span>;
@@ -81,7 +92,7 @@ function MenuModel({ instance, row, onPick }: { instance: InstanceInfo; row: Men
   );
 }
 
-function GroupBody({ group, props }: { group: MenuGroup; props: SimpleModelMenuProps }) {
+function GroupBody({ group, props }: { group: MenuGroup; props: SimpleModelListProps }) {
   const { instance, body } = group;
   switch (body.kind) {
     case "policy":
@@ -159,9 +170,8 @@ function GroupBody({ group, props }: { group: MenuGroup; props: SimpleModelMenuP
   }
 }
 
-/** Thinking folds to one row that names the level; the steps open under it, so most people only ever read "Auto". */
+/** Thinking shows its steps at once, under a plain label: a row that folded them away read as a dropdown nobody opened. */
 function Thinking({ thinking, labelId }: { thinking: SimpleThinking; labelId: string }) {
-  const [open, setOpen] = useState(false);
   if ("variants" in thinking) return <div data-simple-thinking>{thinking.variants}</div>;
   const levels = thinking;
   const auto = levels.current === undefined;
@@ -171,16 +181,11 @@ function Thinking({ thinking, labelId }: { thinking: SimpleThinking; labelId: st
   );
   return (
     <div data-simple-thinking className="flex flex-col">
-      <button type="button" data-menu-row data-simple-thinking-toggle tabIndex={-1} aria-expanded={open} aria-controls={`${labelId}-steps`}
-        onClick={() => setOpen(!open)} className={cn(MENU_ROW, open && "hover:bg-transparent focus:bg-transparent")}>
+      <div className={cn(MENU_LINE, "text-ink")}>
         <Gutter><Lightbulb size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
         <span id={labelId} className="min-w-0 flex-1 truncate">{t("botSettings.simple.thinking")}</span>
-        {!open && <span className="shrink-0 text-ink-secondary">{auto ? t("model.simple.auto") : effortLabel(levels.current!)}</span>}
-        {open
-          ? <ChevronUp size={16} className={MENU_TRAILING} aria-hidden="true" />
-          : <ChevronDown size={16} className={MENU_TRAILING} aria-hidden="true" />}
-      </button>
-      <div id={`${labelId}-steps`} hidden={!open}>
+      </div>
+      <div>
         <div data-simple-effort role="group" aria-labelledby={labelId} className="m-1 grid rounded-full bg-ink/[0.05] p-[3px]"
           style={{ gridTemplateColumns: `repeat(${levels.levels.length + 1}, auto)` }}>
           <button type="button" data-effort-pill data-effort-auto aria-pressed={auto} tabIndex={auto ? 0 : -1}
@@ -210,8 +215,9 @@ function Thinking({ thinking, labelId }: { thinking: SimpleThinking; labelId: st
   );
 }
 
-export function SimpleModelMenu(props: SimpleModelMenuProps) {
-  const { menu, query, idPrefix } = props;
+/** Every listed AI's models in one list: the selected model on top, then each AI's under its heading. */
+export function SimpleModelList(props: SimpleModelListProps) {
+  const { menu, query, idPrefix, headings = true } = props;
   const current = menu.current;
   const top = Boolean(current || menu.follow);
   return (
@@ -293,12 +299,14 @@ export function SimpleModelMenu(props: SimpleModelMenuProps) {
             const labelId = `${idPrefix}-group-${index}`;
             const expanded = group.body.kind === "models" && group.body.toggle === "less";
             return (
-              <div key={group.instance.instanceId} role="group" aria-labelledby={labelId} data-simple-provider={group.instance.instanceId}
-                className={cn("flex flex-col gap-0.5", index > 0 && "mt-1")}>
-                <div id={labelId} className={cn(MENU_LABEL, expanded && "sticky top-0 z-[1] -mx-1.5 bg-menu px-3.5")}>
-                  <Gutter><InstanceProviderMark instance={group.instance} size={14} subtle /></Gutter>
-                  <span className="min-w-0 truncate">{group.label}</span>
-                </div>
+              <div key={group.instance.instanceId} role="group" aria-labelledby={headings ? labelId : undefined} aria-label={headings ? undefined : group.label}
+                data-simple-provider={group.instance.instanceId} className={cn("flex flex-col gap-0.5", index > 0 && "mt-1")}>
+                {headings && (
+                  <div id={labelId} className={cn(MENU_LABEL, expanded && "sticky top-0 z-[1] -mx-1.5 bg-menu px-3.5")}>
+                    <Gutter><InstanceProviderMark instance={group.instance} size={14} subtle /></Gutter>
+                    <span className="min-w-0 truncate">{group.label}</span>
+                  </div>
+                )}
                 {group.note && <p className={cn(MENU_NOTE, "pl-8 pt-0")}>{group.note}</p>}
                 <GroupBody group={group} props={props} />
               </div>
@@ -337,6 +345,138 @@ export function SimpleModelMenu(props: SimpleModelMenuProps) {
               <span className="min-w-0 flex-1 truncate">{t(menu.hiddenSignedOut > 0 ? "model.simple.connectMore" : "model.simple.manage")}</span>
               <Forward />
             </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const PAGE_ROW_LABEL = "w-11 shrink-0 text-ink-secondary";
+const PAGE_ROW_VALUE = "min-w-0 flex-1 truncate font-medium";
+
+function PageHead({ title, onPage }: { title: string; onPage: SimpleModelMenuProps["onPage"] }) {
+  return (
+    <div className="flex shrink-0 items-center gap-1 px-1.5 pt-1.5">
+      <button type="button" data-menu-row data-simple-back onClick={(event) => onPage("main", event.detail === 0)}
+        className="flex h-7 shrink-0 items-center gap-0.5 rounded-full ps-1 pe-2 text-[13px] leading-[18px] text-ink-secondary hover:bg-ink/[0.06] hover:text-ink focus:bg-ink/[0.06] focus:text-ink">
+        <ChevronLeft size={16} className="shrink-0 rtl:-scale-x-100" aria-hidden="true" />
+        {t("model.simple.back")}
+      </button>
+      <span data-simple-page-title className="min-w-0 truncate text-[13px] font-semibold leading-[18px] text-ink">{title}</span>
+    </div>
+  );
+}
+
+function AiPage(props: SimpleModelMenuProps) {
+  const { menu } = props;
+  return (
+    <>
+      <PageHead title={t("model.simple.ai")} onPage={props.onPage} />
+      <div data-simple-ais className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="flex flex-col gap-0.5 p-1.5">
+          {menu.ais.map((ai) => {
+            const setUp = ai.meta !== undefined && !ai.instance.policy;
+            return (
+              <button key={ai.instance.instanceId} type="button" data-menu-row data-simple-ai={ai.instance.instanceId} data-simple-set-up={setUp || undefined}
+                aria-pressed={ai.current} disabled={Boolean(ai.instance.policy)} tabIndex={-1}
+                title={setUp ? t("model.simple.needsSetup", { name: ai.label })
+                  : ai.instance.policy ? t(ai.instance.policy.team ? "policy.teamModelBlocked" : "policy.modelBlocked", { organization: ai.instance.policy.organizationName }) : undefined}
+                onClick={(event) => {
+                  if (ai.pick === undefined) props.onSetUp(ai.instance, event.detail === 0);
+                  else if (ai.current) props.onPage("main", event.detail === 0);
+                  else props.onPick(ai.instance, ai.pick);
+                }}
+                className={SIMPLE_MENU_ROW}>
+                <Gutter><InstanceProviderMark instance={ai.instance} size={14} subtle /></Gutter>
+                <span className="min-w-0 flex-1 truncate">{ai.label}</span>
+                {ai.meta
+                  ? <span className={cn(SIMPLE_MENU_META, "max-w-[55%] shrink-0 text-warning")}>{ai.meta}</span>
+                  : <UsageGauges engine={ai.instance.instanceId} />}
+                <span className="flex size-3.5 shrink-0 items-center justify-center">
+                  {ai.current ? <Check size={14} className="text-ink" aria-hidden="true" /> : setUp && <Forward />}
+                </span>
+              </button>
+            );
+          })}
+          {menu.empty === "loading" && (
+            <div role="status" className={cn(MENU_LINE, "text-ink-tertiary")}>
+              <Gutter><Loader2 size={14} className="animate-spin" aria-hidden="true" /></Gutter>
+              <span className="min-w-0 flex-1 truncate">{t("model.simple.lookingModels")}</span>
+            </div>
+          )}
+          {menu.empty === "none" && <p className={MENU_NOTE}>{t("model.noProviders")}</p>}
+        </div>
+      </div>
+      {props.onManage && (
+        <div className="flex shrink-0 flex-col gap-0.5 p-1.5 pt-0">
+          <div role="separator" className={MENU_SEPARATOR} />
+          <button type="button" data-menu-row data-simple-manage tabIndex={-1} onClick={props.onManage} className={MENU_ROW}>
+            <Gutter><Settings size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
+            <span className="min-w-0 flex-1 truncate">{t(props.menu.hiddenSignedOut > 0 ? "model.simple.connectMore" : "model.simple.manage")}</span>
+            <Forward />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ModelPage(props: SimpleModelMenuProps) {
+  const { menu } = props;
+  const ai = menu.ais.find((entry) => entry.current);
+  const groups = menu.groups.filter((group) => group.instance === ai?.instance);
+  const results = menu.results === null ? null : groups.reduce((sum, group) => sum + (group.body.kind === "models" ? group.body.rows.length : 0), 0);
+  return (
+    <>
+      <PageHead title={ai ? t("model.simple.modelsOf", { name: ai.label }) : t("model.simple.model")} onPage={props.onPage} />
+      <SimpleModelList {...props} menu={{ ...menu, groups, favorites: [], results, empty: null }} headings={false} thinking={null} onResetVariant={undefined} onManage={undefined} />
+    </>
+  );
+}
+
+export function SimpleModelMenu(props: SimpleModelMenuProps) {
+  const { menu, idPrefix } = props;
+  const current = menu.current;
+  const ai = menu.ais.find((entry) => entry.current);
+  const modelWarning = current?.warning && !ai?.meta ? current.meta : undefined;
+  return (
+    <div data-simple-model-menu data-simple-page={props.page} className="flex min-h-0 flex-1 flex-col">
+      {props.page === "ai" ? <AiPage {...props} /> : props.page === "model" ? <ModelPage {...props} /> : (
+        <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain p-1.5">
+          <button type="button" data-menu-row data-simple-go="ai" onClick={(event) => props.onPage("ai", event.detail === 0)} className={SIMPLE_MENU_ROW}>
+            <Gutter>
+              {current?.instance
+                ? <InstanceProviderMark instance={current.instance} size={14} subtle />
+                : <span className="size-3.5 rounded-full bg-ink/[0.08]" aria-hidden="true" />}
+            </Gutter>
+            <span className={PAGE_ROW_LABEL}>{t("model.simple.ai")}</span>
+            <span className={PAGE_ROW_VALUE}>{ai?.label ?? current?.instance?.displayName ?? t("model.simple.unavailable")}</span>
+            {ai?.meta
+              ? <span data-simple-ai-warning className={cn(SIMPLE_MENU_META, "max-w-[45%] shrink-0 text-warning")}>{ai.meta}</span>
+              : <UsageGauges engine={ai?.instance.instanceId} />}
+            <Forward />
+          </button>
+          {!ai?.meta && <UsageAtLimit engine={ai?.instance.instanceId} />}
+          <button type="button" data-menu-row data-simple-go="model" tabIndex={-1} title={current?.title} onClick={(event) => props.onPage("model", event.detail === 0)} className={SIMPLE_MENU_ROW}>
+            <Gutter><Sparkles size={16} className={MENU_ICON} aria-hidden="true" /></Gutter>
+            <span className={PAGE_ROW_LABEL}>{t("model.simple.model")}</span>
+            <span className={PAGE_ROW_VALUE}>{current ? nameBesideMark(current.instance, current.label) : ""}</span>
+            {modelWarning && <span data-simple-model-warning className={cn(SIMPLE_MENU_META, "max-w-[45%] shrink-0 text-warning")}>{modelWarning}</span>}
+            {current?.pending && <Loader2 size={14} className="shrink-0 animate-spin text-ink-tertiary" aria-hidden="true" />}
+            <Forward />
+          </button>
+          {(props.thinking || props.onResetVariant) && (
+            <div data-simple-effort-band className="flex shrink-0 flex-col gap-0.5">
+              <div role="separator" className={MENU_SEPARATOR} />
+              {props.thinking && <Thinking thinking={props.thinking} labelId={`${idPrefix}-thinking`} />}
+              {props.onResetVariant && (
+                <button type="button" data-menu-row data-simple-variant-default tabIndex={-1} onClick={props.onResetVariant} className={MENU_ROW}>
+                  <Gutter />
+                  <span className="min-w-0 flex-1 truncate">{t("model.variant.session")}</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}

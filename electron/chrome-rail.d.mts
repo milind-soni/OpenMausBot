@@ -6,6 +6,10 @@ export declare const RAIL_ACTIONS: readonly RailAction[];
 /** What the page beside the window's rail knows of it: whether this window has one and whether the person hid it. Never
  * the places on it. */
 export interface ChromeRailState { available: boolean; hidden: boolean }
+export interface RailStrip { x: number; y: number; width: number; height: number }
+export declare const RAIL_STRIP_MAX_BOTTOM: number;
+export declare const RAIL_STRIP_MAX_HEIGHT: number;
+export declare function readStrip(value: unknown, zoom?: number): RailStrip | null;
 /** How the page beside the window's rail looks: the skin it wears and the custom properties its theme painted on its
  * root (`--color-ink`, `--font-sans`…), none when it wears no theme. */
 export interface RailLook { skin: string; paint: Record<string, string> }
@@ -38,7 +42,12 @@ export interface ChromeRailBridge {
   /** The page beside the rail: what the rail's foot asked it to open. */
   onAct?(callback: (action: RailAction) => void): () => void;
   /** The page beside the rail: whether it has announcements new to the person, for the rail's dot. */
-  setUnread?(unread: boolean): Promise<void>;
+  setUnread?(unread: boolean | null): Promise<void>;
+  /** The page beside the rail: the room it leaves for the rail in its own top bar, in its own pixels; the rail sits there
+   * as a strip of tabs until that page's next document. Null: back at the window's left edge. */
+  top?(room: RailStrip | null): Promise<void>;
+  /** The rail's own page: where it sits as a strip in the window's top bar, in the window's points; null at the left edge. */
+  onStrip?(callback: (strip: RailStrip | null) => void): () => void;
   /** The rail's own page: whether the page beside it has announcements new to the person; null while that page hasn't
    * said (it can't open what the foot asks for yet, or ever, on an older Cloud). */
   onUnread?(callback: (unread: boolean | null) => void): () => void;
