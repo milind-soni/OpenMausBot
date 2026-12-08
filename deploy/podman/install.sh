@@ -137,12 +137,10 @@ choose_dir() {
   case "$INSTALL_DIR" in *[!A-Za-z0-9/._@-]*) fail "The folder $INSTALL_DIR has characters this installer does not write into a service's unit. Name another with --dir PATH (letters, digits, dots, dashes, underscores, @ and slashes)." ;; esac
   DATA_DIR="$INSTALL_DIR/data"
   CLIENT="$INSTALL_DIR/bin/podman-remote"
-  # Without --local-vm or --no-local-vm, a run keeps what the unit already does.
-  if [ -z "$LOCAL_VM" ]; then
-    if [ -f "$UNIT" ] && grep -q '^Environment=CONTAINER_HOST=' "$UNIT"; then LOCAL_VM=1; else LOCAL_VM=0; fi
-  fi
   LOCAL_VM_BEFORE=0
   if [ -f "$UNIT" ] && grep -q '^Environment=CONTAINER_HOST=' "$UNIT"; then LOCAL_VM_BEFORE=1; fi
+  # Without --local-vm or --no-local-vm, a run keeps what the unit already does.
+  LOCAL_VM="${LOCAL_VM:-$LOCAL_VM_BEFORE}"
 }
 
 # A folder of the Docker install (deploy/install.sh) or of a Compose checkout: its data and .env are not this service's.
