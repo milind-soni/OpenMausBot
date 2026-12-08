@@ -25,6 +25,7 @@ import { FilePreviewButton } from "./FilePreviewButton";
 import { chipNameAction, SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
 import { ImageLoading } from "./ImageLoading"; import { OutsideWorkspaceFile } from "./OutsideWorkspacePreview"; import { openLinkedFolder } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat"; import { serverFetch } from "@/lib/relay-server";
 import { lazyScreen } from "./lazy-screens";
+import { useMediaBesideChat } from "./media-pane/open-media";
 
 export { OutsideWorkspaceFile };
 
@@ -446,12 +447,16 @@ export function AttachmentThumbnail({
   className,
   eager = false,
   explainRefusal = false,
+  onFull,
 }: {
   image: PreviewImage;
-  onPreview: () => void;
+  /** A click or Enter on the picture; gets what was clicked, so a pane can give focus back to it. */
+  onPreview: (opener: HTMLElement) => void;
   className?: string;
   eager?: boolean;
   explainRefusal?: boolean;
+  /** When given, the corner button opens the picture filling the window instead of beside the chat. */
+  onFull?: (opener: HTMLElement) => void;
 }) {
   // Callers key this by src: resetting in an effect races a cached image's onLoad, which can fire before the effect
   // runs.
@@ -504,12 +509,12 @@ export function AttachmentThumbnail({
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            if (state === "ready") onPreview();
+            if (state === "ready") onPreview(event.currentTarget);
           }}
           onKeyDown={(event) => {
             if (state === "ready" && (event.key === "Enter" || event.key === " ")) {
               event.preventDefault();
-              onPreview();
+              onPreview(event.currentTarget);
             }
           }}
           className="absolute inset-0 block size-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60 aria-disabled:cursor-default"
@@ -536,10 +541,21 @@ export function AttachmentThumbnail({
               state === "ready" ? "opacity-100" : "opacity-0",
             )}
           />
-          <span className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100">
+          {!onFull && <span className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity group-hover/image:opacity-100 group-focus-within/image:opacity-100">
             <Maximize2 size={13} />
-          </span>
+          </span>}
         </span>
+      )}
+      {onFull && state === "ready" && (
+        <button
+          type="button"
+          onClick={(event) => { event.preventDefault(); event.stopPropagation(); onFull(event.currentTarget); }}
+          aria-label={t("media.fullViewAria", { name: image.name })}
+          title={t("media.fullView")}
+          className="absolute end-2 top-2 flex size-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/75 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 group-hover/image:opacity-100 group-focus-within/image:opacity-100 motion-reduce:transition-none"
+        >
+          <Maximize2 size={13} />
+        </button>
       )}
     </span>
   );
@@ -562,12 +578,16 @@ export function AttachedImageGallery({
     return image ? [image] : [];
   }), [paths]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const besideChat = useMediaBesideChat();
   if (images.length === 0) return null;
+  const open = (index: number, opener: HTMLElement, full = false) => {
+    if (!besideChat({ kind: "image", image: images[index], images }, opener, full)) setSelectedIndex(index);
+  };
   return (
     <>
       <div className={cn("mb-2 grid max-w-full gap-2", imageGalleryLayout(images.length), className)}>
         {images.map((image, index) => (
-          <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={() => setSelectedIndex(index)} eager={eager} />
+          <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={(opener) => open(index, opener)} onFull={(opener) => open(index, opener, true)} eager={eager} />
         ))}
       </div>
       {selectedIndex !== null && images[selectedIndex] && (
@@ -598,6 +618,7 @@ export function MarkdownImagePreview({
   sourceOffset?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const besideChat = useMediaBesideChat();
   const containerRef = useRef<HTMLSpanElement>(null);
   const threadId = message?.threadId;
   const messageId = message?.messageId;
@@ -663,7 +684,7 @@ export function MarkdownImagePreview({
             <ImageOff size={17} /> {t("attach.oldImage")}
           </span>
         ) : visibleSource ? (
-          <AttachmentThumbnail key={image.src} image={image} onPreview={() => setOpen(true)} className="max-h-96" eager explainRefusal={localMessageImage} />
+          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener) => { if (!besideChat({ kind: "image", image, message }, opener)) setOpen(true); }} onFull={(opener) => { if (!besideChat({ kind: "image", image, message }, opener, true)) setOpen(true); }} className="max-h-96" eager explainRefusal={localMessageImage} />
         ) : (
           <ImageLoading name={name} className="aspect-[4/3] max-h-96 rounded-xl border border-hairline/40 bg-inset" />
         )}
