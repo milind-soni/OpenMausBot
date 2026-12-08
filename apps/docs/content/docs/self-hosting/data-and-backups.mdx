@@ -107,7 +107,12 @@ copies. Shareable team templates remain separate from full backups.
   in place; moving to a new server requires pairing with that server.
 
 App-owned paths inside the data directory are adjusted on import. External
-paths are not copied or rewritten; check them when moving between computers.
+paths are not copied. When both computers keep the data directory at its default
+place in a home folder of the same kind (`/Users/<name>`, `/home/<name>` or
+`C:\Users\<name>`) under different names, paths inside the old home folder,
+such as bots' working folders, are pointed at the new home folder; copy those
+folders over yourself. Other external paths, and every external path on a move
+to My Cloud, are kept as they were; check them when moving between computers.
 
 ## Filesystem-level backups
 
