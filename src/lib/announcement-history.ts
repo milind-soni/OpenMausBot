@@ -2,10 +2,9 @@
 // person last looked. The built-in ones are listed here, one entry each (docs/announcements.md says how to add one); the
 // cards from the project's announcements file come from src/lib/announcements.ts.
 import { useSyncExternalStore } from "react";
-import { BOAT_OFFER, boatClaimMailto } from "@/lib/boat-offer";
 import type { CloudSource } from "@/lib/cloud-plan";
 import type { OnboardingStatus } from "@/lib/onboarding";
-import { BOAT_OFFER_NOTICE, CLOUD_INTRO, dismissNotices, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, MODELGO_OFFER_NOTICE, noticeSeen, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL,
+import { CLOUD_INTRO, dismissNotices, EARLIER_WHATS_NEW_NOTICE, GROK_MOVE_NOTICE, MODELGO_OFFER_NOTICE, noticeSeen, PRODUCT_HUNT_NOTICE, PRODUCT_HUNT_UNTIL,
   PRODUCT_HUNT_URL, TEAMS_NOTICE } from "@/lib/notices";
 import type { LocaleKey } from "@/locales";
 import type { ConfigStatus } from "@/state/config-status";
@@ -37,10 +36,10 @@ export interface HistoryFacts {
   modelgo: boolean;
 }
 
-export type HistoryMark = "teams" | "cloud" | "boat" | "modelgo" | "grok" | "product-hunt";
+export type HistoryMark = "teams" | "cloud" | "modelgo" | "grok" | "product-hunt";
 /** A popup the Announcements page opens again. */
 export type HistoryModal = "teams" | "whats-new" | "grok-move";
-export type HistoryAction = { open_url: string } | { email: string } | { cloud_add: CloudSource } | { cloud_how_to: true };
+export type HistoryAction = { open_url: string } | { cloud_add: CloudSource } | { cloud_how_to: true };
 export interface HistoryButton { label: LocaleKey; action: HistoryAction }
 
 export interface BuiltInAnnouncement {
@@ -68,8 +67,6 @@ export const BUILT_IN_ANNOUNCEMENTS: readonly BuiltInAnnouncement[] = [
     for: facts => everywhere(facts) && !facts.remote && facts.canSave && !facts.team, open: { modal: "grok-move" } },
   { id: EARLIER_WHATS_NEW_NOTICE, date: "2026-10-31", title: "whatsNew.cloud.title", body: "whatsNew.cloud.body", mark: "cloud",
     for: facts => everywhere(facts) && facts.cloudSale, open: { modal: "whats-new" } },
-  { id: BOAT_OFFER_NOTICE, date: "2026-10-31", title: "boatOffer.title", body: "boatOffer.body", mark: "boat", for: facts => facts.sponsors && !facts.branded,
-    open: { buttons: [{ label: "boatOffer.get", action: { open_url: BOAT_OFFER.url } }, { label: "boatOffer.claim", action: { email: boatClaimMailto() } }] }, until: BOAT_OFFER.until },
   { id: PRODUCT_HUNT_NOTICE, date: "2026-10-13", title: "productHunt.title", body: "productHunt.body", mark: "product-hunt",
     for: facts => everywhere(facts) && facts.cloudCards, open: { buttons: [{ label: "productHunt.button", action: { open_url: PRODUCT_HUNT_URL } }] }, until: PRODUCT_HUNT_UNTIL },
   { id: CLOUD_INTRO, date: "2026-10-09", title: "cloudIntro.title", body: "cloudIntro.body", mark: "cloud", for: facts => everywhere(facts) && facts.cloudSale,

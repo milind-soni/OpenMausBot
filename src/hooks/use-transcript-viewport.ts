@@ -11,9 +11,11 @@ import {
   type TouchEvent,
   type WheelEvent,
 } from "react";
-import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, useBottomFollowResize } from "@/lib/bottom-follow";
+import { BOTTOM_FOLLOW_THRESHOLD, followBottomGrowth, haltBottomChase, useBottomFollowResize } from "@/lib/bottom-follow";
 import { afterPaint } from "@/lib/after-paint";
+import { keepsReadingPlace } from "@/lib/drafts";
 import { useFocusMessage } from "@/lib/focus-message";
+import { settleNearScreen } from "@/lib/on-screen";
 import {
   TRANSCRIPT_WINDOW_MAX,
   TRANSCRIPT_WINDOW_SIZE,
@@ -152,6 +154,19 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     if (aside) setAside.current = { key: transcriptKey, selection: aside };
     return next;
   };
+  /**
+   * `next`, widened over the rows on screen: rows that draw nothing (folded tool steps) can leave a whole window shorter
+   * than the view. Unbounded, since no more rows can be on screen than fit on it.
+   */
+  const keepOnScreen = (next: TranscriptWindowBounds): TranscriptWindowBounds => {
+    const el = scrollRef.current, list = transcriptRef.current;
+    if (!el || !list) return next;
+    const shown = rowsInView(el, list, restingCardId.current)
+      .map((row) => messages.findIndex((message) => message.id === row.rowId))
+      .filter((index) => index >= 0);
+    if (shown.length === 0) return next;
+    return holdRows(next, messages.length, { first: Math.min(...shown), last: Math.max(...shown) }, Infinity)!;
+  };
   const readingBottom = () => {
     const el = scrollRef.current;
     return Boolean(el) && gapBelow(el!) <= el!.clientHeight;
@@ -179,7 +194,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     ? { start: current.restore?.start ?? tailStart, end: current.restore?.end ?? null, added: -1 }
     : nextWindow(transcriptWindow, messages, following, readingBottom);
   const moves = proposed.start !== transcriptWindow.start || proposed.end !== transcriptWindow.end;
-  const next = !switched && moves ? { ...proposed, ...keepSelection(proposed) } : proposed;
+  const next = !switched && moves ? { ...proposed, ...keepSelection(following ? proposed : keepOnScreen(proposed)) } : proposed;
   if (switched || next.start !== transcriptWindow.start || next.end !== transcriptWindow.end || first !== transcriptWindow.first) {
     // Rows came in front of the drawn ones or left their top: the DOM is still the last commit's, so it is read now.
     if (!switched && !following && (next.added > 0 || next.start > transcriptWindow.start)) holdRow();
@@ -250,9 +265,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     followNow.current = { key: followNow.current.key, follow: after };
     followRef.current = after.mode === "following";
     const el = scrollRef.current;
-    if (el && before.mode === "following" && after.mode === "released" && smoothFollow()) {
-      // A smooth follow scroll keeps running after the reader takes over; an instant scroll to where it is halts it.
-      el.scrollTo({ top: el.scrollTop });
+    if (el && before.mode === "following" && after.mode === "released") {
+      haltBottomChase(el);
+      if (smoothFollow()) el.scrollTo({ top: el.scrollTop });
     }
     if (after.mode === "following") rememberTranscriptPosition(followNow.current.key, { atEnd: true });
     setFollowShown(after);
@@ -288,12 +303,17 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   }, [noteLeftEnd, smoothFollow]);
   useBottomFollowResize(scrollRef, transcriptRef, transcriptShown ? transcriptKey : null, onTranscriptResize);
 
-  // The person sent a message: whatever they were reading, the conversation follows its end again.
+  // The person sent a message: whatever they were reading, the conversation follows its end again, unless they sent it
+  // from the Cite card while reading an older message.
   const newestId = messages.at(-1)?.id;
-  const sentLast = Boolean(newestId?.startsWith("optimistic-"));
+  const sent = newestId?.startsWith("optimistic-") ? newestId : undefined;
+  const keepPlace = sent !== undefined && keepsReadingPlace(sent.slice("optimistic-".length));
   useLayoutEffect(() => {
-    if (sentLast) setBottomFollow(true);
-  }, [newestId, sentLast, setBottomFollow]);
+    if (sent === undefined) return;
+    if (!keepPlace) setBottomFollow(true);
+    // A reader scrolled off the end can still be following (a selection drag, Shift+Space): let go so they stay put.
+    else if (!atLiveEnd(scrollRef.current)) setBottomFollow(false);
+  }, [sent, keepPlace, setBottomFollow]);
 
   // A remembered row is put back before the first paint and held while late layout settles; any move of the reader's
   // own stops that.
@@ -331,6 +351,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     const el = scrollRef.current;
     if (!el) return;
     if (!followRef.current) return noteLeftEnd();
+    haltBottomChase(el);
     el.scrollTo({ top: el.scrollHeight });
     lastTop.current = el.scrollTop;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pinOn is the caller's dependency list
@@ -371,6 +392,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     if (!aside || !list) return;
     if (aside.key !== transcriptKey || restoreSelection(list, aside.selection) !== "waiting") setAside.current = null;
   });
+  // Last of the layout effects, with the scroll position final: code blocks with a colouring ready learn they are on
+  // screen before this paint (lib/on-screen), so a chat opened again shows its code coloured in its first frame.
+  useLayoutEffect(() => settleNearScreen());
   useEffect(() => {
     const pressed = () => {
       setAside.current = null;
@@ -390,7 +414,7 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
 
   /** Draws the window `step` gives, in a transition so its rows mount between frames; false when there is nothing to draw. */
   const stepWindow = (step: (window: TranscriptWindowBounds, total: number) => TranscriptWindowBounds) => {
-    const target = keepSelection(step(drawnBounds, messages.length), drawnBounds);
+    const target = keepSelection(keepOnScreen(step(drawnBounds, messages.length)), drawnBounds);
     if (target.start === drawnBounds.start && target.end === drawnBounds.end) return false;
     holdRow(windowRef.current);
     startTransition(() => setTranscriptWindow((w) => w.key === transcriptKey ? { ...w, ...target } : w));
@@ -426,6 +450,9 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
   const triggerAutoEarlier = useCallback(() => {
     if (expandingRef.current || drawFromRef.current) return;
     if (hiddenCount > 0) {
+      const el = scrollRef.current;
+      if (drawnBounds.end === null && el && el.scrollTop > 0 && readingBottom() &&
+          windowEarlier(drawnBounds, messages.length).end !== null) return;
       setBottomFollow(false);
       expandingRef.current = stepWindow(windowEarlier);
     } else if (hasMore && !olderPending) {
@@ -438,6 +465,8 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     if (expandingRef.current || drawFromRef.current || laterCount === 0) return;
     expandingRef.current = stepWindow(windowLater);
   };
+  const latestAutoEarlier = useRef(triggerAutoEarlier);
+  latestAutoEarlier.current = triggerAutoEarlier;
 
   useEffect(() => {
     const sentinel = topSentinelRef.current;
@@ -446,8 +475,10 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
+        // An observer can report between a step's commit and this effect re-running: the step it made would start
+        // from the window before, ask for the window already drawn, and hold every later step forever.
         if (entry?.isIntersecting && !followRef.current && !movingDown.current) {
-          triggerAutoEarlier();
+          latestAutoEarlier.current();
         }
       },
       { root, rootMargin: `${STEP_AHEAD_VIEWS * 100}% 0px 0px 0px` },
@@ -554,6 +585,8 @@ export function useTranscriptViewport<T extends { id: string; role?: string }>({
     following,
     /** The reader left the end a moment ago and has not come back: offer the way down. */
     showJumpToLatest: wantsJump && jumpShown,
+    /** At the latest message: following, or released without having left the end. */
+    atLatest: !wantsJump,
     windowedMessages,
     /** While a switch draws its first frame: the oldest row drawn. */
     drawFrom,

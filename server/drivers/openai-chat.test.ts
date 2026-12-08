@@ -12,6 +12,7 @@ import { GrokDriver } from "./grok.ts";
 import { MinimaxDriver } from "./minimax.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
 import { MistralDriver } from "./mistral.ts";
+import { ModelgoDriver } from "./modelgo.ts";
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
 
@@ -107,6 +108,27 @@ describe("createOpenAIChatRuntime one-shot usage", () => {
     await expect(instance.generateText!("summarize", { model: "grok-4.7" })).resolves.toBe("helper result");
     await instance.generateText!("summarize");
     expect(vi.mocked(fetch).mock.calls.map((call) => JSON.parse(call[1]!.body as string).model)).toEqual(["grok-4.7", "grok-3-mini"]);
+    await instance.dispose();
+  });
+
+  it("writes a bot's background text with the bot's own model, not the catalog's first one", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => String(url).endsWith("/models")
+      ? new Response(JSON.stringify({ data: [
+        { id: "claude-fable-5", output_modalities: ["text"] },
+        { id: "deepseek-v4.1-flash", output_modalities: ["text"] },
+      ] }), { headers: { "content-type": "application/json" } })
+      : new Response(JSON.stringify({ choices }), { headers: { "content-type": "application/json" } })));
+    const instance = await ModelgoDriver.create({
+      instanceId: "modelgo", displayName: "ModelGo", enabled: true,
+      config: ModelgoDriver.defaultConfig(), environment: { MODELGO_API_KEY: "fixture-key" },
+    });
+    await vi.waitFor(() => expect(instance.models.options.length).toBe(2));
+    const fallback = { model: "deepseek-v4.1-flash", refused: new Set<string>(), onRefused: () => {} };
+    await expect(instance.generateText!("summarize", { fallback })).resolves.toBe("helper result");
+    await instance.generateText!("summarize", { model: "claude-fable-5", fallback });
+    const sent = vi.mocked(fetch).mock.calls.filter((call) => String(call[0]).endsWith("/chat/completions"))
+      .map((call) => JSON.parse(call[1]!.body as string).model);
+    expect(sent).toEqual(["deepseek-v4.1-flash", "claude-fable-5"]);
     await instance.dispose();
   });
 
@@ -1152,6 +1174,19 @@ describe("createOpenAIChatRuntime transient retries", () => {
     const events = await runRetryTurn(() => ++requests === 1 ? rateLimited() : answer());
     expect(requests).toBe(2);
     expect(events.find((event) => event.type === "turn.retrying")).toMatchObject({ attempt: 1, reason: "rate_limited" });
+    expect(events.find((event) => event.type === "item.completed")).toMatchObject({ text: "Hello!" });
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+  }, 20_000);
+
+  it.each([
+    [429, "retry after 400 seconds", "rate_limited"],
+    [503, "request 401 could not be completed", "server_error"],
+  ])("retries HTTP %i when its body contains a terminal-looking number", async (status, message, reason) => {
+    let requests = 0;
+    const refused = () => new Response(JSON.stringify({ error: { message } }), { status });
+    const events = await runRetryTurn(() => ++requests === 1 ? refused() : answer());
+    expect(requests).toBe(2);
+    expect(events.find((event) => event.type === "turn.retrying")).toMatchObject({ attempt: 1, reason });
     expect(events.find((event) => event.type === "item.completed")).toMatchObject({ text: "Hello!" });
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
   }, 20_000);

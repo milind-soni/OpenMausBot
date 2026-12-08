@@ -12,9 +12,9 @@ import { createPersonWaits } from "./person-waits.ts";
 
 const OWNER = "p_owner";
 
-type Line = { id: string; role: string; kind?: string; card?: any; tool?: { name: string }; text?: string };
+type Line = { id: string; role: string; kind?: string; card?: any; tool?: { name: string }; text?: string; at?: number; checkBack?: { id: string; dueAt: number; status: string; note: string; startedAt?: number } };
 
-function world({ room = false, busy = false, owners = true, stopped = false, at = 0 } = {}) {
+function world({ room = false, busy = false, owners = true, stopped = false, at = 0, offPath = [] as string[] } = {}) {
   const lines: Line[] = [{ id: "u1", role: "user", kind: "text" }];
   const state = { token: "t1", changed: ["MEMORY.md"], accepted: [] as string[] };
   const continued: unknown[] = [];
@@ -24,7 +24,7 @@ function world({ room = false, busy = false, owners = true, stopped = false, at 
   const deps: LendingLiftDeps = {
     store: {
       messagesFor: () => lines,
-      activePath: () => lines,
+      activePath: () => lines.filter((line) => !offPath.includes(line.id)),
       appendMessage: (_: string, message: any) => { const line = { id: `m${lines.length}`, ...message }; lines.push(line); return line; },
       patchMessage: (_: string, id: string, patch: any) => { const line = lines.find((candidate) => candidate.id === id)!; Object.assign(line, patch); return line; },
       bot: () => ({ id: "b1", name: "Postmeister", color: "red", threadId: "t1" }),
@@ -410,5 +410,88 @@ describe("Allow on the card, in a conversation whose waiting state follows its o
     expect(continued).toEqual([]);
     store.setTaskActivity(bot.id, thread, "idle");
     expect(task()).toMatchObject({ activity: "waiting-on-you", busy: false });
+  });
+});
+
+describe("the card for a check-back's wake (server/host/lending-lifts.ts)", () => {
+  const wake = { botId: "b1", threadId: "t1", requestMessageId: "check-back:cb1", memoryChanged: false, outside: false, checkBack: { id: "cb1", ownerLine: "u1" } };
+  it("says a check-back woke up and records which one it lets through", () => {
+    const { lines, lifts } = world();
+    expect(lifts.raise(wake)).toBe("open");
+    const card = cardOf(lines);
+    expect(card.title).toBe("Let Postmeister use your Mac for this?");
+    expect(card.subtitle).toBe("A check-back you set earlier woke up here. Allow lets only this check-back use your Mac.");
+    expect(card.lendingLift).toEqual({ requestMessageId: "check-back:cb1", checkBack: { id: "cb1", ownerLine: "u1" } });
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+  });
+  it("the owner's Allow lets that one check-back through and carries it on; nobody else's does", () => {
+    const { lines, lifts, answer, continued } = world();
+    lifts.raise(wake);
+    expect(answer(cardOf(lines).requestId, "allow", "p_guest")!.status).toBe(403);
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+    expect(answer(cardOf(lines).requestId, "allow")!.body.outcome).toBe("allowed-once");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
+    expect(lifts.checkBackAllowed("t1", "cb2")).toBe(false);
+    expect(continued).toHaveLength(1);
+    expect((continued[0] as unknown[])[2]).toEqual({ threadId: "t1", cardContinuation: true, checkBack: { id: "cb1", ownerLine: "u1" } });
+  });
+  it("Not now keeps it shut and asks nothing again for that check-back", () => {
+    const { lines, lifts, answer, continued } = world();
+    lifts.raise(wake);
+    answer(cardOf(lines).requestId, "deny");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+    expect(lifts.raise(wake)).toBe("declined");
+    expect(continued).toHaveLength(0);
+  });
+  it("doesn't carry on by itself when someone wrote after the card", () => {
+    const { lines, lifts, answer, continued } = world();
+    lifts.raise(wake);
+    const requestId = cardOf(lines).requestId;
+    lines.push({ id: "u2", role: "user", kind: "text" });
+    answer(requestId, "allow");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+    expect(continued).toHaveLength(0);
+  });
+  it("its Allow stops counting once someone writes after the card, on any branch", () => {
+    const { lines, lifts, answer, continued } = world({ offPath: ["u2"] });
+    lifts.raise(wake);
+    answer(cardOf(lines).requestId, "allow");
+    expect(continued).toHaveLength(1);
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(true);
+    lines.push({ id: "u2", role: "user", kind: "text" });
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+  });
+  it("doesn't carry on by itself when another check-back started after the card", () => {
+    const { lines, lifts, answer, continued } = world();
+    lines.push({ id: "cb2-line", role: "bot", kind: "activity", checkBack: { id: "cb2", dueAt: 1, status: "pending", note: "n" } } as Line);
+    lifts.raise(wake);
+    const card = lines.at(-1)!;
+    card.at = 10;
+    lines[1]!.checkBack!.status = "started";
+    lines[1]!.checkBack!.startedAt = 20;
+    answer(card.card.requestId, "allow");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+    expect(continued).toHaveLength(0);
+  });
+  it("doesn't carry on by itself when another check-back on another branch started after the card", () => {
+    const { lines, lifts, answer, continued } = world({ offPath: ["cb2-line"] });
+    lines.push({ id: "cb2-line", role: "bot", kind: "activity", checkBack: { id: "cb2", dueAt: 1, status: "pending", note: "n" } } as Line);
+    lifts.raise(wake);
+    const card = lines.at(-1)!;
+    card.at = 10;
+    lines[1]!.checkBack!.status = "started";
+    lines[1]!.checkBack!.startedAt = 20;
+    answer(card.card.requestId, "allow");
+    expect(lifts.checkBackAllowed("t1", "cb1")).toBe(false);
+    expect(continued).toHaveLength(0);
+  });
+  it("still carries on when another check-back only started before the card", () => {
+    const { lines, lifts, answer, continued } = world();
+    lines.push({ id: "cb2-line", role: "bot", kind: "activity", checkBack: { id: "cb2", dueAt: 1, status: "started", note: "n", startedAt: 5 } } as Line);
+    lifts.raise(wake);
+    const card = lines.at(-1)!;
+    card.at = 10;
+    answer(card.card.requestId, "allow");
+    expect(continued).toHaveLength(1);
   });
 });

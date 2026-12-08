@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 
 export interface FeatureFlagConfig {
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean };
+  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; placesWorkTogether?: boolean; moveBetweenPlaces?: boolean };
   browserEngine?: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean; installError?: string };
 }
 
@@ -68,6 +68,10 @@ export function claudeUserMcpEnabled(config: FeatureFlagConfig | null | undefine
   return config?.features?.claudeUserMcp === true;
 }
 
+export function continueAfterLimitEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return config?.features?.continueAfterLimit === true;
+}
+
 export function claudeUserSkillsEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.claudeUserSkills === true;
 }
@@ -102,10 +106,20 @@ export function skillBurgerEnabled(config: FeatureFlagConfig | null | undefined)
   return config?.features?.skillBurger !== false;
 }
 
+/** Cloud and Team offers and sponsored cards. On unless the place switched them off. */
+export function promotionsEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return config?.features?.promotions !== false;
+}
+
 /** A faded next-line suggestion in an empty composer after a bot replies. The server reports it on unless switched off; a
  * server that doesn't report it has no suggestions to give. */
 export function suggestedRepliesEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.suggestedReplies === true;
+}
+
+/** One list of every place that is the person's own (electron/own-places.mjs). Off unless this computer's server says so. */
+export function allPlacesEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return config?.features?.allPlaces === true;
 }
 
 export function threadTabsEnabled(config: FeatureFlagConfig | null | undefined): boolean {

@@ -14,6 +14,7 @@ import {
   OutsideWorkspaceFile,
   canonicalDownloadFilename,
   contentDispositionFilename,
+  externalImageHost,
   imageGalleryLayout,
   isExternalImageSource,
   messageImagePreviewUrl,
@@ -26,6 +27,17 @@ import {
   wrappedImageIndex,
 } from "./AttachmentPreview";
 import { messageFileOutsideWorkspace } from "./outside-workspace-probe";
+
+describe("externalImageHost", () => {
+  it("names only the host a blocked image would come from", () => {
+    expect(externalImageHost("https://images.example.com/a/b.png?token=secret")).toBe("images.example.com");
+    expect(externalImageHost("http://127.0.0.1:8800/x.png")).toBe("127.0.0.1:8800");
+    expect(externalImageHost("/api/threads/t/messages/m/file")).toBeNull();
+    expect(externalImageHost("file:///etc/passwd")).toBeNull();
+    // a network-path reference is accepted by isExternalImageSource, so its host must be shown too
+    expect(externalImageHost("//assets.example/preview.png")).toBe("assets.example");
+  });
+});
 
 describe("attachment image navigation", () => {
   it("wraps previous and next navigation", () => {
@@ -170,6 +182,30 @@ describe("attachment preview surfaces", () => {
     }));
     expect(html).toContain("Save a copy of Final report.pdf");
     expect(html).toContain("type=\"button\"");
+  });
+
+  it("shows each file's type on its chip", () => {
+    const html = renderToStaticMarkup(createElement(AttachedFileChips, {
+      files: [
+        { path: "/store/123e4567-e89b-42d3-a456-426614174001.xlsx", name: "Budget.xlsx", private: true },
+        { path: "/store/123e4567-e89b-42d3-a456-426614174002.docx", name: "Letter.docx", private: true },
+      ],
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(html).toContain("lucide-file-spreadsheet");
+    expect(html).toContain("lucide-file-type");
+  });
+
+  it("opens a Word file beside the chat, and saves a slides file on click, since nothing here can show it", () => {
+    const chip = (name: string) => renderToStaticMarkup(createElement(AttachedFileChips, {
+      files: [{ path: `/store/123e4567-e89b-42d3-a456-426614174003.${name.split(".").pop()}`, name, private: true }],
+      message: { threadId: "thread-1", messageId: "message-1" },
+    }));
+    expect(chip("Letter.docx")).toContain("lucide-eye");
+    for (const name of ["Deck.pptx", "Deck.odp", "Deck.key"]) {
+      expect(chip(name)).not.toContain("lucide-eye");
+      expect(chip(name)).toContain(`Save a copy of ${name}`);
+    }
   });
 });
 
@@ -362,6 +398,75 @@ describe("image preview copy button", () => {
     } finally {
       await preview.close();
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("image preview wheel", () => {
+  const images = [
+    { src: "/api/files/tall.png", name: "tall.png" },
+    { src: "/api/files/next.png", name: "next.png" },
+  ];
+
+  it("zooms around the pointer, back to fit, and never scrolls the chat behind it", async () => {
+    const chatWheel = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(createElement("div", { onWheel: chatWheel }, createElement(AttachmentPreviewDialog, { image: images[0]!, images, onClose: () => {} })));
+    });
+    const picture = () => document.querySelector<HTMLImageElement>("[role=dialog] img")!;
+    const wheel = async (deltaY: number, target: Element = picture()) => {
+      const event = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
+      // happy-dom 21's WheelEvent drops clientX and clientY from its init.
+      Object.defineProperties(event, { clientX: { value: 120 }, clientY: { value: 80 } });
+      await act(async () => { target.dispatchEvent(event); });
+      return event;
+    };
+    const zoom = () => {
+      const [x, y, scale] = (/^translate\((\S+)px, (\S+)px\) scale\((\S+)\)$/.exec(picture().style.transform) ?? []).slice(1).map(Number);
+      return { x, y, scale };
+    };
+    try {
+      const zoomIn = await wheel(-200);
+      expect(zoomIn.defaultPrevented).toBe(true);
+      const { x, y, scale } = zoom();
+      expect(scale).toBeCloseTo(Math.E);
+      expect((120 - x!) / scale!).toBeCloseTo(120);
+      expect((80 - y!) / scale!).toBeCloseTo(80);
+
+      expect((await wheel(400)).defaultPrevented).toBe(true);
+      expect(picture().style.transform).toBe("");
+
+      expect((await wheel(-200, document.querySelector("[role=dialog] header")!)).defaultPrevented).toBe(true);
+      expect(picture().style.transform).toBe("");
+
+      const beside = picture().parentElement!;
+      expect((await wheel(-200, beside)).defaultPrevented).toBe(true);
+      expect(picture().style.transform).toBe("");
+      await wheel(-200);
+      await wheel(400, beside);
+      expect(picture().style.transform).toBe("");
+
+      await wheel(-200);
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); });
+      expect(picture().alt).toBe("next.png");
+      expect(picture().style.transform).toBe("");
+
+      await wheel(-200);
+      expect(picture().style.transform).not.toBe("");
+      const replaced = [images[0]!, { src: "/api/files/replaced.png", name: "replaced.png" }];
+      await act(async () => {
+        root.render(createElement("div", { onWheel: chatWheel }, createElement(AttachmentPreviewDialog, { image: replaced[0]!, images: replaced, onClose: () => {} })));
+      });
+      expect(picture().alt).toBe("replaced.png");
+      expect(picture().style.transform).toBe("");
+
+      expect(chatWheel).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
     }
   });
 });

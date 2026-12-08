@@ -1,5 +1,6 @@
 // Structured chat-completions calls. Assistant content becomes a tool call only for a local model, in chat-text-tool-calls.ts.
 import { randomUUID } from "node:crypto";
+import type { AskQuestion } from "../../shared/ask-question.ts";
 
 export interface ChatToolCall {
   id: string;
@@ -84,21 +85,34 @@ function replayArguments(text: string): string {
   try { toolArguments(trimmed); return trimmed; } catch { return "{}"; }
 }
 
-/** Opaque provider reasoning blocks must keep their original order/signatures.
- * OpenRouter streams the sequence as arrays of blocks, not tool-call deltas. */
+/** OpenRouter streams text/summary fragments; encrypted entries remain opaque, ordered blocks.
+ * https://github.com/OpenRouterTeam/ai-sdk-provider/issues/519 */
 export class ChatReasoningDetails {
   readonly blocks: Record<string, unknown>[] = [];
   private chars = 0;
 
-  add(value: unknown): void {
+  add(value: unknown, streaming = false): void {
     if (value === undefined || value === null) return;
     if (!Array.isArray(value) || value.some((block) => !object(block))) {
       throw new ChatProtocolError("provider returned invalid reasoning details");
     }
     this.chars += JSON.stringify(value).length;
     if (this.chars > MAX_REASONING_DETAIL_CHARS) throw new ChatProtocolError("provider reasoning details exceeded the size limit");
-    // One push per block: spreading a huge array into push() can pass the engine's argument limit.
-    for (const block of value) this.blocks.push(block);
+    for (const block of value) {
+      const previous = this.blocks.at(-1);
+      const field = block.type === "reasoning.text" ? "text" : block.type === "reasoning.summary" ? "summary" : undefined;
+      if (streaming && field && previous && previous.type === block.type && !previous.signature
+        && [previous[field], block[field]].every((part) => part == null || typeof part === "string")
+        && ["index", "id", "format"].every((key) => previous[key] == null || block[key] == null || previous[key] === block[key])) {
+        const merged = { ...previous, ...block, [field]: `${previous[field] ?? ""}${block[field] ?? ""}` };
+        for (const key of ["index", "id", "format", "signature"]) {
+          if (block[key] == null && previous[key] != null) merged[key] = previous[key];
+        }
+        this.blocks[this.blocks.length - 1] = merged;
+      } else {
+        this.blocks.push(block);
+      }
+    }
   }
 }
 
@@ -212,4 +226,18 @@ export class ChatToolCalls {
     }
     return calls;
   }
+}
+
+/** Scrubs display strings in parsed ask_user questions before emission while preserving card structure. */
+export function redactAskQuestions(questions: AskQuestion[], redact: (text: string) => string): AskQuestion[] {
+  return questions.map((entry) => ({
+    ...entry,
+    question: redact(entry.question),
+    ...(entry.header !== undefined ? { header: redact(entry.header) } : {}),
+    options: entry.options.map((option) => ({
+      ...option,
+      label: redact(option.label),
+      ...(option.description !== undefined ? { description: redact(option.description) } : {}),
+    })),
+  }));
 }

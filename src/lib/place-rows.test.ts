@@ -28,7 +28,7 @@ describe("a row of the other place as a bot of the one list", () => {
   it("carries a name, a look, a state and a time, and nothing of the other place's engine or settings", () => {
     const bot = placedBot(row("cloud", "nova", { name: "Nova", title: "Research", color: "pink", mascotBody: "classic", unread: true, working: true, chief: true, lastAt: 42 }), "ready");
     expect(bot).toMatchObject({ name: "Nova", title: "Research", color: "pink", unread: true, busy: true, activity: "working", lastAt: 42, messages: [] });
-    expect(bot.placedFrom).toEqual({ place: { key: "cloud", kind: "my-cloud", label: "My Cloud" }, id: "nova", health: "ready" });
+    expect(bot.placedFrom).toEqual({ place: { key: "cloud", kind: "my-cloud", label: "My Cloud" }, id: "nova", health: "ready", chief: true });
     expect(bot.modelSelection).toEqual({ instanceId: "", model: "" });
     // The Chief stays where it started: the other place's is an ordinary row here.
     expect(bot.chiefOfStaff).toBeUndefined();
@@ -96,6 +96,25 @@ describe("what a row of the other place does", () => {
     expect(open).toHaveBeenCalledTimes(1);
     send({ type: "select", id: bot.id });
     expect(open.mock.calls).toEqual([["scout"], ["scout"]]);
+  });
+
+  it("a bot on a server of the person's own opens in this window by its server's key, and on the server's own page when it can't", async () => {
+    const open = vi.fn(async () => true), openInPlace = vi.fn(async () => ({ ok: false }));
+    window.ogb = { placesTogether: { open, openInPlace } } as never;
+    const rack: Place = { key: "s0123abcd", kind: "own-server", label: "Basement server" };
+    const bot = placedBot({ ...row("cloud", "render"), home: "s0123abcd" } as never, "ready", rack);
+    const store = vi.fn();
+    otherPlaceDispatch(bot, store)({ type: "select", id: bot.id });
+    await vi.waitFor(() => expect(open).toHaveBeenCalled());
+    expect(openInPlace.mock.calls).toEqual([["render", false, "s0123abcd"]]);
+    // Main could not open it here: the server's own page opens at that bot, and nothing was put in this page's store.
+    expect(open.mock.calls).toEqual([["render", "s0123abcd"]]);
+    expect(store).not.toHaveBeenCalled();
+    // Without this page's store (My Cloud's own page lists rows too) there is nothing to open it in: its own page.
+    await Promise.resolve();
+    otherPlaceDispatch(bot)({ type: "select", id: bot.id });
+    expect(openInPlace).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls.at(-1)).toEqual(["render", "s0123abcd"]);
   });
 });
 

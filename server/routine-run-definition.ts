@@ -1,5 +1,6 @@
 import { cloneAttachments } from "./routine-attachments.ts";
-import type { Routine, RoutineManagerOptions, RoutineRun } from "./routines.ts";
+import { routineComputer } from "./routine-computer.ts";
+import type { Routine, RoutineInput, RoutineManagerOptions, RoutineRun } from "./routines.ts";
 
 export type ResultsThreadAllocation = { botId: string; threadId: string };
 
@@ -12,6 +13,7 @@ export function resolveRoutineResultsThread(
 ): string | undefined {
   if (routine.target !== "bot" || !resolve) return routine.resultsThreadId;
   const destination = resolve({ ...routine, sourceThreadId }, false);
+  if (destination?.previous) return destination.threadId;
   const own = destination?.main ? undefined : destination?.threadId;
   if (own !== routine.resultsThreadId) {
     if (own) allocations.push({ botId: routine.botId, threadId: own });
@@ -23,7 +25,7 @@ export function resolveRoutineResultsThread(
 }
 
 export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
-  "routineName" | "prompt" | "durationMinutes" | "timeoutMinutes" | "attachments" | "target" | "groupId" | "botId" | "runOn" | "access" | "deliver" | "sameConversation"> {
+  "routineName" | "prompt" | "durationMinutes" | "timeoutMinutes" | "attachments" | "target" | "groupId" | "botId" | "runOn" | "access" | "deliver" | "sameConversation" | "computer" | "useLentComputer"> {
   return {
     routineName: routine.name,
     prompt: routine.prompt,
@@ -37,5 +39,42 @@ export function routineRunDefinition(routine: Routine): Pick<RoutineRun,
     access: routine.access,
     deliver: routine.deliver,
     sameConversation: routine.sameConversation ? true : undefined,
+    computer: routineComputer(routine.computer, routine),
+    ...runLent(routine),
   };
+}
+
+export function applyResultsInput(options: RoutineManagerOptions, routine: Routine, value: RoutineInput["resultsThreadId"]) {
+  if (routine.target !== "bot") {
+    if (value != null) throw Object.assign(new Error("Results threads are only available for bot routines"), { status: 400 });
+    delete routine.resultsThreadId;
+    return;
+  }
+  if (value === undefined) return;
+  if (value === null) {
+    const destination = options.resolveResultsThread?.(routine, true);
+    if (!destination || destination.main) {
+      delete routine.resultsThreadId;
+      return;
+    }
+    routine.resultsThreadId = destination.threadId;
+    return () => options.discardResultsThread?.(routine.botId, destination.threadId);
+  }
+  if (typeof value !== "string" || !value.trim() || !options.isResultsThread?.(routine.botId, value.trim())) {
+    throw Object.assign(new Error("Choose a visible results thread belonging to this bot"), { status: 400 });
+  }
+  routine.resultsThreadId = value.trim();
+}
+
+/** The opt-in a run carries, read when it is queued while the routine is on: unchecking it clears queued runs, and
+ * turning the routine off cancels them, so the occurrence that uses up a schedule keeps the opt-in it was queued with. */
+export function runLent(routine: Pick<Routine, "target" | "enabled" | "useLentComputer"> | undefined): Pick<RoutineRun, "useLentComputer"> {
+  return { useLentComputer: routine?.target === "bot" && routine.enabled && routine.useLentComputer === true ? true : undefined };
+}
+
+/** The runs of a routine that have not started lose the opt-in the moment it is unchecked; the caller tells their cards. */
+export function clearQueuedLent(runs: RoutineRun[], routineId: string): RoutineRun[] {
+  const cleared = runs.filter((run) => run.routineId === routineId && run.status === "queued" && run.useLentComputer === true);
+  for (const run of cleared) delete run.useLentComputer;
+  return cleared;
 }

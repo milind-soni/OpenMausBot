@@ -42,6 +42,14 @@ describe("routine list", () => {
     } finally { setLocale("en"); }
   });
 
+  it("says a routine may use the person's lent computer only when it opted in", () => {
+    expect(list({ routines: [{ ...routine, useLentComputer: true }] })).toContain("May use your lent computer");
+    expect(list()).not.toContain("May use your lent computer");
+    setLocale("pt-br");
+    try {
+      expect(list({ routines: [{ ...routine, useLentComputer: true }] })).toContain("Pode usar seu computador emprestado");
+    } finally { setLocale("en"); }
+  });
   it("says saved routines could not be read instead of showing an empty list", () => {
     const markup = list({ routines: [], runs: [], unreadable: true });
     expect(markup).toContain("Your saved routines could not be read, so none of them can run right now. Nothing was deleted");
