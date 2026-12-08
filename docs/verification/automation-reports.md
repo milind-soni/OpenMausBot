@@ -6,7 +6,8 @@ the chat it reports to (the bot's main chat unless the routine chose another):
 
 - **A result**: its last reply, once, as a normal bot message with a small
   caption naming the automation and its time, and **See run** for the full run.
-- **Nothing**, when its last line is `NOTHING NEW`: no message, no unread dot,
+- **Nothing**, when its last line is `NOTHING NEW` (or `{"quiet": true}`, the
+  answer the app's own checks use): no message, no unread dot,
   no notification. The trigger card, Automations and Today say "Nothing new"
   or leave it out.
 - **A question**: a last line `NEEDS INPUT: …` becomes the question in that
