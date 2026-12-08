@@ -50,6 +50,10 @@ recreating a removed fixture directory.
    **Prefer a terminal?**. Check that OMP appears as a custom engine beside Pi, and
    Mistral (Vibe) under Needs setup while `vibe-acp` is missing. These clicks never
    perform a real installation.
+   Claude's card says **Update available** where its version was; inside it,
+   **Update** shows the fixture error as a line with `claude update` to copy.
+   GitHub Copilot's card offers only its command (`bun add -g …`) and no
+   **Update** button. No AI app is ever updated by this preview.
 7. Expand Claude and use **Add another Claude account** inside its card. Enter
    an account name, collapse/reopen the card, and confirm the draft remains.
    Cancel, then repeat with **Add another ChatGPT account** in the ChatGPT card.
