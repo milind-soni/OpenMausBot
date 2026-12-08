@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { TOOL_LIST as BROWSER_TOOLS } from "../browser/tools.ts";
 import { DATA_TOOLS } from "../data/tools.ts";
 import { ToolDirectory, type CatalogTool } from "../mcp-directory.ts";
 import { fitToolList } from "../mcp-tool-schema.ts";
@@ -25,6 +24,8 @@ import { agentsToolList } from "./agents-mcp.ts";
 import { antigravityCliTakesHttpMcp, antigravityCliToolBudget } from "./antigravity-acp.ts";
 import { acpSessionMcpServers } from "./own-mcp-http.ts";
 import { withSessionToolShares } from "./own-mcp-session-budget.ts";
+// The browser's list as its endpoint serves it: the engine's tools and the script tool the router adds.
+import { BROWSER_CATALOG as BROWSER_TOOLS } from "./own-mcp-session-budget.ts";
 import { SESSION_TOOL_BUDGET_ENV, toolListRecordPath, UNKNOWN_LIST_RESERVE, withSessionToolBudget } from "./session-tool-budget.ts";
 import { acpMcpServers, type AcpMcpServer } from "./turn-mcp.ts";
 import type { SendTurnInput } from "../contracts.ts";
@@ -134,7 +135,11 @@ describe("the session's tool budget over every server", () => {
       const lists = shown(planned);
       expect(lists.workspace!.map((tool) => tool.name)).toEqual(["search_tools", "describe_tool", "call_tool"]);
       for (const [server, tools] of Object.entries(OWN)) expect(lists[server]!.map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name));
-      expect(lists.composio!.map((tool) => tool.name)).toEqual(LISTS.composio!.map((tool) => tool.name));
+      // The relay gets what the own servers leave. That is all its tools but at most one: the browser's script tool
+      // took the room the last one had (about 330 bytes even at its shortest).
+      const relayed = lists.composio!.map((tool) => tool.name);
+      expect(relayed).toEqual(LISTS.composio!.map((tool) => tool.name).filter((name) => relayed.includes(name)));
+      expect(LISTS.composio!.length - relayed.length).toBeLessThanOrEqual(1);
       expect(cliDrops(flat(lists), CLI_DROP_FLOOR)).toEqual([]);
       expect(logged[0]).toBe("[mcp] this session's MCP tools are over the 55000-byte tool budget, so workspace is served through a tool search");
     } finally {

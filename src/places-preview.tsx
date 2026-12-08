@@ -5,7 +5,8 @@
 //  person's own) &mini=ready|reconnecting|offline|signed-out|outdated|kept (kept: rows read back from disk after a
 //  restart) &cloud=ready|asleep|waking|signed-out &team=1 (a team's Cloud on the rail too, which the list never holds)
 //  &mode=simple|advanced &skin=midnight|daylight &lang=<locale> &width=<px> &place=<key> (the pill's choice)
-//  &icons=1 (the avatars-only sidebar) &open=filter|menu|search|namemenu (opens that once the page is up) &q=<words> (with open=search)
+//  &icons=1 (the avatars-only sidebar) &open=filter|menu|search|namemenu|make (opens that once the page is up; make: the
+//  Mac mini's ＋, which makes a bot there and opens it here) &q=<words> (with open=search)
 import { StrictMode, useReducer } from "react";
 import { createRoot } from "react-dom/client";
 import type { RailPlace, RailState } from "@/lib/places";
@@ -74,13 +75,22 @@ if (covered) together = { ...together, railAside: true };
 const rail: RailState = { places: circles, add: { cloud: true, link: true, address: false } };
 const log = (what: string, ...values: unknown[]) => { console.info(`[places-preview] ${what}`, ...values); (window as unknown as { asked?: string[] }).asked = [...((window as unknown as { asked?: string[] }).asked ?? []), [what, ...values].join(" ")]; };
 
+const making = params.get("open") === "make";
+const nova = bot(`${MINI}:nova`, "Nova", "teal", "", "", { threadId: `${MINI}:nova-main`, mainThreadId: `${MINI}:nova-main`, messages: [], tasks: [{ threadId: `${MINI}:nova-main`, title: "Chat", createdAt: NOW }] });
+const heard = new Set<() => void>();
+/** The Mac mini made Nova: main's next read of it lists the bot. */
+function madeOnMini() {
+  together = { ...together, places: together.places?.map((place) => (place.key === MINI ? { ...place, bots: [...place.bots, { home: MINI, id: "nova", threadId: "nova-main", name: "Nova", color: "teal" } as OwnPlaceRow] } : place)) };
+  for (const tell of heard) tell();
+}
+
 Object.assign(window, { ogb: {
   platform: "darwin",
   placesTogether: {
-    state: async () => together, set: async (on: boolean) => (together = { ...together, on }), onChanged: () => () => {},
+    state: async () => together, set: async (on: boolean) => (together = { ...together, on }), onChanged: (tell: () => void) => { heard.add(tell); return () => heard.delete(tell); },
     open: async (botId: string, key?: string) => { log("open", key ?? "cloud", botId); return true; },
-    openInPlace: async (botId: string) => { log("openInPlace", botId); return { ok: false }; },
-    newBotChoice: async () => null, newBot: async (key?: string) => { log("newBot", key ?? "cloud"); return true; }, onNewBot: () => () => {},
+    openInPlace: async (botId: string) => { log("openInPlace", botId); return { ok: making }; },
+    newBotChoice: async () => null, newBot: async (key?: string) => { log("newBot", key ?? "cloud"); return making && key === MINI ? { place: MINI } : true; }, onNewBot: () => () => {},
     placeOnRail: async (key: string) => circles.find((circle) => circle.id === RAIL_ID[key]) ?? null,
     setPlace: async () => together, arrange: async (entries: unknown[]) => entries, noticeShown: async () => true, noticeDone: async () => {}, setCommands: async (on: boolean) => on,
   },
@@ -92,7 +102,10 @@ Object.assign(window, { ogb: {
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  if (!new URL(url, location.href).pathname.startsWith("/api/")) return realFetch(input, init);
+  const path = new URL(url, location.href).pathname;
+  if (!path.startsWith("/api/")) return realFetch(input, init);
+  if (making && path === `/api/places/${MINI}/bots`) { log("made", init?.body); madeOnMini(); return Response.json({ bot: nova }, { status: 201 }); }
+  if (making && path === `/api/bots/${encodeURIComponent(nova.id)}`) return Response.json({ bot: nova });
   return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
 };
 
@@ -121,6 +134,7 @@ const click = (selector: string) => document.querySelector<HTMLElement>(selector
 const opened = params.get("open");
 window.setTimeout(() => {
   if (opened === "filter") click("[data-place-filter]");
+  if (making) click(`[data-place-header="${MINI}"] [data-place-new-bot]`);
   if (opened === "menu") click(`[data-place-header="${params.get("of") ?? MINI}"] [data-place-menu-button]`);
   if (opened === "namemenu") { const account = document.querySelector<HTMLElement>("[data-sidebar-account]"); (account?.closest("button") ?? account)?.click(); }
   if (opened === "search") {

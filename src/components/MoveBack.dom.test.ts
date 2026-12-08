@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ADVANCED_MODE_KEY } from "@/lib/interface-mode";
-import { resetPlaceMovesForTest, type PlaceMoveFacts, type PlaceMoveState, type PlaceMoveView } from "@/lib/place-move";
+import { resetPlaceMovesForTest, usePlaceMoves, type PlaceMoveFacts, type PlaceMoveState, type PlaceMoveView } from "@/lib/place-move";
 import { backLines } from "./MoveBack";
 import { MovedToMyCloudRow } from "./MoveToMyCloud";
-import { MovedToPlaceRows, PlaceMoveLines } from "./MoveToPlace";
+import { MovedToPlaceRows } from "./MoveToPlace";
+import { RowMoveNote } from "./MoveTo";
+/** Each move's quiet line, as a row draws it when it has no second line of its own. */
+const Notes = () => createElement(Fragment, null, ...usePlaceMoves().moves.map((move) => createElement(RowMoveNote, { key: move.bot.id, move, shown: false })));
+
 
 let container: HTMLDivElement, root: Root;
 const MINI = { key: "s0a1b2c3d", name: "Mac mini" };
@@ -52,8 +56,10 @@ it.each([false, true])("advanced %s: a bot on a server has Move to this computer
   expect(q("[data-moved-to-place]")!.textContent).toBe("Rover lives on Mac mini");
   expect(q("[data-moved-row-menu]")).toBeNull();
   await click(q("[data-moved-row-actions]"));
-  expect(all("[data-move-back]").map((item) => item.textContent)).toEqual(["Move to this computer"]);
-  await click(q("[data-move-back]"));
+  expect(all("[data-moved-row-menu] [role=menuitem]").map((item) => item.textContent)).toEqual(["Move to"]);
+  await click(q("[data-move-to-open]"));
+  expect(all("[data-move-to]").map((item) => item.textContent)).toEqual(["This computerWhere you are"]);
+  await click(q("[data-move-to=computer]"));
   expect(page.facts).toHaveBeenCalledWith("rover", "computer");
   expect(q("[data-moved-row-menu]")).toBeNull();
   expect(document.body.textContent).toContain("Move Rover to this computer?");
@@ -68,13 +74,19 @@ it.each([false, true])("advanced %s: a bot on a server has Move to this computer
   expect(q("[data-move-back-confirm]")).toBeNull();
 });
 
-it.each([false, true])("advanced %s: the My Cloud row offers each of its bots by name, and right-click opens the same menu", async (on) => {
+it.each([false, true])("advanced %s: each bot on My Cloud has its own row, and right-click opens its Move to", async (on) => {
   advanced(on);
   await show(createElement(MovedToMyCloudRow, { bots: [onCloud("ada", "Ada"), onCloud("bo", "Bo")] as never }));
-  expect(q("[data-moved-to-my-cloud]")!.textContent).toBe("2 bots live on My Cloud");
-  const row = q("[data-moved-to-my-cloud]")!.parentElement!;
+  expect(all("[data-moved-to-my-cloud]").map((row) => row.textContent)).toEqual(["Ada lives on My Cloud", "Bo lives on My Cloud"]);
+  const row = all("[data-moved-to-my-cloud]")[1]!.parentElement!;
   await act(async () => { row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 30 })); });
-  expect(all("[data-move-back]").map((item) => item.textContent)).toEqual(["Move Ada to this computer", "Move Bo to this computer"]);
+  await click(q("[data-move-to-open]"));
+  await click(q("[data-move-to=computer]"));
+  expect(page.facts).toHaveBeenCalledWith("bo", "computer");
+  expect(document.body.textContent).toContain("Move Bo to this computer?");
+  await click(button("Cancel"));
+  await act(async () => { row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 30 })); });
+  expect(q("[data-moved-row-menu]")).toBeTruthy();
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
   expect(q("[data-moved-row-menu]")).toBeNull();
   await click(q("[data-moved-to-my-cloud]"));
@@ -96,26 +108,36 @@ it("with the switch off the moved rows are drawn as before: no menu, nothing to 
   expect(page.facts).not.toHaveBeenCalled();
 });
 
-it("no entry for a place that can't send it back now, or for a bot already on its way", async () => {
+it("no Move to while the place can't send it back now; while it comes, the row says how far and its menu cancels", async () => {
   state.now = { ...state.now, sources: [{ ...MINI, state: "offline" }] };
   await show(createElement(MovedToPlaceRows, { bots: [onMini("rover", "Rover")] as never }));
   expect(q("[data-moved-row-actions]")).toBeNull();
-  const coming: PlaceMoveView = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, state: "moving", step: "copy", cancel: true };
+  const coming: PlaceMoveView = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, state: "moving", step: "copy", cancel: true, progress: { done: 1, total: 4 } };
   state.now = { ...state.now, sources: [{ ...MINI, state: "ready" }], moves: [coming] };
   await show(createElement(MovedToPlaceRows, { bots: [onMini("rover", "Rover")] as never }));
-  expect(q("[data-moved-row-actions]")).toBeNull();
+  expect(q("[data-moved-row-text]")!.textContent).toBe("Moving Rover to this computer… 25%");
+  await click(q("[data-moved-row-actions]"));
+  expect(all("[data-moved-row-menu] [role=menuitem]").map((item) => item.textContent)).toEqual(["Cancel move"]);
+  await click(q("[data-move-action=cancel]"));
+  expect(page.cancel).toHaveBeenCalledWith("rover");
+  state.now = { ...state.now, moves: [{ ...coming, state: "failed", error: "Mac mini can't be reached.", detail: "fetch failed" }] };
+  await show(createElement(MovedToPlaceRows, { bots: [onMini("rover", "Rover")] as never }));
+  expect(q("[data-moved-row-text]")!.textContent).toBe("Rover lives on Mac mini");
+  expect(q("[data-row-move-line]")!.textContent).toBe("Mac mini can't be reached.");
+  expect(q("[data-row-move-retry]")).toBeTruthy();
+  expect(q("[data-row-move-copy]")).toBeTruthy();
 });
 
 it("a bot back here: the line says where it lives now, what stays off, and opens nothing", async () => {
   const done: PlaceMoveView = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, state: "done", step: "done", cancel: false, offHere: { webhooks: ["Orders"], tools: [] } };
   state.now = { ...state.now, moves: [done] };
-  await show(createElement(PlaceMoveLines));
-  expect(q("[data-place-move-text]")!.textContent).toBe("Rover is back on this computer.");
-  expect(q("[data-place-move-off-here]")!.textContent).toBe("Some of its webhooks and tools are off on this computer until you turn them on.");
+  await show(createElement(Notes));
+  expect(q("[data-row-move-line]")!.textContent).toBe("Rover is back on this computer.");
+  expect(q("[data-row-move-off-here]")!.textContent).toBe("Some of its webhooks and tools are off on this computer until you turn them on.");
   expect(button("Open Work laptop")).toBeNull();
   state.now = { ...state.now, moves: [{ ...done, state: "failed", step: "copy", cancel: true, offHere: undefined }] };
-  await show(createElement(PlaceMoveLines));
-  expect(q("[data-place-move-text]")!.textContent).toBe("Rover couldn't move to Work laptop yet. It's still working on Mac mini.");
+  await show(createElement(Notes));
+  expect(q("[data-row-move-line]")!.textContent).toBe("Rover couldn't move to this computer yet. It's still working on Mac mini.");
 });
 
 it("Simple keeps the two lines that matter most; with nothing special, both modes say what stays where it is", () => {
