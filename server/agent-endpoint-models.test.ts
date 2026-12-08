@@ -102,3 +102,13 @@ it.each(["http://127.0.0.1:8317/v1", "http://[::1]:8317/v1"])("still reads a loo
   expect(request).toHaveBeenCalledTimes(1);
   expect((entry.config as any).endpointModels).toEqual(["model-a"]);
 });
+it("keeps the context window a Claude gateway reports for each model", async () => {
+  const entry = endpoint(false);
+  (entry.config as any).endpointContextWindows = { old: 64_000 };
+  await discoverAgentEndpointModels(entry, vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [
+    { id: "workbuddy/deepseek-v4.1-flash[1m]", contextWindow: 1_000_000 }, { id: "claude/claude-haiku-5-5[1m]", context_length: 0 }, { id: "plain" },
+  ] })));
+  expect((entry.config as any).endpointContextWindows).toEqual({ "workbuddy/deepseek-v4.1-flash[1m]": 1_000_000 });
+  await discoverAgentEndpointModels(entry, vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [{ id: "plain" }] })));
+  expect(entry.config).not.toHaveProperty("endpointContextWindows");
+});

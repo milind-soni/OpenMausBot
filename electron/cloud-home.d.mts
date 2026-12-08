@@ -100,6 +100,8 @@ export interface CloudPlanAllowances {
   snapshotDays?: number;
   /** A team plan's most people, its owner included. */
   seats?: number;
+  /** The Claude credit, in US dollars, each paid month includes; `claudeCreditFirstMonthOnly`: only the account's first. */
+  claudeCreditUsdPerMonth?: number; claudeCreditFirstMonthOnly?: true;
 }
 /** One plan OpenMausBot Cloud sells: its monthly price before tax in US cents,
  * and its free trial's days when it comes with one. */

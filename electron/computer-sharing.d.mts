@@ -11,6 +11,8 @@ export interface SharingState {
   connected?: boolean;
   /** Why it is not connected: "paused"; "not-sole-owner" when the same server now has other people on it; "not-own" or "machine-changed" once lending to that server ended. */
   problem?: string;
+  /** Why a server that is still the one lent to no longer takes this computer as its owner's, as ownServerRefusal says it: "team", "cloud", "not-owner" or "shared". */
+  why?: string;
   error?: string;
 }
 interface Workspace { id: string; name: string; origin: string }
@@ -79,6 +81,8 @@ export interface LendingSummary {
   terminal?: boolean;
   /** The menu shows the Clouds' terminal switch: a Cloud of the person's own is signed in here. */
   terminalSwitch?: boolean;
+  /** The servers of the person's own whose grant lends the terminal now, each by the identity it was proven as. */
+  serverCommands?: string[];
   busy: { env: string; action: string } | null;
   /** Computer control's latest state, null until it is first read. */
   screen: ScreenStatus | null;
@@ -161,7 +165,7 @@ export function createComputerSharing(options: {
   /** `env` is a server of the person's own, checked now: its identity, else null. */
   ownServer(env: Workspace): Promise<Identity | null>;
   /** Why `env` is not a server of the person's own, or null when it is. */
-  ownRefusal(env: Workspace): Promise<"team" | "cloud" | "not-owner" | "shared" | "old" | "unreachable" | null>;
+  ownRefusal(env: Workspace): Promise<"team" | "cloud" | "not-owner" | "shared" | "old" | "off" | "unreachable" | null>;
   /** A server of the person's own whose pairing here was never asked about: its identity, for the popup; null once asked;
    * false when it is not a server of the person's own. */
   ownOffer(env: Workspace): Promise<Identity | null | false>;

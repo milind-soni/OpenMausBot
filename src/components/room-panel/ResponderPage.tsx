@@ -2,15 +2,16 @@ import { defaultResponderName, effectiveDefaultResponder, jevRoomRoutingOn } fro
 import { t } from "@/lib/i18n";
 import { normalizeState } from "@/lib/mascot";
 import { chosenResponder, responderChoice, type ResponderChoice } from "@/lib/room-responder";
-import { useStore, type Bot, type Group } from "@/state/store";
+import type { Bot, Group } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { BotAvatar } from "../Avatar";
 import { Card, RadioRow, SegmentedRow } from "../bot-panel/rows";
 
 const TURN_CHOICES = ["1", "2", "3", "4", "5"] as const;
 
 export function ResponderPage({ group, members }: { group: Group; members: Bot[] }) {
-  const { state, dispatch } = useStore();
-  const jevOn = jevRoomRoutingOn(state.config);
+  const jevOn = useStoreSelector((state) => jevRoomRoutingOn(state.config));
+  const dispatch = useStoreDispatch();
   const responder = effectiveDefaultResponder(group, members);
   const current = responderChoice(responder);
   const choose = (choice: ResponderChoice) => {

@@ -11,7 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { createComputerSharing, ownServerSession } from "./computer-sharing.mjs";
 import { NOT_SOLE_OWNER } from "./saved-home-sharing.mjs";
+import { placeKey } from "./bot-link-address.mjs";
 import { createLendingIndicator } from "./lending-indicator.mjs";
+import { createLinkCommandsFact } from "./link-commands-fact.mjs";
 import { installServerLending } from "./server-lending.mjs";
 import { ownServerRefusal } from "./own-server-refusal.mjs";
 import { cloudPageSenderAllowed } from "./cloud-home.mjs";
@@ -35,13 +37,13 @@ async function scratch(t) {
 /** A self-hosted server as this desktop's sign-in there sees it: `scopes`, whether nobody else signs in there (`own`, which
  * the server says only to its one owner, with what it takes from them), and whether it is a team's or a Cloud. Its public
  * description offers no lending, as before pairing. */
-function selfHosted({ scopes = ["admin", "client"], own = true, extra = {}, mcp = true, caller = false } = {}) {
+function selfHosted({ scopes = ["admin", "client"], own = true, lends = true, extra = {}, mcp = true, caller = false } = {}) {
   const json = (value, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
   const state = { environmentId: randomUUID(), sessionId: randomUUID(), scopes, own, extra, connects: [], disconnects: [], polls: 0 };
   state.fetch = async (url, init) => {
     const route = new URL(url).pathname;
     const owner = state.own && state.scopes.includes("admin");
-    if (route === "/api/auth/session") return json({ kind: "session", id: state.sessionId, scopes: state.scopes, ...(owner ? { own: true, lending: { sharedComputers: true, lendingDetails: true, fileEdits: true, ...(mcp ? { lentMcp: true } : {}), ...(mcp && caller ? { mcpCaller: true } : {}) } } : {}), ...state.extra });
+    if (route === "/api/auth/session") return json({ kind: "session", id: state.sessionId, scopes: state.scopes, ...(owner ? { own: true, ...(lends ? { lending: { sharedComputers: true, lendingDetails: true, fileEdits: true, ...(mcp ? { lentMcp: true } : {}), ...(mcp && caller ? { mcpCaller: true } : {}) } } : {}) } : {}), ...state.extra });
     if (route === "/.well-known/openmausbot/environment") return json({ environmentId: state.environmentId, capabilities: { remoteSessions: true } });
     const body = init?.body ? JSON.parse(init.body) : {};
     if (route === "/api/shared-computers/connect") { state.connects.push(body); return json({ ok: true }); }
@@ -97,6 +99,11 @@ test("ownRefusal asks the server itself: its own when it is, why not when it isn
   assert.equal(await narrow.sharing.ownRefusal(garage), "not-owner");
   const team = await desktop(t, selfHosted({ extra: { team: { id: "t", role: "admin" } } }));
   assert.equal(await team.sharing.ownRefusal(garage), "team");
+  const off = await desktop(t, selfHosted({ lends: false, extra: { lendingOff: true } }));
+  assert.equal(await off.sharing.ownRefusal(garage), "off", "its owner turned Computer sharing off there");
+  await assert.rejects(off.sharing.lendOwn(garage, { computer: true }), /turned off/);
+  const old = await desktop(t, selfHosted({ lends: false }));
+  assert.equal(await old.sharing.ownRefusal(garage), "old", "a server from before lending says neither");
 });
 
 test("once the person allows it, a server of their own gets the apps on the screen and its MCP servers, with the maintainer flag off; no folder or terminal unless chosen", async t => {
@@ -214,6 +221,26 @@ test("Pause holds a server of the person's own as it holds Clouds, across restar
   assert.equal(server.disconnects.length, 1, "nothing even dials it while paused");
   await mac.sharing.resume();
   await until(() => server.connects.length === 2, "Resume to lend again");
+});
+
+test("a server of their own that is lent the terminal may run commands for work it sends over the link; one that is not, or lending paused, may not", async t => {
+  const server = selfHosted();
+  const mac = await desktop(t, server);
+  const posted = [];
+  const fact = createLinkCommandsFact({ server: () => ({ postMessage: message => posted.push(message) }), log: () => {} });
+  await mac.sharing.lendOwn(garage, { folders: [], terminal: false, computer: true });
+  assert.equal("serverCommands" in mac.summaries.at(-1), false, "lending the screen lends no commands");
+  fact.observe(mac.summaries.at(-1));
+  assert.deepEqual(posted.at(-1), { type: "openmausbot:link-commands", on: false });
+  await mac.sharing.lendOwn(garage, { folders: [], terminal: true, computer: true });
+  assert.deepEqual(mac.summaries.at(-1).serverCommands, [server.environmentId], "named by the identity it was proven as, never by its address");
+  assert.equal(mac.summaries.at(-1).terminal, false, "the Clouds' switch is not this server's");
+  fact.observe(mac.summaries.at(-1));
+  assert.deepEqual(posted.at(-1), { type: "openmausbot:link-commands", on: false, places: { cloud: false, [`s${placeKey(server.environmentId)}`]: true } });
+  mac.sharing.pause();
+  assert.equal("serverCommands" in mac.summaries.at(-1), false, "paused lends nothing");
+  fact.observe(mac.summaries.at(-1));
+  assert.deepEqual(posted.at(-1), { type: "openmausbot:link-commands", on: false });
 });
 
 test("the menu-bar item keeps its Clouds' terminal switch only while a Cloud is signed in here", () => {
@@ -372,7 +399,7 @@ test("Choose what it can use on a server's own page opens This computer's Settin
 });
 
 test("a server that can't be lent to says why in one word; a Cloud or team never asks the server", async () => {
-  for (const refusal of ["shared", "not-owner", "old", "team", "cloud", "unreachable"]) {
+  for (const refusal of ["shared", "not-owner", "old", "off", "team", "cloud", "unreachable"]) {
     const { handlers } = mainLending({ own: false, refusal });
     assert.deepEqual(await handlers.get("lend:state")({}, "garage"), { name: "Garage", lendable: false, why: refusal });
   }

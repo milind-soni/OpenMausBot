@@ -5,7 +5,7 @@ import { appSwitchPatch, botAppScope } from "@/lib/bot-app-access";
 import type { ConnectorStatus } from "@/lib/connector-status";
 import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
-import { useStore, type Action, type Bot, type InstanceInfo } from "@/state/store";
+import { type Action, type Bot, type InstanceInfo } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { EMAIL_SLUG } from "../../shared/email";
 import { BotAvatar } from "./Avatar";
@@ -48,7 +48,7 @@ export function showAppGrantNotice(next: { slug: string; text: string } | null) 
 
 /** "Your bots can now use Apollo · Change", for a few seconds. It outlives the Apps pop-up, which Change opens again. */
 export function AppGrantNotice() {
-  const { dispatch } = useStore();
+  const dispatch = useStoreDispatch();
   const shown = useSyncExternalStore(subscribe, () => notice, () => null);
   const done = useCallback(() => showAppGrantNotice(null), []);
   if (!shown) return null;

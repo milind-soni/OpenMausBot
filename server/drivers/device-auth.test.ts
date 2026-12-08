@@ -25,7 +25,7 @@ process.exit(4);
 
 function spec(logoutArgs?: readonly string[], overrides: Partial<DeviceSignIn> = {}): DeviceSignIn {
   return {
-    provider: "grok",
+    provider: "kimi",
     product: "Fake",
     account: "Fake",
     homeEnv: "FAKE_PROVIDER_HOME",

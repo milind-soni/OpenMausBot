@@ -12,7 +12,10 @@ const PORTABLE_CONFIG_KEYS = [
 export function portableWorkspaceConfig(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid workspace configuration in backup.");
   const config = parseStoredConfig(value as Parameters<typeof parseStoredConfig>[0]);
-  return Object.fromEntries(PORTABLE_CONFIG_KEYS.filter((key) => config[key] !== undefined).map((key) => [key, config[key]]));
+  return {
+    ...Object.fromEntries(PORTABLE_CONFIG_KEYS.filter((key) => config[key] !== undefined).map((key) => [key, config[key]])),
+    ...(config.threadTitles?.followUp === undefined ? {} : { threadTitles: { followUp: config.threadTitles.followUp } }),
+  };
 }
 
 // Computer sharing opens routes and a desktop connector here: a restore never turns it on or off.
@@ -22,7 +25,10 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
   if (!destination || typeof destination !== "object" || Array.isArray(destination)) throw new Error("Invalid destination workspace configuration; connections were not changed.");
   const merged = { ...destination } as Record<string, unknown>;
   for (const key of PORTABLE_CONFIG_KEYS) delete merged[key];
+  delete merged.threadTitles;
   const restored = { ...merged, ...portableWorkspaceConfig(portable) };
+  const model = (destination as { threadTitles?: { model?: unknown } }).threadTitles?.model;
+  if (model !== undefined) restored.threadTitles = { ...(restored.threadTitles as object | undefined), model };
   const own = (destination as { features?: Record<string, unknown> }).features ?? {};
   const features: Record<string, unknown> = { ...(restored.features as Record<string, unknown> | undefined) };
   for (const key of DESTINATION_FEATURES) {
@@ -34,14 +40,39 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
   return restored;
 }
 
+/** A mailbox store or key as a backup made before their exclusion can carry them: read, never installed. */
+export function legacyMailboxCredentialPath(path: string): boolean {
+  return /^(?:email\.json\.enc|email-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase());
+}
+
+/** The thread rows (docs/design/threads-in-sqlite.md): registry.db, its WAL, shared memory and journal, the evidence file
+ * registry.generation, and the copies kept of the registry (bots.before-rows.json, groups.before-rows.json,
+ * registry-backups/, and what setAsideRegistryCopy names), named by the top folder entry of a path. A backup never carries
+ * them (EXCLUDED): bots.json and groups.json hold every thread, and the team-private filter rewrites only those. One that
+ * does (made by 0.1.195 or 0.1.196 on a folder a later release used) is restored without them, never refused for them,
+ * and a restore moves the destination's own into its safety copy instead of keeping them beside the restored threads. */
+export const threadRowsFile = (path: string): boolean => {
+  const top = path.split("/")[0]!;
+  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|registry-history\.json|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
+};
+
+/** A copy the server sets aside of a registry file it would not use (a later stage's unaccepted file or damaged
+ * database), by name prefix. */
+export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-)/i.test(name);
+
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   if (/^mcp-oauth\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // A "Sign in with Boat" connection kept by an app run from source: like the pasted key, it never leaves this computer.
+  if (/^boat-sign-in\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Bot API keys saved for teammates on other servers stay on the server they were saved on, like any other credential.
   if (/^remote-teammates\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
-  // Saved website logins and their key never leave the computer they were saved on, nor does the key sealing webhook secrets.
-  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // Saved website logins and their key never leave the computer they were saved on, nor does the key sealing webhook secrets
+  // or the Grok Bot connector's key.
+  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // A mailbox's sealed store and the key beside it: together they would restore its passwords in the clear.
+  if (legacyMailboxCredentialPath(path)) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud's kept rules: a restored Cloud asks the Admin for the ones in force now.

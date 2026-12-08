@@ -1,6 +1,8 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { track } from "@/lib/analytics";
-import { useStore, type Group } from "@/state/store";
+import type { Group } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { BotPickerList } from "./BotPickerList";
 import { RoomFarMembers, farMembersOf } from "./RoomFarMembers";
 import { nextMemberIds } from "@/lib/room-members";
@@ -15,7 +17,8 @@ export function ManageMembersPanel({
   onClose: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
 }) {
-  const { state, dispatch } = useStore();
+  const storeBots = useStoreSelector((s) => s.bots);
+  const dispatch = useStoreDispatch();
   const [picked, setPicked] = useState<Set<string>>(() => new Set(group.memberIds));
   const [saveError, setSaveError] = useState<string | null>(null);
   const openedMemberIds = useRef([...group.memberIds]);
@@ -23,8 +26,8 @@ export function ManageMembersPanel({
 
   // Archived bots stay listed while still members, or a room could keep a member you cannot remove.
   const bots = useMemo(
-    () => state.bots.filter((b) => !b.hidden || group.memberIds.includes(b.id)),
-    [state.bots, group.memberIds],
+    () => storeBots.filter((b) => !b.hidden || group.memberIds.includes(b.id)),
+    [storeBots, group.memberIds],
   );
 
   useEffect(() => {
@@ -105,11 +108,11 @@ export function ManageMembersPanel({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={t("room.members.dialogLabel", { name: group.name })}
+        aria-label={t("room.members.dialogLabel", { name: groupDisplayName(group) })}
         className="w-[340px] rounded-2xl border border-hairline/50 bg-card p-4 shadow-2xl"
       >
         <div className="mb-1 text-[15px] font-semibold text-ink">{t("room.members.title")}</div>
-        <div className="mb-3 truncate text-[13px] text-ink-secondary">{group.name}</div>
+        <div className="mb-3 truncate text-[13px] text-ink-secondary">{groupDisplayName(group)}</div>
         <BotPickerList bots={bots} picked={picked} onToggle={toggle} emptyHint={t("room.members.emptyHint")} />
         <RoomFarMembers members={farMembersOf(group)} picked={picked} onToggle={toggle} />
         {!memberIds.length && <div className="mt-2 text-[12px] text-ink-secondary">{t("room.members.needOne")}</div>}

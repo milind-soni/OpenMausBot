@@ -65,15 +65,30 @@ export class LentComputers {
     return this.computers.find((computer) => computer.person === person && computer.id === id);
   }
 
-  /** A computer that registered, now lending these scopes. Each new grant has a new id, so a computer is known by its
-   * name: lending again from the same computer updates its one record. A person's newest computers are kept. */
+  /**
+   * A computer that registered, now lending these scopes. Matches by exact grant `id` first, then by overlapping
+   * `environments` UUIDs when both sides provide them (so two distinct machines with the same hostname like "MacBook Pro"
+   * never overwrite each other, and a renamed machine keeps its history), falling back to `name` only when either record
+   * has no `environments` list.
+   */
   connected(person: string, input: { id: string; name: string; platform?: LentPlatform; folders: number; terminal: boolean; screen: boolean; internet?: boolean; chrome?: boolean; environments?: string[] }): void {
     const at = this.now();
-    const same = (computer: LentComputer) => computer.person === person && (computer.id === input.id || computer.name === input.name);
+    const inputEnvs = input.environments?.length ? new Set(input.environments) : null;
+    const same = (computer: LentComputer): boolean => {
+      if (computer.person !== person) return false;
+      if (computer.id === input.id) return true;
+      if (inputEnvs && computer.environments?.length) {
+        return computer.environments.some((envId) => inputEnvs.has(envId));
+      }
+      return computer.name === input.name;
+    };
     const previous = this.computers.find(same);
+    const mergedEnvs = input.environments?.length
+      ? [...new Set([...input.environments, ...(previous?.environments ?? [])])].slice(0, 8)
+      : previous?.environments;
     const next: LentComputer = { id: input.id, person, name: input.name, platform: input.platform ?? previous?.platform ?? null, folders: input.folders,
       terminal: input.terminal, screen: input.screen, internet: input.internet === true, chrome: input.chrome === true,
-      ...(input.environments?.length ? { environments: input.environments } : previous?.environments ? { environments: previous.environments } : {}),
+      ...(mergedEnvs?.length ? { environments: mergedEnvs } : {}),
       lastSeenAt: at, lastUsedAt: previous?.lastUsedAt ?? null, stoppedAt: null };
     const others = this.computers.filter((computer) => !same(computer));
     const mine = [next, ...others.filter((computer) => computer.person === person)].slice(0, PER_PERSON);

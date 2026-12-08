@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { ArrowLeft, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useViewerEmail } from "@/lib/default-bot";
@@ -5,7 +6,8 @@ import { rememberRoomThread } from "@/lib/last-room-thread";
 import { roomFeedShows } from "@/lib/room-feed";
 import { cn } from "@/lib/cn";
 import { useInboxPanel } from "@/state/inbox";
-import { currentTaskBot, useStore } from "@/state/store";
+import { currentTaskBot, type Bot } from "@/state/store";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { ChatView } from "./ChatView";
 import { GroupView } from "./GroupView";
@@ -19,13 +21,29 @@ import { PANEL_MIN_WIDTH, readPanelWidth, useComputerPanelResize } from "./compu
 const PANEL_WIDTH_KEY = "omb-thread-panel-width";
 const PANEL_DEFAULT_WIDTH = 440;
 const BESIDE_INBOX_DEFAULT_MAX = 400;
+const EMPTY_BOTS: Bot[] = [];
 
 /** Any thread beside the chat: a fork, and where the server has the room feed, the room thread a feed row or the Inbox
  * opened. `full`: that room thread takes the feed's place, because the two don't fit side by side; its back button
  * returns to the feed. */
 export function ForkPanel({ full = false }: { full?: boolean }) {
-  const { state, dispatch } = useStore();
-  const panel = state.forkPanel;
+  const dispatch = useStoreDispatch();
+  const { panel, bot, group, feedRoomId, workBots, roomShown } = useStoreSelector((state) => {
+    const forkPanel = state.forkPanel;
+    if (!forkPanel) {
+      return { panel: null, bot: undefined, group: undefined, feedRoomId: undefined, workBots: EMPTY_BOTS, roomShown: false };
+    }
+    const panelBot = forkPanel.kind === "bot" ? state.bots.find((candidate) => candidate.id === forkPanel.ownerId) : undefined;
+    const panelGroup = forkPanel.kind === "group" ? state.groups.find((candidate) => candidate.id === forkPanel.ownerId) : undefined;
+    return {
+      panel: forkPanel,
+      bot: panelBot,
+      group: panelGroup,
+      feedRoomId: panelGroup && roomFeedShows(state.config, panelGroup) ? panelGroup.id : undefined,
+      workBots: panelGroup && !panelGroup.dm ? state.bots : EMPTY_BOTS,
+      roomShown: Boolean(panelGroup && state.activeView === "chat" && state.selectedId === panelGroup.id),
+    };
+  }, sameFields);
   const asideRef = useRef<HTMLElement>(null);
   const focusedLoad = useRef<string | undefined>(undefined);
   const beside = useRoomFeedHere();
@@ -45,18 +63,14 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     focusedLoad.current = panel.loadId;
     (aside.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea:not([disabled])') ?? aside).focus();
   }, [panel?.focusComposer, panel?.loadId, panel?.loading]);
-  const panelGroup = panel?.kind === "group" ? state.groups.find((candidate) => candidate.id === panel.ownerId) : undefined;
   const viewer = useViewerEmail();
-  const feedRoomId = panelGroup && roomFeedShows(state.config, panelGroup) ? panelGroup.id : undefined;
   const threadId = panel?.threadId;
   useEffect(() => {
     if (feedRoomId && threadId) rememberRoomThread(viewer, feedRoomId, threadId);
   }, [viewer, feedRoomId, threadId]);
-  const turnStartedAt = useThreadTurnStart(panelGroup, panelGroup?.tasks?.find((candidate) => candidate.threadId === panel?.threadId));
-  const work = useRoomWorkStatuses(panelGroup?.dm ? null : panelGroup?.id, state.bots).get(panel?.threadId ?? "") ?? null;
+  const turnStartedAt = useThreadTurnStart(group, group?.tasks?.find((candidate) => candidate.threadId === panel?.threadId));
+  const work = useRoomWorkStatuses(group?.dm ? null : group?.id, workBots).get(panel?.threadId ?? "") ?? null;
   if (!panel) return null;
-  const bot = panel.kind === "bot" ? state.bots.find((candidate) => candidate.id === panel.ownerId) : undefined;
-  const group = panel.kind === "group" ? state.groups.find((candidate) => candidate.id === panel.ownerId) : undefined;
   const botTask = bot?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
   const groupTask = group?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
   const task = botTask ?? groupTask;
@@ -98,11 +112,12 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
       />}
       {beside ? (
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
-          {inPlace && group && <button type="button" aria-label={t("room.thread.backToFeed", { name: group.name })} title={t("room.thread.backToFeed", { name: group.name })}
+          {inPlace && group && <button type="button" aria-label={t("room.thread.backToFeed", { name: groupDisplayName(group) })} title={t("room.thread.backToFeed", { name: groupDisplayName(group) })}
             data-thread-back="" className="ui-icon-button shrink-0" onClick={close}><ArrowLeft size={16} aria-hidden="true" /></button>}
-          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close} /> : <div className="min-w-0 flex-1">
+          {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close}
+            roomShown={!inPlace && roomShown} /> : <div className="min-w-0 flex-1">
             <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
-            <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group?.name ?? bot?.name}</p>
+            <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group ? groupDisplayName(group) : bot?.name}</p>
           </div>}
           {!inPlace && <button type="button" aria-label={fork ? t("chat.closeForkPanel") : t("room.thread.close")} title={fork ? t("chat.closeForkPanel") : t("room.thread.close")}
             className="ui-icon-button shrink-0" onClick={close}><X size={16} aria-hidden="true" /></button>}

@@ -50,7 +50,7 @@ ipcRenderer.on("desktop-notifications:open", (_event, target) => {
 
 // Only fixed actions are retained, never a destination supplied by a renderer.
 const FIXED_SETTINGS_ACTIONS = new Set(["organization", "cloud", "cloud-settings", "cloud-add", "cloud-add-howto",
-  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "appearance", "features"]);
+  "overview", "devices", "phone", "ai", "bots", "desktops", "vault", "usage", "transfer", "storage", "data", "people", "installations", "account", "plan", "app", "general", "appearance", "privacy", "features"]);
 let pendingSettingsAction = null;
 const appSettingsListeners = new Set();
 ipcRenderer.on("app:open-settings", (_event, section) => {
@@ -64,22 +64,45 @@ ipcRenderer.on("app:open-settings", (_event, section) => {
 // The full bridge goes only to the local server's UI; a remote page gets the safe subset, and main enforces the same rule.
 const localOrigin = process.argv.find((arg) => arg.startsWith("--omb-local-origin="))?.slice("--omb-local-origin=".length) ?? null;
 const isLocalPage = !localOrigin || location.origin === localOrigin;
+// The look of the page beside the window's rail, kept for the rail's page if it listens after main told it.
+const railLookOf = (look) => (look && typeof look === "object" && typeof look.skin === "string" ? look : null);
+let railLook = null;
+if (isLocalPage) ipcRenderer.on("rail:look", (_event, look) => { railLook = railLookOf(look) ?? railLook; });
+function hearRailLook(cb) {
+  const handler = (_event, look) => { const told = railLookOf(look); if (told) cb(told); };
+  ipcRenderer.on("rail:look", handler);
+  // Main tells the look once the page loads, which can be before the page listens.
+  if (railLook) cb(railLook);
+  return () => ipcRenderer.removeListener("rail:look", handler);
+}
+// Likewise the page beside's news dot, for the rail's foot: null until that page says (main, electron/chrome-rail.mjs).
+const railNews = (unread) => (typeof unread === "boolean" ? unread : null);
+let railUnread = null;
+if (isLocalPage) ipcRenderer.on("rail:unread", (_event, unread) => { railUnread = railNews(unread); });
 
 // The window's own rail of places stands at its left edge (electron/chrome-rail.mjs): main says how wide, and every page
 // beside it, whatever server it comes from, moves over by that much, at any zoom (a zoom change resizes the page). The
-// page reads how far in `--rail-beside`, which changes with the move itself.
-let railBeside = 0, railRoom = null;
+// page reads how far in `--rail-beside`, which changes with the move itself. The room it leaves shows the page's own
+// frame colour (its sidebar's while it draws no frame), so the rail, which paints nothing of its own, is one surface
+// with that page: an inset shadow, which leaves the page's own background as it was.
+let railBeside = 0, railFramed = true, railRoom = null;
 function leaveRailRoom() {
   if (typeof document === "undefined" || !document.documentElement) return;
   const zoom = Number(webFrame?.getZoomFactor?.()) || 1;
   if (!railBeside) { railRoom?.remove(); railRoom = null; return; }
   railRoom ??= document.createElement("style");
   const room = `${Math.round((railBeside / zoom) * 100) / 100}px`;
-  railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; }`;
+  const ground = railFramed ? "var(--color-frame, var(--color-panel))" : "var(--color-panel)";
+  railRoom.textContent = `html { box-sizing: border-box !important; padding-left: ${room} !important; --rail-beside: ${room}; box-shadow: inset ${room} 0 0 0 ${ground} !important; }`;
   if (!railRoom.isConnected) (document.head ?? document.documentElement).append(railRoom);
 }
+const RAIL_ACTIONS = new Set(["team-map", "plan", "announcements", "shortcuts", "about"]);
 const railState = (state) => ({ available: state?.available === true, hidden: state?.hidden === true });
-ipcRenderer.on("rail:beside", (_event, width) => { railBeside = Math.max(0, Math.min(200, Number(width) || 0)); leaveRailRoom(); });
+ipcRenderer.on("rail:beside", (_event, width, framed) => {
+  railBeside = Math.max(0, Math.min(200, Number(width) || 0));
+  railFramed = framed !== false;
+  leaveRailRoom();
+});
 // The rail's own page keeps its size whatever the zoom of this app's page: Chromium gives every page of a host the same
 // zoom, the rail's included, so the rail takes it back out and stays as wide as its strip.
 function railKeepsItsSize() {
@@ -177,6 +200,10 @@ const bridge = {
     add: (choice, link, code) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("workspaces:add", String(choice), ...(typeof link === "string" ? [link, ...(typeof code === "string" ? [code] : [])] : [])) : Promise.reject(new Error("Choose what to add.")),
     probe: (address, code) => ipcRenderer.invoke("workspaces:probe", String(address ?? ""), String(code ?? "")),
+    tailscalePeers: () => ipcRenderer.invoke("workspaces:tailscale-peers"),
+    // Back to This computer, from a saved server's sign-in page: one fixed place, only from the person's click.
+    thisComputer: () => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("workspaces:this-computer") : Promise.reject(new Error("Choose This computer.")),
     // The colour of the place this page is (never another's): read, and changed only from the person's click.
     look: () => ipcRenderer.invoke("workspaces:look"),
     color: (swatch) => isLocalPage || navigator.userActivation?.isActive === true
@@ -195,6 +222,10 @@ const bridge = {
       ? ipcRenderer.invoke("workspaces:make-home", String(id)) : Promise.reject(new Error("Choose Make my home.")),
     // The ids of the servers main offers Make … my home for now (this computer's own page and the rail's only).
     homeOffers: () => ipcRenderer.invoke("workspaces:home-offers"),
+    // Settings' place switch: how many places there are, and main's menu of them from the person's click.
+    settingsPlaces: () => ipcRenderer.invoke("settings:places"),
+    settingsMenu: (page) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("settings:place-menu", String(page ?? "")) : Promise.reject(new Error("Choose a place.")),
     // Show bots together (This computer and My Cloud together), from a click in a circle's menu on the rail's own page (main refuses any other page).
     together: (on) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:rail-set", on === true) : Promise.reject(new Error("Choose Show bots together.")),
@@ -222,7 +253,7 @@ const bridge = {
     },
   },
   // The window's own rail (this app's page at /rail, beside every place's page): while a sheet of its own is open it
-  // covers the window; the skin of the page beside it comes from main, and whether that page draws the window's frame.
+  // covers the window; the look of the page beside it comes from main, and whether that page draws the window's frame.
   // The page beside it, from whichever server, offers the button that hides and shows it, and learns only whether there
   // is one to hide, never its places; it says when it draws the frame, so main puts the traffic lights in its top bar.
   rail: {
@@ -239,13 +270,27 @@ const bridge = {
     openComputer: (page) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:open-computer", typeof page === "string" && /^[a-z-]{1,32}$/.test(page) ? page : "")
       : Promise.reject(new Error("Choose Switch to This computer.")),
+    onAct: (cb) => {
+      const handler = (_event, action) => { if (RAIL_ACTIONS.has(action)) cb(action); };
+      ipcRenderer.on("rail:act", handler);
+      return () => ipcRenderer.removeListener("rail:act", handler);
+    },
+    setUnread: (unread) => ipcRenderer.invoke("rail:unread", unread === true),
+    showLook: (look) => ipcRenderer.send("rail:look", look),
     ...(isLocalPage ? {
-      expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
-      onSkin: (cb) => {
-        const handler = (_event, skin) => cb(String(skin));
-        ipcRenderer.on("rail:skin", handler);
-        return () => ipcRenderer.removeListener("rail:skin", handler);
+      act: (action) => navigator.userActivation?.isActive === true && RAIL_ACTIONS.has(action)
+        ? ipcRenderer.invoke("rail:act", action) : Promise.reject(new Error("Choose what to open.")),
+      onUnread: (cb) => {
+        const handler = (_event, unread) => cb(railNews(unread));
+        ipcRenderer.on("rail:unread", handler);
+        // The foot loads after the rail's page, and main may have told it already.
+        if (railUnread !== null) cb(railUnread);
+        return () => ipcRenderer.removeListener("rail:unread", handler);
       },
+      expand: (on) => ipcRenderer.invoke("rail:expand", on === true),
+      onLook: hearRailLook,
+      // The older name, for a rail page of an earlier release: the skin of that look alone.
+      onSkin: (cb) => hearRailLook((look) => cb(look.skin)),
       onFramed: (cb) => {
         const handler = (_event, framed) => cb(framed === true);
         ipcRenderer.on("rail:framed", handler);
@@ -454,6 +499,7 @@ const bridge = {
     import: (input) => ipcRenderer.invoke("browser-cookies:import", input),
   },
   pickFolder: (current) => ipcRenderer.invoke("desktop:pick-folder", current),
+  pickSkillFolder: () => ipcRenderer.invoke("desktop:pick-skill-folder"),
   exportDiagnostics: () => ipcRenderer.invoke("desktop:export-diagnostics"),
   saveFile: (filePath) => invokeWithPlainError("desktop:save-file", filePath),
   revealInFolder: (filePath) => ipcRenderer.invoke("desktop:reveal-file", filePath),
@@ -488,6 +534,8 @@ const bridge = {
     check: () => ipcRenderer.invoke("update:check"),
     install: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("update:install") : Promise.reject(new Error("Choose Restart to update.")),
+    setAutomatic: (on) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("update:set-automatic", on === true) : Promise.reject(new Error("Use the switch to change automatic updates.")),
     seen: () => ipcRenderer.invoke("update:seen"),
     onState: (cb) => {
       ipcRenderer
@@ -503,13 +551,36 @@ const bridge = {
   /** Update all on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender again). */
   updateAll: {
     survey: (fresh) => ipcRenderer.invoke("update-all:survey", fresh === true),
-    start: (ids, withApp) => ipcRenderer.invoke("update-all:start", ids, withApp === true),
+    start: (ids, withApp, engines) => ipcRenderer.invoke("update-all:start", ids, withApp === true, Array.isArray(engines) ? engines : []),
     retry: (id) => ipcRenderer.invoke("update-all:retry", id),
     onState: (cb) => {
       ipcRenderer.invoke("update-all:state").then((view) => cb(view)).catch(() => {});
       const handler = (_event, view) => cb(view);
       ipcRenderer.on("update-all:state", handler);
       return () => ipcRenderer.removeListener("update-all:state", handler);
+    },
+  },
+
+  /** Add a server over ssh, on Settings → Devices: this app's own page only (never REMOTE_SAFE; main checks the sender
+   * again). `start({ target, name?, sshPort?, port?, folder? })`; `onState` and `onTunnels` call back at once and on each
+   * change. */
+  serverInstall: {
+    hosts: () => ipcRenderer.invoke("server-install:hosts"),
+    start: (input) => ipcRenderer.invoke("server-install:start", input),
+    cancel: () => ipcRenderer.invoke("server-install:cancel"),
+    reconnect: (id) => ipcRenderer.invoke("server-install:reconnect", String(id)),
+    uninstall: (id, removeData) => ipcRenderer.invoke("server-install:uninstall", String(id), removeData === true),
+    onState: (cb) => {
+      ipcRenderer.invoke("server-install:state").then((view) => cb(view)).catch(() => {});
+      const handler = (_event, view) => cb(view);
+      ipcRenderer.on("server-install:state", handler);
+      return () => ipcRenderer.removeListener("server-install:state", handler);
+    },
+    onTunnels: (cb) => {
+      ipcRenderer.invoke("server-install:tunnels").then((view) => cb(view)).catch(() => {});
+      const handler = (_event, view) => cb(view);
+      ipcRenderer.on("server-install:tunnels", handler);
+      return () => ipcRenderer.removeListener("server-install:tunnels", handler);
     },
   },
 
@@ -531,6 +602,9 @@ const bridge = {
   environments: {
     state: () => ipcRenderer.invoke("environments:state"),
     switch: (id) => ipcRenderer.invoke("environments:switch", id),
+    // The ＋'s New bot on…: that saved place opens and makes the bot itself, only from the person's click.
+    newBotThere: (id) => navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("environments:new-bot-there", String(id)) : Promise.reject(new Error("Choose where the new bot lives.")),
     addFromLink: (link, name) => ipcRenderer.invoke("environments:add-from-link", link, name),
     create: (name, dataDir) => ipcRenderer.invoke("environments:create", name, dataDir),
     pickDir: () => ipcRenderer.invoke("environments:pick-dir"),
@@ -642,16 +716,34 @@ const bridge = {
       return () => ipcRenderer.removeListener("cloud-send:notice-changed", handler);
     },
   } : undefined,
+  // This computer's page only (main answers nothing anywhere else): one bot moved to a server of the person's own.
+  placeMove: process.argv.includes("--omb-company-desktop=1") && isLocalPage ? {
+    state: () => ipcRenderer.invoke("place-move:state"),
+    facts: (botId, key) => ipcRenderer.invoke("place-move:facts", String(botId), String(key)),
+    start: (botId, key) => ipcRenderer.invoke("place-move:start", String(botId), String(key)),
+    cancel: botId => ipcRenderer.invoke("place-move:cancel", String(botId)),
+    retry: () => ipcRenderer.invoke("place-move:retry"),
+    seen: botId => ipcRenderer.invoke("place-move:seen", String(botId)),
+    open: key => ipcRenderer.invoke("place-move:open", String(key)),
+    onChanged: cb => {
+      const handler = () => cb();
+      ipcRenderer.on("place-move:changed", handler);
+      return () => ipcRenderer.removeListener("place-move:changed", handler);
+    },
+  } : undefined,
   // This computer's page and My Cloud's own page (main refuses any other): the other one's bots, listed beside this one's.
   placesTogether: process.argv.includes("--omb-company-desktop=1") ? {
     state: () => ipcRenderer.invoke("places-together:state"),
     set: (on, from) => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:set", on === true, ...(from === "notice" ? ["notice"] : [])) : Promise.reject(new Error("Turn the switch to list both places' bots.")),
-    open: botId => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("places-together:open", String(botId)) : Promise.reject(new Error("Choose a bot to open it.")),
-    // A My Cloud bot opened in this computer's window (main readies the session this computer's server forwards it with).
+    open: (botId, place) => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("places-together:open", String(botId), ...(typeof place === "string" ? [place] : [])) : Promise.reject(new Error("Choose a bot to open it.")),
+    placeOnRail: key => (isLocalPage ? ipcRenderer.invoke("places-together:place-on-rail", String(key)) : Promise.resolve(null)),
+    // A bot of My Cloud, or of a server of the person's own (`key`), opened in this computer's window (main readies the
+    // session this computer's server forwards it with).
+    setPlace: (key, on) => (isLocalPage ? ipcRenderer.invoke("places-together:place", String(key), on === true) : Promise.reject(new Error("Turn a place on or off from this computer's page."))),
     cloudAwake: () => (isLocalPage ? ipcRenderer.invoke("places-together:cloud-awake") : Promise.resolve(false)),
-    openInPlace: (botId, fresh) => (isLocalPage ? ipcRenderer.invoke("places-together:open-in-place", String(botId), fresh === true) : Promise.resolve({ ok: false })),
+    openInPlace: (botId, fresh, key) => (isLocalPage ? ipcRenderer.invoke("places-together:open-in-place", ...(typeof key === "string" && key !== "cloud" ? [key] : []), String(botId), fresh === true) : Promise.resolve({ ok: false })),
     // Where the person dragged bots in the one list: main keeps it beside the switch, and checks every entry.
     arrange: entries => ipcRenderer.invoke("places-together:arrange", Array.isArray(entries) ? entries.slice(0, 2000) : []),
     onChanged: cb => {
@@ -665,8 +757,8 @@ const bridge = {
     setCommands: on => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("places-together:commands", on === true) : Promise.reject(new Error("Turn the switch to let My Cloud's bots run commands.")),
     newBotChoice: () => ipcRenderer.invoke("places-together:new-bot-choice"),
-    newBot: () => isLocalPage || navigator.userActivation?.isActive === true
-      ? ipcRenderer.invoke("places-together:new-bot") : Promise.reject(new Error("Choose where the new bot lives.")),
+    newBot: place => isLocalPage || navigator.userActivation?.isActive === true
+      ? ipcRenderer.invoke("places-together:new-bot", ...(typeof place === "string" ? [place] : [])) : Promise.reject(new Error("Choose where the new bot lives.")),
     onNewBot: cb => {
       newBotListeners.add(cb);
       if (pendingNewBotAt !== null && Date.now() - pendingNewBotAt <= NEW_BOT_HELD_MS) hearNewBot();
@@ -711,6 +803,7 @@ const bridge = {
   // Any place's page: opens the accounts sheet on the rail's page, from the person's click. The page learns nothing of them.
   accountSheet: process.argv.includes("--omb-company-desktop=1") ? {
     offered: () => ipcRenderer.invoke("accounts:offered"),
+    who: () => ipcRenderer.invoke("accounts:who"),
     open: () => isLocalPage || navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("accounts:open") : Promise.reject(new Error("Choose your account to open it.")),
   } : undefined,
@@ -830,6 +923,9 @@ const bridge = {
   // A bot's notification, shown by main so its click outlives this page; older apps have no such key and the page shows its own.
   desktopNotifications: {
     show: (note) => ipcRenderer.invoke("desktop-notifications:show", note),
+    status: () => ipcRenderer.invoke("desktop-notifications:status"),
+    test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
+    openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),
     onOpen: (cb) => {
       notificationOpenListeners.add(cb);
       if (pendingNotificationOpen) {

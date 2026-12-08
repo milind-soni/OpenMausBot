@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
+import { allPlacesEnabled, builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
 
 describe("experimental feature flags", () => {
   it("keeps skill authoring on by default, before and after the config arrives", () => {
@@ -88,6 +88,13 @@ describe("experimental feature flags", () => {
     expect(shareLearnedSkillsMode({ features: { skillsLibrary: true } })).toBe("ask");
     expect(shareLearnedSkillsMode({ features: { skillsLibrary: true, shareLearnedSkills: "auto" } })).toBe("auto");
     expect(shareLearnedSkillsMode({ features: { skillsLibrary: true, shareLearnedSkills: "off" } })).toBe("off");
+  });
+});
+
+describe("all places flag", () => {
+  it("is off unless this computer's server says it is on", () => {
+    expect([allPlacesEnabled(null), allPlacesEnabled({}), allPlacesEnabled({ features: {} }), allPlacesEnabled({ features: { allPlaces: false } })]).toEqual([false, false, false, false]);
+    expect(allPlacesEnabled({ features: { allPlaces: true } })).toBe(true);
   });
 });
 

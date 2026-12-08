@@ -29,7 +29,18 @@ export function mentionQueryAt(text: string, caret: number): { start: number; qu
 export function mentionChoicesForQuery<T extends { name: string }>(pool: readonly T[], query: string): T[] {
   const normalized = query.trim().toLowerCase();
   if (query.endsWith(" ") && pool.some((choice) => choice.name.toLowerCase() === normalized)) return [];
-  return pool.filter((choice) => !normalized || choice.name.toLowerCase().includes(normalized));
+  if (!normalized) return [...pool];
+  const rank = (name: string) => {
+    const lower = name.toLowerCase();
+    if (lower.startsWith(normalized)) return 0;
+    if (lower.split(/[\s._-]+/).some((word) => word.startsWith(normalized))) return 1;
+    return lower.includes(normalized) ? 2 : -1;
+  };
+  return pool
+    .map((choice, index) => ({ choice, index, rank: rank(choice.name) }))
+    .filter((entry) => entry.rank >= 0)
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((entry) => entry.choice);
 }
 
 /** A room's departments as rows of the @ list and names to highlight. A room with one department has none: @everyone
@@ -39,9 +50,31 @@ export function departmentChoices(members: readonly { name: string; section?: st
   return departments.length > 1 ? departments.map(({ name, members: bots }) => ({ id: `team:${name}`, name, team: { count: bots.length } })) : [];
 }
 
+/** Additional named departments from a Team Cloud people roster, for @Department autocomplete and highlight. */
+export function teamDepartmentChoices(
+  bots: readonly { name: string; hidden?: boolean; section?: string }[],
+  deptMembers?: Readonly<Record<string, ReadonlyArray<unknown>>>,
+  existing: readonly { name: string }[] = [],
+): Array<{ id: string; name: string; team: { count: number } }> {
+  if (!deptMembers) return [];
+  const taken = new Set([
+    ...bots.filter((bot) => !bot.hidden).map((bot) => bot.name.trim().toLowerCase()),
+    ...existing.map((entry) => entry.name.trim().toLowerCase()),
+  ]);
+  const out: Array<{ id: string; name: string; team: { count: number } }> = [];
+  for (const [rawName, people] of Object.entries(deptMembers)) {
+    const name = rawName.trim();
+    if (!name || !people.length || taken.has(name.toLowerCase())) continue;
+    taken.add(name.toLowerCase());
+    const count = bots.filter((bot) => !bot.hidden && bot.section?.trim().toLowerCase() === name.toLowerCase()).length;
+    out.push({ id: `team:${name}`, name, team: { count } });
+  }
+  return out;
+}
+
 export type MentionRowDetail =
   | { kind: "bot"; title: string }
-  | { kind: "everyone"; count: number }
+  | { kind: "everyone" }
   | { kind: "team"; count: number }
   | { kind: "all"; count: number };
 
@@ -50,9 +83,7 @@ export function mentionRowDescription(detail: MentionRowDetail): string {
     case "bot":
       return detail.title.trim();
     case "everyone":
-      return detail.count === 1
-        ? t("composer.mention.everyoneOne")
-        : t("composer.mention.everyoneMany", { count: detail.count });
+      return t("composer.mention.everyoneRoom");
     case "team":
       return detail.count === 1 ? t("composer.mention.teamOne") : t("composer.mention.teamMany", { count: detail.count });
     case "all":
