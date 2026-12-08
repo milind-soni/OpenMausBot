@@ -6141,8 +6141,6 @@
   "together.switch.commandsAll": "Khi bật ở đây, bot trên các Cloud của bạn cũng có thể chạy lệnh trên máy tính này; bạn có thể tắt việc đó từ biểu tượng OpenMausBot.",
   "together.switch.failed": "Không lưu được. Hãy thử lại.",
   "together.switch.lineDefault": "Bật theo mặc định. Bot trên Cloud và bot trên máy tính này hiện trong một danh sách, và mỗi bot mở ở nơi nó sống.",
-  "places.switch.title": "Các nơi của tôi hoạt động cùng nhau",
-  "places.switch.line": "Bật theo mặc định. Bot trên {places} hiện trong một danh sách, và mỗi bot mở ở nơi nó sống.",
   "places.switch.place.on": "Các bot của nơi này hiện trong danh sách của bạn.",
   "places.switch.place.off": "Tắt. Các bot của nơi này không có trong danh sách của bạn.",
   "places.switch.place.asleep": "Đang ngủ. Mở một bot để đánh thức.",

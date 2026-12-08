@@ -1,6 +1,6 @@
 // Settings' switches for the person's own places: each place's name and the one line under it, and the call that turns
 // one place off or back on by itself.
-import { intlLocale, t } from "./i18n";
+import { t } from "./i18n";
 import { relativeTime } from "./memory";
 import type { PlacesTogetherState } from "./places-together";
 
@@ -8,11 +8,6 @@ export type OwnPlace = NonNullable<PlacesTogetherState["places"]>[number];
 
 export function ownPlaceName(place: Pick<OwnPlace, "kind" | "name">): string {
   return place.kind === "my-cloud" ? t("cloudSetup.myCloud") : place.kind === "this-computer" ? t("rail.thisComputer") : place.name ?? "";
-}
-
-/** The places the one switch's line names while it is off, when main lists none: this computer and My Cloud. */
-export function placeNames(): string {
-  return new Intl.ListFormat(intlLocale(), { type: "conjunction" }).format([t("rail.thisComputer"), t("cloudSetup.myCloud")]);
 }
 
 /** The line under a place's own switch: off, how it is doing when its bots can't be read now, else that they are listed. */

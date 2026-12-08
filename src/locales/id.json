@@ -11981,8 +11981,6 @@
   "together.switch.commandsAll": "Mengaktifkannya di sini juga mengizinkan bot di Cloud Anda menjalankan perintah di komputer ini; Anda dapat menonaktifkannya dari ikon OpenMausBot.",
   "together.switch.failed": "Tidak dapat disimpan. Coba lagi.",
   "together.switch.lineDefault": "Aktif secara bawaan. Bot di Cloud dan bot di komputer ini ditampilkan dalam satu daftar, dan masing-masing terbuka di tempatnya berada.",
-  "places.switch.title": "Tempat-tempat saya bekerja bersama",
-  "places.switch.line": "Aktif secara default. Bot di {places} ditampilkan dalam satu daftar, dan masing-masing dibuka di tempatnya berada.",
   "places.switch.place.on": "Bot-botnya tampil di daftar Anda.",
   "places.switch.place.off": "Nonaktif. Bot-botnya tidak ada di daftar Anda.",
   "places.switch.place.asleep": "Sedang tidur. Buka salah satu bot untuk membangunkannya.",

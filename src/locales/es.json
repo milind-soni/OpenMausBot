@@ -6657,8 +6657,6 @@
   "together.switch.commandsAll": "Al activarlo aquí, los bots de tus Clouds también pueden ejecutar comandos en este equipo; puedes desactivarlo desde el icono de OpenMausBot.",
   "together.switch.failed": "No se pudo guardar. Inténtalo de nuevo.",
   "together.switch.lineDefault": "Activado por defecto. Los bots de la Cloud y los de este equipo aparecen en una sola lista, y cada uno se abre donde vive.",
-  "places.switch.title": "Mis lugares funcionan juntos",
-  "places.switch.line": "Activado de forma predeterminada. Lugares: {places}. Sus bots aparecen en una sola lista, y cada uno se abre donde vive.",
   "places.switch.place.on": "Sus bots aparecen en tu lista.",
   "places.switch.place.off": "Desactivado. Sus bots no aparecen en tu lista.",
   "places.switch.place.asleep": "En reposo. Abre un bot para activarlo.",

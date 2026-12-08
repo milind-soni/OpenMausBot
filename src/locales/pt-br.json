@@ -12228,8 +12228,6 @@
   "together.switch.commandsAll": "Ao ativar aqui, os bots das suas Clouds também podem executar comandos neste computador; você pode desativar isso pelo ícone do OpenMausBot.",
   "together.switch.failed": "Não foi possível salvar. Tente de novo.",
   "together.switch.lineDefault": "Ativado por padrão. Os bots do Cloud e os deste computador aparecem em uma só lista, e cada um abre onde está.",
-  "places.switch.title": "Meus lugares funcionam juntos",
-  "places.switch.line": "Ativado por padrão. Lugares: {places}. Os bots deles aparecem em uma só lista, e cada um abre onde fica.",
   "places.switch.place.on": "Os bots deste lugar aparecem na sua lista.",
   "places.switch.place.off": "Desativado. Os bots deste lugar não estão na sua lista.",
   "places.switch.place.asleep": "Em repouso. Abra um bot para ativar este lugar.",

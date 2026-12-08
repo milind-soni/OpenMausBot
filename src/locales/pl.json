@@ -7351,8 +7351,6 @@
   "together.switch.commandsAll": "Włączenie tutaj pozwala też botom z Twoich Cloud uruchamiać polecenia na tym komputerze; możesz to wyłączyć w ikonie OpenMausBot.",
   "together.switch.failed": "Nie udało się zapisać. Spróbuj ponownie.",
   "together.switch.lineDefault": "Domyślnie włączone. Boty z Cloud i boty z tego komputera są na jednej liście, a każdy otwiera się tam, gdzie mieszka.",
-  "places.switch.title": "Moje miejsca działają razem",
-  "places.switch.line": "Domyślnie włączone. Boty z tych miejsc: {places} są na jednej liście, a każdy otwiera się tam, gdzie mieszka.",
   "places.switch.place.on": "Boty z tego miejsca są na Twojej liście.",
   "places.switch.place.off": "Wyłączone. Botów z tego miejsca nie ma na Twojej liście.",
   "places.switch.place.asleep": "Śpi. Otwórz bota, aby je obudzić.",

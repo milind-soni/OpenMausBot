@@ -400,7 +400,7 @@ test("the file is read back strictly, and written for this person only", () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("a read outside the minute's pacing, after a bot was made at a place, lists it at once", async () => {
+test("a read outside the minute's pacing, after a bot was made at a place, lists it at once; with the switch off it asks nobody", async () => {
   const f = setup();
   await f.look();
   const own = f.together.ownPlaces();
@@ -410,4 +410,9 @@ test("a read outside the minute's pacing, after a bot was made at a place, lists
   await own.again();
   assert.equal(own.row(KEY_A, "nova")?.name, "Nova");
   assert.ok(f.askedOf(A) > before);
+
+  const off = setup({ switch: { v: 1, on: false } });
+  await off.look();
+  await off.together.ownPlaces().again();
+  assert.equal(off.asked.length, 0);
 });

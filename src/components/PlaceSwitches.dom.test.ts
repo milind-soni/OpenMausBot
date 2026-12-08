@@ -53,24 +53,16 @@ it("Simple: nothing while the places are together, no switch per place", async (
   expect(all("[role=switch]")).toEqual([]);
 });
 
-it("the one switch shows only while the person has the places apart, and brings them together", async () => {
+it("no switch for all places, together or apart, in either mode: the rail's Show bots together turns them", async () => {
   for (const advanced of [false, true]) {
     setAdvancedMode(advanced);
     said = off();
-    page.set.mockClear();
     await act(async () => root.render(null));
     resetPlacesTogetherForTest();
     await render();
-    const row = q("[data-places-together]")!;
-    expect(row.getAttribute("data-places-together")).toBe("off");
-    expect(row.textContent).toContain("My places work together");
-    expect(row.textContent, "off, main lists no places: the line names the two it joins first").toContain("Bots on This computer and My Cloud show in one list");
-    expect(row.textContent, "turning it on here still lends the Clouds commands, so it says so").toContain("your Clouds' bots run commands on this computer");
-    expect(all("[data-place-switch]")).toEqual([]);
-    expect(all("[role=switch]")).toHaveLength(1);
-    await act(async () => q("[data-places-together] [role=switch]")!.click());
-    expect(page.set.mock.calls).toEqual([[true]]);
-    expect(q("[data-places-together]"), "once on, the one switch steps aside").toBeNull();
+    expect(q("[data-places-together]")).toBeNull();
+    expect(all("[data-place-switch]"), "apart, there are no places to turn").toEqual([]);
+    expect(all("[role=switch]")).toEqual([]);
   }
 });
 
@@ -106,14 +98,6 @@ it("Advanced: a place that can't be saved says so on its own row", async () => {
   await act(async () => q("[data-place-switch=cloud] [role=switch]")!.click());
   expect(q("[data-place-switch=cloud] [role=alert]")!.textContent).toBe("That couldn't be saved. Try again.");
   expect(q("[data-place-switch=s0a1b2c3d] [role=alert]")).toBeNull();
-});
-
-it("Advanced: with the places apart there are no places to turn, only the one switch", async () => {
-  setAdvancedMode(true);
-  said = off();
-  await render();
-  expect(q("[data-places-together]")!.getAttribute("data-places-together")).toBe("off");
-  expect(all("[data-place-switch]")).toEqual([]);
 });
 
 it("each place's line says how it is doing", () => {

@@ -10594,8 +10594,6 @@
   "together.switch.commandsAll": "在這裡開啟後，你的 Cloud 上的機器人也能在這台電腦上執行指令；你可以從 OpenMausBot 圖示關閉這項權限。",
   "together.switch.failed": "無法儲存。請再試一次。",
   "together.switch.lineDefault": "預設開啟。Cloud 上的機器人和這台電腦上的機器人顯示在同一個清單裡，每個機器人都在它所在的地方開啟。",
-  "places.switch.title": "我的各個位置協同運作",
-  "places.switch.line": "預設開啟。{places} 上的機器人會顯示在同一個清單中，並各自在所在位置開啟。",
   "places.switch.place.on": "這裡的機器人會顯示在你的清單中。",
   "places.switch.place.off": "已關閉。這裡的機器人不在你的清單中。",
   "places.switch.place.asleep": "休眠中。開啟一個機器人即可喚醒。",

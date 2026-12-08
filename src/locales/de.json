@@ -4397,8 +4397,6 @@
   "together.switch.commandsAll": "Wenn du es hier einschaltest, dürfen die Bots deiner Clouds auch Befehle auf diesem Computer ausführen; das kannst du über das OpenMausBot-Symbol wieder ausschalten.",
   "together.switch.failed": "Das konnte nicht gespeichert werden. Versuch es noch einmal.",
   "together.switch.lineDefault": "Standardmäßig an. Die Bots der Cloud und die Bots dieses Computers stehen in einer Liste, und jeder öffnet sich dort, wo er lebt.",
-  "places.switch.title": "Meine Orte arbeiten zusammen",
-  "places.switch.line": "Standardmäßig an. Orte: {places}. Ihre Bots stehen in einer Liste, und jeder öffnet sich dort, wo er lebt.",
   "places.switch.place.on": "Die Bots dieses Ortes stehen in deiner Liste.",
   "places.switch.place.off": "Aus. Die Bots dieses Ortes stehen nicht in deiner Liste.",
   "places.switch.place.asleep": "Schläft. Öffne einen Bot, um diesen Ort aufzuwecken.",
