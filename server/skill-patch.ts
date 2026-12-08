@@ -2,6 +2,7 @@
 // before it is staged: a patch becomes the update it amounts to, so every update rule (learned only, Undo) applies to it
 // unchanged.
 import { parseSkillMd, readSkillFrontmatter } from "../shared/skill-md.ts";
+import { createHash } from "node:crypto";
 
 /** The frontmatter `source` of a skill the bot wrote from the person's own rules in a conversation. */
 export const PERSON_RULE_SOURCE = "person-rule";
@@ -55,9 +56,10 @@ export function skillWriteRequest<T extends Record<string, unknown>>(
   const duplicate = body.action === "create" && typeof body.skill_md === "string" ? personRuleSkillFor(body.skill_md, personRuleSkills()) : null;
   if (duplicate) return { patchError: `"${duplicate}" already holds the person's own rules for this kind of task: change it with action "patch" and skill_name "${duplicate}" instead of creating a second skill.` };
   let request: T = body;
+  const baseText = name ? read(name) : null;
   if (body.action === "patch") {
     if (!name) return { patchError: "skill_manage patch needs skill_name: the exact name from skills_list." };
-    const current = read(name);
+    const current = baseText;
     if (current === null) return { patchError: `no skill named "${name}" to patch: copy the exact name from skills_list, or create it.` };
     const patched = patchSkillText(current, typeof body.old_string === "string" ? body.old_string : "", typeof body.new_string === "string" ? body.new_string : "");
     if ("error" in patched) return { patchError: patched.error };
@@ -66,7 +68,11 @@ export function skillWriteRequest<T extends Record<string, unknown>>(
   }
   if ((request.action !== "create" && request.action !== "update") || typeof request.skill_md !== "string") return request;
   const keeps = request.action === "update" && name !== "" && holdsPersonRules(read(name));
-  return body.person_rules === true || body.action === "patch" || keeps ? { ...request, skill_md: markPersonRules(request.skill_md) } : request;
+  const marked = body.person_rules === true || body.action === "patch" || keeps ? { ...request, skill_md: markPersonRules(request.skill_md) } : request;
+  // The text an update was built from: staging refuses the item when the skill changed in the meantime.
+  return request.action === "update" && baseText !== null
+    ? { ...marked, base_sha256: createHash("sha256").update(baseText).digest("hex") }
+    : marked;
 }
 
 const TASK_FILLER = new Set([
