@@ -36,7 +36,7 @@ import { runConfigCli } from "./config-cli.ts";
 import { runFleetCommand, type FleetInput } from "./fleet-cli.ts";
 import { startFleetAgent } from "./fleet-agent.ts";
 import { fleetLayout } from "./fleet.ts";
-import { clearLeftoverTailscaleServe, explainTailscaleFailure, tailnetListenFallback, tailscaleServe, tailscaleStatus, type TailscaleStatus } from "./tailscale.ts";
+import { clearLeftoverTailscaleServe, DEFAULT_HTTPS_SERVE_PORTS, explainTailscaleFailure, tailnetListenFallback, tailscaleServe, tailscaleStatus, type TailscaleStatus } from "./tailscale.ts";
 import { defaultSetupIo, SetupCancelled, type SetupIo } from "./cli-prompts.ts";
 import { routeCli, usage } from "./cli-usage.ts"; import { savedSessionHeaders } from "./headless/saved-servers.ts";
 import { normalizePhoneOrigin, phonePairingInstructions, runPhoneSetup } from "./cli-phone-setup.ts";
@@ -593,7 +593,7 @@ export async function runBrowser(options: CliOptions, io: CliIo = defaultIo()): 
     await ensureChrome(binary, { withDeps: options.withDeps === true, log: io.log });
   } catch (error) {
     io.error(`Chrome is not ready: ${message(error)}`);
-    if (process.platform === "linux" && !options.withDeps) io.error(`on Linux, install Chrome's system libraries with: sudo ${cliCommand("browser install --with-deps")}, then retry ${cliCommand("browser install")} as the user running serve`);
+    if (process.platform === "linux" && !options.withDeps) io.error(`on Linux, install Chrome's system libraries with: sudo env "PATH=$PATH" ${cliCommand("browser install --with-deps")}, then retry ${cliCommand("browser install")} as the user running serve`);
     return 1;
   }
   io.log("browser installed for this user and data directory; run serve as the same user, then turn it on in Settings → Desktops & browser and for each bot");
@@ -744,12 +744,12 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
       log("\nStarting your workspace…");
     }
     if (tailscale) {
-      const served = await tailscaleServe(tailscale, options.port, { dataDir: options.dataDir, otherServer: answersAsMausBot });
+      const served = await tailscaleServe(tailscale, options.port, { dataDir: options.dataDir, fallbackPorts: DEFAULT_HTTPS_SERVE_PORTS, otherServer: answersAsMausBot });
       const listening = "failure" in served ? tailnetListenFallback(served.failure, tailscale, options.port) : null;
       tailscaleShare = "failure" in served ? listening && { origin: listening.origin, stop: async () => {} } : served;
       if (startupCancelled || !tailscaleShare) throw startupCancelled ? new SetupCancelled() : new Error(`--tailscale: ${explainTailscaleFailure("failure" in served ? served.failure : "unknown")}`);
-      Object.assign(env, listening?.env); publicUrl = tailscaleShare.origin;
-      log(listening?.line ?? `tailscale: serving https://${tailscale.dnsName} → http://127.0.0.1:${options.port} (only your tailnet can reach it)`);
+      Object.assign(env, listening?.env, !("failure" in served) && tailscale.dnsName && new URL(served.origin).port !== "" ? { OMB_TAILNET_NAME: tailscale.dnsName, OMB_TAILNET_SERVED: served.origin } : null); publicUrl = tailscaleShare.origin; // serve on 8443/10000 (443 taken) keeps the tailnet listener too, so saved http://<name>:<port> addresses answer
+      log(listening?.line ?? `tailscale: serving ${tailscaleShare.origin} → http://127.0.0.1:${options.port} (only your tailnet can reach it)`);
     }
     if (startupCancelled) throw new SetupCancelled();
     if (publicUrl) env.OMB_PUBLIC_URL = publicUrl;
@@ -800,9 +800,9 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     })();
     return stopping;
   };
-  const onSignal = () => { void stop(); };
+  let ready = false; const onSignal = () => { void stop(); }, onReload = () => { if (ready && exited === null && !stopping) try { child.kill("SIGHUP"); } catch {} };
   process.on("SIGINT", onSignal);
-  process.on("SIGTERM", onSignal);
+  process.on("SIGTERM", onSignal); if (process.platform !== "win32") process.on("SIGHUP", onReload);
 
   try {
     const readyTimeoutMs = serveReadyTimeoutMs(env);
@@ -819,7 +819,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
       await stop();
       return 1;
     }
-    if (stopping || exited !== null) return await childExit;
+    ready = true; if (stopping || exited !== null) return await childExit;
     if (options.domain && caddyBinary) {
       try {
         caddy = await startCaddy({ binary: caddyBinary, dataDir: options.dataDir, domain: options.domain, appPort: options.port, webhookPort: Number(env.OMB_WEBHOOK_PORT), log });
@@ -888,7 +888,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     serveOwnerToken = undefined;
     await stop();
     process.removeListener("SIGINT", onSignal);
-    process.removeListener("SIGTERM", onSignal);
+    process.removeListener("SIGTERM", onSignal); if (process.platform !== "win32") process.removeListener("SIGHUP", onReload);
   }
 }
 

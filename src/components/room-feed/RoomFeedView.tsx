@@ -1,3 +1,4 @@
+import { groupDisplayName } from "@/lib/group-name";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { t } from "@/lib/i18n";
@@ -49,9 +50,11 @@ function toRow(group: Group, { task, summary }: FeedThread, bots: readonly Bot[]
     working: roomThreadWorking(group, task.threadId),
     workingBotId: roomThreadSpeakerId(group, task.threadId),
     title: task.title,
+    named: task.titleMode === "manual",
     pinned: task.pinned === true,
     archived: isArchived(task),
     closedBy: threadRowCloser(task),
+    owner: task.owner,
     work,
   };
 }
@@ -164,7 +167,7 @@ export function RoomFeedView({ group }: { group: Group }) {
           {!simpleHeader && <RoomBulletin group={group} remoteClient={remoteClient} />}
           {folderOpen && <div className="w-full px-5"><div className="mb-1"><RoomWorkingFolder group={group} /></div></div>}
         </GlassBar>
-        <div ref={scrollRef} data-feed-fade="" className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
+        <div ref={scrollRef} data-feed-fade="" {...composerDock.cut()} className="glass-scroller h-full overflow-x-hidden overflow-y-auto px-4 [overflow-anchor:none]"
           onWheel={moved} onTouchMove={moved} onKeyDown={moved} onPointerDown={moved}
           onScroll={(event) => {
             const el = event.currentTarget, foot = el.scrollHeight - el.scrollTop - el.clientHeight < FOOT_PX;
@@ -189,7 +192,7 @@ export function RoomFeedView({ group }: { group: Group }) {
                 {team && <p data-feed-split-hint="" className="mt-1 text-ink-tertiary">{t("room.feed.splitHint")}</p>}
               </div>
             ) : (
-              <ol aria-label={t("room.feed.aria", { name: group.name })} className="flex flex-col gap-0.5 py-2">
+              <ol aria-label={t("room.feed.aria", { name: groupDisplayName(group) })} className="flex flex-col gap-0.5 py-2">
                 {items.map((item) => item.kind === "fold" ? (
                   <li key={`fold:${item.key}`} className="flex">
                     <button type="button" data-feed-fold={item.key} onClick={() => unfold(item.threadIds)}

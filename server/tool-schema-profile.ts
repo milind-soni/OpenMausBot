@@ -1,5 +1,7 @@
 // A provider's limits on one tool's parameters schema. Fitting keeps the schema the model reads under them; the server
 // still validates every call against its own full schema.
+import { SHORT_DESCRIPTIONS } from "./drivers/agents-media-short-descriptions.ts";
+
 type Json = Record<string, unknown>;
 
 export type ToolSchemaProfileId = "moonshot" | "gemini";
@@ -339,6 +341,15 @@ export type SchemaFit =
   | { outcome: "trimmed" | "loosened" | "minimal"; schema: Json; bytes: number; from: number }
   | { outcome: "dropped"; bytes: number; from: number };
 
+/** Gemini rejects a function declaration whose `enum` holds anything but strings (pingdotgg/t3code@167c6ee632,
+ * apps/server/src/mcp/advertisedJsonSchema.ts:24-26, MIT License, Copyright (c) 2026 T3 Tools Inc.; full text in
+ * third_party/t3-code/LICENSE). Such an enum is left out: the field keeps its type, and the handler still checks the value. */
+function dropNonStringEnums(schema: Json): void {
+  walk(schema, 0, (node) => {
+    if (Array.isArray(node.enum) && node.enum.some((value) => typeof value !== "string")) delete node.enum;
+  });
+}
+
 /** The Gemini Schema subset the Antigravity and Gemini CLIs convert: an `x-*` extension such as
  * `x-google-enum-descriptions`, or a local `$ref` it cannot resolve, makes the engine drop the whole tool from its call
  * registry with no refusal, the way an oversized schema does: the model still reads the tool's definition, but every
@@ -348,12 +359,14 @@ export type SchemaFit =
 function geminiSafeSchema(schema: Json): Json {
   const clean = structuredClone(schema);
   stripAnnotations(clean);
+  dropNonStringEnums(clean);
   const inlined = inlineRefs(clean);
   return inlined && !JSON.stringify(inlined).includes('"$ref"') ? inlined : clean;
 }
 
-/** Least loss first, stopping at the first form that fits. */
-export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaFit {
+/** Least loss first, stopping at the first form that fits. `keep`: the tool is still listed when no form fits, at its
+ * top-level fields, because a list without it cannot do its job (an entry tool, or a bot's only way to a secret). */
+export function fitToolSchema(schema: Json, profile: ToolSchemaProfile, options: { keep?: boolean } = {}): SchemaFit {
   const typed = profile.id === "moonshot" ? withTypedMixedEnums(schema) : profile.id === "gemini" ? withArrayItems(geminiSafeSchema(schema)) : schema;
   const measured = profile.measureInlined ? inlineRefs(typed) : typed;
   const from = schemaBytes(measured ?? typed);
@@ -379,13 +392,20 @@ export function fitToolSchema(schema: Json, profile: ToolSchemaProfile): SchemaF
     const top = topLevelOnly(working, chars);
     if (fits(top, profile)) return fitted("minimal", top);
   }
-  return { outcome: "dropped", bytes: schemaBytes(topLevelOnly(working, 0)), from };
+  const top = topLevelOnly(working, 0);
+  // A profile with a hard per-tool limit refuses the whole request over it, so a kept tool still has to fit; a soft
+  // list budget can carry it and decide per list.
+  const kept = options.keep === true && (profile.maxListBytes !== undefined || fits(top, profile));
+  return kept ? { outcome: "minimal", schema: top, bytes: schemaBytes(top), from } : { outcome: "dropped", bytes: schemaBytes(top), from };
 }
 
 /** A whole tool list fitted under `profile.maxListBytes`, undefined when the profile sets no budget. Least loss first,
  * applied to every tool's schema until the list fits: fewer words deep in, then fewer words, then deep fields collapsed
- * into typed placeholders, then only the top-level fields. Every tool keeps its name, its own description and its
- * `required` fields; the server still validates every call against the tool's own full schema. */
+ * into typed placeholders, then only the top-level fields. Every tool keeps its name and its `required` fields, and its
+ * own description unless the list is still over with every schema at its smallest: then a tool that declares a short
+ * form (SHORT_DESCRIPTIONS, only the app's own media tools) uses it, one at a time, until the list fits; still over,
+ * the top-level `additionalProperties: true` each minimal schema spells out is left out, one tool at a time. The server
+ * still validates every call against the tool's own full schema. */
 export function fitToolListForBudget<Tool extends { name: string; inputSchema?: unknown }>(
   tools: readonly Tool[],
   profile: ToolSchemaProfile | undefined,
@@ -395,8 +415,9 @@ export function fitToolListForBudget<Tool extends { name: string; inputSchema?: 
   const list = [...tools];
   const schemaOf = (tool: Tool) => isObject(tool.inputSchema) ? (structuredClone(tool.inputSchema) as Json) : undefined;
   const schemas = new Map(list.map((tool) => [tool, schemaOf(tool)]));
+  const words = new Map<Tool, string>();
   const bytesOf = (item: { name: string; inputSchema?: unknown }) =>
-    Buffer.byteLength(JSON.stringify({ ...item, inputSchema: schemas.get(item as Tool) ?? item.inputSchema }) ?? "");
+    Buffer.byteLength(JSON.stringify({ ...item, ...(words.has(item as Tool) && { description: words.get(item as Tool) }), inputSchema: schemas.get(item as Tool) ?? item.inputSchema }) ?? "");
   // Each tool's size is measured again only when its own schema changes, so a long list is not re-measured per step.
   const sizes = new Map(list.map((tool) => [tool, bytesOf(tool)]));
   const arrayFramingBytes = 2 + Math.max(0, list.length - 1);
@@ -425,11 +446,35 @@ export function fitToolListForBudget<Tool extends { name: string; inputSchema?: 
       if (schema && shrink(tool, schema, step)) break outer;
     }
   }
+  for (const tool of total > budget ? list : []) {
+    const short = SHORT_DESCRIPTIONS.get(tool.name);
+    if (!short || (tool as { description?: unknown }).description !== short.full) continue;
+    words.set(tool, short.short);
+    const bytes = bytesOf(tool);
+    total += bytes - sizes.get(tool)!;
+    sizes.set(tool, bytes);
+    if (total <= budget) break;
+  }
+  // Last: every schema is at its smallest, so each lists all its top-level fields, and a top-level
+  // `additionalProperties: true` says only what JSON Schema assumes anyway. Never `false`, never a nested one.
+  for (const tool of total > budget ? list : []) {
+    const schema = schemas.get(tool);
+    if (!schema || schema.additionalProperties !== true) continue;
+    delete schema.additionalProperties;
+    const bytes = bytesOf(tool);
+    total += bytes - sizes.get(tool)!;
+    sizes.set(tool, bytes);
+    if (total <= budget) break;
+  }
   const fitted = list.map((tool) => {
     const schema = schemas.get(tool);
-    return schema ? { ...tool, inputSchema: schema } : tool;
+    return { ...tool, ...(words.has(tool) && { description: words.get(tool) }), ...(schema && { inputSchema: schema }) };
   });
-  log?.(`fitted the tool list to ${profile.provider}'s list budget (${from} → ${total} bytes)`);
+  const trimmed = list.filter((tool) => JSON.stringify(schemas.get(tool)) !== JSON.stringify(schemaOf(tool))).map((tool) => tool.name);
+  log?.(
+    `fitted the tool list to ${profile.provider}'s list budget (${from} → ${total} bytes)` +
+      (trimmed.length > 0 ? `; trimmed schemas: ${trimmed.join(", ")}` : ""),
+  );
   return fitted;
 
   function replace(schema: Json, top: Json): void {

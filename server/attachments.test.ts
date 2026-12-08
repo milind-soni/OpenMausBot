@@ -61,7 +61,9 @@ const {
   extensionForFileMime,
   extensionForMime,
   parseAudioRange,
+  attachmentExistsAsync,
   readAttachment,
+  readAttachmentAsync,
   sanitizeSharedFileName,
   saveAudio,
   saveFile,
@@ -265,7 +267,7 @@ describe("aggregate attachment storage", () => {
       throw new Error("expected quota rejection");
     } catch (error) {
       expect(error).toMatchObject({ status: 507 });
-      expect(error).toHaveProperty("message", "attachments storage is full (512 MB limit). Clear old attachments in Settings → General.");
+      expect(error).toHaveProperty("message", "attachments storage is full (512 MB limit). Clear old attachments in Settings → Data → Storage (shown in Advanced mode; the switch is at the bottom of Settings).");
     }
     expect(existsSync(referenced.path)).toBe(true);
     expect(statSync(referenced.path).size).toBe(ATTACHMENTS_MAX_BYTES);
@@ -493,6 +495,17 @@ describe("readAttachment name lock", () => {
     expect(readAttachment("no-extension")).toBeNull();
     expect(readAttachment("uuid.jpeg")).toBeNull(); // saved as .jpg
     expect(readAttachment("note.wav")).toBeNull(); // only .mp3 audio is written
+  });
+
+  it("readAttachmentAsync and attachmentExistsAsync enforce the same name lock and round-trip files", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const saved = saveImage(png, "image/png");
+    const name = saved.path.split(/[\\/]/).pop()!;
+    expect(await attachmentExistsAsync(name)).toBe(true);
+    expect(await readAttachmentAsync(name)).toEqual({ bytes: png, mime: "image/png" });
+    expect(await attachmentExistsAsync("../config.json")).toBe(false);
+    expect(await readAttachmentAsync("..%2F..%2Fconfig.json")).toBeNull();
+    expect(await readAttachmentAsync("uuid.jpeg")).toBeNull();
   });
 });
 

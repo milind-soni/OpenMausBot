@@ -60,14 +60,20 @@ function fill(owner: Installation, triggerId: string, count: number, body = "{}"
   })();
 }
 
-/** Lets real async work (WebCrypto) run until the poll has read the queue `times` times, so fake timers start
- *  counting only once it is holding. */
-async function untilPollReads(times: number) {
-  const reads = () => h.d1.sqlLog.filter((sql) => sql.includes("acked_at IS NULL AND seq > ?")).length;
-  for (let turn = 0; reads() < times; turn += 1) {
-    if (turn > 1000) throw new Error("the poll never read the queue");
+/** Lets real async work (WebCrypto, on libuv's thread pool) run until `done`, by wall clock rather than a count of
+ *  turns: fake timers leave `performance` and `setImmediate` alone, and a loaded machine needs more turns. */
+async function untilReal(done: () => boolean, failure: string) {
+  const deadline = performance.now() + 10_000;
+  while (!done()) {
+    if (performance.now() > deadline) throw new Error(failure);
     await new Promise((resolve) => setImmediate(resolve));
   }
+}
+
+/** Waits until the poll has read the queue `times` times, so fake timers start counting only once it is holding. */
+async function untilPollReads(times: number) {
+  const reads = () => h.d1.sqlLog.filter((sql) => sql.includes("acked_at IS NULL AND seq > ?")).length;
+  await untilReal(() => reads() >= times, "the poll never read the queue");
 }
 
 async function pollBody(owner: Installation, query = "", poller?: string) {
@@ -321,8 +327,7 @@ describe("long-poll", () => {
     void h.poll(owner, "wait=25").then((response) => { answered = response; });
     await untilPollReads(1);
     await h.deliver(message(triggerId, owner.userId, {}, "msg_instant"));
-    // Flush microtasks without advancing fake timers by 2 s
-    for (let i = 0; i < 20 && !answered; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    await untilReal(() => answered !== undefined, "the poll never answered");
     expect(answered?.status).toBe(200);
     expect((await answered!.json() as { events: Array<{ id: string }> }).events.map((event) => event.id)).toEqual(["msg_instant"]);
   });
@@ -610,12 +615,20 @@ describe("trigger bindings", () => {
     ]);
   });
 
+  it("creates a poll trigger even when its toolkit marks types as needing a webhook endpoint, since Composio polls it", async () => {
+    const owner = await h.install();
+    const accountId = h.account(owner);
+    const { response, body } = await h.createTrigger(owner, accountId, {}, "GMAIL_POLL_WITH_ENDPOINT_FLAG");
+    expect(response.status).toBe(201);
+    expect(body).toMatchObject({ slug: "GMAIL_POLL_WITH_ENDPOINT_FLAG", toolkit: "gmail", connectedAccountId: accountId });
+  });
+
   it("refuses another toolkit's event, an unknown one and one that needs its own endpoint before any upsert", async () => {
     const owner = await h.install();
     const accountId = h.account(owner);
     expect((await h.createTrigger(owner, accountId, {}, "SLACK_CHANNEL_MESSAGE_RECEIVED")).response.status).toBe(400);
     expect((await h.createTrigger(owner, accountId, {}, "GMAIL_NOT_A_THING")).response.status).toBe(404);
-    expect((await h.createTrigger(owner, accountId, {}, "GMAIL_OWN_ENDPOINT")).response.status).toBe(404);
+    expect((await h.createTrigger(owner, accountId, {}, "GMAIL_OWN_ENDPOINT")).response.status).toBe(422);
     expect(h.composio.callsTo("/trigger_instances")).toEqual([]);
     h.composio.fail(400, (call) => call.path.endsWith("/upsert"));
     const rejected = await h.createTrigger(owner, accountId, { interval: "often" });
@@ -710,9 +723,10 @@ describe("event types", () => {
     const owner = await h.install();
     h.account(owner, "gmail");
     h.account(owner, "slack", "EXPIRED");
-    const body = await (await h.call(owner, "/v1/trigger-types")).json() as { toolkits: Record<string, { types: Array<{ slug: string }> }>; notLoaded: string[] };
+    const body = await (await h.call(owner, "/v1/trigger-types")).json() as { toolkits: Record<string, { types: Array<{ slug: string }>; skipped: Array<{ slug: string; reason: string }> }>; notLoaded: string[] };
     expect(Object.keys(body.toolkits)).toEqual(["gmail"]);
-    expect(body.toolkits.gmail.types.map((type) => type.slug)).toEqual(["GMAIL_NEW_GMAIL_MESSAGE", "GMAIL_EMAIL_SENT"]);
+    expect(body.toolkits.gmail.types.map((type) => type.slug)).toEqual(["GMAIL_NEW_GMAIL_MESSAGE", "GMAIL_EMAIL_SENT", "GMAIL_POLL_WITH_ENDPOINT_FLAG"]);
+    expect(body.toolkits.gmail.skipped).toEqual([{ slug: "GMAIL_OWN_ENDPOINT", reason: "needs_webhook_endpoint_setup" }]);
     expect(body.toolkits.gmail.types[0]).toEqual({
       slug: GMAIL_TYPE.slug, toolkit: "gmail", name: GMAIL_TYPE.name, description: GMAIL_TYPE.description, type: "poll",
       config: GMAIL_TYPE.config, payload: GMAIL_TYPE.payload, version: GMAIL_TYPE.version,
@@ -928,7 +942,7 @@ describe("waking a sleeping Cloud for its events", () => {
     const response = await h.deliver(message(triggerId, owner.userId));
     expect(response.status).toBe(200);
     expect(h.background).toHaveLength(1);
-    for (let turn = 0; !release && turn < 1000; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    await untilReal(() => release !== undefined, "the wake never reached the Admin");
     release();
     await Promise.all(h.background);
     expect(wakes).toHaveLength(1);

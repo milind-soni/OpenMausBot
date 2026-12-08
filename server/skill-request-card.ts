@@ -9,20 +9,24 @@ import type { SkillRequestCardData } from "../shared/skill-request.ts";
 type SkillFile = { path: string; content: string };
 
 export function skillCardCopy(staged: {
-  action: "create" | "update";
+  action: "create" | "update" | "rename";
   name: string;
+  from?: string;
   gist: string;
   warnings: string[];
   files?: Array<{ path: string }>;
 }): { title: string; subtitle: string; tool: string } {
-  const warnings = staged.warnings.length ? `\n\nWarnings:\n- ${staged.warnings.join("\n- ")}` : "";
   const references = (staged.files ?? []).filter((file) => file.path !== "SKILL.md").length;
   const referenceNote = references ? ` It keeps ${references} reference file${references === 1 ? "" : "s"} the bot reads when needed.` : "";
   return {
     title: staged.action === "create"
       ? `Enable skill "${staged.name}"?`
-      : `Update skill "${staged.name}"?`,
-    subtitle: `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}${warnings}`,
+      : staged.action === "rename"
+        ? `Rename skill "${staged.from}" to "${staged.name}"?`
+        : `Update skill "${staged.name}"?`,
+    subtitle: staged.action === "rename"
+      ? `${staged.gist}\n\nAssignments, sharing and its files move with it.`
+      : `${staged.gist || staged.name}\n\nAdds one line to the prompt index; the body is read only when used.${referenceNote}`,
     tool: "stage_skill",
   };
 }

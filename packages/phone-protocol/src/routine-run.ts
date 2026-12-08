@@ -19,6 +19,8 @@ export interface RoutineRunCardData {
   /** Exact terminal team-goal outcome when this run targeted a room. */
   goalStatus?: "completed" | "needs-input" | "blocked" | "limit-reached" | "paused" | "stopped" | "failed";
   executionThreadId?: string;
+  /** This run may use the computer the person lends the server. */
+  useLentComputer?: true;
   summary?: string;
   error?: string;
 }
@@ -44,6 +46,6 @@ export interface AutomationLine {
   /** A run that had nothing new, posted only because this automation's line before it in the chat said a run failed. */
   recovered?: true;
   /** The card in the run's conversation this line stands for: an option card
-   * is copied whole, a sign-in, connection or credential card is named. */
+   * is copied whole, a sign-in, connection or credential card is named, and a widget the run showed is copied whole. */
   copyOf?: string;
 }

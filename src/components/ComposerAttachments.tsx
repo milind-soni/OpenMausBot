@@ -9,7 +9,8 @@ import {
   type Attachment,
   type PasteAttachment,
 } from "@/lib/composer-attachments";
-import { AttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
+import { LazyAttachmentPreviewDialog, previewImage, type PreviewImage } from "./AttachmentPreview";
+import { FileTypeIcon } from "./FileTypeIcon";
 import { CitationBadge } from "./CitationUI";
 import type { CitationAttachment } from "@/lib/citations";
 import { t } from "@/lib/i18n";
@@ -18,6 +19,18 @@ import { attachNoticeText, pasteSummaryText, sizeText } from "@/lib/attach-notic
 /** Electron 32 removed File.path — only the preload can name a file. */
 export function pathForFile(file: File): string {
   return window.ogb?.getPathForFile?.(file) ?? "";
+}
+
+const THREAD_PANEL = "[data-thread-panel]";
+
+// The open thread panel under a point, or null for the main view. The drop overlay covers the
+// whole window, so the event target can't tell where the files were dropped; the point can.
+function threadPanelAt(x: number, y: number): Element | null {
+  for (const panel of document.querySelectorAll(THREAD_PANEL)) {
+    const r = panel.getBoundingClientRect();
+    if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return panel;
+  }
+  return null;
 }
 
 /** A file's place for a bot on this same computer: the desktop app on its own server, never one paired to another. */
@@ -58,6 +71,8 @@ export function ComposerAttachments({
   const callbacks = useRef({ onAdd, onNotice, onPendingChange, allowImages, imageSlots, imageBytes, uploadImage });
   callbacks.current = { onAdd, onNotice, onPendingChange, allowImages, imageSlots, imageBytes, uploadImage };
   const pendingDrops = useRef(new Set<symbol>());
+  // Marks which pane this composer sits in, so a drop is taken only by the composer under it.
+  const anchor = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
@@ -81,6 +96,7 @@ export function ComposerAttachments({
       e.preventDefault();
       depth.current = 0;
       setDragging(false);
+      if (threadPanelAt(e.clientX, e.clientY) !== (anchor.current?.closest(THREAD_PANEL) ?? null)) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
       const operation = Symbol("attachment-drop");
       pendingDrops.current.add(operation);
@@ -116,6 +132,7 @@ export function ComposerAttachments({
 
   return (
     <>
+      <span ref={anchor} hidden />
       {dragging && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-10">
           <div className="rounded-2xl border-2 border-dashed border-accent/70 bg-panel/90 px-8 py-6 text-[14px] font-medium text-ink shadow-2xl">
@@ -201,13 +218,13 @@ export function ComposerAttachments({
                   )}
                 </button>
                 <div className="mt-1 truncate text-[11px] text-ink-tertiary">
-                  {a.uploading ? t("composer.chip.uploading") : sizeText(a.size)}
+                  {a.uploading ? t("composer.chip.uploading") : a.size ? sizeText(a.size) : a.name}
                 </div>
               </Chip>
             ) : (
               <Chip key={a.id} label="FILE" title={a.path} onRemove={() => onRemove(a.id)}>
                 <div className="flex h-[76px] items-center gap-2">
-                  <FileIcon size={16} className="shrink-0 text-ink-secondary" />
+                  <FileTypeIcon name={a.name} size={16} className="text-ink-secondary" />
                   <div className="min-w-0">
                     <div className="truncate text-[12px] text-ink">{a.name}</div>
                     <div className="text-[11px] text-ink-tertiary">{sizeText(a.size)}</div>
@@ -218,7 +235,7 @@ export function ComposerAttachments({
           )}
         </div>
       )}
-      {preview && <AttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
+      {preview && <LazyAttachmentPreviewDialog image={preview} onClose={() => setPreview(null)} />}
     </>
   );
 }

@@ -6,10 +6,9 @@ import { validateAntigravityRuntime } from "./drivers/antigravity-acp.ts";
 import { ANTIGRAVITY_CLI_FIRST } from "./drivers/antigravity-cli-install.ts";
 import { antigravityCliTarget } from "./drivers/antigravity-cli-release.ts";
 import {
-  antigravityCliUpdate, antigravityManagedInstallAvailable, antigravityNothingInstalled, antigravityOlderRuntime, installAntigravityRuntime,
+  antigravityCliUpdate, antigravityCliVersions, antigravityManagedInstallAvailable, antigravityNothingInstalled, foundAntigravityCli, foundCliServes, installAntigravityRuntime,
   isAntigravityNativeAlias, type AntigravityInstallOptions,
 } from "./drivers/antigravity-runtime.ts";
-import { resolveAntigravityReleaseAsset } from "./drivers/antigravity-release.ts";
 import { antigravityRuntimesRoot } from "./engine-roots.ts";
 import { createEngineUpdater, enginePlans, type EngineUpdater, type ManagedRuntime } from "./engine-updates.ts";
 
@@ -30,11 +29,11 @@ export function antigravityInUse(
   return false;
 }
 
-/** The channel whose copy is older is the one installed, and what it installed is reported by that copy's own version.
- * On a computer with no Antigravity runtime at all, the CLI is installed from its channel when the server is opted in
- * (OMB_ANTIGRAVITY_NATIVE_CLI=1) or Antigravity is in use here; otherwise nothing is downloaded until the card's install. */
+/** Google's Antigravity CLI, updated from its channel; a computer with the retired Classic runtime gets the CLI in its
+ * place. On a computer with no Antigravity runtime at all, the CLI is installed when the server is opted in
+ * (OMB_ANTIGRAVITY_NATIVE_CLI=1) or Antigravity is in use here, unless the person installed the CLI here themselves;
+ * otherwise nothing is downloaded until the card's install. */
 export function antigravityManagedRuntime(
-  configuredClis: () => readonly string[],
   options: Pick<AntigravityInstallOptions, "baseDir" | "fetchImpl" | "cliRelease" | "validate"> & {
     latest?: NonNullable<Parameters<typeof antigravityCliUpdate>[0]>["latest"];
     /** Antigravity is in use on this server. */
@@ -43,41 +42,42 @@ export function antigravityManagedRuntime(
     cliFirst?: boolean;
     /** An install starts or ends: the cards read the engine again. */
     changed?: () => void;
-    env?: NodeJS.ProcessEnv;
+    /** The person installed the CLI here themselves; given in tests. */
+    foundCli?: () => Promise<boolean>;
   } = {},
 ): ManagedRuntime {
   const firstInstall = async (): Promise<boolean> =>
     antigravityCliTarget(process.platform, process.arch) !== null
     && ((options.cliFirst ?? ANTIGRAVITY_CLI_FIRST) || options.wanted?.() === true)
-    && await antigravityNothingInstalled(options.baseDir, options.env);
+    && await antigravityNothingInstalled(options.baseDir)
+    && !(await (options.foundCli ?? (async () => foundCliServes(await foundAntigravityCli())))());
   return {
     older: async (skip = []) => {
       if (!skip.includes("native") && await firstInstall()) return { version: "none", channel: "native", first: true };
-      const cli = skip.includes("native") ? null : await antigravityCliUpdate({ configuredClis: configuredClis(), baseDir: options.baseDir, latest: options.latest });
-      if (cli) return { version: cli, channel: "native" };
-      const pinned = skip.includes("pinned") ? null : await antigravityOlderRuntime(options.baseDir);
-      return pinned ? { version: pinned, channel: "pinned" } : null;
+      const cli = skip.includes("native") ? null : await antigravityCliUpdate({ baseDir: options.baseDir, latest: options.latest });
+      return cli ? { version: cli, channel: "native" } : null;
     },
-    install: async (channel) => {
+    install: async () => {
       options.changed?.();
       try {
         return (await installAntigravityRuntime({
           validate: options.validate ?? validateAntigravityRuntime,
           baseDir: options.baseDir,
           fetchImpl: options.fetchImpl,
-          ...(channel === "native" ? { native: true, cliRelease: options.cliRelease } : channel === "pinned" ? { asset: resolveAntigravityReleaseAsset() } : {}),
+          cliRelease: options.cliRelease,
         })).version ?? undefined;
       } finally {
         options.changed?.();
       }
     },
+    versions: () => antigravityCliVersions({ baseDir: options.baseDir, latest: options.latest }),
     folder: antigravityRuntimesRoot(options.baseDir ?? DATA_DIR),
   };
 }
 
-function managedRuntimes(configuredClis: () => readonly string[], wanted: () => boolean, changed: () => void): Record<string, ManagedRuntime> {
+function managedRuntimes(wanted: () => boolean, changed: () => void): Record<string, ManagedRuntime> {
   if (!antigravityManagedInstallAvailable()) return {};
-  return { antigravityAgent: antigravityManagedRuntime(configuredClis, { wanted, changed }) };
+  return { antigravityAgent: antigravityManagedRuntime({ wanted, changed }) };
 }
 
 /** The server's engine updater; `start()` it once the server is up. */
@@ -90,7 +90,7 @@ export function engineUpdatesFor(deps: {
   updated(): void;
 }): EngineUpdater {
   return createEngineUpdater({
-    plans: enginePlans(deps.drivers, managedRuntimes(deps.configuredClis, () => deps.antigravityWanted?.() === true, deps.updated)),
+    plans: enginePlans(deps.drivers, managedRuntimes(() => deps.antigravityWanted?.() === true, deps.updated)),
     statePath: join(DATA_DIR, "providers", "engine-updates.json"),
     turnRunning: deps.turnRunning,
     configuredClis: deps.configuredClis,

@@ -341,7 +341,7 @@ describe("SavedSteps.requestSettled", () => {
   const toolLine = (name: string, at: number): Message => ({ id: `tool-${at}`, at, role: "bot", kind: "activity", tool: { name, ok: true, itemId: `item-${at}` } });
   const COMPUTER_LINES = [toolLine("mcp__computer__get_window_state", 10), toolLine("mcp__computer__click", 11), toolLine("mcp__computer__set_value", 12)];
 
-  it.each(["Read", "Glob", "Grep", "LS", "ToolSearch", "TodoWrite", "WebSearch", "WebFetch", "mcp__agents__select_computer", "select_computer", "web_search"])(
+  it.each(["Read", "Glob", "Grep", "LS", "ToolSearch", "TodoWrite", "update_plan", "WebSearch", "WebFetch", "mcp__agents__select_computer", "select_computer", "web_search"])(
     "saves a computer run that also used %s", async (tool) => {
     await sentThrough();
     record(textEditJournal().calls);
@@ -381,6 +381,15 @@ describe("SavedSteps.requestSettled", () => {
     steps.requestSettled(settled());
     expect(saved()).toBeUndefined();
     expect(patches).toEqual([]);
+  });
+
+  it("a Skill Burger's replay call leaves the request saveable, uncounted", async () => {
+    await sentThrough();
+    steps.gateChecked({ botId: "b1", threadId: "t1", generation: "g1", kind: "computer", replay: true });
+    steps.gateChecked({ botId: "b1", threadId: "t1", generation: "g1", kind: "computer", localVmTarget: { kind: "vm" }, replay: true });
+    record(textEditJournal().calls);
+    steps.requestSettled(settled());
+    expect(saved()?.steps).toHaveLength(2);
   });
 
   it("a browser call leaves the request saveable", async () => {
