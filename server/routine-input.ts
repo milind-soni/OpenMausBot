@@ -4,7 +4,7 @@ import { runsOnce } from "../shared/limit-reset.ts";
 import { cleanAttachments, cleanTimeoutMinutes } from "./routine-attachments.ts";
 import { routineComputer } from "./routine-computer.ts";
 import { cleanRoutineBots } from "./routine-lanes.ts";
-import { loadChecks, loadModelSelection } from "./routine-load.ts";
+import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection } from "./routine-load.ts";
 import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
@@ -47,6 +47,22 @@ export function routineModelRefusal(body: unknown, checks: RoutineModelChecks, e
 export function routineThreadModel(routine: Pick<Routine, "botId" | "modelSelection"> | undefined,
   checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk">): ModelSelection | undefined {
   return routine?.modelSelection && keepsPermissions(checks, routine.botId, routine.modelSelection) ? routine.modelSelection : undefined;
+}
+
+/** What a routine's next run works on, for checks made before it starts: a run that continues its trigger's conversation
+ * keeps that thread's model; any other opens on its own model unless turn start gives that way to the bot's (undefined: the bot's). */
+export function routineRunModel(routine: Pick<Routine, "id" | "botId" | "modelSelection" | "target" | "sameConversation">,
+  checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk"> & {
+    continued(routine: Pick<Routine, "id" | "botId">): string | null;
+    threadModel(botId: string, threadId: string): ModelSelection | undefined;
+    givesWay(own: ModelSelection, botModel: ModelSelection): unknown;
+  }): ModelSelection | undefined {
+  const bot = checks.bot(routine.botId);
+  if (!bot) return undefined;
+  const thread = routine.sameConversation && routine.target === "bot" ? checks.continued(routine) : null;
+  if (thread) return checks.threadModel(routine.botId, thread);
+  const own = routineThreadModel(routine, checks);
+  return own && !checks.givesWay(own, bot.modelSelection) ? own : undefined;
 }
 
 export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
@@ -95,6 +111,9 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   const checks = asked == null ? undefined : loadChecks(asked);
   if (asked != null && (!checks || checks.length !== new Set(asked).size)) throw userErrorThrown("serverError.routine.checks");
   if (checks && (target !== "bot" || runsOnce(schedule))) throw userErrorThrown("serverError.routine.checksRepeat");
+  // An account choice says which connected account each app's checks read; kept only for the apps the checks read.
+  if (input.accounts != null && !checkAccountsShape(input.accounts)) throw new Error("Choose a connected account for each app this routine reads");
+  const accounts = loadCheckAccounts(input.accounts, checks);
   if (input.access != null && input.access !== "read-and-draft") throw userErrorThrown("serverError.routine.access");
   if (input.deliver != null && (input.deliver !== "brief" || target !== "bot")) throw userErrorThrown("serverError.routine.deliver");
   if (input.computer != null && !routineComputer(input.computer, { target: "bot", runOn: "maus" })) throw new Error("Choose a computer for this routine");
@@ -121,6 +140,7 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true && !runsOnce(schedule) ? { runOnStartup: true } : {}),
     ...(checks ? { checks } : {}),
+    ...(accounts ? { accounts } : {}),
     ...(input.access === "read-and-draft" ? { access: "read-and-draft" as const } : {}),
     ...(input.deliver === "brief" ? { deliver: "brief" as const } : {}),
     ...(computer ? { computer } : {}),

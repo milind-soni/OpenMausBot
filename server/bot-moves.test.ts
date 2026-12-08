@@ -133,17 +133,21 @@ describe("a bot moving from this computer to My Cloud", () => {
     const { moves, bots, routines } = here();
     await moves.hold("scout", MY_CLOUD);
     moves.moved("scout", MY_CLOUD);
-    expect(moves.back("scout")).toEqual({ released: true });
+    expect(moves.back("scout", MY_CLOUD)).toEqual({ released: true });
     expect(bots.get("scout")).toMatchObject({ hidden: false, movedTo: undefined });
     expect(routines[0]!.enabled).toBe(false);
-    expect(moves.back("pip"), "a bot that never left has nothing to come back from").toEqual({ released: true });
+    expect(moves.back("pip", MY_CLOUD), "a bot that never left has nothing to come back from").toEqual({ released: true });
+    await moves.hold("pip", MY_CLOUD);
+    moves.moved("pip", MY_CLOUD);
+    expect(moves.back("pip", { id: "place-s0a1b2c3d", name: "Mac mini" }), "a line that names another place is not this place's to bring back").toMatchObject({ refused: expect.any(String) });
+    expect(bots.get("pip")).toMatchObject({ hidden: true, movedTo: { state: "moved" } });
   });
 
   it("a bot that went into a team never comes back this way", async () => {
     const { moves } = here();
     await moves.hold("pip", ACME);
     moves.moved("pip", ACME);
-    expect("refused" in moves.back("pip")).toBe(true);
+    expect("refused" in moves.back("pip", ACME)).toBe(true);
   });
 });
 
@@ -275,7 +279,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect(cloud.moves.moved("scout", LAPTOP)).toEqual({ movedTo: { team: LAPTOP, state: "moved", at: 10 * MINUTE, held: ["routine:brief", "webhook:orders"] },
       stays: { logins: 2, secrets: 1, onePassword: true, connections: ["linear"] } });
     expect([cloud.removed, cloud.routines.map((routine) => routine.enabled)], "kept, off").toEqual([[], [false, false]]);
-    expect(cloud.moves.back("scout"), "a computer's line comes back if the person wants it").toEqual({ released: true });
+    expect(cloud.moves.back("scout", LAPTOP), "a computer's line comes back if the person wants it").toEqual({ released: true });
 
     const again = place({ computer: false });
     await again.moves.hold("scout", LAPTOP, { back: true });
@@ -334,11 +338,11 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     await moves.hold("scout", MY_CLOUD, { back: true });
     scoutOf(bots).mcpServers = ["notes", "shell", "docs"];
     await moves.release("scout");
-    expect(moves.back("scout")).toEqual({ released: true });
+    expect(moves.back("scout", MY_CLOUD)).toEqual({ released: true });
     expect(scoutOf(bots)).toMatchObject({ hidden: false, mcpServers: ["notes", "docs"] });
     expect(scoutOf(bots).movedTo).toBeUndefined();
     const plain = place();
-    expect(plain.moves.back("scout")).toEqual({ released: true });
+    expect(plain.moves.back("scout", MY_CLOUD)).toEqual({ released: true });
     expect(scoutOf(plain.bots).mcpServers, "a line no try touched comes back as it went").toEqual(["notes"]);
   });
 

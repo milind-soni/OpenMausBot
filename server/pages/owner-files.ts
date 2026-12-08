@@ -31,8 +31,7 @@ export class PublishedPageFiles {
         writeFileSync(full, file.data, { mode: FILE_MODE });
       }
       if (!existsSync(join(staging, "index.html"))) throw new Error("the page has no index.html");
-      // A save that stopped between the two renames left the page under the backup name.
-      if (!existsSync(target) && existsSync(backup)) renameWithRetry(backup, target);
+      this.restore(pageId);
       rmSync(backup, { recursive: true, force: true });
       if (!existsSync(target)) renameWithRetry(staging, target);
       else {
@@ -40,7 +39,7 @@ export class PublishedPageFiles {
         try {
           renameWithRetry(staging, target);
         } catch (error) {
-          try { renameWithRetry(backup, target); } catch { /* an unrestored backup is unserved; the error below still names the failure */ }
+          try { renameWithRetry(backup, target); } catch { /* a later read can retry recovery; the error below still names the failure */ }
           throw error;
         }
         try { rmSync(backup, { recursive: true, force: true }); } catch { /* the old files stay unserved beside the page */ }
@@ -58,6 +57,7 @@ export class PublishedPageFiles {
     const target = join(this.dir, pageId), full = resolve(target, file), inside = relative(target, full);
     if (!inside || inside === ".." || inside.startsWith(`..${sep}`) || inside.includes(`${sep}..`)) return null;
     try {
+      this.restore(pageId);
       return lstatSync(full).isFile() ? readFileSync(full) : null;
     } catch {
       return null;
@@ -66,6 +66,7 @@ export class PublishedPageFiles {
 
   has(pageId: string): boolean {
     try {
+      this.restore(pageId);
       return lstatSync(join(this.dir, pageId, "index.html")).isFile();
     } catch {
       return false;
@@ -73,6 +74,14 @@ export class PublishedPageFiles {
   }
 
   remove(pageId: string): void {
-    rmSync(join(this.dir, pageId), { recursive: true, force: true });
+    const target = join(this.dir, pageId);
+    rmSync(`${target}.old`, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true });
+  }
+
+  private restore(pageId: string): void {
+    const target = join(this.dir, pageId), backup = `${target}.old`;
+    // A save that stopped between the two renames left the complete page under the backup name.
+    if (!existsSync(target) && existsSync(backup)) renameWithRetry(backup, target);
   }
 }
