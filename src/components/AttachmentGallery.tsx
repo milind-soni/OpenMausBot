@@ -24,7 +24,7 @@ import { useEditSources } from "@/lib/use-edit-sources";
 import { claimVideo, ensureVideo, hostVideo, lastStill, openingVideo, requestPlay, shownIn, useVideoEntry, videoEntry } from "./media-pane/media-element";
 import { speaker } from "@/lib/tts";
 import { videoKey } from "./media-pane/media-item";
-import { useBesideFits, useMediaBesideChat } from "./media-pane/open-media";
+import { loadMediaPane, useBesideFits, useMediaBesideChat } from "./media-pane/open-media";
 
 export interface GalleryFile extends TranscriptFileAttachment {
   linked?: boolean;
@@ -356,7 +356,7 @@ export function VideoAttachment({ file, message, firstFrame, bare = false }: { f
   const loading = entry?.status === "loading" && (hostedHere || inline);
   const label = failed && !entry?.tooLarge ? t("chat.retry") : elsewhere ? t("media.inViewer") : t("media.openVideo");
   return (
-    <div ref={card} className={cn("min-w-0 overflow-hidden", bare ? "absolute inset-0 flex flex-col" : "rounded-xl border border-hairline/40 bg-inset/40")} onPointerEnter={() => { if (!entry) void import("./media-pane/MediaPaneContent"); }}>
+    <div ref={card} className={cn("min-w-0 overflow-hidden", bare ? "absolute inset-0 flex flex-col" : "rounded-xl border border-hairline/40 bg-inset/40")} onPointerEnter={() => { if (!entry) loadMediaPane().catch(() => undefined); }}>
       <div className={cn("relative flex items-center justify-center overflow-hidden", bare ? "min-h-0 flex-1" : "aspect-[4/3] bg-inset")}>
         {still && !hostedHere && <img src={still} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 m-auto max-h-full max-w-full object-contain" />}
         <div ref={slot} className={cn("relative flex size-full items-center justify-center", !hostedHere && "hidden")} />
