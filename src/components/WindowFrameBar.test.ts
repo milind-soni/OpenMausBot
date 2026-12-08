@@ -78,12 +78,12 @@ describe("the window frame's top bar", () => {
   it("is drawn on macOS, as thin as the traffic lights allow, and drags the window; its first button starts after the lights", async () => {
     await mount(createElement(WindowFrameBar));
     const classes = bar()!.className.split(" ");
-    expect(classes).toEqual(expect.arrayContaining(["h-7", "bg-frame", "grid"]));
+    expect(classes).toEqual(expect.arrayContaining(["h-10", "bg-frame", "grid"]));
     expect(bar()!.hasAttribute("data-window-drag"), "the drag region every header marks (window-drag-regions.test.ts)").toBe(true);
     expect(host.querySelector("[data-frame-bar-start]")!.className).toContain("pl-20");
     const buttons = [...bar()!.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
     expect(buttons, "the rail's button, then the app's settings; no update while there is none").toEqual(["Hide your computers", "Settings"]);
-    expect(bar()!.querySelector("[data-rail-toggle]")!.className).toContain("size-[22px]");
+    expect(bar()!.querySelector("[data-rail-toggle]")!.className).toContain("size-7");
   });
 
   it("spans the window under its rail, so the place it names sits in the window's middle with equal sides", async () => {
@@ -170,7 +170,7 @@ describe("the window frame's top bar", () => {
     const bell = () => bar()!.querySelector<HTMLButtonElement>("[data-notification-bell]")!;
     expect(bell().getAttribute("aria-label")).toBe("Notifications, 2 unread");
     expect(bell().textContent, "the unread count on the bell").toBe("2");
-    expect(bell().className.split(" ")).toEqual(expect.arrayContaining(["size-[22px]", "relative"]));
+    expect(bell().className.split(" ")).toEqual(expect.arrayContaining(["size-7", "relative"]));
     expect(bell().getAttribute("aria-pressed")).toBe("false");
     const order = [...bar()!.querySelectorAll("button")].map((button) => button.hasAttribute("data-notification-bell") ? "bell" : button.getAttribute("aria-label"));
     expect(order, "right before Settings, at the right end").toEqual(["Hide your computers", "bell", "Settings"]);
@@ -193,7 +193,7 @@ describe("the window frame's top bar", () => {
     const arrow = () => bar()!.querySelector<HTMLButtonElement>("[data-update-indicator]")!;
     expect(arrow().textContent, "an icon, no words on the bar").toBe("");
     expect(arrow().getAttribute("aria-label")).toBe("Downloading an update, 45%");
-    expect(arrow().className.split(" ")).toEqual(expect.arrayContaining(["size-[22px]", "text-accent"]));
+    expect(arrow().className.split(" ")).toEqual(expect.arrayContaining(["size-7", "text-accent"]));
     expect(arrow().querySelector("svg")!.getAttribute("class"), "it pulses while it downloads").toContain("animate-pulse");
     expect(host.querySelector("aside")!.innerHTML, "one update button in a framed window").toBe("");
     const order = [...bar()!.querySelectorAll("button")].map((button) => button.hasAttribute("data-update-indicator") ? "update" : button.getAttribute("aria-label"));

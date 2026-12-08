@@ -125,7 +125,7 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
   );
 }
 
-const LEFT_FILL: Record<LeftTone, string> = { plenty: "bg-success", some: "bg-success/60", low: "bg-warning", out: "bg-danger" };
+const LEFT_FILL: Record<LeftTone, string> = { plenty: "bg-success/45", some: "bg-success/30", low: "bg-warning", out: "bg-danger" };
 const WEEK_BLOCKS = 7;
 
 /** A menu row's two small gauges for an AI that reports usage: a battery filled by the share of the short window left,

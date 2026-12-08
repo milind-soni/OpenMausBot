@@ -11,7 +11,7 @@ import { PlaceMark } from "./PlacesRail";
 const TAB = "relative flex h-5 w-7 shrink-0 items-center justify-center rounded-full transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
 const TAB_ON = "bg-app shadow-[0_0_0_0.5px_var(--color-edge)]";
 const QUIET = "text-ink-secondary hover:bg-ink/[0.07] hover:text-ink";
-const CHIP = "relative flex h-6 shrink-0 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium leading-none transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
+const CHIP = "relative flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-full text-[13px] font-medium leading-none transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
 const CHIP_ON = "bg-app text-ink shadow-[0_0_0_1px_var(--color-accent)]";
 const CHIP_QUIET = "bg-ink/[0.05] text-ink-secondary hover:bg-ink/[0.09] hover:text-ink";
 /** How much of each place the bar shows: every name, the name of the one on screen, or marks alone. */
@@ -104,8 +104,8 @@ export function PlaceTabs({ places, pending, label, add, acts, menus, divides, t
     if (scroll && detail > 0 && scroll.scrollWidth > scroll.clientWidth + 1) setDetail((detail - 1) as Detail);
   });
   const chips = detail > 0;
-  return <div ref={rowRef} role="group" aria-label={label} data-place-tabs data-place-detail={detail} style={style} className={cn("flex h-6 w-fit max-w-full items-center", chips ? "mt-0.5 gap-1" : "mt-0.5 rounded-full bg-ink/[0.06] p-0.5")}>
-    <div ref={scrollRef} data-place-tabs-scroll className={cn("flex min-w-0 items-center overflow-x-auto rounded-full [scrollbar-width:none]", chips && "gap-1 p-px")}>
+  return <div ref={rowRef} role="group" aria-label={label} data-place-tabs data-place-detail={detail} style={style} className={cn("flex w-fit max-w-full items-center", chips ? "h-7 gap-1.5" : "h-6 rounded-full bg-ink/[0.06] p-0.5")}>
+    <div ref={scrollRef} data-place-tabs-scroll className={cn("flex min-w-0 items-center overflow-x-auto rounded-full [scrollbar-width:none]", chips && "gap-1.5 p-px")}>
     {places.map((place, at) => {
       const save = renamer(place), able = acts(place);
       const divider = divides(at) && <span key={`${place.id}-divider`} role="separator" data-place-tab-divider className="mx-1 h-3 w-px shrink-0 bg-hairline" />;
@@ -118,7 +118,7 @@ export function PlaceTabs({ places, pending, label, add, acts, menus, divides, t
         aria-current={place.active ? "page" : undefined} aria-disabled={able ? undefined : true} aria-busy={pending === place.id || undefined} aria-haspopup={menu ? "menu" : undefined}
         onClick={(event) => { if (menu) onMenu(place)(event); else if (able) onOpen(place); }} onDoubleClick={rename} onContextMenu={onMenu(place)}
         onKeyDown={rename && ((event) => { if (event.key === "F2") { event.preventDefault(); rename(); } })}
-        className={cn(chips ? cn(CHIP, on ? CHIP_ON : CHIP_QUIET, words ? "ps-1 pe-2" : "w-7") : cn(TAB, on ? TAB_ON : QUIET), !able && "cursor-default", (place.offline || place.ended || !able) && "opacity-60")}>
+        className={cn(chips ? cn(CHIP, on ? CHIP_ON : CHIP_QUIET, words ? "ps-1.5 pe-2.5" : "w-7") : cn(TAB, on ? TAB_ON : QUIET), !able && "cursor-default", (place.offline || place.ended || !able) && "opacity-60")}>
         <PlaceMark place={place} size={16} />
         {words && <span data-place-tab-name className="max-w-36 truncate">{tabName(place)}</span>}
         {words && menu && <ChevronDown size={11} aria-hidden="true" className="-ms-0.5 shrink-0 text-ink-secondary" />}
@@ -126,7 +126,7 @@ export function PlaceTabs({ places, pending, label, add, acts, menus, divides, t
       </button>];
     })}
     </div>
-    {add && <button type="button" aria-label={add.label} title={add.label} aria-haspopup="dialog" data-rail-add onClick={add.open} className={chips ? cn(CHIP, CHIP_QUIET, "w-6") : cn(TAB, QUIET)}>
+    {add && <button type="button" aria-label={add.label} title={add.label} aria-haspopup="dialog" data-rail-add onClick={add.open} className={chips ? cn(CHIP, CHIP_QUIET, "w-7") : cn(TAB, QUIET)}>
       <Plus size={14} aria-hidden="true" />
     </button>}
   </div>;

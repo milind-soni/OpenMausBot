@@ -518,7 +518,7 @@ export function PlacesRail({ chrome = false }: { chrome?: boolean }) {
   const opening = veil && (state.switching?.id === veil.id && state.switching.waking ? t("homeScreen.waking") : t("homeScreen.openingNamed", { name: veil.kind === "computer" ? computerName(veil) : veil.name }));
   // On its side in the page's top bar: every place as a tab (they scroll), with the page's frame colour behind them.
   if (strip) return <nav ref={navRef} aria-label={t("rail.label")} data-places-rail data-rail-strip data-look="rail"
-    style={{ ...(strip.y ? undefined : drag), height: strip.height, ...(wide ? { position: "fixed" as const, top: strip.y, left: strip.x, width: strip.width } : {}) }} className="relative w-full [--rail-surface:var(--color-frame)]">
+    style={{ ...(strip.y ? undefined : drag), height: strip.height, ...(wide ? { position: "fixed" as const, top: strip.y, left: strip.x, width: strip.width } : {}) }} className="relative flex w-full items-center [--rail-surface:var(--color-frame)]">
     <PlaceTabs places={places} pending={going?.id ?? null} label={t("rail.label")} style={noDrag}
       add={canAdd ? { label: addLabel, open: () => { track("rail_add", { step: "opened" }); setAdding(true); } } : null}
       acts={(place) => placeActs(place, canPair)} menus={hasMenu} divides={(at) => startsGroup(places, at)} tabLabel={tileLabel} tabTitle={placeLabel}
