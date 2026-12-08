@@ -104,14 +104,14 @@ export function inspectRegistryFiles(dataDir: string): RegistryFilesInspection {
 export function folderState(dataDir: string): RegistryFolderState {
   const db = inspectRegistryDb(dataDir);
   const files = inspectRegistryFiles(dataDir);
-  if (db.kind === "ok" && db.version >= 3) {
-    return { flipped: true, reason: `registry.db has schema version ${db.version}`, db, files };
-  }
   if (db.kind === "ok" && db.layout !== null && db.layout !== "json") {
     return { flipped: true, reason: `registry.db has layout "${db.layout}"`, db, files };
   }
   if (files.hasThreadsIn) {
     return { flipped: true, reason: "registry records carry threadsIn", db, files };
+  }
+  if (db.kind === "ok" && db.version === 3) {
+    return { flipped: true, reason: `registry.db has schema version ${db.version}`, db, files };
   }
   return { flipped: false, db, files };
 }

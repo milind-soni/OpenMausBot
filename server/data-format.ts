@@ -4,13 +4,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
+import { folderState } from "./registry-state.ts";
 
 /**
  * `writes`: the format this version leaves the data folder in. `reads`: the newest format it can read, which may be
  * one ahead. A change the previous release cannot read takes two releases: raise `reads` (and ship the code that reads
  * the new format) in one, raise `writes` in the next. server/data-format.test.ts fails on any other step.
  */
-export const DATA_FORMAT = { writes: 2, reads: 2 } as const;
+export const DATA_FORMAT = { writes: 2, reads: 3 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 
@@ -136,7 +137,17 @@ export function dataFormatStepProblem(current: { writes: number; reads: number }
 export function dataFormatAtStart(step: "check" | "stamp", dataDir: string, version: string): void {
   try {
     if (step === "check") checkDataFormat(dataDir, version);
-    else stampDataFormat(dataDir, version);
+    else {
+      stampDataFormat(dataDir, version);
+      // A flipped folder found with a marker below 3 has marker 3 written again before any store opens.
+      if (folderState(dataDir).flipped) {
+        const marker = readDataFormat(dataDir, DATA_FORMAT.writes);
+        if (!marker || marker.format < 3) {
+          console.warn(`[data-format] flipped folder in ${dataDir} had marker ${marker?.format ?? "none"}; re-stamping format 3`);
+          stampDataFormat(dataDir, version, { writes: 3, reads: DATA_FORMAT.reads });
+        }
+      }
+    }
   } catch (error) {
     if (!(error instanceof DataFormatError)) throw error;
     console.error(error.message);
