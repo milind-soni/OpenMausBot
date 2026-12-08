@@ -86,6 +86,10 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
             loadSession: true,
             promptCapabilities: { image: true, audio: false, embeddedContext: false },
             mcpCapabilities: { http: true, sse: true },
+            // The host only sends `session/close` when the agent declares it, and a shared bridge process gives a closed
+            // session's memory back only by closing it (or by exiting): without this, closed sessions pile up until the
+            // process dies of its own heap.
+            sessionCapabilities: { close: {} },
             _meta: { "grokBuild.steer": true },
           },
           authMethods: [{ id: "openmausbot-key", name: "OpenMausBot", description: "The key OpenMausBot holds for this Grok Build account." }],
