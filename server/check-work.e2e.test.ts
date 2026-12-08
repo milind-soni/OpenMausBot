@@ -20,7 +20,7 @@ it("checks a finished answer with the named bot, has the issues fixed, and ends 
     writeFileSync(planPath, JSON.stringify({
       [worker.id]: { script: [
         { key: "first", match: ["Improve the dialogue"], reply: scene("dusk") },
-        { key: "fix", match: ["Fix exactly these and nothing else"], reply: `${scene("dawn")}\n\nChanged: dusk to dawn.` },
+        { key: "fix", match: ["Fix exactly these and nothing else"], reply: `${scene("dawn")}\n\n<what-changed>\n- dusk to dawn\n</what-changed>` },
       ] },
       [checker.id]: { script: [
         { key: "r1", match: ["round 1 of 3", "She left at dusk"], reply: "issues: 1\n1. Line 1: the source says dawn; the result says dusk. Fix: dawn." },
@@ -43,16 +43,19 @@ it("checks a finished answer with the named bot, has the issues fixed, and ends 
     expect(shown.slice(-4)).toEqual([
       scene("dusk"),
       "Vera found 1 issue · fixing it, round 1 of 3",
-      `${scene("dawn")}\n\nChanged: dusk to dawn.`,
+      `${scene("dawn")}\n\n<what-changed>\n- dusk to dawn\n</what-changed>`,
       "Checked by Vera · passed in round 2",
     ]);
     // The job's "done" fires once, at the end, with the fixed answer.
     const done = (await api("/api/notifications", undefined, "GET")).notifications.filter((entry: any) => entry.kind === "done" && (entry.threadId ?? entry.thread_id) === worker.activeTaskId);
     expect(done).toHaveLength(1);
     expect(JSON.stringify(done[0])).toContain("dawn");
+    expect(JSON.stringify(done[0])).not.toContain("what-changed");
     const line = chat.at(-1);
     expect(line.tool).toMatchObject({ ok: true, input: "Vera · round 2 of 3", output: "pass" });
     expect(line.threadRef).toMatchObject({ botId: checker.id, title: "Check before done" });
+    // What the fix changed goes under that line, not in the answer the person reads.
+    expect(line.checkChanges).toBe("- dusk to dawn");
     // The fix is the harness's request, never a line the person wrote.
     expect(chat.filter((message) => message.role === "user").map((message) => message.text)).toEqual(["Improve the dialogue in this scene. The source says she left at dawn."]);
     const checks = turns().filter((turn) => turn.botId === checker.id);

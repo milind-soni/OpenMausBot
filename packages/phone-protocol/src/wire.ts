@@ -565,6 +565,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   quickModel?: string;
   /** On a "Sent to" hand-off row: the done_when the sender set, redacted, so the chip can show what counts as finished. */
   doneWhen?: string; /** On a Check before done line that sent the answer back for fixing: that round, so a client can fold the answer it replaced. */ checkRound?: number;
+  /** On Check before done's closing line: what the fixes changed, as the bot listed it, shown folded under the line. */
+  checkChanges?: string;
   /** Set on the user-role line another bot delivered into this bot's own
    * conversation (coordinate_bots, start_thread). `incident`: the line is a
    * Team incidents report about that bot's thread

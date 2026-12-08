@@ -31,7 +31,7 @@ function fixture(options: { checkWork?: CheckWorkBot["checkWork"]; checkerReplie
   const timers: Array<{ at: number; run: () => void; off: boolean }> = [];
   const runs: Array<{ botId: string; threadId: string; text: string; kind: "check" | "fix" }> = [];
   const held: Array<(outcome: HostTurnResult) => void> = [];
-  const posted: Array<{ name: string; ok: boolean; input: string; output: string; round?: number }> = [];
+  const posted: Array<{ name: string; ok: boolean; input: string; output: string; round?: number; changes?: string }> = [];
   const done: string[] = [], interrupted: string[] = [], closed: Array<[string, boolean]> = [], changed: string[] = [];
   let saved = options.saved ?? [];
   const checkerReplies = [...(options.checkerReplies ?? [])], fixes = [...(options.fixes ?? [])];
@@ -165,6 +165,33 @@ describe("check before done", () => {
     expect(f.posted.map((line) => [line.name, line.ok])).toEqual([["Vera found 2 issues · fixing them, round 1 of 3", true], ["Checked by Vera · passed in round 2", true]]);
     expect(f.posted.map((line) => line.round)).toEqual([1, undefined]);
     expect(f.done).toEqual(["Fixed chapter, dawn, no scar."]);
+  });
+
+  it("asks for the change list in its own block, keeps it out of the answer, and folds it under the closing line", async () => {
+    const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk should be dawn" }, { text: "issues: 1\n1. a scar was added" }, { text: "pass" }],
+      fixes: [{ text: "Fixed chapter, dawn.\n\n<what-changed>\n- dusk -> dawn\n</what-changed>" }, { text: "Fixed chapter, dawn, no scar.\n<what-changed>- removed the scar</what-changed>" }] });
+    await f.start();
+    expect(f.runs[1]!.text).toContain("between <what-changed> and </what-changed>");
+    expect(f.runs[1]!.text).not.toContain("and list what you changed");
+    expect(f.runs[2]!.text).toContain("<result>\nFixed chapter, dawn.\n</result>");
+    expect(f.runs[4]!.text).toContain("<result>\nFixed chapter, dawn, no scar.\n</result>");
+    expect(f.posted.at(-1)).toMatchObject({ name: "Checked by Vera · passed in round 3", ok: true, changes: "- dusk -> dawn\n\n- removed the scar" });
+    expect(f.done).toEqual(["Fixed chapter, dawn, no scar."]);
+  });
+
+  it("closes with no change list when the fix wrote none", async () => {
+    const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }, { text: "pass" }], fixes: [{ text: "Fixed chapter, dawn." }] });
+    await f.start();
+    expect(f.posted.at(-1)).not.toHaveProperty("changes");
+    expect(f.done).toEqual(["Fixed chapter, dawn."]);
+  });
+
+  it("delivers the first answer when the fix wrote only a change list", async () => {
+    const f = fixture({ checkerReplies: [{ text: "issues: 1\n1. dusk" }], fixes: [{ text: "<what-changed>- dusk -> dawn</what-changed>" }] });
+    await f.start();
+    expect(f.posted.at(-1)).toMatchObject({ ok: false });
+    expect(f.posted.at(-1)!.name).toMatch(/^Not checked: the fix did not finish/);
+    expect(f.done).toEqual([CHAPTER.trim()]);
   });
 
   it("stops after three rounds that never pass, with what is still open and the last report", async () => {

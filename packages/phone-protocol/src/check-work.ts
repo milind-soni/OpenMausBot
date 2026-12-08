@@ -10,3 +10,19 @@ export interface CheckWork {
 export const CHECK_WORK_ROUNDS = 3;
 /** How long one answer's checks may take in all before it is delivered as not checked. */
 export const CHECK_WORK_MAX_MS = 30 * 60_000;
+
+/** The tag a fix turn puts its list of what it changed in: the list is read folded under the check's closing line,
+ * never as part of the answer. */
+export const CHECK_CHANGES_TAG = "what-changed";
+const CHANGES_BLOCK = new RegExp(`<${CHECK_CHANGES_TAG}>([\\s\\S]*?)(?:</${CHECK_CHANGES_TAG}>|$)`, "gi");
+
+/** An answer without its change lists, and those lists' text. A block still being written (no closing tag yet) is
+ * hidden too, so a live reply never shows it. */
+export function splitChangeList(text: string): { answer: string; changes: string } {
+  const lists: string[] = [];
+  const answer = text.replace(CHANGES_BLOCK, (_match, list: string) => {
+    if (list.trim()) lists.push(list.trim());
+    return "";
+  });
+  return lists.length || answer !== text ? { answer: answer.trim(), changes: lists.join("\n\n") } : { answer: text, changes: "" };
+}

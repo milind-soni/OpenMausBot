@@ -36,37 +36,51 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
     ? { asker, helper: { botId: bot.id, name: bot.name, color: bot.color }, threadId: ref.threadId, ...(handoff ? { id: handoff.id, sentAt: message.at, ...(ended ? { endedAt: handoff.at } : {}) } : {}) }
     : null;
   const exchangeLabel = bot ? t("chat.handoffExchange.open", { name: bot.name }) : "";
+  const chip = (
+    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
+    {exchange ? (
+      <button
+        type="button"
+        data-thread-chip={ref.threadId}
+        data-exchange-chip
+        onClick={() => openExchange?.(exchange)}
+        aria-label={exchangeLabel}
+        title={exchangeLabel}
+        className={cn("ui-pill", tool.ok === false && "text-danger")}
+      >
+        {bot && <BotAvatar bot={bot} state="happy" size={16} animated={false} />}
+        <span dir="auto" className="max-w-[240px] truncate">{exchange.helper.name}</span>
+      </button>
+    ) : (
+      <button
+        type="button"
+        data-thread-chip={ref.threadId}
+        onClick={() => openThread(store.dispatch, ref, store.state(), showThreads)}
+        title={t("chat.openThread", { title: ref.title })}
+        className={cn("ui-pill", tool.ok === false && "text-danger")}
+      >
+        {pictured ? <BotAvatar bot={pictured} state="happy" size={16} animated={false} /> : <MessagesSquare size={13} aria-hidden="true" />}
+        <span className="max-w-[480px] truncate">{label}</span>
+        <ChevronRight size={13} />
+      </button>
+    )}
+    {message.handoff && <HandoffStatusChip line={message.handoff} />}
+    </span>
+  );
   return (
     <HandoffReply message={message} threadId={threadId}>
-      <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-      {exchange ? (
-        <button
-          type="button"
-          data-thread-chip={ref.threadId}
-          data-exchange-chip
-          onClick={() => openExchange?.(exchange)}
-          aria-label={exchangeLabel}
-          title={exchangeLabel}
-          className={cn("ui-pill", tool.ok === false && "text-danger")}
-        >
-          {bot && <BotAvatar bot={bot} state="happy" size={16} animated={false} />}
-          <span dir="auto" className="max-w-[240px] truncate">{exchange.helper.name}</span>
-        </button>
-      ) : (
-        <button
-          type="button"
-          data-thread-chip={ref.threadId}
-          onClick={() => openThread(store.dispatch, ref, store.state(), showThreads)}
-          title={t("chat.openThread", { title: ref.title })}
-          className={cn("ui-pill", tool.ok === false && "text-danger")}
-        >
-          {pictured ? <BotAvatar bot={pictured} state="happy" size={16} animated={false} /> : <MessagesSquare size={13} aria-hidden="true" />}
-          <span className="max-w-[480px] truncate">{label}</span>
-          <ChevronRight size={13} />
-        </button>
-      )}
-      {message.handoff && <HandoffStatusChip line={message.handoff} />}
-      </span>
+      {message.checkChanges ? (
+        <div className="flex min-w-0 max-w-full flex-col items-start gap-1">
+          {chip}
+          <details data-check-changes className="group/changes w-fit max-w-full rounded-xl border border-hairline/40 bg-panel text-[13px] open:w-[min(38rem,100%)]">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-1.5 text-ink-secondary hover:bg-raised">
+              {t("activity.tool.team.whatChanged")}
+              <ChevronRight size={13} className="ml-auto shrink-0 group-open/changes:rotate-90" aria-hidden="true" />
+            </summary>
+            <p dir="auto" className="max-h-80 overflow-auto border-t border-hairline/40 px-3 py-2 whitespace-pre-wrap break-words text-ink">{message.checkChanges}</p>
+          </details>
+        </div>
+      ) : chip}
     </HandoffReply>
   );
 }
