@@ -26,6 +26,7 @@ export function hostComputerKey(server: Server): string {
   return JSON.stringify(OMB_CUA_COMMAND === undefined ? [server.command, server.args] : [OMB_CUA_COMMAND, OMB_CUA_ARGS ?? "", OMB_CUA_PLATFORM ?? "", OMB_HOST_FILES ?? ""]);
 }
 
+const MAX_HOST_COMPUTER_KEYS = 64;
 const lastListed = new Map<string, unknown[]>();
 const lastFailed = new Set<string>();
 
@@ -47,11 +48,13 @@ export async function startHostComputer(key: string, list: (include: (tool: unkn
   include: (tool: unknown) => boolean, wait: { quickMs: number; firstMs: number }, signal: AbortSignal): Promise<HostComputerStart> {
   const seen: unknown[] = [];
   const listing = list((tool) => { seen.push(tool); return include(tool); }).then((tools) => {
+    lastListed.delete(key);
+    if (lastListed.size >= MAX_HOST_COMPUTER_KEYS) lastListed.delete(lastListed.keys().next().value!);
     lastListed.set(key, seen);
     lastFailed.delete(key);
     return tools;
   }, (error: unknown) => {
-    if (!signal.aborted) lastFailed.add(key);
+    if (!signal.aborted) { if (!lastFailed.has(key) && lastFailed.size >= MAX_HOST_COMPUTER_KEYS) lastFailed.delete(lastFailed.values().next().value!); lastFailed.add(key); }
     throw error;
   });
   listing.catch(() => {});

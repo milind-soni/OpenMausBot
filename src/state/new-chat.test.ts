@@ -3,8 +3,10 @@ import { createElement, type Dispatch } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getDraft, recoverFailedComposerSend } from "@/lib/drafts";
 import { StoreProvider, useStore, type Action, type AppState, type Bot, type Message } from "./store";
 import { newChatBot, newChatThreadId } from "./new-chat";
+import { BOT_LIMIT_CODE } from "../../shared/bot-limit";
 
 class FixtureEventSource {
   static current: FixtureEventSource;
@@ -34,11 +36,14 @@ function Probe() {
 }
 let root: Root;
 let container: HTMLDivElement;
-let creates: Array<{ projectId?: string }>;
+let creates: Array<{ projectId?: string; sendId?: string; prepare?: boolean; select?: boolean }>;
+let discards: string[];
 let sends: Array<{ threadId?: string; text: string }>;
 let taskPatches: string[];
 let createAnswer: Promise<Response> | null;
+let rejectMessage: boolean;
 let switchAnswer: Promise<Response> | null;
+let patchAnswer: Promise<Response> | null;
 
 const send = (text: string, extra: Partial<Extract<Action, { type: "send" }>> = {}) =>
   flushSync(() => dispatch({ type: "send", botId: "bot", threadId: DRAFT, text, sendId: `send-${text}`, ...extra }));
@@ -46,10 +51,13 @@ const openBlank = (projectId?: string) => flushSync(() => dispatch({ type: "newT
 
 beforeEach(async () => {
   creates = [];
+  discards = [];
   sends = [];
   taskPatches = [];
   createAnswer = null;
+  rejectMessage = false;
   switchAnswer = null;
+  patchAnswer = null;
   const stored = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, String(value)); },
@@ -59,15 +67,25 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     if (path.startsWith("/api/bots?")) return json({ bots: [bot("a", ["a"]), other], groups: [] });
     if (path === "/api/bots/bot/tasks") {
-      creates.push(JSON.parse(String(init?.body)));
+      const body = JSON.parse(String(init?.body));
+      creates.push(body);
+      if (body.prepare) return json({ prepared: "early" }, 201);
       return createAnswer ?? json({ bot: { ...bot("made", ["a", "made"]), messages: [] } }, 201);
+    }
+    if (path.startsWith("/api/bots/bot/prepared-tasks/") && init?.method === "DELETE") {
+      discards.push(path.slice("/api/bots/bot/prepared-tasks/".length));
+      return json({ discarded: true });
     }
     if (path === "/api/bots/bot/messages") {
       const body = JSON.parse(String(init?.body));
       sends.push(body);
+      if (rejectMessage) return json({ error: "not sent" }, 500);
       return json({ threadId: body.threadId, message: { ...line(body.sendId), sendId: body.sendId } });
     }
-    if (/^\/api\/bots\/bot\/tasks\/[^/]+$/.test(path) && init?.method === "PATCH") taskPatches.push(path);
+    if (/^\/api\/bots\/bot\/tasks\/[^/]+$/.test(path) && init?.method === "PATCH") {
+      taskPatches.push(path);
+      if (patchAnswer) return patchAnswer;
+    }
     if (path === "/api/bots/bot/tasks/a") return json({ bot: bot("a", ["a"]) });
     if (path.startsWith("/api/bots/bot/tasks/b")) return switchAnswer ?? json({ bot: bot("b", ["a", "b"]) });
     if (path === "/api/instances") return json({ instances: [] });
@@ -271,7 +289,8 @@ describe("a new conversation opens blank and is made by its first send", () => {
     answer();
     await vi.waitFor(() => expect(sends).toHaveLength(2));
 
-    expect(creates).toEqual([{ projectId: "folder-1" }, { projectId: "folder-2" }]);
+    expect(creates).toEqual([{ projectId: "folder-1", sendId: expect.any(String) }, { projectId: "folder-2", sendId: expect.any(String) }]);
+    expect(creates[0]!.sendId).not.toBe(creates[1]!.sendId);
   });
 
   it("makes the conversation in the folder the blank chat was opened from", async () => {
@@ -279,18 +298,215 @@ describe("a new conversation opens blank and is made by its first send", () => {
     send("Hi");
     await vi.waitFor(() => expect(sends).toHaveLength(1));
 
-    expect(creates).toEqual([{ projectId: "folder-1" }]);
+    expect(creates).toEqual([{ projectId: "folder-1", sendId: expect.any(String) }]);
   });
 
-  it("gives the message back when the conversation cannot be made, and makes nothing", async () => {
+  it("puts a failed first message back in the conversation that was created", async () => {
+    rejectMessage = true;
+    const failed = vi.fn();
+    openBlank();
+    send("Hi", { onError: () => {
+      failed();
+      recoverFailedComposerSend({
+        draftId: `bot:bot:${DRAFT}`, revision: 0, attachments: [], sendId: "send-Hi", text: "Hi", requestText: "Hi", threadId: DRAFT,
+      });
+    } });
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+
+    expect(sends).toEqual([expect.objectContaining({ threadId: "made", text: "Hi" })]);
+    expect(getDraft(localStorage, "bot:bot:made")).toBe("Hi");
+    expect(getDraft(localStorage, `bot:bot:${DRAFT}`)).toBe("");
+  });
+
+  it("keeps a first message that could not make its conversation on screen, says so, and sends it again on retry", async () => {
     createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
     const failed = vi.fn();
     openBlank();
     send("Hi", { onError: failed });
-    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
 
+    expect(failed).not.toHaveBeenCalled();
     expect(sends).toEqual([]);
     expect(pepper().threadId).toBe("a");
-    expect(state.newChat?.botId).toBe("bot");
+    const shown = newChatBot(pepper(), state.newChat);
+    expect(shown.messages.map((message) => [message.text, message.id])).toEqual([["Hi", "optimistic-unsent-send-Hi"]]);
+
+    createAnswer = null;
+    flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(sends[0]).toMatchObject({ threadId: "made", text: "Hi", sendId: "send-Hi" });
+    expect(creates.map((body) => body.sendId)).toEqual([creates[0]!.sendId, creates[0]!.sendId]);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("gives the first message back when the bot limit refuses its conversation, as before", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room", code: BOT_LIMIT_CODE }, 409));
+    const failed = vi.fn();
+    openBlank();
+    send("Hi", { onError: failed });
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    expect(state.newChat?.pending).toBeUndefined();
+  });
+
+  it("gives a first message that could not be sent back to the composer when the person leaves it", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
+    const failed = vi.fn();
+    openBlank();
+    send("Hi", { onError: failed });
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    expect(failed).not.toHaveBeenCalled();
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows the first message at once, before its conversation is made", async () => {
+    let answer!: () => void;
+    createAnswer = new Promise((resolve) => { answer = () => resolve(json({ bot: { ...bot("made", ["a", "made"]), messages: [] } }, 201)); });
+    openBlank();
+    send("Right away");
+    const shown = newChatBot(pepper(), state.newChat);
+    expect(shown.threadId).toBe(DRAFT);
+    expect(shown.messages.map((message) => [message.text, message.id])).toEqual([["Right away", "optimistic-send-Right away"]]);
+    answer();
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+    expect(pepper().messages.filter((message) => message.sendId === "send-Right away")).toHaveLength(1);
+  });
+
+  it("makes the conversation for a Live call started in the blank chat and answers with it", async () => {
+    const made = vi.fn();
+    openBlank();
+    flushSync(() => dispatch({ type: "makeNewChat", botId: "bot", threadId: DRAFT, onMade: made }));
+    await vi.waitFor(() => expect(made).toHaveBeenCalledExactlyOnceWith("made"));
+
+    expect(creates).toHaveLength(1);
+    expect(sends).toEqual([]);
+    expect(pepper().threadId).toBe("made");
+    expect(state.newChat).toBeNull();
+  });
+
+  it("answers a Live call only after the settings picked in the blank chat are saved", async () => {
+    let saved!: (response: Response) => void;
+    patchAnswer = new Promise((resolve) => { saved = resolve; });
+    const made = vi.fn();
+    openBlank();
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { approvalMode: "ask" } }));
+    flushSync(() => dispatch({ type: "makeNewChat", botId: "bot", threadId: DRAFT, onMade: made }));
+    await vi.waitFor(() => expect(taskPatches).toEqual(["/api/bots/bot/tasks/made"]));
+    await settle();
+    expect(made).not.toHaveBeenCalled();
+
+    saved(json({ bot: bot("made", ["a", "made"]) }));
+    await vi.waitFor(() => expect(made).toHaveBeenCalledExactlyOnceWith("made"));
+  });
+
+  it("never answers a Live call when the settings picked in the blank chat cannot be saved", async () => {
+    patchAnswer = Promise.resolve(json({ error: "not saved" }, 500));
+    const made = vi.fn();
+    const failed = vi.fn();
+    openBlank();
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { approvalMode: "ask" } }));
+    flushSync(() => dispatch({ type: "makeNewChat", botId: "bot", threadId: DRAFT, onMade: made, onError: failed }));
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+    await settle();
+    expect(taskPatches).toEqual(["/api/bots/bot/tasks/made"]);
+    expect(made).not.toHaveBeenCalled();
+  });
+
+  it("tells a Live call from a blank chat that is no longer open that no conversation is coming", () => {
+    const made = vi.fn();
+    const failed = vi.fn();
+    flushSync(() => dispatch({ type: "makeNewChat", botId: "bot", threadId: DRAFT, onMade: made, onError: failed }));
+    expect(failed).toHaveBeenCalledOnce();
+    expect(made).not.toHaveBeenCalled();
+    expect(creates).toEqual([]);
+  });
+
+  it("makes one conversation for a Live call and a send that start together", async () => {
+    const made = vi.fn();
+    openBlank();
+    flushSync(() => dispatch({ type: "makeNewChat", botId: "bot", threadId: DRAFT, onMade: made }));
+    send("Hello");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toHaveLength(1);
+    expect(made).toHaveBeenCalledExactlyOnceWith("made");
+    expect(sends[0]).toMatchObject({ threadId: "made", text: "Hello" });
+  });
+});
+
+describe("a blank chat made ahead while the person types", () => {
+  it("makes the conversation ahead once, then sends into it with the same key", async () => {
+    openBlank("folder-1");
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    send("Typed it");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toEqual([
+      { projectId: "folder-1", sendId: expect.any(String), select: false, prepare: true },
+      { projectId: "folder-1", sendId: creates[0]!.sendId },
+    ]);
+    expect(discards).toEqual([]);
+  });
+
+  it("removes the conversation made ahead when the person leaves without sending", async () => {
+    openBlank();
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    await settle();
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    await vi.waitFor(() => expect(discards).toEqual(["early"]));
+  });
+
+  it("never sends into the conversation made ahead when the blank chat moves to a folder before the send", async () => {
+    openBlank();
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    await settle();
+    const before = state.newChat!.session;
+    openBlank("folder-1");
+    expect(state.newChat).toMatchObject({ botId: "bot", projectId: "folder-1" });
+    expect(state.newChat!.session).not.toBe(before);
+    await vi.waitFor(() => expect(discards).toEqual(["early"]));
+    send("In the folder");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toEqual([
+      { sendId: expect.any(String), select: false, prepare: true },
+      { projectId: "folder-1", sendId: expect.any(String) },
+    ]);
+    expect(creates[1]!.sendId).not.toBe(creates[0]!.sendId);
+  });
+
+  it("keeps the conversation made ahead when the same blank chat is opened again in the same folder", async () => {
+    openBlank("folder-1");
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    await settle();
+    openBlank("folder-1");
+    send("Still here");
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(discards).toEqual([]);
+    expect(creates[1]).toEqual({ projectId: "folder-1", sendId: creates[0]!.sendId });
+  });
+
+  it("makes nothing ahead for a bot whose blank chat is not open", async () => {
+    flushSync(() => dispatch({ type: "prepareNewChat", botId: "bot" }));
+    await settle();
+    expect(creates).toEqual([]);
+  });
+});
+
+describe("a blank chat's model", () => {
+  const blank = { session: 1, botId: "bot", held: [] };
+  const opus = { instanceId: "fake", model: "opus" };
+
+  it("is the model new threads start on: the bot's last thread pick, else the bot's own", () => {
+    expect(newChatBot(bot("a", ["a"]), blank).modelSelection).toEqual({ instanceId: "fake", model: "fixture" });
+    expect(newChatBot({ ...bot("a", ["a"]), newThreadModel: opus }, blank).modelSelection).toEqual(opus);
+  });
+
+  it("is the pick made in the blank chat once there is one", () => {
+    const haiku = { instanceId: "fake", model: "haiku" };
+    const held = [{ type: "setModel" as const, botId: "bot", threadId: DRAFT, selection: haiku }];
+    expect(newChatBot({ ...bot("a", ["a"]), newThreadModel: opus }, { ...blank, held }).modelSelection).toEqual(haiku);
   });
 });

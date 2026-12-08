@@ -222,7 +222,7 @@ describe("skill_manage", () => {
     const sent: unknown[] = [];
     const ctx = context({ client: { api: async (path) => { sent.push(path); return {}; }, apiResponse: async () => ({ ok: true, status: 200, body: {} }) } });
     expect(await callTool("skill_manage", { action: "save" }, ctx)).toEqual({
-      text: 'skill_manage action must be "create", "update", "import", "enable", "disable" or "delete". It takes action, skill_name, skill_md, references, gist, base_revision, source.',
+      text: 'skill_manage action must be "create", "update", "patch", "rename", "import", "enable", "disable", "delete", "teammates" or "batch". It takes action, skills, skill_name, new_name, skill_md, old_string, new_string, person_rules, references, gist, base_revision, source, all_bots, changes.',
       isError: true,
     });
     expect((await callTool("skill_manage", { action: "create", source: "conversation" }, ctx)).text).toContain("---\\nname: file-expense\\ndescription:");
@@ -240,8 +240,66 @@ describe("skill_manage", () => {
 
   it("tells bots they can import a skill from GitHub or skills.sh", () => {
     const tool = availableTools({ ...catalogProfileFromEnv({}), skillAuthoring: true }).find((entry) => entry.name === "skill_manage");
-    expect(tool?.description).toContain("import one from GitHub or skills.sh");
+    expect(tool?.description).toContain("Also import from GitHub or skills.sh (source; reviewed like create)");
     expect(tool?.inputSchema.properties).toMatchObject({ action: { enum: expect.arrayContaining(["import"]) } });
+  });
+
+  it("renames a shared skill by its exact name and revision", async () => {
+    const sent: Array<{ path: string; body: any }> = [];
+    const ctx = context({ client: {
+      api: async (path, init) => { sent.push({ path, body: JSON.parse(String(init?.body)) }); return { state: "applied", name: "new-name", action: "rename", summary: "Renamed skill old-name to new-name." }; },
+      apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+    } });
+    const missing = await callTool("skill_manage", { action: "rename", skill_name: "old-name" }, ctx);
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain("new_name");
+    const result = await callTool("skill_manage", { action: "rename", skill_name: " old-name ", new_name: " new-name ", base_revision: " abc123def456 " }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("Applied renaming skill");
+    expect(sent).toEqual([{
+      path: "/api/internal/skills/stage",
+      body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", action: "rename", skill_name: "old-name", new_name: "new-name", base_revision: "abc123def456" },
+    }]);
+  });
+
+  it("submits one batch without turning its proposal into an installation", async () => {
+    const sent: Array<{ path: string; body: any }> = [];
+    const ctx = context({ client: { api: async () => ({}), apiResponse: async (path, init) => {
+      sent.push({ path, body: JSON.parse(String(init?.body)) });
+      return { ok: true, status: 201, body: { state: "pending", items: [{ name: "one", status: "pending" }, { name: "two", status: "pending" }] } };
+    } } });
+    const skills = [{ action: "import", source: "https://skills.sh/acme/skills/one" }, { action: "import", source: "https://skills.sh/acme/skills/two" }];
+    const result = await callTool("skill_manage", { action: "batch", skills }, ctx);
+    expect(sent).toEqual([{ path: "/api/internal/skills/stage", body: { fromBotId: "bot-voice", fromThreadId: "thread-voice", action: "batch", skills } }]);
+    expect(result.text).toContain("nothing is installed by submitting the proposal");
+    expect(result.text).toContain("resumes you with every item's outcome");
+    expect(result.isError).toBeFalsy();
+  });
+
+  it("reports each direct batch result instead of collapsing partial success into HTTP 422", async () => {
+    const ctx = context({ client: { api: async () => ({}), apiResponse: async () => ({ ok: false, status: 422, body: {
+      state: "partial", results: [{ name: "one", status: "applied" }, { name: "two", status: "failed", error: "disk full" }],
+    } }) } });
+    const result = await callTool("skill_manage", { action: "batch", skills: [{}, {}] }, ctx);
+    expect(result.text).toContain("one: applied");
+    expect(result.text).toContain("two: failed — disk full");
+    expect(result.text).toContain("Do not repeat applied, rejected or failed items");
+    expect(result.isError).toBe(true);
+  });
+
+  it("reports the items already applied when the rest of the batch goes to review", async () => {
+    const ctx = context({ client: { api: async () => ({}), apiResponse: async () => ({ ok: true, status: 201, body: {
+      state: "pending",
+      results: [{ name: "one", status: "applied" }],
+      items: [{ name: "two", status: "pending" }],
+    } }) } });
+    const result = await callTool("skill_manage", { action: "batch", skills: [{}, {}] }, ctx);
+    expect(result.text).toContain("one: applied");
+    expect(result.text).toContain("two: pending");
+    expect(result.text).toContain("A confirmation card is now visible for 1 skill.");
+    expect(result.text).toContain("the applied items above are already installed");
+    expect(result.text).not.toContain("nothing is installed by submitting the proposal");
+    expect(result.isError).toBeFalsy();
   });
 });
 
@@ -353,6 +411,19 @@ describe("memory_update", () => {
     expect(readMemoryTopic(bot, "archive.md")).toContain("- 2026-08-01 · Deploy command: · moved");
   });
 
+  it("names the undated lines that stayed, and how to let one move, when dated entries moved instead", async () => {
+    const bot = "bot-memory-undated";
+    const hand = Array.from({ length: MEMORY_MAX_LINES - 1 }, (_, i) => `- old run note ${i}`);
+    writeMemoryFile(bot, `${hand.join("\n")}\n- 2026-09-01 · current fact\n`);
+    const result = await callTool("memory_update", { action: "append", text: "newest" }, context({ botId: bot, client: harness(bot) }));
+    expect(result.isError).toBeFalsy();
+    expect(result.text.split("current fact")[1]).toBe(
+      `\n${MEMORY_MAX_LINES - 1} lines have no date, so the size rule never moves them and dated entries go first, even new ones:\n`
+      + "- old run note 0\n- old run note 1\n- old run note 2\n- old run note 3\n- old run note 4\n"
+      + `…and ${MEMORY_MAX_LINES - 6} more\nTo let one move like the rest, remove it and append it again (that dates it), or just remove it if it no longer holds.`,
+    );
+  });
+
   it("tells the bot plainly when hand-written lines fill what loads", async () => {
     const bot = "bot-memory-hand";
     writeMemoryFile(bot, Array.from({ length: MEMORY_MAX_LINES }, (_, i) => `- note ${i}\n`).join(""));
@@ -411,7 +482,9 @@ describe("memory_update", () => {
     expect(profile.aboutMe).toBe("I live in Pune.");
     expect(isForgotten("The person likes short answers")).toBe(true);
 
-    expect((await callTool("memory_update", { action: "forget", old_text: "short answers" }, ctx)).text).toMatch(/^Nothing saved mentions "short answers": not in your notes, not in About me\./);
+    const nothing = (await callTool("memory_update", { action: "forget", old_text: "short answers" }, ctx)).text;
+    expect(nothing).toMatch(/^Nothing saved mentions "short answers": not in your notes, not in About me\./);
+    expect(nothing).toContain("remove a team entry with propose_team_memory action=forget.");
     expect(await callTool("memory_update", { action: "forget", old_text: "ab" }, ctx)).toMatchObject({ isError: true });
     expect(await callTool("memory_update", { action: "forget" }, ctx)).toMatchObject({ isError: true });
 
@@ -499,6 +572,48 @@ describe("propose_team_memory", () => {
     expect(result.isError).not.toBe(true);
     expect(result.text).toContain("Applied the team memory entry for OKR.");
     expect(result.text).not.toContain("confirmation card");
+  });
+
+  it("sends a removal by key or by kind and name, and takes remove or delete for forget", async () => {
+    const calls: any[] = [];
+    const client = {
+      api: async (_path: string, init?: RequestInit) => {
+        calls.push(JSON.parse(String(init?.body)));
+        return { status: "applied", state: "applied", requestId: "forget-fixture", summary: "Term: OKR — The quarter's goals." };
+      },
+      apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+    };
+    const byName = await callTool("propose_team_memory", { action: "forget", kind: "term", name: " OKR ", detail: "Saved in the wrong team." }, context({ client }));
+    expect(byName.isError).not.toBe(true);
+    expect(byName.text).toContain("Applied the removal of the team memory entry for OKR.");
+    await callTool("propose_team_memory", { action: "Remove", key: "term:okr" }, context({ client }));
+    await callTool("propose_team_memory", { action: "delete", kind: "term", name: "OKR", detail: "" }, context({ client }));
+    expect(calls).toEqual([
+      { fromBotId: "bot-voice", fromThreadId: "thread-voice", action: "forget", kind: "term", name: "OKR", detail: "Saved in the wrong team." },
+      { fromBotId: "bot-voice", fromThreadId: "thread-voice", action: "forget", key: "term:okr" },
+      { fromBotId: "bot-voice", fromThreadId: "thread-voice", action: "forget", kind: "term", name: "OKR" },
+    ]);
+  });
+
+  it("refuses a removal that names no entry, or an unknown action, with an example to copy", async () => {
+    const client = { api: async () => { throw new Error("must not be sent"); }, apiResponse: async () => ({ ok: true, status: 200, body: {} }) };
+    const unnamed = await callTool("propose_team_memory", { action: "forget", kind: "term" }, context({ client }));
+    expect(unnamed).toEqual({ isError: true, text: "propose_team_memory action=forget needs the entry's key, or its kind and name (session_search scope=team shows them), for example {\"action\":\"forget\",\"kind\":\"term\",\"name\":\"OKR\",\"detail\":\"Saved in the wrong team.\"}." });
+    const unknown = await callTool("propose_team_memory", { action: "archive", kind: "term", name: "OKR", detail: "x" }, context({ client }));
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toContain("propose_team_memory action is save or forget, for example {\"action\":\"forget\"");
+  });
+
+  it("passes on why nothing was removed, and never claims it was", async () => {
+    const result = await callTool("propose_team_memory", { action: "forget", key: "term:kpi" }, context({
+      client: {
+        api: async () => ({ error: "No accepted team memory entry has the key \"term:kpi\", so nothing was removed." }),
+        apiResponse: async () => ({ ok: true, status: 200, body: {} }),
+      },
+    }));
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("did not complete successfully. No accepted team memory entry has the key \"term:kpi\"");
+    expect(result.text).toContain("Do not claim it was applied.");
   });
 });
 
@@ -684,6 +799,34 @@ it("falls back to a nonblank camelCase groupId when group_id is blank", async ()
   });
 });
 
+describe("assignment_status", () => {
+  const stub = (status: number, body: Record<string, unknown>) => context({
+    client: { apiResponse: async () => ({ ok: false, status, body }), api: async () => ({}) },
+  });
+
+  it("answers an id sent this turn as an instruction, and keeps a real failure a failure", async () => {
+    const text = "Assignment asg-1 was handed out during this turn. Finish your response now so the teammate can work; its result returns to this conversation and resumes you. Do not check or wait for it until a later turn.";
+    const answer = await callTool("assignment_status", { id: "asg-1" }, stub(409, { error: text, sentThisTurn: true }));
+    expect(answer.isError).toBeUndefined();
+    expect(answer.text).toBe(text);
+    expect((await callTool("assignment_status", { id: "asg-1" }, stub(409, { error: text }))).isError).toBe(true);
+    const unknown = await callTool("assignment_status", { id: "asg-2" }, stub(404, { error: "unknown assignment id" }));
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toContain("No assignment asg-2 is known here");
+  });
+
+  it("returns a long settled result whole, so the cap that follows can save the rest for tool_result_read", async () => {
+    const result = `${"a".repeat(2_500)} the end`;
+    const done = context({
+      client: { api: async () => ({}), apiResponse: async () => ({ ok: true, status: 200, body: { assignment: { status: "completed", result } } }) },
+    });
+    const answer = await callTool("assignment_status", { id: "asg-3" }, done);
+    expect(answer.isError).toBeFalsy();
+    expect(answer.text).toContain(`Result: ${result}`);
+    expect(answer.text).not.toContain("(first part)");
+  });
+});
+
 describe("blank optional arguments", () => {
   it("drops blank session_search ids, so a blank-filled search stays a search", async () => {
     const paths: string[] = [];
@@ -759,5 +902,17 @@ describe("reset_cloud_computer", () => {
     expect(tool({})).toBeUndefined();
     expect(Object.keys(tool({ OMB_MEETINGS: "1" })?.inputSchema.properties ?? {})).toEqual(["why"]);
     expect(Object.keys(tool({ OMB_MEETINGS: "1", OMB_CHIEF_OF_STAFF: "1" })?.inputSchema.properties ?? {})).toEqual(["why", "for_bot_id"]);
+  });
+});
+
+describe("list_bots", () => {
+  const elsewhere = "The person's bots in their other places, which can't be reached from here: Ziggy (on My Cloud). If asked for one, say where it lives.";
+  const list = (answer: Record<string, unknown>) => callTool("list_bots", {}, context({ client: { api: async () => answer, apiResponse: async () => ({ ok: true, status: 200, body: answer }) } }));
+
+  it("names the bots of the person's other places after the ones here, so none of them is taken for no such bot", async () => {
+    const result = await list({ bots: [{ id: "bot-scout", name: "Scout", model: "m", status: "available" }], elsewhere });
+    expect(result.text).toMatch(/^Bots you can reach .*\n- Scout \[id: bot-scout, model: m\]\n\n.*resume you automatically\.\n\nThe person's bots in their other places/su);
+    expect((await list({ bots: [], elsewhere })).text).toBe(`No other bots you can reach yet.\n\n${elsewhere}`);
+    expect((await list({ bots: [] })).text).toBe("No other bots you can reach yet.");
   });
 });

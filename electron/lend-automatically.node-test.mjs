@@ -159,6 +159,7 @@ test("each Cloud of the person's own is lent this computer by itself: the intern
   const kept = JSON.parse(await readFile(mac.file, "utf8")).records[myCloud.id];
   assert.deepEqual({ home: kept.folders[0].home, path: kept.folders[0].path, write: kept.folders[0].write }, { home: true, path: home, write: true });
   assert.deepEqual(mac.summaries.at(-1).clouds, ["My Cloud"]);
+  await until(() => mac.summaries.at(-1).typing === true, "the menu bar to say bots use this computer while the person types on it");
 });
 
 test("a server of the person's own their bots moved to is lent as their Clouds are, only while it is home, says it is theirs alone and is the server the move chose", async t => {
@@ -179,6 +180,8 @@ test("a server of the person's own their bots moved to is lent as their Clouds a
   await until(() => server.connects.length === 1, "Garage server to be lent this computer, with no click");
   assert.equal(server.connects[0].terminal, false);
   assert.deepEqual(mac.summaries.at(-1).clouds, ["Garage server"], "the menu bar says who can use this computer");
+  await until(() => mac.summaries.at(-1).waiting.length === 0, "Garage server to accept this computer");
+  assert.equal(mac.summaries.at(-1).typing, undefined, "a server of the person's own never matches the computer typed on");
   mac.sharing.pause();
   assert.equal(mac.summaries.at(-1).paused, true);
   await mac.sharing.resume();
@@ -190,6 +193,10 @@ test("a server of the person's own their bots moved to is lent as their Clouds a
   await delay(150);
   assert.equal(server.connects.length, 2, "a server with other people on it now is never lent");
   assert.match(strangers.cloudState(garage).error ?? "", /not your bots' home any more/u);
+  const garageProblem = summaries => summaries.at(-1)?.problems?.find(problem => problem.name === "Garage server");
+  await until(() => garageProblem(mac.summaries), "the reason to reach the menu");
+  assert.equal(garageProblem(mac.summaries).why, "other people sign in to it now, so it no longer uses this computer as yours alone.",
+    "the menu names the real reason, not an address change");
 
   own = true;
   const chosen = { origin: GARAGE, environmentId: randomUUID() };
@@ -198,6 +205,8 @@ test("a server of the person's own their bots moved to is lent as their Clouds a
   await until(() => elsewhere.sharing.cloudState(garage).error, "the lending to be refused");
   assert.equal(server.connects.length, 2, "another server behind the same address than the one the move chose is never lent");
   assert.match(elsewhere.sharing.cloudState(garage).error, /not your bots' home any more/u);
+  await until(() => garageProblem(elsewhere.summaries), "the move to reach the menu");
+  assert.match(garageProblem(elsewhere.summaries).why, /^its address changed/u, "another server behind the address is still an address change");
 });
 
 test("apps and screen are lent once computer control works here, and follow it", async t => {
@@ -380,6 +389,11 @@ test("the terminal is lent only once the person turns it on: every own Cloud get
   await restarted.lendTerminal(false);
   await until(() => homes[HOME].connects.length === 4, "the grant without the terminal to reach My Cloud");
   assert.equal(homes[HOME].connects[3].terminal, false);
+  // Turned off, it stays off across the next restart too (the together switch grants it only when turned on).
+  const again = mac.restart();
+  again.start();
+  await until(() => homes[HOME].connects.length === 5, "the kept grant after a second restart");
+  assert.equal(homes[HOME].connects[4].terminal, false, "still off after a restart");
 });
 
 test("a terminal choice that can't be saved is not kept, so nothing lends it later", async t => {

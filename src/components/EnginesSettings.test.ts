@@ -72,33 +72,70 @@ describe("Settings → Engines → ChatGPT accounts", () => {
   });
 });
 
-describe("Settings → Engines → Grok", () => {
-  function renderGrok(authenticated: boolean): string {
+describe("Settings → Engines → a Cloud's ChatGPT accounts", () => {
+  const device = (instanceId: string, displayName: string, email: string): InstanceInfo => ({
+    instanceId, driverKind: "codex", displayName, cliDefault: "codex",
+    snapshot: { state: "available", authenticated: true, account: { email } },
+    models: { default: "gpt", options: [] }, authentication: { method: "device-code", signOut: true },
+  });
+
+  it("lists each device-code account by the ChatGPT account it is signed in as, each with its own sign-out", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("navigator", { userAgent: "Linux" });
+    const first = device("codex", "Codex", "first@example.test"), work = device("chatgpt-work", "Work", "work@example.test");
+    fixture.instances = [first, work];
+    fixture.bots = [];
+    const html = renderToStaticMarkup(createElement(EnginesSettings));
+    expect(html).toContain('data-account="codex" data-account-state="signedIn"');
+    expect(html).toContain('data-account="chatgpt-work" data-account-state="signedIn"');
+    expect(html).toContain("first@example.test");
+    expect(html).toContain("work@example.test");
+    expect(html).toContain("Add another ChatGPT account");
+    // OpenAI's organization refusal is about the browser sign-in, which a Cloud never uses.
+    expect(html).not.toContain("3p_delegated_access_policy_denied");
+    expect(accountActions("chatgpt", first)).toEqual({ signOut: true, remove: false, hide: true });
+    expect(accountActions("chatgpt", work)).toEqual({ signOut: true, remove: true, hide: false });
+
+    fixture.instances = [first, { ...work, snapshot: { state: "available", authenticated: true, chatgptPlan: true }, authentication: { method: "browser-pkce", signOut: true } }];
+    expect(renderToStaticMarkup(createElement(EnginesSettings))).toContain("3p_delegated_access_policy_denied");
+  });
+});
+
+describe("Settings → Engines → Grok Build", () => {
+  function renderGrok(authenticated: boolean, paidPlanRequired?: "login" | "api-key"): string {
     vi.stubGlobal("window", {});
     vi.stubGlobal("navigator", { userAgent: "Linux" });
     fixture.instances = [{
-      instanceId: "grok", driverKind: "grokAgent", displayName: "Grok", cliDefault: "grok",
-      snapshot: { state: "available", authenticated, version: "grok 1.0.41" },
-      models: { default: "grok-4.7", options: [] },
-      authentication: { method: "device-code", signOut: false },
-      install: { command: { linux: "curl -fsSL https://x.ai/cli/install.sh | bash" }, signInCommand: "grok login" },
+      instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build", cliDefault: "grok-build",
+      snapshot: { state: "available", authenticated, version: "1.5.3", ...(paidPlanRequired ? { paidPlanRequired, account: { method: paidPlanRequired } } : {}) },
+      models: { default: "auto", options: [] },
+      authentication: { method: "device-code", signOut: true },
+      install: { docsUrl: "https://cursor.com/docs/api/sdk/typescript" },
     }];
     fixture.bots = [];
     return renderToStaticMarkup(createElement(EnginesSettings));
   }
 
-  it("signs in from Settings with a code, never ChatGPT's card", () => {
+  it("says an account without a paid plan needs one, and keeps Sign out to change accounts, but never for a key set on the server", () => {
+    const html = renderGrok(false, "login");
+    expect(html).toContain("Grok Build needs a paid plan.");
+    expect(html).toContain('data-engine-sign-out="grokBuild"');
+    expect(html).not.toContain("Grok Build connected");
+    expect(renderGrok(false, "api-key")).not.toContain('data-engine-sign-out="grokBuild"');
+  });
+
+  it("signs in from Settings with its link, never ChatGPT's card", () => {
     const html = renderGrok(false);
-    expect(html).toContain('data-device-sign-in="grok"');
-    expect(html).toContain("Sign in to Grok");
+    expect(html).toContain('data-device-sign-in="grokBuild"');
+    expect(html).toContain("Sign in to Grok Build");
     expect(html).not.toContain("ChatGPT");
   });
 
-  it("says Grok is connected once it is, in Grok's words", () => {
+  it("says Grok Build is connected once it is, in its own words", () => {
     const html = renderGrok(true);
-    expect(html).toContain("Grok connected");
+    expect(html).toContain("Grok Build connected");
     expect(html).not.toContain("ChatGPT");
-    expect(html).not.toContain("Sign in to Grok");
+    expect(html).not.toContain("Sign in to Grok Build");
   });
 });
 
@@ -163,16 +200,17 @@ describe("Settings → Engines → setup cards", () => {
     expect(renderToStaticMarkup(createElement(EnginesSettings))).not.toContain(note);
   });
 
-  it("shows the actual Google account email with an honest fallback", () => {
+  it("shows the actual Google account email, and only that it is signed in with Google when the email is not known", () => {
     vi.stubGlobal("window", {});
     fixture.bots = [];
     const instance: InstanceInfo = { instanceId: "google-work", driverKind: "antigravityAgent", displayName: "Work", cliDefault: "agy_acp_server", snapshot: { state: "available", authenticated: true, account: { email: "work@example.test" } }, models: { default: "gemini", options: [] } };
     fixture.instances = [instance];
     expect(renderToStaticMarkup(createElement(EnginesSettings))).toContain("work@example.test");
     delete instance.snapshot.account;
-    expect(renderToStaticMarkup(createElement(EnginesSettings))).toContain("account email unavailable");
+    expect(renderToStaticMarkup(createElement(EnginesSettings))).toContain("Signed in with Google");
+    expect(renderToStaticMarkup(createElement(EnginesSettings))).not.toContain("unavailable");
     instance.snapshot.authenticated = false;
-    expect(renderToStaticMarkup(createElement(EnginesSettings))).not.toContain("account email unavailable");
+    expect(renderToStaticMarkup(createElement(EnginesSettings))).not.toContain("Signed in with Google");
   });
 
   it("offers removal for an added Antigravity account only", () => {
@@ -198,14 +236,14 @@ describe("Settings → Engines → setup cards", () => {
       snapshot: { state: "available", authenticated }, models: { default: "gemini", options: [] },
       authentication: { method: "callback-url", signOut },
     });
-    fixture.instances = [account("antigravity", true, true)];
-    expect(renderToStaticMarkup(createElement(EnginesSettings))).toContain(">Sign out<");
-    fixture.instances = [account("antigravity-work", true, true)];
-    expect(renderToStaticMarkup(createElement(EnginesSettings))).toContain(">Sign out<");
-    fixture.instances = [account("antigravity", false, true)];
-    expect(renderToStaticMarkup(createElement(EnginesSettings))).not.toContain(">Sign out<");
-    fixture.instances = [account("antigravity", true, false)];
-    expect(renderToStaticMarkup(createElement(EnginesSettings))).not.toContain(">Sign out<");
+    expect(accountActions("antigravity", account("antigravity", true, true)).signOut).toBe(true);
+    expect(accountActions("antigravity", account("antigravity-work", true, true)).signOut).toBe(true);
+    expect(accountActions("antigravity", account("antigravity", false, true)).signOut).toBe(false);
+    expect(accountActions("antigravity", account("antigravity", true, false)).signOut).toBe(false);
+    fixture.instances = [account("antigravity", true, true), account("antigravity-work", true, true)];
+    const html = renderToStaticMarkup(createElement(EnginesSettings));
+    expect(html.match(/data-account="antigravity[^"]*"/g)).toEqual(['data-account="antigravity"', 'data-account="antigravity-work"']);
+    expect(html.match(/aria-label="Options for Google account"/g)).toHaveLength(2);
   });
 
   it("shows every Company provider as read-only while preserving personal controls", () => {
@@ -276,11 +314,13 @@ describe("Settings → Engines → setup cards", () => {
       install: { managed: { label: "Install Antigravity", downloadBytes: 10 } },
     }];
     const html = renderToStaticMarkup(createElement(EnginesSettings));
-    expect(html).toContain("Sign in with Google");
-    expect(html).toContain("Set up");
+    expect(html).toMatch(/data-account="agy"[\s\S]*<button[^>]*>Sign in<\/button>/);
+    expect(html).toContain("Sign-in required");
     expect(html).toContain("CLI path and updates");
     fixture.instances[0].access = "custom";
-    expect(renderToStaticMarkup(createElement(EnginesSettings))).not.toContain("Sign in with Google");
+    const custom = renderToStaticMarkup(createElement(EnginesSettings));
+    expect(custom).not.toContain("Sign in with Google");
+    expect(custom).not.toContain("data-account=");
   });
 
   it("keeps an API-key engine listed after its key is saved, with the key masked and Replace beside it", () => {
@@ -402,7 +442,7 @@ describe("Settings → Engines → Claude accounts", () => {
 
   it("gives each account one clear action and no terminal steps until asked", () => {
     const html = renderClaude(claude("claude", "Personal", true), claude("claude-work", "Work", false), claude("claude-team", "Team", undefined));
-    expect(html).toContain("personal@example.test · Studio");
+    expect(html).toContain("Signed in as personal@example.test");
     expect(html).toContain("Not signed in");
     expect(html).toContain("Sign-in not confirmed yet");
     expect(html.match(/<button[^>]*>Sign in<\/button>/g)).toHaveLength(2);
@@ -421,6 +461,25 @@ describe("Settings → Engines → Claude accounts", () => {
     expect(accountActions("claude", claude("claude-work", "Work", false))).toEqual({ signOut: false, remove: true, hide: false });
     expect(accountActions("claude", claude("claude-work", "Work", true, { authentication: { method: "paste-code", signOut: false } }))).toEqual({ signOut: false, remove: true, hide: false });
     expect(renderClaude(claude("claude-work", "Work", true))).toContain(">Remove<");
+  });
+
+  it("signs out an account signed in at the computer, which offers no sign-in calls, but never a token from its environment", () => {
+    expect(accountActions("claude", claude("claude", "Personal", true, { authentication: undefined })).signOut).toBe(true);
+    const token = claude("claude", "Personal", true);
+    token.snapshot.account = { method: "token" };
+    expect(accountActions("claude", token).signOut).toBe(false);
+  });
+
+  it("names the plan, says when the sign-in ends, and asks to sign in again in its last week", () => {
+    const soon = claude("claude", "Personal", true);
+    soon.snapshot.account = { email: "personal@example.test", method: "login", plan: "max", signInEndsAt: new Date(Date.now() + 2.5 * 86_400_000).toISOString() };
+    const html = renderClaude(soon);
+    expect(html).toContain("Signed in as personal@example.test · Claude Max");
+    expect(html).toContain("Sign-in ends around");
+    expect(html).toContain("Your Claude sign-in ends in 3 days");
+    expect(html).toContain(">Sign in again</button>");
+    soon.snapshot.account = { ...soon.snapshot.account, signInEndsAt: new Date(Date.now() + 30 * 86_400_000).toISOString() };
+    expect(renderClaude(soon)).not.toContain("Sign in again");
   });
 
   it("shows Claude Code's setup instead of accounts while it is missing", () => {
@@ -453,7 +512,7 @@ describe("Settings → AI in Simple mode", () => {
     ];
     const html = simple();
     expect(html).toContain(">Providers</h3>");
-    expect(rows(html)).toEqual(["claude", "codex"]);
+    expect(rows(html)).toEqual(["claude", "codex", "google-ai-studio"]);
     expect(html).toMatch(/data-simple-engine="claude"[\s\S]*?>Manage<\/button>/);
     expect(html).toMatch(/data-simple-engine="codex"[\s\S]*?>Set up<\/button>/);
     expect(html).not.toContain("Model providers and accounts");
@@ -461,8 +520,8 @@ describe("Settings → AI in Simple mode", () => {
 
   it("folds every other provider under More providers, in the same card, with the count", () => {
     fixture.instances = [engine("claude", "claudeAgent", true), engine("kimi", "kimiAgent", false), engine("mistral", "mistral", false)];
-    // Kimi, Mistral and the Google AI Studio row (a Gemini key).
-    expect(simple()).toMatch(/aria-expanded="false"[^>]*>[\s\S]*?More providers[\s\S]*?>3</);
+    // Kimi and Mistral; the Google AI Studio row (a Gemini key) is in the main list.
+    expect(simple()).toMatch(/aria-expanded="false"[^>]*>[\s\S]*?More providers[\s\S]*?>2</);
     expect(simple()).not.toContain('data-simple-engine="kimi"');
     expect(simple(true)).toContain('data-simple-engine="kimi"');
   });

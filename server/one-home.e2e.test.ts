@@ -88,7 +88,8 @@ it("a new buyer: every phase, the app killed at each one, ends with home on My C
   paused = await add({ name: "Paused one", prompt: "Wait.", botId: scout.id, schedule: { type: "daily", time: "10:00", weekdays: [1] }, durationMinutes: 15 });
   expect((await local("PATCH", `/api/routines/${paused}`, { enabled: false })).status).toBe(200);
   startup = await add({ name: "At every start", prompt: "Say hello.", botId: scout.id, runOnStartup: true, schedule: { type: "interval", everyMinutes: 1_440, anchorAt: Date.now() + 86_400_000 }, durationMinutes: 15 });
-  soonAt = Date.now() + 150_000;
+  // Due once the move is done (about 11 s on a laptop): the occurrence after the switch runs on My Cloud only, and once.
+  soonAt = Date.now() + hostTimeout(30_000);
   soon = await add({ name: "Soon", prompt: "Say the time.", botId: scout.id, schedule: { type: "interval", everyMinutes: 1_440, anchorAt: soonAt }, durationMinutes: 15 });
   callId = (await local("POST", "/api/calendar-calls", { name: "Weekly sync", botIds: [scout.id], schedule: { type: "daily", time: "11:00", weekdays: [1] } })).body.call.id;
   const webhook = (await local("POST", "/api/webhooks", { name: "Orders", prompt: "File the order.", botId: scout.id })).body;
@@ -162,7 +163,12 @@ it("a new buyer: every phase, the app killed at each one, ends with home on My C
   const here = await routines(local);
   expect(here.runs.filter((run) => run.routineId === startup && run.createdAt >= frozenAt), "a frozen computer never runs a schedule, however often it starts").toEqual([]);
   expect(here.runs.filter((run) => run.routineId === startup).length).toBeGreaterThanOrEqual(1);
-  await sleep(Math.max(0, soonAt + 25_000 - Date.now()));
+  expect(journal()!.doneAt!, "the move finished before Soon was due").toBeLessThan(soonAt);
+  await sleep(Math.max(0, soonAt - Date.now()));
+  // Its run on My Cloud, then a few seconds more in which this computer could have run it too.
+  await expect.poll(async () => (await routines(onCloud)).runs.filter((run) => run.routineId === soon && run.scheduledFor === soonAt).length,
+    { timeout: hostTimeout(25_000), interval: 250 }).toBeGreaterThanOrEqual(1);
+  await sleep(3_000);
   const [afterHere, afterThere] = [await routines(local), await routines(onCloud)];
   const ids = new Map<string, Set<string>>();
   for (const run of [...afterHere.runs, ...afterThere.runs]) {
@@ -172,7 +178,7 @@ it("a new buyer: every phase, the app killed at each one, ends with home on My C
   }
   expect([...ids].filter(([, runs]) => runs.size > 1), "an occurrence ran on both sides").toEqual([]);
   expect(afterHere.runs.filter((run) => run.routineId === soon && run.createdAt >= frozenAt)).toEqual([]);
-  if (journal()!.doneAt! < soonAt) expect(afterThere.runs.filter((run) => run.routineId === soon && run.scheduledFor === soonAt)).toHaveLength(1);
+  expect(afterThere.runs.filter((run) => run.routineId === soon && run.scheduledFor === soonAt)).toHaveLength(1);
 }, hostTimeout(900_000));
 
 it("when My Cloud ends, everything comes home: this computer at once, then My Cloud's own later chats and what was on there", async () => {

@@ -12,7 +12,8 @@ import { cloudColor, cloudNameShown, DEFAULT_CLOUD_COLOR } from "@/lib/cloud-loo
 import { blockedProblem, cloudAddView, offerPlan, sameTerms, startedSleeps, type CloudAddView, type CloudSignInPhase } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
 import { welcomeOnScreen } from "@/lib/onboarding";
-import { useStore } from "@/state/store";
+import { hasBotsHere } from "@/lib/move-changes";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { AddCloudFlow } from "./cloud-buy/AddCloudFlow";
 import { ChooseScreen } from "./cloud-buy/ChooseScreen";
 import { OneCloudScreen, StatusScreen } from "./cloud-buy/OneCloudScreen";
@@ -57,6 +58,8 @@ export interface CloudAddActions {
  * `current` is the tier of the plan this account already has, from its verified entitlement. */
 export interface CloudAddUi {
   chosen: string | null; current: string | null; offerShown: CloudOffer | null; now: number; busy: boolean; openFailed: boolean;
+  /** This computer's page, with bots of its own: the offer says a bot lives in one place. */
+  botsHere?: boolean;
   email: string; code: string; profileEmail: string | null;
   look: { typed: string; name: string; color: CloudColor };
   counting: number | null; copied: boolean; payFailed: boolean; interest: "sent" | "failed" | null;
@@ -68,7 +71,7 @@ export function CloudAddPanel({ view, ui, actions }: { view: CloudAddView; ui: C
     case "unreachable": return <StatusScreen kind="unreachable" line={t("cloudAdd.unreachable")} onRetry={actions.retry} onClose={actions.close} />;
     case "error": return <StatusScreen kind={`error-${view.reason}`} line={t(view.reason === "rate-limited" ? "cloudAdd.rateLimited" : "cloudAdd.failed")}
       onRetry={actions.retry} onClose={actions.close} />;
-    case "offer": return <ChooseScreen offer={view.offer} current={ui.current} now={ui.now} busy={ui.busy} signedOut={view.signedOut}
+    case "offer": return <ChooseScreen offer={view.offer} current={ui.current} now={ui.now} busy={ui.busy} signedOut={view.signedOut} botsHere={ui.botsHere === true}
       notice={view.notice ? t(view.notice === "code-expired" ? "cloudAdd.codeExpired" : view.notice === "signin-ended" ? "cloudAdd.signInEnded"
         : view.notice === "terms" ? "cloudBuy.termsChanged" : "cloudAdd.preparing") : null}
       onStart={actions.start} onSignIn={actions.signIn} />;
@@ -115,8 +118,12 @@ type AutoOpen = number | "off" | "done" | null;
 type Note = "copied" | "pay-failed" | "interest-sent" | "interest-failed" | null;
 
 export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
-  const { state, dispatch } = useStore();
-  const request = state.cloudAdd;
+  const { request, profileEmail, botsHere } = useStoreSelector((s) => ({
+    request: s.cloudAdd,
+    profileEmail: s.config?.profile?.email?.trim() || null,
+    botsHere: hasBotsHere({ bots: s.bots, cloudHome: s.config?.cloudHome === true, desktop: Boolean(window.ogb), remote: window.ogb?.remoteClient?.active === true }),
+  }), sameFields);
+  const dispatch = useStoreDispatch();
   const bridge = cloudAccountBridge();
   const [account, setAccount] = useState<CloudAccountState | null>(null);
   const [offer, setOffer] = useState<CloudOffer | null | undefined>(undefined);
@@ -138,7 +145,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
   const [terms, setTerms] = useState(false);
   const [extraWide, setExtraWide] = useState(false);
   const open = Boolean(request && bridge);
-  const profileEmail = state.config?.profile?.email?.trim() || null;
+
   // Over the welcome flow the sheet is as good as closed for "ready": main notifies, and nothing switches the window away.
   const overWelcome = welcomeOnScreen();
   useEffect(() => {
@@ -319,7 +326,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
       try {
         const result = await bridge.signInVerify!(code);
         if (result.outcome !== "signed-in") {
-          setForm({ email: form.email, code: "" });
+          if (result.outcome !== "failed") setForm({ email: form.email, code: "" });
           setSignIn({ ...phase, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome, triesLeft: result.outcome === "wrong-code" ? result.triesLeft : null });
           return;
         }
@@ -385,7 +392,8 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     },
     close,
   };
-  const ui: CloudAddUi = { chosen, current: currentTier(account), offerShown, now: now(), busy, openFailed, email: form.email, code: form.code, profileEmail, look: shownLook,
+  const ui: CloudAddUi = { chosen, current: currentTier(account), offerShown, now: now(), busy, openFailed,
+    botsHere, email: form.email, code: form.code, profileEmail, look: shownLook,
     counting: typeof auto === "number" ? auto : null, copied: note === "copied", payFailed: note === "pay-failed",
     interest: note === "interest-sent" ? "sent" : note === "interest-failed" ? "failed" : null };
   return <CloudAddSheet kind={view.kind} staging={account?.staging === true} onClose={close}><CloudAddPanel view={view} ui={ui} actions={actions} /></CloudAddSheet>;

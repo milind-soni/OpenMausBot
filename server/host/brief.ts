@@ -19,7 +19,7 @@ import { recordsBlock, clean } from "../records-block.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import type { RoutineRun } from "../routines.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
-import { answered, localDate, qualifies, validZone } from "./check-plan.ts";
+import { answered, automatedSender, localDate, qualifies, repliedEarlier, validZone } from "./check-plan.ts";
 import { parseWatchResult } from "./check-prompts.ts";
 import { briefCard, clockTime, DISMISS_ACTION, DRAFT_ACTION, moment, prepCard, reminderCard, words, type BriefEmail, type BriefFacts, type BriefRow, type BuiltCard, type NeedRow } from "./brief-cards.ts";
 import { briefWords, type BriefWords } from "./brief-words.ts";
@@ -63,7 +63,7 @@ const stateSchema = z.object({
   card: z.object({ day: z.string().max(10), botId: id, threadId: id, messageId: id, postedAt: at }).optional(),
   /** Earlier days' cards: their Dismiss presses are still the brief's own. */
   earlier: z.array(z.object({ threadId: id, messageId: id })).max(EARLIER_CARDS).optional(),
-  important: z.array(z.object({ messageId: id, threadId: id, at, judgedAt: at, needsReply: z.boolean() })).max(MAX_ROWS),
+  important: z.array(z.object({ messageId: id, threadId: id, at, judgedAt: at, needsReply: z.boolean(), app: z.enum(["gmail", "outlook"]).optional() })).max(MAX_ROWS),
   dismissed: z.array(z.object({ messageId: id, from: z.string().max(320), at })).max(MAX_ROWS),
   preps: z.array(z.object({ key: id, at })).max(MAX_ROWS),
   notified: z.array(z.string().max(600)).max(200).optional(),
@@ -289,7 +289,7 @@ export function createBrief(deps: BriefDeps) {
       said: { text: words("brief.row.clash", { first: oneLine(first.title, 52), second: oneLine(second.title, 52) }), note: words("brief.row.clashNote", { first: moment(first.start, "clock", zone), second: moment(second.start, "clock", zone) }) },
     }));
     const troubleRows: NeedRow[] = (trouble ?? []).map((one) => {
-      const app = one.app === "gmail" ? "Gmail" : "Google Calendar";
+      const app = one.app === "gmail" ? "Gmail" : one.app === "outlook" ? "Outlook" : "Google Calendar";
       // Several accounts connected: the newest was read and refused, so Connected apps is where to look, not a later try.
       const connectedApps = one.signedOut || one.severalAccounts === true;
       return { key: `trouble:${one.app}`, text: w.couldNotRead(app), note: connectedApps ? w.reconnect(app) : w.tryAgainSoon,
@@ -305,7 +305,8 @@ export function createBrief(deps: BriefDeps) {
       .map((meeting) => ({ title: meeting.title, start: meeting.start, ...(meeting.joinUrl ? { joinUrl: meeting.joinUrl } : {}) }));
     const emails = liveImportant(at).flatMap((row): BriefEmail[] => {
       const header = headers.get(row.messageId);
-      return header ? [{ messageId: row.messageId, threadId: row.threadId, from: header.from, subject: header.subject, needsReply: row.needsReply, ...(header.why ? { why: header.why, ...(header.whyText ? { whyText: header.whyText } : {}) } : {}) }] : [];
+      return header ? [{ messageId: row.messageId, threadId: row.threadId, from: header.from, subject: header.subject, needsReply: row.needsReply, ...(header.why ? { why: header.why, ...(header.whyText ? { whyText: header.whyText } : {}) } : {}),
+        ...(row.app === "outlook" ? { app: "outlook" as const, ...(header.link ? { link: header.link } : {}) } : {}) }] : [];
     });
     const dreamt = deps.ideas?.(chiefBot.id);
     const ideas = (dreamt?.ideas ?? []).map((idea): BriefRow => ({ text: idea, note: w.noticedAcross(dreamt!.conversations), said: { note: words("brief.row.noticedAcross", { count: String(dreamt!.conversations) }) } }));
@@ -331,9 +332,9 @@ export function createBrief(deps: BriefDeps) {
     if (!session) return;
     for (const row of missing.slice(0, 12)) {
       try {
-        const header = await session.message(row.messageId);
-        if (header) headers.set(row.messageId, header);
-        else state.important = state.important.filter((one) => one.messageId !== row.messageId);
+        const header = row.app === "outlook" ? await session.outlookMessage?.(row.messageId) : await session.message(row.messageId);
+        if (header === null || header?.unread === false) state.important = state.important.filter((one) => one.messageId !== row.messageId);
+        else if (header) headers.set(row.messageId, header);
       } catch {
         return;
       }
@@ -418,10 +419,16 @@ export function createBrief(deps: BriefDeps) {
     return { bot, threadId, messageId };
   }
 
-  /** An email picked for the brief, by a watch run or by the helper models: its row, with the why kept for this process. */
+  /** An email picked for the brief, by a watch run or by the helper models: its row, with the why kept for this process.
+   * Mail already read, or from a no-reply address, is not one to list. */
   function keepImportant(email: EmailHeader, why: string, needsReply: boolean, at: number, whyText?: ServerText): void {
+    const others = state.important.filter((row) => row.messageId !== email.id);
+    if (email.unread === false || automatedSender(email.from)) {
+      state.important = others;
+      return;
+    }
     headers.set(email.id, { ...email, why, ...(whyText ? { whyText } : {}) });
-    state.important = [...state.important.filter((row) => row.messageId !== email.id), { messageId: email.id, threadId: email.threadId, at: email.at, judgedAt: at, needsReply }].slice(-MAX_ROWS);
+    state.important = [...others, { messageId: email.id, threadId: email.threadId, at: email.at, judgedAt: at, needsReply, ...(email.app === "outlook" ? { app: "outlook" as const } : {}) }].slice(-MAX_ROWS);
   }
 
   /** What the checks found that needs no AI: today's meetings, clashes, reminders, other routines, trouble, and the
@@ -437,23 +444,46 @@ export function createBrief(deps: BriefDeps) {
     const picked = found.picked ?? [];
     for (const pick of picked) keepImportant(pick.email, pick.why, pick.needsReply, found.at, pick.whyText);
     if (picked.length) save();
-    await followUpReplies(found.session);
+    await followUp(found.session);
     if (picked.length) await render({ create: true, notify: true });
     else if (state.lastActiveAt !== undefined) await render({ create: false, notify: true });
   }
 
-  /** An email waiting on a reply leaves the brief once the person has replied in its thread. */
-  async function followUpReplies(session: ReadSession | undefined): Promise<void> {
+  /** An email leaves the brief once the person has read it, or replied in its thread after it. One in a thread they had
+   * already written in is not waiting on their reply. */
+  async function followUp(session: ReadSession | null | undefined): Promise<boolean> {
     const address = deps.address();
-    const open = liveImportant(now()).filter((row) => row.needsReply);
-    if (!session || !address || !open.length) return;
-    for (const row of open.slice(0, 10)) {
+    const open = liveImportant(now()).sort((a, b) => Number(b.needsReply) - Number(a.needsReply));
+    if (!session || !open.length) return false;
+    const unreadable = new Set<string>();
+    let changed = false;
+    const drop = (row: Important) => {
+      state.important = state.important.filter((one) => one.messageId !== row.messageId);
+      changed = true;
+    };
+    let reads = 0;
+    for (const row of open) {
+      const app = row.app ?? "gmail";
+      if (unreadable.has(app)) continue;
+      if (reads++ >= 10) break;
       try {
-        if (answered({ at: row.at }, await session.thread(row.threadId), address)) state.important = state.important.filter((one) => one.messageId !== row.messageId);
+        if (app === "outlook") {
+          const header = await session.outlookMessage?.(row.messageId);
+          if (header === null || header?.unread === false) drop(row);
+          continue;
+        }
+        const thread = await session.thread(row.threadId);
+        if (thread.find((message) => message.id === row.messageId)?.unread === false || answered(row, thread, address)) drop(row);
+        else if (row.needsReply && repliedEarlier(row, thread, address)) {
+          state.important = state.important.map((one) => (one.messageId === row.messageId ? { ...one, needsReply: false } : one));
+          changed = true;
+        }
       } catch {
-        return;
+        unreadable.add(app);
       }
     }
+    if (changed) save();
+    return changed;
   }
 
   /** A watch run ended: its answer becomes rows and prep cards, or the run fails and its items go back. */
@@ -482,7 +512,9 @@ export function createBrief(deps: BriefDeps) {
     }
     deps.keep(key);
     save();
-    if (!result.quiet && result.important.length) await render({ create: true, notify: true });
+    if (result.quiet || !result.important.length) return;
+    await render({ create: true, notify: true });
+    if (await followUp(deps.session())) await render({ create: false, notify: false });
   }
 
   /** The person arrived: the first open of a day, or a return after 3 hours away, shows today's brief when it has anything
@@ -565,11 +597,14 @@ export function createBrief(deps: BriefDeps) {
     const row = typeof messageId === "string" ? state.important.find((one) => one.messageId === messageId) : undefined;
     if (!row) return null;
     const header = headers.get(row.messageId);
+    const outlook = row.app === "outlook";
     return [
-      recordsBlock("Gmail", [header
+      recordsBlock(outlook ? "Outlook" : "Gmail", [header
         ? `id ${clean(row.messageId, 120)} · thread ${clean(row.threadId, 120)} · from ${clean(header.from, 160)} · subject ${clean(header.subject, 200)} · preview ${clean(header.preview, 300)}`
         : `id ${clean(row.messageId, 120)} · thread ${clean(row.threadId, 120)}`]),
-      "Write a reply to this email as a Gmail draft in the same thread, to its sender, and leave it for the person to send. Do not send it.",
+      outlook
+        ? "Write a reply to this email as an Outlook draft replying to this message, to its sender, and leave it for the person to send. Do not send it."
+        : "Write a reply to this email as a Gmail draft in the same thread, to its sender, and leave it for the person to send. Do not send it.",
     ].join("\n");
   }
 
@@ -589,6 +624,12 @@ export function createBrief(deps: BriefDeps) {
     card: (): WidgetRoot | undefined => {
       const bot = chief();
       return bot ? currentCard(bot)?.row.widget?.root : undefined;
+    },
+    /** The newest brief card, from today or an earlier day, while it is still in its chat. */
+    latestCard: (): { threadId: string; messageId: string } | undefined => {
+      const card = state.card;
+      if (!card || !deps.store.messagesFor(card.threadId).some((row) => row.id === card.messageId && row.serverCard)) return undefined;
+      return { threadId: card.threadId, messageId: card.messageId };
     },
     /** The brief moved to another bot: from now on it lives in that bot's main chat, and its next card says what it
      * does. Cards already posted stay where they are. */

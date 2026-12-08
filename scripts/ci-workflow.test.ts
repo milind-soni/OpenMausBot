@@ -86,7 +86,7 @@ describe("CI concurrency", () => {
     expect(workflow.jobs.gate.strategy).toBeUndefined();
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(workflow.jobs.vitest.strategy.matrix).toBe("${{ fromJSON(needs.static.outputs.vitest_matrix) }}");
-    expect(workflow.jobs.vitest["timeout-minutes"]).toBe("${{ matrix.os == 'ubuntu-latest' && 25 || 30 }}");
+    expect(workflow.jobs.vitest["timeout-minutes"]).toBe("${{ matrix.os == 'ubuntu-latest' && 25 || matrix.os == 'macos-latest' && 40 || 30 }}");
     // Ubuntu 26.04 (today's ubuntu-latest) lets bubblewrap box the Cloud e2e fixtures; the Linux shards keep 24.04.
     expect(workflow.jobs.vitest["runs-on"]).toBe("${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}");
   });
@@ -160,10 +160,15 @@ describe("CI concurrency", () => {
     const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
     const checkout = release.jobs.ci.steps.find((step: { uses?: string }) => step.uses?.startsWith("actions/checkout@"));
     const sparse = (checkout.with["sparse-checkout"] as string).split("\n").map((line) => line.trim()).filter(Boolean);
-    const imports = [...readFileSync(new URL("./release-ci.mjs", import.meta.url), "utf8").matchAll(/^import .* from "\.\/([^"]+)";$/gm)]
-      .map((match) => `scripts/${match[1]}`);
+    // Every local module the gate loads, followed through the modules it imports in turn.
+    const loaded = new Set<string>(["release-ci.mjs"]);
+    for (const file of loaded) {
+      for (const match of readFileSync(new URL(`./${file}`, import.meta.url), "utf8").matchAll(/^import .* from "\.\/([^"]+)";$/gm)) loaded.add(match[1]);
+    }
+    const imports = [...loaded].map((file) => `scripts/${file}`);
     expect(imports).toContain("scripts/ci-scope.mjs");
-    expect(sparse.sort()).toEqual(["scripts/release-ci.mjs", ...imports].sort());
+    expect(imports).toContain("scripts/ci-import-graph.mjs");
+    expect(sparse.sort()).toEqual(imports.sort());
   });
 
   it("builds the Windows Defender check's installer exactly as the release's Windows job does", () => {
@@ -241,6 +246,14 @@ describe("CI concurrency", () => {
     }
   });
 
+  it("fails a draft's run, whose static checks passed, so its green cannot stand for the commit once it is marked ready", () => {
+    const draft = { ...gateNeeds([]), static: { result: "success", outputs: { jobs: "[]", draft: "true" } } };
+    const check = runGate(draft);
+    expect(check.status).toBe(1);
+    expect(check.stderr).toContain("::error title=Draft pull request::");
+    expect(runGate({ ...gateNeeds([]), static: { result: "success", outputs: { jobs: "[]", draft: "" } } }).status).toBe(0);
+  });
+
   it("rejects failed preflight and missing or malformed selection", () => {
     for (const result of ["failure", "cancelled", "skipped"]) {
       expect(runGate({ ...gateNeeds([]), static: { result, outputs: { jobs: "[]" } } }).status).toBe(1);
@@ -252,7 +265,8 @@ describe("CI concurrency", () => {
   });
 
   it("always starts the workflow and validates selection and docs before fanout", () => {
-    expect(workflow.on.pull_request).toBeNull();
+    // ready_for_review: a draft runs only the static checks, so marking it ready must run CI again.
+    expect(workflow.on.pull_request).toEqual({ types: ["opened", "synchronize", "reopened", "ready_for_review"] });
     expect(workflow.jobs.static.if).toBeUndefined();
     expect(workflow.jobs.static.steps[0].with["fetch-depth"]).toBe(0);
     expect(workflow.jobs.static.steps.find((step: { id?: string }) => step.id === "scope").run).toBe("node scripts/ci-scope.mjs");
@@ -261,11 +275,15 @@ describe("CI concurrency", () => {
       vitest_os: "${{ steps.scope.outputs.vitest_os }}",
       vitest_matrix: "${{ steps.scope.outputs.vitest_matrix }}",
       packaged_server_os: "${{ steps.scope.outputs.packaged_server_os }}",
+      draft: "${{ steps.scope.outputs.draft }}",
     });
     // The build job runs where the scope selects it, and static holds only what is quick and always runs.
     expect(workflow.jobs.build.if).toBe(`contains(needs.static.outputs.jobs, '"build"')`);
-    expect((workflow.jobs.build.steps as { run?: string }[]).map((step) => step.run).filter(Boolean))
-      .toEqual(["pnpm install --frozen-lockfile", "pnpm typecheck", "pnpm check:electron", "pnpm exec vite build"]);
+    const buildRuns = (workflow.jobs.build.steps as { run?: string }[]).map((step) => step.run).filter(Boolean);
+    expect(buildRuns.slice(0, 4)).toEqual(["pnpm install --frozen-lockfile", "pnpm typecheck", "pnpm check:electron", "pnpm exec vite build"]);
+    // Then the one test that needs root on a real kernel (the browsers' memory limit), which fails rather than skips there.
+    expect(buildRuns).toHaveLength(5);
+    expect(buildRuns[4]).toMatch(/sudo setpriv .*--bounding-set=-sys_admin.*OMB_CGROUP_TEST=require .*vitest run server\/browser\/memory-cgroup\.linux\.test\.ts/s);
     for (const run of ["pnpm typecheck", "pnpm check:electron", "pnpm exec vite build"]) {
       expect((workflow.jobs.static.steps as { run?: string }[]).some((step) => step.run === run), run).toBe(false);
     }
@@ -275,19 +293,29 @@ describe("CI concurrency", () => {
     )).toBe(true);
     for (const [name, job] of Object.entries(workflow.jobs) as [string, { needs?: string | string[]; if?: string }][]) {
       if (["static", "gate"].includes(name)) continue;
-      // The one deploy job: after the control-plane checks, on main pushes only. It is
-      // not part of the merge gate.
+      // The one deploy job: after the control-plane checks, on main's pushes and its nightly
+      // run only. It is not part of the merge gate.
       if (name === "deploy-composio-broker") {
         expect(job.needs).toEqual(["control-plane"]);
-        expect(job.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+        expect(job.if).toBe("(github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'");
         expect(workflow.jobs.gate.needs).not.toContain(name);
-        // Without the Cloudflare token the deploy is skipped with a warning, not failed:
-        // every step after the token check waits on it.
+        // Without the Cloudflare token a fork skips the deploy with a warning; this repository
+        // fails, so a deploy that never happens shows. Every step after the check waits on it.
         const [check, ...rest] = job.steps as { id?: string; if?: string; env?: Record<string, string>; run?: string }[];
         expect(check.id).toBe("token");
-        expect(check.env).toEqual({ CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}" });
+        expect(check.env).toEqual({
+          CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}",
+          UPSTREAM: "${{ github.repository == 'milind-soni/OpenMausBot' }}",
+        });
         expect(check.run).toContain("::warning");
+        expect(check.run).toMatch(/elif \[ "\$UPSTREAM" = "true" \]; then\n\s*echo "::error[^\n]*\n\s*exit 1\n/);
         for (const step of rest) expect(step.if).toBe("steps.token.outputs.present == 'true'");
+        // The deploy stops while a database migration is unapplied, and names the commit it deploys.
+        const migrations = rest.findIndex((step) => step.run?.includes("d1 migrations list openmausbot-composio --remote"));
+        const deployStep = rest.find((step) => (step as { uses?: string }).uses?.startsWith("cloudflare/wrangler-action@")) as { with?: Record<string, string> } | undefined;
+        expect(migrations).toBeGreaterThan(-1);
+        expect(migrations).toBeLessThan(rest.indexOf(deployStep as never));
+        expect(deployStep?.with?.command).toContain('--message "main ${{ github.sha }}');
         // The broker is typechecked and tested in the same checkout it deploys.
         const runs = rest.map((step) => step.run);
         const deploy = rest.findIndex((step) => (step as { uses?: string }).uses?.startsWith("cloudflare/wrangler-action@"));
@@ -306,10 +334,19 @@ describe("CI concurrency", () => {
   });
 
   it("pins every external action to a full commit SHA", () => {
-    const uses = (Object.values(workflow.jobs) as { steps?: { uses?: string }[] }[])
-      .flatMap((job) => job.steps ?? []).flatMap((step) => (step.uses && !step.uses.startsWith("./") ? [step.uses] : []));
-    expect(uses.length).toBeGreaterThan(0);
-    for (const action of uses) expect(action).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+    const directory = new URL("../.github/workflows/", import.meta.url);
+    const files = readdirSync(directory).filter((file) => /\.ya?ml$/.test(file));
+    expect(files.length).toBeGreaterThan(0);
+    let pinned = 0;
+    for (const file of files) {
+      const jobs = (parse(readFileSync(new URL(file, directory), "utf8")).jobs ?? {}) as Record<string, { steps?: { uses?: string }[] }>;
+      for (const step of Object.values(jobs).flatMap((job) => job.steps ?? [])) {
+        if (!step.uses || step.uses.startsWith("./")) continue;
+        expect(step.uses, `${file}: ${step.uses}`).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
+        pinned += 1;
+      }
+    }
+    expect(pinned).toBeGreaterThan(100);
   });
 
   it("keeps the redundant Windows workflow available only for manual debugging", () => {

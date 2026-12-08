@@ -10,8 +10,8 @@ import { browserMatesOf } from "./browser-mates.ts";
 export { browserMatesOf };
 
 /** Where a login came from: the sign-in card's Save, Settings, or the person's
- * 1Password or Bitwarden vault (read-only here). */
-export type LoginSource = "card" | "settings" | "1password" | "bitwarden";
+ * 1Password, Bitwarden or Bitwarden Secrets Manager (read-only here). */
+export type LoginSource = "card" | "settings" | "1password" | "bitwarden" | "bitwarden-secrets";
 
 /** Which bots may use a login: every bot, or the ones named. */
 export type LoginBots = "all" | string[];
@@ -70,6 +70,18 @@ export interface OnePasswordStatus {
   error?: string;
 }
 
+/** Why a pasted 1Password key was not accepted, as a fixed class the app words in the person's language. */
+export type OnePasswordKeyProblem = "empty" | "wrong-kind" | "incomplete" | "refused" | "no-vaults" | "rate-limited" | "cant-connect" | "unavailable" | "unreadable";
+
+/** What is wrong with a pasted key before 1Password is asked: nothing typed, a break in the middle, or a key that is
+ * not a service account's (those start with ops_). Null for one worth asking 1Password about. */
+export function onePasswordKeyShape(key: string): Extract<OnePasswordKeyProblem, "empty" | "incomplete" | "wrong-kind"> | null {
+  const text = key.trim();
+  if (!text) return "empty";
+  if (!text.startsWith("ops_")) return "wrong-kind";
+  return /\s/u.test(text) || text.length > 8192 ? "incomplete" : null;
+}
+
 /** Bitwarden, connected through its command line tool with an account's API key and master password, none of which
  * leaves the server. `server`: the Bitwarden server's host; `account`: the address the account signs in with. */
 export interface BitwardenStatus {
@@ -88,6 +100,23 @@ export interface BitwardenCredentials {
   clientId: string;
   clientSecret: string;
   password: string;
+}
+
+/** Bitwarden Secrets Manager, connected with a machine account's access token, which never leaves the server.
+ * `server`: the Bitwarden server's host. */
+export interface BitwardenSecretsStatus {
+  connected: boolean;
+  server?: string;
+  /** How many logins and secrets it lists. */
+  items?: number;
+  error?: string;
+}
+
+/** What an admin connects Bitwarden Secrets Manager with: the server's https address and a machine account's access
+ * token. Sent once, kept sealed on the server, never sent back. */
+export interface BitwardenSecretsCredentials {
+  serverUrl: string;
+  accessToken: string;
 }
 
 /** The Bitwarden servers an admin picks from; anything else is a self-hosted (or Vaultwarden) address. */

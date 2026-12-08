@@ -10,6 +10,7 @@ import type { LoginRouteDeps } from "./routes/logins.ts";
 import { savedSecretsPrompt } from "./system-prompt.ts";
 import { findLinkedSecret, linkedCandidates, linkedSecretNames, linkedSecrets, linkedSites, readLinkedSecret, type LinkedSecretUse, type VaultProvider } from "./vault/providers.ts";
 import type { BitwardenLogins } from "./host/bitwarden-vault.ts";
+import type { BitwardenSecrets } from "./host/bitwarden-secrets.ts";
 
 const linkedItemId = (secretId: string, field: string | undefined) => `linked-${createHash("sha256").update(`${secretId}\0${field ?? ""}`).digest("hex").slice(0, 32)}`;
 
@@ -60,19 +61,21 @@ export class BotLogins {
   readonly store: VaultStore;
   readonly onePassword: OnePasswordLogins;
   readonly bitwarden: BitwardenLogins | null;
+  readonly bitwardenSecrets: BitwardenSecrets | null;
   readonly providers: readonly VaultProvider[];
   private readonly bots: () => ReadonlyArray<{ id: string; browserProfile?: string | null }>;
-  private readonly hold: (value: string) => void;
+  /** Masks a linked value in the text of the bots the item is kept to. */
+  private readonly hold: (value: string, bots: LoginBots) => void;
   /** Secrets a reference named, which the list may not show by name: `linkedById` finds them again by the id they got. */
   private readonly referenced = new Map<string, LinkedSecretUse>();
 
-  /** `hold` masks a value read from a linked manager wherever text crosses to a bot or a transcript. */
   constructor(store: VaultStore, onePassword: OnePasswordLogins, bots: () => ReadonlyArray<{ id: string; browserProfile?: string | null }> = () => [],
-    hold: (value: string) => void = () => {}, bitwarden: BitwardenLogins | null = null) {
+    hold: (value: string, bots: LoginBots) => void = () => {}, bitwarden: BitwardenLogins | null = null, bitwardenSecrets: BitwardenSecrets | null = null) {
     this.store = store;
     this.onePassword = onePassword;
     this.bitwarden = bitwarden;
-    this.providers = bitwarden ? [onePassword, bitwarden] : [onePassword];
+    this.bitwardenSecrets = bitwardenSecrets;
+    this.providers = [onePassword, ...(bitwarden ? [bitwarden] : []), ...(bitwardenSecrets ? [bitwardenSecrets] : [])];
     this.bots = bots;
     this.hold = hold;
   }
@@ -106,9 +109,10 @@ export class BotLogins {
     return [
       ...this.store.usableFor(pageHost, bots).map((login): FillCandidate => ({
         id: login.id, site: login.site, hosts: login.hosts, exactHost: login.exactHost, username: login.username, source: login.source,
+        bots: login.bots, botId,
         secrets: async () => ({ password: login.password, totp: login.totp ?? null }),
       })),
-      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots)),
+      ...this.providers.flatMap((provider) => linkedCandidates(provider, pageHost, bots).map((candidate) => ({ ...candidate, botId }))),
     ];
   }
 
@@ -139,7 +143,7 @@ export class BotLogins {
     const use = findLinkedSecret(this.providers, name, botId);
     if (!use) return null;
     const value = await readLinkedSecret(use);
-    this.hold(value);
+    this.hold(value, use.secret.bots);
     const id = linkedItemId(use.secret.id, use.field);
     this.referenced.set(id, use);
     return { id, name: use.field ? `${use.secret.name} ${use.field}` : use.secret.name, value };
@@ -148,14 +152,14 @@ export class BotLogins {
   /** The linked secret `linkedSecret` gave this id: who may use it, and its value read from the manager when asked. */
   linkedById(id: string): { bots: LoginBots; read(): Promise<string> } | null {
     const referenced = this.referenced.get(id);
-    if (referenced) return { bots: referenced.secret.bots, read: async () => { const value = await readLinkedSecret(referenced); this.hold(value); return value; } };
+    if (referenced) return { bots: referenced.secret.bots, read: async () => { const value = await readLinkedSecret(referenced); this.hold(value, referenced.secret.bots); return value; } };
     for (const provider of this.providers) {
       for (const secret of linkedSecrets(provider)) {
         const name = linkedSecretNames(secret).find(({ field }) => linkedItemId(secret.id, field) === id);
         if (!name) continue;
         return { bots: secret.bots, read: async () => {
           const value = await readLinkedSecret({ provider, secret, ...(name.field ? { field: name.field } : {}) });
-          this.hold(value);
+          this.hold(value, secret.bots);
           return value;
         } };
       }
@@ -183,6 +187,7 @@ export class BotLogins {
           this.store.setOnePasswordToken(token);
           return status;
         },
+        reach: (token) => this.onePassword.reach(token),
         refresh: () => this.onePassword.refresh(),
         disconnect: () => {
           this.store.setOnePasswordToken(null);
@@ -207,6 +212,7 @@ export class BotLogins {
         setItemGrants: (grants, keep) => this.store.setOnePasswordItemGrants(keep ? { ...this.store.onePasswordItemGrants(), ...grants } : grants),
       },
       bitwarden: this.bitwarden ? bitwardenRoutes(this.store, this.bitwarden) : undefined,
+      bitwardenSecrets: this.bitwardenSecrets ? bitwardenSecretsRoutes(this.store, this.bitwardenSecrets) : undefined,
     };
   }
 }
@@ -226,6 +232,21 @@ function bitwardenRoutes(store: VaultStore, bitwarden: BitwardenLogins): NonNull
       store.setBitwardenCredentials(null);
       await bitwarden.disconnect();
       return bitwarden.status();
+    },
+  };
+}
+
+/** Connecting checks the token first and keeps it only once Bitwarden accepted it. */
+function bitwardenSecretsRoutes(store: VaultStore, secrets: BitwardenSecrets): NonNullable<LoginRouteDeps["bitwardenSecrets"]> {
+  return {
+    status: () => secrets.status(),
+    list: () => { void secrets.fresh(); return secrets.items().flatMap(({ kind, ...item }) => (kind === "login" ? [item as LoginSummary] : [])); },
+    connect: (credentials) => secrets.connect(credentials, () => store.setBitwardenSecretsCredentials(credentials)),
+    refresh: () => secrets.refresh(),
+    disconnect: () => {
+      store.setBitwardenSecretsCredentials(null);
+      secrets.clear();
+      return secrets.status();
     },
   };
 }

@@ -12,6 +12,7 @@ import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../loca
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { LiveSwitchRefused } from "./driver-hooks.ts";
 import { grokLoginCheck } from "./grok-sign-in.ts";
+import { grokToolImages } from "./grok-media.ts";
 import { closeEndsBackgroundWork } from "./background-work.ts";
 import { readGrokFollowUp } from "./grok-follow-up.ts";
 import { GROK_CANCEL_META, GROK_INITIALIZE_META, GROK_PROMPT_COMPLETION, grokPromptOutcome, grokReportedFailure } from "./grok-signals.ts";
@@ -19,6 +20,7 @@ import type { AcpPromptSteer } from "./steer.ts";
 import { bundledEngineCatalog } from "../../model-manifest/bundled.ts";
 import { currentEngineCatalog } from "../../model-manifest/manifest.ts";
 import { ENGINE_MODEL_ID } from "../../model-manifest/schema.ts";
+import { REMOTE_MCP_STARTUP_MS } from "../../mcp-http.ts";
 import type { AcpQuestionRequest } from "./question-requests.ts";
 import { allowsTool, canUseMcpServer, narrowsNativeTools, parseToolScope } from "../../../shared/tool-scope.ts";
 import { OWN_APPS_SERVER } from "../../../shared/own-apps.ts";
@@ -270,6 +272,10 @@ interface GrokScopeProfile {
   [key: string]: unknown;
 }
 
+/** grok-build 1.0.45 `resolve_image_gen` / `resolve_image_edit` / `resolve_video_gen`: an environment switch outranks
+ * config.toml and the account's remote defaults, only an operator requirement outranks it. */
+export const GROK_MEDIA_TOOLS_OFF = { GROK_IMAGE_GEN: "false", GROK_IMAGE_EDIT: "false", GROK_VIDEO_GEN: "false" } as const;
+
 // Original names in the official 1.0.41 default registry, never owner strings.
 const GROK_NATIVE_TOOLS = [
   ["read_file", "GrokBuild:read_file"], ["search_replace", "GrokBuild:search_replace"], ["write", "OpenCode:write"],
@@ -497,14 +503,14 @@ export function grokPermissionRequest(params: Record<string, any>): Record<strin
   };
 }
 
-const support: AcpSupport = {
+export const GROK_SUPPORT: AcpSupport = {
   driverKind: "grokAgent",
   questionRequests: {
     "_x.ai/ask_user_question": GROK_ASK_USER_QUESTION,
     "x.ai/ask_user_question": GROK_ASK_USER_QUESTION,
   },
   askTool: "ask_user_question",
-  displayName: "Grok",
+  displayName: "Grok (SuperGrok)",
   images: true,
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
   get models() { return currentEngineCatalog("grok"); },
@@ -514,7 +520,7 @@ const support: AcpSupport = {
   defaultCli: "grok",
   nativeSource: "grok.acp",
   ownMcpOverHttp: "advertised",
-  loginNote: "Grok is not signed in to your grok.com account — choose Sign in to Grok in engine setup",
+  loginNote: "Grok (SuperGrok) is not signed in to your grok.com account — choose Sign in to Grok in engine setup",
 
   // No Windows one-liner: the installer is a POSIX shell script.
   install: {
@@ -552,7 +558,11 @@ const support: AcpSupport = {
     ...(turn.effort ? ["--reasoning-effort", turn.effort] : []),
     "stdio",
   ],
-  spawnContractArgs: (config, turn) => grokContractArgs(support.spawnArgs(config, turn), turn),
+  oneShotModel: (model, env) => {
+    const resolved = ensureGrokInjectSlug(model, env);
+    return resolved !== "default" && SLUG.test(resolved) ? resolved : undefined;
+  },
+  spawnContractArgs: (config, turn) => grokContractArgs(GROK_SUPPORT.spawnArgs(config, turn), turn),
   loadReplayQuietMs: (turn) => narrowsNativeTools(turn.toolScope) ? undefined : GROK_LOAD_REPLAY_QUIET_MS,
   permissionRequest: grokPermissionRequest,
 
@@ -574,7 +584,9 @@ const support: AcpSupport = {
         ...(turn.integrations?.data ? ["data"] : []), ...(turn.integrations?.email ? ["email"] : []), ...(turn.integrations?.device ? ["device"] : []),
         ...Object.keys(turn.integrations?.custom ?? {}),
       ].filter((name) => canUseMcpServer(turn.toolScope, name)));
-      const deadline = Date.now() + 10_000;
+      // Grok bounds a server that never comes up with its own startup_timeout_sec; this only bounds the confirmation, no
+      // shorter than the wait a remote MCP server gets elsewhere.
+      const deadline = Date.now() + REMOTE_MCP_STARTUP_MS;
       for (;;) {
         const reply = await request("_x.ai/mcp/list", { sessionId, cache: true }, 10_000);
         const catalog = reply?.result;
@@ -621,12 +633,15 @@ const support: AcpSupport = {
     }
   },
 
+  toolMedia: (update, { env }) => grokToolImages(update, [join(grokHome(env), "sessions")]),
+
   // A leaked API key silently flips the grok.com subscription to pay-as-you-go.
   transformEnv: (env) => {
     delete env.XAI_API_KEY;
   },
-  applyTurnEnv: (env, { toolScope }) => {
+  applyTurnEnv: (env, { toolScope, noEngineImages }) => {
     ensureGrokSteer(env);
+    if (noEngineImages) Object.assign(env, GROK_MEDIA_TOOLS_OFF);
     if (toolScope !== undefined) {
       // These env switches outrank account defaults in the verified runtime.
       env.GROK_MANAGED_MCPS_ENABLED = "false";
@@ -649,4 +664,4 @@ const support: AcpSupport = {
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),
 };
 
-export const GrokAgentDriver = createAcpDriver(support);
+export const GrokAgentDriver = createAcpDriver(GROK_SUPPORT);

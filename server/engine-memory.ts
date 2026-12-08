@@ -19,10 +19,14 @@ const PAGE_BYTES = 4096;
 /** What one engine and its MCP servers take until one has been measured here: `opencode acp` 1.19.3 measured 361 MB on a
  * Cloud home before its first prompt and 623 MB with six stdio MCP servers, and about 466 MB while working. */
 export const ENGINE_DEFAULT_BYTES = 700 * MB;
-const ENGINE_MIN_BYTES = 300 * MB, ENGINE_MAX_BYTES = 1500 * MB;
+const ENGINE_MIN_BYTES = 300 * MB;
+/** The most admission plans for one engine, however large the ones measured here. */
+export const ENGINE_MAX_BYTES = 1500 * MB;
 /** One more session in a running shared process: OpenCode 1.19.3 grew about 110 MB a session with three stdio MCP
  * servers after a prompt; more MCP servers cost more. */
 export const SESSION_BYTES = 200 * MB;
+/** Memory the server, Chrome and the page cache keep: below it a machine without swap starts to thrash. */
+export const memoryFloor = (totalBytes: number): number => Math.max(320 * MB, totalBytes * 0.1);
 /** One bot's browser (agent-browser's daemon and its Chrome) on a page or two: 270 to 390 MB per bot on an 8 GB Cloud home,
  * 2026-10-21. It runs outside the engine's process group, so an engine's measured size never includes it. */
 export const BROWSER_BYTES = 400 * MB;
@@ -50,8 +54,8 @@ const THRASH_PERCENT = 40;
 const BUSY_STOP_GAP_MS = 2 * RELIEF_COOLDOWN_MS;
 const MINUTE_MS = 60_000, DAY_MINUTES = 24 * 60;
 /** Engines that run each thread's turns in processes of their own. */
-export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "grokAgent", "geminiAgent", "kimiAgent",
-  "droidAgent", "cursorAgent", "qwenAgent", "hermesAgent", "clineAgent", "copilotAgent", "commandCodeAgent", "kiroAgent", "devinAgent", "customAcp", "piAgent", "ompAgent", "mistralVibeAgent", "antigravityAgent"]);
+export const ENGINE_PROCESS_KINDS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencodeGo", "grokBuild", "grokAgent", "geminiAgent", "kimiAgent",
+  "droidAgent", "qwenAgent", "hermesAgent", "clineAgent", "copilotAgent", "commandCodeAgent", "minimaxCodeAgent", "kiroAgent", "devinAgent", "customAcp", "piAgent", "ompAgent", "mistralVibeAgent", "antigravityAgent"]);
 
 /** Chat-runtime engines (openai-chat.ts) have no process of their own, but each turn starts its MCP servers, each a Node process. */
 export const CHAT_RUNTIME_KINDS: ReadonlySet<string> = new Set(["openai-compat", "cerebras", "greenference", "grok", "groq", "meta", "minimax", "mistral", "modelgo"]);
@@ -149,15 +153,21 @@ export const memoryStallText = (cause: string, count: number) => `${cause}. This
 /** The last day's memory pressure on a Cloud home: tasks that had to wait for memory and how long they waited in all (a wait
  * still going included), turns stopped for memory, processes the kernel stopped, and minutes the machine stalled on it. */
 export interface RoomReport { waits: number; waitMs: number; stopped: number; killed: number; stallMinutes: number }
+/** The same counts since this process started (no wait time): the Admin keeps each hour's increase (its Cloud history), which
+ * the rolling day can't give. A restart starts them again; the Admin tells by the report's `bootedAt`. */
+export type BootPressure = Omit<RoomReport, "waitMs">;
 type PressureKind = "waits" | "waitMs" | "stopped" | "killed" | "stalled";
 
-/** Counts by minute over the last day. */
+/** Counts by minute over the last day, and since start. */
 export class PressureLedger {
   private readonly minutes = new Map<number, Record<PressureKind, number>>();
+  private readonly sinceStart: BootPressure = { waits: 0, stopped: 0, killed: 0, stallMinutes: 0 };
 
   note(at: number, kind: PressureKind, amount = 1): void {
     const minute = Math.floor(at / MINUTE_MS);
     const slot = this.minutes.get(minute) ?? { waits: 0, waitMs: 0, stopped: 0, killed: 0, stalled: 0 };
+    if (kind === "stalled") { if (!slot.stalled) this.sinceStart.stallMinutes += 1; }
+    else if (kind !== "waitMs") this.sinceStart[kind] += amount;
     slot[kind] = kind === "stalled" ? 1 : slot[kind] + amount;
     this.minutes.set(minute, slot);
     for (const key of this.minutes.keys()) if (key <= minute - DAY_MINUTES) this.minutes.delete(key);
@@ -174,6 +184,9 @@ export class PressureLedger {
     for (const start of waiting) report.waitMs += Math.max(0, at - start);
     return report;
   }
+
+  /** Counts since start: never fall, so the Admin can take each read's increase. */
+  boot(): BootPressure { return { ...this.sinceStart }; }
 }
 
 /** The bots' browsers, which start during a turn rather than with its engine. */
@@ -598,6 +611,8 @@ export class EngineMemory {
 
   /** The last day's memory pressure, for the Admin's health check (cloud-health.ts): times only, never what ran. */
   dayPressure(): RoomReport { return this.ledger.read(this.now(), this.waitingSince.values()); }
+  /** The last day's pressure and the counts since start (`boot`), as the health report carries them. */
+  roomReport(): RoomReport & { boot: BootPressure } { return { ...this.dayPressure(), boot: this.ledger.boot() }; }
 
   /** Every couple of seconds while an engine or a bot's browser runs: notes short memory against the running turns, and
    * makes room before the machine runs out: an idle engine first (and, thrashing, the unused browsers with it), then the
@@ -685,6 +700,29 @@ export class EngineMemory {
     return memory !== null && this.free(memory) < this.floor(memory);
   }
 
+  /** Memory available, not counting swap, is under relief's floor (`times` the floor, where given): a browser over its hard
+   * line then closes whatever holds it (browser/memory-ceiling.ts). False where memory can't be read. */
+  memoryShort(times = 1): boolean {
+    const memory = this.read();
+    return memory !== null && memory.availableBytes < this.floor(memory) * times;
+  }
+
+  /** The browser this thread's turn holds was closed for memory, whatever held it (browser/memory-ceiling.ts): the engine
+   * running that turn is stopped as relief stops one, and the turn ends with the line that the browser was closed. False
+   * when no engine here runs that turn. */
+  stopForBrowser(threadId: string): boolean {
+    const engine = [...this.engines.values()].find((candidate) => this.working(candidate).includes(threadId));
+    if (!engine) return false;
+    if (engine.stopping) return true;
+    const stopped = this.working(engine);
+    // A driver that carries other conversations stops them too; only this one's line says its browser was the cause.
+    this.noteStops(stopped, () => this.busy(), false, threadId);
+    this.noteRoomStopped(engine);
+    this.lastRelief = this.now();
+    void this.stop(engine, "relief").then(() => this.closeBrowsers(stopped));
+    return true;
+  }
+
   /** Stops the engine idle longest, if any: what a browser that has no room to open asks before it is refused. */
   async reclaimIdle(): Promise<boolean> {
     const idle = this.enabled ? this.idle() : null;
@@ -696,8 +734,7 @@ export class EngineMemory {
   /** Runs on every tick (every couple of seconds while engines run): the idle policy closes what it kept too long. */
   useIdleSweep(sweep: () => void): void { this.idleSweep = sweep; }
 
-  /** Memory the server, Chrome and the page cache keep: below it a machine without swap starts to thrash. */
-  private floor(memory: HostMemory): number { return Math.max(320 * MB, memory.totalBytes * 0.1); }
+  private floor(memory: HostMemory): number { return memoryFloor(memory.totalBytes); }
 
   private free(memory: HostMemory): number { return memory.availableBytes + memory.swapFreeBytes / 2; }
 
@@ -800,10 +837,10 @@ export class EngineMemory {
   }
 
   /** These threads' turns were stopped for memory, with how many tasks ran then: each says whether its browser was closed. */
-  private noteStops(threadIds: string[], count: (threadId: string) => number, only = false): void {
+  private noteStops(threadIds: string[], count: (threadId: string) => number, only = false, browserClosed?: string): void {
     for (const threadId of threadIds) {
       if (!this.stops.has(threadId)) this.ledger.note(this.now(), "stopped");
-      this.stops.set(threadId, { count: count(threadId), browser: this.browsers?.running(threadId) === true, ...(only ? { only: true as const } : {}) });
+      this.stops.set(threadId, { count: count(threadId), browser: threadId === browserClosed || this.browsers?.running(threadId) === true, ...(only ? { only: true as const } : {}) });
     }
   }
 
@@ -847,16 +884,17 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
   if (!memory.enabled || !(ENGINE_PROCESS_KINDS.has(instance.driverKind) || CHAT_RUNTIME_KINDS.has(instance.driverKind))) return instance;
   const adapter = instance.adapter;
   const listeners = new Set<RuntimeEventListener>();
-  const waiting = new Map<string, AbortController>();
+  type Owner = { turnId?: string; controller?: AbortController; terminal: boolean };
+  const owners = new Map<string, Owner>();
   const tasks = engineTasks(instance.driverKind);
   const explained = new Set<string>();
   const event = (threadId: string, fields: Record<string, unknown>) =>
     ({ eventId: newEventId(), provider: instance.driverKind, threadId, createdAt: new Date().toISOString(), ...fields }) as RuntimeEvent;
-  adapter.onEvent((item) => {
-    if (item.type !== "turn.completed") return;
-    // Once every listener has seen this event: they read the stop while it is delivered.
-    queueMicrotask(() => { explained.delete(item.threadId); memory.turnEnded(item.threadId); });
-  });
+  const finish = (threadId: string, owner: Owner | undefined) => {
+    if (owners.get(threadId) !== owner) return;
+    owner?.controller?.abort(); owners.delete(threadId);
+    explained.delete(threadId); memory.turnEnded(threadId);
+  };
   const present = (item: RuntimeEvent): RuntimeEvent[] => {
     const stopped = memory.stopFailure(item.threadId, item.type === "runtime.error" ? item.message.slice(0, 200) : undefined,
       item.type === "turn.completed" && item.stopReason === "interrupted");
@@ -871,57 +909,70 @@ export function withEngineMemory(instance: ProviderInstance, memory: EngineMemor
     }
     return [item];
   };
+  adapter.onEvent((item) => {
+    const owner = owners.get(item.threadId);
+    if (item.type === "turn.started" && owner && owner.turnId === undefined) owner.turnId = item.turnId;
+    const shown = present(item);
+    if (item.type === "turn.completed" && (owner?.turnId === undefined || item.turnId === undefined || owner.turnId === item.turnId)) {
+      if (owner) { owner.terminal = true; owner.controller?.abort(); }
+      queueMicrotask(() => finish(item.threadId, owner));
+    }
+    for (const listener of listeners) for (const output of shown) listener(output);
+  });
   (instance as { adapter: ProviderAdapter }).adapter = {
     ...adapter,
     // Admission counts the engines turns start: none starts ahead of one here.
     prestart: undefined,
     onEvent: (listener) => {
       listeners.add(listener);
-      const off = adapter.onEvent((item) => { for (const shown of present(item)) listener(shown); });
-      return () => { listeners.delete(listener); off(); };
+      return () => { listeners.delete(listener); };
     },
     sendTurn: async (input) => {
       const { threadId } = input;
+      const previous = owners.get(threadId);
+      // A newer turn takes the thread over: an end the wrapper missed must never hold it, and the driver refuses a real overlap.
+      if (previous) finish(threadId, previous);
+      const owner: Owner = { terminal: false }; owners.set(threadId, owner);
+      const current = () => owners.get(threadId) === owner && !owner.terminal;
+      const cancelled = () => new TurnNotStartedError(owner.turnId ?? newId(), "stopped while waiting for memory");
       const admit = async (start: "process" | "session" | "turn", joining?: number) => {
+        if (!current()) throw cancelled();
         const controller = new AbortController();
-        waiting.get(threadId)?.abort();
-        waiting.set(threadId, controller);
+        owner.controller?.abort(); owner.controller = controller;
         try {
           const admitted = await memory.admit(threadId, controller.signal, (message) => {
             for (const listener of listeners) listener(event(threadId, { type: "runtime.notice", message }));
           }, start, joining, tasks);
-          if (!admitted) throw new TurnNotStartedError(newId(), "stopped while waiting for memory");
+          if (!admitted || !current()) throw cancelled();
         } finally {
-          if (waiting.get(threadId) === controller) waiting.delete(threadId);
+          if (owner.controller === controller) delete owner.controller;
         }
       };
-      const driverAdmits = adapter.capabilities.engineAdmission === true, limited = memory.limited();
-      if (limited) await admit("turn");
+      const driverAdmits = adapter.capabilities.engineAdmission === true;
       try {
+        if (memory.limited()) await admit("turn");
         if (!driverAdmits && !memory.hasEngine(threadId)) await admit("process");
-      } catch (error) {
-        if (limited) memory.turnEnded(threadId);
-        throw error;
-      }
-      memory.turnStarted(threadId);
-      if (SESSION_KINDS.has(instance.driverKind) || driverAdmits) memory.expectFrame(threadId);
-      try {
-        return await memory.within(threadId, () => adapter.sendTurn(driverAdmits ? { ...input, engineAdmission: admit } : input));
+        memory.turnStarted(threadId);
+        if (SESSION_KINDS.has(instance.driverKind) || driverAdmits) memory.expectFrame(threadId);
+        const result = await memory.within(threadId, () => adapter.sendTurn(driverAdmits ? { ...input, engineAdmission: admit } : input));
+        if (current()) owner.turnId ??= result.turnId;
+        return result;
       } catch (error) {
         // A start the server had no room for names that, never the engine's own words: no backup AI is tried for it. A refusal
         // that names its own cause (a usage limit, a sign-in) stays what it is.
         if (error instanceof TurnNotStartedError && !(error instanceof TurnUsageLimitRefusedError || error instanceof TurnAuthenticationRefusedError)
           && memory.stoppedForRoom(threadId) && !namesOwnCause(error.message)) error.message = memory.stopFailure(threadId)?.message ?? error.message;
-        memory.turnEnded(threadId);
+        finish(threadId, owner);
         throw error;
       }
     },
     interruptTurn: async (threadId, turnId) => {
-      waiting.get(threadId)?.abort();
+      const owner = owners.get(threadId);
+      if (owner && (turnId === undefined || owner.turnId === undefined || owner.turnId === turnId)) owner.controller?.abort();
       return adapter.interruptTurn(threadId, turnId);
     },
     stopAll: async () => {
-      for (const controller of waiting.values()) controller.abort();
+      for (const owner of owners.values()) owner.controller?.abort();
       return adapter.stopAll();
     },
   };

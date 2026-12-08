@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,7 +37,9 @@ import {
   type CommandRunner,
   type LocalVmTarget,
   autoLocalVmAttachable,
+  dockerWorkspaceMountIsSafe,
 } from "./container-computer.ts";
+import { engineHostPath } from "./container-host-path.ts";
 import { DESKTOP_FLAGS_LABEL, DESKTOP_FLAGS_VERSION, dockerSecurityIsHardened, podmanSecurityIsHardened } from "./container-isolation.ts";
 import { PIDS_LIMIT } from "./container-limits.ts";
 
@@ -75,7 +77,7 @@ it("recognizes only a durable VM workspace directory as prior provisioning evide
 
 const driverExec =
   `docker exec -u cua -e HOME=/home/cua -e DISPLAY=:1 -e CUA_DRIVER_INSTALL_CHANNEL=python_package ` +
-  `-e CUA_DRIVER_RS_TELEMETRY_ENABLED=0 ${CONTAINER} ${CUA_EXECUTABLE}`;
+  `-e CUA_DRIVER_RS_TELEMETRY_ENABLED=false -e CUA_DRIVER_RS_UPDATE_CHECK=false ${CONTAINER} ${CUA_EXECUTABLE}`;
 const versionProbe = `${driverExec} --version`;
 const statusProbe = `${driverExec} status --socket ${CUA_SOCKET}`;
 const healthProbe = `${driverExec} call health_report {} --socket ${CUA_SOCKET}`;
@@ -305,6 +307,124 @@ function perBotReadyInspect(botId: string, viewerPort: number, targetLabel?: str
   return JSON.stringify([detail]);
 }
 
+describe("containerRuntimeStatus probe of a hung runtime", () => {
+  const dockerInfo = "docker info --format {{.ServerVersion}}";
+  const dockerOnly = (info: string | Error) => runner({
+    "/usr/bin/which docker": "/usr/local/bin/docker\n",
+    "/usr/bin/which podman": new Error("missing"),
+    [dockerInfo]: info,
+  });
+  const infoCalls = (calls: string[]) => calls.filter((call) => call === dockerInfo).length;
+
+  it.each([
+    ["killed", Object.assign(new Error("timeout"), { killed: true })],
+    ["ETIMEDOUT", Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })],
+  ])("remembers a %s info check for 30 s instead of waiting again", async (_name, timeout) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const fake = dockerOnly(timeout);
+      const down = { runtime: "docker", available: ["docker"], daemonUp: false };
+
+      expect(await containerRuntimeStatus(fake.run, "linux")).toEqual(down);
+      expect(await containerRuntimeStatus(fake.run, "linux")).toEqual(down);
+      expect(infoCalls(fake.calls)).toBe(1);
+
+      vi.advanceTimersByTime(30_001);
+      expect(await containerRuntimeStatus(fake.run, "linux")).toEqual(down);
+      expect(infoCalls(fake.calls)).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks again right away after a fast daemon error", async () => {
+    const fake = dockerOnly(new Error("Cannot connect to the Docker daemon"));
+
+    expect((await containerRuntimeStatus(fake.run, "linux")).daemonUp).toBe(false);
+    expect((await containerRuntimeStatus(fake.run, "linux")).daemonUp).toBe(false);
+    expect(infoCalls(fake.calls)).toBe(2);
+  });
+
+  it("does not cache a healthy check", async () => {
+    const fake = dockerOnly("29.0.0\n");
+
+    expect((await containerRuntimeStatus(fake.run, "linux")).daemonUp).toBe(true);
+    expect((await containerRuntimeStatus(fake.run, "linux")).daemonUp).toBe(true);
+    expect(infoCalls(fake.calls)).toBe(2);
+  });
+
+  it("shares one info check between concurrent callers", async () => {
+    let infos = 0;
+    const run: CommandRunner = async (command, args) => {
+      const key = [command, ...args].join(" ");
+      if (key === "/usr/bin/which docker") return { stdout: "/usr/local/bin/docker\n" };
+      if (key !== dockerInfo) throw new Error("missing");
+      infos += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { stdout: "29.0.0\n" };
+    };
+
+    const both = await Promise.all([containerRuntimeStatus(run, "linux"), containerRuntimeStatus(run, "linux")]);
+
+    expect(both.map((status) => status.daemonUp)).toEqual([true, true]);
+    expect(infos).toBe(1);
+  });
+});
+
+describe("engineHostPath (Podman installer --local-vm)", () => {
+  const map = "/data:/home/maus/.local/share/openmausbot/data";
+
+  it("names a folder under the mapped data folder by its host path", () => {
+    expect(engineHostPath("/data/.openmausbot/vm-homes/abc", map)).toBe("/home/maus/.local/share/openmausbot/data/.openmausbot/vm-homes/abc");
+    expect(engineHostPath("/data", `${map}/`)).toBe("/home/maus/.local/share/openmausbot/data");
+  });
+
+  it("leaves every other path, and every install without a map, as it is", () => {
+    expect(engineHostPath("/database/vm-home", map)).toBe("/database/vm-home");
+    expect(engineHostPath("/srv/vm-home", map)).toBe("/srv/vm-home");
+    expect(engineHostPath("/data/vm-home", undefined)).toBe("/data/vm-home");
+    expect(engineHostPath("/data/vm-home", "")).toBe("/data/vm-home");
+    expect(engineHostPath("/data/vm-home", "data:/host")).toBe("/data/vm-home");
+    expect(engineHostPath("/data/vm-home", "/data:/a:/b")).toBe("/data/vm-home");
+  });
+
+  it("mounts the desktop's folder by its host path when the server runs in the Podman service", () => {
+    vi.stubEnv("OMB_LOCAL_VM_PATH_MAP", map);
+    try {
+      const target = { ...SHARED_LOCAL_VM_TARGET, workspaceDir: "/data/.openmausbot/vm-home" };
+      const args = containerRunArgs("podman", "secret", target);
+      expect(args).toContain("type=bind,source=/home/maus/.local/share/openmausbot/data/.openmausbot/vm-home,target=/home/cua/workspace,relabel=private");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("dockerWorkspaceMountIsSafe", () => {
+  const workspace = "C:\\Users\\light\\.openmausbot\\vm-home";
+  const mount = (Source: string) => [{ Type: "bind", Source, Destination: VM_WORKSPACE_GUEST, RW: true }];
+
+  it.each([
+    "/mnt/c/Users/light/.openmausbot/vm-home",
+    "/mnt/c/Users/light/.openmausbot/vm-home/",
+    "/mnt//c/Users/light//.openmausbot/vm-home",
+    "\\mnt\\C\\Users\\light\\.openmausbot\\vm-home",
+  ])("accepts the WSL translation of a Windows workspace for any runtime: %s", (source) => {
+    expect(dockerWorkspaceMountIsSafe(mount(source), "win32", workspace)).toBe(true);
+  });
+
+  it("still rejects a different folder, other platforms and a non-bind mount", () => {
+    expect(dockerWorkspaceMountIsSafe(mount("/mnt/c/Users/light/other"), "win32", workspace)).toBe(false);
+    expect(dockerWorkspaceMountIsSafe(mount("/mnt/d/Users/light/.openmausbot/vm-home"), "win32", workspace)).toBe(false);
+    expect(dockerWorkspaceMountIsSafe(mount("/mnt/c/Users/light/.openmausbot/vm-home"), "linux", workspace)).toBe(false);
+    expect(dockerWorkspaceMountIsSafe(
+      [{ Type: "volume", Source: "/mnt/c/Users/light/.openmausbot/vm-home", Destination: VM_WORKSPACE_GUEST, RW: true }],
+      "win32",
+      workspace,
+    )).toBe(false);
+  });
+});
+
 describe("containerComputerStatus", () => {
   it("prefers the supported Podman image store when Docker is also healthy on Windows", async () => {
     const fake = runner({
@@ -348,7 +468,7 @@ describe("containerComputerStatus", () => {
     if (caps === "extra-bounding") detail.BoundingCaps.push("CAP_SYS_ADMIN");
     const targetDriverExec =
       `podman exec -u cua -e HOME=/home/cua -e DISPLAY=:1 -e CUA_DRIVER_INSTALL_CHANNEL=python_package ` +
-      `-e CUA_DRIVER_RS_TELEMETRY_ENABLED=0 ${target.containerName} ${CUA_EXECUTABLE}`;
+      `-e CUA_DRIVER_RS_TELEMETRY_ENABLED=false -e CUA_DRIVER_RS_UPDATE_CHECK=false ${target.containerName} ${CUA_EXECUTABLE}`;
     const fake = runner({
       "where.exe podman": "C:\\Program Files\\RedHat\\Podman\\podman.exe\n",
       "where.exe docker": new Error("missing"),
@@ -559,7 +679,7 @@ describe("containerComputerStatus", () => {
     const target = perBotLocalVmTarget("bot-a");
     const targetDriverExec =
       `docker exec -u cua -e HOME=/home/cua -e DISPLAY=:1 -e CUA_DRIVER_INSTALL_CHANNEL=python_package ` +
-      `-e CUA_DRIVER_RS_TELEMETRY_ENABLED=0 ${target.containerName} ${CUA_EXECUTABLE}`;
+      `-e CUA_DRIVER_RS_TELEMETRY_ENABLED=false -e CUA_DRIVER_RS_UPDATE_CHECK=false ${target.containerName} ${CUA_EXECUTABLE}`;
     const fake = runner({
       "/usr/bin/which docker": "docker\n",
       "/usr/bin/which podman": new Error("missing"),
@@ -780,7 +900,7 @@ describe("containerComputerStatus", () => {
       desktop_error: null,
       ready: true,
       problem: null,
-      driver_version: "0.37.0",
+      driver_version: "0.58.1",
     });
     expect(status.viewer_url).toContain("#autoconnect=true&resize=scale&password=secret123");
   });
@@ -946,18 +1066,18 @@ describe("Cua integration", () => {
     expect(connection.env).toEqual({ ELECTRON_RUN_AS_NODE: "1" });
   });
 
-  it("builds an exact, checksum-verified Cua Driver 0.37.0 image", () => {
+  it("builds an exact, checksum-verified Cua Driver 0.58.1 image", () => {
     const dockerfile = managedImageDockerfile();
     expect(BASE_IMAGE).toMatch(/@sha256:[a-f0-9]{64}$/);
     expect(dockerfile).toContain(`FROM ${BASE_IMAGE}`);
-    expect(dockerfile).toContain("cua_driver-0.37.0-py3-none-manylinux_2_31_x86_64.whl");
-    expect(dockerfile).toContain("cua_driver-0.37.0-py3-none-manylinux_2_31_aarch64.whl");
+    expect(dockerfile).toContain("cua_driver-0.58.1-py3-none-manylinux_2_31_x86_64.whl");
+    expect(dockerfile).toContain("cua_driver-0.58.1-py3-none-manylinux_2_31_aarch64.whl");
     expect(dockerfile).not.toContain("/tmp/cua-driver.whl");
     expect(dockerfile).toContain("sha256sum -c -");
     expect(dockerfile).toContain(`install -D -m 0755 "$driver_bin" ${CUA_EXECUTABLE}`);
     expect(dockerfile).toContain(`cua-driver ${CUA_DRIVER_VERSION}`);
     expect(dockerfile).toContain(`serve --socket ${CUA_SOCKET} --permission-mode standard`);
-    expect(dockerfile).toContain("CUA_DRIVER_RS_TELEMETRY_ENABLED=0");
+    expect(dockerfile).toContain("CUA_DRIVER_RS_TELEMETRY_ENABLED=false CUA_DRIVER_RS_UPDATE_CHECK=false");
     // 0.37.0 waits 800 ms after every foreground key, click or scroll for a window it might open, and glides its agent cursor
     // for about 0.6 s before each pixel action; plain logs feed desktop_error.
     expect(dockerfile).toContain(`CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS=200 NO_COLOR=1 ${CUA_EXECUTABLE} serve`);
@@ -966,9 +1086,12 @@ describe("Cua integration", () => {
     expect(dockerfile).toContain("prepare-openmausbot-workspace.sh");
     expect(dockerfile).toContain('if ! chmod 0700 "$workspace"');
     expect(dockerfile).toContain('test -r "$directory" && test -w "$directory" && test -x "$directory"');
-    expect(dockerfile).toContain('migrate_profile "$HOME/.config/google-chrome" google-chrome');
-    expect(dockerfile).toContain('migrate_profile "$HOME/.config/chromium" chromium');
-    expect(dockerfile).toContain('migrate_profile "$HOME/.mozilla" mozilla');
+    expect(dockerfile).toContain('migrate_profile "$HOME/.config/google-chrome" "$profiles/google-chrome"');
+    expect(dockerfile).toContain('migrate_profile "$HOME/.config/chromium" "$profiles/chromium"');
+    expect(dockerfile).toContain('migrate_profile "$HOME/.mozilla" "$profiles/mozilla"');
+    expect(dockerfile).toContain('migrate_profile "$HOME/.local" "$apps/local"');
+    expect(dockerfile).toContain("cp -an");
+    expect(dockerfile).toContain("unmerged-");
     expect(dockerfile).toContain("SingletonLock");
     expect(dockerfile).toContain(`${IMAGE_LAYER_LABEL}="${IMAGE_LAYER_VERSION}"`);
     expect(dockerfile).toContain("did not become ready within 45 seconds");
@@ -982,7 +1105,7 @@ describe("Cua integration", () => {
     expect(dockerfile).toContain("6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2");
     expect(dockerfile).toContain("/usr/local/share/licenses/noto-cjk/OFL.txt");
     expect(dockerfile).toContain("fc-cache -f");
-    expect(IMAGE_LAYER_VERSION).toBe("9");
+    expect(IMAGE_LAYER_VERSION).toBe("10");
   });
 
   it("starts the driver's Chrome without its own sandbox inside the hardened container", () => {
@@ -1202,6 +1325,21 @@ describe("setupCommands", () => {
     expect(command).not.toContain(" -p 6080:6901");
     expect(command).not.toContain("5900");
     expect(command).toContain("VNC_PW=CHANGE_ME");
+  });
+
+  it("maps the Docker host gateway for new Linux desktops", () => {
+    const mapping = "--add-host host.docker.internal:host-gateway";
+    expect(setupCommands("docker", "linux").run).toContain(mapping);
+    const target = perBotLocalVmTarget("bot-a");
+    const args = containerRunArgs("docker", "secret", target, {
+      platform: "linux", resources: { memoryGb: 4, cpus: 2 }, hostUser: null,
+    });
+    expect(args.slice(0, args.indexOf(IMAGE)).join(" ")).toContain(mapping);
+    expect(args).toContain("127.0.0.1::6901");
+    expect(args).not.toContain("--network");
+    for (const [runtime, platform] of [["docker", "darwin"], ["docker", "win32"], ["podman", "linux"], ["container", "darwin"]] as const) {
+      expect(setupCommands(runtime, platform).run).not.toContain(mapping);
+    }
   });
 
   it("offers a start command for a stopped compatible desktop", () => {

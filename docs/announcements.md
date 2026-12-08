@@ -34,6 +34,8 @@ analytics on, the app counts the card (see [Counting](#counting)).
 
 Older versions of the app know nothing of this file and never download it.
 
+In **Settings → Features**, turn off **Promotional messages** for a workspace to hide sponsored cards and built-in upgrade offers. Product news, tips, release notes and account notices remain available. Self-hosted workspaces can set `features.promotions` to `false` in `config.json`.
+
 ## Publishing a card
 
 1. Edit `announcements/announcements.json` on a branch: add a card to `cards` (the first card in the list that is for a
@@ -118,8 +120,8 @@ shows it again to everyone.
 
 **Text** is plain text: either one string (English), or one per language with English among them:
 `{ "en": "Hello", "de": "Hallo", "pt-br": "Olá" }`. The app shows the person's language, else its language without the
-region, else English. Languages: `en`, `de`, `es`, `fr`, `hi`, `ja`, `pt-br`, `zh`, `zh-tw`, `uk`, `vi`, `tr`, `pl`, `ru`,
-`it`, `ko`. Nothing is read as markup: `<b>` shows as `<b>`, and there is no bold or link inside the body. Control
+region, else English. Languages: `en`, `de`, `es`, `fr`, `hi`, `id`, `ja`, `pt-br`, `zh`, `zh-tw`, `uk`, `vi`, `tr`, `pl`,
+`ru`, `it`, `ko`, `th`, `fa`. Nothing is read as markup: `<b>` shows as `<b>`, and there is no bold or link inside the body. Control
 characters and characters that reorder or hide text are refused.
 
 **An action** is exactly one of:
@@ -128,7 +130,7 @@ characters and characters that reorder or hide text are refused.
   nothing added to the address. Put any campaign parameters in the address yourself.
 - `{ "open": "<place>" }`: opens one of the app's own places: `api_keys` (Settings → API keys), `ai_engines` (Settings →
   AI engines), `connected_apps` (Connected apps), `new_bot` (makes a new bot, as the sidebar's New bot does) or `my_cloud`
-  (Settings → MausBot Cloud). `api_keys`, `ai_engines` and `new_bot` change a place's settings, so a card with one of them
+  (Settings → Plan & billing, or Your account without a plan). `api_keys`, `ai_engines` and `new_bot` change a place's settings, so a card with one of them
   is not shown to someone who cannot (a Team Cloud's members).
 
 Anything else makes the card invalid.
@@ -151,21 +153,20 @@ that use it.
 
 ## The rules the app keeps, whatever the file says
 
-- **Once per person per `id`.** The app remembers a card someone closed or used the way it remembers the built-in sponsor card (`MODELGO_OFFER_NOTICE`):
+- **Once per person per `id`.** The app remembers a card someone closed or used the way it remembers What's new (`WHATS_NEW_NOTICE`):
   in the browser, in the desktop app's own record for every page its window shows (My Cloud's included), and in the
   workspace's record. On a Team Cloud the workspace record is the whole team's, so there it uses only the first two.
 - **One card on screen, through the notice queue.** A remote card comes after everything else in
   `src/lib/notices.ts`'s queue that is due: the Grok Bot move, the What's new popup, the product-updates question, bots
-  in two places, the Cloud trial and account notices, and the built-in sponsor and partner offers; only the GitHub star comes
-  after it. Like the built-in sponsor card it may also follow the launch's first notice in the same launch, once that
-  notice is closed, after the product-updates question and the built-in sponsor card, so it reaches people on their next
-  launch rather than some later one. It never replaces a card still on screen, and never goes ahead of a notice someone
+  in two places, the Cloud trial and account notices, and the built-in partner offers; only the GitHub star comes
+  after it. It may also follow the launch's first notice in the same launch, once that notice is closed, after the
+  product-updates question, so it reaches people on their next launch rather than some later one. It never replaces a card still on screen, and never goes ahead of a notice someone
   has to act on (the Grok Bot move, a trial's notice, the account's card), even one left for a later launch: it waits for
   that launch and follows it there.
 - **At most one remote card a launch**, and **at most one `sponsor` card in any 7 days** per person (counted from the day
   one was shown).
 - **Never** in the launch whose welcome just finished, over MausBot's first-launch card, during a live call, or while a
-  move to My Cloud is under way (the built-in sponsor card's exclusions).
+  move to My Cloud is under way.
 - **Never on a branded build** (`brandStatus().source === "file"`), any kind, as the What's new popup.
 - **Sponsor cards** also skip a desktop whose organization's policy limits the AI providers (company models only, or a
   list of allowed engines), and a Team Cloud's members who are not its owner or an admin
@@ -231,13 +232,15 @@ the list newest first and moves `updatedAt` forward. Read the diff, then merge i
   `src/components/AppNotices.tsx`), then add one entry to `BUILT_IN_ANNOUNCEMENTS` in `src/lib/announcement-history.ts`:
   its notice id, its date, its title and body keys, its mark, whom it is for (`for`, from the same facts as its notice's
   own rules), and either the popup it reopens (`{ modal }`, drawn by `AnnouncementsPage`'s replay) or its buttons
-  (`{ buttons }`: open a page, write an email, open Add a Cloud). Give an offer its `until` to show Ended after it. Its
+  (`{ buttons }`: open a page, open Add a Cloud). Give an offer its `until` to show Ended after it. Its
   date newer than the person's last look is what raises the dot.
 
 ## Turning it off
 
 - **`OMB_DISABLE_ANNOUNCEMENTS=1`** in the server's environment stops the download and every remote card on that server's
-  pages, the bundled ones included, and the release notes with them. For a self-hosted server or an open-source build that should never show them. The
+  pages, the bundled ones included, and the release notes with them. It also stops the hourly ask for the thread-rows
+  switch (`announcements/thread-rows.json`, server/thread-rows/flag.ts), which a server otherwise makes on its own timer
+  while thread rows are on (with `OMB_THREAD_ROWS=off` it is never asked for); that switch can only turn the rows off. For a self-hosted server or an open-source build that should never show them. The
   desktop app's own server inherits the app's environment, so it holds there when the app is started with it set.
 - **No in-app switch governs these cards.** The app has no setting for promotional popups: the product-updates question is
   about email, and the usage-analytics switch only stops the counting. A person closes a card with Not now or the X, and
@@ -255,12 +258,18 @@ Tests never download the live file: `server/testing/setup.ts` and the verificati
 (`scripts/control-omb.ts`, which the renderer previews and UI tests run on) set `OMB_DISABLE_ANNOUNCEMENTS=1`, so their
 pages get no cards whatever `main` holds. The server's tests hand the store a fake fetch.
 
-## Moving the built-in sponsor card into the feed later
+## The built-in sponsor card
 
-The built-in sponsor card (`MODELGO_OFFER_NOTICE`) stays built in. To move it: publish a `sponsor` card with the same
-words, its mark and `MODELGO_URL` as its `open_url`; release a version whose app treats the old seen id as the card's
-(mark `announcement:<id>` seen when `modelgo-offer-2026-11` is), then remove the built-in card. Until every install runs
-that version, older ones keep showing the built-in card.
+The sponsor's offer (`MODELGO_OFFER_NOTICE`, `modelgo-offer-2026-11`) was What's new's last slide in `whats-new-2026-11b`,
+and closing What's new counts it seen; `whats-new-2026-11c` has no sponsor slide, and the offer stays listed in
+Announcements under that id. The card is back on its own as `MODELGO_CARD_NOTICE` (`modelgo-offer-2026-12`), a built-in
+corner card in the notice queue rather than a feed card: a new id, so everyone sees it once more. Its own buttons, its X
+or Escape count it seen, and so does closing What's new `whats-new-2026-12` once its sponsor's slide (after Your own
+server's, for whom the card is) has been on screen; closed before that slide, the card still comes on a later launch. It shows where `modelgoOfferable` allows it, to
+whoever may choose a place's providers (on a Team Cloud, its Owner and Admins, each in their own record), with promotional
+messages on, and never once ModelGo is set up (a saved key or a ready ModelGo provider). Moving it into the feed later
+means a `sponsor` card with the same words, its mark and `MODELGO_URL` as its `open_url`, in a release whose app treats
+`modelgo-offer-2026-12` as that card's seen id.
 
 ## Design notes
 

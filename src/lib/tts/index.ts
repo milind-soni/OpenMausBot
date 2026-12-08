@@ -5,6 +5,7 @@ import { recordBlockTiming, recordPrepared, recordSpeakEnter } from "../voice-la
 import { t, tFromServer } from "@/lib/i18n";
 import { serverErrorText } from "@/lib/server-error";
 import type { ServerErrorBody } from "../../../shared/server-text";
+import { serverFetch } from "../relay-server";
 
 export type SpeechStatus = "idle" | "preparing" | "speaking";
 
@@ -20,6 +21,9 @@ interface SpeakOptions {
   voiceId?: string;
   botId?: string;
   messageId?: string;
+  playbackRate?: number;
+  /** A stream not yet ended has played every block pushed so far. */
+  onDrained?: () => void;
 }
 
 /** One spoken reply, fed block by block: blocks come from the committed
@@ -163,11 +167,16 @@ export class Speaker {
     let chain: Promise<void> = Promise.resolve();
     let closed = false;
     let pushed = false;
+    let outstanding = 0;
     return {
       push: (block) => {
         if (closed || !block || !live()) return;
         pushed = true;
-        chain = chain.then(() => (live() ? this.speakWithLocalSystem(block, opts, live) : undefined));
+        outstanding += 1;
+        chain = chain.then(() => (live() ? this.speakWithLocalSystem(block, opts, live) : undefined)).then(() => {
+          outstanding -= 1;
+          if (!outstanding && !closed && live()) opts.onDrained?.();
+        });
       },
       end: async () => {
         closed = true;
@@ -235,6 +244,7 @@ export class Speaker {
             playedAll = closed;
             break;
           }
+          if (at > 0) opts.onDrained?.();
           await new Promise<void>((resolve) => { wake = resolve; });
           wake = null;
           continue;
@@ -252,7 +262,7 @@ export class Speaker {
           return;
         }
         this.set({ status: "speaking", botId: opts.botId, messageId: opts.messageId, caption: pending[at]! });
-        const played = await this.play(rendered.blob, live, opts.messageId, at);
+        const played = await this.play(rendered.blob, live, opts.messageId, at, opts.playbackRate ?? 1);
         if (!played || !live()) {
           if (live()) this.set({ ...IDLE, error: t("voice.error.clip") });
           controller.abort();
@@ -325,6 +335,7 @@ export class Speaker {
 
     const synth = window.speechSynthesis;
     const utterance = new window.SpeechSynthesisUtterance(value);
+    utterance.rate = opts.playbackRate ?? 1;
     const selected = resolveLocalSystemVoice(remoteSystemVoice(opts.botId));
     if (selected) utterance.voice = selected;
     this.localUtterance = utterance;
@@ -366,8 +377,13 @@ export class Speaker {
     });
   }
 
+  /** Splits text into utterance blocks as a stream's `prepare` does, without taking the speaker. */
+  prepareText(text: string, opts: { voiceId?: string; signal?: AbortSignal } = {}): Promise<string[]> {
+    return localSystemVoiceActive() ? Promise.resolve([text]) : this.prepare(text, opts.voiceId, opts.signal ?? new AbortController().signal);
+  }
+
   private async prepare(text: string, voiceId: string | undefined, signal: AbortSignal): Promise<string[]> {
-    const res = await fetch("/api/tts/prepare", {
+    const res = await serverFetch("/api/tts/prepare", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text, voiceId }),
@@ -382,7 +398,7 @@ export class Speaker {
   }
 
   private async render(text: string, voiceId: string | undefined, signal: AbortSignal): Promise<Blob> {
-    const res = await fetch("/api/tts/speak", {
+    const res = await serverFetch("/api/tts/speak", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ text, voiceId }),
@@ -397,12 +413,14 @@ export class Speaker {
     return res.blob();
   }
 
-  private play(blob: Blob, live: () => boolean, probeMessageId?: string, probeBlock?: number): Promise<boolean> {
+  private play(blob: Blob, live: () => boolean, probeMessageId?: string, probeBlock?: number, playbackRate = 1): Promise<boolean> {
     return new Promise((resolve) => {
       if (!live()) return resolve(false);
       this.teardownAudio();
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
+      audio.playbackRate = playbackRate;
+      audio.preservesPitch = true;
       this.audio = audio;
       this.objectUrl = url;
       let settled = false;

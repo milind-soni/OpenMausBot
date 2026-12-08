@@ -41,6 +41,7 @@ const BUILTIN_LABELS: Record<string, readonly [key: string, label: string]> = {
   Agent: ["activity.tool.ranSubagent", "Ran a subagent"],
   AskUserQuestion: ["activity.tool.askedQuestion", "Asked you a question"],
   TodoWrite: ["activity.tool.updatedTasks", "Updated its task list"],
+  update_plan: ["activity.tool.updatedTasks", "Updated its task list"],
 };
 
 function humanize(raw: string): string {
@@ -87,6 +88,8 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   attach_file: "activity.tool.team.attachFile",
   close_thread: "activity.tool.team.closeThread",
   rename_thread: "activity.tool.team.renameThread",
+  set_main_thread: "activity.tool.team.setMainThread",
+  chat_folders: "activity.tool.team.chatFolders",
   coordinate_bots: "activity.tool.team.coordinateBots",
   create_bot: "activity.tool.team.createBot",
   create_room: "activity.tool.team.createRoom",
@@ -99,6 +102,8 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   find_tool: "activity.tool.team.findTool",
   generate_image: "activity.tool.team.generateImage",
   edit_image: "activity.tool.team.editImage",
+  generate_video: "activity.tool.team.generateVideo",
+  generate_speech: "activity.tool.team.generateSpeech",
   list_bots: "activity.tool.team.listBots",
   list_room_targets: "activity.tool.team.listRoomTargets",
   list_rooms: "activity.tool.team.listRooms",
@@ -139,8 +144,11 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   shared_computer: "activity.tool.team.sharedComputer",
   show_html: "activity.tool.team.showHtml",
   show_widget: "activity.tool.team.showWidget",
+  show_draft: "activity.tool.team.showDraft",
   skill_manage: "activity.tool.team.skillManage",
   skills_list: "activity.tool.team.skillsList",
+  run_workflow: "activity.tool.team.runWorkflow",
+  workflow_edit: "activity.tool.team.workflowEdit",
   start_thread: "activity.tool.team.startThread",
   burst: "activity.tool.team.burst",
   tool_result_read: "activity.tool.team.toolResultRead",
@@ -242,7 +250,7 @@ export function describedTool(name: string, input?: unknown): Described {
 }
 
 const DECISION_SCAN = 20_000;
-const EVENTS_PER_THREAD = 2_000;
+export const EVENTS_PER_THREAD = 2_000;
 /** A verdict is written as the request opens and the run follows, occasionally a clock skew's worth earlier. */
 const MATCH_BEFORE_MS = 5_000;
 const MATCH_AFTER_MS = 30_000;

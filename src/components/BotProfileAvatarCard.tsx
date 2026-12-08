@@ -11,14 +11,15 @@ import {
   type MausState,
 } from "@/lib/mascot";
 import { BOT_AVATAR_CROPS } from "../../shared/bot-avatar";
-import { MASCOT_BODY_IDS } from "../../shared/mascot-bodies";
-import { FESTIVAL_IDS, FESTIVALS, type BotBodyId } from "../../shared/bot-body";
+import { EVERYDAY_BODY_IDS, FESTIVAL_IDS, FESTIVALS, type BotBodyId } from "../../shared/bot-body";
 import { BotAvatar, MausAvatar } from "./Avatar";
 import { AvatarImageGenerator } from "./AvatarImageGenerator";
 import { AvatarFraming, OrganizationAvatarIcons, RESET_MASCOT_PATCH, useAvatarImage, type AvatarPatch } from "./avatar-editing";
 import { t } from "@/lib/i18n";
-import { bodyName, colorName, expressionName, festivalName } from "@/lib/mascot-names";
+import { bodyName, colorName, expressionName, faceName, festivalName } from "@/lib/mascot-names";
+import { MascotBodyColorSwatch } from "./MascotBodyColorSwatch";
 import { MascotFaceColorPicker } from "./MascotFaceColorPicker";
+import { MascotMaterialPicker } from "./MascotMaterialPicker";
 
 export function BotProfileAvatarCard({
   bot,
@@ -94,31 +95,37 @@ export function BotProfileAvatarCard({
         </div>
         <div className="mt-1.5 text-[12px] text-ink-secondary">{t("botIdentity.imageTypes")}</div>
 
-        <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">
-          {t("botIdentity.shape")}
-        </div>
-        <div className="grid grid-cols-4 overflow-hidden rounded-lg border border-hairline/40">
-          {BOT_AVATAR_CROPS.map((candidate, index) => (
-            <button
-              key={candidate}
-              type="button"
-              disabled={busy}
-              aria-pressed={crop === candidate}
-              onClick={() => onPatch({ avatarCrop: candidate })}
-              className={cn(
-                "py-1.5 text-[13px] disabled:opacity-50",
-                index > 0 && "border-l border-hairline/40",
-                crop === candidate ? "bg-control text-ink" : "text-ink-secondary hover:bg-control/60 hover:text-ink",
-              )}
-            >
-              {t(`botIdentity.crop.${candidate}` as never)}
-            </button>
-          ))}
-        </div>
+        {/* Circle, Rounded and Square only crop a custom photo. Keep the row for a bot already on one, so it can switch back. */}
+        {(bot.avatarUrl || crop !== "mascot") && (
+          <>
+            <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">
+              {t("botIdentity.shape")}
+            </div>
+            <div className="grid grid-cols-4 overflow-hidden rounded-lg border border-hairline/40">
+              {BOT_AVATAR_CROPS.map((candidate, index) => (
+                <button
+                  key={candidate}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={crop === candidate}
+                  onClick={() => onPatch({ avatarCrop: candidate })}
+                  className={cn(
+                    "py-1.5 text-[13px] disabled:opacity-50",
+                    index > 0 && "border-l border-hairline/40",
+                    crop === candidate ? "bg-control text-ink" : "text-ink-secondary hover:bg-control/60 hover:text-ink",
+                  )}
+                >
+                  {t(`botIdentity.crop.${candidate}` as never)}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
 
         {crop === "mascot" && (
           <>
             <MascotFaceColorPicker bot={bot} disabled={busy} onPatch={onPatch} />
+            <MascotMaterialPicker bot={bot} disabled={busy} onPatch={onPatch} />
             <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">
               {t("botIdentity.expression")}
             </div>
@@ -131,13 +138,17 @@ export function BotProfileAvatarCard({
                   aria-pressed={activeState === expression}
                   onClick={() => onPatch({ mascotExpression: expression })}
                   className={cn(
-                    "flex h-[58px] items-center justify-center rounded-xl bg-inset transition-colors hover:bg-control disabled:opacity-50",
+                    "group relative flex h-[58px] items-center justify-center rounded-xl bg-inset transition-colors hover:bg-control disabled:opacity-50",
                     activeState === expression && "ring-2 ring-accent-border",
                   )}
-                  title={expressionName(expression)}
                   aria-label={t("mascot.useExpression", { expression: expressionName(expression) })}
                 >
-                  <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} bodyId={bot.mascotBody ?? undefined} state={expression} size={42} animated={false} />
+                  <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} material={bot.mascotMaterial} bodyColor={bot.mascotBodyColor} bodyId={bot.mascotBody ?? "cursor"} state={expression} size={42} animated={false} />
+                  <span
+                    aria-hidden="true"
+                    data-expression-label=""
+                    className="pointer-events-none absolute -top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-hairline/50 bg-menu px-2 py-0.5 text-[12px] text-ink opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                  >{faceName(expression)}</span>
                 </button>
               ))}
             </div>
@@ -153,17 +164,25 @@ export function BotProfileAvatarCard({
               key={color}
               type="button"
               disabled={busy}
-              aria-pressed={bot.color === color}
-              onClick={() => onPatch({ color })}
+              aria-pressed={!bot.mascotBodyColor && bot.color === color}
+              onClick={() => onPatch({ color, ...(bot.mascotBodyColor ? { mascotBodyColor: null } : {}) })}
               className={cn(
                 "size-10 rounded-full border-2 border-transparent transition-transform hover:scale-110 disabled:opacity-50",
-                bot.color === color && "ring-2 ring-accent-border ring-offset-2 ring-offset-card",
+                !bot.mascotBodyColor && bot.color === color && "ring-2 ring-accent-border ring-offset-2 ring-offset-card",
               )}
               style={{ background: colorSwatch(color) }}
               title={t(MAUS_COLOR_LABEL[color])}
               aria-label={t("mascot.useColor", { color: colorName(color) })}
             />
           ))}
+          <MascotBodyColorSwatch
+            bot={bot}
+            disabled={busy}
+            onPatch={onPatch}
+            className="size-10 transition-transform hover:scale-110"
+            selectedClassName="ring-2 ring-accent-border ring-offset-2 ring-offset-card"
+            holeClassName="bg-card"
+          />
         </div>
 
         {crop === "mascot" && (
@@ -172,7 +191,7 @@ export function BotProfileAvatarCard({
               {t("botIdentity.body")}
             </div>
             <div className="grid grid-cols-5 gap-1.5">
-              {MASCOT_BODY_IDS.map((id) => (
+              {EVERYDAY_BODY_IDS.map((id) => (
                 <BodyButton key={id} id={id} name={bodyName(id)} bot={bot} busy={busy} onPatch={onPatch} />
               ))}
             </div>
@@ -224,7 +243,7 @@ function BodyButton({ id, name, bot, busy, onPatch }: {
         selected ? "bg-control text-ink" : "text-ink-secondary hover:bg-control/60",
       )}
     >
-      <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} bodyId={id} size={34} animated={false} trackPointer={false} />
+      <MausAvatar color={bot.color} faceColor={bot.mascotFaceColor} material={bot.mascotMaterial} bodyColor={bot.mascotBodyColor} bodyId={id} size={34} animated={false} trackPointer={false} />
     </button>
   );
 }

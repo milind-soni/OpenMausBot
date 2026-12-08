@@ -1,6 +1,6 @@
 // ACP has no steer method, so each agent takes a message into its running turn its own way: a slash command it
 // advertises (`available_commands_update`, Hermes), an extension request (`_session/steering`, OpenCode 2.3.0), or a
-// second session/prompt (Devin, 3000.13.4; Qwen Code, 1.0.0-preview.2).
+// second session/prompt (Devin, 3000.13.4; Antigravity's CLI, 1.5.0; Qwen Code, 1.0.0-preview.2).
 import type { SteerOutcome } from "../../contracts.ts";
 
 /** How an agent takes a person's message into its running turn. */
@@ -20,14 +20,16 @@ export interface AcpRequestSteer {
   supported(initializeResult: unknown): boolean;
 }
 
-/** A second `session/prompt` joins the running turn. */
+/** A second `session/prompt` joins the running turn: Devin, for a CLI whose `initialize` sets `agentCapabilities._meta[capability]`
+ * (both prompts end together; their replies carry the same usage and the same `run`), and Grok, whose config opts in (`enabled`). */
 export interface AcpPromptSteer {
   kind: "prompt";
-  /** Whether this process's `initialize` result says a second prompt joins the running turn. */
-  supported?(initializeResult: unknown): boolean;
   capability?: string;
   /** For an agent that does not announce the capability: whether this process's environment opts in. */
   enabled?(env: Record<string, string | undefined>): boolean;
+  /** For an agent that steers from a release on, announcing nothing: whether this process's `initialize` result reports
+   * such a release (Antigravity's CLI, 1.5.0; Qwen Code, 1.0.0-preview.2). Asked before `enabled` and `capability`. */
+  supported?(initializeResult: unknown): boolean;
   /** False when the agent never answers the steer prompt (Qwen Code 1.0.0-preview.2): the turn ends with its own prompt. */
   answers?: false;
   /** The run a prompt reply ends; replies of one run report their usage once. */
@@ -194,9 +196,9 @@ export function turnSteering(support: AcpSteerSupport, io: AcpSteerIo): AcpTurnS
       (text) => io.extension(support.method, text));
   }
   if ("kind" in support && support.kind === "prompt") {
-    const enabled = () => support.enabled?.(io.env) ?? support.supported?.(io.initializeResult())
-      ?? (io.initializeResult()?.agentCapabilities?._meta?.[support.capability ?? ""] === true);
-    return acpPromptSteering(() => io.open() && enabled(), io.prompt, support.answers !== false);
+    const steers = () => support.supported ? support.supported(io.initializeResult())
+      : support.enabled ? support.enabled(io.env) : io.initializeResult()?.agentCapabilities?._meta?.[support.capability ?? ""] === true;
+    return acpPromptSteering(() => io.open() && steers(), io.prompt, support.answers !== false);
   }
   return acpTurnSteering(support, () => io.open() && io.commands()?.has(support.command) === true, io.prompt);
 }

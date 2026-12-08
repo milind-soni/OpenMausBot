@@ -7,6 +7,7 @@ import type { Coordinator } from "../coordinator.ts";
 import { jobView, type ConversationState, type JobScope, type JobView } from "../job-view.ts";
 import { hasQueuedSteeredMessages } from "../steer-queue.ts";
 import type { Store } from "../store.ts";
+import { userError, userErrorFields } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 /** Clients ask again with the version they got. */
@@ -16,7 +17,9 @@ const SETTLE_MS = 150;
 
 export interface JobRouteDeps {
   store: Pick<Store, "bot" | "botByThread" | "groupByThread" | "taskByThread" | "groupTaskByThread" | "onChange">;
-  coordinator: Pick<Coordinator, "job">;
+  coordinator: Pick<Coordinator, "job" | "node" | "stopHandoff">;
+  /** Why this reader may not stop this conversation's work (a shared conversation's request is its asker's), or null. */
+  stopRefusal?(auth: RequestAuth, threadId: string): string | null;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   viewerFor(auth: RequestAuth): Viewer;
   visibleTo(viewer: Viewer): VisibleSet;
@@ -26,7 +29,10 @@ export interface JobRouteDeps {
   recheckMs?: number;
 }
 
-export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
+type JobReaderDeps = Pick<JobRouteDeps, "store" | "groupThreadIsWorking" | "now"> & { coordinator: Pick<Coordinator, "job"> };
+
+/** The job of one conversation, as `visible` may see it; null when there is no such conversation. */
+export function createJobReader(deps: JobReaderDeps) {
   const { store, coordinator } = deps;
   const now = deps.now ?? Date.now;
 
@@ -43,7 +49,7 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
     return group ? { kind: "room", busy: deps.groupThreadIsWorking(group.id, threadId), queued: queuedChannelSends(threadId) } : null;
   };
 
-  const read = (threadId: string, scope: JobScope, since: number, full: boolean, visible: VisibleSet): JobView | null => {
+  return (threadId: string, scope: JobScope, since: number, full: boolean, visible: Pick<VisibleSet, "thread">): JobView | null => {
     const conversation = conversationOf(threadId);
     if (!conversation) return null;
     const owner = store.botByThread(threadId);
@@ -60,8 +66,76 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
       visible: (thread) => visible.thread(thread),
     });
   };
+}
 
-  return async ({ res, url, path, method, auth, json }) => {
+/** Holds until `read` gives a version other than `known`, the wait runs out, or the caller lets go (`abandoned`
+ * hands over the stop and returns how to stop listening). No polling but the slow recheck. */
+export function holdJob(store: Pick<Store, "onChange">, read: () => JobView | null, known: string, wait: number,
+  options: { recheckMs?: number; abandoned?: (stop: () => void) => () => void } = {}): Promise<{ view: JobView | null } | { error: unknown }> {
+  return new Promise((answer) => {
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    const finish = (next: { view: JobView | null } | { error: unknown }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(settleTimer);
+      clearTimeout(deadline);
+      clearInterval(recheck);
+      unsubscribe();
+      unwatch?.();
+      answer(next);
+    };
+    const look = (always: boolean) => {
+      if (done) return;
+      let next: JobView | null;
+      try { next = read(); } catch (error) { return finish({ error }); }
+      if (always || !next || next.version !== known) finish({ view: next });
+    };
+    const unsubscribe = store.onChange(() => {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => look(false), SETTLE_MS);
+    });
+    const recheck = setInterval(() => look(false), options.recheckMs ?? RECHECK_MS);
+    recheck.unref?.();
+    const deadline = setTimeout(() => look(true), wait);
+    const unwatch = options.abandoned?.(() => finish({ view: null }));
+  });
+}
+
+export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
+  const { store, coordinator } = deps;
+  const now = deps.now ?? Date.now;
+  const read = createJobReader(deps);
+
+  /** A hand-off made under this conversation's own turns, deeper ones included; never a turn that runs in it. */
+  const handedOutFrom = (threadId: string, id: string) => {
+    const node = coordinator.node(id);
+    if (!node?.parentId || node.groupId || node.threadId === threadId) return undefined;
+    let parent = coordinator.node(node.parentId);
+    for (let hops = 0; parent && hops < 64; hops++) {
+      if (parent.threadId === threadId) return node;
+      parent = parent.parentId ? coordinator.node(parent.parentId) : undefined;
+    }
+    return undefined;
+  };
+
+  const stop: RouteHandler = async ({ path, method, auth, res, json }) => {
+    const m = /^\/api\/threads\/([\w-]+)\/job\/([\w-]+)\/stop$/.exec(path);
+    if (!m || method !== "POST") return PASS;
+    const [, threadId, id] = m as unknown as [string, string, string];
+    const visible = deps.visibleTo(deps.viewerFor(auth));
+    const node = visible.thread(threadId) ? handedOutFrom(threadId, id) : undefined;
+    if (!node || !visible.thread(node.threadId)) return json(res, 404, { error: "no such hand-off in this conversation" });
+    const notYours = deps.stopRefusal?.(auth, threadId);
+    if (notYours) return json(res, 403, { error: notYours, code: "stop_not_yours" });
+    const outcome = coordinator.stopHandoff(id);
+    if (!outcome) return json(res, 404, { error: "no such hand-off in this conversation" });
+    return json(res, 200, { ok: true, outcome: outcome === "ended" ? "already-ended" : "stopped" });
+  };
+
+  return async (ctx) => {
+    const { res, url, path, method, auth, json } = ctx;
+    if (path.endsWith("/stop")) return stop(ctx);
     const m = /^\/api\/threads\/([\w-]+)\/job$/.exec(path);
     if (!m || method !== "GET") return PASS;
     const threadId = m[1]!;
@@ -88,40 +162,17 @@ export function createJobRoutes(deps: JobRouteDeps): RouteHandler {
     if (!view) return json(res, 404, { error: "no such conversation" });
     if (!wait || view.version !== known) return json(res, 200, view);
 
-    const held = await new Promise<{ view: JobView | null } | { error: unknown }>((answer) => {
-      let settleTimer: ReturnType<typeof setTimeout> | undefined;
-      let done = false;
-      const finish = (next: { view: JobView | null } | { error: unknown }) => {
-        if (done) return;
-        done = true;
-        clearTimeout(settleTimer);
-        clearTimeout(deadline);
-        clearInterval(recheck);
-        unsubscribe();
-        res.off("close", abandoned);
-        answer(next);
-      };
-      const look = (always: boolean) => {
-        if (done) return;
-        let next: JobView | null;
-        try { next = read(threadId, scope, since, full, visible); } catch (error) { return finish({ error }); }
-        if (always || !next || next.version !== known) finish({ view: next });
-      };
-      const abandoned = () => finish({ view: null });
-      const unsubscribe = store.onChange(() => {
-        clearTimeout(settleTimer);
-        settleTimer = setTimeout(() => look(false), SETTLE_MS);
-      });
-      const recheck = setInterval(() => look(false), deps.recheckMs ?? RECHECK_MS);
-      const deadline = setTimeout(() => look(true), wait);
-      res.on("close", abandoned);
+    const held = await holdJob(store, () => read(threadId, scope, since, full, visible), known, wait, {
+      recheckMs: deps.recheckMs,
+      abandoned: (stop) => { res.on("close", stop); return () => res.off("close", stop); },
     });
     if (res.writableEnded || res.destroyed) return;
     if ("error" in held) throw held.error;
     if (!held.view) return json(res, 404, { error: "no such conversation" });
     // The hold may have outlived a sign-out or an audience change: authorize again.
     if (auth.kind === "session" && !deps.sessions.isLive(auth.session.id)) {
-      return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+      const refusal = userError("serverError.auth.sessionRevoked");
+      return json(res, 401, { error: refusal.error, ...userErrorFields(refusal) });
     }
     const visibleNow = deps.visibleTo(deps.viewerFor(auth));
     const fresh = visibleNow.thread(threadId) ? read(threadId, scope, since, full, visibleNow) : null;

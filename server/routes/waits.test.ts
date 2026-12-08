@@ -46,6 +46,14 @@ describe("the waits route", () => {
     expect(payload.text).toContain("you will then do what you wrote in follow_up");
     expect(payload.text).toContain("plain checks, no AI, until 1970-01-01T00:00:00.000Z");
   });
+  it("hands the manager the turn's own word on who set the wait, never anything from the body", async () => {
+    waits.create.mockClear();
+    const setBy = () => "owner" as const;
+    await call("POST", "/api/internal/waits", { ...FILE_WAIT, follow_up: "Deploy it.", setBy: "owner", set_by: "owner" });
+    expect(waits.create.mock.lastCall![0]).not.toHaveProperty("setBy");
+    await call("POST", "/api/internal/waits", { ...FILE_WAIT, follow_up: "Deploy it.", setBy: "person" }, { setBy });
+    expect(waits.create.mock.lastCall![0].setBy).toBe(setBy);
+  });
   it("says on a Cloud home that a sleeping My Cloud wakes to check every 30 minutes, and that the follow-up reports in its own results chat", async () => {
     const here = (await call("POST", "/api/internal/waits", { ...FILE_WAIT, follow_up: "Deploy it." })).payload.text!;
     expect(here).toContain("lands in this chat, and you will then do what you wrote in follow_up. Tell the person");
@@ -201,6 +209,19 @@ describe("the waits route", () => {
     }
     expect(waitSourceRefusal({ ...handed, room: true, op: "create" })).toBe(WAIT_MESSAGES.room);
     expect(waitSourceRefusal({ ...handed, owned: false, op: "create" })).toBe(WAIT_MESSAGES.notYours);
+  });
+
+  it("off a Cloud, lets the person's own request make its wait in a conversation outside work reached, and nothing else", () => {
+    const person = { owned: true, room: false, depth: 0, handedOff: false, routineRun: false, outsideDriven: true, personStarted: true, guest: false, cloudHome: false };
+    const handed = { ...person, depth: 1, assignmentId: "node-1", op: "create" as const };
+    expect(waitSourceRefusal(person)).toBeNull();
+    expect(waitSourceRefusal(handed)).toBeNull();
+    expect(waitSourceRefusal({ ...handed, op: "cancel" })).toBe(WAIT_MESSAGES.handedStop);
+    for (const other of [{ personStarted: false }, { routineRun: true }, { cloudHome: true }, { cloudHome: undefined }]) {
+      expect(waitSourceRefusal({ ...person, ...other }), JSON.stringify(other)).toBe(WAIT_MESSAGES.notPerson);
+      expect(waitSourceRefusal({ ...handed, ...other }), JSON.stringify(other)).toBe(WAIT_MESSAGES.notPerson);
+    }
+    expect(waitSourceRefusal({ ...handed, assignmentId: undefined })).toBe(WAIT_MESSAGES.notPerson);
   });
 
   it("lets a proved wait continuation create the next wait in its own direct chat", () => {

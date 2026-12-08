@@ -9,7 +9,17 @@ session, and shows the engine's compaction as a note in the chat when the
 engine reports it (Claude Code's `compact_boundary`, Codex's
 `contextCompaction` item). **Compact now** asks the engine first: for Claude
 Code that is its own `/compact` on a fork of the session, as for a warm
-summary below, and the conversation moves to that fork.
+summary below, and the conversation moves to that fork. For Codex it is
+`thread/compact/start` on the app-server the last turn left running, in place:
+the conversation stays on its thread, nothing is resent and no summary is
+written. It runs only on that kept process (it never starts one), and only when
+the conversation's next message would carry on the same thread, as it would
+after the same checks a message makes before it reuses the process (the same
+Codex account, config.toml and CLI, the thread's provider). The usage Codex
+reports for it is recorded; when it sends no usage notification the row has no
+tokens and no cost (a fallback, not an estimate), and the context
+reading from before it is dropped (the meter shows nothing until the next turn
+reports one). With `context.compactAt` set, Compact now on Codex folds instead.
 
 OpenMausBot's own fold (below) is what compacts in every other case:
 
@@ -25,7 +35,8 @@ OpenMausBot's own fold (below) is what compacts in every other case:
 - `context.compactAt` set in config.json: the fold runs there for every
   engine, as it did before engines were left to compact themselves;
 - Compact now when the engine cannot run its own (no session open or parked,
-  a Claude Code too old to fork, Codex).
+  a Claude Code too old to fork, a Codex whose app-server was closed, whose
+  next message would not carry on its thread, or with `context.compactAt` set).
 
 ```sh
 pnpm exec vitest run server/host/conversation-compaction.test.ts server/context-compaction.e2e.test.ts
@@ -35,7 +46,10 @@ pnpm exec vitest run server/host/conversation-compaction.test.ts server/context-
 
 Long direct conversations can summarize older exchanges before the next turn.
 The full transcript, its branches and attachments are retained. The new session
-gets a bounded summary plus recent exchanges; later turns resume that session.
+gets a bounded summary plus recent exchanges. If a check-back or another
+continuation opens the new session without a new user message, its prompt tells
+the engine to resume the pending work in the user's language. Later turns resume
+that session.
 A visible, expandable note explains what was summarized, even with tool chips off;
 when no model wrote the summary, it says the agent continues from recent excerpts only.
 
@@ -57,6 +71,10 @@ busy/idle state. The route accepts no agent-written summary or file path.
 From 80% of a known window, the bot's 1:1 header shows the figure with a
 **Compact now** button that calls this route (hidden again once a compaction
 record is newer than the last reply).
+
+In an existing bot conversation, enter `/context` by itself in the composer to
+open that conversation's reading. Enter `/compact` by itself to run **Compact
+context**. The commands stay out of the transcript.
 
 ## Warm summaries: summarizing while the conversation is idle
 

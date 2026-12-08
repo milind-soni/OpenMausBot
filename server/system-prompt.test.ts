@@ -3,12 +3,16 @@ import { describe, expect, it } from "vitest";
 import { soulSystemPrompt } from "./bot-folder.ts";
 import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
 import {
+  botPersona,
   longCommandsPrompt,
   buildSystemPrompt,
   CONVERSATIONAL_STYLE_PROMPT,
   CLOUD_HOME_PLACE,
   CLOUD_ENGINES_HERE,
+  CLOUD_PUSH_CODE_WORK,
+  CLOUD_REUSE_INSTALLS,
   cloudHomePrompt,
+  cloudComputersNowPart,
   userProfileSystemPrompt,
   computerPrompt,
   resolveComputerPromptKind,
@@ -36,7 +40,10 @@ import {
   type PromptSection,
 } from "./system-prompt.ts";
 import { loginPlace } from "../shared/logins.ts";
-import { REPLY_HABITS_PROMPT } from "./reply-habits.ts";
+import { PUBLISH_HABIT, REPLY_HABITS_PROMPT, replyHabitsPrompt } from "./reply-habits.ts";
+import { readFileSync } from "node:fs";
+import { PAGE_TOOL_DEFINITIONS } from "./drivers/agents-pages-tools.ts";
+import { HOSTING_TOOL_DEFINITIONS } from "./drivers/agents-hosting-tools.ts";
 
 describe("the stable half", () => {
   it("leaves out a conversation's folder, so a new thread can read the bot's cached prompt", () => {
@@ -160,14 +167,16 @@ describe("buildSystemPrompt", () => {
     expect(built.stable).toBe(`You are Kiwi. Set yourself up.${WEBHOOK_PROMPT}${REPLY_HABITS_PROMPT}`);
   });
 
-  it("keeps the phone part stable and where the person is volatile, so a turn from the phone keeps the cached prefix", () => {
-    const at = (place: string) => buildSystemPrompt("You are Kiwi.", "", [
-      { id: "device", label: "Phone", text: " The phone." },
+  it("keeps the phone part and where the person is volatile, so a turn from the phone keeps the cached prefix", () => {
+    const at = (device: string, place: string) => buildSystemPrompt("You are Kiwi.", "", [
+      { id: "device", label: "Phone", text: device },
       { id: "device-place", label: "Where the person is", text: place },
     ]);
-    expect(at(" On the phone.").stable).toBe(`You are Kiwi. The phone.${REPLY_HABITS_PROMPT}`);
-    expect(at(" At the computer.").stable).toBe(at(" On the phone.").stable);
-    expect(at(" On the phone.").volatile).toBe(" On the phone.");
+    // The phone part's text follows the turn's sender (may-use vs withheld), so it rides the volatile half with the place.
+    expect(at(" The phone.", " On the phone.").stable).toBe(`You are Kiwi.${REPLY_HABITS_PROMPT}`);
+    expect(at(" The phone.", " At the computer.").stable).toBe(at(" The phone.", " On the phone.").stable);
+    expect(at(" Not available here.", " On the phone.").stable).toBe(at(" The phone.", " On the phone.").stable);
+    expect(at(" The phone.", " On the phone.").volatile).toBe(" The phone. On the phone.");
   });
 
   it("has an empty volatile half when nothing mid-conversation is present", () => {
@@ -241,6 +250,7 @@ describe("computerPrompt", () => {
     expect(computerPrompt("local")).toContain("act on the user's computer");
     for (const kind of ["vm-private", "vm-shared", "box", "vps", "local"] as const) {
       expect(computerPrompt(kind).endsWith(SIGN_IN_PROMPT)).toBe(true);
+      expect(computerPrompt(kind, { signIn: false })).not.toContain(SIGN_IN_PROMPT);
       expect(computerPrompt(kind).startsWith(" ")).toBe(true);
     }
     expect(BUILT_IN_BROWSER_SYSTEM_PROMPT.endsWith(SIGN_IN_PROMPT)).toBe(true);
@@ -406,6 +416,25 @@ describe("composioSystemPrompt", () => {
 });
 
 describe("cloudHomePrompt", () => {
+  it("asks bots to reuse what a task already installed or cloned, and never to remove anything", () => {
+    for (const tools of [true, false]) {
+      const text = cloudHomePrompt(tools);
+      expect(text).toContain(CLOUD_REUSE_INSTALLS);
+      expect(CLOUD_REUSE_INSTALLS).not.toMatch(/\b(?:remove|delete|clean)/i);
+    }
+  });
+
+  it("asks bots to push code work with a remote to a new branch, never forced, never the default branch, never secrets", () => {
+    for (const tools of [true, false]) {
+      const text = cloudHomePrompt(tools);
+      expect(text).toContain(CLOUD_REUSE_INSTALLS + CLOUD_PUSH_CODE_WORK);
+    }
+    expect(CLOUD_PUSH_CODE_WORK).toMatch(/a git remote the person works in and you can push to it/);
+    expect(CLOUD_PUSH_CODE_WORK).toMatch(/push it to one branch of your own, reusing that branch/);
+    expect(CLOUD_PUSH_CODE_WORK).toMatch(/never force-push, never push to the default branch/);
+    expect(CLOUD_PUSH_CODE_WORK).toMatch(/never commit secrets, \.env files or installed packages/);
+  });
+
   it("says the Cloud is off their network, whatever memory says, and sends ssh through the lent computer", () => {
     const lent = cloudHomePrompt(true, [], [{ name: "ASH-PC", platform: "win32" }]);
     expect(lent).toContain("This Cloud is not on their network");
@@ -420,17 +449,31 @@ describe("cloudHomePrompt", () => {
   });
   it("names every computer's status with the tools on, and says nothing about them without", () => {
     const known = [{ name: "ASH-MBP", platform: "darwin" as const, online: true, lent: true, lastSeenAt: 1 }, { name: "OFFICE-PC", platform: "win32" as const, online: false, lent: true, lastSeenAt: Date.UTC(2026, 9, 1, 8, 0) }];
-    expect(cloudHomePrompt(true, [], known)).toContain("Their computers right now: ASH-MBP (Mac): online; OFFICE-PC (PC): offline since 2026-10-01 08:00 UTC.");
-    expect(cloudHomePrompt(false, [], known)).not.toContain("Their computers right now");
+    expect(cloudComputersNowPart(true, known).text).toBe(" Their computers right now: ASH-MBP (Mac): online; OFFICE-PC (PC): offline since 2026-10-01 08:00 UTC.");
+    expect(cloudComputersNowPart(false, known).text).toBe("");
+  });
+
+  it("keeps which computers are online out of the cached half, so a computer going to sleep never rewrites the conversation's cache", () => {
+    const online = [{ name: "ASH-MBP", platform: "darwin" as const, online: true, lent: true, lastSeenAt: 1, typing: true }];
+    const asleep = [{ ...online[0]!, online: false, typing: false, lastSeenAt: Date.UTC(2026, 10, 29, 9, 0) }];
+    const turn = (known: typeof online) => buildSystemPrompt("You are Kiwi.", "", [
+      { id: "cloud-home", label: "My Cloud", text: cloudHomePrompt(true, [], known, true) }, cloudComputersNowPart(true, known),
+    ]);
+    const before = turn(online), after = turn(asleep);
+    expect(after.stable).toBe(before.stable);
+    expect(before.stable).not.toContain("Their computers right now");
+    expect(before.volatile).toContain("ASH-MBP (Mac): online, they are typing on it now");
+    expect(after.volatile).toContain("ASH-MBP (Mac): offline since 2026-11-29 09:00 UTC");
+    expect(after.text).toContain("If they ask for something on their Mac (ASH-MBP)");
   });
 
   it("names the computer the person types on, so their \"my computer\" means that one", () => {
     const both = [{ name: "WIN-1", platform: "win32" as const, online: true, typing: true }, { name: "UBUNTU-1", platform: "linux" as const, online: true }];
-    const text = cloudHomePrompt(true, [], both);
+    const text = cloudComputersNowPart(true, both).text;
     expect(text).toContain("Their computers right now: WIN-1 (PC): online, they are typing on it now; UBUNTU-1 (computer): online.");
     expect(text).toContain("When they say \"my computer\" or \"this computer\", they mean WIN-1.");
-    expect(text).toContain("If they ask for something on their PC (WIN-1)");
-    expect(cloudHomePrompt(true, [], both.map(({ typing: _typing, ...computer }) => computer))).not.toContain("typing");
+    expect(cloudHomePrompt(true, [], both)).toContain("If they ask for something on their PC (WIN-1)");
+    expect(cloudComputersNowPart(true, both.map(({ typing: _typing, ...computer }) => computer)).text).not.toContain("typing");
   });
   it("says the bot runs in the cloud, offers what works there, and never asks for a place that cannot exist", () => {
     for (const tools of [true, false]) {
@@ -495,6 +538,8 @@ it("tells Cloud bots that a sign-in ending on an unreachable 127.0.0.1 page is f
   for (const text of [cloudHomePrompt(true), cloudHomePrompt(false), cloudHomePrompt(true, [], [{ name: "ASH-PC", platform: "win32" }], true)]) {
     expect(text).toContain("ends on a 127.0.0.1 or localhost page that can't be reached, that is the expected last step, not a failed sign-in");
     expect(text).toContain("paste it in the \"Paste its address here\" field on the AI's card");
+    // Antigravity's native CLI signs in with a code its Google page shows instead.
+    expect(text).toContain("paste the code in the \"Code from the Antigravity page\" field on the AI's card, then press Send code");
   }
 });
 
@@ -575,18 +620,18 @@ describe("how every bot replies", () => {
     }
   });
 
-  it("asks for an opening line on longer work, the answer first, one question at most, plain words and money facts first", () => {
+  it("asks for an opening line on longer work, the answer first, asking only for a decision that changes the result, plain words and money facts first", () => {
     for (const habit of [
-      "send one short line in their words on what you are doing and why",
-      "add what they will get and roughly how long",
-      "Quick answers skip both.",
+      "say in one short line in their words what you will deliver (and roughly how long, if minutes), then deliver exactly that.",
+      "Quick answers skip it.",
       "Answer first (verdict, result or answer), then support.",
       "Say in one line where and when looked-up facts came from",
+      "say so if a promised look-up did not happen.",
       "Use and convert to their units, currency, time zone and numbers",
       "no \"let me know if…\", no \"hope this helps\", no offers or questions out of habit",
       "at most one concrete next step, only when it clearly helps.",
       "check what you can reach",
-      "ask for exactly one thing, plainly, with the reason",
+      "Ask only when a missing decision of theirs would materially change the result, plainly, with the reason",
       "do the parts that do not depend on it now",
       "never name tools, functions, files holding your notes or settings, MCP",
       "state the money facts you found: price, fees, deposit, cancellation terms",
@@ -596,10 +641,41 @@ describe("how every bot replies", () => {
     ]) expect(REPLY_HABITS_PROMPT).toContain(habit);
   });
 
+  it("tells only a turn that has publish_page to publish what others will open, and to say the link is public", () => {
+    expect(REPLY_HABITS_PROMPT).not.toContain("published to a link");
+    expect(PUBLISH_HABIT).toContain("Something for others to open (share, send to someone, post) is a page published to a link, unless they asked for a format: say anyone with the link can open it.");
+    expect(PUBLISH_HABIT).toContain("Anything just for them is a file or a page here; when you cannot publish, give the file in one sentence, no retries.");
+    // It names no tool, so a bot without the tool is never pointed at one.
+    expect(PUBLISH_HABIT).not.toMatch(/publish_page|tool/);
+    const habits = (agents: object | undefined, pagesOff?: boolean) =>
+      buildSystemPrompt("You are Kiwi.", "", [], agents, { pagesOff }).sections.find((section) => section.id === "reply-habits")!.text;
+    expect(habits(undefined)).toBe(REPLY_HABITS_PROMPT);
+    expect(habits({ env: {} }, true)).toBe(REPLY_HABITS_PROMPT);
+    const withPages = habits({ env: {} });
+    expect(withPages).toBe(replyHabitsPrompt(true));
+    expect(withPages).toContain(`then deliver exactly that. Quick answers skip it.${PUBLISH_HABIT}\n- Answer first`);
+    expect(withPages.length).toBe(REPLY_HABITS_PROMPT.length + PUBLISH_HABIT.length);
+  });
+
+  it("says the same about publishing everywhere: only what others will open, public to anyone with the link, never private details", () => {
+    const publishPage = PAGE_TOOL_DEFINITIONS.find((tool) => tool.name === "publish_page")!.description;
+    expect(publishPage).toContain("to a public link anyone with it can open, when the person wants others to open it (share, send to someone, post) or asks to publish it");
+    expect(publishPage).toContain("Never publish secrets, or money, health, ID or customer details the person didn't ask to make public; give the file instead.");
+    expect(publishPage).not.toMatch(/\bkeep\b/);
+    expect(HOSTING_TOOL_DEFINITIONS.find((tool) => tool.name === "publish_app")!.description).toContain("a page or report to share goes through publish_page instead");
+    const dashboards = readFileSync(new URL("../skills/data-dashboards/SKILL.md", import.meta.url), "utf8");
+    expect(dashboards).toContain("Publish only when the person wants others to open it (share, send to someone, post) or asks to publish; a page just for them stays in the chat.");
+    expect(dashboards).toContain("A published page is public to anyone with its link, so say so");
+    expect(dashboards).not.toContain("Publish only when the person asks to share.");
+  });
+
   it("asks one thing with tap-to-answer choices, keeps forms for real edits, and confirms a routine in plain words", () => {
     expect(WIDGET_PROMPT).toContain("Unless the person asked (here or in your instructions) to check with them first, ask only what you cannot find or sensibly default, one thing at a time.");
     expect(WIDGET_PROMPT).toContain("a Card with a Row of Buttons, one per option, whose onClickAction sends that option in one tap");
     expect(WIDGET_PROMPT).not.toContain("never end a turn with a question in text that a form could ask");
+    expect(WIDGET_PROMPT).toContain("or options to choose from: call show_widget unasked, a chart {type:\"Card\",children:[{type:\"Chart\",xAxis:\"m\"");
+    expect(WIDGET_PROMPT).toContain("your pick style:\"primary\" even if it depends; then one sentence, never a table of the same data. One value stays in words.");
+    expect(WIDGET_PROMPT).not.toContain("go in a markdown table");
     expect(TRIGGER_PROMPT).toContain("weekdays at 9:00 AM India time\", never a zone id such as Asia/Kolkata");
     expect(TRIGGER_PROMPT).toContain("where its results will appear, what each run covers, and when the first run is");
   });
@@ -644,3 +720,32 @@ describe("a heavy bot", () => {
   });
 });
 
+describe("the MausBot app map", () => {
+  it("rides only the default bot's persona, in the stable half", () => {
+    const withMap = botPersona({ name: "Maus", defaultBot: {} });
+    expect(withMap).toContain("shared Skills library every bot can be assigned from");
+    expect(botPersona({ name: "Kiwi" })).not.toContain("Skills library");
+    const built = buildSystemPrompt(withMap, "", []);
+    expect(built.stable).toContain("Skills library");
+    expect(built.volatile).not.toContain("Skills library");
+  });
+});
+
+describe("a browser bot's stable half across its messages", () => {
+  // An engine started ahead is taken only when the turn's stable half matches the one it was started with
+  // (engine-prestart.ts), so nothing a message decides may reach it.
+  it("is the same bytes for two messages: the browser and computer sections depend on the bot, what varies is volatile", () => {
+    const forMessage = (n: number) => buildSystemPrompt(botPersona({ name: "Scout" }), "", [
+      { id: "computer", label: "Computer", text: computerPrompt("local") },
+      { id: "browser", label: "Browser", text: BUILT_IN_BROWSER_SYSTEM_PROMPT },
+      { id: "recent", label: "Recent", text: `message ${n} arrived` },
+      { id: "plan", label: "Surface", text: `plan for message ${n}` },
+      { id: "files", label: "File locations", text: `folder: /tasks/thread-${n}` },
+    ]);
+    const [first, second] = [forMessage(1), forMessage(2)];
+    expect(second.stable).toBe(first.stable);
+    expect(first.stable).toContain(BUILT_IN_BROWSER_SYSTEM_PROMPT);
+    expect(first.stable).toContain(computerPrompt("local"));
+    expect(second.volatile).not.toBe(first.volatile);
+  });
+});

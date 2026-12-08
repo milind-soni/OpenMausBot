@@ -2,8 +2,10 @@
 import { approvalModeFor, type ApprovalMode } from "../shared/approval-mode.ts";
 import { runsOnce } from "../shared/limit-reset.ts";
 import { cleanAttachments, cleanTimeoutMinutes } from "./routine-attachments.ts";
-import { loadChecks, loadModelSelection } from "./routine-load.ts";
-import { cleanSchedule } from "./routine-schedules.ts";
+import { routineComputer } from "./routine-computer.ts";
+import { cleanRoutineBots } from "./routine-lanes.ts";
+import { checkAccountsShape, loadCheckAccounts, loadChecks, loadModelSelection } from "./routine-load.ts";
+import { cleanSchedule, RoutineScheduleError } from "./routine-schedules.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { Routine, RoutineInput } from "./routines.ts";
 import { userErrorThrown } from "./user-errors.ts";
@@ -47,6 +49,22 @@ export function routineThreadModel(routine: Pick<Routine, "botId" | "modelSelect
   return routine?.modelSelection && keepsPermissions(checks, routine.botId, routine.modelSelection) ? routine.modelSelection : undefined;
 }
 
+/** What a routine's next run works on, for checks made before it starts: a run that continues its trigger's conversation
+ * keeps that thread's model; any other opens on its own model unless turn start gives that way to the bot's (undefined: the bot's). */
+export function routineRunModel(routine: Pick<Routine, "id" | "botId" | "modelSelection" | "target" | "sameConversation">,
+  checks: Pick<RoutineModelChecks, "bot" | "engineSwitchNeedsAsk"> & {
+    continued(routine: Pick<Routine, "id" | "botId">): string | null;
+    threadModel(botId: string, threadId: string): ModelSelection | undefined;
+    givesWay(own: ModelSelection, botModel: ModelSelection): unknown;
+  }): ModelSelection | undefined {
+  const bot = checks.bot(routine.botId);
+  if (!bot) return undefined;
+  const thread = routine.sameConversation && routine.target === "bot" ? checks.continued(routine) : null;
+  if (thread) return checks.threadModel(routine.botId, thread);
+  const own = routineThreadModel(routine, checks);
+  return own && !checks.givesWay(own, bot.modelSelection) ? own : undefined;
+}
+
 export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine, "id" | "createdAt" | "updatedAt" | "nextRunAt"> {
   const name = String(input.name ?? "").trim().slice(0, 80);
   const prompt = String(input.prompt ?? "").trim().slice(0, 20_000);
@@ -56,6 +74,8 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   if (!botId) throw new Error("Choose a bot");
   const target = input.target ?? "bot";
   if (target !== "bot" && target !== "room-goal") throw new Error("Choose a valid routine target");
+  // Security: a room goal is a team's, so only a bot routine may opt in to borrowing one person's computer.
+  const useLentComputer = input.useLentComputer === true && target === "bot";
   const groupId = typeof input.groupId === "string" ? input.groupId.trim() : "";
   const runOn = input.runOn ?? "maus";
   if (runOn !== "maus" && runOn !== "cloud") throw new Error("Choose where this routine runs");
@@ -79,25 +99,36 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
   }
   const sameConversation = input.sameConversation === true;
   if (sameConversation && target === "room-goal") throw new Error("Room goals do not keep one conversation");
+  if (sameConversation && useLentComputer) throw new Error("A routine that keeps one conversation can't use your lent computer: each run that uses it starts fresh");
   const modelSelection = input.modelSelection == null ? undefined : loadModelSelection(input.modelSelection);
   if (input.modelSelection != null && !modelSelection) throw new Error("Choose a model: an engine, a model id, and an effort level or a variant, not both");
   if (modelSelection && target === "room-goal") throw new Error("Room goals run on their bots' own models");
   const schedule = cleanSchedule(input.schedule, after);
   if (modelSelection && schedule.type === "limit_reset") throw new Error("A limit-reset routine continues its conversation on that conversation's model");
-  if (sameConversation && schedule.type === "limit_reset") throw new Error("A limit-reset routine already continues its conversation");
+  if (sameConversation && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine already continues its conversation");
+  if (useLentComputer && schedule.type === "limit_reset") throw new RoutineScheduleError("A limit-reset routine continues its conversation, so it can't use your lent computer");
   const asked = Array.isArray(input.checks) && input.checks.length === 0 ? null : input.checks;
   const checks = asked == null ? undefined : loadChecks(asked);
   if (asked != null && (!checks || checks.length !== new Set(asked).size)) throw userErrorThrown("serverError.routine.checks");
   if (checks && (target !== "bot" || runsOnce(schedule))) throw userErrorThrown("serverError.routine.checksRepeat");
+  // An account choice says which connected account each app's checks read; kept only for the apps the checks read.
+  if (input.accounts != null && !checkAccountsShape(input.accounts)) throw new Error("Choose a connected account for each app this routine reads");
+  const accounts = loadCheckAccounts(input.accounts, checks);
   if (input.access != null && input.access !== "read-and-draft") throw userErrorThrown("serverError.routine.access");
   if (input.deliver != null && (input.deliver !== "brief" || target !== "bot")) throw userErrorThrown("serverError.routine.deliver");
+  if (input.computer != null && !routineComputer(input.computer, { target: "bot", runOn: "maus" })) throw new Error("Choose a computer for this routine");
+  const computer = routineComputer(input.computer, { target, runOn });
+  const botIds = cleanRoutineBots(botId, input.botIds);
+  if (botIds && (target !== "bot" || checks || input.deliver != null || sameConversation || input.modelSelection != null || runsOnce(schedule) || schedule.type === "limit_reset")) throw userErrorThrown("serverError.routine.severalBots");
   return {
     name,
     prompt,
     target,
     botId,
+    ...(botIds ? { botIds } : {}),
     groupId: target === "room-goal" && groupId ? groupId : undefined,
     runOn,
+    ...(useLentComputer ? { useLentComputer: true as const } : {}),
     enabled: input.enabled !== false,
     schedule,
     durationMinutes: Math.min(240, Math.max(5, Math.round(Number(input.durationMinutes) || 30))),
@@ -109,7 +140,9 @@ export function sanitizeInput(input: RoutineInput, after: number): Omit<Routine,
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true && !runsOnce(schedule) ? { runOnStartup: true } : {}),
     ...(checks ? { checks } : {}),
+    ...(accounts ? { accounts } : {}),
     ...(input.access === "read-and-draft" ? { access: "read-and-draft" as const } : {}),
     ...(input.deliver === "brief" ? { deliver: "brief" as const } : {}),
+    ...(computer ? { computer } : {}),
   };
 }

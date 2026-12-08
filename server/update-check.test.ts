@@ -29,6 +29,13 @@ describe("server update check", () => {
     expect(installKind({ desktopManaged: false, managed: false, serverRoot: root, exists: none })).toBe("unknown");
   });
 
+  it("knows a server the desktop app set up over ssh by its unit's mark, and names no command: that app updates it", () => {
+    const npm = ["", "home", "maus", ".openmausbot-server", "current", "node_modules", "openmausbot", "dist-server"].join(sep);
+    expect(installKind({ desktopManaged: false, managed: false, serverRoot: npm, exists: () => false, env: { OMB_INSTALLED_BY: "desktop-ssh" } })).toBe("desktop-ssh");
+    expect(installKind({ desktopManaged: false, managed: false, serverRoot: npm, exists: () => false, env: {} })).toBe("npm");
+    expect(updateCommand("desktop-ssh", { version: "0.1.194", stable: true })).toBeUndefined();
+  });
+
   it("knows the rootless Podman service by its unit's mark, and gives its own update.sh, not the Compose recipe", () => {
     const root = ["", "app", "dist-server"].join(sep);
     const env = { OMB_PODMAN_SERVICE: "~/.local/share/openmausbot" };
@@ -134,6 +141,51 @@ describe("server update check", () => {
     now = 61 * 60_000;
     await check();
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("looks again when someone presses Check for updates, unless the last lookup is under five minutes old", async () => {
+    let now = 0;
+    let newest = "v0.1.177";
+    const fetch = vi.fn(async () => release(newest));
+    const check = createUpdateChecker({ current: "0.1.177", install: "docker", channel: "newest", fetch, now: () => now });
+    expect(await check()).toMatchObject({ available: false, latest: "0.1.177" });
+    newest = "v0.1.178";
+    now = 34 * 60_000;
+    expect(await check()).toMatchObject({ available: false, latest: "0.1.177" });
+    expect(await check({ fresh: true })).toMatchObject({ available: true, latest: "0.1.178" });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    now += 4 * 60_000;
+    await check({ fresh: true });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells a press of Check for updates that the lookup failed, instead of giving the old answer", async () => {
+    let now = 0;
+    const fetch = vi.fn(async () => release("v0.1.177"));
+    const check = createUpdateChecker({ current: "0.1.177", install: "docker", channel: "newest", fetch, now: () => now });
+    await check();
+    fetch.mockImplementation(async () => ({ ok: false, status: 403, json: async () => ({}) }) as Response);
+    now = 10 * 60_000;
+    await expect(check({ fresh: true })).rejects.toThrow("GitHub answered 403");
+    now = 2 * 60 * 60_000;
+    expect(await check()).toMatchObject({ available: false, latest: "0.1.177" });
+  });
+
+  it("keeps presses of Check for updates to one lookup per five minutes after a failed one too", async () => {
+    let now = 0;
+    const fetch = vi.fn(async () => release("v0.1.177"));
+    const check = createUpdateChecker({ current: "0.1.177", install: "docker", channel: "newest", fetch, now: () => now });
+    await check();
+    fetch.mockImplementation(async () => ({ ok: false, status: 403, json: async () => ({}) }) as Response);
+    now = 10 * 60_000;
+    await expect(check({ fresh: true })).rejects.toThrow("GitHub answered 403");
+    now += 4 * 60_000;
+    await expect(check({ fresh: true })).rejects.toThrow("GitHub answered 403");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    now += 2 * 60_000;
+    fetch.mockImplementation(async () => release("v0.1.178"));
+    expect(await check({ fresh: true })).toMatchObject({ available: true, latest: "0.1.178" });
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("does not look anything up for a desktop or hosted server", async () => {

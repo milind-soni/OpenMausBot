@@ -1,24 +1,48 @@
 // Settings → engines "Test": run a CLI's `--version` with only PATH, never inherited credentials.
-import { PROVIDER_CREDENTIAL_ENV, stripWorkspaceCredentialEnv } from "./config.ts";
+import { PROVIDER_CREDENTIAL_ENV, stripCredentialEnv, stripWorkspaceCredentialEnv } from "./config.ts";
 import { clientInstall } from "./contracts.ts";
 import type { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
-import { notThisCli } from "./drivers/acp/version-probe.ts";
+import { notThisCli, notThisCliCode } from "./drivers/acp/version-probe.ts";
 import { augmentedPath } from "./env-path.ts";
 import { describeSpawnFailure, execCli } from "./procs.ts";
+import type { EngineCliReason } from "../shared/engine-cli-reason.ts";
 
-export async function testCliBinary(
-  cli: string,
-  driver: (typeof BUILT_IN_DRIVERS)[number] | undefined,
-): Promise<{ ok: boolean; version?: string; message?: string; install?: (typeof BUILT_IN_DRIVERS)[number]["install"] }> {
+/** `messageCode`: the English `message` as a code the desktop app translates, when there is one. */
+type CliTestResult = { ok: boolean; version?: string; message?: string; messageCode?: EngineCliReason; install?: (typeof BUILT_IN_DRIVERS)[number]["install"] };
+
+const CLI_TEST_TIMEOUT_SECONDS = 10;
+const CLI_TEST_MAX_OUTPUT_KIB = 64;
+
+export async function testCliBinary(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | undefined): Promise<CliTestResult> {
+  if (driver?.driverKind === "antigravityAgent") {
+    const antigravity = await import("./drivers/antigravity-runtime.ts");
+    if (antigravity.isAntigravityNativeAlias(cli) || antigravity.isAntigravityPinnedAlias(cli) || antigravity.isAntigravityAgyPath(cli)) {
+      try {
+        const runtime = await antigravity.resolveAntigravityRuntime(cli, cliProbeEnvironment());
+        return { ok: true, ...(runtime.version ? { version: runtime.version } : {}), message: runtime.source === "managed"
+          ? "Runs the Google Antigravity CLI installed here." : `Runs the Antigravity CLI at ${runtime.executablePath}.` };
+      } catch (error) {
+        // Nothing installed yet is no reason to refuse the path: the card installs the CLI it names.
+        if (error instanceof antigravity.AntigravitySetupError && error.missing) {
+          return { ok: true, message: error.old ? error.message : "Nothing is installed yet: the card installs Google's Antigravity CLI here." };
+        }
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    }
+  }
+  return runVersion(cli, driver);
+}
+
+function runVersion(cli: string, driver: (typeof BUILT_IN_DRIVERS)[number] | undefined): Promise<CliTestResult> {
   return new Promise((resolve) => {
     execCli(
       cli,
       ["--version"],
       {
-        timeout: 10_000,
+        timeout: CLI_TEST_TIMEOUT_SECONDS * 1_000,
         // SIGKILL, not SIGTERM: a child that traps TERM would never fire the callback and would pin the HTTP socket.
         killSignal: "SIGKILL",
-        maxBuffer: 1024 * 64,
+        maxBuffer: 1024 * CLI_TEST_MAX_OUTPUT_KIB,
         env: cliProbeEnvironment(),
       },
       (err, stdout) => {
@@ -27,20 +51,31 @@ export async function testCliBinary(
           // Node's err.code is an errno string only for spawn failures; a non-zero exit gives the status, a timeout null with killed.
           const exceededBuffer = e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
           const spawnFailure = typeof e.code === "string" && !exceededBuffer ? describeSpawnFailure(e, cli) : undefined;
-          const message = exceededBuffer
-            ? "CLI test produced more than 64 KiB of output"
-            : spawnFailure
-              ? spawnFailure.message
-              : e.killed
-              ? "CLI test timed out after 10s"
-              : `CLI exited with error ${String(e.code)}: ${(stderrOf(err) || "").slice(0, 200) || err.message.split("\n")[0]}`;
-          resolve({ ok: false, message, ...(driver?.install && spawnFailure?.setup ? { install: clientInstall(driver.install) } : {}) });
+          let message: string;
+          let messageCode: EngineCliReason | undefined;
+          if (exceededBuffer) {
+            message = `\`${cli}\` produced more than ${CLI_TEST_MAX_OUTPUT_KIB} KiB of output during its version check. Run it with --version on the server, then try again.`;
+            messageCode = { code: "cli-test-output-limit", params: { cli, kilobytes: CLI_TEST_MAX_OUTPUT_KIB } };
+          } else if (spawnFailure) {
+            message = spawnFailure.message;
+            messageCode = e.code === "ENOENT" ? { code: "cli-not-installed-recheck", params: { cli } }
+              : e.code === "EACCES" || e.code === "EPERM" ? { code: "cli-not-executable-recheck", params: { cli } }
+              : undefined;
+          } else if (e.killed) {
+            message = `\`${cli}\` version check timed out after ${CLI_TEST_TIMEOUT_SECONDS} seconds. Check it in a terminal on the server, then try again.`;
+            messageCode = { code: "cli-version-timeout", params: { cli, seconds: CLI_TEST_TIMEOUT_SECONDS } };
+          } else {
+            const detail = (stderrOf(err) || "").slice(0, 200) || err.message.split("\n")[0];
+            message = `\`${cli}\` exited with error ${String(e.code)} during its version check. Details: ${detail}`;
+            messageCode = { code: "cli-test-exit-error", params: { cli, exitCode: String(e.code), detail } };
+          }
+          resolve({ ok: false, message, ...(messageCode ? { messageCode } : {}), ...(driver?.install && spawnFailure?.setup ? { install: clientInstall(driver.install) } : {}) });
           return;
         }
         const version = stdout.trim().split("\n")[0];
         // An install command pasted as the path runs curl, which answers --version too: that is not this engine.
         const expected = driver?.metadata.cliVersion;
-        if (expected && !expected.test(version)) return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName) });
+        if (expected && !expected.test(version)) return resolve({ ok: false, message: notThisCli(cli, driver.metadata.displayName), messageCode: notThisCliCode(cli, driver.metadata.displayName) });
         resolve({ ok: true, version });
       },
     );
@@ -51,7 +86,7 @@ export async function testCliBinary(
 export function cliProbeEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: augmentedPath() };
   stripWorkspaceCredentialEnv(env);
-  for (const key of PROVIDER_CREDENTIAL_ENV) delete env[key];
+  stripCredentialEnv(env, PROVIDER_CREDENTIAL_ENV);
   return env;
 }
 

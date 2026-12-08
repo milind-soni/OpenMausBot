@@ -400,6 +400,14 @@ export function recordSourceHashes(directory = LOCALES_DIR) {
 
 const DEFAULT_TERMS = "Keep OpenMausBot, MausBot Cloud, CLI, and AI unchanged.";
 const LOCALE_TERMS = {
+  it: [
+    "Keep OpenMausBot, MausBot Cloud, CLI, AI, provider, skill, and fork unchanged (use “Skills” for standalone section labels;",
+    "never “IA”, “abilità”, “fornitore”, or “dirama”). Write a group-chat room as “chat di gruppo” (never “stanza”; keep",
+    "capacity “room” as “spazio”), Vault as “Cassaforte”, sign in as “Accedi” (noun “accesso”, signed out “disconnesso”),",
+    "app as “app”, this app's Settings as “Impostazioni” (macOS System Settings stays “Impostazioni di Sistema”), and",
+    "conversation or thread as “conversazione”. Put no article before a bot's name: “di {name}”, not “del {name}”.",
+    "Use informal tu and avoid em dashes.",
+  ].join(" "),
   "pt-br": [
     "Keep OpenMausBot, MausBot Cloud, and CLI unchanged. Write AI as “IA”, skill as “habilidade”,",
     "sign in as “Entrar” (the noun is “login”), app as “app” (never “aplicativo”), this app's Settings as",

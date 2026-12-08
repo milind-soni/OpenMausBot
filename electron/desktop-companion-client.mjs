@@ -30,6 +30,8 @@ const MIME = {
   ".ico": "image/x-icon",
   ".json": "application/json",
   ".woff2": "font/woff2",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
 };
 
 const cleanLabel = (value, fallback) => {
@@ -145,6 +147,7 @@ export async function pairDesktopCompanion({
     body: JSON.stringify({
       code,
       deviceName: cleanLabel(deviceName, "Desktop companion"),
+      platform: process.platform,
       pairRequestId: requestId,
     }),
     signal: AbortSignal.timeout(8_000),

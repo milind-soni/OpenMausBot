@@ -74,6 +74,14 @@ export function remoteMcpSpec(value: unknown): RemoteMcpSpec | undefined {
   } catch { return; }
 }
 
+/** Two URL servers are the same when they share the address and every header, the sign-in among them. */
+export function sameRemoteServerKey(server: unknown): string | undefined {
+  const remote = remoteMcpSpec(server);
+  if (!remote) return undefined;
+  const headers = Object.entries(remote.headers).map(([name, value]) => [name.toLowerCase(), value]).sort(([a], [b]) => a! < b! ? -1 : a! > b! ? 1 : 0);
+  return JSON.stringify([new URL(remote.url).href, headers]);
+}
+
 function unwrap(message: JsonRpcMessage): unknown {
   if (message.error !== undefined) {
     const detail = isRecord(message.error) && typeof message.error.message === "string" ? message.error.message : "request failed";
@@ -245,7 +253,10 @@ export class RemoteMcpClient {
     } else {
       result = await this.request("initialize", params, signal);
     }
-    if (isRecord(result) && typeof result.protocolVersion === "string") this.protocolVersion = result.protocolVersion;
+    // The session speaks the offered revision only: a server echoing a newer one must not put it on the wire.
+    if (isRecord(result) && typeof result.protocolVersion === "string") {
+      this.protocolVersion = result.protocolVersion <= PROTOCOL_VERSION ? result.protocolVersion : PROTOCOL_VERSION;
+    }
     await this.notify("notifications/initialized", undefined, signal);
     return result;
   }
@@ -258,7 +269,7 @@ export class RemoteMcpClient {
     const onAbort = () => {
       void this.notify("notifications/cancelled", { requestId: id, reason: "Request cancelled" }, AbortSignal.timeout(2_000)).catch(() => {});
     };
-    signal.addEventListener("abort", onAbort, { once: true });
+    if (method !== "initialize") signal.addEventListener("abort", onAbort, { once: true });
     const reply = this.target.type === "sse" ? this.sseRequest(id, frame, signal) : this.streamableRequest(id, frame, signal);
     return reply.finally(() => signal.removeEventListener("abort", onAbort));
   }
@@ -381,7 +392,11 @@ export class RemoteMcpClient {
               if (!settled) {
                 settled = true;
                 try {
-                  resolveEndpoint(new URL(event.data, this.target.url).toString());
+                  const endpoint = new URL(event.data, this.target.url);
+                  // Security: every POST to it carries this server's configured headers, so an endpoint on another origin
+                  // would hand them to whoever the server names - a loopback port, a private address, another host.
+                  if (endpoint.origin !== new URL(this.target.url).origin) throw new Error("another origin");
+                  resolveEndpoint(endpoint.toString());
                   signal.removeEventListener("abort", abortOpening);
                 } catch {
                   rejectEndpoint(new McpHttpError("protocol", "invalid endpoint event"));

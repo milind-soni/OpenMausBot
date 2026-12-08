@@ -1,5 +1,5 @@
 // Three threads of one bot, each with a turn held open by a gate only the test releases, as a desktop, personal Cloud and Team Cloud server.
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -9,7 +9,6 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cloudPairingSignature, cloudRequestSignature } from "./cloud-home.ts";
-import { CONTROL_BUSY } from "./control-client.ts";
 import { BROWSER_HANDED_OVER, browserBusyText } from "./host/browser-seats.ts";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -31,6 +30,7 @@ class Fixture {
   child: ChildProcess | null = null;
   chat: Server | null = null;
   chatInFlight: { thread: string; release: () => void }[] = [];
+  chatReleased = false;
   extraEnv: Record<string, string> = {};
   readonly role: Role;
   constructor(role: Role) {
@@ -87,7 +87,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ id: "c", object: "chat.completion", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "done" } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
         } };
-        this.chatInFlight.push(entry);
+        if (this.chatReleased) entry.release();
+        else this.chatInFlight.push(entry);
       });
     });
     await new Promise<void>((resolve) => this.chat!.listen(0, "127.0.0.1", resolve));
@@ -96,7 +97,8 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
       features: { smartSetupChoices: false },
       instances: {
         ...Object.fromEntries(["codex", "cursor", "githubCopilot", "qwen", "hermes", "pi"].map((id) => [id, { driver: "not-a-real-driver" }])),
-        claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: claude } },
+        // A team shares Claude through an API key: a subscription sign-in is each person's own.
+        claude: { driver: "claudeAgent", displayName: "Claude", config: { cli: claude }, ...(this.role === "team" ? { environment: { ANTHROPIC_API_KEY: "sk-ant-fixture-team" } } : {}) },
         heldAcp: { driver: "customAcp", displayName: "Held ACP", config: { cli: acp } },
       },
       openaiCompat: { key: "synthetic-fixture-key", url: chatUrl, model: "fixture-model" },
@@ -134,6 +136,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
   }
   release() {
     writeFileSync(join(this.gates, "release"), "finish");
+    this.chatReleased = true;
     for (const held of this.chatInFlight.splice(0)) held.release();
     for (const name of this.claudeDumps()) writeFileSync(join(this.gates, `release-${name.slice("claude-".length, -".json".length)}`), "finish");
   }
@@ -169,10 +172,11 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-ac
 
 const roles: Role[] = ["desktop", "home", "team"];
 const CLAUDE = { instanceId: "claude", model: "claude-sonnet-5" };
+// A model server on this machine takes one request at a time; its threads still all run, waiting their turn for it.
 const engines = [
-  { name: "the Claude CLI", selection: CLAUDE, running: (f: Fixture) => f.claudeTurnsStarted() },
-  { name: "an ACP agent", selection: { instanceId: "heldAcp", model: "fixture-fast" }, running: (f: Fixture) => f.acpPrompts().length },
-  { name: "an OpenAI-compatible model", selection: { instanceId: "openaiCompat", model: "fixture-model" }, running: (f: Fixture) => f.chatInFlight.length },
+  { name: "the Claude CLI", selection: CLAUDE, running: (f: Fixture) => f.claudeTurnsStarted(), atOnce: 3 },
+  { name: "an ACP agent", selection: { instanceId: "heldAcp", model: "fixture-fast" }, running: (f: Fixture) => f.acpPrompts().length, atOnce: 3 },
+  { name: "a local OpenAI-compatible model", selection: { instanceId: "openaiCompat", model: "fixture-model" }, running: (f: Fixture) => f.chatInFlight.length, atOnce: 1 },
 ];
 
 async function botWithThreads(f: Fixture, selection: { instanceId: string; model: string }, count: number, name = "Scout") {
@@ -205,13 +209,14 @@ describe.each(roles)("one bot's threads on a %s server", (role) => {
   let f: Fixture;
   afterEach(async () => { await f?.stop(); });
 
-  it.each(engines)("are all running at once on $name", async ({ selection, running }) => {
+  it.each(engines)("are all running at once on $name", async ({ selection, running, atOnce }) => {
     f = new Fixture(role);
     await f.start();
     const { botId, threads } = await botWithThreads(f, selection, 3);
     await Promise.all(threads.map((threadId, i) => send(f, botId, threadId, `Long job ${i}`)));
-    await expect.poll(() => running(f), { timeout: 20_000, interval: 50 }).toBe(3);
-    expect((await busyThreads(f, botId)).sort()).toEqual([...threads].sort());
+    await expect.poll(() => running(f), { timeout: 20_000, interval: 50 }).toBe(atOnce);
+    await expect.poll(async () => (await busyThreads(f, botId)).sort(), { timeout: 20_000, interval: 100 }).toEqual([...threads].sort());
+    expect(running(f)).toBe(atOnce);
     f.release();
     await expect.poll(async () => (await botRow(f, botId)).busy, { timeout: 20_000, interval: 100 }).toBe(false);
   }, 90_000);
@@ -354,7 +359,7 @@ describe.each(["desktop", "team"] as const)("two threads of a bot on the team's 
     for (let attempt = 0; attempt < 40 && first.body.result?.isError; attempt++) first = await screenshot(threads[0]!);
     expect(first.body.result.isError, JSON.stringify(first.body)).toBeFalsy();
     const second = await screenshot(threads[1]!);
-    expect(second.body.result).toEqual({ isError: true, content: [{ type: "text", text: CONTROL_BUSY }] });
+    expect(second.body.result).toEqual({ isError: true, content: [{ type: "text", text: expect.stringMatching(/^Another thread is using this computer\. This call was not performed\. No screen or app state was checked\. This turn is 1st in line/) }] });
     expect((await rows(f, threads[1]!)).find((name) => name.startsWith("Waiting for its turn on this computer")), "the person sees why").toContain("Scout is running");
     expect((await busyThreads(f, botId)).sort()).toEqual([...threads].sort());
 
@@ -544,5 +549,54 @@ describe("a Starter Cloud", () => {
     await whenStarted(threads[2]!);
     f.finish(threads[0]!);
     await whenStarted(threads[1]!);
+  }, 90_000);
+});
+
+// The Cloud's browser sandbox, behind a stand-in of the Admin's relay that counts its starts: a call that waits for
+// another thread's browser and is refused must never have spent one.
+describe.skipIf(process.platform === "win32")("a refused browser call on a personal Cloud with the browser sandbox", () => {
+  let f: Fixture;
+  const servers: Server[] = [];
+  afterEach(async () => {
+    await f?.stop();
+    for (const server of servers.splice(0)) { server.closeAllConnections(); server.close(); }
+  });
+
+  it("is refused by its seat before the sandbox is asked anything, so it spends no start", async () => {
+    const legacyName = `ogb-browser-${createHash("sha256").update("browser").digest("hex").slice(0, 6)}`;
+    const box = { id: "bx_23456789", name: legacyName, state: "archived" };
+    let resumes = 0, probes = 0;
+    const relay = createServer((req, res) => {
+      const path = new URL(req.url ?? "/", "http://relay.test").pathname.replace(/^\/relay\/api\/box\/v1/, "");
+      req.resume();
+      req.on("end", () => {
+        const answer = (status: number, payload: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(payload)); };
+        if (path === "/browser-sandbox") { probes += 1; return answer(200, { ok: true, type: "browser.sandbox", available: true, boxId: box.id, chromes: 2 }); }
+        if (path === "/boxes" && req.method === "GET") return answer(200, { ok: true, boxes: [box], pageInfo: { nextCursor: null } });
+        if (path === `/boxes/${box.id}` && req.method === "GET") return answer(200, { ok: true, box });
+        if (path === `/boxes/${box.id}/resume`) { resumes += 1; box.state = "ready"; return answer(200, { ok: true }); }
+        // Chrome does not come up: the call opens the home's browser, and the sandbox is stopped again.
+        if (path === `/boxes/${box.id}/browser`) { box.state = "archived"; return answer(200, { ok: true, chrome: false, policy: true, home: "/home/user" }); }
+        return answer(404, { ok: false, code: "not_found", message: "Not found" });
+      });
+    });
+    servers.push(relay);
+    await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
+    const relayBase = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
+    f = new Fixture("home");
+    f.extraEnv = { OMB_AGENT_BROWSER_PATH: inertBrowser(f.home), OMB_COMPUTER_CALL_WAIT_MS: "500", OMB_CLOUD_BOAT_URL: `${relayBase}/relay/api/box/v1`, OMB_CLOUD_BOAT_TOKEN: "box_omb_fixture" };
+    await f.start();
+    const { botId, threads } = await botWithThreads(f, CLAUDE, 2);
+    await send(f, botId, threads[0]!, "First job");
+    await send(f, botId, threads[1]!, "Second job");
+    await expect.poll(() => f.claudeTurnsStarted(), { timeout: 20_000, interval: 50 }).toBe(2);
+    expect((await browse(f, threads[0]!)).body.result.isError, "the first thread browses, in the home after the sandbox failed it").toBeFalsy();
+    expect(resumes).toBe(1);
+    const waiting = await browse(f, threads[1]!);
+    expect(waiting.body.result).toEqual({ isError: true, content: [{ type: "text", text: browserBusyText(500) }] });
+    expect(resumes, "the refused call woke nothing").toBe(1);
+    expect(probes).toBe(1);
+    f.release();
+    await expect.poll(async () => (await botRow(f, botId)).busy, { timeout: 20_000, interval: 100 }).toBe(false);
   }, 90_000);
 });

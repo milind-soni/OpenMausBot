@@ -32,7 +32,7 @@ vi.mock("./SidebarPopoverMenu", async (importOriginal) => ({
   ...await importOriginal<typeof import("./SidebarPopoverMenu")>(),
   SidebarPopoverMenu: (props: { renderTrigger: (state: { open: boolean }) => unknown }) => props.renderTrigger({ open: false }),
 }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => null, useReactor: () => "user" }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => null, useReactor: () => "user", useSpeakerViewer: () => null }));
 vi.mock("./CitationUI", async (importOriginal) => ({
   ...await importOriginal<typeof import("./CitationUI")>(),
   CitationSelectionToolbar: () => createElement("span"),
@@ -69,7 +69,8 @@ const liveRows = () => [...log().querySelectorAll('[data-mid^="live:"]')];
 const rowOf = (id: string) => log().querySelector(`[data-mid="${id}"]`);
 const occurrences = (text: string) => (log().textContent ?? "").split(text).length - 1;
 /** A row's markup with the ids that name it taken out: what the eye sees. */
-const looks = (row: Element) => row.outerHTML.replace(/live:[^"]+|data-mid="[^"]+"|data-citation-source="[^"]+"/g, "");
+// The streaming mark only gates the fade-in, so it is left out with the ids.
+const looks = (row: Element) => row.outerHTML.replace(/live:[^"]+|data-mid="[^"]+"|data-citation-source="[^"]+"| data-streaming=""/g, "");
 
 beforeEach(() => {
   vi.useFakeTimers({ now: started + 5_000 });
@@ -182,8 +183,21 @@ describe("a turn of several messages, each streamed under its own id", () => {
     sayIn("Reloaded mid reply. ", "y1");
     engine({ type: "item.completed", itemType: "assistant_text", text: "Reloaded mid reply.", itemId: "y1" } as Partial<RuntimeEvent>);
     expect(liveRows()).toHaveLength(1);
+    const live = liveRows()[0]!;
+    const paragraph = live.querySelector("p");
+    const word = document.createTreeWalker(paragraph!, NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    range.setStart(word, 0);
+    range.setEnd(word, "Reloaded".length);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
     render(bot([ask, { id: "m5", role: "bot", kind: "text", at: started + 5_000, text: "Reloaded mid reply.", turnId: "t1", parentId: "ask", itemId: "y1" } as Message]));
     expect(liveRows()).toHaveLength(0);
+    expect(rowOf("m5")).toBe(live);
+    expect(paragraph).not.toBeNull();
+    expect(rowOf("m5")?.querySelector("p")).toBe(paragraph);
+    expect(word.isConnected).toBe(true);
+    expect(document.getSelection()?.toString()).toBe("Reloaded");
     expect(occurrences("Reloaded mid reply.")).toBe(1);
   });
 });

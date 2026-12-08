@@ -62,8 +62,7 @@ function windowsKnownDirs(): string[] {
     join(home, ".kimi-code", "bin"), // recover Kimi installs after a GUI launch too
     join(home, ".grok", "bin"), // x.ai installer
     join(localAppData, "agy", "bin"), // Antigravity installer
-    // Cursor installer: cursor-agent.* and its `agent` copies
-    join(localAppData, "cursor-agent"),
+    join(localAppData, "devin", "cli", "bin"), // Devin CLI installer
     join(home, ".local", "bin"), // claude native installer
     join(home, ".claude", "local"),
     join(home, "bin"), // Factory droid installer (%USERPROFILE%\bin)
@@ -85,6 +84,13 @@ const registeredDirs: string[] = [];
 export function registerPathDir(dir: string): void {
   if (registeredDirs.includes(dir)) return;
   registeredDirs.unshift(dir);
+  resetPathCache();
+}
+
+export function unregisterPathDir(dir: string): void {
+  const at = registeredDirs.indexOf(dir);
+  if (at === -1) return;
+  registeredDirs.splice(at, 1);
   resetPathCache();
 }
 
@@ -385,7 +391,7 @@ function parseCmdShim(shim: string, env?: NodeJS.ProcessEnv): ResolvedSpawn | nu
       const command = join(dir, desktop[1]);
       const archive = join(dir, desktop[2]);
       const script = join(archive, desktop[3]);
-      if (isFile(command) && isFile(archive)) {
+      if (isFile(command) && (isFile(archive) || isFile(script))) {
         return { command, args: ["--expose-internals", script], env: { ELECTRON_RUN_AS_NODE: "1" } };
       }
     }

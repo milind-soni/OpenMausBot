@@ -33,6 +33,17 @@ describe("workspace backup data boundary", () => {
     expect(restoredWorkspaceConfig(portable, { helper: { instanceId: "openrouter" } }).helper).toEqual({ instanceId: "openrouter" });
   });
 
+  it("carries the follow-up title preference and keeps the destination's provider selection", () => {
+    const source = { instanceId: "anthropic", model: "source-sonnet" };
+    const destination = { instanceId: "anthropic", model: "destination-sonnet" };
+    const portable = portableWorkspaceConfig({ threadTitles: { model: source, followUp: true } });
+    expect(portable).toEqual({ threadTitles: { followUp: true } });
+    expect(restoredWorkspaceConfig(portable, {}).threadTitles).toEqual({ followUp: true });
+    expect(restoredWorkspaceConfig(portable, { threadTitles: { model: destination, followUp: false } }).threadTitles)
+      .toEqual({ model: destination, followUp: true });
+    expect(restoredWorkspaceConfig({}, { threadTitles: { followUp: true } })).not.toHaveProperty("threadTitles");
+  });
+
   it("keeps the destination's own computer-sharing switch, whatever the backup says", () => {
     const portable = portableWorkspaceConfig({ features: { browser: true, sharedComputers: true } });
     expect(restoredWorkspaceConfig(portable, { features: { sharedComputers: false } }).features).toEqual({ browser: true, sharedComputers: false });
@@ -54,11 +65,26 @@ describe("workspace backup data boundary", () => {
     expect(excludedWorkspaceAuthPath(path)).toBe(true);
   });
 
-  it("never exports or restores saved website logins or their key, or the key sealing webhook secrets", () => {
-    for (const path of ["logins.json.enc", "member-secrets.json.enc", "member-secrets.json.enc.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "logins-key", "logins.json.enc.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "logins-key.12.05a7b3e0-1234.tmp", "webhook-key", "webhook-key.12.05a7b3e0-1234.tmp"]) {
+  it("never exports or restores saved website logins or their key, the key sealing webhook secrets or the Grok Bot connector's key", () => {
+    for (const path of ["logins.json.enc", "member-secrets.json.enc", "member-secrets.json.enc.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "logins-key", "logins.json.enc.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "logins-key.12.05a7b3e0-1234.tmp", "webhook-key", "webhook-key.12.05a7b3e0-1234.tmp",
+      "grok-connector-key", "grok-connector-key.12.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) {
       expect(excludedWorkspaceAuthPath(path)).toBe(true);
     }
     for (const path of ["logins.json", "logins.md", "workspaces/bot/logins.json.enc", "attachments/logins-key"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
+  });
+
+  it("never exports or restores a mailbox's passwords or the key beside them", () => {
+    for (const path of ["email.json.enc", "email-key", "email.json.enc.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp", "email-key.12.05a7b3e0-1234.tmp"]) {
+      expect(excludedWorkspaceAuthPath(path)).toBe(true);
+    }
+    for (const path of ["email.json", "email-keynotes", "workspaces/bot/email.json.enc", "attachments/email-key"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
+  });
+
+  it("never exports a GitHub sign-in's folder, whose config holds its token", () => {
+    for (const path of ["github", "github/owner/config/hosts.yml", "github/p_abcdefghijklmnopqrstuv/config/hosts.yml", "github/owner/home/.gitconfig"]) {
+      expect(excludedWorkspaceAuthPath(path)).toBe(true);
+    }
+    for (const path of ["workspaces/bot/github/notes.md", "githubber/x", "task-workspaces/b/t/github"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
   });
 
   it("never exports or restores a Cloud home's connected-apps installation", () => {
@@ -71,6 +97,11 @@ describe("workspace backup data boundary", () => {
   it("never exports or restores MCP sign-in tokens", () => {
     for (const path of ["mcp-oauth.json", "mcp-oauth.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
     for (const path of ["mcp-oauth.json.md", "workspaces/bot/mcp-oauth.json"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
+  });
+
+  it("never exports or restores the Bot API keys saved for teammates on other servers", () => {
+    for (const path of ["remote-teammates.json", "remote-teammates.json.4242.05a7b3e0-1234-4abc-8def-0123456789ab.tmp"]) expect(excludedWorkspaceAuthPath(path)).toBe(true);
+    for (const path of ["remote-teammates.json.md", "remote-teammate-work.json", "workspaces/bot/remote-teammates.json"]) expect(excludedWorkspaceAuthPath(path)).toBe(false);
   });
 
   it("never exports the per-turn hook token directory, and only that directory", () => {

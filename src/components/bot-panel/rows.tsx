@@ -13,30 +13,21 @@ const titleCls = "text-[14px] font-medium text-ink";
 const hintCls = "mt-px text-[13px] leading-[1.35] text-ink-secondary";
 export const buttonCls =
   "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-control px-3.5 text-[13px] font-medium text-ink hover:bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50";
-/** The panel's action rows, New conversation and Add a routine: flat like every other row, so the only fill in the
+/** The panel's action row, New conversation: flat like every other row, so the only fill in the
  * tab is the conversation you are in. */
 export const panelActionCls = "flex h-9 min-w-0 items-center gap-2.5 rounded-[8px] [&>svg]:size-4 px-3.5 text-[14px] font-medium text-ink transition-colors hover:bg-ink/[0.04]";
-export const chipCls = (on: boolean) =>
-  cn(
-    "rounded-full px-2.5 py-1 text-[12px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-    on ? "bg-ink/[0.15] text-ink" : "bg-ink/[0.04] text-ink-secondary enabled:hover:text-ink",
-  );
+/** Vertical rhythm between stacked panel cards and sections (matches sub-page `pageSurfaceCls`). The stack's gap
+ * spaces its cards, so a card label inside it drops the top margin it keeps everywhere else. */
+export const panelTabStackCls = "flex flex-col gap-3 [&_[data-card-label]]:mt-0";
+/** Padding under an accordion header in side panels with card stacks. */
+export const sidePanelSectionBodyCls = "px-4 pb-4 pt-4";
 
 export function CardLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="mx-3.5 mb-2 mt-5 flex min-h-5 items-center justify-between gap-3 text-[13px] font-semibold text-ink-secondary">
+    <div data-card-label="" className="mx-3.5 mb-2 mt-5 flex min-h-5 items-center justify-between gap-3 text-[13px] font-semibold text-ink-secondary">
       <span className="min-w-0 truncate">{children}</span>
       {action}
     </div>
-  );
-}
-
-export function LabelAction({ children, onClick, ...rest }: { children: ReactNode; onClick: () => void; "aria-label"?: string; "data-panel-action"?: string; "data-panel-automations"?: string }) {
-  return (
-    <button type="button" {...rest} onClick={onClick} className="inline-flex shrink-0 items-center gap-0.5 rounded-[6px] px-1 py-px text-[13px] font-normal text-ink-secondary hover:bg-ink/[0.04] hover:text-ink">
-      {children}
-      <ChevronRight size={12} aria-hidden="true" className="text-ink-tertiary rtl:-scale-x-100" />
-    </button>
   );
 }
 
@@ -179,10 +170,11 @@ export function LinkRow({ children, onClick, icon: Icon = ChevronRight, ...rest 
   children: ReactNode;
   onClick: () => void;
   icon?: LucideIcon;
+  disabled?: boolean;
   "data-panel-link"?: string;
 }) {
   return (
-    <button type="button" {...rest} onClick={onClick} className="flex w-full items-center gap-2 px-3.5 py-[11px] text-left text-[13px] text-ink-secondary hover:text-ink">
+    <button type="button" {...rest} onClick={onClick} className="flex w-full items-center gap-2 px-3.5 py-[11px] text-left text-[13px] text-ink-secondary enabled:hover:text-ink disabled:opacity-50">
       <span className="min-w-0 flex-1">{children}</span>
       <Icon size={14} className="shrink-0" aria-hidden="true" />
     </button>

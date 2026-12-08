@@ -9,6 +9,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { ClaudeDriver } from "./claude.ts";
+import { readCostHistory, recordCostState } from "./claude-cost-history.ts";
 import type { KeepWarmContract } from "./claude-keepwarm.ts";
 import { claudeForks, PARKED_FORK_MS, parseWarmSummaryResult, warmSummaryPrompt, type WarmSummaryRun } from "./claude-warm-summary.ts";
 
@@ -42,7 +43,7 @@ describe("warm summary shape", () => {
 });
 
 describe("the driver's forks", () => {
-  const contract: KeepWarmContract = { args: ["-p"], env: {}, cwd: "/w", system: null, mcpServers: null, settings: null };
+  const contract: KeepWarmContract = { executable: "claude", options: { env: {} }, cwd: "/w", system: null, mcpServers: null, settings: null, toolScope: undefined, hookTokenDir: null };
   const ok = (session: string, before: string): WarmSummaryRun =>
     ({ ok: true, session, sessionBefore: before, input: 1, cacheRead: 2, cacheWrite: 3, output: 4, costUsd: 0.1, model: "m", costTotal: 0.1 });
 
@@ -127,6 +128,30 @@ describe("ClaudeDriver warm summary (fake CLI)", () => {
     await removeTempDir(scratch);
   });
 
+  it("bills repeated pings and an in-place summary against the state the fork restored", async () => {
+    const session = "cbd80c4c-d57c-4fd5-914b-4869f9c69d9e";
+    const frame = JSON.stringify({
+      type: "result", session_id: session, total_cost_usd: 11.452,
+      usage: { input_tokens: 2, cache_read_input_tokens: 30, output_tokens: 4 },
+      modelUsage: { opus: { inputTokens: 52, cacheReadInputTokens: 230, cacheCreationInputTokens: 4, outputTokens: 13 } },
+    });
+    vi.stubEnv("FAKE_CLAUDE_PING_RESULT", frame);
+    vi.stubEnv("FAKE_CLAUDE_COMPACT_RESULT", frame);
+    try {
+      await instance.adapter.sendTurn({ threadId: "t-cost", text: "hi", resumeCursor: session });
+      await recorder.until((e) => e.type === "turn.completed");
+      recordCostState(session, { total: 11.44, models: { opus: [50, 200, 4, 9] } });
+      recordCostState(session, { total: 12, models: { opus: [80, 300, 5, 15] } });
+      const forks = instance.adapter.cacheKeepWarm!;
+      for (let i = 0; i < 2; i++) expect(await forks.ping("t-cost")).toMatchObject({ ok: true, costUsd: 0.012 });
+      expect(readCostHistory()[session]?.at(-1)?.total).toBe(12);
+      expect(await forks.compact!("t-cost", { instructions: "", session })).toMatchObject({ ok: true, session, costUsd: 0.012 });
+      expect(readCostHistory()[session]?.at(-1)?.total).toBe(11.452);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("summarizes on a persisted fork of the live session with its launch contract, and the next turn resumes the fork", async () => {
     await instance.adapter.sendTurn({ threadId: "t-sum", botId: "b1", text: "hi", model: "claude-sonnet-5", system: "You are Editor." });
     await recorder.until((e) => e.type === "turn.completed");
@@ -142,12 +167,13 @@ describe("ClaudeDriver warm summary (fake CLI)", () => {
     const dump = JSON.parse(readFileSync(join(scratch, "compact.json"), "utf8"));
     expect(dump.prompt).toBe("/compact Keep the open questions.");
     const argv: string[] = dump.argv;
-    expect(argv.slice(argv.indexOf("--resume"), argv.indexOf("--resume") + 3)).toEqual(["--resume", sessionId, "--fork-session"]);
+    expect(argv[argv.indexOf("--resume") + 1]).toBe(sessionId);
+    expect(argv).toContain("--fork-session");
     expect(argv).not.toContain("--no-session-persistence");
-    expect(argv[argv.indexOf("--output-format") + 1]).toBe("json");
     expect(argv[argv.indexOf("--model") + 1]).toBe("claude-sonnet-5");
     expect(dump.systemPrompt).toBe("You are Editor.");
-    expect(dump.mcpConfig.mcpServers.ogb.args.at(-1)).toMatch(/no-broker\.sock$/);
+    // The question tool is served in-process, and a summary's asks are refused.
+    expect(dump.mcpConfig?.mcpServers?.ogb).toBeUndefined();
     expect(dump.settings.hooks).toEqual({ PreToolUse: [expect.objectContaining({ matcher: "*" })] });
     expect(dump.hookEnv).toEqual([]);
 

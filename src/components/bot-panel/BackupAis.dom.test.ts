@@ -33,6 +33,7 @@ const engine = (instanceId: string, displayName: string, driverKind: string, mod
 const claude = engine("claude", "Claude", "claudeAgent", [["claude-sonnet-5", "Claude Sonnet 5"]]);
 const codex = engine("codex", "Codex", "codex", [["gpt-5.5", "GPT-5.5"], ["gpt-5.5-mini", "GPT-5.5 mini"]]);
 const gemini = engine("gemini", "Gemini", "geminiAgent", [["gemini-3-pro", "Gemini 3 Pro"]]);
+const grok = engine("grok", "Grok", "grok", [["grok-5", "Grok 5"]]);
 
 const bot = (fallback?: Bot["fallback"]): Bot => ({
   id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", soul: "",
@@ -123,6 +124,38 @@ describe("a bot's backup AIs in Simple", () => {
     expect(onChange).toHaveBeenCalledWith([{ instanceId: "gemini", model: "gemini-3-pro" }]);
   });
 
+  it("saves only the selected backup's model-specific reasoning and can restore the provider default", () => {
+    const [model] = codex.models.options;
+    fixture.instances.splice(1, 1, { ...codex, models: { ...codex.models, options: [{ ...model!, effortLevels: ["low", "medium"] }] } });
+    const backup = { instanceId: "codex", model: "gpt-5.5" };
+    const other = { instanceId: "gemini", model: "gemini-3-pro" };
+    render([backup, other]);
+    const picker = host.querySelector<HTMLSelectElement>('select[aria-label="Reasoning · gpt-5.5"]')!;
+    expect([...picker.options].map((option) => option.value)).toEqual(["", "low", "medium"]);
+    expect(picker.selectedOptions[0]?.textContent).toBe("Provider default");
+    picker.value = "medium";
+    flushSync(() => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(onChange).toHaveBeenLastCalledWith([{ ...backup, effort: "medium" }, other]);
+    render([{ ...backup, effort: "medium" }, other]);
+    picker.value = "";
+    flushSync(() => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(onChange).toHaveBeenLastCalledWith([backup, other]);
+  });
+
+  it("saves the provider's variant id when a backup model advertises named reasoning modes", () => {
+    const model = gemini.models.options[0]!;
+    const instance = { ...gemini, capabilities: { ...gemini.capabilities, modelVariants: true },
+      models: { ...gemini.models, options: [{ ...model, variants: [{ id: "thinking-medium", label: "Medium" }] }] } };
+    fixture.instances.splice(2, 1, instance as InstanceInfo);
+    const backup = { instanceId: gemini.instanceId, model: model.id };
+    render([backup]);
+    const picker = host.querySelector<HTMLSelectElement>("select")!;
+    expect([...picker.options].map((option) => option.textContent)).toEqual(["Provider default", "Medium"]);
+    picker.value = "thinking-medium";
+    flushSync(() => picker.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(onChange).toHaveBeenCalledWith([{ ...backup, variant: "thinking-medium" }]);
+  });
+
   it("stops offering Add at the most the bot can keep", () => {
     const full = Array.from({ length: MAX_BACKUPS }, (_, index) => ({ instanceId: `engine-${index}`, model: "m" }));
     render(full);
@@ -162,6 +195,28 @@ describe("a bot's backup AIs in Simple", () => {
       .toEqual(["Backup 1: GPT-5.5", "Backup 2: GPT-5.5 mini"]);
     click(rows[1]!.querySelector("[data-panel-action=backup-remove]"));
     expect(onChange).toHaveBeenCalledWith([{ instanceId: "codex", model: "gpt-5.5" }]);
+  });
+
+  it("marks a saved backup that cannot take over this bot's turn", () => {
+    fixture.instances.push(grok);
+    render([{ instanceId: "grok", model: "grok-5" }]);
+    const warning = host.querySelector("[data-backup-incompatible=workspace]")!;
+    expect(warning.textContent).toBe("Won't take over");
+    expect(warning.getAttribute("title")).toContain("project folder");
+  });
+
+  it("refuses to add a backup that cannot keep the project folder", async () => {
+    fixture.instances.push(grok);
+    render();
+    click(host.querySelector("[data-panel-action=backup-add]"));
+    await settle();
+    click(modelRow("Grok 5"));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "error",
+      message: expect.stringMatching(/project folder/),
+    }));
+    expect(menu()).not.toBeNull();
   });
 
   it("closes its menu on Escape without letting the key close the panel", async () => {

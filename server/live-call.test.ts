@@ -53,6 +53,8 @@ describe("createLiveSession", () => {
     const body = JSON.parse(String(init?.body));
     expect(body.transport).toEqual({ type: "webrtc", sdp: OFFER });
     expect(body.session.model).toBe(LIVE_MODEL);
+    expect(body.session).not.toHaveProperty("wake_policy");
+    expect(body.session).not.toHaveProperty("idle_timeout_s");
     expect(body.session.delegation).toEqual({ type: "client" });
     expect(body.session.audio).toEqual({ output: { voice: "cedar" } });
     expect(body.session.instructions).toContain("You are Ada, Tech Lead");
@@ -62,6 +64,20 @@ describe("createLiveSession", () => {
       { type: "message", role: "assistant", content: [{ type: "output_text", text: "Done: two fixes." }] },
     ]);
     expect(String(init?.body)).not.toContain("sk-live-secret");
+  });
+
+  it("opts direct OpenAI WebRTC sessions into speech standby with a bounded idle timeout", async () => {
+    const fetchImpl = okFetch();
+    await createLiveSession({ key: "k", sdp: OFFER, bot: BOT, history: [], cloudHome: false, standby: true, standbyIdleSeconds: 12, fetchImpl });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(body.transport).toEqual({ type: "webrtc", sdp: OFFER });
+    expect(body.session).toMatchObject({ wake_policy: { type: "speech" }, idle_timeout_s: 12 });
+
+    const azure = okFetch();
+    await createLiveSession({ key: "k", endpoint: azureLiveEndpoint("https://my-res.openai.azure.com", "live-prod")!, sdp: OFFER, bot: BOT, history: [], cloudHome: false, standby: true, standbyIdleSeconds: 12, fetchImpl: azure });
+    const azureSession = JSON.parse(String(azure.mock.calls[0][1]?.body)).session;
+    expect(azureSession).not.toHaveProperty("wake_policy");
+    expect(azureSession).not.toHaveProperty("idle_timeout_s");
   });
 
   it("tells the voice where it runs: the user's own computer, or their My Cloud", async () => {
@@ -403,5 +419,75 @@ describe("spokenHangUp", () => {
 
   it("tells the voice to delegate a hang-up request and never to end a call on its own", () => {
     expect(liveInstructions({ name: "Rigel" })).toContain("- The user clearly asks you to hang up or end the call. Never end or offer to end the call on your own.");
+  });
+
+  it("accepts a whole Chinese request to hang up, including polite requests and farewells", () => {
+    for (const text of [
+      "挂断", "挂断。", "挂掉", "挂了", "挂了吧", "挂机", "挂吧", "挂电话", "挂断电话", "挂掉电话", "把电话挂了", "把电话挂断",
+      "结束通话", "结束这次通话", "结束本次通话", "请挂断", "请挂断电话。", "麻烦挂断", "你可以挂断了", "可以挂了", "你挂吧", "帮我挂断",
+      "就挂了吧", "好的，挂断吧", "嗯，可以挂了", "那就这样，挂断吧", "没事了，挂了吧", "谢谢，结束通话", "OK，挂断吧", "挂断吧，谢谢",
+      "结束通话，再见", "挂了，拜拜", "好的，结束通话吧，再见。", "掛斷", "掛掉", "掛了吧", "掛電話", "把電話掛了", "結束通話",
+      "請掛斷電話", "好的，掛斷吧，謝謝", "沒事了，結束通話，再見", "嗯嗯Okay那就這樣麻煩您幫我把電話掛掉了、謝謝！", "掛機", "結束這次通話",
+    ]) {
+      expect.soft(spokenHangUp(text), text).toBe(true);
+    }
+  });
+
+  it("ignores Chinese farewells, negations, questions and mentions of hanging up", () => {
+    for (const text of [
+      "再见", "拜拜", "谢谢", "好的", "就这样", "没事了", "挂", "不要挂断", "别挂", "先别挂断", "请不要结束通话", "不，挂断",
+      "怎么挂断电话？", "可以挂断吗？", "要挂断吗", "我该挂断吗", "挂断那个任务", "把电话挂在墙上", "结束通话记录的整理",
+      "查完天气就挂断", "结束它", "帮我查一下怎么结束通话", "挂断？", "掛斷?", "再見，謝謝",
+    ]) {
+      expect(spokenHangUp(text), text).toBe(false);
+    }
+  });
+});
+
+describe("configurable live startup history limits", () => {
+  it("applies custom limits, supports zero messages, and clamps to the provider cap", async () => {
+    const { selectLiveHistory } = await import("./live-call.ts");
+    const history = Array.from({ length: 150 }, (_, index) => ({
+      role: index % 2 ? "assistant" as const : "user" as const,
+      text: `msg-${index} ${"a".repeat(250)}`,
+    }));
+
+    expect(liveInitialInput(history, { historyMessages: 16, historyMessageChars: 100, historyTotalChars: 1_600 })).toHaveLength(16);
+    expect(liveInitialInput(history, { historyMessages: 16, historyMessageChars: 80, historyTotalChars: 1_500 })).toHaveLength(15);
+    expect(liveInitialInput(history, { historyMessages: 0 })).toEqual([]);
+
+    const short = Array.from({ length: 150 }, (_, index) => ({ role: "user" as const, text: `m-${index}` }));
+    expect(selectLiveHistory(short, { historyMessages: 200, historyMessageChars: 100, historyTotalChars: 60_000 }, "openai")).toHaveLength(128);
+
+    const picked = selectLiveHistory(history, { historyMessages: 200, historyMessageChars: 150, historyTotalChars: 60_000 }, "openai");
+    expect(picked).toHaveLength(40);
+    expect(picked.at(-1)?.text.startsWith("msg-149 ")).toBe(true);
+    for (const item of picked) expect(item.text.length).toBeLessThanOrEqual(150);
+
+    const cappedByTotal = selectLiveHistory(history, { historyMessages: 200, historyMessageChars: 200, historyTotalChars: 60_000 }, "openai");
+    expect(cappedByTotal).toHaveLength(30);
+
+    const longNewest = [{ role: "user" as const, text: "older" }, { role: "assistant" as const, text: `lead-${"q".repeat(7_000)}` }];
+    const singleOversized = selectLiveHistory(longNewest, { historyMessages: 8, historyMessageChars: 8_000, historyTotalChars: 6_000 }, "openai");
+    expect(singleOversized).toHaveLength(1);
+    expect(singleOversized[0]).toEqual({ role: "assistant", text: `lead-${"q".repeat(5_995)}` });
+  });
+
+  it("forwards historyLimits into createLiveSession input", async () => {
+    const fetchImpl = okFetch();
+    const history = Array.from({ length: 20 }, (_, index) => ({ role: "user" as const, text: `line ${index} ${"z".repeat(400)}` }));
+    await createLiveSession({
+      key: "sk-test",
+      sdp: OFFER,
+      bot: BOT,
+      history,
+      cloudHome: false,
+      historyLimits: { historyMessages: 12, historyMessageChars: 120, historyTotalChars: 2_000 },
+      fetchImpl,
+    });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(body.session.input).toHaveLength(12);
+    expect(body.session.input[0].content[0].text).toMatch(/^line 8 /);
+    expect(body.session.input[0].content[0].text.length).toBe(120);
   });
 });

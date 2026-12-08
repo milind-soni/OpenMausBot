@@ -2,19 +2,21 @@
 import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 import type { LiveFishRelayCommand, LiveFishRelayEvent, LiveProvider, LiveSettings } from "../../shared/wire.ts";
-import { GEMINI_LIVE_VOICE_OPTIONS } from "../../shared/live-call.ts";
+import { GEMINI_LIVE_VOICE_OPTIONS, liveHistoryLimitError, parseGeminiLiveModel } from "../../shared/live-call.ts";
 import { azureLiveDeployment, azureOpenAiRoot, customLiveApiBase, customLiveModel, LiveSessionError, MAX_SDP_BYTES } from "../live-call.ts";
+import { LIVE_STANDBY_IDLE_SECONDS_MAX, LIVE_STANDBY_IDLE_SECONDS_MIN } from "../live-config.ts";
 import { LiveCallBusyError, type LiveCallController } from "../live-call-controller.ts";
+import { LIVE_CODEX_REFUSAL } from "../live-access.ts";
 import { RELAY_POLL_MS } from "../live-fish.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 export interface LiveRouteDeps {
-  calls: Pick<LiveCallController, "start" | "end" | "current" | "deviceRevoked">;
+  calls: Pick<LiveCallController, "start" | "end" | "current" | "deviceRevoked"> & Partial<Pick<LiveCallController, "codexRefusal">>;
   /** The companion unpaired this phone: its closed-app alerts end too. */
   deviceRevoked?: (device: string) => void;
   resolveTarget(botId: string, threadId: string | undefined): { botId: string; botName: string; threadId: string } | null;
   settings(): LiveSettings;
-  saveSettings(patch: { provider?: LiveProvider; azureEndpoint?: string; azureDeployment?: string; customEndpoint?: string; customModel?: string; voice?: string; geminiVoice?: string; readTypedReplies?: boolean; idleMinutes?: number }): Promise<LiveSettings>;
+  saveSettings(patch: { provider?: LiveProvider; azureEndpoint?: string; azureDeployment?: string; customEndpoint?: string; customModel?: string; voice?: string; geminiVoice?: string; geminiModel?: string; readTypedReplies?: boolean; freeTalk?: boolean; idleMinutes?: number; standby?: boolean; standbyIdleSeconds?: number; historyMessages?: number; historyMessageChars?: number; historyTotalChars?: number }): Promise<LiveSettings>;
   /** A running relayed (Fish Audio, Gemini or ElevenLabs) call's relay, only for the token its start answered with. */
   fishRelay(sessionId: string, token: string): { receive(events: LiveFishRelayEvent[], from?: number): void; poll(waitMs: number): Promise<{ commands: LiveFishRelayCommand[]; closed: boolean }> } | null;
 }
@@ -26,6 +28,10 @@ const sessionBody = z.object({
   // Not trimmed: the SDP offer goes to OpenAI byte for byte. Absent on a relayed call, which has no offer.
   sdp: z.string().min(1).refine((sdp) => Buffer.byteLength(sdp) <= MAX_SDP_BYTES).optional(),
   client: z.enum(["desktop", "web", "ios", "android"]),
+  // The relayed sessions a phone app runs itself (Gemini Live); a phone that sends none keeps being sent to the desktop app.
+  relays: z.array(z.enum(["gemini"])).max(4).optional(),
+  // The client can run a Gemini call that only hears and speaks the bot's replies with the read-aloud voice.
+  verbatim: z.literal(true).optional(),
 }).strict();
 const endBody = z.object({ callId: z.string().min(1).max(120) }).strict();
 const relayMs = z.number().finite().min(0).max(86_400_000);
@@ -46,7 +52,7 @@ const relayBody = z.object({
 }).strict();
 // Strict, so `key` is refused rather than ignored: the key is saved only through the credential store or PUT /api/config.
 const settingsBody = z.object({
-  provider: z.enum(["openai", "azure", "fish", "gemini", "elevenlabs", "custom"]).optional(),
+  provider: z.enum(["openai", "azure", "fish", "gemini", "elevenlabs", "custom", "codex"]).optional(),
   // "" clears the field. Anything else must be an https Azure OpenAI host, since the key is sent there.
   azureEndpoint: z.string().trim().max(300).refine((url) => url === "" || azureOpenAiRoot(url) !== null).optional(),
   azureDeployment: z.string().trim().max(64).refine((name) => name === "" || azureLiveDeployment(name) === name).optional(),
@@ -56,8 +62,16 @@ const settingsBody = z.object({
   voice: z.string().trim().max(40).regex(/^[a-z]*$/).optional(),
   // "" goes back to the default voice.
   geminiVoice: z.string().trim().refine((name) => name === "" || GEMINI_LIVE_VOICE_OPTIONS.some((option) => option.id === name)).optional(),
+  // "" goes back to the default model.
+  geminiModel: z.string().trim().max(80).transform((name) => name.replace(/^models\//, "")).refine((name) => name === "" || parseGeminiLiveModel(name) !== undefined).optional(),
   readTypedReplies: z.boolean().optional(),
+  freeTalk: z.boolean().optional(),
   idleMinutes: z.number().int().min(1).max(60).optional(),
+  standby: z.boolean().optional(),
+  standbyIdleSeconds: z.number().int().min(LIVE_STANDBY_IDLE_SECONDS_MIN).max(LIVE_STANDBY_IDLE_SECONDS_MAX).optional(),
+  historyMessages: z.number().int().min(0).max(200).optional(),
+  historyMessageChars: z.number().int().min(100).max(12_000).optional(),
+  historyTotalChars: z.number().int().min(500).max(60_000).optional(),
 }).strict();
 
 const DEVICE_ID = /^[\w-]{1,128}$/;
@@ -88,7 +102,8 @@ export function createLiveRoutes(deps: LiveRouteDeps): RouteHandler {
       if (!target) return json(res, 404, { error: "That bot or chat does not exist." });
       try {
         const device = companionDevice(req);
-        const started = await deps.calls.start({ auth, ...(device ? { device } : {}), ...target, client: parsed.data.client, ...(parsed.data.sdp ? { sdp: parsed.data.sdp } : {}) });
+        const started = await deps.calls.start({ auth, ...(device ? { device } : {}), ...target, client: parsed.data.client, ...(parsed.data.sdp ? { sdp: parsed.data.sdp } : {}),
+          ...(parsed.data.relays ? { relays: parsed.data.relays } : {}), ...(parsed.data.verbatim ? { verbatim: true } : {}) });
         return json(res, 201, { call: started.call, transport: started.fish ?? started.gemini ?? started.elevenlabs ?? { type: "webrtc", sdp: started.sdp } });
       } catch (error) {
         if (error instanceof LiveCallBusyError) return json(res, 409, { error: error.message, activeCall: error.call });
@@ -135,7 +150,13 @@ export function createLiveRoutes(deps: LiveRouteDeps): RouteHandler {
         if (field === "customModel") return json(res, 400, { error: "The model may use letters, digits, '-', '_', '.', ':' and '/', up to 64 characters." });
         return json(res, 400, { error: "Those Live settings are not valid." });
       }
+      if (parsed.data.provider === "codex") {
+        const refusal = deps.calls.codexRefusal ? deps.calls.codexRefusal(auth) : LIVE_CODEX_REFUSAL;
+        if (refusal) return json(res, 403, { error: refusal });
+      }
       if (!Object.keys(parsed.data).length) return json(res, 400, { error: "nothing to save" });
+      const historyError = liveHistoryLimitError(parsed.data, parsed.data.provider ?? deps.settings().provider);
+      if (historyError) return json(res, 400, { error: historyError });
       return json(res, 200, { live: await deps.saveSettings(parsed.data) });
     }
 

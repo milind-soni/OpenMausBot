@@ -1,12 +1,14 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 
-import { CONTROL_ACT_WITHIN_MS, CONTROL_UNCONFIRMED, CONTROL_WAITED, controlRefusal, createControlClient, type ControlState } from "./control-client.ts";
+import { CONTROL_ACT_WITHIN_MS, CONTROL_CALL_LATE, CONTROL_UNCONFIRMED, controlRefusal, createControlClient, type ControlState } from "./control-client.ts";
 import { augmentedPath, resolveCliSpawn } from "./env-path.ts";
 import { textOnlyErrorResultLine } from "./mcp-error-result.ts";
 import { createToolListNormalizer } from "./mcp-tool-schema.ts";
 import { createJournalTap, postJournal } from "./saved-steps/journal-tap.ts";
 import { toolSchemaProfileFromEnv } from "./tool-schema-profile.ts";
+import { toolsForSessionShare } from "./tool-list-share.ts";
+import { createListFront, listWaitFromEnv, secretValues } from "./mcp-list-front.ts";
 
 export const BRIDGE_INACTIVITY_MS = 45_000;
 const PROBE_TIMEOUT_MS = 10_000;
@@ -126,6 +128,8 @@ export interface BridgeOptions {
   /** The child can die and come back behind this bridge (the app restarts the driver), so the agent's connection stays up:
    * calls that were waiting are answered with `stopped`, and the next call starts a new child. */
   respawn?: { stopped: string };
+  /** The file of the child's last answers, which the agent gets at once while the child starts (mcp-list-front.ts). */
+  listCache?: string;
 }
 
 /** MCP stdio is one JSON-RPC frame per line, so line boundaries are the only safe place to inspect or inject. */
@@ -184,7 +188,7 @@ export function createGateInterceptor(options: {
         JSON.stringify({
           jsonrpc: "2.0",
           id: frame.id ?? null,
-          result: completeFor(frame.params?._meta, { content: [{ type: "text", text: state.held ? controlRefusal(state) : CONTROL_WAITED }], isError: true }),
+          result: completeFor(frame.params?._meta, { content: [{ type: "text", text: state.held ? controlRefusal(state) : CONTROL_CALL_LATE }], isError: true }),
         }),
       );
     });
@@ -356,9 +360,12 @@ export function runMcpBridge(options: BridgeOptions): void {
   const tap = options.journal
     ? createJournalTap({ post: postJournal(options.journal.url, options.journal.token) })
     : null;
-  const reply = createReplyQueue(tap, (written) => process.stdout.write(written + "\n"));
+  const front = createListFront({ file: options.listCache, label: options.label, waitMs: listWaitFromEnv(), secrets: secretValues({ ...env, ...process.env }),
+    toClient: (line) => process.stdout.write(line + "\n"), toServer: (line) => fromClient(line) });
+  const reply = createReplyQueue(tap, (written) => front.fromServer(written));
   const answer = (line: string) => reply(line, line);
-  const toolLists = createToolListNormalizer(toolSchemaProfileFromEnv(), (line) => process.stderr.write(`${options.label}: ${line}\n`), options.ownTools);
+  const logList = (line: string) => process.stderr.write(`${options.label}: ${line}\n`);
+  const toolLists = createToolListNormalizer(toolSchemaProfileFromEnv(), logList, options.ownTools, (tools) => toolsForSessionShare(tools, process.env, logList));
   // Injected responses must never land inside one of the child's half-written frames.
   const rewrite = options.rewriteResponse ?? ((line: string) => line);
   const respond = (line: string) => reply(line, textOnlyErrorResultLine(rewrite(toolLists.rewriteResponse(line))));
@@ -481,12 +488,13 @@ export function runMcpBridge(options: BridgeOptions): void {
     ...(client ? { gate: { check: (frame: unknown) => client.state(true, options.gate?.describe?.(frame)) } } : {}),
   });
   let pendingInput = Promise.resolve();
-  const inbound = createLineSplitter((line) => {
+  function fromClient(line: string): void {
     toolLists.observeRequest(line);
     tap?.request(line);
     const completion = intercept(line);
     if (completion) pendingInput = completion;
-  });
+  }
+  const inbound = createLineSplitter((line) => front.fromClient(line));
 
   const onStdin = (chunk: Buffer) => inbound.push(chunk);
   process.stdin.on("data", onStdin);
@@ -563,6 +571,7 @@ export function runMcpBridge(options: BridgeOptions): void {
         return;
       }
       if (signal) process.stderr.write(`${options.label} connection ended with ${signal}\n`);
+      front.ended();
       // process.exit() here would discard buffered stdout mid-frame: set exitCode and let stdio drain.
       process.exitCode = process.exitCode ?? code ?? 1;
       watchdog?.stop();

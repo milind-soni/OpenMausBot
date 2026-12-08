@@ -12,7 +12,7 @@ vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   useDesktopCapabilities: () => ({ capabilities: { dictation: { available: false }, host: { packaged: true, platform: "other" }, localComputer: { available: false } }, ready: true }),
 }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
-vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => "user" }));
+vi.mock("@/lib/cloud-guest", () => ({ useCanWriteIn: () => true, useReactor: () => "user", useSpeakerViewer: () => null }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => false, setAdvancedMode: vi.fn() }));
 
 class FixtureEventSource {
@@ -129,6 +129,15 @@ describe("a long chat on screen", () => {
     flushSync(() => dispatch({ type: "connected", value: true }));
     await settle();
     expect(countBy(renderedSince(mark).filter((entry) => entry.row !== null), (entry) => entry.component)).toEqual(new Map());
+  });
+
+  it("draws no saved row again when its own turn starts and ends", async () => {
+    const mark = renderMark();
+    await send({ kind: "bot", bot: { ...announced("b", "Bea"), busy: true, activity: "working" } });
+    await send({ kind: "bot", bot: { ...announced("b", "Bea"), busy: false, activity: "idle" } });
+    expect(document.querySelectorAll("[data-mid]").length).toBeGreaterThan(30);
+    const redrawn = new Set(renderedSince(mark).flatMap((entry) => entry.component === "Bubble" && entry.row ? [entry.row] : []));
+    expect(redrawn, "only the answer Regenerate is offered on").toEqual(new Set(["answer-9"]));
   });
 
   it("draws no saved row again while a reply streams in", async () => {

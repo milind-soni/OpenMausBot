@@ -456,6 +456,42 @@ describe("post_to_room", () => {
     expect(receipt, "no receipt in the poster's own conversation").toBeDefined();
     expect(receipt?.tool?.ok, "the receipt never settled").toBe(true);
     expect(receipt?.comm).toMatchObject({ groupId: room.id, withName: "Standup" });
+    // Posted from the bot's own chat, outside the room: the room's thread it landed in is marked unread.
+    const groups = field((await api("GET", "/api/bots")).body, "groups") as Array<{ id: string; unread?: boolean; tasks?: Array<{ threadId: string; unread?: boolean }> }>;
+    const roomNow = groups.find((group) => group.id === room.id);
+    expect(roomNow?.tasks?.find((task) => task.threadId === room.threadId)?.unread, "the post left the room's thread read").toBe(true);
+    expect(roomNow?.unread).toBe(true);
+  }, 40_000);
+
+  it("opens a new current thread when the person archived the room's current one, so the post stays visible", async () => {
+    const poster = await makeBot("Desk Poster", "Archived room");
+    const listener = await makeBot("Desk Reader", "Archived room");
+    const room = await makeRoom("Trading Desk", [poster.id, listener.id], "Archived room");
+    const archived = await api("PATCH", `/api/groups/${room.id}/tasks/${room.threadId}`, { archivedAt: Date.now() });
+    expect(archived.status, JSON.stringify(archived.body)).toBe(200);
+
+    const first = await post(poster.id, poster.threadId, room.id, "morning brief is ready");
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    expect((await messagesOf(room.threadId)).some((message) => message.text === "morning brief is ready"), "the post went into the archived thread").toBe(false);
+
+    type Task = { threadId: string; title: string; archivedAt?: number; unread?: boolean };
+    const roomNow = async () => (field((await api("GET", "/api/bots")).body, "groups") as Array<{ id: string; threadId: string; tasks?: Task[] }>)
+      .find((group) => group.id === room.id);
+    const after = await roomNow();
+    expect(after?.threadId).not.toBe(room.threadId);
+    const fresh = after?.tasks?.find((task) => task.threadId === after.threadId);
+    expect(fresh?.archivedAt, "the post's thread is archived").toBeUndefined();
+    expect(fresh?.unread).toBe(true);
+    expect(fresh?.title).toBe("morning brief is ready");
+    expect((await messagesOf(after!.threadId)).map((message) => message.text)).toEqual(["morning brief is ready"]);
+    expect(after?.tasks?.find((task) => task.threadId === room.threadId)?.archivedAt, "the archived thread was unarchived").toBeDefined();
+
+    // The next post joins the new thread instead of opening another one.
+    const second = await post(poster.id, poster.threadId, room.id, "risk report is ready");
+    expect(second.status, JSON.stringify(second.body)).toBe(201);
+    const later = await roomNow();
+    expect(later?.threadId).toBe(after?.threadId);
+    expect(later?.tasks).toHaveLength(2);
   }, 40_000);
 
   it("writes the poster's receipt in the language set for this place", async () => {
@@ -773,5 +809,31 @@ describe("limits counted per turn on a bearer that outlives the turn", () => {
     expect(later.status, JSON.stringify(later.body)).toBe(200);
     expect(field(later.body, "assignment", "id")).toBe(requestId);
     expect(field(later.body, "assignment", "botId")).toBe(to.id);
+  }, 40_000);
+
+  it("tells a same-turn one-way (reply: none) hand-off that nothing comes back", async () => {
+    // Made with their department at creation: the case above may still be resuming its delegator, and the local API
+    // moves an existing bot to another department only while every bot is idle.
+    const created = async (name: string) => {
+      const made = await api("POST", "/api/bots", { name, section: "One way delegations", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      return { id: str(field(made.body, "bot", "id")), threadId: str(field(made.body, "bot", "threadId")) };
+    };
+    const from = await created("One Way Delegator");
+    const to = await created("One Way Delegate");
+    const token = await startTurn(from.id, from.threadId);
+    const delegated = await asTurn(token, "POST", "/api/internal/coordinate-bots", {
+      botIds: [to.id], message: "File the note.", reply: "none",
+    });
+    expect(delegated.status, JSON.stringify(delegated.body)).toBe(200);
+    const receipts = Array.isArray(delegated.body.receipts) ? delegated.body.receipts : [];
+    const requestId = str(field(receipts[0] as Record<string, unknown>, "requestId"));
+    expect(requestId).not.toBe("");
+    const early = await asTurn(token, "GET", `/api/internal/assignment-status?id=${requestId}`);
+    expect(early.status).toBe(409);
+    expect(early.body.sentThisTurn).toBe(true);
+    expect(str(early.body.error)).toContain(`Assignment ${requestId} was handed out during this turn`);
+    expect(str(early.body.error)).toContain("nothing comes back from it");
+    expect(str(early.body.error)).not.toContain("resumes you");
   }, 40_000);
 });

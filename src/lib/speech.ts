@@ -1,5 +1,6 @@
 import { DEEPSEEK_RECORDING_MAX_MS } from "../../shared/deepseek-voice";
-import { keyEntry, savedState } from "@/components/keys/key-catalog";
+import { keyEntry, savedState, type KeyId } from "@/components/keys/key-catalog";
+import type { LocaleKey } from "@/locales";
 import type { ConfigStatus } from "@/state/store";
 import { desktopCapabilitiesNow } from "./desktop";
 import { fishSpeech, type SpeechBridge } from "./fish-speech";
@@ -73,7 +74,28 @@ export function missingListenKey(capabilities: DesktopCapabilities, config: Conf
   return deepseekHears(config) ? "deepseek" : "fish";
 }
 
+/** The keys page row where the key a call still needs is saved. */
+export const listenKeyId = (missing: "fish" | "deepseek"): KeyId => (missing === "deepseek" ? "deepseek" : "fishAudio");
+
 /** Whether speech can be heard here: the engine is there and, through the server, so is a saved key. */
 export function listensHere(capabilities: DesktopCapabilities, config: ConfigStatus | null | undefined): boolean {
   return capabilities.dictation.available && missingListenKey(capabilities, config) === null;
+}
+
+/** The note a call shows when the desktop helper stops listening with an error. A call has no text field, so a
+ * missing recognizer points only to a key the server hears with, not to Windows voice typing. */
+export function callSpeechEndNote(reason: string | undefined): LocaleKey {
+  switch (reason) {
+    case "helper-build-failed": return "call.turns.helperBuildFailed";
+    case "dictation-disabled": return "composer.dictation.disabled";
+    case "speech-not-authorized": return "call.turns.speechNotAuthorized";
+    case "speech-language-missing": return "call.turns.languageMissing";
+    case "speech-unavailable": return "call.turns.recognizerMissing";
+    default: return "composer.dictation.failed";
+  }
+}
+
+/** The key that lets a call hear when this computer's own recognizer cannot: retrying the microphone would not help. */
+export function callSpeechEndFix(reason: string | undefined): KeyId | null {
+  return reason === "speech-language-missing" || reason === "speech-unavailable" ? listenKeyId("fish") : null;
 }

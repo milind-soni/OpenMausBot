@@ -1,6 +1,7 @@
 import { cn } from "@/lib/cn";
 import { failedTurnCause } from "@/lib/failed-turn";
 import { isStatusActivity } from "@/lib/activity-runs";
+import { automationNote } from "@/lib/automation-note";
 import { peerLine, peerRequest } from "@/lib/peer-message";
 import { localDay } from "@/lib/transcript-derivations";
 import type { TranscriptItem } from "@/lib/activity-runs";
@@ -22,8 +23,8 @@ export const SIMPLE_BOT_BUBBLE = `${SIMPLE_BUBBLE_SHAPE} bg-card ${BOT_BUBBLE_FI
 /** Simple mode's own bubble; the bot's colour, when on, comes from its inline style. */
 export const SIMPLE_USER_BUBBLE = `${SIMPLE_BUBBLE_SHAPE} bg-bubble-user font-normal`;
 
-/** At most 560 wide, 80% of the column, and always 82px short of it, so a reply never meets the far edge. */
-export const SIMPLE_BUBBLE_MAX = "max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct),calc(100%-82px))]";
+/** At most 560 wide, 80% of the column, and 82px short of it (96% and 12px short on a phone), so a reply never meets the far edge. */
+export const SIMPLE_BUBBLE_MAX = "max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct),calc(100%-var(--chat-bubble-inset,82px)))]";
 
 /** A plain-text bot bubble drawn outside the transcript's own Bubble: a widget's text fallback or a row that failed. */
 export function plainBotBubble(simple: boolean): string {
@@ -50,7 +51,7 @@ export function joinedCorners(side: "start" | "end", join: BubbleJoin): string {
 /** Which bubble group a transcript row belongs to in Simple mode: this bot's words, the person's own words, or none. */
 export function bubbleGroup(message: Message, botId: string): "bot" | "user" | null {
   if (message.kind !== "text" || message.publishedPage || message.template || message.automation || message.helperFollowup) return null;
-  if (message.role === "user") return peerLine(message) ? null : "user";
+  if (message.role === "user") return peerLine(message) || automationNote(message) ? null : "user";
   if (message.role !== "bot" || peerRequest(message, botId)) return null;
   return isPureLeakedSystemHarnessMessage(message.text) && !message.attachments?.length ? null : "bot";
 }
@@ -65,7 +66,7 @@ export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (message.reaction || message.helperFollowup) return true;
   if (message.kind === "digest") return !showToolCalls;
   if (message.kind !== "activity" || showToolCalls) return false;
-  if (message.dataResult || message.comm || message.threadRef || message.relay || message.checkBack || isStatusActivity(message)) return false;
+  if (message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
 }
 
@@ -100,13 +101,13 @@ export function bubbleJoins(slots: readonly TranscriptSlot[]): BubbleJoin[] {
 }
 
 /** Simple mode: a card sits 12px under its own bot's bubble, and a bubble 12px under its card, instead of the 16px
- * between senders. Two bubbles join instead, and a stamp between rows keeps the full gap. */
+ * between senders. Two bubbles join instead, and a stamp or boundary caption between rows keeps the full gap. */
 export function cardTucks(slots: readonly TranscriptSlot[]): boolean[] {
   const tucks = slots.map(() => false);
   let previous: TranscriptSlot | null = null;
   slots.forEach((slot, index) => {
     if (slot.hidden) return;
-    tucks[index] = Boolean(previous && slot.sender && slot.sender === previous.sender && !slot.stamped && !previous.breakAfter && !(slot.group && previous.group));
+    tucks[index] = Boolean(previous && slot.sender && slot.sender === previous.sender && !slot.stamped && !slot.breakBefore && !previous.breakAfter && !(slot.group && previous.group));
     previous = slot;
   });
   return tucks;

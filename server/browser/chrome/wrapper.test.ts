@@ -1,11 +1,11 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../../testing/cleanup.ts";
-import { batchQuote, browserLanguage, browserTimeZone, HEADLESS_DISABLED_FEATURES, languageList, launcherFlags, launcherPath, launcherScript, primaryScreen, writeLauncher, type LauncherSettings } from "./wrapper.ts";
+import { batchQuote, browserLanguage, browserTimeZone, buildWindowsLauncher, HEADLESS_DISABLED_FEATURES, isWindowsLauncher, languageList, launcherFlags, launcherPath, launcherScript, primaryScreen, windowsLauncherArguments, windowsLauncherPath, writeLauncher, type LauncherSettings } from "./wrapper.ts";
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36";
 const posix = process.platform !== "win32";
@@ -83,6 +83,43 @@ describe("the launcher agent-browser runs instead of Chrome", () => {
   });
 });
 
+describe("the Windows launcher that has no console", () => {
+  const windowsUa = UA.replace("Macintosh; Intel Mac OS X 10_15_7", "Windows NT 10.0; Win64; x64");
+  const settings: LauncherSettings = { chrome: "C:\\Users\\Ada 100%\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe", userAgent: windowsUa, screen: { width: 1536, height: 864 }, language: "en-IN" };
+
+  it("is given Chrome and its flags in a file beside it, one a line, the user agent whole", () => {
+    const folder = mkdtempSync(join(tmpdir(), "omb-launcher-"));
+    folders.push(folder);
+    const path = windowsLauncherPath(folder);
+    expect(isWindowsLauncher(basename(path))).toBe(true);
+    expect(isWindowsLauncher("chrome.exe")).toBe(false);
+    writeLauncher(path, settings, "win32");
+    expect(readFileSync(join(dirname(path), "chrome-launcher.args"), "utf8").split("\r\n")).toEqual([
+      settings.chrome, "--disable-blink-features=AutomationControlled", `--user-agent=${windowsUa}`, "--screen-info={1536x864}", "--lang=en-IN", "",
+    ]);
+    expect(existsSync(path)).toBe(false);
+    expect(() => windowsLauncherArguments({ ...settings, userAgent: "a \"quoted\" agent" })).toThrow(/quote/);
+  });
+
+  it.runIf(process.platform === "win32")("is a windowed program that passes the engine's arguments through as they are, adds the flags and ends as Chrome does", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "omb launcher "));
+    folders.push(folder);
+    const path = windowsLauncherPath(folder);
+    await buildWindowsLauncher(path);
+    const image = readFileSync(path);
+    expect(image.readUInt16LE(image.readUInt32LE(0x3c) + 0x5c), "the Windows GUI subsystem, which is given no console").toBe(2);
+    expect(spawnSync(path, [], { windowsHide: true }).status).toBe(0);
+    const out = join(folder, "argv.json");
+    const standIn = join(folder, "stand in.js");
+    writeFileSync(standIn, `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2))); process.exit(7);`);
+    const flagged = { ...settings, chrome: process.execPath, userAgent: `${windowsUa} ends\\` };
+    writeLauncher(path, flagged, "win32");
+    const engine = ["--remote-debugging-port=0", "--window-size=1280,720", "--user-data-dir=C:\\Users\\Ada 100%\\profile\\", "--x=it's \"quoted\" %PATH% ^&|<>"];
+    expect(spawnSync(path, [standIn, ...engine], { windowsHide: true }).status).toBe(7);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual([...engine, ...launcherFlags(flagged, "win32")]);
+  }, 120_000);
+});
+
 describe("the launcher of a Team Cloud's boxed browsers", () => {
   const settings: LauncherSettings = { chrome: "/opt/chrome/chrome", userAgent: UA, screen: { width: 1920, height: 1080 } };
 
@@ -126,6 +163,8 @@ describe("the display, language and time zone the launcher gives Chrome", () => 
   it("reads the primary display on each desktop, and declares 1920x1080 where there is none", async () => {
     expect(await primaryScreen("darwin", {}, answer("1512x982\n"))).toEqual({ width: 1512, height: 982 });
     expect(await primaryScreen("win32", {}, answer("1536x864\r\n"))).toEqual({ width: 1536, height: 864 });
+    // A scaled display (150%) reports fractional DIPs; reading only the tail digits turned 1706.66… into 66667.
+    expect(await primaryScreen("win32", {}, answer("1706.66666666667x1066.66666666667"))).toEqual({ width: 1707, height: 1067 });
     const xrandr = "Screen 0: minimum 8 x 8, current 4480 x 1440\nHDMI-1 connected 2560x1440+1920+0 (normal) 597mm x 336mm\neDP-1 connected primary 1920x1080+0+0 (normal) 344mm x 194mm\n";
     expect(await primaryScreen("linux", { DISPLAY: ":0" }, answer(xrandr))).toEqual({ width: 1920, height: 1080 });
     expect(await primaryScreen("linux", {}, answer(xrandr))).toEqual({ width: 1920, height: 1080 });

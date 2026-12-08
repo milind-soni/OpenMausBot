@@ -12,26 +12,42 @@
 //   - apps/server/src/provider/acp/AntigravityAcpSupport.ts:55-79, 108-121
 //     (the session setup for releases that write a workflow skill file);
 //   - apps/server/src/provider/acp/AntigravityAcpSupport.ts:89-90, 123-129
-//     at b732621b51 (the client name by runtime version).
+//     at b732621b51 (the client name by runtime version);
+//   - apps/server/src/provider/antigravityAuthSupport.ts:467-477,
+//     apps/server/src/provider/acp/AntigravityAcpSupport.ts:186-193 and
+//     apps/server/src/provider/AntigravityInstallation.ts:501-503 at
+//     b732621b51 (the native CLI's launch, its session mode and its name);
+//   - apps/server/src/provider/antigravityAuthSupport.ts:167-177, 222-244 at
+//     38067630229 (the native CLI's environment: no self-update and the
+//     SSH_CONNECTION value that keeps each profile's sign-in in its own file).
+//   - apps/server/src/provider/acp/AntigravityAcpSupport.ts:64-87 at
+//     167c6ee632 (a second prompt steers the running turn from 1.5.0 on, by
+//     the version initialize reports; here only Google's native CLI).
 // The temp folder stays one per instance, the redirect can go through a relay into a boxed runtime, and startup waits
 // while a Windows unpack is still growing.
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { constants, existsSync, statSync } from "node:fs";
+import { access, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 
 import { DATA_DIR, stripWorkspaceCredentialEnv } from "../config.ts";
 import { writeFileAtomic } from "../atomic.ts";
+import { ANTIGRAVITY_CLI_TOOL_BUDGET } from "../tool-list-budget.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
+import { BOX_SSH_CONNECTION } from "../bot-box/env.ts";
 import type { BoxRelay } from "../bot-box/relay.ts";
+import { ACP_CLIENT_INFO } from "./acp/driver-hooks.ts";
 import type { ModelCatalog } from "../contracts.ts";
 import type { ChildProcess } from "node:child_process";
-import type { AntigravityRuntime } from "./antigravity-runtime.ts";
+import { refuseAntigravityTooOld, type AntigravityRuntime } from "./antigravity-runtime.ts";
+import { ANTIGRAVITY_CLI_TOKEN_FILE } from "./antigravity-cli-install.ts";
 import { acpVariantOption, surveyModelVariants } from "./acp/config-options.ts";
+import { versionAtLeast } from "./acp/version-probe.ts";
 import { StderrTail, exitDetail } from "./acp/exit-report.ts";
+import { ANTIGRAVITY_APP_DATA_DIR, antigravityProfileBox, ensureAntigravitySkillsDirectory } from "./antigravity-profile-paths.ts";
 import {
   VERIFICATION_TEMP_KEY,
   antigravityTempDir,
@@ -78,6 +94,7 @@ const REMOVED_ENVIRONMENT_KEYS = new Set([
   "AGY_ACP_DEFAULT_MODEL",
   "GEMINI_HOME",
   "AGY_ACP_FORCE_FILE_STORAGE",
+  "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
   "ANTIGRAVITY_HARNESS_PATH",
   "BROWSER",
   "PYTHONUNBUFFERED",
@@ -180,6 +197,8 @@ export function authorizationUrlFromLine(line: string): string | null {
   }
 }
 
+export const ANTIGRAVITY_SSH_CONNECTION = BOX_SSH_CONNECTION;
+
 export function antigravityProfileDirectory(instanceId: string, baseDir = DATA_DIR): string {
   return join(baseDir, "providers", "antigravity", createHash("sha256").update(instanceId).digest("hex"));
 }
@@ -193,13 +212,24 @@ export async function removeAntigravityProfile(instanceId: string, baseDir = DAT
     });
 }
 
+/** The pinned runtime's sign-in. */
 export function antigravityTokenPath(instanceId: string, baseDir = DATA_DIR): string {
-  return join(antigravityProfileDirectory(instanceId, baseDir), "antigravity-acp", "acp_token.json");
+  return join(antigravityProfileDirectory(instanceId, baseDir), ANTIGRAVITY_APP_DATA_DIR, "acp_token.json");
 }
 
-/** Signing out forgets only this account's stored Google sign-in; its profile stays for the next sign-in. */
+/** The native CLI's sign-in. */
+export function antigravityCliTokenPath(instanceId: string, baseDir = DATA_DIR): string {
+  return join(antigravityProfileDirectory(instanceId, baseDir), ANTIGRAVITY_APP_DATA_DIR, ANTIGRAVITY_CLI_TOKEN_FILE);
+}
+
+/** Both runtimes' sign-in files. An account that switched to the CLI keeps the Classic runtime's file. */
+export function antigravitySignInPaths(instanceId: string, baseDir = DATA_DIR): string[] {
+  return [antigravityCliTokenPath(instanceId, baseDir), antigravityTokenPath(instanceId, baseDir)];
+}
+
+/** Signing out forgets only this account's stored Google sign-ins, both runtimes'; its profile stays for the next one. */
 export async function removeAntigravitySignIn(instanceId: string, baseDir = DATA_DIR): Promise<void> {
-  await rm(antigravityTokenPath(instanceId, baseDir), { force: true, maxRetries: 4, retryDelay: 250 });
+  for (const path of antigravitySignInPaths(instanceId, baseDir)) await rm(path, { force: true, maxRetries: 4, retryDelay: 250 });
 }
 
 /** The runtime asked for a Google sign-in although a token file is stored (a revoked or ineligible account). */
@@ -236,11 +266,9 @@ export async function prepareAntigravityProfile(input: {
   platform?: NodeJS.Platform;
 }): Promise<AntigravityProfile> {
   const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir));
-  const acpDirectory = join(directory, "antigravity-acp");
-  await mkdir(acpDirectory, { recursive: true, mode: 0o700 });
-  const skillsDirectory = join(directory, "omb-skills");
-  await mkdir(skillsDirectory, { recursive: true, mode: 0o700 });
-  if (!(await lstat(skillsDirectory)).isDirectory()) throw new Error("Antigravity staging path must be a real directory.");
+  const acpDirectory = join(directory, ANTIGRAVITY_APP_DATA_DIR);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  ensureAntigravitySkillsDirectory(directory);
   if (process.platform !== "win32") {
     const { chmod } = await import("node:fs/promises");
     await chmod(directory, 0o700);
@@ -265,11 +293,26 @@ export async function prepareAntigravityProfile(input: {
   }
   stripWorkspaceCredentialEnv(environment);
   const caBundle = (input.platform ?? process.platform) === "linux" ? linuxCaBundle(input.baseEnv ?? process.env) : undefined;
+  const nativeCli = input.runtime.harnessPath === null;
   Object.assign(environment, {
     ...(caBundle ? { SSL_CERT_FILE: caBundle } : {}),
     GEMINI_HOME: directory,
     AGY_ACP_FORCE_FILE_STORAGE: "1",
-    ANTIGRAVITY_HARNESS_PATH: input.runtime.harnessPath,
+    ...(nativeCli
+      ? {
+          // Updates come only through this app's updater; the release folder is read-only besides. The CLI's
+          // troubleshooting docs name "true": with "1" its interactive mode still updates itself.
+          AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+          // The CLI ignores AGY_ACP_FORCE_FILE_STORAGE and keeps one Google sign-in per computer in the OS keyring,
+          // whatever --gemini-dir says. 1.5.14 and 1.5.15 keep each profile's in its file instead while they believe
+          // they run over SSH. 1.5.16 ignores SSH_CONNECTION and uses the keychain whenever it can open one, unless
+          // AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set (both measured on macOS). With both, every account here has its
+          // own sign-in, the keychain and the CLI in a terminal are never touched, and a box without a keyring works
+          // the same. SSH_CONNECTION is a fixed value, so no address of the host reaches the box.
+          SSH_CONNECTION: ANTIGRAVITY_SSH_CONNECTION,
+          AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+        }
+      : { ANTIGRAVITY_HARNESS_PATH: input.runtime.harnessPath! }),
     BROWSER: browserCommand,
     PYTHONUNBUFFERED: "1",
     ELECTRON_RUN_AS_NODE: "1",
@@ -294,7 +337,7 @@ export async function antigravityProfileAuthenticated(profile: AntigravityProfil
   try {
     const info = await stat(profile.tokenPath);
     if (!info.isFile() || info.size <= 0 || info.size > 1024 * 1024) return false;
-    await readFile(profile.tokenPath, { encoding: "utf8" });
+    await access(profile.tokenPath, constants.R_OK);
     const refused = refusedTokens.get(profile.tokenPath);
     if (refused === tokenStamp(info)) return false;
     if (refused !== undefined) refusedTokens.delete(profile.tokenPath);
@@ -326,7 +369,6 @@ export class AntigravityAcpClient {
   private stopping?: Promise<boolean>;
   private readonly onAuthorizationUrl?: (url: string) => void;
   private readonly tempDirectory?: string;
-  private readonly runtimeVersion: string | null;
   /** On Windows a running executable pins its file and directory: do not rename or delete before this settles. */
   readonly exited: Promise<void>;
 
@@ -339,11 +381,10 @@ export class AntigravityAcpClient {
   ) {
     this.onAuthorizationUrl = onAuthorizationUrl;
     this.tempDirectory = profile.tempDirectory;
-    this.runtimeVersion = runtime.version;
     this.child = spawnCli(
       runtime.executablePath,
-      process.platform === "linux" ? ["--uid="] : [],
-      { cwd, env: profile.environment, stdio: ["pipe", "pipe", "pipe"], box: { ro: [join(profile.directory, "omb-skills")], ...(relay ? { relay: relay.socketPath } : {}) } },
+      antigravityLaunchArgs(runtime, profile.directory),
+      { cwd, env: profile.environment, stdio: ["pipe", "pipe", "pipe"], box: { ...antigravityProfileBox(profile.directory), ...(relay ? { relay: relay.socketPath } : {}) } },
       "bot",
     );
     this.child.stdout!.setEncoding("utf8");
@@ -497,9 +538,10 @@ export class AntigravityAcpClient {
     };
     const initialized = await this.request("initialize", {
       protocolVersion: 1,
-      clientInfo: antigravityClientInfo(this.runtimeVersion),
+      clientInfo: ACP_CLIENT_INFO,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     }, Math.min(windowMs, Math.max(0, deadline - Date.now())), expired);
+    refuseAntigravityTooOld(initialized);
     this.initializationComplete = true;
     this.nativeStartupHint = undefined;
     this.stderrTail.clear();
@@ -573,6 +615,35 @@ export function parseAntigravityAuthorizationUrl(authorizationUrl: string): {
     throw new Error("Antigravity returned an invalid Google sign-in URL.");
   }
   return { authorizationUrl, redirectUri, state };
+}
+
+/** The callback URL for what the person pasted. Google ends on the redirect page, but when that redirect cannot land —
+ * the browser is on another machine, or accounts were signed out and Google shows the code itself — the person is left
+ * holding only the authorization code. A bare code carries nothing that ties it to this sign-in, so it is only turned
+ * into this sign-in's own callback address when the person also pastes the state from the sign-in link's address;
+ * anything that already looks like an address is passed through. */
+export function antigravityPastedCallbackUrl(
+  pending: { redirectUri: string; state: string },
+  pasted: string,
+): string {
+  const text = pasted.trim();
+  if (/^https?:\/\//iu.test(text)) return text;
+  const instruction = "Paste the full address of the page Google ends on, or the sign-in code together with the state from the sign-in link's address.";
+  const parts = text.split(/\s+/u);
+  const [code, pastedState] = parts;
+  if (!text || text.length > 2_048 || parts.length > 2 || !/^[\w./~+=%-]+$/u.test(code)) {
+    throw new Error(instruction);
+  }
+  if (pastedState === undefined) {
+    throw new Error(`A bare sign-in code does not identify this sign-in. ${instruction}`);
+  }
+  if (pastedState !== pending.state) {
+    throw new Error(`That state does not belong to this sign-in. ${instruction}`);
+  }
+  const callback = new URL(pending.redirectUri);
+  callback.searchParams.set("code", code);
+  callback.searchParams.set("state", pending.state);
+  return callback.href;
 }
 
 export function validateAntigravityCallbackUrl(
@@ -668,6 +739,7 @@ export async function probeAntigravityModels(input: {
   cwd?: string;
   fallbackDefault: string;
   timeoutMs?: number;
+  onProcess?: (child: ChildProcess) => void;
 }): Promise<ModelCatalog> {
   const deadline = Date.now() + (input.timeoutMs ?? STARTUP_CAP_MS);
   const remaining = () => {
@@ -677,8 +749,10 @@ export async function probeAntigravityModels(input: {
   };
   const client = new AntigravityAcpClient(input.runtime, input.profile, input.cwd ?? input.profile.directory);
   try {
+    input.onProcess?.(client.child);
     const initialized = await client.initialize(remaining(), deadline);
-    await client.request("authenticate", { methodId: "oauth-personal" }, remaining());
+    // Native CLI 1.5.14 opens the system browser on `authenticate` and waits 300 s for it; its sign-in is `acp --login`.
+    if (input.runtime.harnessPath !== null) await client.request("authenticate", { methodId: "oauth-personal" }, remaining());
     const session = await client.request(
       "session/new",
       { cwd: input.cwd ?? input.profile.directory, mcpServers: [], ...antigravitySessionSetup(initialized) },
@@ -704,36 +778,80 @@ export async function probeAntigravityModels(input: {
   }
 }
 
-/** Whether runtimes that offer some models only to editors they know are told an editor's name. */
-export const ANTIGRAVITY_EDITOR_CLIENT_NAME = true;
-// `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors.
-const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
-
-/** The `clientInfo` a runtime of `version` is started with. Before 1.5.1, and for a version that is not known, a runtime
- * offers its non-Gemini models only to clients on its allowlist, so it is given a name from that list. */
-export function antigravityClientInfo(version: string | null | undefined, editorName = ANTIGRAVITY_EDITOR_CLIENT_NAME): { name: string; version: string } {
-  const match = /^(\d+)\.(\d+)\.(\d+)/u.exec(version?.trim() ?? "");
-  const open = match !== null && OPEN_MODEL_ACCESS_RELEASE.reduce((difference, part, index) => difference || Number(match[index + 1]) - part, 0) >= 0;
-  return open || !editorName ? { name: "openmausbot", version: "0.0.0" } : { name: "zed", version: "0.0.0" };
-}
-
 const runtimeVersion = (value: unknown) => typeof value === "string" ? value.replace(/^agy_acp_server_/u, "").trim() : "";
 
 /** agy_acp_server 1.4.2 to 1.4.5 create or overwrite skills/system/run-workflow/SKILL.md in the session's folder unless
  * the session turns its `run_workflow` tool off. Sent with session/new, session/load and session/resume. */
-export function antigravitySessionSetup(initialized: any): { _meta?: { antigravity: { disabledTools: string[] } } } {
+export function antigravitySessionSetup(
+  initialized: any,
+  system?: string,
+): { _meta?: { antigravity: { disabledTools?: string[]; systemPrompt?: { append: string } } } } {
   const match = /^1\.4\.(\d+)(?!\d)/u.exec(runtimeVersion(initialized?.agentInfo?.version));
   const patch = match ? Number(match[1]) : -1;
-  return patch >= 2 && patch <= 5 ? { _meta: { antigravity: { disabledTools: ["run_workflow"] } } } : {};
+  const antigravity = {
+    ...(patch >= 2 && patch <= 5 ? { disabledTools: ["run_workflow"] } : {}),
+    ...(system === undefined ? {} : { systemPrompt: { append: system } }),
+  };
+  return Object.keys(antigravity).length > 0 ? { _meta: { antigravity } } : {};
+}
+
+/** The native CLI (1.5.14) advertises `_meta.antigravity.systemPrompt.append` in initialize: session/new, session/load and
+ * session/resume then take the system prompt there, kept with the conversation, and it never reaches the scan that turns
+ * a `/word` anywhere in a prompt's first text block into that command. */
+export function antigravityTakesSystemPrompt(initialized: any): boolean {
+  return initialized?.agentCapabilities?._meta?.antigravity?.systemPrompt?.append === true;
+}
+
+/** The native CLI (1.5.16) advertises no MCP transport in `initialize`, yet connects to a session's `type: "http"` servers.
+ * It gives a session's MCP servers about 5 s to list their tools during session/new or session/resume ("Failed to preload
+ * the session's MCP servers: context deadline exceeded"), then prompts without the ones still starting, so a stdio proxy
+ * whose process starts slowly loses its tools; a URL answers in milliseconds. */
+export function antigravityCliTakesHttpMcp(initialized: unknown): boolean {
+  return (initialized as { agentInfo?: { name?: unknown } } | null | undefined)?.agentInfo?.name === "Antigravity ACP Server";
+}
+
+/** The native CLI shows the model every MCP tool of a session and, past one budget for all their definitions, leaves out
+ * the largest silently (google-antigravity/antigravity-cli#1530); agy_acp_server lists them lazily and has none. */
+export function antigravityCliToolBudget(initialized: unknown): number | undefined {
+  return antigravityCliTakesHttpMcp(initialized) ? ANTIGRAVITY_CLI_TOOL_BUDGET : undefined;
+}
+
+/** The agy CLI has no harness sibling and serves ACP through its `acp` subcommand. It joins `--app-data-dir` beneath
+ * `--gemini-dir`, including when the value is absolute. */
+export function antigravityLaunchArgs(runtime: Pick<AntigravityRuntime, "harnessPath">, profileDirectory: string, platform: NodeJS.Platform = process.platform): string[] {
+  if (runtime.harnessPath === null) return ["acp", "--gemini-dir", profileDirectory, "--app-data-dir", ANTIGRAVITY_APP_DATA_DIR];
+  return platform === "linux" ? ["--uid="] : [];
+}
+
+/** The agy CLI rejects the pinned runtime's `yolo` and `auto_edit`. It stays in `default`, where it asks before acting
+ * and the app answers by the turn's own approval level. */
+export function antigravityCliSessionMode(mode: string): string {
+  return mode === "yolo" || mode === "auto_edit" ? "default" : mode;
+}
+
+/** The first CLI release that takes a `session/prompt` sent during a running turn as a steer: it answers the running
+ * prompt `end_turn` and carries the turn on under the new one, its tools and subagents left running. 1.4 queued it. */
+export const ANTIGRAVITY_PROMPT_STEER_RELEASE = [1, 5, 0] as const;
+
+/** Whether this process steers with a second prompt: Google's native CLI, by the version its `initialize` reports. A
+ * version that names no release does not, since a steer it queued would run as a turn of its own after this one; nor does
+ * the packaged `agy_acp_server`, whose 1.5.2 restarts the reply on a second prompt and stops answering Stop. */
+export function antigravitySteersWithPrompt(initialized: unknown): boolean {
+  if (!antigravityCliTakesHttpMcp(initialized)) return false;
+  const version = (initialized as { agentInfo?: { version?: unknown } } | null)?.agentInfo?.version;
+  const match = typeof version === "string" ? /^v?(\d+)\.(\d+)\.(\d+)/u.exec(version.trim()) : null;
+  if (!match) return false;
+  return versionAtLeast([Number(match[1]), Number(match[2]), Number(match[3])], [...ANTIGRAVITY_PROMPT_STEER_RELEASE]);
 }
 
 export function isValidAntigravityInitializeResult(
   initialized: any,
   expectedVersion: string,
+  nativeCli = false,
 ): boolean {
   if (!initialized || initialized.protocolVersion !== 1) return false;
   const name = initialized.agentInfo?.name;
-  if (name !== "antigravity-acp" && name !== "Google Antigravity") return false;
+  if (nativeCli ? name !== "Antigravity ACP Server" : name !== "antigravity-acp" && name !== "Google Antigravity") return false;
   const actualVersion = initialized.agentInfo?.version;
   if (typeof actualVersion !== "string") return false;
   const normalizedActual = runtimeVersion(actualVersion);
@@ -771,7 +889,7 @@ export async function validateAntigravityRuntime(runtime: AntigravityRuntime, ex
     tempDirectory = profile.tempDirectory;
     client = new AntigravityAcpClient(runtime, profile, profileDirectory);
     const initialized = await client.initialize();
-    if (!isValidAntigravityInitializeResult(initialized, expectedVersion)) {
+    if (!isValidAntigravityInitializeResult(initialized, expectedVersion, runtime.harnessPath === null)) {
       throw new Error("The download did not identify as the expected Google Antigravity ACP release.");
     }
   } catch (error) {

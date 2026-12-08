@@ -11,7 +11,7 @@ import { createAddressWatcher } from "./advertise-watch.ts";
 import { createControlServer, hostCandidates, initialControlToken } from "./control.ts";
 import { createConnectedDeviceTracker } from "./connected-devices.ts";
 import { DeviceRegistry } from "./devices.ts";
-import { companionEndpointCandidates, hostedCompanionUrl } from "./endpoints.ts";
+import { companionEndpointCandidates, extraCompanionUrls, hostedCompanionUrl } from "./endpoints.ts";
 import { tailnetName, tailscaleAddress } from "./listener.ts";
 import { acceptsConnection, anyDirectRoute, directRoutes, directRoutesFromEnv, routedAddresses, setDirectRoutes } from "./direct-routes.ts";
 import {
@@ -47,9 +47,15 @@ let mutationToken: string | null = null;
 let controlToken = initialControlToken(process.env, Boolean(parentPort));
 let controlTokenReceived = (): void => {};
 const controlReady = controlToken ? Promise.resolve() : new Promise<void>((resolve) => { controlTokenReceived = resolve; });
+type ProviderKeyReply = { status: number; body: unknown };
+const providerKeySaves = new Map<number, (reply: ProviderKeyReply) => void>();
+let providerKeySaveId = 0;
 parentPort?.on("message", ({ data }) => {
   if (!data || typeof data !== "object") return;
   const message = data as Record<string, unknown>;
+  if (message.type === "openmausbot:companion-provider-key-result" && typeof message.status === "number") {
+    return void providerKeySaves.get(message.id as number)?.({ status: message.status, body: message.body });
+  }
   if (message.type === "openmausbot:companion-e2e") return void configureE2E(message);
   if (message.type === "openmausbot:companion-e2e-redial") return void relay?.redial();
   if (message.type !== "openmausbot:companion-mutation-token") return;
@@ -61,6 +67,20 @@ parentPort?.on("message", ({ data }) => {
     controlTokenReceived();
   }
 });
+
+/** A phone's key goes to the desktop app, which saves it the way its own Settings do. */
+const saveProviderKey = (port: NonNullable<typeof parentPort>) => (patch: unknown): Promise<ProviderKeyReply> =>
+  new Promise((resolve) => {
+    const id = ++providerKeySaveId;
+    const done = (reply: ProviderKeyReply) => {
+      clearTimeout(timer);
+      providerKeySaves.delete(id);
+      resolve(reply);
+    };
+    const timer = setTimeout(() => done({ status: 504, body: { error: "The computer took too long to save the key. Try again." } }), 60_000);
+    providerKeySaves.set(id, done);
+    port.postMessage({ type: "openmausbot:companion-provider-key", id, patch });
+  });
 
 /** A typo'd port must not become port 0. */
 const num = (value: string | undefined, fallback: number): number => {
@@ -74,6 +94,7 @@ const COMPANION_PORT = num(process.env.OMB_COMPANION_PORT, 8810);
 const CONTROL_PORT = num(process.env.OMB_CONTROL_PORT, 8811);
 const SERVICE_TYPE = "_openmausbot._tcp";
 let hostedUrl = hostedCompanionUrl(process.env.OMB_COMPANION_HOSTED_URL);
+const extraUrls = extraCompanionUrls(process.env.OMB_COMPANION_EXTRA_URL);
 directRoutesFromEnv(process.env);
 const PRIVATE_ORIGIN = companionOriginSocket(process.env.OMB_COMPANION_INTERNAL_ORIGIN);
 const SECRET_PUBLIC_KEY = normalizedPhoneSecretPublicKey(
@@ -158,10 +179,11 @@ const proxy = createProxyHandler({
     serverName: machineName,
     version: process.env.OMB_APP_VERSION,
     hosts: () => hostCandidates(),
-    endpoints: () => companionEndpointCandidates(COMPANION_PORT, undefined, undefined, hostedUrl),
+    endpoints: () => companionEndpointCandidates(COMPANION_PORT, undefined, undefined, hostedUrl, undefined, extraUrls),
     connected: connectedDevices.open,
     e2eDescriptor: (deviceId) => e2e.descriptor(deviceId),
     e2ePaired: (context, deviceId) => e2e.paired(context, deviceId),
+    saveProviderKey: parentPort ? saveProviderKey(parentPort) : undefined,
   });
 const e2eOrigin = createE2EOrigin((req, res) => proxy(req, res), (req, socket, head) => proxy.upgrade(req, socket, head));
 const companion = createServer((req, res) => proxy(req, res, "lan"));
@@ -260,6 +282,7 @@ const control = createControlServer({
   companionPort: COMPANION_PORT,
   secretPublicKey: () => SECRET_PUBLIC_KEY,
   hostedUrl: () => hostedUrl,
+  extraUrls: () => extraUrls,
   setHostedUrl: (next) => {
     hostedUrl = next;
   },

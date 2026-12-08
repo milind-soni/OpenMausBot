@@ -1,3 +1,4 @@
+import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import type { DriverKind } from "./contracts.ts";
 import { replaysTranscriptNatively } from "./runtime/capabilities.ts";
 
@@ -13,6 +14,8 @@ export interface TurnContextInput {
   fresh: boolean;
   externallyUpdated: boolean;
   replaysNatively: boolean;
+  continuingAfterFold?: boolean;
+  continuation?: boolean;
 }
 
 export function engineIsFresh(input: {
@@ -35,43 +38,62 @@ const FRESH_PREAMBLE =
 const EXTERNAL_UPDATE_PREAMBLE =
   "[This conversation received an update outside your provider session. The complete current history follows so you can use that update in your next response:]";
 
+const FOLD_PREAMBLE =
+  "[This conversation was compacted and is continuing in a fresh engine session. The conversation so far:]";
+const FOLD_CONTINUATION =
+  "[Continue the pending work in this conversation using the earlier context and any new results. Follow the user's standing instructions and respond in their language.]";
+
 const RECOVERED_PREAMBLE =
   "[Your previous session for this conversation could not be resumed, so this is a new session. The conversation so far:]";
+
+export const USER_MESSAGE_HEADER = "[Now reply to the user's latest message:]";
+export const CONTINUATION_HEADER = "[Current continuation:]";
 
 export function buildRecoveryText(input: {
   text: string;
   transcript: Array<{ role: "user" | "assistant"; text: string }>;
+  continuation?: boolean;
 }): string | undefined {
   if (input.transcript.length === 0) return undefined;
   return [
     RECOVERED_PREAMBLE,
     "",
-    ...input.transcript.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`),
+    ...input.transcript.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${withoutCitationMarkers(m.text)}`),
     "",
-    "[Now reply to the user's latest message:]",
+    input.continuation ? CONTINUATION_HEADER : USER_MESSAGE_HEADER,
     "",
-    input.text,
+    withoutCitationMarkers(input.text),
   ].join("\n");
 }
+
+/** Whether a turn carries on its engine's session rather than rebuilding it from the transcript. */
+export const canResume = (input: Pick<TurnContextInput, "rewound" | "fresh" | "externallyUpdated">): boolean =>
+  !input.rewound && !input.fresh && !input.externallyUpdated;
 
 export function buildTurnContext(input: TurnContextInput): {
   turnText: string;
   resume: boolean;
+  replayed: boolean;
 } {
-  const { text, transcript, rewound, fresh, externallyUpdated, replaysNatively } = input;
-  const resume = !rewound && !fresh && !externallyUpdated;
-  const replay = !resume && !replaysNatively && transcript.length > 0;
-  if (!replay) return { turnText: text, resume };
+  const { text: rawText, transcript: rawTranscript, rewound, externallyUpdated, replaysNatively } = input;
+  const text = withoutCitationMarkers(rawText);
+  const transcript = rawTranscript.map((m) => ({ ...m, text: withoutCitationMarkers(m.text) }));
+  const resume = canResume(input);
+  const postFold = !resume && input.continuingAfterFold;
+  const current = postFold ? (text ? `${text}\n\n${FOLD_CONTINUATION}` : FOLD_CONTINUATION) : text;
+  const replayed = !resume && !replaysNatively && transcript.length > 0;
+  if (!replayed) return { turnText: current, resume, replayed };
   return {
     turnText: [
-      rewound ? REWOUND_PREAMBLE : externallyUpdated ? EXTERNAL_UPDATE_PREAMBLE : FRESH_PREAMBLE,
+      postFold ? FOLD_PREAMBLE : rewound ? REWOUND_PREAMBLE : externallyUpdated ? EXTERNAL_UPDATE_PREAMBLE : FRESH_PREAMBLE,
       "",
       ...transcript.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`),
       "",
-      "[Now reply to the user's latest message:]",
+      input.continuation || postFold ? CONTINUATION_HEADER : USER_MESSAGE_HEADER,
       "",
-      text,
+      current,
     ].join("\n"),
     resume,
+    replayed,
   };
 }

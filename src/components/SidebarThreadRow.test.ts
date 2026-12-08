@@ -1,8 +1,9 @@
 import { createElement, type ComponentProps, type MemoExoticComponent, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLocale } from "@/lib/i18n";
-import { formatUpdatedAt, nextSnoozeExpiry, orderedSidebarThreads, orderedThreadList, partitionHelperThreads, SidebarThreadRow, stampClock, threadRowActions, threadByline, threadOpenerLabel, threadUpdatedLabel, visibleSidebarThreads } from "./SidebarThreadRow";
+import { setLocale, t } from "@/lib/i18n";
+import { titleSaysMain } from "./SidebarRowMarkers";
+import { archivedAside, formatUpdatedAt, mainThreadFirst, nextSnoozeExpiry, orderedSidebarThreads, orderedThreadList, partitionHelperThreads, SidebarThreadRow, sidebarArchivedThreads, stampClock, threadRowActions, threadByline, threadOpenerLabel, threadUpdatedLabel, visibleSidebarThreads } from "./SidebarThreadRow";
 
 type ThreadRowProps = ComponentProps<typeof SidebarThreadRow>;
 
@@ -37,8 +38,36 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-beforeEach(() => rowHooks.begin(true));
+const interfaceMode = vi.hoisted(() => ({ advanced: true }));
+vi.mock("@/lib/interface-mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/interface-mode")>()),
+  useAdvancedMode: () => interfaceMode.advanced,
+}));
+
+beforeEach(() => {
+  rowHooks.begin(true);
+  interfaceMode.advanced = true;
+});
 afterEach(() => setLocale("en"));
+
+describe("archived chats leave the open list", () => {
+  it("keeps the chat on screen, the bot's main chat, and a pinned chat in place", () => {
+    const rows = [
+      { threadId: "open", title: "Open" },
+      { threadId: "main", title: "Main", archivedAt: 1 },
+      { threadId: "pin", title: "Pin", archivedAt: 2, pinned: true },
+      { threadId: "old", title: "Old", archivedAt: 3 },
+      { threadId: "live", title: "Live" },
+    ];
+    expect(sidebarArchivedThreads(rows, "open", "main").map((task) => task.threadId)).toEqual(["old"]);
+    expect(sidebarArchivedThreads(rows, "old", "main").map((task) => task.threadId)).toEqual([]);
+    const aside = archivedAside(rows, "open", "main", "", false);
+    expect(aside.archived.map((task) => task.threadId)).toEqual(["old"]);
+    expect(rows.filter((task) => !aside.away(task)).map((task) => task.threadId)).not.toContain("old");
+    expect(archivedAside(rows, "open", "main", "old", false).archived).toEqual([]);
+    expect(archivedAside(rows, "open", "main", "", true).archived).toEqual([]);
+  });
+});
 
 describe("sidebar thread visibility", () => {
   const tasks = Array.from({ length: 10 }, (_, index) => ({ threadId: String(index), title: `Thread ${index}`, ...(index > 7 ? { projectId: "research" } : {}) }));
@@ -46,6 +75,19 @@ describe("sidebar thread visibility", () => {
     const rows = tasks.map((task) => ({ ...task, busy: task.threadId === "7", unread: task.threadId === "9" }));
     expect(visibleSidebarThreads(rows, "8").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "7", "8", "9"]);
     expect(visibleSidebarThreads(rows, "8", "", [], true)).toEqual(rows);
+  });
+
+  it("keeps the bot's main thread listed whatever its state: snoozed, an idle burst lane, a thread its opener closed", () => {
+    const listed = (main: object) => visibleSidebarThreads([{ threadId: "open", title: "Open" }, { threadId: "main", title: "Main", ...main }], "open", "", [], false, [], "main").map((task) => task.threadId);
+    expect(listed({ snoozedUntil: Date.now() + 3_600_000 })).toEqual(["open", "main"]);
+    expect(listed({ openedBy: { botId: "maus", name: "Maus", burstId: "burst" } })).toEqual(["open", "main"]);
+    expect(listed({ openedBy: { botId: "atlas", name: "Atlas" }, closedBy: { botId: "atlas", name: "Atlas" } })).toEqual(["open", "main"]);
+    expect(visibleSidebarThreads([{ threadId: "open", title: "Open" }, { threadId: "main", title: "Main", snoozedUntil: Date.now() + 3_600_000 }], "open").map((task) => task.threadId)).toEqual(["open"]);
+  });
+
+  it("keeps the bot's main thread listed when it is older than the six recent rows", () => {
+    expect(visibleSidebarThreads(tasks, "0", "", [], false, [], "9").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "9"]);
+    expect(visibleSidebarThreads(tasks, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5"]);
   });
 
   it("leaves a burst's parts to its card, unless one is open or needs the person", () => {
@@ -130,6 +172,40 @@ describe("threads waiting on a teammate", () => {
     const markup = render({ threadId: "live", title: "Live work", busy: true, activity: "working" }, { activityLabel: "Reading a file" });
     expect(markup).toContain('title="Live work · Reading a file"');
     expect(markup).toContain('aria-label="Reading a file"');
+  });
+});
+
+describe("the main thread's mark", () => {
+  const mark = (task: ThreadRowProps["task"], props: Partial<ThreadRowProps> = {}) => renderToStaticMarkup(createElement(SidebarThreadRow, {
+    task, ownerId: "scout", current: false, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en", main: true, ...props,
+  })).match(/<span role="img" data-main-thread-mark=""[^>]*>.*?<\/span>/)?.[0] ?? "";
+  const word = (html: string) => html.replace(/<[^>]+>/g, "");
+  it("is just the star when the thread's title already says Main", () => {
+    expect(mark({ threadId: "main", title: "Main" })).toContain('aria-label="Main thread"');
+    expect(word(mark({ threadId: "main", title: "Main" }))).toBe("");
+    expect(word(mark({ threadId: "main", title: " main " }))).toBe("");
+    expect(word(mark({ threadId: "main", title: "Main" }, { panel: true }))).toBe("");
+    expect(word(mark({ threadId: "main", title: "Plans" }))).toBe("Main");
+  });
+  it("drops the word in a language whose default title and mark word differ", () => {
+    for (const locale of ["de", "zh", "id"]) {
+      setLocale(locale);
+      expect(word(mark({ threadId: "main", title: "Main" }, { locale }))).toBe("");
+    }
+  });
+  it("keeps the word when a message preview stands in for an untitled thread", () => {
+    expect(word(mark({ threadId: "main", title: "New thread" }, { preview: "Main" }))).not.toBe("");
+  });
+});
+
+describe("titleSaysMain", () => {
+  it("matches the stored default, both of a language's words and a person's own Main, ignoring case and spaces", () => {
+    expect(titleSaysMain("Main")).toBe(true);
+    expect(titleSaysMain("  MAIN ")).toBe(true);
+    expect(titleSaysMain("Plans")).toBe(false);
+    setLocale("zh");
+    expect(titleSaysMain(t("task.mainThread"))).toBe(true);
+    expect(titleSaysMain(t("sidebar.threads.main"))).toBe(true);
   });
 });
 
@@ -232,17 +308,23 @@ describe("threads a bot closed", () => {
 });
 
 describe("formatUpdatedAt", () => {
-  it("uses the runtime locale and timezone, and skips a missing stamp", () => {
-    const at = Date.UTC(2026, 0, 15, 0, 30);
-    expect(formatUpdatedAt(at)).toBe(new Date(at).toLocaleString([], { dateStyle: "short", timeStyle: "short" }));
-    expect(formatUpdatedAt(0)).toBe("");
-    expect(formatUpdatedAt(Number.NaN)).toBe("");
-    const markup = renderToStaticMarkup(createElement(SidebarThreadRow, {
-      task: { threadId: "t", title: "Notes", updatedAt: at },
-      ownerId: "b", current: false, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en",
-    }));
-    expect(markup).toContain(formatUpdatedAt(at));
-    expect(markup).toContain(new Date(at).toISOString());
+  it("uses the app and browser locale and runtime timezone, and skips a missing stamp", () => {
+    setLocale("en");
+    vi.stubGlobal("navigator", { language: "en-GB" });
+    try {
+      const at = Date.UTC(2026, 0, 15, 0, 30);
+      expect(formatUpdatedAt(at)).toBe(new Date(at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }));
+      expect(formatUpdatedAt(0)).toBe("");
+      expect(formatUpdatedAt(Number.NaN)).toBe("");
+      const markup = renderToStaticMarkup(createElement(SidebarThreadRow, {
+        task: { threadId: "t", title: "Notes", updatedAt: at },
+        ownerId: "b", current: false, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en",
+      }));
+      expect(markup).toContain(formatUpdatedAt(at));
+      expect(markup).toContain(new Date(at).toISOString());
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -392,6 +474,15 @@ describe("orderedThreadList", () => {
     ]);
     expect(ordered.map((item) => item.threadId)).toEqual(["reply", "person"]);
     expect(ordered[0]).toMatchObject({ updatedAt: 100 });
+  });
+});
+
+describe("mainThreadFirst", () => {
+  it("leads with the bot's main thread, above a pinned one, and leaves a list without it as it is", () => {
+    const tasks = [{ threadId: "pinned", pinned: true }, { threadId: "new" }, { threadId: "main" }];
+    expect(mainThreadFirst(tasks, "main").map((task) => task.threadId)).toEqual(["main", "pinned", "new"]);
+    expect(mainThreadFirst(tasks, "gone")).toBe(tasks);
+    expect(mainThreadFirst(tasks)).toBe(tasks);
   });
 });
 
@@ -712,6 +803,20 @@ describe("Thread link", () => {
     expect(chipClass(render(true))).toContain("mt-2.5");
     expect(chipClass(render(false))).not.toContain("mt-2.5");
   });
+
+  it("hides the chip in Simple mode, in the sidebar and the bot panel", () => {
+    interfaceMode.advanced = false;
+    const now = Date.UTC(2026, 8, 25, 12, 0, 0);
+    for (const panel of [false, true]) {
+      const markup = renderToStaticMarkup(createElement(SidebarThreadRow, {
+        task: { threadId: "t", title: "Fix", updatedAt: now - 3_600_000, link: "https://github.com/o/r/pull/42" },
+        ownerId: "b", current: false, now, panel, preview: "Last line", onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en",
+      }));
+      expect(markup).toContain("Fix");
+      expect(markup).not.toContain("#42");
+      expect(markup).not.toContain("<a ");
+    }
+  });
 });
 
 describe("helper threads a bot opened", () => {
@@ -724,6 +829,13 @@ describe("helper threads a bot opened", () => {
     const { own, helpers } = partitionHelperThreads(tasks, "mine");
     expect(own.map((task) => task.threadId)).toEqual(["mine"]);
     expect(helpers.map((task) => task.threadId)).toEqual(["email", "pricing"]);
+  });
+
+  it("never folds the bot's main thread away, whoever opened it", () => {
+    const tasks = [thread("mine"), thread("email", { openedBy: opener }), thread("pricing", { openedBy: opener })];
+    const { own, helpers } = partitionHelperThreads(tasks, "mine", "", [], "email");
+    expect(own.map((task) => task.threadId)).toEqual(["mine", "email"]);
+    expect(helpers.map((task) => task.threadId)).toEqual(["pricing"]);
   });
 
   it("keeps a helper thread in view while it needs the person or is doing something, as the phone lists it", () => {
@@ -756,5 +868,57 @@ describe("helper threads a bot opened", () => {
   it("does not group search results", () => {
     const tasks = [thread("email", { openedBy: opener })];
     expect(partitionHelperThreads(tasks, "mine", "email")).toEqual({ own: tasks, helpers: [] });
+  });
+});
+
+describe("the thread menu", () => {
+  const openMenu = (tree: RowNode) => {
+    (moreMenuButton(tree)!.props!.onClick as (event: unknown) => void)({ currentTarget: { getBoundingClientRect: () => ({ left: 100, bottom: 200 }) } });
+  };
+  const every = {
+    onRegenerateTitle: vi.fn(), onMove: vi.fn(), onArchive: vi.fn(), onPin: vi.fn(), onSnooze: vi.fn(), onLink: vi.fn(),
+    onRefreshPermissions: vi.fn(), onMemory: vi.fn(), folders: [{ id: "f", name: "Folder" }],
+  } as Partial<ThreadRowProps>;
+  const labels = (tree: RowNode) => {
+    const found: string[] = [];
+    walk(tree, (element) => { if (element.type === "button" && element.props?.type === "button") found.push(textOf(element)); });
+    return found;
+  };
+
+  it("keeps Rename, Memory, Pin, Archive and Delete in Simple mode", () => {
+    vi.stubGlobal("window", { innerWidth: 1024, innerHeight: 768 });
+    vi.stubGlobal("document", { body: { nodeType: 1 } });
+    interfaceMode.advanced = false;
+    const task = { threadId: "t1", title: "Acme NDA", link: "https://example.com/pr/1" };
+    openMenu(renderRow(task, "scout", true, every));
+    const menu = labels(renderRow(task, "scout", false, every)).filter((label) => label !== "" && label !== task.title);
+    expect(menu).toEqual(["Rename thread", "Memory", "Pin", "Archive", "Delete thread"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("adds Memory to Advanced mode's full menu", () => {
+    vi.stubGlobal("window", { innerWidth: 1024, innerHeight: 768 });
+    vi.stubGlobal("document", { body: { nodeType: 1 } });
+    const task = { threadId: "t1", title: "Acme NDA", link: "https://example.com/pr/1" };
+    openMenu(renderRow(task, "scout", true, every));
+    const menu = renderRow(task, "scout", false, every);
+    for (const label of ["Copy link", "Rename", "Memory", "Regenerate title", "Pin", "Remove link", "Archive", "Refresh permissions", "Delete"]) {
+      expect(buttonWithLabel(menu, label), label).toBeDefined();
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it("opens the conversation, then its memory", () => {
+    vi.stubGlobal("window", { innerWidth: 1024, innerHeight: 768 });
+    vi.stubGlobal("document", { body: { nodeType: 1 } });
+    interfaceMode.advanced = false;
+    const order: string[] = [];
+    const extra = { onSelect: vi.fn(() => order.push("select")), onMemory: vi.fn(() => order.push("memory")) } as Partial<ThreadRowProps>;
+    const task = { threadId: "t2", title: "Supermouse lease" };
+    openMenu(renderRow(task, "scout", true, extra));
+    (buttonWithLabel(renderRow(task, "scout", false, extra), "Memory")!.props!.onClick as () => void)();
+    expect(order).toEqual(["select", "memory"]);
+    expect(extra.onMemory).toHaveBeenCalledWith(task);
+    vi.unstubAllGlobals();
   });
 });

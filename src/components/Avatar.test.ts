@@ -25,9 +25,25 @@ describe("MausAvatar body", () => {
     expect(render({})).toContain(MASCOT_BODIES.cursor.fit);
   });
 
-  it("wears the body it is given", () => {
-    const markup = render({ bodyId: "star" });
-    expect(markup).toContain(MASCOT_BODIES.star.fit);
+  it("draws every shape but the flat cursor with the Open Bot Avatar engine", () => {
+    expect(render({ bodyId: "star" })).toContain('data-object-body="star"');
+    expect(render({ bodyId: "circle" })).toContain('data-object-body="circle"');
+    expect(render({})).not.toContain("data-object-body");
+    expect(render({ bodyId: "cursor" })).not.toContain("data-object-body");
+  });
+
+  it("moves the cursor onto the engine when it wears a finish, a bot with no body included", () => {
+    for (const material of ["matte", "metallic", "fluffy"] as const) {
+      expect(render({ bodyId: "cursor", material })).toContain('data-object-body="cursor"');
+      expect(renderBot({ mascotMaterial: material })).toContain('data-object-body="cursor"');
+    }
+    expect(render({ material: "matte" }), "a decorative mascot has no body to finish").not.toContain("data-object-body");
+  });
+
+  it("paints the cursor in a gradient of its custom colour", () => {
+    const stops = (markup: string) => [...markup.matchAll(/stop-color="([^"]+)"/g)].map((m) => m[1]);
+    expect(stops(render({ bodyColor: "#123456" }))).toContain("#123456");
+    expect(stops(render({ bodyColor: "not a colour" }))).not.toContain("not a colour");
   });
 
   it("falls back to the cursor for an unknown body", () => {
@@ -38,8 +54,8 @@ describe("MausAvatar body", () => {
     );
   });
 
-  it("paints the body with the per-bot gradient, never a flat black fill", () => {
-    const markup = render({ bodyId: "circle" });
+  it("paints the cursor with the per-bot gradient, never a flat black fill", () => {
+    const markup = render({});
     expect(markup).not.toContain('fill="#000000"');
     expect(markup).not.toContain("{{GRADIENT}}");
     expect(markup).toContain("url(#");
@@ -49,7 +65,7 @@ describe("MausAvatar body", () => {
 describe("mascot facial feature colors", () => {
   it.each(["white", "black"] as const)("uses %s for both eyes and mouth on every body type", (mascotFaceColor) => {
     const ink = mascotFaceColor === "white" ? "#ffffff" : "#000000";
-    for (const mascotBody of ["cursor", "star", "pumpkin", "vampire"] as const) {
+    for (const mascotBody of ["cursor", "pumpkin", "vampire"] as const) {
       for (const color of ["green", "chrome"] as const) {
         const markup = renderBot({ color, mascotBody, mascotFaceColor });
         expect(markup).toContain(`fill="${ink}"`);
@@ -116,11 +132,21 @@ describe("BotAvatar's two avatar outcomes", () => {
 });
 
 describe("theme hooks on faces", () => {
-  it("marks a bot's picture, its gradient mascot and its carved mascot, and leaves a decorative mascot unmarked", () => {
+  it("marks a bot's picture, its gradient, carved and object mascots, and leaves a decorative mascot unmarked", () => {
     expect(renderBot({ avatarUrl: "/api/attachments/a.png", avatarCrop: "circle" })).toMatch(/<span data-avatar="picture" data-avatar-kind="bot"/);
     expect(renderBot({})).toMatch(/<span data-avatar="mascot" data-avatar-kind="bot"/);
     expect(renderBot({ mascotBody: "ghost" })).toMatch(/<span data-avatar="mascot" data-avatar-kind="bot"/);
+    expect(renderBot({ mascotBody: "obj-ghost" })).toMatch(/<span data-avatar="mascot" data-avatar-kind="bot"/);
     expect(render({})).not.toContain("data-avatar");
+  });
+
+  it("says which state a bot's custom picture is in, so a theme can show it", () => {
+    const picture = (state?: MausAvatarProps["state"]) => renderToStaticMarkup(createElement(BotAvatar, {
+      bot: { color: "green", avatarUrl: "/api/attachments/a.png", avatarCrop: "circle" }, animated: false, ...(state ? { state } : {}),
+    }));
+    expect(picture("working")).toMatch(/data-avatar="picture"[^>]*data-bot-state="working"/);
+    expect(picture("thinking")).toContain('data-bot-state="thinking"');
+    expect(picture(), "a picture with no state is idle").toContain('data-bot-state="idle"');
   });
 
   it("marks the person's picture and their initials", () => {

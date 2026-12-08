@@ -10,7 +10,7 @@ import { writeFileAtomic } from "./atomic.ts";
  * one ahead. A change the previous release cannot read takes two releases: raise `reads` (and ship the code that reads
  * the new format) in one, raise `writes` in the next. server/data-format.test.ts fails on any other step.
  */
-export const DATA_FORMAT = { writes: 1, reads: 2 } as const;
+export const DATA_FORMAT = { writes: 2, reads: 2 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 
@@ -40,6 +40,12 @@ function markerIn(dataDir: string): DataFormatMarker | null | "unreadable" {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
   }
   return "unreadable";
+}
+
+/** The folder's format for reports: 1 without a marker, null when the marker cannot be read. Never throws or logs. */
+export function folderDataFormat(dataDir: string): number | null {
+  const marker = markerIn(dataDir);
+  return marker === "unreadable" ? null : marker?.format ?? 1;
 }
 
 /**
@@ -103,6 +109,8 @@ export interface ReleasedDataFormat {
   version: string;
   writes: number;
   reads: number;
+  /** The last published release confirmed by prepare-release.yml when this version was prepared. */
+  published?: { version: string; writes: number; reads: number };
 }
 
 /**

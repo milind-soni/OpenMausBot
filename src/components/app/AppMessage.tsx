@@ -1,5 +1,6 @@
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useStore, type Message } from "@/state/store";
+import { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import type { Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import type { AppDocument, AppPayload } from "../../../shared/app";
@@ -11,9 +12,11 @@ import { AppDone, AppHeader, AppInfo, AppOpenButton, AppPlaceholder, AppStrip, A
 import { AppFrame, type AppFrameHandle, type AppFrameProblem } from "./AppFrame";
 import type { AppSelection } from "./app-frame-host";
 import { PageCitationButton } from "../CitationUI";
-import { appendDraftAttachments } from "@/lib/drafts";
+import { addCitationToDraft, appendComposerDraft } from "@/lib/drafts";
+import { returnFocusToComposer } from "../AskCard";
 import { useCanWriteIn } from "@/lib/cloud-guest";
 import { closePage, onPageOpened, openPage, openPageFor } from "@/lib/open-page";
+import { useSaveAsApp } from "./SaveAsApp";
 import { PAGE_HEIGHT, PAGE_PREVIEW_HEIGHT, PageFullScreen, PageNotes, PagePaneContext, PageToolbar, usePagePin, usePagePoint, usePageSave, usePageShare, usePageVersion } from "./PageTools";
 
 const WIDTH = "max-w-[760px]";
@@ -55,22 +58,27 @@ function isAppPayload(value: unknown): value is AppPayload {
 }
 
 function useAutoMount(botId: string, threadId: string | undefined, messageId: string): boolean {
-  const { state } = useStore();
-  const bot = state?.bots?.find((candidate) => candidate.id === botId);
-  const messages = bot && (!threadId || bot.threadId === threadId) ? bot.messages : undefined;
-  const newest = useMemo(() => {
-    if (!messages) return null;
-    const ids = messages.filter((message) => message.kind === "app").map((message) => message.id);
-    return new Set(ids.slice(-APP_POOL_LIMITS.autoMountNewest));
-  }, [messages]);
-  // a row the store does not hold (a test page, a row just arrived) is new
-  return !newest || newest.has(messageId) || !messages?.some((message) => message.id === messageId);
+  return useStoreSelector((state) => {
+    const bot = state?.bots?.find((candidate) => candidate.id === botId);
+    const messages = bot && (!threadId || bot.threadId === threadId) ? bot.messages : undefined;
+    if (!messages) return true;
+    const appIds: string[] = [];
+    let found = false;
+    for (const message of messages) {
+      if (message.id === messageId) found = true;
+      if (message.kind === "app") appIds.push(message.id);
+    }
+    // a row the store does not hold (a test page, a row just arrived) is new
+    if (!found) return true;
+    return appIds.slice(-APP_POOL_LIMITS.autoMountNewest).includes(messageId);
+  });
 }
 
-export function AppMessage({ botId, botName, threadId, message, pool, room }: {
+export function AppMessage({ botId, botName, threadId, groupId, message, pool, room }: {
   botId: string;
   botName: string;
   threadId?: string;
+  groupId?: string;
   message: Message;
   pool?: AppPool;
   /** Shown in a room: view-only. */
@@ -82,23 +90,24 @@ export function AppMessage({ botId, botName, threadId, message, pool, room }: {
       ? <div className="chat-text w-fit max-w-[min(42rem,78%)] rounded-2xl bg-card px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap text-ink">{message.text}</div>
       : null;
   }
-  return <AppRow botId={botId} botName={botName} threadId={threadId} message={message} payload={payload} pool={pool} room={room} />;
+  return <AppRow botId={botId} botName={botName} threadId={threadId} groupId={groupId} message={message} payload={payload} pool={pool} room={room} />;
 }
 
 type Loaded =
   | { key: string; doc: AppDocument; failure?: undefined }
   | { key: string; doc?: undefined; failure: AppFetchFailure };
 
-function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
+function AppRow({ botId, botName, threadId, groupId, message, payload, pool, room }: {
   botId: string;
   botName: string;
   threadId: string;
+  groupId?: string;
   message: Message;
   payload: AppPayload;
   pool?: AppPool;
   room?: boolean;
 }) {
-  const { dispatch, state: store } = useStore();
+  const dispatch = useStoreDispatch();
   const uid = useId();
   const page = payload.source === "html";
   const version = usePageVersion(payload);
@@ -113,11 +122,12 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [fetching, setFetching] = useState(false);
   const [problem, setProblem] = useState<AppFrameProblem | null>(null);
-  // Text the person selected in the page, to cite in the composer as chat text is; never in a room.
+  // Text the person selected in the page, to cite in the composer as chat text is (pages only in rooms).
   const [selection, setSelection] = useState<AppSelection | null>(null);
   const [heading, setHeading] = useState<{ key: string; opens: boolean | null } | null>(null);
-  const yourAccess = store?.bots?.find((candidate) => candidate.id === botId)?.yourAccess;
+  const yourAccess = useStoreSelector((state) => state?.bots?.find((candidate) => candidate.id === botId)?.yourAccess);
   const canWrite = useCanWriteIn(threadId, yourAccess) !== false;
+  const canCite = Boolean(canWrite && (!room || (page && groupId)));
   const frame = useRef<AppFrameHandle | null>(null);
   const wide = useRef<AppFrameHandle | null>(null);
   const [fullScreen, setFullScreen] = useState(false);
@@ -189,8 +199,10 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
   }, [arrived, message.id, rev]);
 
   const current = slot.live ? loaded?.doc : undefined;
+  const pointReady = arrived && current?.rev === rev;
   const point = usePagePoint({
     frame: () => (fullScreen ? wide.current : frame.current)?.iframe, view: fullScreen ? "full" : "inline", frameKey: loaded?.key,
+    ready: pointReady,
     // In the pane the message box stays usable, so the page stays open while the person writes about what they picked.
     threadId, appId: message.id, rev, title: payload.title, picked: () => { if (!pane) setFullScreen(false); },
   });
@@ -200,10 +212,17 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
     const off = onPageOpened(() => { if (openPageFor(threadId)?.appId !== message.id) setFullScreen(false); });
     return () => { off(); closePage(threadId, message.id); };
   }, [paneOpen, threadId, message.id, rev]);
+  const draft = (text: string) => {
+    appendComposerDraft(`bot:${botId}:${threadId}`, text);
+    if (!pane) { point.stop(); setFullScreen(false); }
+    returnFocusToComposer();
+  };
+  const onDraft = page && !room ? { onDraft: draft } : {};
   const share = usePageShare(threadId, message.id, message.publishedPage);
   const save = usePageSave(threadId, message.id, payload.title);
   const pin = usePagePin({ botId, threadId, messageId: message.id }, payload.title);
-  const tools = { version, point, share, save, room, pin, ready: Boolean(current), fullScreen: { open: fullScreen, pane: Boolean(pane), toggle: () => { point.stop(); setFullScreen((open) => !open); } } };
+  const saveApp = useSaveAsApp({ botId, threadId, messageId: message.id }, room || !page || !payload.doc);
+  const tools = { version, point, share, save, room, pin, saveApp, ready: pointReady, fullScreen: { open: fullScreen, pane: Boolean(pane), toggle: () => { point.stop(); setSelection(null); setFullScreen((open) => !open); } } };
 
   const reloadNow = () => {
     setProblem(null);
@@ -281,8 +300,8 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
     message.text ? <div dir="auto" className={cn("line-clamp-6 whitespace-pre-wrap text-[13px] leading-[18px] text-ink-secondary", compact ? "px-4 pt-3" : bordered ? "px-4 pb-3" : "pb-2")}>{message.text}</div> : null
   ) : (
     <div data-app-box className={cn("relative w-full", compact && "overflow-hidden", bordered && !compact && "border-t border-ink/[0.08]", point.pointing && "ring-2 ring-inset ring-accent/60")}
-      // The whole card opens the page, so the keyboard must not reach what the preview shows underneath it.
-      inert={(compact && Boolean(current) && !point.pointing) || undefined}
+      // The keyboard must not reach a preview that is covered: by the settling cover, or in a room by the card's opener.
+      inert={(compact && Boolean(current) && (Boolean(room) || undecided) && !point.pointing) || undefined}
       style={{ height: boxHeight }}>
       {titled && <div data-page-title title={payload.title} className={CARD_TITLE}><bdi dir="auto">{payload.title}</bdi></div>}
       {current ? (
@@ -299,7 +318,8 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
           onProblem={setProblem}
           onTeardownRequested={onTeardownRequested}
           {...(page ? { maxHeight: PAGE_HEIGHT.cap } : {})}
-          {...(!room ? { onSelection: setSelection } : {})}
+          {...(canCite ? { onSelection: setSelection } : {})}
+          {...onDraft}
         />
       ) : (
         <AppPlaceholder height={boxHeight - (titled ? CARD_TITLE_HEIGHT : 0)} loading={slot.live} open={slot.live ? undefined : reloadNow} />
@@ -348,8 +368,9 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
               onInfo={() => setInfoOpen((open) => !open)}
               onReload={docKey ? reloadNow : undefined}
               reloading={fetching && Boolean(current)}
+              {...(pane && current && !point.pointing ? { open: { pressed: fullScreen, onClick: tools.fullScreen.toggle } } : {})}
             />
-            {current && !point.pointing && (
+            {room && current && !point.pointing && (
               <button type="button" data-page-open onClick={tools.fullScreen.toggle} aria-pressed={fullScreen}
                 aria-label={t(fullScreen ? "chat.preview.closePage" : "chat.preview.openPage")}
                 className="absolute inset-0 cursor-pointer rounded-2xl transition-colors duration-[120ms] hover:bg-ink/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus motion-reduce:transition-none" />
@@ -380,17 +401,22 @@ function AppRow({ botId, botName, threadId, message, payload, pool, room }: {
           {strip && <AppStrip text={strip.text} action={strip.action} bordered={bordered} />}
         </div>
       )}
-      {!room && canWrite && (
+      {page && fullScreen && current && (
+        <PageFullScreen {...tools} title={payload.title} doc={current} botId={botId} threadId={threadId} handle={wide} close={() => { point.stop(); setSelection(null); setFullScreen(false); }} pane={pane}
+          {...(canCite ? { onSelection: setSelection } : {})} {...onDraft} />
+      )}
+      {canCite && (
         <PageCitationButton
-          selection={selection && { text: selection.text, point: { left: selection.left, top: selection.bottom + 8 } }}
-          source={{ ownerType: "bot", ownerId: botId, threadId, messageId: message.id }}
-          onAdd={(citation) => appendDraftAttachments(`bot:${botId}:${threadId}`, [citation])}
+          selection={!point.pointing && selection ? { text: selection.text, point: { left: selection.left, top: selection.bottom + 8 } } : null}
+          source={room && groupId
+            ? { ownerType: "group", ownerId: groupId, threadId, messageId: message.id }
+            : { ownerType: "bot", ownerId: botId, threadId, messageId: message.id }}
+          onAdd={(citation, send) => {
+            addCitationToDraft(room && groupId ? `group:${groupId}:${threadId}` : `bot:${botId}:${threadId}`, citation, send);
+            if (!pane) { setSelection(null); setFullScreen(false); }
+          }}
           onDismiss={() => setSelection(null)}
         />
-      )}
-      {page && fullScreen && current && (
-        <PageFullScreen {...tools} title={payload.title} doc={current} botId={botId} threadId={threadId} handle={wide} close={() => { point.stop(); setFullScreen(false); }} pane={pane}
-          {...(!room ? { onSelection: setSelection } : {})} />
       )}
     </div>
   );

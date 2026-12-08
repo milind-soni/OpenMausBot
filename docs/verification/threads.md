@@ -19,10 +19,10 @@ switching and Stop can be exercised without a real provider or account.
    rows should show Working. Changing the selection must not move messages.
 3. Stop iCloud. Gmail must remain Working; its Stop control still targets Gmail.
 4. In an idle thread, change its model. Select a sibling and return; each
-   should retain its own choice. The model picker defaults to **This bot**:
-   it updates the visible thread plus the default for groups and new threads,
-   not existing siblings. Choose **Only this thread** for an independent
-   model/account/effort override. Approval controls remain thread-scoped.
+   should retain its own choice. A pick changes only the visible thread; the
+   next new thread starts on it, and existing siblings keep theirs. The bot's
+   own model, used by groups, changes from its settings. Approval controls
+   remain thread-scoped.
 5. Rename a thread through its row menu. Remove the Email folder through its
    settings and confirm **Delete folder, keep threads**. Histories and model
    selections must remain, now directly beneath Pepper.
@@ -65,7 +65,8 @@ switching and Stop can be exercised without a real provider or account.
     The header stays uncluttered; **Other activity** appears below it only when
     there is sibling activity, including when the sidebar is closed. Open a
     sibling from its activity entry, then click the bot's row: it returns to
-    the conversation you last wrote in (the bot's main thread). Open another
+    the bot's main thread (the one you set as main, else its oldest open
+    conversation), not to the conversation you last wrote in. Open another
     bot, let a reply land in the sibling it was left on, and check that the
     sibling has its own activity entry under that bot. Follow a notification,
     a thread chip or a search hit to a third thread of that bot: the sibling

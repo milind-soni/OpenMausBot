@@ -7,7 +7,7 @@ vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 import { track } from "@/lib/analytics";
 import { setLocale } from "@/lib/i18n";
 import { WHATS_NEW_NOTICE } from "@/lib/notices";
-import { newCloudUrl, reportWhatsNew, startTeamUrl, WHATS_NEW_SOURCES, whatsNewAudience, whatsNewSlides, whatsNewView, type WhatsNewView } from "./whats-new";
+import { newCloudUrl, reportWhatsNew, serverSetupHere, startTeamUrl, togetherSlideDue, WHATS_NEW_SOURCES, whatsNewAudience, whatsNewCarousel, whatsNewSlides, whatsNewView, type WhatsNewView } from "./whats-new";
 
 const DAY = 86_400_000, NOW = Date.UTC(2026, 10, 12);
 const OFFER: CloudOffer = { recommended: "pro", refundDays: 14, plans: [
@@ -108,11 +108,124 @@ describe("the funnel", () => {
   });
 
   it("counts each step with its slide, who it was for and the campaign; never an email, a name or an address", () => {
+    expect(WHATS_NEW_NOTICE).toBe("whats-new-2026-12");
     reportWhatsNew("seen", "pro", { audience: "none", signedIn: false });
     reportWhatsNew("start_team", "team", { audience: "own", signedIn: true });
+    reportWhatsNew("invite", "team", { audience: "other", signedIn: false, team: { kind: "invite", url: "https://x.test/team/t1/people" } });
+    reportWhatsNew("set_up_server", "server", { audience: "other", signedIn: false });
+    reportWhatsNew("got_it", "together", { audience: "other", signedIn: true });
+    reportWhatsNew("next", "team", { audience: "other", signedIn: false }, "whats-new-2026-11");
     expect(vi.mocked(track).mock.calls).toEqual([
       ["whats_new", { action: "seen", slide: "pro", audience: "no_plan", signed_in: false, campaign: WHATS_NEW_NOTICE }],
       ["whats_new", { action: "start_team", slide: "team", audience: "own_plan", signed_in: true, campaign: WHATS_NEW_NOTICE }],
+      ["whats_new", { action: "invite", slide: "team", audience: "team_admin", signed_in: false, campaign: WHATS_NEW_NOTICE }],
+      ["whats_new", { action: "set_up_server", slide: "server", audience: "other", signed_in: false, campaign: WHATS_NEW_NOTICE }],
+      ["whats_new", { action: "got_it", slide: "together", audience: "other", signed_in: true, campaign: WHATS_NEW_NOTICE }],
+      ["whats_new", { action: "next", slide: "team", audience: "other", signed_in: false, campaign: "whats-new-2026-11" }],
     ]);
+  });
+
+  it("the sponsor's slide is also counted on modelgo_offer, as its corner card is, with the What's new campaign", () => {
+    for (const action of ["seen", "next", "get_key", "add_key", "not_now", "close"] as const) reportWhatsNew(action, "modelgo", { audience: "none", signedIn: false });
+    expect(vi.mocked(track).mock.calls.filter(([event]) => event === "modelgo_offer")).toEqual(
+      ["shown", "get_key", "add_key", "not_now", "close"].map(action => ["modelgo_offer", { action, place: "popup", campaign: WHATS_NEW_NOTICE }]));
+  });
+});
+
+describe("the slides: your own server, the sponsor's, the Cloud and Team, then the notice of the bots together", () => {
+  const start = (inApp = false) => ({ kind: "start" as const, inApp, url: "https://cloud.openmausbot.com/pro/buy?plan=team&src=app_whats_new_teams" });
+  const invite = { kind: "invite" as const, url: "https://cloud.openmausbot.com/team/t1/people?invite=1" };
+  const carousel = (extra: Partial<Parameters<typeof whatsNewCarousel>[0]> = {}) =>
+    whatsNewCarousel({ plans: whatsNewView({ status: "signed-out" }, OFFER), team: start(), server: true, modelgo: false, addKey: true, ...extra });
+  const slides = (extra: Partial<Parameters<typeof whatsNewCarousel>[0]> = {}) => (carousel(extra) as WhatsNewView).slides;
+
+  it("no plan on this computer's page: your own server, the new Cloud and Team, the plans with their terms", () => {
+    const view = carousel() as WhatsNewView;
+    expect(view.slides).toEqual(["server", "pro", "team"]);
+    expect(view.team).toEqual({ kind: "start", inApp: false });
+    expect(view.plans).toEqual({ pro: { name: "Pro", terms: "Pro · $49/month + tax · 14-day money-back" }, team: { name: "Team", terms: "Free for 3 days, then $40/month + tax" } });
+    expect(view.audience).toBe("none"); expect(view.addKey).toBe(true);
+  });
+
+  it("the sponsor's slide comes after your own server and before the plans, where its card would show", () => {
+    expect(slides({ modelgo: true })).toEqual(["server", "modelgo", "pro", "team"]);
+    expect(slides({ modelgo: true, server: false, plans: "none", team: null })).toEqual(["modelgo"]);
+    expect((carousel({ modelgo: true, addKey: false }) as WhatsNewView).addKey, "someone who can't save a key here").toBe(false);
+  });
+
+  it("a plan of one's own: Team in the app's own Add a Cloud; the Cloud's dated news is gone", () => {
+    const view = carousel({ plans: whatsNewView(onPlan("pro"), OFFER), team: start(true) }) as WhatsNewView;
+    expect(view.slides).toEqual(["server", "team"]); expect(view.team).toEqual({ kind: "start", inApp: true }); expect(view.audience).toBe("own");
+  });
+
+  it("in a team: no plan slide and no team news, never a button that sells", () => {
+    const view = carousel({ plans: "none", team: { kind: "got-it" } }) as WhatsNewView;
+    expect(view.slides).toEqual(["server"]);
+    expect(view.team).toBeUndefined(); expect(view.plans).toEqual({});
+  });
+
+  it("a Team Cloud's Owner or Admin on its page in a browser: Invite your team, with no price", () => {
+    const view = carousel({ plans: "none", team: invite, server: false }) as WhatsNewView;
+    expect(view.slides).toEqual(["team"]); expect(view.team).toEqual(invite); expect(view.plans).toEqual({});
+  });
+
+  it("a page that sells no plan (a browser): Team on the website at the listed price, and no server slide", () => {
+    const view = carousel({ plans: "none", staging: true, server: false }) as WhatsNewView;
+    expect(view.slides).toEqual(["team"]);
+    expect(view.plans).toEqual({ team: { name: "Team", terms: "$40 a month for 2 people, $12 for each extra person." } });
+    expect(view.audience).toBe("other"); expect(view.staging).toBe(true);
+  });
+
+  it("nothing for this page: none, so What's new is not owed here and stays for a page that has a slide", () => {
+    expect(carousel({ plans: "none", team: null, server: false })).toBe("none");
+    expect(carousel({ plans: "none", team: { kind: "got-it" }, server: false })).toBe("none");
+  });
+
+  it("an organization's desktop: no team slide of any kind; your own server still", () => {
+    expect(slides({ plans: "none", team: null })).toEqual(["server"]);
+  });
+
+  it("an offer that sells no Team plan drops the Team slide; one not read keeps it at the listed price", () => {
+    const noTeam = { ...OFFER, plans: OFFER.plans.filter(plan => plan.tier !== "team") };
+    expect(slides({ plans: whatsNewView(free, noTeam), teamSold: false })).toEqual(["server", "pro"]);
+    expect(slides({ plans: "none", teamSold: undefined })).toEqual(["server", "team"]);
+    expect(slides({ plans: "none", team: invite, teamSold: false }), "inviting needs no plan to sell").toEqual(["server", "team"]);
+  });
+
+  it("the notice of the bots together comes last", () => {
+    expect(slides({ plans: "none", team: { kind: "got-it" }, together: true })).toEqual(["server", "together"]);
+    expect(slides({ plans: whatsNewView(onPlan("pro"), OFFER), team: start(true), modelgo: true, together: true })).toEqual(["server", "modelgo", "team", "together"]);
+  });
+
+  it("waits while the plan slides are read", () => {
+    expect(carousel({ plans: "loading" })).toBe("loading");
+  });
+});
+
+describe("your own server's slide: where its setup is", () => {
+  it("this computer's page of a desktop app that has the setup; never another page, a browser or an app without it", () => {
+    try {
+      vi.stubGlobal("window", { ogb: { serverInstall: {} } });
+      expect(serverSetupHere(true)).toBe(true);
+      expect(serverSetupHere(false), "another place's page, or a remote client").toBe(false);
+      vi.stubGlobal("window", { ogb: {} });
+      expect(serverSetupHere(true), "a desktop app without the setup").toBe(false);
+      vi.stubGlobal("window", {});
+      expect(serverSetupHere(true)).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("the notice of the bots together, as What's new's last slide: for whom", () => {
+  it("where its corner notice would show, while main calls it due and it was never drawn", () => {
+    expect(togetherSlideDue({ here: true, due: true, drawn: false, kept: false })).toBe(true);
+    expect(togetherSlideDue({ here: true, due: true, drawn: true, kept: false }), "drawn in the corner before: the corner keeps it").toBe(false);
+    expect(togetherSlideDue({ here: true, due: false, drawn: false, kept: false }), "closed, or no My Cloud to bring together").toBe(false);
+  });
+
+  it("not eligible: another place's page, a branded build or a browser never gets the slide; while main has not answered it waits; once shown it stays", () => {
+    expect(togetherSlideDue({ here: false, due: true, drawn: false, kept: false })).toBe(false);
+    expect(togetherSlideDue({ here: true, due: null, drawn: false, kept: false })).toBeNull();
+    expect(togetherSlideDue({ here: true, due: false, drawn: true, kept: true }), "kept in the carousel that showed it").toBe(true);
   });
 });

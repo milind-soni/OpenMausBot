@@ -4,6 +4,7 @@
 // reconnect opens with the newest size and cap, and OpenMausBot's own messages are passed on.
 
 import { t } from "./i18n";
+import { serverFetch } from "./relay-server";
 
 /** Refusals before open a client that was connected takes as its server restarting: about 45 s with the backoff. */
 const RESTART_RETRIES = 8;
@@ -18,7 +19,7 @@ export type PreviewStreamHostSetup =
   | { readonly need: "libraries" | "container"; readonly command: string };
 
 /** The server's LIBRARIES_COMMAND and SANDBOX_STEPS_URL: a close reason is too short to carry the link. */
-export const PREVIEW_STREAM_LIBRARIES_COMMAND = "sudo openmausbot browser install --with-deps";
+export const PREVIEW_STREAM_LIBRARIES_COMMAND = "sudo env \"PATH=$PATH\" openmausbot browser install --with-deps";
 /** What a container's operator sets to run its browser without Chrome's own sandbox. */
 export const PREVIEW_STREAM_SANDBOX_OFF = "OMB_BROWSER_SANDBOX=0";
 export const PREVIEW_STREAM_SANDBOX_STEPS_URL =
@@ -77,20 +78,6 @@ export interface PreviewStreamControl {
   /** The person watching holds the browser, from this view or another of theirs: they may hand it back from here. */
   readonly owned?: boolean;
 }
-
-/** Status line shown above a viewer; `null` control means the socket is not connected. */
-export const previewStreamControlLabel = (control: PreviewStreamControl | null): string =>
-  !control
-    ? "Connecting..."
-    : !control.canOperate
-      ? "Read-only"
-      : control.controller === "you"
-        ? "You have control"
-        : control.controller === "agent"
-          ? "Bot has control"
-          : control.controller === "another-viewer"
-            ? "Another viewer has control"
-            : "Watching";
 
 const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
   value === null ||
@@ -190,7 +177,7 @@ export async function uploadPreviewStreamFiles(
 ): Promise<void> {
   const body = new FormData();
   for (const file of files) body.append("file", file, file.name ?? "file");
-  const response = await fetch(chooser.uploadUrl, {
+  const response = await serverFetch(chooser.uploadUrl, {
     method: "POST",
     body,
     credentials: chooser.credentials ? "include" : "omit",
@@ -282,6 +269,8 @@ export interface PreviewStreamClient {
   /** False when the socket is not open and the message was dropped. */
   readonly send: (input: PreviewStreamInput) => boolean;
   readonly stop: () => void;
+  /** The server answers a `probe` sent through this client. */
+  readonly answersProbes?: boolean;
 }
 
 /** A viewer that may operate sizes the page while it watches, and may restart or wake it; the person holding the browser
@@ -487,6 +476,7 @@ export function createPreviewStreamClient(
   connect();
 
   return {
+    answersProbes: true,
     send: (input) => {
       if (input.type === "resize") size = { width: input.width, height: input.height };
       else if (input.type === "frameCap") cap = { width: input.maxWidth, height: input.maxHeight };
@@ -577,4 +567,4 @@ export const previewStreamHostSetupMessage = (setup: PreviewStreamHostSetup) =>
     ? "This server's host blocks the sandbox its browser runs in. An administrator can allow it for one copy of Chrome with these steps, then try again:"
     : setup.need === "container"
     ? "Chrome's sandbox can't start in this server's container. Its operator can set this to run the browser without it and rely on the container's isolation, then restart OpenMausBot:"
-    : "This server's host is missing libraries its browser needs. Run this once on the host, then try again:";
+    : "This server's host is missing libraries its browser needs. Run this once on the host, as the user that runs OpenMausBot (it also puts a copy of the browser in root's home folder), then try again:";

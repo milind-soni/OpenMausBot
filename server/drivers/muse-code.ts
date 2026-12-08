@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { Connection, MspError, type DuplexTransport } from "@muse-code/sdk";
 import { z } from "zod";
 import { instanceEnvNames } from "../bot-box/env.ts";
-import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, WORKSPACE_CREDENTIAL_ENV } from "../config.ts";
+import { PROVIDER_CREDENTIAL_ENV, stripControlPlaneEnv, stripCredentialEnv, WORKSPACE_CREDENTIAL_ENV } from "../config.ts";
 import type {
   ModelCatalog, ProviderDriver, ProviderInstance, ProviderSnapshot, RequestOutcome, RuntimeEvent,
   RuntimeEventListener, SendTurnInput, SteerOutcome,
@@ -278,22 +278,19 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
     /** `muse login`'s saved sign-in; META_API_KEY only when this instance was given one. */
     const childEnv = (): NodeJS.ProcessEnv => {
       const env: Record<string, string | undefined> = { ...process.env, ...input.environment, PATH: augmentedPath(), MUSE_NO_AUTO_UPDATE: "1" };
-      for (const key of [...PROVIDER_CREDENTIAL_ENV, ...WORKSPACE_CREDENTIAL_ENV]) delete env[key];
+      stripCredentialEnv(env, [...PROVIDER_CREDENTIAL_ENV, ...WORKSPACE_CREDENTIAL_ENV]);
       stripControlPlaneEnv(env);
       if (input.environment.META_API_KEY) env.META_API_KEY = input.environment.META_API_KEY;
       return env;
     };
 
-    /** Node's spawn runs no shell; Windows runs Muse's .cmd launcher through cmd.exe. */
-    const launch = (args: string[]) => process.platform === "win32"
-      ? { command: process.env.ComSpec ?? "cmd.exe", args: ["/d", "/c", config.cli, ...args] }
-      : { command: config.cli, args };
-
     const startHost = async (args: string[], cwd: string, key: string, requestMcp: boolean, owner: CliOwner): Promise<Host> => {
-      const { command, args: argv } = launch(args);
       const env = childEnv();
+      // Security: no command interpreter. `cmd.exe /c <cli> <args>` puts the engine's own arguments on a shell
+      // command line, where a `&` in any of them starts a second command. Windows runs Muse's .cmd launcher
+      // through the shared launcher instead, which resolves an npm shim to the node entry it names.
       // Security: the model list runs in the bot box too while it is on: Muse reads its settings from a HOME a bot can write.
-      const child = spawnCli(command, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { allowEnv: instanceEnvNames(input.environment, env) } }, owner);
+      const child = spawnCli(config.cli, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { allowEnv: instanceEnvNames(input.environment, env), engine: DRIVER_KIND } }, owner);
       let spawnError: NodeJS.ErrnoException | undefined;
       child.once("error", (error) => { spawnError = error; });
       const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));

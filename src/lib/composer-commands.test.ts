@@ -6,6 +6,9 @@ import {
   replaceComposerSlashTrigger,
   skillSlashCommands,
   slashCommandMatches,
+  newThreadPrompt,
+  threadCommandFromComposer,
+  sideQuestionFromComposer, SIDE_QUESTION_ALIASES,
   type ComposerSlashCommandId, builtInCommandText } from "./composer-commands";
 import { enabledSlashSkills } from "./use-slash-skills";
 
@@ -73,6 +76,22 @@ describe("composer slash commands", () => {
     expect(goalTextFromComposer("discuss /goal later")).toBeNull();
   });
 
+  it("reads a whole /archive or /delete as a command on the conversation", () => {
+    expect(threadCommandFromComposer("/archive")).toBe("archive");
+    expect(threadCommandFromComposer("/ARCHIVE  ")).toBe("archive");
+    expect(threadCommandFromComposer("/delete")).toBe("delete");
+    expect(threadCommandFromComposer("/archive this")).toBeNull();
+    expect(threadCommandFromComposer("please /delete")).toBeNull();
+    expect(threadCommandFromComposer("/deleted")).toBeNull();
+    expect(threadCommandFromComposer("/new")).toBe("new");
+    expect(threadCommandFromComposer("/NEW  ")).toBe("new");
+    expect(threadCommandFromComposer("/new ship the notes")).toBe("new");
+    expect(newThreadPrompt("/new ship the notes")).toBe("ship the notes");
+    expect(newThreadPrompt("/new")).toBe("");
+    expect(threadCommandFromComposer("/newer")).toBeNull();
+    expect(threadCommandFromComposer("please /new")).toBeNull();
+  });
+
   it("offers setup as a slash command id and keeps the typed token", () => {
     const id: ComposerSlashCommandId = "setup";
     expect(id).toBe("setup");
@@ -122,6 +141,25 @@ describe("burst", () => {
     expect(builtInCommandText("burst")).toBe("/burst ");
     expect(builtInCommandText("learn")).toBe("/learn ");
     expect(builtInCommandText("setup")).toBe("/setup ");
+    expect(builtInCommandText("archive")).toBe("/archive ");
+    expect(builtInCommandText("delete")).toBe("/delete ");
+    expect(builtInCommandText("new")).toBe("/new ");
     expect(builtInCommandText("goal")).toBe("");
+    expect(builtInCommandText("btw")).toBe("/btw ");
+  });
+
+  it("reads /btw and its /byb alias as a side question, keeping the whole question", () => {
+    expect(sideQuestionFromComposer("/btw what does staging mean?")).toBe("what does staging mean?");
+    expect(sideQuestionFromComposer("/BYB  two\nlines ")).toBe("two\nlines");
+    expect(sideQuestionFromComposer("/btw")).toBe("");
+    expect(sideQuestionFromComposer("/btw   ")).toBe("");
+    for (const text of ["/btwx hi", "hi /btw there", " /btw hi", "/by hi", "/fork"]) expect(sideQuestionFromComposer(text)).toBeNull();
+  });
+
+  it("finds /btw by its alias in the / menu", () => {
+    const btw = { kind: "command", id: "btw", label: "/btw", description: "Ask a side question", aliases: SIDE_QUESTION_ALIASES } as const;
+    expect(slashCommandMatches(btw, "by")).toBe(true);
+    expect(slashCommandMatches(btw, "bt")).toBe(true);
+    expect(slashCommandMatches(btw, "fo")).toBe(false);
   });
 });
