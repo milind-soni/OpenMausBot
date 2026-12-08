@@ -70,6 +70,9 @@ export function ensureHermesInjectProvider(
   const host = localHost(inject.host);
   if (!host) return modelId;
 
+  // Hermes' default `custom` endpoint already reaches this host: set_model `custom:<model>` and skip a named block.
+  if (hermesCustomEndpointMatches(env, host)) return `custom:${inject.model}`;
+
   const dir = env.HERMES_HOME || harnessHome("hermes", env);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, "config.yaml");
@@ -88,13 +91,23 @@ export function ensureHermesInjectProvider(
       chmodSync(path, 0o600);
     } catch {}
   }
-  return hermesAcpModelId(modelId) ?? modelId;
+  return hermesAcpModelId(modelId, env) ?? modelId;
 }
 
 /** ACP session/set_model id; Hermes parse_model_input reads `custom:name:model`. */
-export function hermesAcpModelId(modelId: string | null | undefined): string | null {
+export function hermesAcpModelId(
+  modelId: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
   const inject = decodeInjectId(modelId);
-  if (inject) return `custom:${inject.host}:${inject.model}`;
+  if (inject) {
+    const host = localHost(inject.host);
+    // A tagged Ollama id (`qwen:latest`) must not ride `custom:ollama:qwen:latest` when Hermes' own
+    // `provider: custom` already points at that host: parse_model_input then treats the whole remainder as the
+    // model name on `custom` and Ollama rejects `ollama:qwen:latest`.
+    if (host && hermesCustomEndpointMatches(env, host)) return `custom:${inject.model}`;
+    return `custom:${inject.host}:${inject.model}`;
+  }
   // Hermes' own ACP ids are `<provider>:<model>` (`openrouter:qwen/qwen3.8-max`), forwarded untouched.
   const native = typeof modelId === "string" ? modelId.trim() : "";
   if (native && !native.includes(INJECT_SEP) && /^[a-z0-9_-]+:[\w./:-]+$/i.test(native)) return native;
@@ -255,6 +268,35 @@ function hermesUsesProbedProvider(env: Record<string, string | undefined>): bool
       PROBED_LOOPBACK_HOSTS.has(configured.hostname) &&
       configured.protocol === probed.protocol &&
       configured.port === probed.port
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Hermes' default `custom` endpoint already targets this local host (localhost vs 127.0.0.1 allowed). */
+function hermesCustomEndpointMatches(
+  env: Record<string, string | undefined>,
+  host: { baseUrl: string },
+): boolean {
+  const dir = env.HERMES_HOME || harnessHome("hermes", env);
+  try {
+    const text = readFileSync(join(dir, "config.yaml"), "utf8");
+    const provider = hermesConfigDefault(text)?.provider.toLowerCase() ?? "";
+    if (provider !== "custom" && !provider.startsWith("custom:")) return false;
+    const config = yamlMap(parseYaml(text));
+    const baseUrl =
+      yamlString(yamlMap(config.model).base_url) ||
+      yamlString(yamlMap(yamlMap(config.providers).custom).base_url) ||
+      yamlString(config.base_url);
+    if (!baseUrl) return false;
+    const configured = new URL(baseUrl);
+    const target = new URL(host.baseUrl);
+    const loopback = PROBED_LOOPBACK_HOSTS.has(configured.hostname) && PROBED_LOOPBACK_HOSTS.has(target.hostname);
+    return (
+      (loopback || configured.hostname === target.hostname) &&
+      configured.protocol === target.protocol &&
+      configured.port === target.port
     );
   } catch {
     return false;
@@ -426,8 +468,7 @@ const support: AcpSupport = {
     // Never inherit a broad or stale compatibility grant from the parent; bind one concrete model.
     bindHermesScreenshotCompat(env, model);
     if (!model) return model;
-    ensureHermesInjectProvider(model, env);
-    return model;
+    return ensureHermesInjectProvider(model, env);
   },
   defaultCli: "hermes",
   nativeSource: "hermes.acp",
