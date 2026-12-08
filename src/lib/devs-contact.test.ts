@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { asksDevsEmail, type DevsContactFacts } from "./devs-contact";
+import { asksDevsEmail, mayAskDevsEmail, type DevsContactFacts } from "./devs-contact";
 import type { SessionState } from "./session";
 
 const owner = (email?: string): SessionState => ({ kind: "session", id: "s", label: "Mac", scopes: ["admin"], expiresAt: 0, ...(email ? { email } : {}) });
@@ -25,5 +25,12 @@ describe("asksDevsEmail", () => {
     expect(asksDevsEmail(facts({ session: null }))).toBe(false);
     expect(asksDevsEmail(facts({ session: { kind: "unreachable", error: "down" } }))).toBe(false);
     expect(asksDevsEmail(facts({ session: { kind: "loopback", trust: "service" } }))).toBe(false);
+  });
+
+  it("lets the store alone rule out asking, before any session is read", () => {
+    expect(mayAskDevsEmail({ profileEmail: "", team: false, usageData: true })).toBe(true);
+    expect(mayAskDevsEmail({ profileEmail: "ada@example.com", team: false, usageData: true })).toBe(false);
+    expect(mayAskDevsEmail({ profileEmail: "", team: true, usageData: true })).toBe(false);
+    expect(mayAskDevsEmail({ profileEmail: "", team: false, usageData: false })).toBe(false);
   });
 });

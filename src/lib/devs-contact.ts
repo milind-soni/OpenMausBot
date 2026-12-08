@@ -8,7 +8,12 @@ export interface DevsContactFacts {
   usageData: boolean;
 }
 
-export function asksDevsEmail({ session, profileEmail, team, usageData }: DevsContactFacts): boolean {
-  if (team || !usageData || !isOwnerOrAdmin(session) || contactAddress(profileEmail)) return false;
+/** What the store alone decides: false means no one is asked, whoever the session is. */
+export function mayAskDevsEmail({ profileEmail, team, usageData }: Omit<DevsContactFacts, "session">): boolean {
+  return !team && usageData && !contactAddress(profileEmail);
+}
+
+export function asksDevsEmail({ session, ...facts }: DevsContactFacts): boolean {
+  if (!mayAskDevsEmail(facts) || !isOwnerOrAdmin(session)) return false;
   return session?.kind !== "session" || !contactAddress(session.email);
 }

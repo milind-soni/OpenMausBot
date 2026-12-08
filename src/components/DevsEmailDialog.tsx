@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bug } from "lucide-react";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
-import { asksDevsEmail } from "@/lib/devs-contact";
+import { asksDevsEmail, mayAskDevsEmail } from "@/lib/devs-contact";
 import { t } from "@/lib/i18n";
 import type { SessionState } from "@/lib/session";
 import { readSharedSessionState } from "@/lib/shared-session";
@@ -65,16 +65,18 @@ export function DevsEmailDialog({ onSaved, onClose }: { onSaved: () => void; onC
 export function useDevsEmailAsk() {
   const facts = useStoreSelector((state) => ({ profileEmail: state.config?.profile?.email, team: Boolean(state.config?.team),
     usageData: state.config?.privacy?.usageData !== false }), sameFields);
-  const [session, setSession] = useState<SessionState | null>(null);
   const [held, setHeld] = useState<{ send: () => void } | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void readSharedSessionState().then((next) => { if (alive) setSession(next); });
-    return () => { alive = false; };
-  }, []);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // The session is read only once a message tags @devs and the store has no address: reading it as the composer mounts
+  // would draw the composer again on every chat switch. While it is read the message waits, then goes or asks.
   const asks = (text: string, botNames: readonly string[], send: () => void): boolean => {
-    if (!tagsDevs(text, botNames) || !asksDevsEmail({ session, ...facts })) return false;
-    setHeld({ send });
+    if (!tagsDevs(text, botNames) || !mayAskDevsEmail(facts)) return false;
+    void readSharedSessionState().catch((): SessionState | null => null).then((session) => {
+      if (!alive.current) return;
+      if (asksDevsEmail({ session, ...facts })) setHeld({ send });
+      else send();
+    });
     return true;
   };
   const dialog = held ? <DevsEmailDialog onClose={() => setHeld(null)} onSaved={() => { setHeld(null); held.send(); }} /> : null;

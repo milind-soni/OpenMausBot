@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Bot } from "@/state/store";
 import { restoreComposerDraft } from "@/lib/drafts";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), api: vi.fn(), profileEmail: "" }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), api: vi.fn(), profileEmail: "", session: vi.fn(async () => ({ kind: "loopback" })) }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
@@ -16,7 +16,7 @@ vi.mock("@/state/store", async (importOriginal) => {
     dispatch: fixture.dispatch,
   }) };
 });
-vi.mock("@/lib/shared-session", () => ({ readSharedSessionState: async () => ({ kind: "loopback" }) }));
+vi.mock("@/lib/shared-session", () => ({ readSharedSessionState: fixture.session }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
@@ -70,11 +70,17 @@ function fill(value: string) {
 }
 
 describe("a @devs report with no email to answer it at", () => {
+  it("reads the session only for a @devs message, never as the composer mounts", () => {
+    expect(fixture.session).not.toHaveBeenCalled();
+    send("the reply froze");
+    expect(fixture.session).not.toHaveBeenCalled();
+  });
+
   it("waits for an email, saves it to the profile, then sends the message", async () => {
     fixture.api.mockResolvedValue({ profile: { name: "", email: "ada@example.com" } });
     send("@devs the reply froze");
     expect(sent()).toEqual([]);
-    expect(dialog()).not.toBeNull();
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
     expect(dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
 
     fill(" Ada@Example.com ");
@@ -86,8 +92,9 @@ describe("a @devs report with no email to answer it at", () => {
     expect(textarea().value).toBe("");
   });
 
-  it("sends nothing when the person cancels, and keeps their words", () => {
+  it("sends nothing when the person cancels, and keeps their words", async () => {
     send("@devs the reply froze");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
     flushSync(() => [...dialog()!.querySelectorAll("button")].find((button) => button.type === "button")!.click());
     expect(dialog()).toBeNull();
     expect(sent()).toEqual([]);
@@ -97,6 +104,7 @@ describe("a @devs report with no email to answer it at", () => {
   it("keeps the dialog open with the reason when the email cannot be saved", async () => {
     fixture.api.mockRejectedValue(new ApiError("Settings are read-only here.", 409, {}));
     send("@devs the reply froze");
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
     fill("ada@example.com");
     flushSync(() => dialog()!.querySelector("form")!.requestSubmit());
     await vi.waitFor(() => expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe("Settings are read-only here."));
@@ -117,5 +125,13 @@ describe("a @devs report with a profile email", () => {
     send("@devs the reply froze");
     expect(dialog()).toBeNull();
     expect(sent()).toHaveLength(1);
+    expect(fixture.session).not.toHaveBeenCalled();
+  });
+
+  it("sends once the session turns out to be a member's, who cannot save the owner's profile", async () => {
+    fixture.session.mockResolvedValueOnce({ kind: "session", id: "s", label: "Guest", scopes: [], expiresAt: 0 } as never);
+    send("@devs the reply froze");
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    expect(dialog()).toBeNull();
   });
 });
