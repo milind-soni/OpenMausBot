@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { McpRpcError, RemoteMcpClient, bypassesProxy, plainHttpProxyFetch } from "./mcp-http.ts";
@@ -170,5 +172,22 @@ describe("which plain http requests go through HTTP_PROXY", () => {
     await viaProxy("http://mcp.corp.internal/mcp");
     await viaProxy("http://127.0.0.1:4000/mcp");
     expect(seen).toEqual(["https://mcp.example.test/mcp", "http://mcp.corp.internal/mcp", "http://127.0.0.1:4000/mcp"]);
+  });
+
+  it("sends the proxy its login decoded, with a % that starts no escape kept as typed", async () => {
+    const received: Array<string | undefined> = [];
+    const proxy = createServer((req, res) => { received.push(req.headers["proxy-authorization"]); res.end(); });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    try {
+      const at = `127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+      for (const login of ["user:pa%ss", "100%user:pa%25ss", "us%40er:p"]) {
+        await (await plainHttpProxyFetch({ HTTP_PROXY: `http://${login}@${at}` })!("http://mcp.example.test/mcp")).text();
+      }
+      const basic = (login: string) => `Basic ${Buffer.from(login).toString("base64")}`;
+      expect(received).toEqual([basic("user:pa%ss"), basic("100%user:pa%ss"), basic("us@er:p")]);
+    } finally {
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
   });
 });
