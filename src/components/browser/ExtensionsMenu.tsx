@@ -36,7 +36,8 @@ function ExtensionIcon({ extension }: { extension: BrowserExtension }) {
 const item = "flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-1.5 text-left hover:bg-inset disabled:cursor-not-allowed disabled:opacity-40";
 const button = "shrink-0 rounded-md p-1.5 text-ink-secondary hover:bg-inset hover:text-ink disabled:cursor-not-allowed disabled:opacity-40";
 
-/** The pinned extensions' icons in the toolbar. A click opens the extension's popup in a new tab. */
+/** The pinned extensions' icons in the toolbar. A click opens the extension's popup in a new tab. Icons past the
+ * group's width scroll into view. */
 export function PinnedExtensions({ ready, extensions, onOpen }: {
   ready: boolean;
   extensions: readonly BrowserExtension[] | null;
@@ -45,7 +46,7 @@ export function PinnedExtensions({ ready, extensions, onOpen }: {
   const pinned = (extensions ?? []).filter((extension) => extension.pinned);
   if (pinned.length === 0) return null;
   return (
-    <div className="flex min-w-0 max-w-[40%] shrink items-center overflow-hidden" role="group" aria-label={t("browser.extensions.pinned")}>
+    <div className="flex min-w-0 max-w-[40%] shrink items-center overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:thin]" role="group" aria-label={t("browser.extensions.pinned")}>
       {pinned.map((extension) => (
         <button key={extension.id} type="button" className={button} disabled={!ready} aria-label={extension.name}
           title={ready ? extension.name : t("browser.extensions.takeControl")} onClick={() => onOpen(extension.id)}>

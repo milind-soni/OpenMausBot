@@ -9640,7 +9640,7 @@
   "browser.extensions.empty": "Nessuna estensione con una pagina da aprire in questo browser.",
   "browser.extensions.takeControl": "Prendi il controllo per aprire un'estensione.",
   "browser.extensions.pin": "Fissa {name} nella barra degli strumenti",
-  "browser.extensions.unpin": "Sblocca {name} dalla barra degli strumenti",
+  "browser.extensions.unpin": "Togli {name} dalla barra degli strumenti",
   "browser.extensions.pinned": "Estensioni fissate",
   "browser.zoom.out": "Riduci zoom",
   "browser.zoom.in": "Ingrandisci",

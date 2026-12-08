@@ -420,6 +420,14 @@ describe("what the person does in the panel", () => {
     expect(socket.sent.at(-1)).toEqual({ type: "pinExtension", id, pinned: false });
   });
 
+  it("hides the pinned extensions' icons once another holds the browser", async () => {
+    const socket = await streaming("you");
+    await act(async () => socket.message({ type: "extensions", extensions: [{ id: "a".repeat(32), name: "Vault", pinned: true }] }));
+    expect(host.querySelector('[aria-label="Pinned extensions"]')).not.toBeNull();
+    await act(async () => socket.control("agent"));
+    expect(host.querySelector('[aria-label="Pinned extensions"]')).toBeNull();
+  });
+
   it("takes the browser for a sign-in and opens its page on a blank tab", async () => {
     await render({ signIn: { url: "https://accounts.example.com/login", site: "example.com", nonce: 1 } });
     const socket = FakeSocket.instances.at(-1)!;

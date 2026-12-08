@@ -116,7 +116,8 @@ function disabled(entry: Record<string, unknown>): boolean {
 /** Each extension Chrome has installed and enabled in this profile, with the folder it runs from. Chrome keeps the list
  * in Default/Preferences, or in Default/Secure Preferences where it protects it; a folder with no entry is not loaded. */
 function enabledExtensions(userDataDir: string): Map<string, string> {
-  const root = join(userDataDir, "Default", "Extensions");
+  // Absolute, so the containment check below compares like with like when the data folder is relative.
+  const root = resolve(userDataDir, "Default", "Extensions");
   const entries = new Map<string, Record<string, unknown>>();
   for (const file of ["Preferences", "Secure Preferences"]) {
     const settings = field(field(readJson(join(userDataDir, "Default", file)), "extensions"), "settings");

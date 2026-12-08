@@ -479,11 +479,11 @@ export function LiveBrowser({ bot, signIn, page }: { bot: Bot; signIn?: BrowserS
       onFullscreen={toggleFullscreen}
       onMaximize={toggleMaximize}
       onProfiles={() => { browserControl.current?.handBack(); setShowProfiles(true); }}
-      menu={<>{stream ? <><PinnedExtensions
-        ready={connected && you}
+      menu={<>{stream ? <>{you ? <PinnedExtensions
+        ready={connected}
         extensions={extensions}
         onOpen={(id) => clientRef.current?.send({ type: "openExtension", id, popup: true })}
-      /><ExtensionsMenu
+      /> : null}<ExtensionsMenu
         ready={connected && you}
         extensions={extensions}
         onList={() => clientRef.current?.send({ type: "extensions" })}

@@ -58,5 +58,6 @@ describe("the Extensions menu", () => {
     expect(pinnedBar(false, extensions)).toContain("disabled=\"\"");
     expect(pinnedBar(true, [{ id: "b".repeat(32), name: "Notes" }])).toBe("");
     expect(pinnedBar(true, null)).toBe("");
+    expect(html, "icons past the group's width scroll into view").toContain("overflow-x-auto");
   });
 });

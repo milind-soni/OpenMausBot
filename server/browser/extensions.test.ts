@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -58,6 +58,11 @@ describe("installed extensions", () => {
       { id: B, name: "Alpha", url: `chrome-extension://${B}/popup.html`, popup: `chrome-extension://${B}/popup.html` },
       { id: A, name: "Zeta", url: `chrome-extension://${A}/settings/index.html`, popup: `chrome-extension://${A}/popup.html` },
     ]);
+  });
+
+  it("lists the extensions of a profile given by a relative path", () => {
+    const dir = profile({ [A]: { "1.0": { name: "Vault", options_page: "o.html" } } });
+    expect(installedExtensions(relative(process.cwd(), dir)).map(({ name }) => name)).toEqual(["Vault"]);
   });
 
   it("keeps the page inside its own extension", () => {
