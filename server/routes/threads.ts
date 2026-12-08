@@ -8,7 +8,7 @@ import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
   ATTACHMENTS_DIR, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
-  parseAudioRange, readAttachmentAsync, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
+  openAttachment, parseAudioRange, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
@@ -515,9 +515,9 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       return json(res, 200, { ok: true });
     }
     if (m && method === "GET") {
-      const attachment = await readAttachmentAsync(m[1]!);
+      const attachment = openAttachment(m[1]!);
       if (!attachment) return json(res, 404, { error: "no such attachment" });
-      const size = attachment.bytes.byteLength;
+      const size = attachment.size;
       // Visibility is decided per request, so the browser must never reuse one member's copy for another identity.
       const headers = {
         "content-type": attachment.mime,
@@ -537,11 +537,14 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
             "content-length": String(range.end - range.start + 1),
             "content-range": `bytes ${range.start}-${range.end}/${size}`,
           });
-          return res.end(attachment.bytes.subarray(range.start, range.end + 1));
+          // A ranged read streams too: only that slice is read from disk.
+          await pipeline(attachment.stream(range.start, range.end), res).catch(() => {});
+          return;
         }
       }
       res.writeHead(200, { ...headers, "content-length": String(size) });
-      return res.end(attachment.bytes);
+      await pipeline(attachment.stream(), res).catch(() => {});
+      return;
     }
 
     if (method === "GET" && path === "/api/search") {
