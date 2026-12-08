@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { acpPromptSteering, acpRequestSteering, acpTurnSteering, advertisedCommands, turnSteering, type AcpCommandSteer as AcpSteerSupport, type AcpSteerIo } from "./steer.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { acpPromptSteering, acpRequestSteering, acpTurnSteering, advertisedCommands, deliverAcpImageSteer, turnSteering, type AcpCommandSteer as AcpSteerSupport, type AcpImageBlock, type AcpSteerIo } from "./steer.ts";
 
 const support: AcpSteerSupport = {
   command: "steer",
@@ -139,6 +143,14 @@ describe("acpRequestSteering", () => {
 });
 
 describe("acpPromptSteering", () => {
+  it("forwards image blocks with the trimmed text", async () => {
+    const sent: unknown[] = [];
+    const block: AcpImageBlock = { type: "image", data: "abc", mimeType: "image/png" };
+    const steering = acpPromptSteering(() => true, async (text, images) => { sent.push([text, images]); return {}; });
+    expect(await steering.steer(" look ", [block])).toBe("steered");
+    expect(sent).toEqual([["look", [block]]]);
+  });
+
   it("reports a steer as steered once sent, and keeps its reply for the end of the run", async () => {
     let answer: (reply: unknown) => void = () => {};
     const steering = acpPromptSteering(() => true, () => new Promise((resolve) => { answer = resolve; }));
@@ -174,5 +186,45 @@ describe("a prompt steer gated by the release initialize reports", () => {
     const older = io({ agentInfo: { version: "1.4.9" }, agentCapabilities: { _meta: { midTurn: true } } }, { OPT_IN: "1" });
     expect(await turnSteering({ kind: "prompt", supported, capability: "midTurn", enabled: () => true }, older).steer("more")).toBe("refused");
     expect(older.sent).toEqual([]);
+  });
+});
+
+describe("deliverAcpImageSteer", () => {
+  const prompt = { kind: "prompt" as const, supported: () => true };
+  const advertised = { agentCapabilities: { promptCapabilities: { image: true } } };
+
+  const sessionFor = (initResult?: unknown) => {
+    const sent: unknown[] = [];
+    const steering = acpPromptSteering(() => true, async (text, images) => { sent.push([text, images]); return {}; });
+    return { sent, session: { current: { steering }, initResult }, support: { images: true, steer: prompt } };
+  };
+
+  it("sends image bytes when the session advertises ACP image input", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omb-steer-image-"));
+    try {
+      const path = join(dir, "shot.png");
+      writeFileSync(path, "png-bytes");
+      const { sent, session, support } = sessionFor(advertised);
+      expect(await deliverAcpImageSteer(support, session, "look", [{ path, mime: "image/png" }])).toBe("steered");
+      expect(sent).toEqual([["look", [{ type: "image", data: Buffer.from("png-bytes").toString("base64"), mimeType: "image/png" }]]]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses image bytes when the session does not advertise ACP image input", async () => {
+    const { sent, session, support } = sessionFor({});
+    expect(await deliverAcpImageSteer(support, session, "look", [{ path: join(tmpdir(), "omb-steer-missing.png"), mime: "image/png" }])).toBe("refused");
+    expect(sent).toEqual([]);
+  });
+
+  it("refuses an unreadable image the session would have taken as bytes", async () => {
+    const { sent, session, support } = sessionFor(advertised);
+    expect(await deliverAcpImageSteer(support, session, "look", [{ path: join(tmpdir(), "omb-steer-gone.png"), mime: "image/png" }])).toBe("refused");
+    expect(sent).toEqual([]);
+  });
+
+  it("refuses when no turn is steering", async () => {
+    expect(await deliverAcpImageSteer({ images: true, steer: prompt }, undefined, "look")).toBe("refused");
   });
 });

@@ -17,7 +17,7 @@ export function acpCapabilities(support: AcpSupport): ProviderAdapter["capabilit
     localComputerMcp: support.localComputerFullAccessOnly ? "full-access" : true,
     contextReading: "meter",
     engineAdmission: true, ...(support.askTool ? { askTool: { kind: "native" as const, name: support.askTool } } : {}),
-    ...(support.steer ? { queueing: true } : {}),
+    ...(support.steer ? { queueing: true, ...(support.images === true && "kind" in support.steer ? { steerImages: true } : { steerImagePaths: true }) } : {}),
     strictResume: true,
   };
 }

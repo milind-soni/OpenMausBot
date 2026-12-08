@@ -96,6 +96,19 @@ describe("Hermes steering", () => {
     expect(instance!.adapter.steer).toBeTypeOf("function");
   });
 
+  it("steers a picture by its saved path when the command cannot take image bytes", async () => {
+    await start(HermesAgentDriver, { FAKE_ACP_GATE_FILE: gate() });
+    expect(instance!.adapter.capabilities.steerImages).toBeUndefined();
+    expect(instance!.adapter.capabilities.steerImagePaths).toBe(true);
+    const turnId = await runningTurn();
+    const imagePath = join(scratch, "shot.png");
+    writeFileSync(imagePath, "png");
+    const text = `look\n\n<attached-file path="${imagePath}" name="shot.png" />`;
+    expect(await instance!.adapter.steer!(threadId, text)).toBe("steered");
+    expect(await finished(turnId)).toMatchObject({ ok: true });
+    expect(replyOf(turnId).join("")).toContain(imagePath);
+  });
+
   it("steers a message into the running turn with /steer, and keeps Hermes's answer out of the reply", async () => {
     await start(HermesAgentDriver, { FAKE_ACP_GATE_FILE: gate() });
     const turnId = await runningTurn();
