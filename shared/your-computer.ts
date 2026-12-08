@@ -13,12 +13,12 @@ export interface YourComputerCall {
 }
 
 export const YOUR_COMPUTER_WORDS = {
-  "approval.yourComputer.browserSite": "I need to use your {app} where you're signed in to {site}. Allow once?",
-  "approval.yourComputer.browser": "I need to use your {app} where you're signed in. Allow once?",
-  "approval.yourComputer.site": "I need to use your browser where you're signed in to {site}. Allow once?",
-  "approval.yourComputer.app": "I need to use {app} on your computer. Allow once?",
-  "approval.yourComputer.screen": "I need to use your files and apps on this computer for this. Allow once?",
-  "approval.yourComputer.files": "I need to read and save files in your folders on this computer. Allow once?",
+  "approval.yourComputer.browserSite": "I need to use your {app} where you're signed in to {site}.",
+  "approval.yourComputer.browser": "I need to use your {app} where you're signed in.",
+  "approval.yourComputer.site": "I need to use your browser where you're signed in to {site}.",
+  "approval.yourComputer.app": "I need to use {app} on your computer.",
+  "approval.yourComputer.screen": "I need to use your files and apps on this computer for this.",
+  "approval.yourComputer.files": "I need to read and save files in your folders on this computer.",
   "approval.yourComputer.detail": "{name} can use your files and apps here: it sees your screen and clicks and types on it, for this request only.",
 } as const;
 
