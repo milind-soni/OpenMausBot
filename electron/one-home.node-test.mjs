@@ -491,6 +491,35 @@ test("a newer app tops up once from the frozen copy, which is deleted 30 days af
   assert.equal(w.server.forgot, 1);
 });
 
+test("when My Cloud ends after this computer's copy was deleted, My Cloud's backup still comes home here", async () => {
+  const w = world();
+  await w.home.kick();
+  w.cloud.paid = true;
+  w.advance(KEPT_MS);
+  await w.home.kick();
+  assert.equal(w.server.forgot, 1);
+  assert.equal(w.journal.forgot, true);
+
+  w.cloud.ended = true;
+  w.again = () => ({ restored: "restore-1", switches: { "routine:r1": true } });
+  await w.home.kick();
+  assert.equal(w.brought.length, 1, "the deleted copy's bots are taken from My Cloud while the Admin still holds it");
+  assert.equal(w.journal.phase, "back");
+  assert.equal(w.journal.lost, undefined);
+  assert.equal(w.journal.restoreId, "restore-1");
+  assert.equal(w.restarted, 1, "the app opens again to finish the restore");
+
+  const deleted = world();
+  await deleted.home.kick();
+  deleted.cloud.paid = true;
+  deleted.advance(KEPT_MS);
+  await deleted.home.kick();
+  deleted.cloud.ended = true;
+  deleted.again = () => ({ deleted: true });
+  await deleted.home.kick();
+  assert.deepEqual(deleted.home.view(), { phase: "back", lost: true }, "only a Cloud with nothing left to bring leaves it lost");
+});
+
 test("a top-up after the move is done never sends workspace files, and a failed one retries the same way", async () => {
   const w = world();
   await w.home.kick();
