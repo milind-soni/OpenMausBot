@@ -117,6 +117,17 @@ describe("Grok Build engine", () => {
     expect(log()).toEqual([]);
   });
 
+  it("returns a prompt whose text holds line separators and a carriage return", async () => {
+    // JSON.stringify leaves U+2028, U+2029 and CR raw. node:readline treats each as the end of a
+    // line, so the frame never parses and the prompt does not finish.
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_REPLY: "[{prompt}]" });
+    const text = "before\u2028after\u2029end\ré";
+    const { turnId, done } = await turn(text);
+    expect(done).toMatchObject({ type: "turn.completed", ok: true });
+    expect(textOf(turnId)).toContain(text);
+    expect(log().find((entry) => entry.call === "send")).toMatchObject({ text: expect.stringContaining(text) });
+  });
+
   it("runs a turn on CURSOR_API_KEY, which never reaches the engine's environment", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "shell" });
     expect(await instance!.snapshot()).toMatchObject({ authenticated: true, account: { method: "api-key" } });

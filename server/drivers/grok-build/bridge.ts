@@ -6,10 +6,11 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import type { SettingSource, StoredSdkCredentials } from "@cursor/sdk";
+import { readStdioLines } from "../../stdio-lines.ts";
 import { AgentHost, BridgeError, type GrokBuildSdk } from "./agent-host.ts";
+import { installStringDecoder } from "./string-decoder.ts";
 
 const KEY_ENV = ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
 const SETTING_SOURCES: readonly SettingSource[] = ["project", "user", "team", "mdm", "plugins"];
@@ -113,8 +114,7 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         throw new BridgeError(-32601, `Method not found: ${method}`);
     }
   };
-  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  lines.on("line", (line) => {
+  readStdioLines(process.stdin, (line) => {
     let message: { id?: unknown; method?: unknown; params?: unknown };
     try { message = JSON.parse(line); } catch { return; }
     if (typeof message.method !== "string") return;
@@ -131,11 +131,11 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         write({ jsonrpc: "2.0", id, error: { code: failure.code, message: failure.message, ...(failure.data ? { data: failure.data } : {}) } });
       },
     );
-  });
-  lines.on("close", () => { void host.closeAll().finally(() => process.exit(0)); });
+  }, () => { void host.closeAll().finally(() => process.exit(0)); });
 }
 
 async function main(): Promise<void> {
+  installStringDecoder();
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
