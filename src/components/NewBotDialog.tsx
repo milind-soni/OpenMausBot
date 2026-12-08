@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, Trash2, X } from "lucide-react";
 import { api, BotEditorStore, useStore, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store";
+import { sameFields, useStoreSelector } from "@/state/store-select";
 import { BotCreationDraft, EMPTY_BOT_DEFAULTS } from "@/lib/bot-creation-draft";
 import { createConfiguredBot, preparedBotTemplate } from "@/lib/create-configured-bot";
 import { BOT_ROLES, roleProfilePatch } from "@/lib/bot-roles";
@@ -252,7 +253,10 @@ function WhoCanUse({ team, department, everyone, disabled, onChange }: { team: s
 function DraftSection({ active, draft, defaultsMode, owner }: { active: Section; draft: BotCreationDraft; defaultsMode: boolean;
   owner?: { value: string | null; choose(email: string): void } }) {
   const bot = draft.bot;
-  const { state } = useStore();
+  const { departmentMeta, sections, bots } = useStoreSelector(
+    (s) => ({ departmentMeta: s.departmentMeta, sections: s.sections, bots: s.bots }),
+    sameFields,
+  );
   const team = useTeamPeople();
   const derived = useBotSettingsDerived(bot);
   const initialOrgSoulRef = useRef<string>(bot.soul ?? "");
@@ -264,7 +268,7 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
     <label className="block text-[13px] text-ink-secondary">{t("newBot.team")}
       <Select size="lg" className="mt-1.5 w-full" value={bot.section ?? ""} onChange={event => {
         const nextSection = event.target.value;
-        const deptDefaults = !defaultsMode && nextSection ? state.departmentMeta.defaults?.[nextSection] : undefined;
+        const deptDefaults = !defaultsMode && nextSection ? departmentMeta.defaults?.[nextSection] : undefined;
         const currentSoul = bot.soul ?? "";
         const canReplaceSoul = !currentSoul.trim() || (inheritedSoulRef.current !== null && currentSoul === inheritedSoulRef.current);
         const nextSoul = canReplaceSoul ? (deptDefaults?.soul ?? initialOrgSoulRef.current) : undefined;
@@ -277,9 +281,9 @@ function DraftSection({ active, draft, defaultsMode, owner }: { active: Section;
           ...(nextSoul !== undefined ? { soul: nextSoul } : {}),
         });
       }}>
-        <option value="">{t("team.noDepartment")}</option>{[...new Set([...(state.sections ?? []), ...state.bots.map(bot => bot.section ?? "")])].filter(Boolean).map(name => <option key={name}>{name}</option>)}
+        <option value="">{t("team.noDepartment")}</option>{[...new Set([...(sections ?? []), ...bots.map(bot => bot.section ?? "")])].filter(Boolean).map(name => <option key={name}>{name}</option>)}
       </Select>
-      {!defaultsMode && bot.section && state.departmentMeta.defaults?.[bot.section] && (
+      {!defaultsMode && bot.section && departmentMeta.defaults?.[bot.section] && (
         <span data-dept-defaults-note={bot.section} className="mt-1 block text-[12px] text-ink-secondary">
           {t("team.defaults.appliedHint", { department: bot.section })}
         </span>

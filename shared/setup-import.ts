@@ -15,7 +15,7 @@ export interface SetupImportRequest {
   tools?: boolean;
 }
 
-export type SkillSkip = "conflict" | "failed";
+export type SkillSkip = "conflict" | "conflict-stale" | "failed";
 /** "conflict": a different server already has that name here; "failed": it could not be saved. */
 export type ToolSkip = "limit" | "policy" | "busy" | "conflict" | "failed";
 

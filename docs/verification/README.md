@@ -58,6 +58,7 @@ Use only mapped, tested commands:
 - [Profile proposal and credential-card lifecycle](proposal-cards.md)
 - [Full Access without duplicate approvals](full-access.md)
 - [Bots changing app settings, and the guards Full access cannot skip](app-settings.md)
+- [Bots that know OpenMausBot: its docs and a read-only setup check](self-help.md)
 - [Gmail draft creation, send approval and revision](gmail-drafts.md)
 - [Exact command allowlist UI and saved rules](command-allowlist.md)
 - [The safety floor: a never-list no grant can allow](safety-floor.md)
@@ -92,6 +93,7 @@ Use only mapped, tested commands:
 - [Claude coordination and turn-scoped tools](claude-tool-lifecycle.md)
 - [Codex bot instructions](codex-instructions.md)
 - [Codex browser routing and native search](codex-browser-routing.md)
+- [Claude subagent transcript isolation](claude-subagents.md)
 - [Codex helper event isolation](codex-helpers.md)
 - [Qwen model route selection](qwen-models.md)
 - [Kimi subscription and Platform model selection](kimi-models.md)
@@ -191,6 +193,10 @@ another Cloud, with a loopback Admin and the real app in a disposable preview.
 The [embedded server recovery smoke](desktop-server-recovery.md) crashes real
 Electron-owned fixture servers, verifies bounded recovery and private access,
 and proves quit cancels recovery without replaying an interrupted fixture turn.
+
+The [SSH server setup runs](ssh-install.md) set up a server from the real
+desktop app over SSH on a throwaway Docker machine: install, pairing, a
+relaunch through the reopened tunnel, Update and Uninstall.
 
 The [Tailscale discovery fixture](tailscale.md) checks standalone macOS CLI mode
 and HTTP tailnet endpoint refresh without touching a real Tailscale installation.

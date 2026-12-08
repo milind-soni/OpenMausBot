@@ -8,7 +8,7 @@ import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { KEPT_ORIGINALS_DIR, keptOriginal } from "../attachment-originals.ts";
 import {
   ATTACHMENTS_DIR, attachmentStorageUsage, clearAttachments, deleteAttachment, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES,
-  parseAudioRange, readAttachmentAsync, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
+  openAttachment, parseAudioRange, saveFile, saveImageUpload, validateAttachmentUploadId, type SavedAttachment,
 } from "../attachments.ts";
 import { saveXmindUpload, XMIND_MIME } from "../xmind.ts";
 import { deliveredCopy } from "../bot-attachment.ts";
@@ -75,6 +75,8 @@ export interface ThreadRouteDeps {
   visibleTo(viewer: Viewer): VisibleSet;
   /** A Team Cloud: gives a member their own MausBot once, before their first list of bots. */
   memberDefaultBot?(email: string): unknown;
+  /** The live events stream's cursor now: a stream opened with it as `since` carries every frame after this moment. */
+  streamCursor?(): string;
   /** Who uploaded each file: only its uploader discards it, and only while nothing uses it. */
   uploads: { note(auth: RequestAuth, name: string): void; owns(auth: RequestAuth, name: string): boolean };
   attachmentInUse(name: string): boolean;
@@ -122,7 +124,9 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const open = new Set(url.searchParams.get("open")?.split(",") ?? []);
       const shownBots = (deps.botOrderFor?.(auth, store.bots) ?? store.bots).filter((bot) => visible.bot(bot.id));
       const queued = publicBotQueuedMessages();
+      const cursor = deps.streamCursor?.();
       return json(res, 200, {
+        ...(cursor === undefined ? {} : { cursor }),
         bots: shownBots.map((bot) => shownBot(bot, visible, limit, open.has(bot.id) ? undefined : tail)),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),
@@ -511,9 +515,9 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       return json(res, 200, { ok: true });
     }
     if (m && method === "GET") {
-      const attachment = await readAttachmentAsync(m[1]!);
+      const attachment = openAttachment(m[1]!);
       if (!attachment) return json(res, 404, { error: "no such attachment" });
-      const size = attachment.bytes.byteLength;
+      const size = attachment.size;
       // Visibility is decided per request, so the browser must never reuse one member's copy for another identity.
       const headers = {
         "content-type": attachment.mime,
@@ -533,11 +537,14 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
             "content-length": String(range.end - range.start + 1),
             "content-range": `bytes ${range.start}-${range.end}/${size}`,
           });
-          return res.end(attachment.bytes.subarray(range.start, range.end + 1));
+          // A ranged read streams too: only that slice is read from disk.
+          await pipeline(attachment.stream(range.start, range.end), res).catch(() => {});
+          return;
         }
       }
       res.writeHead(200, { ...headers, "content-length": String(size) });
-      return res.end(attachment.bytes);
+      await pipeline(attachment.stream(), res).catch(() => {});
+      return;
     }
 
     if (method === "GET" && path === "/api/search") {
