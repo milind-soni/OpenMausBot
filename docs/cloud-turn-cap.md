@@ -1,5 +1,8 @@
 # The limit on turns at once on a Cloud
 
+**`on` is per-Cloud only until the wait limit and a reserved bot place land.**
+Do not turn it on for the fleet. `report` is safe everywhere: it holds nothing.
+
 A Cloud home held turns back only for memory. A home with memory to spare could
 take on so many turns at once that it stopped answering. Each Cloud home now has
 a number of turns it runs at once, held through the gate turns already wait at
@@ -55,8 +58,20 @@ was added.
 - A turn that has its place and then waits for memory is first in line. Turns
   behind it wait too, also ones that need no new engine. This is how the gate
   already works on Starter.
-- A turn that handed work out keeps running until it ends, but counts for no
-  place from the moment it hands out. So the count can pass N for a short time.
+- A turn that handed work out counts for no place from the moment it hands
+  out, but it keeps running until it ends, however long that is. Until then
+  more than N turns run.
+- **Bot work does not age.** Work that is not a person's own can wait without
+  end behind a steady stream of people's turns. Nothing moves it up and nothing
+  drops it.
+- **At N = 2 one stuck bot turn holds the only bot place.** A bot turn that is
+  parked, for example on an approval nobody answers, keeps every routine,
+  webhook and hand-off on that Cloud waiting until it ends.
+- **A burst is cut to N-1 at once.** On 8 GB with 8 CPUs that is 7 where the
+  plan allows 25.
+- **Starter and Personal are stricter than today.** On a small Cloud N is low
+  (2 on 2 GB): bot work gets one place, bursts count, and a running engine no
+  longer lets a turn in.
 - The line has no length limit and work in it is never dropped. A later change
   adds both for work that is not a person's own.
 - Waits for a place are counted with the waits for memory in the health
@@ -111,7 +126,9 @@ It logs the mode at start and at every change.
 
 ## How a home is told
 
-There are two ways. The Admin's word wins over the environment's.
+There are two ways. The Admin's word wins over the environment's, with one
+exception: `OMB_CLOUD_TURN_CAP=off` wins over everything. It is the switch on
+the machine itself, for when no Admin can be reached.
 
 ### 1. The environment
 
@@ -147,6 +164,10 @@ The rules:
 6. It is in force at once, with no restart. Turns waiting for a place look
    again at once.
 7. It is kept in `cloud-limits.json` in the data folder, so a restart keeps it.
+   If it cannot be saved it is still in force, and the answer carries
+   `"kept": false`: the next restart loses it.
+8. While the home's environment says `off`, the word is saved but not in
+   force. The answer shows `"mode": "off", "source": "env"`.
 
 The answer, when the message carried `limits` as an object:
 
@@ -155,7 +176,11 @@ The answer, when the message carried `limits` as an object:
 ```
 
 It is what is in force after the message. `source` is `"admin"`, `"env"` or
-`"default"`. `taken` is `false` when the `turnCap` could not be read.
+`"default"`. `taken` is `false` when the `turnCap` could not be read. `kept` is
+there only when it is `false`.
+
+If taking the limits fails outright, the tier and the cancellation in the same
+message still count, and the answer is `{"ok":true}` with no `limits`.
 
 **A home from before this change** ignores `limits` when it comes with a tier
 or a cancellation, and answers `{"ok":true}` with no `limits` in it. It refuses
@@ -176,3 +201,24 @@ the same way: the rest of the message counts and the answer has no `limits`.
   environment and restart it.
 
 Read a week of `turnCap` numbers in `report` first, and check N against them.
+
+## Turning it off on the machine
+
+When the Admin said `on` and cannot be reached, there are two ways back, both
+on the home itself:
+
+1. Set `OMB_CLOUD_TURN_CAP=off` and restart. This wins over the saved word.
+2. Delete `cloud-limits.json` from the data folder and restart. The home is
+   back on the environment's word, or the default (`report`).
+
+`cloud-limits.json` is left out of workspace backups, so moving a workspace to
+another Cloud does not carry the limit along. A copy of the whole data folder
+(a volume snapshot, for example) does carry it: a home restored from one runs
+under the word the Admin had given when the copy was made, until the Admin
+sends the plan again.
+
+## In the turn timings
+
+A turn held for a place under this limit is recorded as `cloud-limit`. The
+plan's own limit stays `plan-limit`, and a wait for memory stays `memory`.
+`cloud-limit` appears only while the mode is `on`.

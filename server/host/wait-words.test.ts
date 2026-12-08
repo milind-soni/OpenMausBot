@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HandoffView } from "../coordinator.ts";
 import { addServerLinePacks } from "../server-lines.ts";
+import { heldKind } from "../perf/turn-record.ts";
 import { createQueuedNotes, createWaitWords, QUEUED_NOTE_AFTER_MS, type QueuedNotesDeps } from "./wait-words.ts";
 
 const words = (starter: boolean, language?: string) => {
@@ -51,6 +52,9 @@ describe("how a wait for memory reads", () => {
     const { waits, held } = words(false);
     waits.began("t", { running: 8, ahead: 2, limit: 8 });
     expect(held).toEqual([["t", "cloud: 8 at once, 2 ahead"]]);
+    // In the turn timings such a wait has a name of its own; every record made before there was one reads as it did.
+    expect(["cloud: 8 at once, 2 ahead", "plan: 2 at once, 1 ahead", "memory: 1 running, 3 ahead, on Starter", "server: 7 at once, 1 ahead", "room: 6 running, 2 ahead"].map(heldKind))
+      .toEqual(["cloud-limit", "plan-limit", "memory", "memory", "memory"]);
   });
 
   it("names the plan's limit, not memory, when that is what the turn waits for", () => {

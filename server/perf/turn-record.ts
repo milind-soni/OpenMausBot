@@ -11,8 +11,11 @@ const TOOL_KINDS: ReadonlySet<string> = new Set<ToolKind>(["search", "web", "bro
   "routine", "page", "widget", "bots", "plan", "image", "data", "app", "mcp", "tool"]);
 /** Why a turn's start waited: the plan's limit on turns at once, memory, another turn in its conversation, or nothing
  * the server held it for (its dispatch: picking the AI, preparing the turn). */
-export type QueueWhy = "plan-limit" | "memory" | "behind-turn" | "dispatch";
-const QUEUE_WHY: ReadonlySet<string> = new Set<QueueWhy>(["plan-limit", "memory", "behind-turn", "dispatch"]);
+export type QueueWhy = "plan-limit" | "cloud-limit" | "memory" | "behind-turn" | "dispatch";
+const QUEUE_WHY: ReadonlySet<string> = new Set<QueueWhy>(["plan-limit", "cloud-limit", "memory", "behind-turn", "dispatch"]);
+/** What a turn held at the gate waits for, from the gate's own record of it (host/wait-words.ts): the plan's limit on
+ * turns, the Cloud's own (host/cloud-turn-cap.ts, only while that is on), or memory and everything else. */
+export const heldKind = (why: string): "plan-limit" | "cloud-limit" | "memory" => (why.startsWith("plan") ? "plan-limit" : why.startsWith("cloud:") ? "cloud-limit" : "memory");
 export type LimitScope = "engine" | "model" | "credits";
 const LIMIT_SCOPES: ReadonlySet<string> = new Set<LimitScope>(["engine", "model", "credits"]);
 export type FailoverWhy = "limit" | "signed-out";

@@ -22,7 +22,7 @@ function routes(withPlan = true, withLimits = true) {
     browser: () => ({ available: true, installing: false, interrupted: 0 }), now,
   });
   const handle = createCloudSignedRoutes({ secret, sessions, health, now, ...(withPlan ? { plan: (cancelled: boolean) => { told.push(cancelled); }, planTier: (tier: string) => { tiers.push(tier); } } : {}),
-    ...(withLimits ? { planLimits: (said: unknown) => { limits.push(said); return { turnCap: { mode: "report", max: 8, source: "admin", taken: true } }; } } : {}) });
+    ...(withLimits ? { planLimits: (said: unknown) => { if ((said as { fail?: unknown }).fail) throw new Error("disk full"); limits.push(said); return { turnCap: { mode: "report", max: 8, source: "admin", taken: true } }; } } : {}) });
   const sign = (body: string, key = secret, method = "POST") => {
     const timestamp = String(Math.floor(now() / 1000)), nonce = `nonce-${String(++counter).padStart(12, "0")}`;
     return { "content-type": "application/json", "x-omb-cloud-timestamp": timestamp, "x-omb-cloud-nonce": nonce,
@@ -111,6 +111,14 @@ describe("POST /api/cloud/plan", () => {
     const forged = JSON.stringify({ v: 1, limits: { turnCap: { mode: "off" } } });
     expect((await send("POST", sign(forged, "F".repeat(43)), forged)).status).toBe(401);
     expect(limits).toEqual([]);
+  });
+
+  it("takes the plan even when taking the limits fails, and leaves them out of its answer", async () => {
+    const { sign, send, tiers, told, limits } = routes();
+    const post = (value: unknown) => { const body = JSON.stringify(value); return send("POST", sign(body), body); };
+    expect(await post({ v: 1, tier: "pro", cancelled: true, limits: { fail: true } })).toEqual({ answered: true, status: 200, body: { ok: true } });
+    expect(await post({ v: 1, limits: { fail: true } })).toEqual({ answered: true, status: 200, body: { ok: true } });
+    expect([tiers, told, limits]).toEqual([["pro"], [true], []]);
   });
 
   it("leaves limits out of its answer on a server that keeps none, as a home from before them does", async () => {

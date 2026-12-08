@@ -13,6 +13,7 @@ import {
   BROWSER_TASKS, ENGINE_TASKS, engineTasks, gateHost, linuxTreeUse, processBudget, SESSION_TASKS, turnsSetting, turnsUnder, type GateHost, type ProcessBudget, type TreeUse,
   type TurnsSetting,
 } from "./process-room.ts";
+import { quietWatch, type TurnWatch } from "./turn-watch.ts";
 
 const MB = 1024 * 1024;
 const PAGE_BYTES = 4096;
@@ -221,8 +222,6 @@ export interface EngineCap {
    * person's own holds all the places but one, and a person's own turn goes ahead of it however long it has waited. */
   strict?(): boolean;
 }
-/** Told as each turn starts and ends, whatever engine it runs on: `person`, whether it is a person's own work. */
-export interface TurnWatch { started(threadId: string, person: boolean): void; ended(threadId: string): void }
 
 /** An engine process and the threads whose sessions it runs: one, or several when the driver shares processes. */
 interface Engine { child: ChildProcess; threads: Set<string>; startedAt: number; stopping: boolean }
@@ -294,6 +293,7 @@ export class EngineMemory {
   private waits: EngineWaits | null = null;
   private cap: EngineCap | null = null;
   private watch: TurnWatch | null = null;
+  private readonly tell: (say: () => void) => void;
   private readonly server: boolean;
   private readonly turns: TurnsSetting;
   private readonly processes: ProcessBudget | null;
@@ -313,6 +313,7 @@ export class EngineMemory {
     this.tree = options.tree ?? ((pid) => linuxTreeUse(pid));
     this.log = options.log ?? ((line) => console.warn(`memory: ${line}`));
     this.tickMs = options.tickMs ?? TICK_MS;
+    this.tell = quietWatch((line) => this.log(line), this.now);
   }
 
   useBrowsers(browsers: EngineBrowsers): void { this.browsers = browsers; }
@@ -324,10 +325,6 @@ export class EngineMemory {
 
   useCap(cap: EngineCap): void { this.cap = cap; }
   useTurnWatch(watch: TurnWatch): void { this.watch = watch; }
-  /** The watch only counts: nothing it throws may fail a turn or keep the waiters from being woken. */
-  private tell(say: (watch: TurnWatch) => void): void {
-    try { if (this.watch) say(this.watch); } catch (error) { this.log(`turn watch failed: ${error instanceof Error ? error.message : String(error)}`); }
-  }
 
   /** A self-hosted server where turns wait for room (not a Cloud home, not the desktop app). */
   selfHosted(): boolean { return this.enabled && this.server; }
@@ -466,7 +463,7 @@ export class EngineMemory {
     if (!this.enabled) return;
     this.active.add(threadId);
     this.forget(threadId);
-    this.tell((watch) => watch.started(threadId, this.personsOwn(threadId)));
+    this.tell(() => this.watch?.started(threadId, this.personsOwn(threadId)));
   }
 
   private forget(threadId: string): void {
@@ -488,7 +485,7 @@ export class EngineMemory {
     this.pressure.delete(threadId);
     this.forget(threadId);
     this.expecting.delete(threadId);
-    this.tell((watch) => watch.ended(threadId));
+    this.tell(() => this.watch?.ended(threadId));
     this.wake();
   }
 

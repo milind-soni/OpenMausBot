@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { EngineMemory, type EngineCap } from "../engine-memory.ts";
 import { serverEnvironmentAllowed } from "../cloud-home-start.ts";
+import { EXCLUDED } from "../workspace-backup.ts";
 import { CLOUD_LIMITS_FILE, CLOUD_TURN_CAP_ENV, createCloudTurnCap, TurnCapLedger, turnCapSaid, turnCapSetting, turnCapSize, useCloudTurnCap } from "./cloud-turn-cap.ts";
 
 const MB = 1024 * 1024, GB = 1024 * MB, HOUR = 3_600_000, MINUTE = 60_000;
@@ -196,11 +197,28 @@ describe("what the limit would have done, counted without holding a turn", () =>
     for (let round = 0; round < 50; round++) { for (const threadId of ["a", "b", "c"]) made.started(threadId, round % 2 === 0); for (const threadId of ["a", "b", "c"]) made.ended(threadId); clock += 1_000; }
     // A home under its number, at or under the hour's most so far: nobody is asked, however many turns come and go.
     expect(asked).toBe(6);
-    // Past its number each start and each end with a turn in the line looks once at every running turn.
+    // The fourth takes the last place (the three with places are asked, and it for the hour's new most); the fifth finds
+    // every place held after asking the four that hold them, and is asked itself for the new most.
     for (const threadId of ["a", "b", "c", "d", "e"]) made.started(threadId, true);
     expect(asked).toBe(6 + 4 + 5);
     made.ended("a");
-    expect(asked).toBe(6 + 4 + 5 + 4);
+    expect(asked).toBe(6 + 4 + 5 + 3);
+  });
+
+  it("on a home at its number asks about as many turns as there are places for each start and end, not as many as run", () => {
+    let clock = START, asked = 0;
+    const made = new TurnCapLedger({ max: () => 2, idle: () => { asked += 1; return false; }, now: () => clock, log: () => {} });
+    for (let at = 0; at < 40; at++) made.started(`t${at}`, at % 3 === 0);
+    // Forty at once on a home sized for two. From here turns come and go without passing the hour's most.
+    asked = 0;
+    for (let round = 0; round < 100; round++) {
+      made.ended(`t${round % 40}`);
+      clock += 1_000;
+      made.started(`t${round % 40}`, round % 3 === 0);
+    }
+    // 200 starts and ends with 39 or 40 turns running: two asked each, where asking every running turn would be 7,900.
+    expect(asked).toBeLessThanOrEqual(200 * 2);
+    expect(made.read().hour).toMatchObject({ peak: 40, turns: 140 });
   });
 
   it("counts a thread once, however often its start is told, and ignores an end it never saw start", () => {
@@ -270,6 +288,37 @@ describe("a Cloud home's limit on turns", () => {
     expect(restarted.cap.engine.most()).toBeUndefined();
   });
 
+  it("stays off when the environment says off, whatever the Admin said or says: the switch on the machine itself", () => {
+    const dataDir = folder();
+    const before = home({ dataDir });
+    before.cap.limits({ turnCap: { mode: "on", max: 3 } });
+    expect(before.cap.engine.most()).toBe(3);
+    // Restarted with the switch set: the saved word is still there, and not in force.
+    const h = home({ env: "off", dataDir });
+    expect(h.cap.state()).toEqual({ mode: "off", max: 8, source: "env" });
+    expect([h.cap.engine.most(), h.cap.engine.strict?.(), h.cap.report()?.mode]).toEqual([undefined, false, 0]);
+    expect(h.cap.limits({ turnCap: { mode: "on", max: 5 } })).toEqual({ turnCap: { mode: "off", max: 8, source: "env", taken: true } });
+    // Nothing in force changed, so nobody waiting is woken.
+    expect([h.cap.engine.most(), h.changed()]).toEqual([undefined, 0]);
+    // Without the switch the Admin's last word is in force again. Any other word in the environment gives way to it.
+    expect(home({ dataDir }).cap.state()).toEqual({ mode: "on", max: 5, source: "admin" });
+    expect(home({ env: "report", dataDir }).cap.state()).toEqual({ mode: "on", max: 5, source: "admin" });
+  });
+
+  it("says so when the Admin's word could not be saved: in force now, lost at the next restart", () => {
+    const blocked = join(folder(), "a-file");
+    writeFileSync(blocked, "not a folder");
+    const h = home({ dataDir: blocked });
+    expect(h.cap.limits({ turnCap: { mode: "on", max: 4 } })).toEqual({ turnCap: { mode: "on", max: 4, source: "admin", taken: true, kept: false } });
+    expect(h.cap.engine.most()).toBe(4);
+    expect(h.logs.some((line) => line.startsWith("could not save "))).toBe(true);
+    expect(home({ dataDir: blocked }).cap.state().source).toBe("default");
+  });
+
+  it("is left out of a workspace backup: another machine's limits are not this one's", () => {
+    expect(EXCLUDED.has(CLOUD_LIMITS_FILE)).toBe(true);
+  });
+
   it("goes back to the environment's word, or the default, when the Admin's limits name no turn cap", () => {
     const h = home({ env: "report:6" });
     h.cap.limits({ turnCap: { mode: "on" } });
@@ -315,7 +364,8 @@ describe("a Cloud home's limit on turns", () => {
   });
 
   it("counts nothing while off, and from the next turn once it is told to report", () => {
-    const h = home({ env: "off" });
+    const h = home();
+    h.cap.limits({ turnCap: { mode: "off" } });
     h.cap.watch.started("a", true); h.cap.watch.ended("a");
     expect(h.cap.report()).toMatchObject({ mode: 0, running: 0, boot: { turns: 0 } });
     h.cap.limits({ turnCap: { mode: "report" } });

@@ -2,14 +2,15 @@
 // stopped answering, so each home gets a number sized from its memory and CPUs, held through the gate turns already wait
 // at (engine-memory.ts). Three modes: "off"; "report", the default, which changes nothing about when a turn runs and
 // counts what the limit would have held; "on", which holds turns to it. The Admin's signed plan message may say the mode
-// and the number for one home, and that wins over OMB_CLOUD_TURN_CAP. Never a desktop app or a self-hosted server: those
-// keep their own rules (OMB_TURNS_MAX_RUNNING). The contract is in docs/cloud-turn-cap.md.
+// and the number for one home, and that wins over OMB_CLOUD_TURN_CAP, except over "off" there. Never a desktop app or a
+// self-hosted server: those keep their own rules (OMB_TURNS_MAX_RUNNING). The contract is in docs/cloud-turn-cap.md.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../atomic.ts";
 import { boxCpus } from "../box-cpus.ts";
-import { ENGINE_DEFAULT_BYTES, readHostMemory, type EngineCap, type EngineMemory, type TurnWatch } from "../engine-memory.ts";
+import { ENGINE_DEFAULT_BYTES, readHostMemory, type EngineCap, type EngineMemory } from "../engine-memory.ts";
+import type { TurnWatch } from "../turn-watch.ts";
 
 export const CLOUD_TURN_CAP_ENV = "OMB_CLOUD_TURN_CAP";
 export const CLOUD_LIMITS_FILE = "cloud-limits.json";
@@ -59,8 +60,9 @@ export type TurnCapTotals = Omit<TurnCapHour, "at" | "peak">;
 /** What the health report carries: numbers only. `mode`: 0 off, 1 report, 2 on. `source`: 0 the default, 1 the
  * environment, 2 the Admin. `boot`: counts since this process started, which never fall. */
 export interface TurnCapReport { mode: 0 | 1 | 2; max: number; source: 0 | 1 | 2; running: number; hour: TurnCapHour; last: TurnCapHour | null; boot: TurnCapTotals }
-/** What the plan message is answered with when it carried limits: what is in force now, and whether its `turnCap` was read. */
-export interface TurnCapReply { turnCap: { mode: TurnCapMode; max: number; source: TurnCapSource; taken: boolean } }
+/** What the plan message is answered with when it carried limits: what is in force now, and whether its `turnCap` was read.
+ * `kept: false`: it is in force but could not be saved, so a restart loses it. */
+export interface TurnCapReply { turnCap: { mode: TurnCapMode; max: number; source: TurnCapSource; taken: boolean; kept?: false } }
 
 const noTotals = (): TurnCapTotals => ({ turns: 0, personWaits: 0, personWaitMs: 0, botWaits: 0, botWaitMs: 0, botHeld: 0 });
 
@@ -92,11 +94,12 @@ export class TurnCapLedger {
     this.running.set(threadId, person);
     this.hour.turns += 1; this.boot.turns += 1;
     const max = this.deps.max();
-    // Fewer turns than places, and nothing in the line: it has a place whoever waits on others, so nobody is asked.
-    if (!this.pending.length && this.running.size < max) { this.placed.add(threadId); this.peak(max); return; }
-    const idle = this.idle();
+    const idle = this.asker();
+    // Fewer turns than places, and nothing in the line: it has a place whoever waits on others. Only the hour's most
+    // may still ask who does, and only when more turns run than it has counted.
+    if (!this.pending.length && this.running.size < max) { this.placed.add(threadId); this.peak(max, idle); return; }
     this.seat(max, idle);
-    const taken = this.taken(idle);
+    const taken = this.taken(max, idle);
     if (taken.all < max && (person || taken.bots < max - 1)) this.placed.add(threadId);
     else {
       this.pending.push({ threadId, since: this.deps.now(), person });
@@ -112,41 +115,54 @@ export class TurnCapLedger {
     this.placed.delete(threadId);
     const index = this.pending.findIndex((turn) => turn.threadId === threadId);
     if (index >= 0) this.waited(this.pending.splice(index, 1)[0]!);
-    if (this.pending.length) this.seat(this.deps.max(), this.idle());
+    if (this.pending.length) this.seat(this.deps.max(), this.asker());
   }
 
   read(): Pick<TurnCapReport, "running" | "hour" | "last" | "boot"> {
     this.roll();
-    const max = this.deps.max(), idle = this.idle();
+    const max = this.deps.max(), idle = this.asker();
     this.seat(max, idle);
     this.peak(max, idle);
-    return { running: this.running.size - idle.size, hour: { ...this.hour }, last: this.last ? { ...this.last } : null, boot: { ...this.boot } };
+    return { running: this.occupied(idle), hour: { ...this.hour }, last: this.last ? { ...this.last } : null, boot: { ...this.boot } };
   }
 
   /** Nothing is counted while the limit is off: what was running is forgotten, the hours kept. */
   clear(): void { this.running.clear(); this.placed.clear(); this.pending.length = 0; }
 
-  /** The running turns that wait on work they handed out: they hold no place. Asked once for each look, not once a count. */
-  private idle(): Set<string> {
-    const idle = new Set<string>();
-    for (const threadId of this.running.keys()) if (this.deps.idle(threadId)) idle.add(threadId);
-    return idle;
+  /** Whether a turn waits on work it handed out, and so holds no place: each turn is asked at most once in one look. */
+  private asker(): (threadId: string) => boolean {
+    const known = new Map<string, boolean>();
+    return (threadId) => {
+      let idle = known.get(threadId);
+      if (idle === undefined) { idle = this.deps.idle(threadId); known.set(threadId, idle); }
+      return idle;
+    };
   }
 
-  private taken(idle: ReadonlySet<string>): { all: number; bots: number } {
+  /** Turns running now that hold a place or would. */
+  private occupied(idle: (threadId: string) => boolean): number {
+    let all = 0;
+    for (const threadId of this.running.keys()) if (!idle(threadId)) all += 1;
+    return all;
+  }
+
+  /** The places held in the line kept here. It stops asking once every place is found held: nothing can be given then,
+   * so on a home at its number a look asks about as many turns as there are places, not as many as run. */
+  private taken(max: number, idle: (threadId: string) => boolean): { all: number; bots: number } {
     let all = 0, bots = 0;
     for (const threadId of this.placed) {
-      if (idle.has(threadId)) continue;
+      if (idle(threadId)) continue;
       all += 1;
       if (!this.running.get(threadId)) bots += 1;
+      if (all >= max) break;
     }
     return { all, bots };
   }
 
   /** Gives free places to the turns in the line, a person's own first, then by arrival. */
-  private seat(max: number, idle: ReadonlySet<string>): void {
+  private seat(max: number, idle: (threadId: string) => boolean): void {
     if (!this.pending.length) return;
-    const taken = this.taken(idle);
+    const taken = this.taken(max, idle);
     for (const person of [true, false]) {
       for (let index = 0; index < this.pending.length && taken.all < max;) {
         const turn = this.pending[index]!;
@@ -167,9 +183,9 @@ export class TurnCapLedger {
   }
 
   /** The hour's most turns at once. No more can hold a place than are running, so nobody is asked until that passes it. */
-  private peak(max: number, idle?: ReadonlySet<string>): void {
+  private peak(max: number, idle: (threadId: string) => boolean): void {
     if (this.running.size <= this.hour.peak) return;
-    const now = this.running.size - (idle ?? this.idle()).size;
+    const now = this.occupied(idle);
     if (now <= this.hour.peak) return;
     this.hour.peak = now;
     if (now <= max || this.logged) return;
@@ -193,8 +209,9 @@ export interface CloudTurnCap {
   engine: EngineCap;
   watch: TurnWatch;
   state(): { mode: TurnCapMode; max: number; source: TurnCapSource };
-  /** The `limits` part of the Admin's signed plan message: kept across restarts, and in force at once. A `turnCap` this
-   * version can't read changes nothing; limits without one go back to the environment's word or the default. */
+  /** The `limits` part of the Admin's signed plan message: kept across restarts, and in force at once (unless the
+   * environment says "off"). A `turnCap` this version can't read changes nothing; limits without one go back to the
+   * environment's word or the default. */
   limits(said: unknown): TurnCapReply;
   /** For the health report; undefined where there is no such limit (not a Cloud home). */
   report(): TurnCapReport | undefined;
@@ -231,8 +248,11 @@ export function createCloudTurnCap(deps: CloudTurnCapDeps): CloudTurnCap {
   const fromEnv = deps.cloudHome ? turnCapSetting(deps.env) : undefined;
   let fromAdmin = deps.cloudHome ? fileTurnCap(file) : undefined;
   let sized: { at: number; max: number } | null = null;
+  // "off" in the environment is the operator's switch on the machine itself: it wins over a word the Admin gave, which
+  // may be a saved one no Admin can be reached to take back.
   const setting = (): TurnCapSetting & { source: TurnCapSource } =>
-    fromAdmin ? { ...fromAdmin, source: "admin" } : fromEnv ? { ...fromEnv, source: "env" } : { mode: deps.cloudHome ? "report" : "off", source: "default" };
+    fromEnv?.mode === "off" ? { mode: "off", source: "env" }
+      : fromAdmin ? { ...fromAdmin, source: "admin" } : fromEnv ? { ...fromEnv, source: "env" } : { mode: deps.cloudHome ? "report" : "off", source: "default" };
   const size = () => {
     const at = now();
     if (!sized || at - sized.at >= SIZE_FOR_MS || at < sized.at) sized = { at, max: turnCapSize(memoryBytes(), cpus()) };
@@ -261,11 +281,13 @@ export function createCloudTurnCap(deps: CloudTurnCapDeps): CloudTurnCap {
       const part = typeof said === "object" && said !== null ? (said as { turnCap?: unknown }).turnCap : undefined;
       const read = part === undefined || part === null ? null : turnCapSaid(part);
       const taken = deps.cloudHome && read !== undefined;
+      let kept = true;
       if (taken) {
         fromAdmin = read ?? undefined;
         try {
           writeFileAtomic(file, `${JSON.stringify({ v: 1, ...(fromAdmin ? { turnCap: fromAdmin } : {}) })}\n`, { mode: 0o600 });
         } catch (error) {
+          kept = false;
           log(`could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
         }
         if (line() !== before) {
@@ -274,7 +296,7 @@ export function createCloudTurnCap(deps: CloudTurnCapDeps): CloudTurnCap {
           deps.changed?.();
         }
       }
-      return { turnCap: { ...state(), taken } };
+      return { turnCap: { ...state(), taken, ...(kept ? {} : { kept: false as const }) } };
     },
     report() {
       if (!deps.cloudHome) return undefined;

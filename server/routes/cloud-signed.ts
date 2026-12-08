@@ -160,7 +160,10 @@ export function createCloudSignedRoutes(deps: {
       if ((cancelled !== undefined && !saysCancelled) || (tier !== undefined && !saysTier) || (!saysCancelled && !saysTier && !saysLimits)) { json(res, 400, { error: "invalid_plan" }); return true; }
       if (saysCancelled) deps.plan?.(cancelled);
       if (saysTier) deps.planTier?.(tier);
-      json(res, 200, { ok: true, ...(saysLimits ? { limits: deps.planLimits!(limits) } : {}) });
+      // The plan above is already taken: limits that throw are left out of the answer, never a refusal of the whole message.
+      let inForce: unknown;
+      try { inForce = saysLimits ? deps.planLimits!(limits) : undefined; } catch (error) { console.warn(`cloud plan: limits not taken: ${error instanceof Error ? error.message : String(error)}`); }
+      json(res, 200, { ok: true, ...(inForce === undefined ? {} : { limits: inForce }) });
       return true;
     }
     if (diagnose) {

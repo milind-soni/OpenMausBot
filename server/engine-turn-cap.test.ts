@@ -25,8 +25,11 @@ function home(word: string | undefined, input: { planMost?: number; available?: 
   let clock = 1_800_000_000_000;
   const people = new Set<string>(), lanes = new Set<string>(), waiting = new Set<string>(), logs: string[] = [];
   const state = { available: input.available ?? 7 * GB };
+  const signals: string[] = [], children = new Map<number, EventEmitter & { exitCode: number | null }>();
   const memory = new EngineMemory({ enabled: true, host: "cloud", tickMs: 3_600_000, now: () => clock, log: () => {}, groups: () => new Map(),
-    read: (): HostMemory => ({ totalBytes: 8 * GB, availableBytes: state.available, swapFreeBytes: 0, oomKills: 0, fullStall10: 0 }) });
+    read: (): HostMemory => ({ totalBytes: 8 * GB, availableBytes: state.available, swapFreeBytes: 0, oomKills: 0, fullStall10: 0 }),
+    // Never a real signal: an engine the gate stops to make room exits here.
+    signal: (pid, name) => { signals.push(`${name} ${pid}`); const child = children.get(Math.abs(pid)); if (child) queueMicrotask(() => { child.exitCode = 0; child.emit("exit", 0, null); }); } });
   const plan: EngineCap = { most: () => input.planMost, waitsOnOthers: (threadId) => waiting.has(threadId), laneOwned: (threadId) => lanes.has(threadId) };
   const dataDir = mkdtempSync(join(tmpdir(), "engine-turn-cap-"));
   folders.push(dataDir);
@@ -41,11 +44,13 @@ function home(word: string | undefined, input: { planMost?: number; available?: 
   const ask = (threadId: string, stop: AbortSignal = signal()) => memory.admit(threadId, stop, (text) => said.push(text), "turn").then((admitted) => { if (admitted) started.push(threadId); return admitted; });
   let nextPid = 4000;
   const spawn = (threadId: string) => memory.within(threadId, () => {
-    const child = Object.assign(new EventEmitter(), { pid: nextPid++, exitCode: null, signalCode: null });
+    const child = Object.assign(new EventEmitter(), { pid: nextPid++, exitCode: null as number | null, signalCode: null });
+    children.set(child.pid, child);
+    child.once("exit", () => children.delete(child.pid));
     memory.track(child as unknown as ChildProcess);
     return child;
   });
-  return { memory, cap, people, lanes, waiting, logs, said, started, state, ask, spawn, advance: (ms: number) => { clock += ms; } };
+  return { memory, cap, people, lanes, waiting, logs, said, started, state, signals, ask, spawn, advance: (ms: number) => { clock += ms; } };
 }
 
 function fakeInstance(driverKind = "customAcp") {
@@ -277,7 +282,7 @@ describe("a Cloud's limit on turns, on", () => {
 });
 
 describe("the count of turns never fails one", () => {
-  it("logs a watch that throws and goes on: the turn runs, ends, and the next one is woken", async () => {
+  it("logs a watch that throws, once a minute, and goes on: the turn runs, ends, and the next one is woken", async () => {
     const h = home("on:2");
     const logs: string[] = [];
     (h.memory as unknown as { log: (line: string) => void }).log = (line) => logs.push(line);
@@ -291,8 +296,12 @@ describe("the count of turns never fails one", () => {
     expect(fake.sent).toEqual(["a", "b"]);
     fake.end("a");
     expect(await third).toEqual({ turnId: "turn-c" });
-    expect(logs).toContain("turn watch failed: count broke");
-    expect(logs).toContain("turn watch failed: count broke again");
+    // Three starts and an end threw within the minute: one line.
+    expect(logs.filter((line) => line.startsWith("turn watch failed"))).toEqual(["turn watch failed: count broke"]);
+    h.advance(61_000);
+    fake.end("b");
+    await flush();
+    expect(logs.filter((line) => line.startsWith("turn watch failed"))).toEqual(["turn watch failed: count broke", "turn watch failed: count broke again"]);
   });
 
   it("goes on when asking whose work a turn is throws", async () => {
@@ -351,32 +360,47 @@ describe("changing the mode while the home runs", () => {
 });
 
 describe("report and off change nothing about when a turn runs", () => {
-  /** The same work under one word: warm and cold turns, a burst lane's, people's and bots', more at once than the number. */
-  async function script(word: string | undefined) {
-    const h = home(word);
+  /** The same work under one word: cold turns and a warm one, a burst lane's, people's and bots', more at once than the
+   * number. Each turn is sent a second apart and ended in the order it started; with a plan's limit or little memory
+   * some wait, as they did before there was any limit of this kind. */
+  async function script(word: string | undefined, input: { planMost?: number; available?: number } = {}) {
+    const h = home(word, input);
     const fake = fakeInstance(), decorated = withEngineMemory(fake.instance, h.memory);
-    const trace: unknown[] = [];
-    const note = (what: string) => trace.push([what, [...fake.sent], h.memory.counts(), h.memory.limited(), h.memory.laneHasRoom(), h.memory.waiting(), h.memory.busy(), [...h.said]]);
+    const trace: unknown[] = [], notices: string[] = [];
+    decorated.adapter.onEvent((event) => { if (event.type === "runtime.notice") notices.push(`${event.threadId}: ${event.message}`); });
+    const note = (what: string) => trace.push([what, [...fake.sent], h.memory.counts(), h.memory.limited(), h.memory.laneHasRoom(), h.memory.waiting(), h.memory.busy(), [...notices], [...h.signals]]);
+    const send = (threadId: string) => void decorated.adapter.sendTurn({ threadId, text: "go" } as SendTurnInput).then(() => { if (!h.memory.hasEngine(threadId)) h.spawn(threadId); }, () => {});
     h.people.add("p1").add("p2");
     h.lanes.add("lane1").add("lane2");
     const turns = ["p1", "routine", "lane1", "webhook", "lane2", "handoff", "p2"];
     for (const threadId of turns) {
-      await decorated.adapter.sendTurn({ threadId, text: "go" } as SendTurnInput);
-      h.spawn(threadId);
+      send(threadId);
+      await flush();
       note(`sent ${threadId}`);
       h.advance(1_000);
     }
     h.waiting.add("p1");
+    h.memory.wake();
+    await flush();
     note("p1 waits on its hand-off");
     h.advance(BOT_TURN_GIVES_WAY_MS);
-    for (const threadId of ["routine", "lane1"]) { fake.end(threadId); await flush(); note(`ended ${threadId}`); }
-    // Warm now: its next turn goes straight in.
-    await decorated.adapter.sendTurn({ threadId: "routine", text: "again" } as SendTurnInput);
-    note("sent routine again");
-    for (const threadId of turns) { fake.end(threadId); await flush(); }
-    note("all ended");
-    return { trace, report: h.cap.report()!, logs: h.logs };
+    let again = false;
+    for (let done = 0; done < fake.sent.length; done++) {
+      const threadId = fake.sent[done]!;
+      fake.end(threadId);
+      await flush();
+      note(`ended ${threadId}`);
+      h.advance(1_000);
+      if (threadId !== "routine" || again) continue;
+      // Its engine is warm now: where nothing holds turns, its next one goes straight in.
+      again = true;
+      send("routine");
+      await flush();
+      note("sent routine again");
+    }
+    return { trace, sent: fake.sent, counts: h.memory.counts(), report: h.cap.report()!, logs: h.logs };
   }
+  const everyTurn = ["handoff", "lane1", "lane2", "p1", "p2", "routine", "routine", "webhook"];
 
   it("admits the same turns in the same order with the same counts as with no limit at all", async () => {
     const off = await script("off"), report = await script("report:2"), unset = await script(undefined);
@@ -385,6 +409,31 @@ describe("report and off change nothing about when a turn runs", () => {
     // Seven turns at once ran in each: nothing was held.
     expect((off.trace[6] as unknown[])[1]).toEqual(["p1", "routine", "lane1", "webhook", "lane2", "handoff", "p2"]);
     expect((off.trace[6] as [string, string[], { most: number | null; queuedEver: number }])[2]).toMatchObject({ running: 7, most: null, queuedEver: 0 });
+    expect([...off.sent].sort()).toEqual(everyTurn);
+  });
+
+  it("holds exactly what the Starter plan's limit of two held before, and nothing more", async () => {
+    const starter = { planMost: 2 };
+    const off = await script("off", starter), report = await script("report:2", starter), unset = await script(undefined, starter), sized = await script("report", starter);
+    for (const other of [report, unset, sized]) expect(other.trace).toEqual(off.trace);
+    // Turns really waited here, so the order they were let in is part of what is compared.
+    expect(off.counts.queuedEver).toBeGreaterThan(2);
+    expect((off.trace[6] as [string, string[], { most: number | null }])[2]).toMatchObject({ most: 2 });
+    // The plan's limit takes no place for a burst's lane, as before: a lane turn ran beside the two it allows.
+    expect((off.trace[6] as [string, string[]])[1]).toEqual(["p1", "routine", "lane1"]);
+    expect([...off.sent].sort()).toEqual(everyTurn);
+  });
+
+  it("holds exactly what memory held before where there is little of it, with and without the plan's limit", async () => {
+    // 8 GB with 2.4 GB available: less the tenth kept back, two engines of 700 MB fit at once.
+    for (const tight of [{ available: 2.4 * GB }, { available: 2.4 * GB, planMost: 2 }]) {
+      const off = await script("off", tight), report = await script("report:2", tight), unset = await script(undefined, tight);
+      expect(report.trace, JSON.stringify(tight)).toEqual(off.trace);
+      expect(unset.trace, JSON.stringify(tight)).toEqual(off.trace);
+      expect(off.counts.queuedEver, JSON.stringify(tight)).toBeGreaterThan(2);
+      expect((off.trace[6] as [string, string[]])[1], JSON.stringify(tight)).toHaveLength(2);
+      expect([...off.sent].sort(), JSON.stringify(tight)).toEqual(everyTurn);
+    }
   });
 
   it("while report counts what on would have held: the lane's turns and the warm one among them", async () => {
@@ -394,7 +443,7 @@ describe("report and off change nothing about when a turn runs", () => {
     expect(report.hour).toMatchObject({ turns: 8, peak: 7 });
     // p1 and the routine had the two places. Both lane turns, the webhook, the hand-off and p2 would have waited, and so
     // would the routine's second turn, warm engine or not. p2 would have started once p1 waited on its hand-off and the
-    // gate next looked: 301 seconds after it was sent.
+    // count next looked: 301 seconds after it was sent.
     expect(report.hour).toMatchObject({ personWaits: 1, personWaitMs: 301_000, botWaits: 5, botHeld: 0 });
     expect(report.hour.botWaitMs).toBeGreaterThan(4 * BOT_TURN_GIVES_WAY_MS);
     expect(logs.filter((line) => line.includes("turns at once this hour"))).toEqual(["3 turns at once this hour, more than the 2 this Cloud's limit is for"]);
