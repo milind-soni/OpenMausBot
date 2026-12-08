@@ -2498,5 +2498,10 @@
   "media.keepEditing": "ادامهٔ ویرایش",
   "media.moreAria": "بیشتر برای {name}",
   "media.zoomReset": "بزرگ‌نمایی {zoom}٪: بازگشت به اندازهٔ کامل",
-  "media.loadFailed": "نمایشگر بارگذاری نشد. آن را ببندید و دوباره امتحان کنید."
+  "media.loadFailed": "نمایشگر بارگذاری نشد. آن را ببندید و دوباره امتحان کنید.",
+  "settings.composerActions.title": "دکمه‌های کادر پاسخ",
+  "settings.composerActions.aria": "دکمه‌های کادر پاسخ",
+  "settings.composerActions.inline": "کنار کادر متن",
+  "settings.composerActions.below": "زیر کادر متن",
+  "settings.composerActions.line": "جای دکمه‌های کنار کادر متن. «زیر» در پنجره باریک تمام عرض را به کادر متن می‌دهد."
 }

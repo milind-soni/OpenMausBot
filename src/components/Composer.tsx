@@ -1,7 +1,7 @@
 import { groupDisplayName } from "@/lib/group-name";
 import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { FollowConversationSide } from "./TeamSideSwitch";
-import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
+import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { useComposerActions } from "@/lib/composer-actions"; import { isPlaceId, placedWords } from "@/lib/place-chat";
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
 import { isNewChatThread, newChatThreadId } from "@/state/new-chat";
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -148,7 +148,7 @@ export function Composer({
   // Simple mode on a wider screen: one pill holding a round +, the field, the mic and one round button in the bot's colour.
   const simpleDock = !advanced && !singleRow;
   // Advanced mode on a wider screen: the field on its own line, with one quiet footer row of tools under it.
-  const stacked = advanced && !singleRow;
+  const stacked = advanced && !singleRow; const actionsBelow = useComposerActions() === "below" && (simpleDock || singleRow);
   const sendKey = useSendKey(); const followUpDefault = useFollowUpDefault();
   const sendLabel = sendKeyLabel(sendKey);
   const remoteClient = window.ogb?.remoteClient?.active === true;
@@ -803,7 +803,7 @@ export function Composer({
         )}
         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}
-        <div data-composer-row className={cn("flex items-end", simpleDock ? "gap-1.5" : stacked ? "flex-wrap gap-x-1 gap-y-1.5" : "gap-1")}>
+        <div data-composer-row data-composer-actions-below={actionsBelow ? "" : undefined} className={cn("flex items-end", simpleDock ? "gap-1.5" : stacked ? "flex-wrap gap-x-1 gap-y-1.5" : "gap-1")}>
           <input
             ref={fileInput}
             type="file"

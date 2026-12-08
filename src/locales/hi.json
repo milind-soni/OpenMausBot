@@ -4645,5 +4645,10 @@
   "media.keepEditing": "संपादन जारी रखें",
   "media.moreAria": "{name} के लिए और",
   "media.zoomReset": "ज़ूम {zoom}%: वापस फ़िट करें",
-  "media.loadFailed": "व्यूअर लोड नहीं हुआ। इसे बंद करके फिर कोशिश करें।"
+  "media.loadFailed": "व्यूअर लोड नहीं हुआ। इसे बंद करके फिर कोशिश करें।",
+  "settings.composerActions.title": "उत्तर बॉक्स के बटन",
+  "settings.composerActions.aria": "उत्तर बॉक्स के बटन",
+  "settings.composerActions.inline": "टेक्स्ट बॉक्स के पास",
+  "settings.composerActions.below": "टेक्स्ट बॉक्स के नीचे",
+  "settings.composerActions.line": "टेक्स्ट बॉक्स के पास वाले बटन कहाँ हों। «नीचे» चुनने पर संकरी विंडो में भी टेक्स्ट बॉक्स पूरी चौड़ाई लेता है।"
 }

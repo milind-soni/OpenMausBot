@@ -5059,5 +5059,10 @@
   "media.keepEditing": "Продовжити редагування",
   "media.moreAria": "Більше для {name}",
   "media.zoomReset": "Масштаб {zoom}%: повернути за розміром",
-  "media.loadFailed": "Переглядач не завантажився. Закрийте його й спробуйте ще раз."
+  "media.loadFailed": "Переглядач не завантажився. Закрийте його й спробуйте ще раз.",
+  "settings.composerActions.title": "Кнопки поля відповіді",
+  "settings.composerActions.aria": "Кнопки поля відповіді",
+  "settings.composerActions.inline": "Поруч із полем вводу",
+  "settings.composerActions.below": "Під полем вводу",
+  "settings.composerActions.line": "Де стоять кнопки поруч із полем вводу. «Знизу» віддає полю всю ширину вузького вікна."
 }

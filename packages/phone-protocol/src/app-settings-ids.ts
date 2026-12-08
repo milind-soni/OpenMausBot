@@ -46,6 +46,8 @@ export const SKIN_IDS = [
 ] as const;
 export const FONT_IDS = ["skin", "system", "inter", "poppins", "serif"] as const;
 export const CHAT_WIDTH_IDS = ["standard", "wide", "full"] as const;
+/** Where the composer's end buttons sit: beside the field, or on their own row under it. */
+export const COMPOSER_ACTION_PLACEMENTS = ["inline", "below"] as const;
 /** The Enter-adds-a-line modes are for input methods that confirm a conversion with Enter (Japanese). */
 export const SEND_KEYS = ["enter", "shift-enter", "mod-enter"] as const;
 export const PLACE_SWATCHES = ["blue", "green", "amber", "rose", "violet", "slate"] as const;

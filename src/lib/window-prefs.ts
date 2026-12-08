@@ -5,6 +5,7 @@ import { WINDOW_PREFS, type WindowPrefFrame, type WindowPrefId, type WindowPrefV
 import { usageDataOn } from "./usage-data";
 import { saveUsageData } from "./privacy-switches";
 import { applyChatWidth, readChatWidth } from "./chat-width";
+import { applyComposerActions, readComposerActions } from "./composer-actions";
 import { readComposerOrder, readUsageIndicator, setComposerOrder, setUsageIndicator } from "./composer-layout";
 import { companionBridge, pageIsThisComputer } from "./companion-bridge";
 import type { CompanionRoute } from "./companion-types";
@@ -43,6 +44,7 @@ const PREFS: { [I in WindowPrefId]: Pref<I> } = {
   "appearance.advanced": { read: () => readAdvancedMode(), write: (on) => setAdvancedMode(on) },
   "appearance.font": { read: () => readFont(), write: (font) => applyFont(font) },
   "appearance.chatWidth": { read: () => readChatWidth(), write: (width) => applyChatWidth(width) },
+  "appearance.composerActions": { read: () => readComposerActions(), write: (placement) => applyComposerActions(placement) },
   "general.sendKey": { read: () => readSendKey(), write: (key) => setSendKey(key) },
   "general.notificationSounds": { read: () => notificationSoundsEnabled(), write: (on) => setNotificationSounds(on) },
   "appearance.userBubbles": { read: () => readColorUserBubbles(), write: (on) => setColorUserBubbles(on) },

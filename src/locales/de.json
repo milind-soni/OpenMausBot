@@ -5228,5 +5228,10 @@
   "media.keepEditing": "Weiter bearbeiten",
   "media.moreAria": "Mehr für {name}",
   "media.zoomReset": "Zoom {zoom} %: zurück zur Einpassung",
-  "media.loadFailed": "Der Viewer wurde nicht geladen. Schließe ihn und versuche es erneut."
+  "media.loadFailed": "Der Viewer wurde nicht geladen. Schließe ihn und versuche es erneut.",
+  "settings.composerActions.title": "Antwortfeld-Schaltflächen",
+  "settings.composerActions.aria": "Antwortfeld-Schaltflächen",
+  "settings.composerActions.inline": "Neben dem Textfeld",
+  "settings.composerActions.below": "Unter dem Textfeld",
+  "settings.composerActions.line": "Wo die Schaltflächen neben dem Textfeld stehen. „Darunter“ gibt dem Textfeld die volle Breite eines schmalen Fensters."
 }

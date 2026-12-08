@@ -94,6 +94,7 @@ beforeEach(() => {
   setCallMode("turns");
   fixture.call = null;
   fixture.groupCall = null;
+  localStorage.removeItem("omb-composer-actions");
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {});
   for (const id of [`bot:${bot.id}:${bot.threadId}`, `group:${room.id}:${room.threadId}`]) restoreComposerDraft(id, { text: "", attachments: [] });
@@ -133,6 +134,14 @@ describe("the Simple composer in a bot chat", () => {
     const row = menu()!.querySelector("[data-menu-key='attach']")!.className.split(" ");
     expect(row).toEqual(expect.arrayContaining(["h-8", "gap-2", "px-2", "rounded-md", "text-[14px]", "leading-5"]));
     expect(menu()!.className.split(" ")).toEqual(expect.arrayContaining(["popover-surface", "rounded-[12px]", "w-max", "min-w-[200px]", "max-w-[280px]"]));
+  });
+
+  it("gives the field the whole width when the buttons are set to sit below it", () => {
+    localStorage.setItem("omb-composer-actions", "below");
+    render({ bot });
+    const row = container.querySelector("[data-composer-row]")!;
+    expect(row.hasAttribute("data-composer-actions-below")).toBe(true);
+    expect(container.querySelector("[data-composer-actions]")).not.toBeNull();
   });
 
   it("has no place picker, and only marks a conversation an Advanced choice put somewhere other than its bot", () => {

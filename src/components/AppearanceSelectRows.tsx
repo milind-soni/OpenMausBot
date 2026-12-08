@@ -2,6 +2,7 @@ import { useState } from "react";
 import { t } from "@/lib/i18n";
 import { CHAT_TEXT_SIZE_IDS, applyChatTextSize, readChatTextSize, type ChatTextSizeId } from "@/lib/chat-text-size";
 import { CHAT_WIDTH_IDS, applyChatWidth, readChatWidth, type ChatWidthId } from "@/lib/chat-width";
+import { COMPOSER_ACTION_PLACEMENTS, applyComposerActions, useComposerActions } from "@/lib/composer-actions";
 import { FONT_IDS, applyFont, readFont, type FontId } from "@/lib/fonts";
 import { setUsageIndicator, useComposerLayout } from "@/lib/composer-layout";
 import { USAGE_INDICATORS } from "../../shared/app-settings";
@@ -69,6 +70,27 @@ export function ChatTextSizeRow() {
       >
         {CHAT_TEXT_SIZE_IDS.map((id) => (
           <option key={id} value={id}>{t(`settings.chatTextSize.${id}`)}</option>
+        ))}
+      </Select>
+    </SettingRow>
+  );
+}
+
+/** Where the composer's end buttons sit: beside the field, or on their own row under it. */
+export function ComposerActionsRow() {
+  const current = useComposerActions();
+  return (
+    <SettingRow title={t("settings.composerActions.title")} subtitle={t("settings.composerActions.line")}>
+      <Select size="sm" className="w-full max-w-[240px]"
+        value={current}
+        aria-label={t("settings.composerActions.aria")}
+        onChange={(event) => {
+          const id = COMPOSER_ACTION_PLACEMENTS.find((placement) => placement === event.target.value);
+          if (id) applyComposerActions(id);
+        }}
+      >
+        {COMPOSER_ACTION_PLACEMENTS.map((id) => (
+          <option key={id} value={id}>{t(`settings.composerActions.${id}`)}</option>
         ))}
       </Select>
     </SettingRow>

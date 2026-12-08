@@ -2305,6 +2305,16 @@ body {
   margin-inline: auto;
   max-width: calc(var(--chat-column-max) + 2rem);
 }
+/* The composer's end buttons on a row of their own, when the person asked for that: the field keeps the width the
+   buttons would otherwise take, which is what makes a narrow window usable. */
+[data-composer-row][data-composer-actions-below] {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+[data-composer-row][data-composer-actions-below] > [data-composer-actions] {
+  flex: 0 0 100%;
+  justify-content: flex-end;
+}
 @media (prefers-reduced-transparency: reduce) {
   .glass-bar::before {
     background: var(--glass-tint, var(--color-panel));

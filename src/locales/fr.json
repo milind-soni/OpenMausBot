@@ -4787,5 +4787,10 @@
   "media.keepEditing": "Continuer à modifier",
   "media.moreAria": "Plus pour {name}",
   "media.zoomReset": "Zoom {zoom} % : revenir à l'ajustement",
-  "media.loadFailed": "La visionneuse ne s'est pas chargée. Fermez-la et réessayez."
+  "media.loadFailed": "La visionneuse ne s'est pas chargée. Fermez-la et réessayez.",
+  "settings.composerActions.title": "Boutons du champ de réponse",
+  "settings.composerActions.aria": "Boutons du champ de réponse",
+  "settings.composerActions.inline": "À côté du champ de texte",
+  "settings.composerActions.below": "Sous le champ de texte",
+  "settings.composerActions.line": "Où se placent les boutons à côté du champ de texte. « En dessous » donne au champ toute la largeur d'une fenêtre étroite."
 }
