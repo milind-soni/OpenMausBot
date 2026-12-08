@@ -264,8 +264,8 @@ describe("control-omb ui drives the real renderer", () => {
     const models = await runControlOmb(["models", "--url", info.url]) as any;
     const options = models.instances.find((instance: any) => instance.instanceId === originalBot.modelSelection.instanceId).models.options;
     const originalLabel = options.find((option: any) => option.id === originalModel).label;
-    // A model the installed CLI is too old for is listed but cannot be picked.
-    const nextModel = options.find((option: any) => option.id !== originalModel && !option.needsCliUpdate);
+    // A model the installed CLI is too old for is listed but cannot be picked; an older one waits under Show all.
+    const nextModel = options.find((option: any) => option.id !== originalModel && !option.needsCliUpdate && !option.older);
     // The picker sets this chat's model only; the bot's own model stays for its other chats.
     const threadModel = async () => (await savedBot()).tasks.find((task: any) => task.threadId === originalBot.threadId).modelSelection.model;
     await ui("click", info.ui, "--name", originalLabel);
