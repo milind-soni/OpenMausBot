@@ -13639,5 +13639,8 @@
   "error.plain.generic": "Esta execução parou antes de terminar. Tente de novo.",
   "chat.peer.retried": "Tentou de novo depois que a última execução parou",
   "skillBurger.pill.add": "Salvar como habilidade",
-  "team.coordination.menu": "Coordenação entre departamentos"
+  "team.coordination.menu": "Coordenação entre departamentos",
+  "limits.gauge.fiveHour": "5h",
+  "limits.gauge.week": "Semana",
+  "limits.gauge.now": "Agora"
 }

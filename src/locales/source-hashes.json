@@ -48853,7 +48853,10 @@
       "error.plain.generic": "086a010c14f07e18c418cedf784227a9a5af30774d53475d3f16e8f70ba851b2",
       "chat.peer.retried": "c0cbcc091445a3d2914d6211f498f53c2de0992e62bad200fa8101cc9be19f8f",
       "skillBurger.pill.add": "001f7f21345fb33ce7f1dbfb8d7e945a1be96dd996a9be2dff3dab4accec2eed",
-      "team.coordination.menu": "7c2bf29a905bf11ac9d4d9d44395412a9b8b641b67f2a0a3403cd38b4b5ae6b3"
+      "team.coordination.menu": "7c2bf29a905bf11ac9d4d9d44395412a9b8b641b67f2a0a3403cd38b4b5ae6b3",
+      "limits.gauge.fiveHour": "3c4e417f8d4c5887e4c4057a5fdd69fde112e79ab991e765068848f1cefc3891",
+      "limits.gauge.week": "e78041ab51a818a22e2cfea6c15fe72e9e20092246f496f1670f7be3e42177a6",
+      "limits.gauge.now": "fe18013d93d22f4f2a70344d30c00fe62d2ef29189ae5d25ccbda81fbd9c92b0"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",

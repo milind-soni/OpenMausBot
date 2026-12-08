@@ -172,12 +172,13 @@ describe("the model button's usage bars", () => {
       ["week", "plenty", "Weekly limit · 88% left\nResets Fri 3:40 PM"],
     ]);
     expect(row.querySelector<HTMLElement>('[data-usage-gauge="short"] [style]')!.style.width).toBe("62%");
-    expect(row.querySelectorAll('[data-usage-gauge="week"] [data-lit]')).toHaveLength(5);
+    expect(row.querySelector<HTMLElement>('[data-usage-gauge="week"] [style]')!.style.width).toBe("88%");
+    expect([...row.querySelectorAll("[data-usage-gauge] [aria-hidden]")].map((node) => node.textContent).filter(Boolean), "each bar says which limit it is").toEqual(["5h", "Week"]);
     expect(row.querySelector('[data-usage-gauge="week"] .sr-only')?.textContent).toBe("Weekly limit · 88% left, Resets Fri 3:40 PM");
     flushSync(() => row.click());
     expect([...menu.querySelectorAll("[data-simple-ai]")].map((ai) => [ai.getAttribute("data-simple-ai"), gauges(ai).map(([kind, tone]) => `${kind} ${tone}`)]))
       .toEqual([["claude", ["short some", "week plenty"]], ["codex", ["week out"]]]);
-    expect(menu.querySelectorAll('[data-simple-ai="codex"] [data-lit]')).toHaveLength(0);
+    expect(menu.querySelector<HTMLElement>('[data-simple-ai="codex"] [data-usage-gauge="week"] [style]')!.style.width).toBe("5%");
 
     remember([usage(100, true)]);
     flushSync(() => menu.querySelector<HTMLButtonElement>("[data-simple-back]")!.click());

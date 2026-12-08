@@ -161,7 +161,7 @@ describe("all places", () => {
 
   it("draws this computer's departments one step quieter under its header", async () => {
     await shows(said([computer, cloud()]));
-    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[13px]");
+    expect(q('[data-section="Finance"] span.truncate')?.className).toContain("text-[12px]");
     await act(async () => root.unmount());
     resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
     root = createRoot(host);

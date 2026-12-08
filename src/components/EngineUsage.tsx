@@ -8,7 +8,7 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import {
-  leftTone, limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, weekBlocks, windowLabel,
+  leftTone, limitLine, limitsCheckedAt, loadLimits, releaseLimit, reportsUsage, resetTime, usageBars, usageRows, usageTone, useEngineLimits, USAGE_BARS, windowLabel,
   type EngineLimit, type LeftTone, type UsageRow, type UsageTone,
 } from "@/lib/limit-resets";
 import type { Routine } from "@/lib/routines";
@@ -125,12 +125,10 @@ export function UsageRing({ limit, className }: { limit: EngineLimit; className?
   );
 }
 
-const LEFT_FILL: Record<LeftTone, string> = { plenty: "bg-success/45", some: "bg-success/30", low: "bg-warning", out: "bg-danger" };
-const WEEK_BLOCKS = 7;
+const LEFT_FILL: Record<LeftTone, string> = { plenty: "bg-success", some: "bg-success", low: "bg-warning", out: "bg-danger" };
 
-/** A menu row's two small gauges for an AI that reports usage: a battery filled by the share of the short window left,
- * and seven blocks lit for the days until the weekly window resets. Each says its numbers on hover and to a screen
- * reader; a window the AI does not report draws no gauge. */
+/** An AI's short and weekly limits as two short bars, each under a word that says which it is: the bar's fill is the
+ * share left, green while there is room, amber when low, red when used up. The words for each are its tooltip. */
 export function UsageGauges({ engine, className }: { engine: string | undefined; className?: string }) {
   const limit = useEngineUsage(engine);
   if (!limit) return null;
@@ -138,36 +136,25 @@ export function UsageGauges({ engine, className }: { engine: string | undefined;
   const rows = usageRows(limit);
   const week = rows.find((row) => row.window === "weekly");
   const short = rows.find((row) => row.window !== "weekly");
-  const gauge = (row: UsageRow, kind: "short" | "week", drawing: ReactNode) => {
+  const gauge = (row: UsageRow, kind: "short" | "week") => {
     const said = [
       t(row.tone === "out" ? "limits.gauge.out" : "limits.gauge.left", { window: windowLabel(row.window, limit.meter), remaining: row.left }),
       ...(row.resetsAt !== null && row.resetsAt > now ? [t("limits.gauge.resets", { time: resetTime(row.resetsAt, now) })] : []),
     ];
     return (
-      <span data-usage-gauge={kind} data-left-tone={leftTone(row.left)} title={said.join("\n")} className="flex h-6 shrink-0 items-center">
-        {drawing}
+      <span data-usage-gauge={kind} data-left-tone={leftTone(row.left)} title={said.join("\n")} className="flex h-6 shrink-0 items-center gap-1.5">
+        <span aria-hidden="true" className="text-[12px] leading-4 text-ink-secondary">{t(kind === "week" ? "limits.gauge.week" : row.window === "5-hour" ? "limits.gauge.fiveHour" : "limits.gauge.now")}</span>
+        <span aria-hidden="true" className="block h-1 w-7 overflow-hidden rounded-full bg-ink/[0.1]">
+          <span className={cn("block h-full rounded-full", LEFT_FILL[leftTone(row.left)])} style={{ width: `${row.left}%` }} />
+        </span>
         <span className="sr-only">{said.join(", ")}</span>
       </span>
     );
   };
   return (
-    <span data-usage-gauges className={cn("flex shrink-0 items-center gap-2", className)}>
-      {short && gauge(short, "short", (
-        <span aria-hidden="true" className="flex items-center">
-          <span className="block h-[11px] w-[22px] rounded-[3.5px] border-[1.2px] border-ink-tertiary p-[1.5px]">
-            <span className={cn("block h-full min-w-px rounded-[1.5px]", LEFT_FILL[leftTone(short.left)])} style={{ width: `${short.left}%` }} />
-          </span>
-          <span className="h-[5px] w-0.5 rounded-e-[1.5px] bg-ink-tertiary" />
-        </span>
-      ))}
-      {week && gauge(week, "week", (
-        <span aria-hidden="true" className="flex gap-0.5">
-          {Array.from({ length: WEEK_BLOCKS }, (_, index) => (
-            <span key={index} data-lit={index < weekBlocks(week, now) || undefined}
-              className={cn("block h-[11px] w-[5px] rounded-[1.5px]", index < weekBlocks(week, now) ? LEFT_FILL[leftTone(week.left)] : "bg-ink/[0.1]")} />
-          ))}
-        </span>
-      ))}
+    <span data-usage-gauges className={cn("flex shrink-0 items-center gap-2.5", className)}>
+      {short && gauge(short, "short")}
+      {week && gauge(week, "week")}
     </span>
   );
 }
