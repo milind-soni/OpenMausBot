@@ -247,6 +247,15 @@ describe("turn image admission", () => {
     expect(extractSteerImages(["just text"], { attachmentsDir: root })).toEqual({ texts: ["just text"], images: [] });
   });
 
+  it("refuses a steer that carries a video, on its own or beside a picture", () => {
+    const root = store();
+    const picture = `<attached-image path="${image(root, 0, ".png", 4)}" name="a.png" />`;
+    const clip = `<attached-file path="${video(root, 1, ".mp4", 8)}" name="clip.mp4" />`;
+    expect(extractSteerImages([clip], { attachmentsDir: root })).toBeNull();
+    expect(extractSteerImages([`${picture}\n\n${clip}`], { attachmentsDir: root })).toBeNull();
+    expect(extractSteerImages([picture, clip], { attachmentsDir: root })).toBeNull();
+  });
+
   it("gives up on a steer whose images together would not fit one turn", () => {
     const root = store();
     const one = (index: number) => `<attached-image path="${image(root, index, ".png", 4)}" name="${index}.png" />`;

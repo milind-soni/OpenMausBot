@@ -241,6 +241,8 @@ describe("Custom ACP steering, opted in with \"steer\": true", () => {
   it("steers through the agent's /steer like Hermes, and keeps its line out of the reply", async () => {
     await start(CustomAcpDriver, { FAKE_ACP_GATE_FILE: gate() }, { steer: true });
     expect(instance!.adapter.capabilities.queueing).toBe(true);
+    expect(instance!.adapter.capabilities.steerImagePaths).toBeUndefined();
+    expect(instance!.adapter.capabilities.steerImages).toBeUndefined();
     const turnId = await runningTurn();
     expect(await instance!.adapter.steer!(threadId, "Use pytest.")).toBe("steered");
     expect(sentPrompts()).toEqual(["session/prompt", "session/prompt", "session/prompt.steer"]);

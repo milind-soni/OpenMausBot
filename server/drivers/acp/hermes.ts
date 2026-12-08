@@ -447,7 +447,7 @@ const support: AcpSupport = {
   sessionScopedApproval: true,
   permissionRequest: hermesPermissionRequest,
   resendsReasoningReply: true,
-  steer: { command: "steer", answer: hermesSteerAnswer },
+  steer: { command: "steer", answer: hermesSteerAnswer, steerImagePaths: true },
   transformEnv: (env) => {
     // A leftover OPENAI_API_KEY makes Hermes auto-resolve to OpenRouter with no Authorization header.
     delete env.OPENAI_API_KEY;

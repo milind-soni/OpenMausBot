@@ -18,6 +18,7 @@ export interface AcpCommandSteer {
   /** The agent's own answer to the command, one agent_message_chunk: "accepted" when it took the text, "refused" when
    * it provably did not, null for any other text. */
   answer(chunk: string): "accepted" | "refused" | null;
+  steerImagePaths?: true;
 }
 
 /** OpenCode 2.3: an ACP extension request that `initialize` reports in `_meta.steering.supported`. The turn's own prompt stays open. */
@@ -26,6 +27,7 @@ export interface AcpRequestSteer {
   method: string;
   /** Whether this process's `initialize` result reports the request. */
   supported(initializeResult: unknown): boolean;
+  steerImagePaths?: true;
 }
 
 /** A second `session/prompt` joins the running turn: Devin, for a CLI whose `initialize` sets `agentCapabilities._meta[capability]`
@@ -202,17 +204,15 @@ export function turnSteering(support: AcpSteerSupport, io: AcpSteerIo): AcpTurnS
   return acpTurnSteering(support, () => io.open() && io.commands()?.has(support.command) === true, io.prompt);
 }
 
-function sessionAdvertisesImages(initResult: unknown, acceptsUnadvertised?: (initialized: unknown) => boolean): boolean {
-  const image = (initResult as { agentCapabilities?: { promptCapabilities?: { image?: unknown } } } | null)
-    ?.agentCapabilities?.promptCapabilities?.image;
-  return image === true || acceptsUnadvertised?.(initResult) === true;
+function sessionAdvertisesImages(initResult: unknown): boolean {
+  return (initResult as { agentCapabilities?: { promptCapabilities?: { image?: unknown } } } | null)
+    ?.agentCapabilities?.promptCapabilities?.image === true;
 }
 
 export async function deliverAcpImageSteer(
   support: {
     images?: boolean;
     steer?: AcpSteerSupport;
-    acceptsUnadvertisedImages?(initialized: unknown): boolean;
   },
   session: { current?: { steering?: AcpTurnSteering } | null; initResult?: unknown } | undefined,
   text: string,
@@ -221,7 +221,7 @@ export async function deliverAcpImageSteer(
   const steering = session?.current?.steering;
   if (!steering || !support.steer) return "refused";
   if (!images?.length) return steering.steer(text);
-  if (support.images !== true || !("kind" in support.steer) || !sessionAdvertisesImages(session?.initResult, support.acceptsUnadvertisedImages)) return "refused";
+  if (support.images !== true || !("kind" in support.steer) || !sessionAdvertisesImages(session?.initResult)) return "refused";
   try {
     return steering.steer(text, await Promise.all(images.map(async (image) => ({
       type: "image" as const,

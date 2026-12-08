@@ -49,6 +49,7 @@ export const OPENCODE_STEER: AcpRequestSteer = {
   kind: "request",
   method: "_session/steering",
   supported: (init) => (init as { _meta?: { steering?: { supported?: unknown } } } | null)?._meta?.steering?.supported === true,
+  steerImagePaths: true,
 };
 
 const NO_MODELS: ModelCatalog = { default: "", options: [] };

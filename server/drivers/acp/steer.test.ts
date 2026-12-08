@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { grokAcceptsUnadvertisedImages } from "./grok.ts";
 import { acpPromptSteering, acpRequestSteering, acpTurnSteering, advertisedCommands, deliverAcpImageSteer, turnSteering, type AcpCommandSteer as AcpSteerSupport, type AcpImageBlock, type AcpSteerIo } from "./steer.ts";
 
 const support: AcpSteerSupport = {
@@ -226,5 +227,20 @@ describe("deliverAcpImageSteer", () => {
 
   it("refuses when no turn is steering", async () => {
     expect(await deliverAcpImageSteer({ images: true, steer: prompt }, undefined, "look")).toBe("refused");
+  });
+
+  const grokSession = (promptCapabilities: { image?: boolean } | undefined) => ({
+    _meta: { grokShell: true, agentVersion: "1.0.41" },
+    agentCapabilities: promptCapabilities === undefined ? {} : { promptCapabilities },
+  });
+
+  it.each([
+    ["image: false", grokSession({ image: false })],
+    ["no image capability", grokSession(undefined)],
+  ])("refuses image bytes for a Grok 1.0 session with %s", async (_label, initResult) => {
+    expect(grokAcceptsUnadvertisedImages(initResult)).toBe(true);
+    const { sent, session, support } = sessionFor(initResult);
+    expect(await deliverAcpImageSteer(support, session, "look", [{ path: join(tmpdir(), "omb-steer-grok.png"), mime: "image/png" }])).toBe("refused");
+    expect(sent).toEqual([]);
   });
 });
