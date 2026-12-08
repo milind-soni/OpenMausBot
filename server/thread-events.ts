@@ -192,7 +192,13 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
     case "item.started":
       return (value.itemType === "tool" || value.itemType === "reasoning") && stringOrMissing(value.title);
     case "item.updated":
-      return (value.itemType === "tool" || value.itemType === "reasoning") && numberOrNullOrMissing(value.tokens);
+      return (
+        (value.itemType === "tool" || value.itemType === "reasoning") &&
+        numberOrNullOrMissing(value.tokens) &&
+        stringOrMissing(value.title) &&
+        stringOrMissing(value.summary) &&
+        stringOrMissing(value.input)
+      );
     case "item.completed":
       return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean";
     case "content.delta":

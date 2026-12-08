@@ -22,6 +22,13 @@ export function redactBotAuthored<T extends Omit<WireMessage, "id" | "at"> & { a
     out.tool = { ...out.tool, name: clean(out.tool.name), ...(out.tool.nameParams ? { nameParams: cleanParams(out.tool.nameParams) } : {}) };
     if (out.tool.summary) out.tool.summary = clean(out.tool.summary);
     if (out.tool.summaryParams) out.tool.summaryParams = cleanParams(out.tool.summaryParams);
+    if (out.tool.step) {
+      out.tool.step = {
+        ...out.tool.step,
+        target: clean(out.tool.step.target),
+        ...(out.tool.step.detail !== undefined ? { detail: clean(out.tool.step.detail) } : {}),
+      };
+    }
   }
   if (out.routineRun) {
     const routineRun = { ...out.routineRun };

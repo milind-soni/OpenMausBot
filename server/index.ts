@@ -87,7 +87,7 @@ import { emailSignInRoute } from "./routes/email-sign-in.ts";
 import { createPersonStop } from "./host/person-stop.ts";
 import { createTurnOrder } from "./host/turn-order.ts";
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
-import { createToolTurnMessages } from "./host/tool-turn-messages.ts";
+import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
@@ -6346,6 +6346,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (requestOwner && event.turnId && !requestOwner.turnId && event.type === "turn.started" &&
       directTurnDispatchClaims.get(event.threadId)?.id === requestOwner.generation) requestOwner.turnId = event.turnId;
   const liveTurnId = event.turnId ?? liveTurnByThread.get(event.threadId);
+  const toolActivityHost = { turnMessages: toolTurnMessages, messagesFor: (t: string) => store.messagesFor(t), patchMessage: (t: string, m: string, p: { tool: NonNullable<Message["tool"]> }) => store.patchMessage(t, m, p), bridgedTitle: bridgedToolTitle, narrate: narrateTool, scrub: scrubHeldSecrets, whose: (t: string, n: string, i?: string) => teamConnections.toolWhose(t, activeInternalGenerationByThread.get(t), n, i) };
   switch (event.type) {
     case "turn.started":
       turnStartedAt.set(event.threadId, Date.now()); if (!replayed) automaticTitles.turnStarted(event.threadId, event.turnId, Boolean(group));
@@ -6398,16 +6399,10 @@ bus.subscribe((event: RuntimeEvent) => {
       }
       break;
     case "item.started":
-      if (event.itemType === "tool") {
-        const name = bridgedToolTitle(event.threadId, event.title ?? "tool", event.input);
-        const message = pushMessage({
-          role: "bot",
-          kind: "activity",
-          tool: { name, spoken: narrateTool(name) ?? undefined, ...(event.step ? { step: event.step } : {}), summary: event.summary, input: event.input === undefined ? undefined : scrubHeldSecrets(event.input, eventBotId), itemId: event.itemId ?? event.eventId, ...teamConnections.toolWhose(event.threadId, activeInternalGenerationByThread.get(event.threadId), name, event.input) },
-          turnId: liveTurnId,
-        });
-        if (event.itemId) toolTurnMessages.start(event.threadId, liveTurnId, event.itemId, message.id, event.providerInstanceId);
-      }
+      startToolActivity(toolActivityHost, event, liveTurnId, eventBotId, pushMessage);
+      break;
+    case "item.updated":
+      applyToolItemUpdate(toolActivityHost, event, liveTurnId, eventBotId);
       break;
     case "request.opened": {
       if (event.requestId && askMessageByRequest.has(`${event.threadId}:${event.requestId}`)) break; // an ask the provider repeats (a reconnect, a re-delivered event) keeps its live card: no second card or notification

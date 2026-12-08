@@ -121,7 +121,19 @@ export type RuntimeEvent = RuntimeEventBase &
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
         step?: LiveStep;
       }
-    | { type: "item.updated"; itemType: "tool" | "reasoning"; tokens?: number | null }
+    | {
+        type: "item.updated";
+        itemType: "tool" | "reasoning";
+        tokens?: number | null;
+        title?: string;
+        /** The shell command the call runs, on one redacted line of at most
+         * 200 characters, when a tool call update refines the call. */
+        summary?: string;
+        /** Bounded, redacted display preview; never raw tool arguments. */
+        input?: string;
+        /** What the call works on, read from `summary` and `input` as the event passes the bus. */
+        step?: LiveStep;
+      }
     /** Output a running call printed, as its engine streams it: a chunk to append, or with `whole` all of it so far.
      * Live only: the bus folds it into the status line's `tail` and never logs or forwards it. */
     | { type: "item.output"; itemType: "tool"; text: string; whole?: boolean }

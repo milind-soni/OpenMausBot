@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acpToolEndEvents } from "./tool-items.ts";
+import { AcpToolTracker, acpToolDetailFields, acpToolEndEvents } from "./tool-items.ts";
 
 const shot = { status: "completed", content: [{ type: "image", data: "aW1n", mimeType: "image/png" }] };
 const mounted = new Set(["computer", "browser", "agents"]);
@@ -16,5 +16,37 @@ describe("acpToolEndEvents", () => {
     const own = new Set(["b"]);
     expect(acpToolEndEvents(shot, "b", new Set(), { ids: own, servers: mounted })).toEqual([expect.objectContaining({ itemType: "tool", itemId: "b", ok: true })]);
     expect(own.has("b")).toBe(false);
+  });
+});
+
+describe("AcpToolTracker", () => {
+  it("emits item.updated when a generic tool_call gains details and skips empty or ended updates", () => {
+    const tracker = new AcpToolTracker();
+    const ended = new Set<string>();
+    expect(tracker.start("c1", { title: "shell", rawInput: { cwd: "/w" } })).toEqual({
+      title: "shell",
+      input: "{\n  \"cwd\": \"/w\"\n}",
+    });
+    expect(tracker.update("c1", { title: "grep -n foo notes.md", rawInput: { command: "grep -n foo notes.md", cwd: "/w" } }, ended)).toEqual({
+      type: "item.updated",
+      itemType: "tool",
+      itemId: "c1",
+      title: "grep -n foo notes.md",
+      summary: "grep -n foo notes.md",
+      input: "{\n  \"command\": \"grep -n foo notes.md\",\n  \"cwd\": \"/w\"\n}",
+    });
+    expect(tracker.update("c1", { title: "shell", rawInput: {} }, ended)).toBeNull();
+    expect(tracker.update("unknown", { title: "Read", rawInput: { path: "/a" } }, ended)).toBeNull();
+    ended.add("c1");
+    expect(tracker.update("c1", { title: "ls", rawInput: { command: "ls" } }, ended)).toBeNull();
+  });
+
+  it("falls back to locations when rawInput is empty and redacts secrets before cutting", () => {
+    const fields = acpToolDetailFields({ title: "Read", rawInput: {}, locations: [{ path: "/work/README.md" }] });
+    expect(fields.input).toContain("/work/README.md");
+    const token = "ghp_" + "a".repeat(36);
+    const secretFields = acpToolDetailFields({ title: "shell", rawInput: { command: "x".repeat(72) + " " + token } });
+    expect(secretFields.title).not.toContain("ghp_");
+    expect(secretFields.summary).not.toContain("ghp_");
   });
 });

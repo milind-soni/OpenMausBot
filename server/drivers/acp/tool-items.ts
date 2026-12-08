@@ -1,5 +1,71 @@
 import { extractMcpImages, isOwnScreenToolName } from "../../mcp-tool-images.ts";
-import { toolDetailPreview } from "../../tool-summary.ts";
+import { commandSummary, toolDetailPreview, toolTitleSummary } from "../../tool-summary.ts";
+import type { ToolCallFields } from "./tool-call-details.ts";
+
+export interface AcpToolDetailFields {
+  title: string;
+  summary?: string;
+  input?: string;
+}
+
+export type AcpToolUpdateEvent = {
+  type: "item.updated";
+  itemType: "tool";
+  itemId: string;
+} & AcpToolDetailFields;
+
+function firstLocationPath(fields: ToolCallFields): string | undefined {
+  if (Array.isArray(fields.locations)) {
+    for (const loc of fields.locations as Array<{ path?: unknown } | null>) {
+      if (typeof loc?.path === "string" && loc.path.trim()) return loc.path;
+    }
+  }
+  if (Array.isArray(fields.content)) {
+    for (const part of fields.content as Array<{ type?: unknown; path?: unknown } | null>) {
+      if (part?.type === "diff" && typeof part.path === "string" && part.path.trim()) return part.path;
+    }
+  }
+  return undefined;
+}
+
+export function acpToolDetailFields(fields: ToolCallFields): AcpToolDetailFields {
+  const summary = commandSummary(fields.rawInput) || undefined;
+  const title = toolTitleSummary(fields.title, fields.rawInput);
+  const locationPath = firstLocationPath(fields);
+  const input = toolDetailPreview(fields.rawInput) ?? (locationPath ? toolDetailPreview({ path: locationPath }) : undefined);
+  return { title, ...(summary !== undefined ? { summary } : {}), ...(input !== undefined ? { input } : {}) };
+}
+
+/** Tracks started ACP tool items so follow-up tool_call_update payloads enrich without downgrading or repeating after completion. */
+export class AcpToolTracker {
+  private readonly shown = new Map<string, AcpToolDetailFields>();
+
+  start(itemId: string, fields: ToolCallFields): AcpToolDetailFields {
+    const details = acpToolDetailFields(fields);
+    this.shown.set(itemId, details);
+    return details;
+  }
+
+  update(itemId: string, fields: ToolCallFields, ended: ReadonlySet<string>): AcpToolUpdateEvent | null {
+    if (ended.has(itemId)) return null;
+    const previous = this.shown.get(itemId);
+    if (!previous) return null;
+    const candidate = acpToolDetailFields(fields);
+    const summary = candidate.summary ?? previous.summary;
+    const input = candidate.input ?? previous.input;
+    const title = candidate.summary
+      ? candidate.title
+      : previous.summary
+        ? previous.title
+        : candidate.title === "tool" && previous.title !== "tool"
+          ? previous.title
+          : candidate.title;
+    if (title === previous.title && summary === previous.summary && input === previous.input) return null;
+    const next: AcpToolDetailFields = { title, ...(summary !== undefined ? { summary } : {}), ...(input !== undefined ? { input } : {}) };
+    this.shown.set(itemId, next);
+    return { type: "item.updated", itemType: "tool", itemId, ...next };
+  }
+}
 
 export type AcpToolEndEvent = { type: "item.completed" } & (
   | { itemType: "tool"; itemId: string | undefined; ok: boolean; output?: string }

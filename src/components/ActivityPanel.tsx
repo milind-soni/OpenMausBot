@@ -76,7 +76,8 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
           runtime.type === "runtime.error" ||
           runtime.type === "request.opened" ||
           runtime.type === "request.resolved" ||
-          runtime.type === "item.completed"
+          runtime.type === "item.completed" ||
+          (runtime.type === "item.updated" && runtime.itemType === "tool")
         ) {
           if (settle) clearTimeout(settle);
           settle = setTimeout(() => void load(), 400);
