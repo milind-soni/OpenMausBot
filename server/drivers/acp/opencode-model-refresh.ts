@@ -182,6 +182,8 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
   let retryAt = 0;
   /** The start-up read's settled promise stays on the instance, so it is waited for and judged only once. */
   let startupAwaited = false;
+  /** The start-up promise a list is already awaiting. A second list waits for it, then judges the same result. */
+  let startupPending: Promise<void> | null = null;
 
   const mtime = () => schedule.configMtimeMs?.() ?? Number.NEGATIVE_INFINITY;
 
@@ -251,6 +253,11 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
     // A save dated on the read's own stamp is not after `covered`, and is still newer than the mtime that read began with.
     const changedSinceRead = seenBefore !== undefined && edited > seenBefore;
     if (covered !== null && !(edited > covered) && !changedSinceRead) return;
+    if (startupPending) {
+      await startupPending;
+      if (disposed) return;
+      return refreshIfEdited(again, seenBefore);
+    }
     if (now() < retryAt) return;
     const running = inflight;
     if (running) return followUp(running, again);
@@ -259,7 +266,13 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
       // gate the refresh itself waits on, so a queued refresh starts before this await.
       startupAwaited = true;
       const startupSeen = beganBefore(edited);
-      await startupRefreshNow(instance.startupModelRefresh).catch(() => {});
+      const pending = startupRefreshNow(instance.startupModelRefresh).catch(() => {});
+      startupPending = pending;
+      try {
+        await pending;
+      } finally {
+        if (startupPending === pending) startupPending = null;
+      }
       if (disposed) return;
       // The start-up read may have saved a newer list. A save during it is newer than `edited`, and the completion
       // may already be reading that mtime: join that read instead of returning the list it began with.
@@ -268,8 +281,12 @@ export function keepOpenCodeModelsFresh(instance: ProviderInstance, instanceId: 
       const started = inflight;
       if (started) return followUp(started, again);
       if (coveredMtime !== null && seenNow === coveredMtime) return;
-      if (covered !== null && !(seenNow > covered)) return;
-      if (startupSeen < seenNow && again) return refreshIfEdited(false);
+      // A save dated on this read's own stamp is not after `covered`, and is still newer than the mtime the wait began with.
+      const changedSinceStartup = startupSeen < seenNow;
+      if (covered !== null && !(seenNow > covered) && !changedSinceStartup) return;
+      if (modelReadHasFailed(instance.models) || modelReadIsUnconfirmed(instance.models)) retryAt = now() + CONFIG_REFRESH_RETRY_MS;
+      if (now() < retryAt) return;
+      if (changedSinceStartup && again) return refreshIfEdited(false, startupSeen);
     }
     if (now() < retryAt) return;
     return followUp(read(mtime()), again);
