@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 import { engineInstallRoots, npmEnginesPrefix } from "../engine-roots.ts";
+import { AGENTS_NODE_FLAG } from "../proxy-paths.ts";
 import { BOX_PROBE_SCRIPT, BoxRunner, BOX_BROKER_PORT, BOX_EGRESS_PORT, defaultCodeRoots, type BoxChecks } from "./box.ts";
 import { closeSync, existsSync } from "node:fs";
 import type { BridgeTools } from "./bridge.ts";
@@ -142,6 +143,7 @@ export async function runBoxSelfCheck(options: SelfCheckOptions): Promise<SelfCh
   const wrapped = runner.wrap({
     command: process.execPath, args: [options.probeScript ?? BOX_PROBE_SCRIPT], cwd, botId: "probe",
     env: {
+      ...AGENTS_NODE_FLAG,
       PATH: [engineBin, process.env.PATH].filter(Boolean).join(delimiter), HOME: home, LANG: process.env.LANG, TMPDIR: "/tmp",
       // What must not get in: a control-plane secret, a workspace credential, an operator's own setting, the CLI's
       // session token and an unlisted name, each holding the marker.

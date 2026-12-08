@@ -134,6 +134,24 @@ it("the same place clicked twice while it is pending is one click; the place on 
   await act(async () => { first.resolve(undefined); await first.promise; });
 });
 
+it("a second click on a workspace waiting for a bot asks main to open it immediately", async () => {
+  const computer = place("local", "This computer", { kind: "computer" });
+  const work = place("profile:work", "Work", { kind: "computer", profile: "work", active: true });
+  rail = { ...rail, places: [computer, work] };
+  await mount(createElement(PlacesRail, { chrome: true }));
+  const first = openWaits(), second = openWaits();
+  await click(tile("local"));
+  await act(async () => { rail = { ...rail, places: [{ ...computer, settling: "Coder" }, work] }; await refreshPlaces(); });
+
+  await click(tile("local"));
+  await click(tile("local"));
+  expect(workspaces.open.mock.calls).toEqual([["local"], ["local"]]);
+  await act(async () => { first.resolve(undefined); await first.promise; });
+  expect(pending()).toEqual(["local"]);
+  await act(async () => { second.resolve(undefined); await second.promise; });
+  expect(pending()).toEqual([]);
+});
+
 it("on the window's own rail the new place's shell covers the page at once and says waking when main does; a place waiting on a bot keeps its ring only", async () => {
   await mount(createElement(PlacesRail, { chrome: true }));
   Object.assign(window, { ogb: { workspaces, cloudAdd, rail: { expand: vi.fn(async () => {}) } } });
@@ -496,8 +514,8 @@ it("the window's own rail: drawn at every width, 36px wide with small rounded ti
   await mount(createElement(PlacesRail, { chrome: true }));
   const nav = host.querySelector("[data-places-rail]")!;
   expect(nav.className).toContain("flex h-full");
-  expect(nav.className.split(" "), "as thin as its tiles allow; beside a window with its own title bar, in the sidebar's colour as before the frame")
-    .toEqual(expect.arrayContaining(["w-9", "shrink-0", "flex-col", "items-center", "bg-panel"]));
+  expect(nav.className.split(" "), "as thin as its tiles allow")
+    .toEqual(expect.arrayContaining(["w-9", "shrink-0", "flex-col", "items-center"]));
   expect(nav.className, "never hidden on a narrow window").not.toContain("hidden");
   expect(nav.textContent, "no name under the place on screen: its tile's ring marks it").toBe("MCCAACBCCO");
   expect(host.querySelector('[data-rail-place="home"]')?.getAttribute("title")).toBe("My Cloud");

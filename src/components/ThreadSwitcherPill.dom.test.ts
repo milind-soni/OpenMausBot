@@ -11,6 +11,7 @@ vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
 import { ChatHeadPill } from "./ChatHeadPill";
 import { useThreadCycleKeys } from "./thread-cycle";
+import { threadPrefetch } from "@/state/use-thread-prefetch";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -129,19 +130,16 @@ describe("the pill's thread switcher", () => {
     expect(document.activeElement).toBe(rows()[1]);
   });
 
-  it("finds the open thread while the bot panel is open beside it", async () => {
-    const panel = document.body.appendChild(document.createElement("div"));
-    panel.id = "bot-panel";
-    panel.innerHTML = '<button type="button" role="switch" aria-checked="true">Setting</button>';
+  it("steps out of reach while the bot panel is open, whose Threads list stands in, and finds the open thread again once it closes", async () => {
     render(pepper(THREADS, "sales"), true);
-    expect(q("[data-chathead-pill]")!.getAttribute("aria-controls")).toBeTruthy();
+    const slot = q("[data-chathead-pill-slot]")!;
+    expect([slot.dataset.chatheadPillSlot, slot.hasAttribute("inert")]).toEqual(["covered", true]);
+    expect(slot.contains(trigger())).toBe(true);
+    render(pepper(THREADS, "sales"));
+    expect([slot.dataset.chatheadPillSlot, slot.hasAttribute("inert")]).toEqual(["shown", false]);
     act(() => trigger().focus());
     act(() => trigger().click());
     await nextFrame();
-    expect(document.activeElement).toBe(rows()[1]);
-    press("Escape");
-    act(() => { trigger().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
-    press("ArrowDown");
     expect(document.activeElement).toBe(rows()[1]);
   });
 
@@ -256,5 +254,26 @@ describe("the pill's thread switcher", () => {
     expect(q("[data-chathead-threads]")).toBeNull();
     expect(q("[data-chathead-switch]")).toBeNull();
     expect(q("[data-chathead-pill]")).not.toBeNull();
+  });
+
+  it("reads a thread ahead while it is pointed at or focused in the menu, as the sidebar does, and never on a touch", () => {
+    const intend = vi.spyOn(threadPrefetch, "intend").mockImplementation(() => undefined);
+    const leave = vi.spyOn(threadPrefetch, "leave").mockImplementation(() => undefined);
+    render(pepper(THREADS, "launch"));
+    act(() => trigger().click());
+    const trip = rows().find((row) => row.title === "Berlin trip")!;
+    const point = (type: string, pointerType: string) => act(() => { trip.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType })); });
+    point("pointerover", "touch");
+    expect(intend).not.toHaveBeenCalledWith("pepper", "trip");
+    point("pointerout", "touch");
+    point("pointerover", "mouse");
+    expect(intend).toHaveBeenCalledWith("pepper", "trip");
+    point("pointerout", "mouse");
+    expect(leave).toHaveBeenLastCalledWith("trip");
+    intend.mockClear();
+    act(() => trip.focus());
+    expect(intend).toHaveBeenCalledWith("pepper", "trip");
+    intend.mockRestore();
+    leave.mockRestore();
   });
 });

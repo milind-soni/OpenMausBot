@@ -48,6 +48,7 @@
 //   FAKE_ACP_DUMP  path for {argv, env}; with FAKE_ACP_MODES or FAKE_ACP_MODELS also <dump>.prompts.jsonl
 //     and <dump>.initialize.json for the initialize params
 //   FAKE_ACP_LAUNCH_COUNT_FILE  process counter incremented at startup
+//   FAKE_DROID_HELP  file `exec --help` prints (the droid model catalog); without it, nothing
 //   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own
 //   FAKE_ACP_PROMPT_STDERR  a line written to stderr when a prompt arrives; FAKE_ACP_PROMPT_STDERR_THEN=hang leaves it open
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
@@ -90,6 +91,7 @@
 //   FAKE_ACP_UPDATES_FILE  JSON array of session/update params ({update, _meta?}) re-read per prompt, sent as-is
 //   FAKE_ACP_AUTOPILOT=1  set_config_option takes Kiro 3.1.0's `autopilot` ("on" or "off")
 //   FAKE_ACP_MODE_ACK_FILE  while it exists a mode switch answers "empty" (no configOptions) or "error"
+//   FAKE_ACP_EXTRA_CONFIG_ERROR  JSON {code, message}: every set of a FAKE_ACP_EXTRA_CONFIG_IDS option answers this error
 //   FAKE_ACP_HANG_ON  a prompt whose text holds this hangs as in mode hang; others answer
 //   FAKE_ACP_SESSION_CLOSE=1  initialize advertises sessionCapabilities.close (OpenCode 1.19); session/close answers {}
 //     after FAKE_ACP_SESSION_CLOSE_MS; =error advertises it and answers every session/close with an error
@@ -131,6 +133,8 @@
 //   FAKE_ACP_MODE=grok-steer  Grok's second `session/prompt` with `[ui] follow_up_behavior = "steer"` in GROK_HOME/config.toml: a prompt
 //     during a running one is injected into it and answers {stopReason:"cancelled", _meta:{completionKind:"removedFromQueue"}}
 //     at once; the running prompt then ends with end_turn and every steer it took.
+//   FAKE_ACP_MODE=agy-steer  Antigravity's CLI (1.5.0 on, by FAKE_ACP_AGENT_VERSION): a prompt during a running one answers the
+//     running prompt end_turn at once and carries the run on under itself; it ends with the run, with the run's usage.
 //   FAKE_ACP_STEERING=off  the two steer modes above report no steering capability.
 //   FAKE_ACP_MODE=grok-complete  grok 1.0.41's `_x.ai/session/prompt_complete`: a prompt says "answered", then sends the
 //     notification {sessionId, promptId: the prompt's _meta.promptId, stopReason: FAKE_ACP_COMPLETE_STOP (end_turn),
@@ -427,6 +431,10 @@ const writeDumpAtomic = (path: string, contents: string): void => {
     try { unlinkSync(tmp); } catch {}
   }
 };
+if (argv[0] === "exec" && argv.includes("--help")) {
+  process.stdout.write(process.env.FAKE_DROID_HELP ? readFileSync(process.env.FAKE_DROID_HELP, "utf8") : "");
+  process.exit(0);
+}
 if (process.env.FAKE_ACP_DUMP) {
   writeDumpAtomic(process.env.FAKE_ACP_DUMP, JSON.stringify(dumpState, null, 2));
 }
@@ -962,6 +970,13 @@ function gatedPrompt(msg: any) {
     result(msg.id, { stopReason: "cancelled", _meta: { completionKind: "removedFromQueue" } });
     return;
   }
+  if (gatedTurn && mode === "agy-steer") {
+    recordMethod("session/prompt.steer");
+    gatedTurn.steers.push(text);
+    for (const id of gatedTurn.pending.splice(0)) result(id, { stopReason: "end_turn" });
+    gatedTurn.pending.push(msg.id);
+    return;
+  }
   if (gatedTurn && mode === "devin-steer") {
     recordMethod("session/prompt.steer");
     gatedTurn.steers.push(text);
@@ -1184,6 +1199,20 @@ function handle(msg: any) {
         ...(sm ? { modes: sm } : {}),
       }, "session/new", liveSession);
       if (mode === "hermes-steer") advertiseHermesCommands(liveSession);
+      // Like kiro-cli: session/new answers with its cached models, and the rest arrive in an update once its catalog loads.
+      const lateModels = listedModels(process.env.FAKE_ACP_LATE_MODELS ?? "");
+      if (lateModels.length) {
+        const session = liveSession;
+        setTimeout(() => {
+          models.push(...lateModels.filter((model) => !models.includes(model)));
+          const update = () => JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: { sessionUpdate: "config_option_update", configOptions: configOptions() } } }) + "\n";
+          let lines = update();
+          // FAKE_ACP_LATE_MODELS_THEN: a second, smaller catalog in the same stdout write.
+          const then = listedModels(process.env.FAKE_ACP_LATE_MODELS_THEN ?? "");
+          if (then.length) { models.splice(0, models.length, ...then); lines += update(); }
+          process.stdout.write(lines);
+        }, Number(process.env.FAKE_ACP_LATE_MODELS_MS ?? 100));
+      }
       break;
     }
     case "session/close":
@@ -1382,6 +1411,19 @@ function handle(msg: any) {
         result(msg.id, process.env.FAKE_ACP_EMPTY_MODE_ACK ? {} : { configOptions: configOptions() });
         break;
       }
+      if (typeof configId === "string" && (process.env.FAKE_ACP_EXTRA_CONFIG_IDS ?? "").split(",").includes(configId)) {
+        if (process.env.FAKE_ACP_EXTRA_CONFIG_ERROR) {
+          out({ jsonrpc: "2.0", id: msg.id, error: JSON.parse(process.env.FAKE_ACP_EXTRA_CONFIG_ERROR) });
+          break;
+        }
+        configCalls.push({ method: msg.method, params: msg.params });
+        if (process.env.FAKE_ACP_DUMP) {
+          writeFileSync(`${process.env.FAKE_ACP_DUMP}.config.json`, JSON.stringify(configCalls, null, 2));
+        }
+        const echoed = { id: configId, name: configId, type: "select", currentValue: value, options: [] };
+        result(msg.id, process.env.FAKE_ACP_EMPTY_MODE_ACK ? {} : { configOptions: [...(configOptions() ?? []), echoed] });
+        break;
+      }
       if (configId === "autopilot" && process.env.FAKE_ACP_AUTOPILOT === "1" && (value === "on" || value === "off")) {
         configCalls.push({ method: msg.method, params: msg.params });
         if (process.env.FAKE_ACP_DUMP) {
@@ -1438,7 +1480,7 @@ function handle(msg: any) {
         hermesPrompt(msg);
         return;
       }
-      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer") {
+      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer" || mode === "agy-steer") {
         gatedPrompt(msg);
         return;
       }

@@ -11,7 +11,10 @@ import { currentEngineCatalog } from "../../model-manifest/manifest.ts";
 import { DeviceAuthController, type DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "../acp/core.ts";
 import { LiveSwitchRefused } from "../acp/driver-hooks.ts";
-import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels } from "./account.ts";
+import { AcpReportedFailure } from "../acp/failure-words.ts";
+import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
+import { isCorruptCheckpointError } from "./agent-store.ts";
+import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
 import { credentialPath, ensurePrivateDirectory, grokBuildDirectory, GrokBuildCredentials, pendingCredentialPath, readCredentialFile } from "./credentials.ts";
 
 export const GROK_BUILD_DRIVER = "grokBuild";
@@ -22,6 +25,15 @@ const SETTINGS_BASE = ["team", "mdm"] as const;
 
 /** Every live instance's sign-in, by instance id: the ACP hooks name the instance, never its environment. */
 const credentialsByInstance = new Map<string, GrokBuildCredentials>();
+
+const plans = new PlanVerdicts();
+
+/** A turn or request the account's plan refused: what a `session/*` error from the engine process, or an account read, says. */
+export function planRefusal(error: unknown): boolean {
+  if (error instanceof GrokBuildAccountError) return error.planRequired;
+  const data = (error as { data?: { code?: unknown } } | null)?.data;
+  return refusesPlan(data?.code, error instanceof Error ? error.message : undefined);
+}
 
 function credentials(instanceId: string): GrokBuildCredentials | undefined {
   return credentialsByInstance.get(instanceId);
@@ -149,9 +161,21 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
   resolveModels: async (_env, _config, instanceId) => {
     const current = credentials(instanceId)?.current();
     if (!current) throw new Error(LOGIN_NOTE);
-    return catalogFromModels(await readGrokBuildModels(current.apiKey), currentEngineCatalog("grokBuild"));
+    try {
+      const models = await readGrokBuildModels(current.apiKey);
+      plans.note(instanceId, current.apiKey, "paid");
+      return catalogFromModels(models, currentEngineCatalog("grokBuild"));
+    } catch (error) {
+      if (error instanceof GrokBuildAccountError && (error.planRequired || error.signedOut)) plans.note(instanceId, current.apiKey, error.planRequired ? "required" : "rejected");
+      throw error;
+    }
   },
   classifyError: (error) => {
+    if (planRefusal(error)) {
+      // The next status read asks the account again, so every view of this engine says so too.
+      plans.forget();
+      return "inactive_subscription";
+    }
     const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
     if (kind === "auth" || (error instanceof GrokBuildAccountError && error.signedOut)) return "invalid_credentials";
     if (kind === "rate_limit") return "quota_or_region_restriction";
@@ -159,7 +183,19 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
     return undefined;
   },
   describeAccountError: (code) => code === "invalid_credentials"
-    ? "Grok Build refused this sign-in. Sign in to Grok Build again in engine setup." : undefined,
+    ? "Grok Build refused this sign-in. Sign in to Grok Build again in engine setup."
+    : code === "inactive_subscription" ? paidPlanMessage("login") : undefined,
+  accountErrorText: (code) => code === "inactive_subscription" ? { key: "chat.notice.grokBuildPaidPlan" } : undefined,
+  reportedFailure: (error) => {
+    const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
+    if (kind !== "corrupt_checkpoint" && !isCorruptCheckpointError(error)) return undefined;
+    return Object.assign(
+      new AcpReportedFailure({
+        message: "Grok Build's saved session checkpoint could not be read, so this conversation could not continue in that session. Send your message again to continue in a new session.",
+      }, false),
+      { acpSessionBroken: true, acpSessionFailure: true },
+    );
+  },
   pickAuthMethod: (methods) => methods.some((method) => method.id === "openmausbot-key") ? "openmausbot-key" : null,
   authMeta: (_env, instanceId) => {
     const apiKey = instanceId ? credentials(instanceId)?.current()?.apiKey : undefined;
@@ -174,13 +210,17 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
     const version = grokBuildSdkVersion();
     if (!version) return { state: "unavailable", reason: "Grok Build's engine files are missing from this install. Reinstall OpenMausBot." };
     const current = credentials(instanceId)?.current();
-    return {
-      state: "available",
-      version,
-      billing: "subscription",
-      authenticated: Boolean(current),
-      ...(current ? { account: { method: current.method, ...(current.email ? { email: current.email } : {}) } } : {}),
-    };
+    if (!current) return { state: "available", version, billing: "subscription", authenticated: false };
+    const { verdict, email } = await plans.check(instanceId, current.apiKey);
+    const known = current.email ?? email;
+    const account = { method: current.method, ...(known ? { email: known } : {}) };
+    if (verdict === "required") {
+      return {
+        state: "available", version, billing: "subscription", authenticated: false, account,
+        paidPlanRequired: current.method, authenticationUnavailableReason: paidPlanMessage(current.method),
+      };
+    }
+    return { state: "available", version, billing: "subscription", authenticated: verdict !== "rejected", account };
   },
   async configureSession({ request, sessionId, turn, currentModelId }) {
     if (!turn.model || turn.model === currentModelId) return;
@@ -223,12 +263,20 @@ export const GrokBuildDriver: ProviderDriver<AcpConfig> = {
         dropPending();
         return signIn.start();
       },
-      getAuthentication: (flowId) => signIn.get(flowId),
+      // Signed in to an account whose plan cannot run MausBot: the sign-in ends saying so, not "connected".
+      getAuthentication: async (flowId) => {
+        const status = await signIn.get(flowId);
+        if (status.phase !== "succeeded") return status;
+        const current = store.current();
+        if (!current || (await plans.check(input.instanceId, current.apiKey)).verdict !== "required") return status;
+        return { ...status, phase: "failed", reason: "plan_required", message: paidPlanMessage(current.method) };
+      },
       cancelAuthentication: async () => {
         try { await signIn.cancel(); } finally { dropPending(); }
       },
       signOut: async () => {
         await signIn.signOut();
+        plans.forget(input.instanceId);
         await base.adapter.stopAll();
         await base.refreshModels?.().catch(() => {});
       },

@@ -18,6 +18,7 @@ import { ProviderAuthSessions } from "../provider-auth-sessions.ts";
 import { requiredScope, resolveRequestAuth, serviceAllowed, type RequestAuth } from "../request-auth.ts";
 import { SessionRegistry } from "../sessions.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
+import { appUpdateLock } from "../cli-updates.ts";
 import { createInstanceRoutes, type InstanceRouteDeps } from "./instances.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -561,6 +562,33 @@ describe("hiding a provider", () => {
 });
 
 
+describe("removing or hiding an account a conversation uses", () => {
+  it("names the conversations that still use it, on Remove and Hide, instead of blaming the bots", async () => {
+    const cfg = { instances: { a: { driver: "fake" }, "claude-extra": { driver: "claudeAgent", displayName: "Extra" } } };
+    const bots = [{ id: "pen", name: "Pen", modelSelection: { instanceId: "a", model: "m" } }];
+    const tasks = [
+      { threadId: "t1", title: "Weekly report", modelSelection: { instanceId: "claude-extra", model: "m" } },
+      { threadId: "t2", title: "Follows the bot" },
+    ];
+    const { base } = await serve({
+      cfg: cfg as unknown as AppConfig,
+      store: { bots, tasks: () => tasks } as never,
+      persistProviderInstance: async () => {},
+    });
+    const response = await fetch(`${base}/api/instances/claude-extra`, { method: "DELETE" });
+    expect(response.status).toBe(409);
+    const { error } = await response.json() as { error: string };
+    expect(error).toContain("\"Weekly report\" (Pen)");
+    expect(error).not.toContain("Follows the bot");
+    expect(error).not.toContain("bots and default model");
+    const hide = await fetch(`${base}/api/instances/claude-extra`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ hidden: true }),
+    });
+    expect(hide.status).toBe(409);
+    expect((await hide.json() as { error: string }).error).toContain("\"Weekly report\" (Pen)");
+  });
+});
+
 describe("looking for Ollama", () => {
   it("answers what one address said, and refuses an address that is not one", async () => {
     const ollama = createServer((request, response) => {
@@ -797,3 +825,21 @@ describe("an install's progress", () => {
     expect(await antigravity.json()).toEqual({ installing: false });
   });
 });
+
+describe("Claude's own Update button", () => {
+  it("never runs while an AI app update runs or waits its turn", async () => {
+    const { registry } = await serve();
+    let release!: () => void;
+    const held = appUpdateLock.run(() => new Promise<void>((done) => { release = done; }));
+    const { base } = await serve({ registry: Object.assign(Object.create(registry), { cliTarget: () => ({ driverKind: "claudeAgent", cli: "claude" }) }) });
+    try {
+      const response = await fetch(`${base}/api/instances/a/claude-update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "Another AI app is updating. Try again when it finishes." });
+    } finally {
+      release();
+      await held;
+    }
+  });
+});
+

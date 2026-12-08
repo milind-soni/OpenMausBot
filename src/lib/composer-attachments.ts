@@ -228,6 +228,16 @@ export function isImageFile(file: { type: string; size?: number }): boolean {
   );
 }
 
+/** A chat-only session may not read the engine list at all: an empty list is unknown, not a no, so the server decides
+ * whether the turn takes the image. A listed engine that does not take images is a no. */
+export function instanceTakesImages(
+  instances: readonly { instanceId: string; capabilities?: { images?: boolean } }[],
+  instanceId: string | undefined,
+): boolean {
+  const instance = instanceId ? instances.find((candidate) => candidate.instanceId === instanceId) : undefined;
+  return instance ? instance.capabilities?.images === true : instances.length === 0;
+}
+
 /** Items first: Chromium on macOS exposes screenshots via items while clipboardData.files may stay empty. */
 export function clipboardImageFiles(
   clipboardData: {
@@ -715,17 +725,20 @@ export function splitTranscriptAttachments(
   return { display: trimDisplay ? display.trim() : display, images, files };
 }
 
-export function splitAttachedImages(text: string): { display: string; images: string[] } {
-  const { display, images } = splitTranscriptAttachments(text);
-  return { display, images: images.map((image) => image.path) };
-}
-
 /** A file uploaded for a message and taken off it before sending: the server keeps it only while a message uses it. */
 export function discardUnsentUpload(attachment: Attachment): void {
   if ((attachment.kind !== "image" && attachment.kind !== "file") || !attachment.path) return;
   const name = attachmentBasename(attachment.path);
   if (!/^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/.test(name)) return;
   void serverFetch(`/api/attachments/${encodeURIComponent(name)}`, { method: "DELETE" }).catch(() => undefined);
+}
+
+/** Attachments taken in but never put on the message: their previews and uploads are let go. */
+export function discardUnplacedAttachments(attachments: readonly Attachment[]): void {
+  for (const attachment of attachments) {
+    if (attachment.kind === "image") releaseAttachmentImagePreview(attachment);
+    discardUnsentUpload(attachment);
+  }
 }
 
 export function attachmentBasename(path: string): string {

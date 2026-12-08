@@ -30,6 +30,8 @@ const EXPECTED: Record<string, EngineCapabilities> = {
   clineAgent: { resume: true, nativeReviewer: false, full: true, edits: false, subagents: false },
   copilotAgent: bare,
   commandCodeAgent: bare,
+  minimaxCodeAgent: bare,
+  qoderAgent: bare,
   kiroAgent: bare,
   devinAgent: bare,
   customAcp: bare,

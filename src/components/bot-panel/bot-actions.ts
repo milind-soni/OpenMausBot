@@ -47,9 +47,9 @@ export function useBotActions(bot: Bot) {
   };
 
   // The sidebar's own archive path: its corner notice says "Archived" with Undo, or why it failed.
-  const archive = async () => {
+  const archive = async (id: string) => {
     const { bots, selectedId } = store.state();
-    const current = currentArchivableBot(bots, bot.id);
+    const current = currentArchivableBot(bots, id);
     if (!current) return;
     await archiveBotWithNotice(current, {
       bots,
@@ -72,8 +72,14 @@ export function useBotActions(bot: Bot) {
     setConfirm(null);
     if (!kind) return;
     dispatch({ type: "toggleSettings", open: false });
-    if (kind === "archive") void archive();
+    if (kind === "archive") void archive(bot.id);
     else dispatch({ type: "deleteBot", botId: bot.id });
+  };
+
+  const archiveInstead = (other: Pick<Bot, "id">) => {
+    setConfirm(null);
+    dispatch({ type: "toggleSettings", open: false });
+    void archive(other.id);
   };
 
   const moveToTeam = (section: string) => {
@@ -96,6 +102,7 @@ export function useBotActions(bot: Bot) {
     confirm,
     cancelConfirm: () => setConfirm(null),
     confirmed,
+    archiveInstead,
     deleting: state.deletingBots[bot.id] === true,
     moveToTeam,
   };
