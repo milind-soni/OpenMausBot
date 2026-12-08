@@ -215,3 +215,39 @@ describe("a saved effort the live engine no longer offers", () => {
     expect(await profile(kept)).toMatchObject({ approvalMode: "custom", alwaysAllow: grant });
   }, hostTimeout(60_000));
 });
+
+describe("a Full Chief's fresh consult on a Codex pick", () => {
+  let fixture: VerificationServer;
+  const use = () => client(fixture.info);
+
+  beforeAll(async () => {
+    fixture = await launchVerificationServer(
+      { ...process.env, OMB_TEST_INTERNAL_CAPABILITY_KEY: KEY },
+      undefined, undefined, undefined, undefined, undefined, ["codex"],
+    );
+  }, hostTimeout(90_000));
+  afterAll(async () => { await fixture?.close(); });
+
+  it("stays at Ask after delegated approval when Auto-accept edits cannot carry onto Codex", async () => {
+    const { ok, profile, task, mint, newBot } = use();
+    const chief = await newBot("Full chief");
+    const helper = await newBot("Codex consult");
+    await ok("PATCH", `/api/bots/${chief}`, { chiefOfStaff: true });
+    await ok("PATCH", `/api/bots/${helper}`, { approvalMode: "edits" });
+    const codex = {
+      instanceId: "codex",
+      model: (await ok("GET", "/api/instances")).instances.find((entry: { instanceId: string }) => entry.instanceId === "codex").models.default as string,
+    };
+    await ok("PATCH", `/api/bots/${helper}/tasks/${(await profile(helper)).threadId}`, { modelSelection: codex, resetApprovalToAsk: true });
+    expect(await profile(chief)).toMatchObject({ chiefOfStaff: true, approvalMode: "full" });
+    expect(await profile(helper)).toMatchObject({ modelSelection: sonnet, approvalMode: "edits", newThreadModel: codex });
+
+    const fresh = await ok("POST", "/api/internal/coordinate-bots", {
+      botIds: [helper], message: "Which format should a new thread on the picked Codex model use?", thread: "new", consult: true,
+    }, await mint(chief, (await profile(chief)).threadId));
+    expect(await task(helper, fresh.receipts[0].threadId)).toMatchObject({
+      modelSelection: codex, followsBotModel: false, approvalMode: "ask", alwaysAllow: [],
+    });
+    expect(await profile(helper)).toMatchObject({ approvalMode: "edits", modelSelection: sonnet, newThreadModel: codex });
+  }, hostTimeout(60_000));
+});
