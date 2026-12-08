@@ -217,6 +217,7 @@ export class AgentHost {
   }
 
   private async send(sessionId: string, session: Session, message: { text: string; images?: SDKImage[] }): Promise<Record<string, unknown>> {
+    if (this.sessions.get(sessionId) !== session) throw new BridgeError(-32602, "Unknown Grok Build session");
     let run: Run;
     try {
       run = await session.agent.send(message, {
@@ -226,7 +227,7 @@ export class AgentHost {
         onDelta: ({ update }) => { for (const acp of interactionUpdates(update)) this.options.notify(sessionId, acp); },
       });
     } catch (error) {
-      if (isCorruptCheckpointError(error)) this.close(sessionId);
+      if (isCorruptCheckpointError(error)) this.discard(sessionId, session);
       throw asBridgeError(error);
     }
     return this.finish(sessionId, session, run);
@@ -249,14 +250,14 @@ export class AgentHost {
     try {
       result = await active.done;
     } catch (error) {
-      if (isCorruptCheckpointError(error)) this.close(sessionId);
+      if (isCorruptCheckpointError(error)) this.discard(sessionId, session);
       throw asBridgeError(error);
     } finally {
       if (session.active === active) session.active = null;
     }
     if (result.status === "error") {
       const corrupt = isCorruptCheckpointError(result.error?.message);
-      if (corrupt) this.close(sessionId);
+      if (corrupt) this.discard(sessionId, session);
       throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", { grokBuild: corrupt ? "corrupt_checkpoint" : "run_error", ...(result.error?.code ? { code: result.error.code } : {}) });
     }
     const usage = promptUsage(result.usage);
@@ -266,7 +267,12 @@ export class AgentHost {
   close(sessionId: unknown): void {
     const session = typeof sessionId === "string" ? this.sessions.get(sessionId) : undefined;
     if (!session) return;
-    this.sessions.delete(sessionId as string);
+    this.discard(sessionId as string, session);
+  }
+
+  /** Closes `session` and removes its map entry only if it is still the registered session for `sessionId`. */
+  private discard(sessionId: string, session: Session): void {
+    if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId);
     void session.active?.run.cancel().catch(() => {});
     try { session.agent.close(); } catch { /* already closed */ }
   }

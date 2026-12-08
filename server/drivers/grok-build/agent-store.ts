@@ -1,6 +1,6 @@
 // Per-agent isolated JSONL stores with cross-process directory locking and read-only migration from legacy flat stores.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type {
@@ -17,12 +17,13 @@ export type GrokBuildStore = NonNullable<NonNullable<AgentOptions["local"]>["sto
 export type JsonlStoreCtor = new (rootDir: string) => GrokBuildStore;
 
 const LOCK_FILENAME = ".lock";
+const REAP_LOCK_FILENAME = ".lock.reap";
 const DEFAULT_LOCK_TIMEOUT_MS = 15_000;
-const DEFAULT_LOCK_STALE_MS = 60_000;
 const DEFAULT_UNREADABLE_STALE_MS = 5_000;
 const CORRUPT_CHECKPOINT_RE = /Corrupt local agent (?:checkpoint|store)\b/i;
 
 const inProcessLocks = new Map<string, Promise<unknown>>();
+const ownedLockTokens = new Set<string>();
 
 export class CorruptCheckpointError extends Error {
   constructor(message: string) {
@@ -97,16 +98,67 @@ async function serializeInProcess<T>(key: string, fn: () => Promise<T>): Promise
   }
 }
 
+function isStaleLock(raw: string, mtimeMs: number, unreadableStaleMs: number): boolean {
+  const record = parseLockRecord(raw);
+  if (!record) return Date.now() - mtimeMs > unreadableStaleMs;
+  if (record.pid === process.pid) return !ownedLockTokens.has(record.token);
+  return !isProcessAlive(record.pid);
+}
+
+async function releaseOwnedLock(path: string, token: string): Promise<void> {
+  ownedLockTokens.delete(token);
+  try {
+    const raw = await readFile(path, "utf8");
+    if (parseLockRecord(raw)?.token === token) await unlink(path);
+  } catch {
+    // Ignore unlock errors so callers never mask the locked operation's outcome.
+  }
+}
+
+/**
+ * Serializes stale `.lock` removal behind a short-lived exclusive `.lock.reap` guard so two concurrent waiters
+ * inspecting the same dead lock cannot have the second waiter unlink the first waiter's newly acquired live lock.
+ */
+async function tryReclaimStaleLock(lockPath: string, reapPath: string, expectedRaw: string, unreadableStaleMs: number): Promise<void> {
+  const reapToken = `${process.pid}:reap:${randomUUID()}`;
+  ownedLockTokens.add(reapToken);
+  try {
+    await writeFile(reapPath, JSON.stringify({ pid: process.pid, token: reapToken, at: Date.now() }), { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    ownedLockTokens.delete(reapToken);
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    try {
+      const [reapRaw, { mtimeMs }] = await Promise.all([readFile(reapPath, "utf8"), stat(reapPath)]);
+      if (isStaleLock(reapRaw, mtimeMs, unreadableStaleMs)) {
+        const currentReapRaw = await readFile(reapPath, "utf8");
+        if (currentReapRaw === reapRaw) await unlink(reapPath);
+      }
+    } catch (inspectError) {
+      if ((inspectError as NodeJS.ErrnoException).code !== "ENOENT") throw inspectError;
+    }
+    return;
+  }
+
+  try {
+    const currentRaw = await readFile(lockPath, "utf8");
+    if (currentRaw === expectedRaw) await unlink(lockPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  } finally {
+    await releaseOwnedLock(reapPath, reapToken);
+  }
+}
+
 /** Coordinates reads and writes inside one store directory across concurrent Node processes. */
 export async function withDirectoryLock<T>(
   dir: string,
   fn: () => Promise<T>,
-  options: { timeoutMs?: number; staleMs?: number; unreadableStaleMs?: number } = {},
+  options: { timeoutMs?: number; unreadableStaleMs?: number } = {},
 ): Promise<T> {
   const resolvedDir = resolve(dir);
   const lockPath = join(resolvedDir, LOCK_FILENAME);
+  const reapPath = join(resolvedDir, REAP_LOCK_FILENAME);
   const timeoutMs = options.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
-  const staleMs = options.staleMs ?? DEFAULT_LOCK_STALE_MS;
   const unreadableStaleMs = options.unreadableStaleMs ?? DEFAULT_UNREADABLE_STALE_MS;
 
   return serializeInProcess(resolvedDir, async () => {
@@ -115,10 +167,12 @@ export async function withDirectoryLock<T>(
     const deadline = Date.now() + timeoutMs;
 
     for (;;) {
+      ownedLockTokens.add(token);
       try {
         await writeFile(lockPath, JSON.stringify({ pid: process.pid, token, at: Date.now() }), { flag: "wx", mode: 0o600 });
         break;
       } catch (error) {
+        ownedLockTokens.delete(token);
         const code = (error as NodeJS.ErrnoException).code;
         if (code === "ENOENT") {
           await mkdir(resolvedDir, { recursive: true, mode: 0o700 });
@@ -135,19 +189,8 @@ export async function withDirectoryLock<T>(
           throw readError;
         }
 
-        const record = parseLockRecord(raw);
-        const ageMs = Date.now() - mtimeMs;
-        const stale = record
-          ? (record.pid !== process.pid && !isProcessAlive(record.pid)) || ageMs > staleMs
-          : ageMs > unreadableStaleMs;
-
-        if (stale) {
-          try {
-            const currentRaw = await readFile(lockPath, "utf8");
-            if (currentRaw === raw) await unlink(lockPath);
-          } catch (unlinkError) {
-            if ((unlinkError as NodeJS.ErrnoException).code !== "ENOENT") throw unlinkError;
-          }
+        if (isStaleLock(raw, mtimeMs, unreadableStaleMs)) {
+          await tryReclaimStaleLock(lockPath, reapPath, raw, unreadableStaleMs);
           continue;
         }
 
@@ -159,12 +202,7 @@ export async function withDirectoryLock<T>(
     try {
       return await fn();
     } finally {
-      try {
-        const raw = await readFile(lockPath, "utf8");
-        if (parseLockRecord(raw)?.token === token) await unlink(lockPath);
-      } catch {
-        // Ignore unlock errors in finally so the callback result or error is preserved.
-      }
+      await releaseOwnedLock(lockPath, token);
     }
   });
 }
@@ -342,7 +380,12 @@ async function readOrCorrupt<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function copyLegacyAgent(legacy: LocalAgentStore, staging: LocalAgentStore, legacyDoc: LocalAgentDocument): Promise<void> {
+async function copyLegacyAgent(
+  legacy: LocalAgentStore,
+  staging: LocalAgentStore,
+  stagingDir: string,
+  legacyDoc: LocalAgentDocument,
+): Promise<void> {
   const agentId = legacyDoc.agentId;
   let checkpointCursor: string | undefined;
   for (;;) {
@@ -355,6 +398,7 @@ async function copyLegacyAgent(legacy: LocalAgentStore, staging: LocalAgentStore
     checkpointCursor = page.nextCursor;
   }
 
+  const eventLines: string[] = [];
   let runCursor: string | undefined;
   for (;;) {
     const page = await readOrCorrupt(() => legacy.runs.list({ filter: { agentIds: [agentId], cursor: runCursor } }));
@@ -364,13 +408,16 @@ async function copyLegacyAgent(legacy: LocalAgentStore, staging: LocalAgentStore
       for (;;) {
         const events = await readOrCorrupt(() => legacy.runEvents.list({ runId: run.runId, afterOffset }));
         for (const ev of events.items) {
-          await staging.runEvents.append({
+          eventLines.push(JSON.stringify({
             runId: ev.runId,
+            seq: ev.seq,
+            offset: ev.offset,
             eventType: ev.eventType,
-            payload: ev.payload,
-            payloadRef: ev.payloadRef,
-            idempotencyKey: ev.idempotencyKey,
-          });
+            payload: ev.payload ?? null,
+            payloadRef: ev.payloadRef ?? null,
+            idempotencyKey: ev.idempotencyKey ?? null,
+            createdAt: new Date(ev.createdAt).toISOString(),
+          }));
         }
         if (!events.nextOffset || events.nextOffset === afterOffset) break;
         afterOffset = events.nextOffset;
@@ -378,6 +425,9 @@ async function copyLegacyAgent(legacy: LocalAgentStore, staging: LocalAgentStore
     }
     if (!page.nextCursor || page.nextCursor === runCursor) break;
     runCursor = page.nextCursor;
+  }
+  if (eventLines.length > 0) {
+    writeFileSync(join(stagingDir, "run_events.ndjson"), `${eventLines.join("\n")}\n`, { mode: 0o600 });
   }
 
   await staging.agents.create({ agent: legacyDoc });
@@ -416,7 +466,7 @@ export async function prepareResumeStore(
       mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
       const staging = new sdk.JsonlLocalAgentStore(stagingDir) as unknown as LocalAgentStore;
       try {
-        await copyLegacyAgent(legacy, staging, legacyDoc);
+        await copyLegacyAgent(legacy, staging, stagingDir, legacyDoc);
         try {
           renameSync(stagingDir, dir);
         } catch (renameError) {

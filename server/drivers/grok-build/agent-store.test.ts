@@ -183,7 +183,7 @@ describe("Grok Build isolated agent store", () => {
     }
   }, 30_000);
 
-  it("reclaims a stale lock owned by a terminated process", async () => {
+  it("reclaims stale dead-PID and orphaned self-PID locks atomically across waiters", async () => {
     const dir = join(scratch, "stale-lock-dir");
     mkdirSync(dir, { recursive: true });
     const deadPid = await new Promise<number>((resolve, reject) => {
@@ -197,7 +197,31 @@ describe("Grok Build isolated agent store", () => {
     const outcome = await withDirectoryLock(dir, async () => "acquired");
     expect(outcome).toBe("acquired");
     expect(existsSync(join(dir, ".lock"))).toBe(false);
-  });
+    expect(existsSync(join(dir, ".lock.reap"))).toBe(false);
+
+    // An orphaned lock bearing process.pid with a foreign token (simulated PID reuse) is also reclaimed.
+    writeFileSync(join(dir, ".lock"), JSON.stringify({ pid: process.pid, token: `${process.pid}:previous-incarnation`, at: Date.now() }));
+    const reused = await withDirectoryLock(dir, async () => "reclaimed-self-pid");
+    expect(reused).toBe("reclaimed-self-pid");
+    expect(existsSync(join(dir, ".lock"))).toBe(false);
+
+    // Two child processes racing to reclaim the same dead lock and write distinct blobs must both succeed intact.
+    const workerPath = join(scratch, "worker-reclaim.mjs");
+    writeConcurrentWorker(workerPath);
+    const storeDir = join(scratch, "stale-contention-store");
+    const agentId = "agent-stale-contention";
+    const now = Date.now();
+    const initial = asLocalStore(createIsolatedAgentStore({ JsonlLocalAgentStore }, storeDir, agentId));
+    await initial.agents.create({ agent: { agentId, cwd: storeDir, status: "idle", createdAt: now, updatedAt: now } });
+    writeFileSync(join(agentStoreDir(storeDir, agentId), ".lock"), JSON.stringify({ pid: deadPid, token: `${deadPid}:stale`, at: Date.now() }));
+    const [w1, w2] = await Promise.all([
+      runNode(workerPath, ["same-agent", storeDir, "r1", agentId]),
+      runNode(workerPath, ["same-agent", storeDir, "r2", agentId]),
+    ]);
+    expect(w1).toEqual({ code: 0, stderr: "" });
+    expect(w2).toEqual({ code: 0, stderr: "" });
+    expect((await initial.checkpoints.list({ filter: { agentIds: [agentId], limit: 100 } })).items).toHaveLength(20);
+  }, 30_000);
 
   it("lazily migrates intact legacy agents without modifying legacy files and rejects corrupt checkpoints", async () => {
     const storeDir = join(scratch, "legacy-store");
@@ -268,6 +292,14 @@ describe("Grok Build isolated agent store", () => {
       },
     });
 
+    // Pin a historical createdAt in legacy run_events.ndjson to verify migration preserves event timestamps.
+    const historicalIso = "2024-01-15T12:34:56.789Z";
+    const runEventsRaw = readFileSync(join(storeDir, "run_events.ndjson"), "utf8").trim().split("\n").map((line) => {
+      const record = JSON.parse(line) as Record<string, unknown>;
+      return JSON.stringify({ ...record, createdAt: historicalIso });
+    }).join("\n");
+    writeFileSync(join(storeDir, "run_events.ndjson"), `${runEventsRaw}\n`, "utf8");
+
     const files = ["agents.ndjson", "checkpoints.ndjson", "runs.ndjson", "run_events.ndjson"] as const;
     const beforeBytes = Object.fromEntries(files.map((name) => [name, readFileSync(join(storeDir, name))]));
 
@@ -290,6 +322,7 @@ describe("Grok Build isolated agent store", () => {
     const lastRunEvents = await storeA.runEvents.list({ runId: "run-a-054" });
     expect(lastRunEvents.items).toHaveLength(1);
     expect(lastRunEvents.items[0]?.payload).toEqual({ index: 54 });
+    expect(lastRunEvents.items[0]?.createdAt).toBe(Date.parse(historicalIso));
 
     const storeB = asLocalStore(migratedB);
     expect(Buffer.from((await storeB.checkpoints.get({ agentId: "agent-legacy-b", blobId: "blob-b-root" }))!).toString("utf8")).toBe("root-b");
@@ -406,6 +439,85 @@ describe("AgentHost checkpoint isolation and corruption handling", () => {
     const s = await host2.newSession(scratch, []);
     await expect(host2.prompt(s, [{ type: "text", text: "hi" }])).rejects.toMatchObject({ data: { grokBuild: "corrupt_checkpoint" } });
     await expect(host2.prompt(s, [{ type: "text", text: "again" }])).rejects.toThrow(/Unknown Grok Build session/);
+  });
+
+  it("rejects queued prompts behind an evicted session and never lets an evicted run close a replacement", async () => {
+    const storeDir = join(scratch, "host-queue-store");
+    let sendCalls = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let closedFirst = 0;
+    let closedSecond = 0;
+    const sharedId = "agent-overlap";
+
+    const sdk: GrokBuildSdk = {
+      JsonlLocalAgentStore,
+      Agent: {
+        async create() {
+          throw new Error("unused");
+        },
+        async resume(agentId) {
+          const instanceIndex = sendCalls === 0 ? 1 : 2;
+          return {
+            agentId,
+            model: { id: "composer-2.5" },
+            close() {
+              if (instanceIndex === 1) closedFirst += 1;
+              else closedSecond += 1;
+            },
+            async reload() {},
+            async send() {
+              sendCalls += 1;
+              if (instanceIndex === 1) {
+                return {
+                  id: "run-1",
+                  status: "running",
+                  async wait() {
+                    await firstGate;
+                    throw new Error(`Corrupt local agent checkpoint: missing root blob deadbeef for agent ${agentId}`);
+                  },
+                  async cancel() {},
+                  async *stream() {},
+                };
+              }
+              return {
+                id: "run-2",
+                status: "finished",
+                async wait() { return { id: "run-2", status: "finished" }; },
+                async cancel() {},
+                async *stream() {},
+              };
+            },
+          } as unknown as SDKAgent;
+        },
+      },
+    };
+
+    const host = new AgentHost({
+      sdk,
+      policy: { sandbox: false, autoReview: false, settingSources: [] },
+      storeDir,
+      defaultModel: "composer-2.5",
+      notify: () => {},
+    });
+    host.authenticate("key_test_1234");
+
+    await host.loadSession(sharedId, scratch, []);
+    const firstPrompt = host.prompt(sharedId, [{ type: "text", text: "first" }]);
+    const queuedPrompt = host.prompt(sharedId, [{ type: "image", data: "AAAA", mimeType: "image/png" }, { type: "text", text: "queued" }]);
+
+    // Queued prompt rejects cleanly without invoking agent.send on the closed session.
+    releaseFirst();
+    await expect(firstPrompt).rejects.toMatchObject({ data: { grokBuild: "corrupt_checkpoint" } });
+    await expect(queuedPrompt).rejects.toThrow(/Unknown Grok Build session/);
+    expect(sendCalls).toBe(1);
+    expect(closedFirst).toBe(1);
+    expect(closedSecond).toBe(0);
+
+    // Reloading the same ID creates a fresh session; closing the host afterwards only closes the replacement once.
+    await host.loadSession(sharedId, scratch, []);
+    await host.closeAll();
+    expect(closedSecond).toBe(1);
   });
 });
 
