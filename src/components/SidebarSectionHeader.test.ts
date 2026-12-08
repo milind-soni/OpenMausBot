@@ -55,7 +55,7 @@ describe("SidebarSectionHeader", () => {
     );
     expect(html).toContain("max-h-0");
     expect(html).not.toContain("data-section-color");
-    expect(departmentCardTint("blue")?.background).toMatch(/^color-mix\(in srgb, .+ 8%, transparent\)$/);
+    expect(departmentCardTint("blue")?.background).toMatch(/^color-mix\(in srgb, .+ 4%, transparent\)$/);
     expect(departmentCardTint(undefined)).toBeUndefined();
   });
 

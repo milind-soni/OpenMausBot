@@ -18,7 +18,7 @@ export function DepartmentColorDot({ color }: { color: MausColor }) {
 
 /** A coloured department's card in Simple mode: the colour, light and solid, in place of the plain card ground. */
 export function departmentCardTint(color: MausColor | undefined) {
-  return color ? { background: `color-mix(in srgb, ${MAUS_COLORS[color]} 8%, transparent)` } : undefined;
+  return color ? { background: `color-mix(in srgb, ${MAUS_COLORS[color]} 4%, transparent)` } : undefined;
 }
 
 /** The Color entry of a department's menu: no colour, then the bot palette. */
