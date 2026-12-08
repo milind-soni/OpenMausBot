@@ -59,14 +59,17 @@ describe("bot setup and tools in the real renderer", () => {
       document.querySelector('[data-chathead-pill]')?.click();
       return false;
     })()`), { timeout: 10_000 }).toBe(true);
-    // The panel's ⋯ opens once the panel, a lazy chunk, has painted; other ⋯ buttons on the page share its name.
+    // The panel's ⋯ opens once the panel, a lazy chunk, has painted; other ⋯ buttons on the page share its name. A
+    // setting's pop-up (Apps, say) sits over the panel, so close it first.
     const openPanelMore = () => expect.poll(() => evaluate(`(() => {
+      const popupClose = document.querySelector('[data-setting-popup] [data-setting-popup-close]');
+      if (popupClose) { popupClose.click(); return false; }
       const more = document.querySelector('[data-panel-more]')?.closest('button');
       if (!more) return false;
       if (more.getAttribute('aria-expanded') !== 'true') more.click();
       return true;
     })()`), { timeout: 10_000 }).toBe(true);
-    // Its MCP servers are on Bot settings (in the panel's ⋯) → Apps it can use.
+    // Its MCP servers are on Bot settings (in the panel's ⋯) → Apps it can use, a pop-up over the panel.
     const openApps = async () => {
       await openPanel();
       await expect.poll(() => evaluate(`(() => {
