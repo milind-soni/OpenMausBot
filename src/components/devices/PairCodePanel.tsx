@@ -12,7 +12,7 @@ import { useStoreSelector } from "@/state/store-select";
 import { canPairDevices, computerLink, pairingBlockedReason, phoneRefusedHost, phoneSecretNote, relayInvite, sameWifiOnlyLink, type PairingOffer } from "../ServerPairingCard";
 import { Select } from "../Select";
 import { TeamPhoneCard } from "../TeamPhoneCard";
-import { PhoneCodeCard, TypedCode, Waiting } from "./CodeCard";
+import { EncryptedNoCode, PhoneCodeCard, TypedCode, Waiting } from "./CodeCard";
 
 /** One copyable line to run on a new server: the sign-in a tunnel needs, then the server, in one go. */
 export const SERVER_COMMANDS = {
@@ -205,7 +205,7 @@ export function PairCodePanel({ kind, address, onConnected, cloudHome = false, a
       {!refusedHost && sameWifiOnlyLink(offer.url) && <p data-pair-same-wifi="" className="text-[12px] leading-4 text-ink-secondary">{t("remote.serverPairing.sameWifiOnly", { app: productName() })}</p>}
     </>;
     if (link && !refusedHost) return <PhoneCodeCard link={link.link} code={relay ? null : offer.code} expiresAt={offer.expiresAt} connected={connected}
-      noCode={<span data-pair-encrypted="" className="text-[13px] leading-[18px] text-ink-secondary">{t("devicesPage.addFlow.encryptedNoType")}</span>}>{notes}</PhoneCodeCard>;
+      noCode={<EncryptedNoCode />}>{notes}</PhoneCodeCard>;
     return <div className="flex flex-col gap-3" data-pair-panel="phone">
       {refusedHost
         ? <p data-pair-app-refuses="" className="text-[13px] leading-[18px] text-ink">{t("phone.code.appRefusesAddress", { app: productName(), host: refusedHost })}</p>
