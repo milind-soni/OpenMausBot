@@ -3725,6 +3725,7 @@
   "sidebar.menu.signOutFrom": "{place} से साइन आउट करें",
   "phone.pair.footHere": "आप इन्हें कभी भी डिवाइस में बंद कर सकते हैं।",
   "phone.pair.needsSignInLine": "मुफ़्त {app} साइन-इन चाहिए।",
+  "phone.pair.relaySignedOut": "कनेक्ट नहीं है: इस कंप्यूटर के फ़ोन रिले को अपना अलग मुफ़्त {app} साइन-इन चाहिए, जो ‘आपका खाता’ सेक्शन से अलग है। वही ईमेल काम करता है।",
   "settings.browser.rowTitle": "बिल्ट-इन ब्राउज़र",
   "settings.browser.installsFirst": "पहली बार कोई बॉट वेबसाइट खोले, तब इंस्टॉल होता है।",
   "settings.browser.localSitesPlain": "बॉट्स को इस कंप्यूटर और आपके घरेलू नेटवर्क की साइटें खोलने देता है।",
