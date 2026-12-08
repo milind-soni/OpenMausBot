@@ -2005,6 +2005,7 @@
   "settings.account.orgSignIn": "ورود با سازمان شما",
   "phone.pair.footHere": "هر زمان می‌توانید این‌ها را در دستگاه‌ها خاموش کنید.",
   "phone.pair.needsSignInLine": "نیاز به ورود رایگان به {app} دارد.",
+  "phone.pair.relaySignedOut": "متصل نیست: رله تلفن این رایانه به ورود رایگان جداگانه‌ای به {app} نیاز دارد، جدا از حساب شما. همان ایمیل کار می‌کند.",
   "settings.experimental.skillAuthoringShort": "یک اجرای تأیید را به‌عنوان مهارت ذخیره کنید، یا از یک ربات بخواهید یکی بسازد. هر تغییر در چت با گزینه لغو نمایش داده می‌شود.",
   "phone.pair.rowTitle": "تلفن شما",
   "phone.pair.rowLine": "{app} را از App Store یا Google Play روی تلفن خود نصب کنید، سپس آن را اینجا جفت کنید.",
