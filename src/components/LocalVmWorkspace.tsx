@@ -22,6 +22,7 @@ import { t } from "@/lib/i18n";
 import { parseComputerHelp, transitionComputerControlLease } from "@/lib/computer-control";
 import {
   initialLocalVmWorkspaceSlots,
+  keepLocalVmWatched,
   readyLocalVmViewerUrl,
   reconcileLocalVmWorkspaceSlots,
   releaseLocalVmWorkspaceControl,
@@ -39,6 +40,7 @@ import { productName } from "@/lib/brand";
 import { randomUuid } from "@/lib/random-uuid";
 import { useNativeViewObscured } from "@/lib/native-view-obscured";
 import { serverFetch } from "@/lib/relay-server";
+import { localVmWatchingRequest } from "@/lib/computer-requests";
 
 const SLOT_CONTEXTS = ["local-vm-workspace:left", "local-vm-workspace:right"] as const;
 
@@ -281,6 +283,11 @@ function LocalVmPane({
       }
     };
   }, [botId, botName, contextId, retry]);
+
+  useEffect(() => {
+    if (!botId || !nativeState.open) return;
+    return keepLocalVmWatched(() => serverFetch(...localVmWatchingRequest(botId)), document);
+  }, [botId, nativeState.open]);
 
   useEffect(() => {
     if (!botId) return;

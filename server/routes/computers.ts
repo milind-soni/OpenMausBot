@@ -2,12 +2,13 @@ import { z, type ZodString } from "zod";
 import * as boat from "../boat.ts";
 import { boatHealth } from "../boat-health.ts";
 import type { ComputerControl } from "../computer-control.ts";
-import { isValidSshAlias, localVmMaxInstances, localVmMode, localVmResources, perBotLocalVmLimitProblem, type AppConfig } from "../config.ts";
+import { isValidSshAlias, localVmMaxInstances, localVmMode, localVmResources, type AppConfig } from "../config.ts";
 import {
   containerComputerAction,
   containerComputerExists,
   containerComputerScreenshot,
   containerComputerStatus,
+  localVmCreateRefusal,
   SHARED_LOCAL_VM_TARGET,
   setupCommands,
   type LocalVmTarget,
@@ -64,7 +65,7 @@ export interface ComputerRouteDeps {
   localVmTargetForStatus(botId: string, threadId?: string): LocalVmTarget;
   localVmPayload(target: LocalVmTarget, auth: RequestAuth): Promise<unknown>;
   localVmInventoryPayload(): Promise<unknown>;
-  existingPerBotLocalVmCount(runtime: Runtime): Promise<number>;
+  perBotLocalVmRoomProblem(runtime: Runtime, isCurrent: () => boolean): Promise<string | null>;
   teamComputersPayload(): Promise<unknown>;
   teamComputerInUse(computer: TeamComputerRecord): boolean;
   managedBoatOwners(): boat.ManagedBoatOwner[];
@@ -95,7 +96,7 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
     store, cfg, sessions, teamComputers, computerControl, controlLeaseIdSchema, boatLifecycleBusyBots,
     computerProviderConfigTransitions, localVmActiveThreads, localVmLifecycleBusy, localVmSeen, localVmImageBusy,
     localVmProvisionBusy, localVmModeChangeBusy, localVmOwnerBusy, localVmIdleMs, localVmLeaseFor, localVmIdleFor,
-    localVmTargetForBot, localVmTargetForStatus, localVmPayload, localVmInventoryPayload, existingPerBotLocalVmCount,
+    localVmTargetForBot, localVmTargetForStatus, localVmPayload, localVmInventoryPayload, perBotLocalVmRoomProblem,
     teamComputersPayload, teamComputerInUse, managedBoatOwners, providerTransitionMessage, botHasActiveTurn,
     localVmLeaseKey, botComputerControlSnapshot, computerPreviewBot, computerPreviewSurface,
     claimTeamComputerLifecycle, claimBotComputerLifecycle, claimBoatInventoryRequest, claimManagedBoatMutation,
@@ -366,6 +367,21 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
       if (!bot) return json(res, 404, { error: "no such bot" });
       return json(res, 200, await localVmPayload(localVmTargetForStatus(bot.id, bot.threadId), auth));
     }
+    // A viewer on the desktop's own noVNC address never crosses the desktop proxy, so its page reports that a person watches.
+    m = path.match(/^\/api\/(?:bots\/([\w-]+)\/)?local-computer\/watching$/);
+    if (m && method === "POST") {
+      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
+        return json(res, 415, { error: "content-type must be application/json" });
+      }
+      let target = SHARED_LOCAL_VM_TARGET;
+      if (m[1]) {
+        const bot = computerPreviewBot(m[1], url);
+        if (!bot) return json(res, 404, { error: "no such bot" });
+        target = localVmTargetForStatus(bot.id, bot.threadId);
+      }
+      localVmIdleFor(target).touch();
+      return json(res, 200, { ok: true });
+    }
     m = path.match(/^\/api\/bots\/([\w-]+)\/local-computer\/(run|start|stop|remove)$/);
     if (m && method === "POST") {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
@@ -400,7 +416,9 @@ export function createComputerRoutes(deps: ComputerRouteDeps): RouteHandler {
           const before = await containerComputerStatus(undefined, undefined, target);
           if (!before.runtime) return json(res, 409, { error: before.problem ?? "No container runtime is installed" });
           if (!(await containerComputerExists(before.runtime, target))) {
-            const limit = perBotLocalVmLimitProblem(cfg, await existingPerBotLocalVmCount(before.runtime));
+            const refusal = localVmCreateRefusal(before);
+            if (refusal) return json(res, 409, { error: refusal });
+            const limit = await perBotLocalVmRoomProblem(before.runtime, () => true);
             if (limit) return json(res, 409, { error: limit });
           }
         }

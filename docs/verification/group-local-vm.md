@@ -103,6 +103,17 @@ the server in that same disposable home. Auto recovers the prior VM once capacit
 is free, preserves its file, and neither probes nor provisions a bot that never
 had a VM. The occupied-cap case remains unprovisioned.
 
+A stopped or idle per-bot VM does not hold the cap against another bot. With the
+cap at one, a VM used in the last two minutes, or one whose bot keeps its
+desktop running, still refuses the second bot. Once it is stopped and unheld,
+the second bot's turn removes it, keeps its durable folder, and creates its own.
+The fixture then pauses a Settings Create while its reclaim holds the other
+desktop, after the reservation and before the removal. A person's take of that
+desktop gets a 409, and the removal and the create finish once the pause ends.
+Last, the fixture shortens the two minutes: a running VM whose bot keeps it
+running still refuses, and once that is off, the other bot's turn replaces the
+running, unheld VM and its durable folder stays.
+
 The pool regressions start two cold seats concurrently while one seat's
 inspection is blocked, then show a third turn waiting and reusing a released
 seat. They repeat with a full existing per-bot inventory: the per-bot cap

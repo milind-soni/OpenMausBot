@@ -16,7 +16,7 @@ registerHooks({
   load(url, context, nextLoad) {
     // Sign-in rescue: recorded in the state file, in order with the container actions, instead of running docker cp.
     if (url === profilesMock) return { format: 'module', shortCircuit: true, source: `
-      import { readFileSync } from 'node:fs';
+      import { readFileSync, writeFileSync } from 'node:fs';
       import { writeFileAtomic } from ${JSON.stringify(atomic)};
       const file = ${JSON.stringify(state)};
       export async function rescueFirefoxProfile(_runtime, target) {
@@ -27,6 +27,7 @@ registerHooks({
         return 'rescued';
       }
       export async function keepFirefoxProfileBeforeRemove(target, status, stop) {
+        while (JSON.parse(readFileSync(file, 'utf8')).holdRescue) { writeFileSync(file + '.rescue', target.key); await new Promise(r => setTimeout(r, 30)); }
         if (!status.runtime || status.container === 'missing' || !status.managed || status.imageMatches) return 'none';
         if (status.container === 'running') await stop();
         return rescueFirefoxProfile(status.runtime, target);
@@ -123,6 +124,11 @@ registerHooks({
     if (url.endsWith('/computer-idle.ts')) {
       return { ...result, source: `import { readFileSync as readVmIdle } from 'node:fs';\n` +
         String(result.source).replaceAll('checkedIdleMs(idleMs)', `(JSON.parse(readVmIdle(${JSON.stringify(state)}, 'utf8')).idleMs ?? checkedIdleMs(idleMs))`) };
+    }
+    if (url.endsWith('/local-vm-inventory.ts')) {
+      return { ...result, source: `import { readFileSync as readVmQuiet } from 'node:fs';\n` +
+        String(result.source).replace('now - lastActivityAt >= LOCAL_VM_REPLACEABLE_AFTER_MS',
+          `now - lastActivityAt >= (JSON.parse(readVmQuiet(${JSON.stringify(state)}, 'utf8')).replaceableAfterMs ?? LOCAL_VM_REPLACEABLE_AFTER_MS)`) };
     }
     if (url.endsWith('/local-vm-lease.ts')) {
       return { ...result, source: `import { readFileSync as readVmClock } from 'node:fs';\n` +

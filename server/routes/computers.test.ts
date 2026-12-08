@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../config.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { SHARED_LOCAL_VM_TARGET, type LocalVmTarget } from "../container-computer.ts";
 import type { BotRecord } from "../store.ts";
 import * as vps from "../vps-computer.ts";
 import { createComputerRoutes, type ComputerRouteDeps } from "./computers.ts";
@@ -92,5 +93,60 @@ describe("POST /api/computers/vps/:name/remove", () => {
 
     expect(removed.status).toBe(200);
     expect(remove).toHaveBeenCalledWith(cfg, [], CONTAINER, CONTAINER);
+  });
+});
+
+describe("POST local-computer/watching", () => {
+  function watchingFixture() {
+    const touched: string[] = [];
+    const deps = {
+      store: { bot: () => null, bots: [], sections: [] },
+      cfg: {} as AppConfig,
+      computerProviderConfigTransitions: new Set(),
+      managedBoatOwners: () => [],
+      teamComputers: { list: () => [] },
+      routines: () => null,
+      computerPreviewBot: (botId: string) => botId === "bot-1" ? { id: "bot-1", threadId: "thread-1" } as BotRecord : null,
+      localVmTargetForStatus: (botId: string, threadId?: string) => ({ key: `bot:${botId}:${threadId}` }) as LocalVmTarget,
+      localVmIdleFor: (target: LocalVmTarget) => ({ touch: () => touched.push(target.key), cancel: () => {} }),
+    } as unknown as ComputerRouteDeps;
+    const handler = createComputerRoutes(deps);
+    const post = async (path: string, contentType = "application/json") => {
+      const sent: Array<{ status: number; body: any }> = [];
+      const out = await handler({
+        req: { headers: { "content-type": contentType } } as unknown as IncomingMessage,
+        res: {} as ServerResponse,
+        url: new URL(`http://localhost${path}`),
+        path,
+        method: "POST",
+        auth: { kind: "loopback", scopes: ["admin"] } as RequestAuth,
+        json: ((_res: ServerResponse, status: number, response: unknown) => {
+          sent.push({ status, body: response });
+        }) as RouteContext["json"],
+        readBody: (async () => ({})) as RouteContext["readBody"],
+      });
+      expect(out).not.toBe(PASS);
+      return sent[0]!;
+    };
+    return { post, touched };
+  }
+
+  it("touches the idle timer of the desktop the bot's status reads", async () => {
+    const { post, touched } = watchingFixture();
+    expect((await post("/api/bots/bot-1/local-computer/watching")).status).toBe(200);
+    expect(touched).toEqual(["bot:bot-1:thread-1"]);
+  });
+
+  it("touches the shared desktop without a bot", async () => {
+    const { post, touched } = watchingFixture();
+    expect((await post("/api/local-computer/watching")).status).toBe(200);
+    expect(touched).toEqual([SHARED_LOCAL_VM_TARGET.key]);
+  });
+
+  it("refuses an unknown bot and a form post without touching anything", async () => {
+    const { post, touched } = watchingFixture();
+    expect((await post("/api/bots/ghost/local-computer/watching")).status).toBe(404);
+    expect((await post("/api/bots/bot-1/local-computer/watching", "text/plain")).status).toBe(415);
+    expect(touched).toEqual([]);
   });
 });
