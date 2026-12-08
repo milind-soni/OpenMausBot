@@ -122,6 +122,12 @@ export function allPlacesEnabled(config: FeatureFlagConfig | null | undefined): 
   return config?.features?.allPlaces === true;
 }
 
+/** The person's places hand work to each other (Settings shows how each server's links stand, and which places may run
+ * commands on which). Needs the one list too, which is what proves a server is theirs. */
+export function placesWorkTogetherEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return config?.features?.allPlaces === true && config.features.placesWorkTogether === true;
+}
+
 export function threadTabsEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.threadTabs === true;
 }
