@@ -7,7 +7,8 @@ const VERB = "打[开開]|開啟|核查|[检檢]查|查[询詢看找]?|[读讀]�
 
 /** A plan may address the person first ("小克，我先核对现有成员…") and says who does it or when ("我…", "这次…", "接下来…"). */
 const VOCATIVE = "(?:[^\\s，,。！？?：:]{1,6}[，,：:]\\s*)?";
-const PLAN_LEAD = new RegExp(`^${VOCATIVE}(?:(?:接下[来來]|下一步|然后|稍后|稍後|马上|馬上|这就|這次|这次|這輪|这轮|今天|现在|現在|先|再)(?:[，,]?\\s*(?:我|我们|我們|让我|讓我))?|(?:我|我们|我們|让我|讓我))`, "u");
+const SPEAKER = "(?:我|我们|我們|让我|讓我)";
+const PLAN_LEAD = new RegExp(`^${VOCATIVE}(?:(?:接下[来來]|下一步|這次|这次|這輪|这轮)(?:[，,]?\\s*${SPEAKER})?|(?:然后|稍后|稍後|马上|馬上|这就|今天|现在|現在|先|再)[，,]?\\s*${SPEAKER}|${SPEAKER})`, "u");
 const PLAN_ACTION = new RegExp(`^[^。！？?\\n]{0,60}?(${VERB})`, "u");
 const EXPLAINING = /(?:如何|怎麼|怎么|怎样|怎樣)/u;
 const CONDITIONAL = /(?:如果|假如|要是|若是|只要|一旦)/u;

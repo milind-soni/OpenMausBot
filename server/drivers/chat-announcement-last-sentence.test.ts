@@ -62,6 +62,14 @@ describe("announcesAction reads a report's last sentence", () => {
     ]) expect(announcesAction(text), text).toBe(false);
   });
 
+  it("leaves a sentence that only starts with a time word alone", () => {
+    for (const text of [
+      "这就是我检查的结果。",
+      "先前检查的实际结果如下。",
+      "先ほど設定を確認しました。",
+    ]) expect(announcesAction(text), text).toBe(false);
+  });
+
   it("keeps a question or an approval wait at one request", () => {
     for (const text of [
       "我在 Browser 标签页读取文档，需要你先确认授权。",
