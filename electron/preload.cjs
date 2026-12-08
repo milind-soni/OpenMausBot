@@ -407,10 +407,10 @@ const bridge = {
     }),
   },
   callActive: (active) => ipcRenderer.invoke("call:active", active === true).then(() => undefined),
-  teach: {
+  ...(process.platform === "darwin" ? { teach: {
     start: (botId) => ipcRenderer.invoke("teach:start", String(botId)),
     stop: () => ipcRenderer.invoke("teach:stop"),
-  },
+  } } : {}),
   onOpenAppSettings: (cb) => {
     appSettingsListeners.add(cb);
     queueMicrotask(() => {
