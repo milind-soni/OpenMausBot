@@ -106,7 +106,7 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
   const phase = mediaPhase(card, use(ChatBusyContext));
   const clip = isClip(card);
   const now = useNow(phase === "making" && clip, 1000);
-  const [viewing, setViewing] = useState(false);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
   const context = useMemo(() => ({ threadId, messageId: message.id }), [threadId, message.id]);
   const rows = useContext(ChatRowsContext);
   const besideChat = useMediaBesideChat();
@@ -124,8 +124,8 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
       <div style={{ aspectRatio: String(ratio) }} className={cn("relative flex items-center justify-center overflow-hidden", TILE_GROUND)}>
         {image && imageQueue ? (
           <AttachmentThumbnail key={image.src} image={image} eager
-            onPreview={(opener) => { if (!besideChat({ kind: "image", image: imageQueue.images[imageQueue.initialIndex] ?? image, images: imageQueue.images, initialIndex: imageQueue.initialIndex, message: context }, opener)) setViewing(true); }}
-            onFull={(opener) => { if (!besideChat({ kind: "image", image: imageQueue.images[imageQueue.initialIndex] ?? image, images: imageQueue.images, initialIndex: imageQueue.initialIndex, message: context }, opener, true)) setViewing(true); }}
+            onPreview={(opener) => { if (!besideChat({ kind: "image", image: imageQueue.images[imageQueue.initialIndex] ?? image, images: imageQueue.images, initialIndex: imageQueue.initialIndex, message: context }, opener)) setDialogQueue(imageQueue); }}
+            onFull={(opener) => { if (!besideChat({ kind: "image", image: imageQueue.images[imageQueue.initialIndex] ?? image, images: imageQueue.images, initialIndex: imageQueue.initialIndex, message: context }, opener, true)) setDialogQueue(imageQueue); }}
             className="absolute inset-0 size-full rounded-none border-0 bg-transparent" />
         ) : file ? (
           <ClipPlayer clip={file} message={context} />
@@ -168,7 +168,7 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
         )}
         {file && !image && <DownloadClip clip={file} message={context} />}
       </figcaption>
-      {viewing && image && imageQueue && <AttachmentPreviewDialog image={imageQueue.images[imageQueue.initialIndex] ?? image} images={imageQueue.images} initialIndex={imageQueue.initialIndex} onClose={() => setViewing(false)} />}
+      {dialogQueue && image && <AttachmentPreviewDialog image={dialogQueue.images[dialogQueue.initialIndex] ?? image} images={dialogQueue.images} initialIndex={dialogQueue.initialIndex} onClose={() => setDialogQueue(null)} />}
     </figure>
   );
 }
@@ -185,7 +185,7 @@ const THUMB = "relative flex size-14 shrink-0 items-center justify-center overfl
 /** The working files a bot saved for a bigger production, small and in one row, so they never crowd out the chat. */
 export function WorkingFileStrip({ messages, threadId }: { messages: readonly Row[]; threadId?: string }) {
   const botWorking = use(ChatBusyContext);
-  const [viewing, setViewing] = useState<{ id: string; image: PreviewImage } | null>(null);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
   const besideChat = useMediaBesideChat();
   const transcriptQueue = useTranscriptImageQueue();
   const files = messages.map((message) => {
@@ -207,7 +207,7 @@ export function WorkingFileStrip({ messages, threadId }: { messages: readonly Ro
     const queue = queueFor(id, image);
     const message = threadId === undefined ? undefined : { threadId, messageId: id };
     if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? image, images: queue.images, initialIndex: queue.initialIndex, message }, opener, full)) {
-      setViewing({ id, image });
+      setDialogQueue(queue);
     }
   };
   const made = files.filter((file) => file.phase === "done").length;
@@ -239,10 +239,7 @@ export function WorkingFileStrip({ messages, threadId }: { messages: readonly Ro
       <p role="status" className="px-1 text-[12px] leading-4 text-ink-tertiary tabular-nums">
         {[making ? t("media.workingFilesMaking", { made, count: files.length }) : count, lost > 0 && t("media.workingFilesLost", { count: lost })].filter(Boolean).join(" · ")}
       </p>
-      {viewing && (() => {
-        const queue = queueFor(viewing.id, viewing.image);
-        return <AttachmentPreviewDialog image={queue.images[queue.initialIndex] ?? viewing.image} images={queue.images} initialIndex={queue.initialIndex} onClose={() => setViewing(null)} />;
-      })()}
+      {dialogQueue && <AttachmentPreviewDialog image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!} images={dialogQueue.images} initialIndex={dialogQueue.initialIndex} onClose={() => setDialogQueue(null)} />}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { fromMarkdown, type Options as MarkdownParseOptions } from "mdast-util-from-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 
 import { splitTranscriptCitations } from "@/lib/citations";
 import { splitTranscriptAttachments } from "@/lib/composer-attachments";
@@ -22,32 +23,36 @@ import {
 import { localFilePath } from "./ChatMarkdown";
 import { screenFramePreview } from "./ScreenFrame";
 import {
+  normalizeExternalImageUrl,
   TranscriptImageQueueContext,
   type TranscriptImageEntry,
   type TranscriptImageQueueContextValue,
 } from "./image-preview-queue-context";
 
-const gfmParseData: {
-  extensions?: MarkdownParseOptions["extensions"];
+const parseData: {
+  micromarkExtensions?: MarkdownParseOptions["extensions"];
   fromMarkdownExtensions?: MarkdownParseOptions["mdastExtensions"];
 } = {};
-remarkGfm.call({ data: () => gfmParseData }, { singleTilde: false });
+remarkGfm.call({ data: () => parseData }, { singleTilde: false });
+remarkMath.call({ data: () => parseData });
 
 const MARKDOWN_PARSE_OPTIONS: MarkdownParseOptions = {
-  extensions: gfmParseData.extensions,
-  mdastExtensions: [...(gfmParseData.fromMarkdownExtensions ?? []), windowsPathDestinations],
+  extensions: parseData.micromarkExtensions,
+  mdastExtensions: [...(parseData.fromMarkdownExtensions ?? []), windowsPathDestinations],
 };
 
 interface MdastNode {
   type?: string;
   url?: string;
+  identifier?: string;
   alt?: string | null;
   position?: { start?: { offset?: number } };
   children?: MdastNode[];
 }
 
 export function externalApprovalKey(url: string, messageId?: string): string {
-  return messageId ? `${messageId}\u0000${url}` : url;
+  const normalized = normalizeExternalImageUrl(url);
+  return messageId ? `${messageId}\u0000${normalized}` : normalized;
 }
 
 function appendAttachmentImages(
@@ -89,21 +94,49 @@ function appendMarkdownImages(
   } catch {
     return;
   }
+  const definitions = new Map<string, string>();
+  const collectDefinitions = (node: MdastNode) => {
+    if (node.type === "definition" && typeof node.identifier === "string" && typeof node.url === "string") {
+      const id = node.identifier.trim().toLowerCase();
+      if (!definitions.has(id)) definitions.set(id, node.url);
+    }
+    if (node.children) {
+      for (const child of node.children) collectDefinitions(child);
+    }
+  };
+  collectDefinitions(tree);
+
   let ordinal = 0;
+  const resolveUrl = (node: MdastNode): string | undefined => {
+    if (node.type === "image" && typeof node.url === "string" && node.url) return node.url;
+    if (node.type === "imageReference" && typeof node.identifier === "string") {
+      return definitions.get(node.identifier.trim().toLowerCase());
+    }
+    return undefined;
+  };
   const visit = (node: MdastNode, parentLinkUrl?: string) => {
-    if (node.type === "link" && node.children?.length === 1 && node.children[0]?.type === "image") {
-      visit(node.children[0], typeof node.url === "string" ? node.url : parentLinkUrl);
+    if (
+      (node.type === "link" || node.type === "linkReference") &&
+      node.children?.length === 1 &&
+      (node.children[0]?.type === "image" || node.children[0]?.type === "imageReference")
+    ) {
+      const linkUrl = node.type === "link"
+        ? (typeof node.url === "string" ? node.url : undefined)
+        : (typeof node.identifier === "string" ? definitions.get(node.identifier.trim().toLowerCase()) : undefined);
+      visit(node.children[0], linkUrl ?? parentLinkUrl);
       return;
     }
-    if (node.type === "image" && typeof node.url === "string" && node.url) {
-      const url = node.url;
+    const rawUrl = resolveUrl(node);
+    if (rawUrl) {
       const offset = node.position?.start?.offset;
-      const filePath = localFilePath(url) ?? undefined;
-      const name = markdownImageName(url, typeof node.alt === "string" ? node.alt : undefined);
-      const openUrl = markdownImageOpenUrl(parentLinkUrl ?? url);
+      const filePath = localFilePath(rawUrl) ?? undefined;
+      const altText = typeof node.alt === "string" ? node.alt : undefined;
+      const openUrl = markdownImageOpenUrl(parentLinkUrl ?? rawUrl);
       let image: PreviewImage | null = null;
+      let storedSourceUrl = rawUrl;
       if (filePath) {
         if (allowLocal && typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0) {
+          const name = markdownImageName(rawUrl, altText);
           const src = messageImagePreviewUrl({ threadId, messageId }, offset);
           image = {
             src,
@@ -113,12 +146,21 @@ function appendMarkdownImages(
             downloadName: canonicalDownloadFilename({ fallback: name, source: filePath }),
           };
         }
-      } else if (isExternalImageSource(url)) {
-        if (approvedExternal && (approvedExternal.has(url) || approvedExternal.has(externalApprovalKey(url, messageId)))) {
-          image = { src: url, name, openUrl };
+      } else if (isExternalImageSource(rawUrl)) {
+        const normalizedUrl = normalizeExternalImageUrl(rawUrl);
+        if (
+          approvedExternal &&
+          (approvedExternal.has(normalizedUrl) ||
+            approvedExternal.has(rawUrl) ||
+            approvedExternal.has(externalApprovalKey(normalizedUrl, messageId)))
+        ) {
+          const name = markdownImageName(normalizedUrl, altText);
+          image = { src: normalizedUrl, name, openUrl };
+          storedSourceUrl = normalizedUrl;
         }
-      } else if (/^data:image\//i.test(url)) {
-        image = { src: url, name, openUrl };
+      } else if (/^data:image\//i.test(rawUrl)) {
+        const name = markdownImageName(rawUrl, altText);
+        image = { src: rawUrl, name, openUrl };
       }
       if (image) {
         const suffix = offset !== undefined ? String(offset) : `ord:${ordinal}`;
@@ -128,7 +170,7 @@ function appendMarkdownImages(
           messageId,
           kind: "md",
           matchKey: offset === undefined ? "" : String(offset),
-          sourceUrl: url,
+          sourceUrl: storedSourceUrl,
           image,
         });
       }
@@ -188,13 +230,11 @@ export function collectTranscriptImages(
     const rawText = m.text ?? "";
     const isUser = m.role === "user" && !m.from && !m.peerAsk && !m.roomRequest;
     if (isUser) {
+      // User bubbles render text through ThreadRefText rather than ChatMarkdown, so only actual attachments are previewable.
       const cited = rawText ? splitTranscriptCitations(rawText) : null;
       const attached = splitTranscriptAttachments(cited?.display ?? rawText);
       if (attached.images.length > 0) {
         appendAttachmentImages(entries, m.id, attached.images);
-      }
-      if (attached.display) {
-        appendMarkdownImages(entries, attached.display, threadId, m.id, approvedExternal, true);
       }
       continue;
     }

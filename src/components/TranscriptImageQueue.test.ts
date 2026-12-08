@@ -120,7 +120,8 @@ const uuidPath = (idx: number) =>
 
 describe("collectTranscriptImages", () => {
   it("collects previewable images in reading order across all transcript sources and skips non-images and unapproved external URLs", () => {
-    const extUrl = "https://cdn.example.com/chart.png";
+    const extUrl = "https://cdn.example.com/a b.png";
+    const normalizedExtUrl = "https://cdn.example.com/a%20b.png";
     const messages: Message[] = [
       textMsg({
         id: "u1",
@@ -128,8 +129,7 @@ describe("collectTranscriptImages", () => {
         text: [
           `<attached-image path="${PHOTO_A}" name="Photo.png" />`,
           '<attached-image path="/tmp/unscoped.png" name="Unscoped.png" />',
-          "![sketch](/Users/me/sketch.png)",
-          "[![linked](/Users/me/linked.png)](https://example.com/details)",
+          "Plain user text ![sketch](/Users/me/sketch.png) must not become an image entry.",
         ].join("\n"),
       }),
       {
@@ -145,8 +145,15 @@ describe("collectTranscriptImages", () => {
         text: [
           "Here is a Windows screenshot:",
           "![win](C:\\Users\\me\\win-shot.png)",
-          "![external](https://cdn.example.com/chart.png)",
+          "[![linked](/Users/me/linked.png)](https://example.com/details)",
+          "![ref chart][pic]",
+          "$$",
+          "![in-math](/Users/me/in-math.png)",
+          "$$",
+          `![external](<${extUrl}>)`,
           "![inline](data:image/png;base64,AAA=)",
+          "",
+          "[pic]: /Users/me/ref.png",
         ].join("\n"),
         attachments: [
           { kind: "image", path: "/store/bot-attach.png", mime: "image/png" },
@@ -216,10 +223,10 @@ describe("collectTranscriptImages", () => {
     const unapproved = collectTranscriptImages("thread/one", messages);
     expect(unapproved.map((entry) => entry.key)).toEqual([
       `attach:u1:${PHOTO_A}`,
-      "md:u1:0",
-      "md:u1:33",
-      "md:b1:30",
-      "md:b1:110",
+      expect.stringMatching(/^md:b1:\d+$/),
+      expect.stringMatching(/^md:b1:\d+$/),
+      expect.stringMatching(/^md:b1:\d+$/),
+      expect.stringMatching(/^md:b1:\d+$/),
       "attach:b1:/store/bot-attach.png",
       "media:m-done",
       "media:m-strip-1",
@@ -227,25 +234,28 @@ describe("collectTranscriptImages", () => {
       "attach:handoff-1:/store/handoff.png",
     ]);
     expect(unapproved[2]?.image.openUrl).toBe("https://example.com/details");
+    expect(unapproved[3]?.sourceUrl).toBe("/Users/me/ref.png");
     expect(unapproved[7]?.image.name).toBe("board/panel-1.png");
-    expect(unapproved.some((entry) => entry.image.src === extUrl)).toBe(false);
+    expect(unapproved.some((entry) => entry.image.src === normalizedExtUrl)).toBe(false);
+    expect(unapproved.some((entry) => entry.messageId === "u1" && entry.kind === "md")).toBe(false);
 
+    // Approving the percent-encoded rendered URL collects the raw destination containing spaces.
     const approved = collectTranscriptImages(
       "thread/one",
       messages,
-      new Set([externalApprovalKey(extUrl, "b1")]),
+      new Set([externalApprovalKey(normalizedExtUrl, "b1")]),
     );
-    expect(approved.some((entry) => entry.image.src === extUrl)).toBe(true);
+    expect(approved.some((entry) => entry.image.src === normalizedExtUrl)).toBe(true);
     expect(approved).toHaveLength(unapproved.length + 1);
   });
 
-  it("disambiguates identical image URLs across different messages and resolves split-block markdown fallbacks", () => {
+  it("disambiguates identical image URLs across different messages and resolves split-block offset collisions", () => {
     const messages: Message[] = [
       textMsg({ id: "m1", role: "user", text: `<attached-image path="${SAME_PHOTO}" name="one.png" />` }),
       textMsg({
         id: "m2",
         role: "bot",
-        text: "Table before image\n\n![chart](/Users/me/chart.png)",
+        text: "![first](/Users/me/first.png)\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n![chart](/Users/me/chart.png)",
         attachments: [{ kind: "image", path: SAME_PHOTO, mime: "image/png" }],
       }),
     ];
@@ -256,10 +266,11 @@ describe("collectTranscriptImages", () => {
       messageId: "m2",
       kind: "attach",
       matchKey: SAME_PHOTO,
-      image: entries[2]!.image,
+      image: entries[3]!.image,
     });
-    expect(secondAttach.initialIndex).toBe(2);
+    expect(secondAttach.initialIndex).toBe(3);
 
+    // Second block starts at local offset 0, colliding with first image's offset 0 unless sourceUrl is validated.
     const blockShiftedMd = resolvePreviewQueue(queue, {
       messageId: "m2",
       kind: "md",
@@ -267,7 +278,8 @@ describe("collectTranscriptImages", () => {
       sourceUrl: "/Users/me/chart.png",
       image: { src: "/api/threads/t1/messages/m2/image?offset=0", name: "chart.png" },
     });
-    expect(blockShiftedMd.initialIndex).toBe(1);
+    expect(blockShiftedMd.initialIndex).toBe(2);
+    expect(blockShiftedMd.images[blockShiftedMd.initialIndex]?.name).toBe("chart");
   });
 });
 
@@ -496,8 +508,65 @@ describe("TranscriptImageQueueProvider integration", () => {
         onClose: () => {},
       }),
     );
-    const paneDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
-    expect(paneDialog.textContent).toContain("2 of 2");
-    expect(paneDialog.textContent).toContain("second.png");
+    const paneDialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(paneDialog().textContent).toContain("2 of 2");
+    expect(paneDialog().textContent).toContain("second.png");
+
+    // Stepping inside MediaPaneContent works, and a fresh open request resets back to requested initialIndex.
+    await act(async () => {
+      root!.render(
+        createElement(MediaPaneContent, {
+          item: {
+            kind: "image",
+            image: duplicateImages[0]!,
+            images: duplicateImages,
+            initialIndex: 0,
+          },
+          docked: false,
+          canDock: false,
+          onClose: () => {},
+        }),
+      );
+    });
+    expect(paneDialog().textContent).toContain("1 of 2");
+    expect(paneDialog().textContent).toContain("first.png");
+  });
+
+  it("keeps the currently viewed image stable if earlier messages add images while the dialog is open", async () => {
+    const screenMsg: Message = { id: "s1", role: "bot", kind: "screen", hasImage: true, at: 2 } as Message;
+    const earlierMaking: Message = {
+      id: "m0",
+      role: "bot",
+      kind: "text",
+      at: 1,
+      media: { tool: "generate_image", prompt: "Early", status: "making" },
+    } as Message;
+    const earlierDone: Message = {
+      ...earlierMaking,
+      media: { tool: "generate_image", prompt: "Early", status: "done", model: "gpt-image-2" },
+      attachments: [{ kind: "image", path: "/store/early.png", mime: "image/png" }],
+    } as Message;
+
+    function LiveWrapper() {
+      const [msgs, setMsgs] = useState<Message[]>([earlierMaking, screenMsg]);
+      return createElement(
+        TranscriptImageQueueProvider,
+        { threadId: "t-live", messages: msgs },
+        createElement("button", { type: "button", "data-complete": "1", onClick: () => setMsgs([earlierDone, screenMsg]) }, "Complete"),
+        createElement(ScreenFrame, { threadId: "t-live", message: screenMsg }),
+      );
+    }
+
+    const container = await renderTree(createElement(LiveWrapper));
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(`button[aria-label="Preview Bot's screen"]`)!.click();
+    });
+    const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog().textContent).toContain("Bot's screen");
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[data-complete="1"]')!.click();
+    });
+    expect(dialog().textContent).toContain("Bot's screen");
   });
 });

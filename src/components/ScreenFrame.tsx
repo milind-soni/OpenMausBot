@@ -18,7 +18,7 @@ export function screenFramePreview(message: MessageAttachmentContext, mime = "im
 }
 
 export function ScreenFrame({ threadId, message }: { threadId: string; message: Message }) {
-  const [open, setOpen] = useState(false);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
   const transcriptQueue = useTranscriptImageQueue();
   if (!message.hasImage && !message.png) return null;
   const image = screenFramePreview({ threadId, messageId: message.id }, message.mime);
@@ -32,7 +32,7 @@ export function ScreenFrame({ threadId, message }: { threadId: string; message: 
     <div className="flex justify-start">
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => setDialogQueue(queue)}
         aria-label={t("attach.previewAria", { name: image.name })}
         className="group/image relative w-fit max-w-[min(var(--chat-bubble-max),var(--chat-bubble-pct))] overflow-hidden rounded-2xl border border-hairline/40 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
@@ -48,7 +48,7 @@ export function ScreenFrame({ threadId, message }: { threadId: string; message: 
           <ZoomIn size={13} />
         </span>
       </button>
-      {open && <LazyAttachmentPreviewDialog image={queue.images[queue.initialIndex] ?? image} images={queue.images} initialIndex={queue.initialIndex} onClose={() => setOpen(false)} />}
+      {dialogQueue && <LazyAttachmentPreviewDialog image={dialogQueue.images[dialogQueue.initialIndex] ?? image} images={dialogQueue.images} initialIndex={dialogQueue.initialIndex} onClose={() => setDialogQueue(null)} />}
     </div>
   );
 }

@@ -9,7 +9,7 @@ export interface TranscriptImageEntry {
   kind: "attach" | "md" | "media" | "screen";
   /** Match identifier inside the message (attachment identity, markdown sourceOffset, or messageId). */
   matchKey: string;
-  /** Original markdown source URL (for external image matching and table-split fallback matching). */
+  /** Normalized markdown source URL (for external image matching and table-split fallback matching). */
   sourceUrl?: string;
   image: PreviewImage;
 }
@@ -36,6 +36,24 @@ export function useTranscriptImageQueue(): TranscriptImageQueueContextValue | nu
   return useContext(TranscriptImageQueueContext);
 }
 
+/** Normalize an external HTTP(S) URL so raw markdown destinations match browser-encoded `img.src`. */
+export function normalizeExternalImageUrl(url: string): string {
+  if (!/^https?:\/\//i.test(url)) return url;
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+}
+
+function compatibleMarkdownSource(entry: TranscriptImageEntry, request: PreviewQueueRequest): boolean {
+  if (entry.kind !== "md") return true;
+  if (request.sourceUrl === undefined || entry.sourceUrl === undefined) return true;
+  const reqNorm = normalizeExternalImageUrl(request.sourceUrl);
+  const entryNorm = normalizeExternalImageUrl(entry.sourceUrl);
+  return entryNorm === reqNorm || entry.image.src === request.image.src;
+}
+
 /** Resolve the ordered thread preview list and starting index for an image clicked in a transcript entry point. */
 export function resolvePreviewQueue(
   queue: TranscriptImageQueueContextValue | null,
@@ -48,14 +66,16 @@ export function resolvePreviewQueue(
         (entry) =>
           entry.messageId === request.messageId &&
           entry.kind === request.kind &&
-          entry.matchKey === request.matchKey,
+          entry.matchKey === request.matchKey &&
+          (request.kind !== "md" || compatibleMarkdownSource(entry, request)),
       );
       if (idx < 0 && request.kind === "md") {
+        const reqNorm = request.sourceUrl !== undefined ? normalizeExternalImageUrl(request.sourceUrl) : undefined;
         idx = queue.entries.findIndex(
           (entry) =>
             entry.messageId === request.messageId &&
             entry.kind === "md" &&
-            ((request.sourceUrl !== undefined && entry.sourceUrl === request.sourceUrl) ||
+            ((reqNorm !== undefined && entry.sourceUrl !== undefined && normalizeExternalImageUrl(entry.sourceUrl) === reqNorm) ||
               entry.image.src === request.image.src),
         );
       }

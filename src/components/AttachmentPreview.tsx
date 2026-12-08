@@ -578,7 +578,7 @@ export function AttachedImageGallery({
     const image = previewImage(path, name);
     return image ? [image] : [];
   }), [paths]);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
   const besideChat = useMediaBesideChat();
   const transcriptQueue = useTranscriptImageQueue();
   if (images.length === 0) return null;
@@ -594,7 +594,7 @@ export function AttachedImageGallery({
   const open = (index: number, opener: HTMLElement, full = false) => {
     const queue = queueFor(index);
     if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? images[index], images: queue.images, initialIndex: queue.initialIndex }, opener, full)) {
-      setSelectedIndex(index);
+      setDialogQueue(queue);
     }
   };
   return (
@@ -604,17 +604,14 @@ export function AttachedImageGallery({
           <AttachmentThumbnail key={`${image.src}:${index}`} image={image} onPreview={(opener) => open(index, opener)} onFull={(opener) => open(index, opener, true)} eager={eager} />
         ))}
       </div>
-      {selectedIndex !== null && images[selectedIndex] && (() => {
-        const queue = queueFor(selectedIndex);
-        return (
-          <LazyAttachmentPreviewDialog
-            image={queue.images[queue.initialIndex] ?? images[selectedIndex]}
-            images={queue.images}
-            initialIndex={queue.initialIndex}
-            onClose={() => setSelectedIndex(null)}
-          />
-        );
-      })()}
+      {dialogQueue && dialogQueue.images.length > 0 && (
+        <LazyAttachmentPreviewDialog
+          image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!}
+          images={dialogQueue.images}
+          initialIndex={dialogQueue.initialIndex}
+          onClose={() => setDialogQueue(null)}
+        />
+      )}
     </>
   );
 }
@@ -636,7 +633,7 @@ export function MarkdownImagePreview({
   filePath?: string;
   sourceOffset?: number;
 }) {
-  const [open, setOpen] = useState(false);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
   const besideChat = useMediaBesideChat();
   const transcriptQueue = useTranscriptImageQueue();
   const containerRef = useRef<HTMLSpanElement>(null);
@@ -652,7 +649,12 @@ export function MarkdownImagePreview({
   const localImageKey = localMessageImage ? `${threadId}\u0000${messageId}\u0000${localSourceOffset}` : null;
   const [visibleLocalImageKey, setVisibleLocalImageKey] = useState<string | null>(null);
   const external = !filePath && isExternalImageSource(src);
+  const [prevThreadId, setPrevThreadId] = useState(threadId);
   const [approvedExternalSource, setApprovedExternalSource] = useState<string | null>(null);
+  if (prevThreadId !== threadId) {
+    setPrevThreadId(threadId);
+    if (approvedExternalSource !== null) setApprovedExternalSource(null);
+  }
 
   useEffect(() => {
     if (!localImageKey) return;
@@ -671,7 +673,7 @@ export function MarkdownImagePreview({
     return () => observer.disconnect();
   }, [localImageKey]);
 
-  const shouldLoadLocalImage = localMessageImage && (visibleLocalImageKey === localImageKey || open);
+  const shouldLoadLocalImage = localMessageImage && (visibleLocalImageKey === localImageKey || Boolean(dialogQueue));
   const externalAllowed = !external || approvedExternalSource === src || Boolean(transcriptQueue?.isExternalApproved(src, effectiveMessageId));
   const externalHost = external && !externalAllowed ? externalImageHost(src) : null;
   const visibleSource = externalAllowed
@@ -713,7 +715,7 @@ export function MarkdownImagePreview({
             <ImageOff size={17} /> {t("attach.oldImage")}
           </span>
         ) : visibleSource ? (
-          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener)) setOpen(true); }} onFull={(opener) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener, true)) setOpen(true); }} className="max-h-96" eager explainRefusal={localMessageImage} />
+          <AttachmentThumbnail key={image.src} image={image} onPreview={(opener) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener)) setDialogQueue(q); }} onFull={(opener) => { const q = queue(); if (!besideChat({ kind: "image", image: q.images[q.initialIndex] ?? image, images: q.images, initialIndex: q.initialIndex, message }, opener, true)) setDialogQueue(q); }} className="max-h-96" eager explainRefusal={localMessageImage} />
         ) : (
           <ImageLoading name={name} className="aspect-[4/3] max-h-96 rounded-xl border border-hairline/40 bg-inset" />
         )}
@@ -723,10 +725,14 @@ export function MarkdownImagePreview({
           </a>
         )}
       </span>
-      {open && visibleSource && (() => {
-        const q = queue();
-        return <LazyAttachmentPreviewDialog image={q.images[q.initialIndex] ?? image} images={q.images} initialIndex={q.initialIndex} onClose={() => setOpen(false)} />;
-      })()}
+      {dialogQueue && visibleSource && (
+        <LazyAttachmentPreviewDialog
+          image={dialogQueue.images[dialogQueue.initialIndex] ?? image}
+          images={dialogQueue.images}
+          initialIndex={dialogQueue.initialIndex}
+          onClose={() => setDialogQueue(null)}
+        />
+      )}
     </>
   );
 }

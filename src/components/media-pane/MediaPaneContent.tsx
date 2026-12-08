@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { canCopyImage, copyImage } from "@/lib/copy-image";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { t } from "@/lib/i18n";
-import { canonicalDownloadFilename, wrappedImageIndex } from "../AttachmentPreview";
+import { canonicalDownloadFilename, wrappedImageIndex, type PreviewImage } from "../AttachmentPreview";
 import { captureStill, hostVideo, useVideoEntry, videoHostConnected } from "./media-element";
 import { mediaKey, type MediaPaneItem } from "./media-item";
 import { registerMediaSurface, useMediaSurfaces, type MediaController, type MediaSurface } from "./media-surface";
@@ -94,13 +94,19 @@ export function MediaPaneContent({
   const [ownFull, setOwnFull] = useState(startFull || !docked);
   const full = fullProp ?? ownFull;
   const images = opened.kind === "image" && opened.images && opened.images.length > 1 ? opened.images : null;
-  const [index, setIndex] = useState(() => {
-    if (!images || opened.kind !== "image") return 0;
-    if (typeof opened.initialIndex === "number" && Number.isInteger(opened.initialIndex)) {
-      return Math.min(Math.max(opened.initialIndex, 0), images.length - 1);
+  const indexFor = (target: MediaPaneItem, list: readonly PreviewImage[] | null) => {
+    if (!list || target.kind !== "image") return 0;
+    if (typeof target.initialIndex === "number" && Number.isInteger(target.initialIndex)) {
+      return Math.min(Math.max(target.initialIndex, 0), list.length - 1);
     }
-    return Math.max(0, images.findIndex((image) => image.src === opened.image.src));
-  });
+    return Math.max(0, list.findIndex((image) => image.src === target.image.src));
+  };
+  const [prevOpened, setPrevOpened] = useState(opened);
+  const [index, setIndex] = useState(() => indexFor(opened, images));
+  if (prevOpened !== opened) {
+    setPrevOpened(opened);
+    setIndex(indexFor(opened, images));
+  }
   const activeIndex = images ? Math.min(Math.max(index, 0), images.length - 1) : 0;
   const item: MediaPaneItem = useMemo(
     () => images && opened.kind === "image" ? { ...opened, image: images[activeIndex] ?? opened.image } : opened,

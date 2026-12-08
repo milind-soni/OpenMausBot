@@ -554,7 +554,7 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   className?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [selected, setSelected] = useState<{ image: PreviewImage; key: string } | null>(null);
+  const [dialogQueue, setDialogQueue] = useState<{ images: PreviewImage[]; initialIndex: number } | null>(null);
   const items = useMemo(() => {
     const seen = new Set<string>();
     const result: GalleryItem[] = [];
@@ -602,20 +602,17 @@ export function AttachmentGallery({ images = [], files = [], originals, message,
   const openImage = (image: PreviewImage, key: string, opener: HTMLElement, full = false) => {
     const queue = queueFor(image, key);
     if (!besideChat({ kind: "image", image: queue.images[queue.initialIndex] ?? image, images: queue.images, initialIndex: queue.initialIndex, message }, opener, full)) {
-      setSelected({ image, key });
+      setDialogQueue(queue);
     }
   };
-  const dialog = selected && previews.some((image) => image.src === selected.image.src) && (() => {
-    const queue = queueFor(selected.image, selected.key);
-    return (
-      <LazyAttachmentPreviewDialog
-        image={queue.images[queue.initialIndex] ?? selected.image}
-        images={queue.images}
-        initialIndex={queue.initialIndex}
-        onClose={() => setSelected(null)}
-      />
-    );
-  })();
+  const dialog = dialogQueue && dialogQueue.images.length > 0 && (
+    <LazyAttachmentPreviewDialog
+      image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!}
+      images={dialogQueue.images}
+      initialIndex={dialogQueue.initialIndex}
+      onClose={() => setDialogQueue(null)}
+    />
+  );
 
   if (beneath) {
     const thumbs = shown.filter((item) => item.kind === "image");
