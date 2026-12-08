@@ -133,9 +133,9 @@ describe("a row's slot", () => {
     vi.unstubAllGlobals();
   });
 
-  function Row({ id, pool, auto, onState, evict }: { id: string; pool: AppPool; auto: boolean; onState(live: boolean, open: () => void): void; evict(): Promise<void> }) {
+  function Row({ id, pool, auto, onState, evict, scrollerMarginPx }: { id: string; pool: AppPool; auto: boolean; onState(live: boolean, open: () => void): void; evict(): Promise<void>; scrollerMarginPx?: number }) {
     const target = useRef<HTMLDivElement | null>(null);
-    const slot = useAppPoolSlot({ key: id, target, auto, evict, pool });
+    const slot = useAppPoolSlot({ key: id, target, auto, evict, pool, ...(scrollerMarginPx === undefined ? {} : { scrollerMarginPx }) });
     onState(slot.live, slot.open);
     return createElement("div", { ref: target, "data-row": id });
   }
@@ -166,6 +166,42 @@ describe("a row's slot", () => {
     expect(evicted).toEqual(["r1"]);
     expect(states).toEqual({ r1: false, r2: true, r3: true });
     expect(pool.live().sort()).toEqual(["r2", "r3"]);
+  });
+
+  it("a page in the reply watches the transcript's scroller, a screen ahead, so the scroller cannot clip its margin away", () => {
+    const pool = createAppPool({ limit: 8 });
+    const scroller = document.createElement("div");
+    scroller.className = "glass-scroller";
+    host.appendChild(scroller);
+    const inner = createRoot(scroller);
+    act(() => inner.render(createElement(Row, { id: "fit", pool, auto: true, onState: () => {}, evict: async () => {}, scrollerMarginPx: 900 })));
+    expect(observers.at(-2)!.options).toEqual({ root: scroller, rootMargin: "900px 0px" });
+    expect(observers.at(-1)!.options).toEqual({ root: scroller });
+    act(() => inner.unmount());
+  });
+
+  it("drawn a screen ahead, a page out of view is the first the pool gives up, before one the person can see", async () => {
+    const pool = createAppPool({ limit: 2 });
+    const scroller = document.createElement("div");
+    scroller.className = "glass-scroller";
+    host.appendChild(scroller);
+    const inner = createRoot(scroller);
+    const evicted: string[] = [];
+    const fitRow = (id: string) => createElement(Row, { key: id, id, pool, auto: true, onState: () => {}, evict: async () => { evicted.push(id); }, scrollerMarginPx: 900 });
+    act(() => inner.render(createElement("div", null, [fitRow("seen"), fitRow("ahead"), fitRow("next")])));
+    // Observers in pairs per row: [ahead band, view].
+    const band = (row: number) => 2 * row, view = (row: number) => 2 * row + 1;
+    await intersect(view(0), true);
+    await intersect(band(0), true);
+    await intersect(band(1), true);
+    await intersect(view(1), false);
+    // Both are drawn; "seen" came first, but it is in view and "ahead" is not.
+    expect(pool.live().sort()).toEqual(["ahead", "seen"]);
+    await intersect(band(2), true);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(evicted).toEqual(["ahead"]);
+    expect(pool.live().sort()).toEqual(["next", "seen"]);
+    act(() => inner.unmount());
   });
 
   it("an older row waits for Open app", async () => {

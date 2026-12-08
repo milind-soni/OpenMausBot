@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_SAMPLES, MCP_APP_SAMPLES } from "../../../shared/app-samples";
 import { botHtmlDocument, mcpAppDocument, ROOM_CAN } from "../../../shared/app-frame/document";
 import { APP_SELECTION_CHARS } from "../../../shared/app-frame/helper";
-import { APP_FRAME_SANDBOX, createAppIframe, mountAppFrame, trackAppEngagement, type AppFrameAdapter } from "./app-frame-host";
+import { APP_FRAME_SANDBOX, createAppIframe, mountAppFrame, readPageGesture, trackAppEngagement, type AppFrameAdapter } from "./app-frame-host";
 
 const doc = botHtmlDocument({ messageId: "m1", rev: 0, html: APP_SAMPLES.counter!.html });
 
@@ -391,6 +391,27 @@ describe("engagement", () => {
     engagement.dispose();
   });
 
+  it("counts a finger that came down on the frame, or at its edge, on a touch screen with no pointer moving first", async () => {
+    const { iframe, engagement } = setup();
+    vi.spyOn(iframe, "getBoundingClientRect").mockReturnValue({ left: 100, top: 200, right: 700, bottom: 400, width: 600, height: 200, x: 100, y: 200, toJSON() {} } as DOMRect);
+    // a touch at the frame's edge, then focus going in: the person's
+    document.dispatchEvent(Object.assign(new Event("pointerdown", { bubbles: true }), { clientX: 300, clientY: 199 }));
+    iframe.focus();
+    window.dispatchEvent(new Event("blur"));
+    await tick();
+    expect(engagement.engaged()).toBe(true);
+    // a touchstart on the frame itself counts as well
+    window.dispatchEvent(new Event("focus"));
+    document.documentElement.dispatchEvent(new Event("mouseleave"));
+    const touch = new Event("touchstart", { bubbles: true });
+    Object.defineProperty(touch, "touches", { value: [{ clientX: 650, clientY: 380 }] });
+    iframe.dispatchEvent(touch);
+    window.dispatchEvent(new Event("blur"));
+    await tick();
+    expect(engagement.engaged()).toBe(true);
+    engagement.dispose();
+  });
+
   it("a frame that takes focus by itself while the pointer is away is not engaged", async () => {
     const { iframe, engagement } = setup();
     iframe.dispatchEvent(new Event("pointerenter"));
@@ -400,5 +421,16 @@ describe("engagement", () => {
     await tick();
     expect(engagement.engaged()).toBe(false);
     engagement.dispose();
+  });
+});
+
+describe("the page helper's open and escape words", () => {
+  it("are read only as notifications of the helper's own methods", () => {
+    expect(readPageGesture({ jsonrpc: "2.0", method: "mausbot/notifications/open", params: {} })).toBe("open");
+    expect(readPageGesture({ jsonrpc: "2.0", method: "mausbot/notifications/escape", params: {} })).toBe("escape");
+    expect(readPageGesture({ jsonrpc: "2.0", id: 1, method: "mausbot/notifications/open" })).toBeUndefined();
+    expect(readPageGesture({ method: "mausbot/notifications/open" })).toBeUndefined();
+    expect(readPageGesture({ jsonrpc: "2.0", method: "ui/notifications/size-changed" })).toBeUndefined();
+    expect(readPageGesture("open")).toBeUndefined();
   });
 });

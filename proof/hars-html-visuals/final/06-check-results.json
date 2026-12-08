@@ -1,0 +1,63 @@
+{
+  "switchOff": {
+    "status": 400,
+    "error": "check: page checks are off on this computer; show the page without check."
+  },
+  "chart": {
+    "status": 200,
+    "check": {
+      "width": 728,
+      "contentHeight": 256,
+      "loops": false,
+      "console": [],
+      "png": "<9660 base64 chars>",
+      "cut": false
+    },
+    "refusal": null
+  },
+  "phone": {
+    "status": 200,
+    "check": {
+      "width": 390,
+      "contentHeight": 256,
+      "loops": false,
+      "console": [],
+      "png": "<8544 base64 chars>",
+      "cut": false
+    },
+    "refusal": null
+  },
+  "scriptError": {
+    "status": 200,
+    "check": {
+      "width": 728,
+      "contentHeight": 80,
+      "loops": false,
+      "console": [
+        {
+          "level": "error",
+          "text": "Uncaught ReferenceError: drawChart is not defined (line 630)"
+        }
+      ],
+      "png": "<1428 base64 chars>",
+      "cut": false
+    },
+    "refusal": "It logged an error: Uncaught ReferenceError: drawChart is not defined (line 630). Fix it before you show it."
+  },
+  "looping": {
+    "status": 200,
+    "check": {
+      "width": 728,
+      "contentHeight": 128,
+      "loops": true,
+      "console": [],
+      "png": "<2184 base64 chars>",
+      "cut": false
+    },
+    "refusal": "Its height follows the frame (a height:100% or viewport-height chain), so in the reply it would grow again and again. Let content set the height; give charts fixed pixel heights."
+  },
+  "viewportHeightOnShow": {
+    "status": 400,
+    "error": "The page uses a viewport height unit (100vh). In the reply the frame grows to fit the page, so a size that follows the frame makes it grow again and again. Let content set the height, or use fixed pixel heights."
+  }
+}

@@ -245,6 +245,19 @@ describe("the chat-app tools", () => {
     expect(apiResponse).toHaveBeenCalledTimes(3);
   });
 
+  it("hands back a check_id for a page that passed its check, so showing it does not send the page again", async () => {
+    const check = { width: 728, contentHeight: 240, console: [], png: "iVBOR", cut: false };
+    const { apiResponse, context } = harness({ ok: true, status: 200, body: { check } });
+    const checked = await callTool("show_html", { html: "<p>chart</p>", title: "Signups", check: true }, context);
+    const text = (checked.passthrough as { content: Array<{ type: string; text?: string }> }).content.find((part) => part.type === "text")!.text!;
+    const id = /check_id "(chk_[0-9a-f]{8})"/.exec(text)?.[1];
+    expect(id).toBeDefined();
+    apiResponse.mockResolvedValue({ ok: true, status: 201, body: { messageId: "m9" } });
+    await callTool("show_html", { check_id: id }, context);
+    expect(apiResponse).toHaveBeenLastCalledWith("/api/internal/options-card", { method: "POST", body: JSON.stringify({ tool: "show_html", html: "<p>chart</p>", title: "Signups" }) });
+    expect(await callTool("show_html", { check_id: "chk_00000000", title: "x" }, context)).toEqual({ text: "check_id: chk_00000000 is unknown or expired; send the page again.", isError: true });
+  });
+
   it("update_html names the page it replaced", async () => {
     const { apiResponse, context } = harness({ ok: true, status: 201, body: { messageId: "m1" } });
     expect(await callTool("update_html", { app_id: "m1", html: "<p>x</p>", title: "New", height: 400 }, context)).toEqual({ text: "Updated app m1." });

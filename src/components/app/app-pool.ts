@@ -4,8 +4,12 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 
 export const APP_POOL_LIMITS = {
   live: 3,
+  /** Pages in the reply keep their own frames: enough that every one in view stays drawn (a screen holds four or five). */
+  liveFit: 8,
   /** A row this close to the viewport counts as visible (px). */
   marginPx: 300,
+  /** A page in the reply mounts this far ahead of the transcript's view (px), so it is drawn before it is scrolled to. */
+  fitMarginPx: 900,
   /** Only this many of a thread's newest app rows mount by themselves. */
   autoMountNewest: 20,
 } as const;
@@ -104,6 +108,8 @@ export function createAppPool(options: { limit?: number; now?: () => number } = 
 }
 
 export const appPool: AppPool = createAppPool();
+/** Pages in the reply, apart from the other apps, so a page in view is never torn down for another. */
+export const fitAppPool: AppPool = createAppPool({ limit: APP_POOL_LIMITS.liveFit });
 
 /** `auto` rows ask for a frame each time they come into view; the others only when the person asks (`open`). */
 export function useAppPoolSlot(args: {
@@ -114,9 +120,13 @@ export function useAppPoolSlot(args: {
   pool?: AppPool;
   /** Counts as in view wherever the row is, e.g. while its page is open in the chat's page pane. */
   held?: boolean;
+  /** Watch against the transcript's own scroller with this margin, instead of the window (whose margin the scroller
+   * clips away). */
+  scrollerMarginPx?: number;
 }): { live: boolean; open(): void; close(): void } {
   const pool = args.pool ?? appPool;
   const { key, target, auto } = args;
+  const margin = args.scrollerMarginPx;
   const [live, setLive] = useState(false);
   const evictRef = useRef(args.evict);
   evictRef.current = args.evict;
@@ -154,19 +164,27 @@ export function useAppPoolSlot(args: {
       if (auto) open();
       return;
     }
-    let wasVisible = false;
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries.some((entry) => entry.isIntersecting);
+    let wasNear = false;
+    const scroller = margin === undefined ? null : element.closest<HTMLElement>(".glass-scroller");
+    const seen = (visible: boolean) => {
       inView.current = visible;
       pool.seen(key, visible || heldRef.current);
+    };
+    const near = new IntersectionObserver((entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting);
+      // Against the scroller, the margin only says when to draw ahead; what the pool keeps is said by the view itself.
+      if (!scroller) seen(visible);
       // Ask on the way in only: a frame torn down while in view (the pool
       // needed its slot) waits for the next time it is scrolled to.
-      if (visible && !wasVisible && auto) open();
-      wasVisible = visible;
-    }, { rootMargin: `${APP_POOL_LIMITS.marginPx}px 0px` });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [pool, key, target, auto, open]);
+      if (visible && !wasNear && auto) open();
+      wasNear = visible;
+    }, scroller ? { root: scroller, rootMargin: `${margin}px 0px` } : { rootMargin: `${APP_POOL_LIMITS.marginPx}px 0px` });
+    near.observe(element);
+    // A row drawn ahead but not yet in view is the first the pool gives up, before any the person can see.
+    const view = scroller ? new IntersectionObserver((entries) => seen(entries.some((entry) => entry.isIntersecting)), { root: scroller }) : null;
+    view?.observe(element);
+    return () => { near.disconnect(); view?.disconnect(); };
+  }, [pool, key, target, auto, open, margin]);
 
   // Untouched until first held, so rows that are never held keep the observer's word alone.
   const wasHeld = useRef(false);

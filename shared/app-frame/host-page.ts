@@ -161,8 +161,12 @@ export function startAppHostPage(win: Window, given?: AppHostTransport): AppHost
       element.setAttribute("sandbox", "allow-scripts allow-forms");
       element.setAttribute("referrerpolicy", "no-referrer");
       element.setAttribute("title", "App");
-      const height = Math.max(APP_FRAME_LIMITS.minHeight, Math.round(input.limits?.height ?? APP_FRAME_LIMITS.defaultHeight));
+      // Never taller than the frame may grow; drawn in the chat's own light or dark, so the frame's ground is never the
+      // other scheme's.
+      const height = Math.min(input.limits?.maxHeight || Infinity, Math.max(APP_FRAME_LIMITS.minHeight, Math.round(input.limits?.height ?? APP_FRAME_LIMITS.defaultHeight)));
       element.style.height = `${height}px`;
+      const theme = input.hostContext?.theme;
+      if (theme === "light" || theme === "dark") element.style.colorScheme = theme;
       const current = createAppBridge({
         doc: input.doc,
         hostContext: input.hostContext ?? {},
@@ -191,6 +195,8 @@ export function startAppHostPage(win: Window, given?: AppHostTransport): AppHost
       doc.body.appendChild(element);
     },
     contextChanged(partial) {
+      const theme = partial?.theme;
+      if (frame && (theme === "light" || theme === "dark")) frame.style.colorScheme = theme;
       bridge?.contextChanged(partial ?? {});
     },
     engaged(atMs) {
