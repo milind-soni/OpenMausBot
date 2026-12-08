@@ -1,9 +1,10 @@
 // The server's end of the desktop app's pane messages: one PaneEndpoint per profile the main process shows natively.
 import { PANE_MESSAGE, paneMessageToServer, type CookieImportResult, type CookieSource, type PaneCookie, type PaneToMain, type PaneToServer } from "../../../electron/browser-pane-wire.mjs";
+import { desktopParent } from "../../parent-port.ts";
 import type { Params } from "../cdp/connection.ts";
 import { PaneEndpoint, type PaneChannel, type PaneEndpointOptions, type PaneTab } from "./endpoint.ts";
 
-/** Electron's utility-process parent port: only the desktop main process can post on it. */
+/** The desktop app's private port (server/parent-port.ts): only the desktop main process can post on it. */
 export interface PanePort {
   on(event: "message", listener: (event: { data?: unknown }) => void): void;
   postMessage(message: object): void;
@@ -299,6 +300,5 @@ export class PaneLink {
 
 /** The desktop app's link, on the server it starts as a utility process; null anywhere else. */
 export function desktopPaneLink(managed: boolean): PaneLink | null {
-  const port = (process as NodeJS.Process & { parentPort?: PanePort }).parentPort;
-  return managed && port ? new PaneLink(port) : null;
+  return managed && desktopParent ? new PaneLink(desktopParent) : null;
 }

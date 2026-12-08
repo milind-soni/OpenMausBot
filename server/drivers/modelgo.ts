@@ -38,7 +38,10 @@ const modelCard = z.object({
 });
 type ModelCard = z.output<typeof modelCard>;
 
-const writesText = (model: ModelCard) => model.output_modalities?.includes("text") === true;
+// Chat models write text and nothing else: a text-and-image model such as gemini-3.1-flash-image is served only on Gemini's own API,
+// and chat completions answer it with 400 model_protocol_not_offered.
+const chatModel = (model: ModelCard) => model.output_modalities?.length !== undefined && model.output_modalities.length > 0
+  && model.output_modalities.every((output) => output === "text");
 
 // ModelGo's documented refusals (https://modelgo.ai/docs/quickstart/errors, read 2026-11-10): the code may sit in error.code,
 // error.type or error.metadata, so the whole body is searched. "billing" keeps a 402 classified as a quota failure.
@@ -46,8 +49,13 @@ const REFUSALS = [
   { status: 402, code: "billing_insufficient", sentence: "Your ModelGo balance has run out, so billing stopped this request. Top up in the ModelGo console, then run it again." },
   { status: 403, code: "first_recharge_required", sentence: "ModelGo's free models need a first top-up on your account. Top up in the ModelGo console, then run it again." },
 ] as const;
-const plainRefusal = (status: number, body: string) =>
+export const plainRefusal = (status: number, body: string) =>
   REFUSALS.find((refusal) => refusal.status === status && body.includes(refusal.code))?.sentence;
+// A model chosen before this list left out media models, or named by hand, still reaches chat completions; ModelGo's answer was read
+// live on 2026-12-02 as "model does not offer this inbound protocol (see the model's public_protocols)".
+const NOT_A_CHAT_MODEL = "ModelGo does not offer this model for chat: it makes images, video or speech. Pick a chat model for this bot in the model menu under the message box.";
+const chatRefusal = (status: number, body: string) => plainRefusal(status, body)
+  ?? (status === 400 && /model_protocol_not_offered|does not offer this inbound protocol/.test(body) ? NOT_A_CHAT_MODEL : undefined);
 
 export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
   driverKind: "modelgo",
@@ -73,7 +81,7 @@ export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
     };
     let catalog = withConfiguredModel(NO_MODELS.options);
     let imageModels = new Set<string>();
-    const refreshModels = async () => {
+    const fetchModels = async () => {
       if (!apiKey) return;
       try {
         const response = await fetch(`${config.url}/models`, {
@@ -86,7 +94,7 @@ export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
         const images = new Set<string>();
         for (const row of rows) {
           const parsed = modelCard.safeParse(row);
-          if (!parsed.success || !writesText(parsed.data) || options.some((option) => option.id === parsed.data.id)) continue;
+          if (!parsed.success || !chatModel(parsed.data) || options.some((option) => option.id === parsed.data.id)) continue;
           const model = parsed.data;
           options.push({ id: model.id, label: model.id, ...(model.context_length ? { contextWindow: model.context_length } : {}) });
           if (model.input_modalities?.includes("image")) images.add(model.id);
@@ -97,7 +105,10 @@ export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
         }
       } catch {}
     };
-    const firstRefresh = refreshModels();
+    // One list request at a time; while no model is listed, each status read asks again, so a start without a network recovers.
+    let listing: Promise<void> | null = null;
+    const refreshModels = () => listing ??= fetchModels().finally(() => { listing = null; });
+    void refreshModels();
     return createOpenAIChatRuntime({
       input, driverKind: "modelgo", apiKey, apiUrl: config.url,
       tools: config.tools, models: () => catalog, refreshModels, reasoning: true,
@@ -105,11 +116,11 @@ export const ModelgoDriver: ProviderDriver<ModelgoConfig> = {
       nudgeAnnouncedAction: true,
       requestBody: (model, messages, stream) => ({ model, messages, stream }),
       httpErrorLabel: "ModelGo",
-      plainRefusal,
+      plainRefusal: chatRefusal,
       missingKeyError: "Save a ModelGo API key in Settings → AI → Providers, or set MODELGO_API_KEY.",
       unavailableReason: "No ModelGo API key — open Settings → AI → Providers.",
       serverUnavailable: async () => {
-        await firstRefresh;
+        if (apiKey && !catalog.options.length) await refreshModels();
         return apiKey && !catalog.options.length ? { reason: "ModelGo listed no models for this key. Check the key in the ModelGo console, then check again." } : null;
       },
       timeoutMs: 180_000, billing: "metered", includeUsageInCompleted: true,

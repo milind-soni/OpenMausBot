@@ -10,7 +10,7 @@ const {
   systemDriverPackageVersion,
 } = require("./cua-hyprland.cjs");
 
-const CERTIFIED_DRIVER_VERSION = "0.41.3";
+const CERTIFIED_DRIVER_VERSION = "0.63.3";
 const CERTIFIED_MANIFEST_SCHEMA = "1";
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 512 * 1024;

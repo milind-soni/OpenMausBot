@@ -17,7 +17,7 @@ import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
 import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
 import { parseDataContext, type DataContext } from "../data-context.ts";
 import { OPEN_PAGE_BAD, openPageBlock } from "../open-page.ts";
-import { preparePointed } from "../pointed.ts";
+import { carriesFileComment, preparePointed } from "../pointed.ts";
 import type { Handoffs } from "../delta-context.ts";
 import type { OneOnOneGoals } from "../host/one-on-one-goals.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -44,13 +44,15 @@ import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import type { ReviewReport } from "../skill-review.ts";
+import { refineFocus } from "../review-signals.ts";
 
 type RunningInstance = ReturnType<ProviderRegistry["get"]>;
 
 type SkillResolution =
   | { claimed: false }
   | { claimed: true; status: number; error: string }
-  | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true };
+  | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true; settlementPending?: true; message?: string };
 
 type CardAnswer = { botId: string; botName?: string; threadId: string; requestId: string; behavior: string };
 
@@ -63,7 +65,11 @@ export interface BotMessageRouteDeps {
   registry: Pick<ProviderRegistry, "get">;
   /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
   noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
+  /** On a Team Cloud shared bot chat: true when a line @-tags teammates without tagging the bot, so the line is posted without waking the bot. */
+  skipBotForPersonMention?(bot: BotRecord, threadId: string, text: string, mentions?: readonly string[]): boolean;
   routines(): RoutineManager | null;
+  reviewSkillsNow?(botId: string, threadId: string, focus?: string, later?: (report: ReviewReport) => void): Promise<ReviewReport> | null;
+  reviewSkillsLine?(botId: string, threadId: string, state: "started" | "nothing" | "queued" | "failed"): void;
   handoffs: Pick<Handoffs, "current" | "steered">;
   /** The turn running in a thread now, as its runtime events name it. */
   liveTurn(threadId: string): string | undefined;
@@ -93,7 +99,7 @@ export interface BotMessageRouteDeps {
   threadBusy(botId: string, threadId: string): boolean;
   botAtThreadCapacity(botId: string): boolean;
   parksBehindCoordination(botId: string, threadId: string): boolean;
-  activeGroupTurnForBot(botId: string): { group: GroupRecord; threadId: string } | null;
+  activeGroupTurnForBot(botId: string, threadId?: string): { group: GroupRecord; threadId: string } | null;
   runningTurnInstance(bot: BotRecord | null | undefined, threadId: string): RunningInstance;
   engineSteersImages(instance: RunningInstance | undefined): boolean;
   resolveReplyTarget(threadId: string, value: unknown): Message | undefined;
@@ -108,8 +114,8 @@ export interface BotMessageRouteDeps {
   resolveAndSendRoutine(res: ServerResponse, args: CardAnswer): boolean;
   resolveAndSendProfile(res: ServerResponse, args: CardAnswer): boolean;
   resolveAndSendModel(res: ServerResponse, args: CardAnswer): boolean;
-  resolveSkillRequest(args: CardAnswer & { behavior: Behavior; reviewedSha256?: string }): SkillResolution;
-  sendSkillResolution(res: ServerResponse, result: SkillResolution): boolean;
+  resolveSkillRequest(args: CardAnswer & { behavior: Behavior; reviewedSha256?: string; decisions?: Record<string, "allow" | "deny">; reviewedSha256ByStage?: Record<string, string> }): SkillResolution;
+  sendSkillResolution(res: ServerResponse, result: SkillResolution, threadId: string, requestId: string): boolean;
   answerRequest(
     threadId: string, instanceId: string, requestId: string, behavior: Behavior, message?: string,
     decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean,
@@ -187,6 +193,9 @@ const CARD_WAITING_BODY = {
 
 const CONTEXT_BREAKDOWN_WAIT_MS = 5_000;
 
+const reviewLineState = (report: ReviewReport): "nothing" | "queued" | "failed" | null =>
+  report.state === "applied" ? null : report.state === "nothing" ? "nothing" : report.state === "queued" || report.state === "deferred" ? "queued" : "failed";
+
 export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler {
   const {
     store, registry, handoffs, liveTurn, phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
@@ -256,7 +265,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const textRefused = pressed || fromAnApp ? null : messageTextRefusal(body.text);
       if (textRefused) return json(res, 400, { error: textRefused });
       const typed = pressed || fromAnApp ? "" : relayed ?? String(body.text ?? "").trim();
-      if (!pressed && !fromAnApp && !typed) return json(res, 400, { error: "text required" });
+      if (!pressed && !fromAnApp && !typed && !carriesFileComment(body.pointed)) return json(res, 400, { error: "text required" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       requirePinnedClientThread(bot.id, body.threadId);
@@ -340,6 +349,39 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           }
         : undefined;
       const sender = messageSender(auth);
+      const refine = !guarded && !press && !appSent && !pointed ? refineFocus(text) : null;
+      // A resent /refine answers with the line already saved and starts no second review.
+      const resent = refine !== null && retried && sendId ? acceptedSendMatch(store.messagesFor(threadId), sendId, text) : null;
+      if (resent?.kind === "match") return json(res, 202, { ok: true, threadId, message: resent.message });
+      const reviewLine = (report: ReviewReport) => {
+        const line = reviewLineState(report);
+        if (line) deps.reviewSkillsLine?.(bot.id, threadId, line);
+      };
+      const review = refine !== null && !retried ? deps.reviewSkillsNow?.(bot.id, threadId, refine || undefined, reviewLine) ?? null : null;
+      if (review) {
+        const message = store.appendMessage(threadId, {
+          role: "user", kind: "text", text,
+          ...(sender ? { sender } : {}),
+          ...(sendId ? { sendId } : {}),
+        });
+        deps.reviewSkillsLine?.(bot.id, threadId, "started");
+        void review.then(reviewLine, () => deps.reviewSkillsLine?.(bot.id, threadId, "failed"));
+        return json(res, 202, { ok: true, threadId, message });
+      }
+      if (!guarded && !press && !appSent && !pointed && deps.skipBotForPersonMention?.(bot, threadId, text, mentions)) {
+        if (sendId) {
+          const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
+          if (accepted.kind === "conflict") return json(res, 409, { error: "sendId already belongs to another message" });
+          if (accepted.kind === "match") return json(res, 202, { ok: true, threadId, message: accepted.message });
+        }
+        const message = store.appendMessage(threadId, {
+          role: "user", kind: "text", text, peopleOnly: true,
+          ...(sender ? { sender } : {}),
+          ...(replyTo ? { replyToId: replyTo.id } : {}),
+          ...(sendId ? { sendId } : {}),
+        });
+        return json(res, 202, { ok: true, threadId, message });
+      }
       const guardedStart = guarded
         ? async (currentAtStart: BotRecord): Promise<DirectSendReceipt> => {
             // No await between these checks and startTurn: never steer or enqueue under stale permissions.
@@ -381,7 +423,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
-          personPresent, admin: owners.admin(auth), ...(followUp ? { followUp } : {}),
+          personPresent, admin: owners.admin(auth), ...(press ? { followUp: "queue" as const } : followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
         }, guardedStart);
         ownWindowSettled?.(true);
@@ -475,6 +517,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           sender: item.sender,
           ...spokenLineFields(item.via, item.callId),
           ...(item.fromApp ? { fromApp: item.fromApp } : {}),
+          ...(item.pointedRefs ? { pointed: item.pointedRefs } : {}),
         }));
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
         if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);
@@ -535,6 +578,24 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (threadBusy(bot.id, bot.threadId)) return json(res, 409, userError("serverError.chat.busyFresh"));
       if (phoneSecretSubmissions.hasThread(bot.threadId)) return json(res, 409, userError("serverError.chat.savingCredential"));
       return json(res, 200, { ok: true, message: startFresh(store, bot.id, bot.threadId), threadId: bot.threadId });
+    }
+
+    m = path.match(/^\/api\/bots\/([\w-]+)\/skill-review$/);
+    if (m && method === "POST") {
+      const body = await readBody(req);
+      requirePinnedClientThread(m[1], body?.threadId);
+      const bot = requestedTaskBot(m[1], body?.threadId);
+      const notYours = cloudThreadRefusal(auth, bot.threadId) ?? cloudGuestSendRefusal(auth, bot.threadId);
+      if (notYours) return json(res, 403, { error: notYours });
+      const refused = directSendRefusal(bot.id, bot.threadId);
+      if (refused) return json(res, refused.status, refused.body);
+      const focus = typeof body?.focus === "string" ? body.focus.slice(0, 500) : undefined;
+      const report = deps.reviewSkillsNow?.(bot.id, bot.threadId, focus, (later) => {
+        const line = reviewLineState(later);
+        if (line) deps.reviewSkillsLine?.(bot.id, bot.threadId, line);
+      });
+      if (!report) return json(res, 409, { error: "Skill review is off." });
+      return json(res, 200, { threadId: bot.threadId, ...(await report) });
     }
 
     m = path.match(/^\/api\/bots\/([\w-]+)\/context$/);
@@ -677,7 +738,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           requestId: String(body.requestId),
           behavior,
           reviewedSha256,
-        }))) return;
+          decisions: body.skillDecisions,
+          reviewedSha256ByStage: body.reviewedSha256ByStage,
+        }), bot.threadId, String(body.requestId))) return;
         const requestId = String(body.requestId);
         const own = await harnessCardOutcome(bot.threadId, requestId, behavior, body.message);
         if (own) return json(res, 200, { ok: true, outcome: own });
@@ -718,9 +781,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (access) return json(res, access.status, access.body);
         if (resolveAndSendTrust(res, threadId, requestId, behavior)) return;
         const skillCard = store.messagesFor(threadId).find(
-          (message) => message.card?.requestId === requestId && message.card.skillRequest,
+          (message) => message.card?.requestId === requestId && (message.card.skillRequest || message.card.skillBatch),
         );
-        if (skillCard?.card?.skillRequest) {
+        if (skillCard?.card) {
           const skillBotId = skillCard.from?.botId ?? store.botByThread(threadId)?.id;
           if (!skillBotId) return json(res, 400, { error: "this skill request has no valid owner" });
           const skillOwner = store.bot(skillBotId);
@@ -731,7 +794,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
             requestId,
             behavior,
             reviewedSha256,
-          }))) return;
+            decisions: body.skillDecisions,
+            reviewedSha256ByStage: body.reviewedSha256ByStage,
+          }), threadId, requestId)) return;
         }
         const routineCard = store.messagesFor(threadId).find(
           (message) => message.card?.requestId === requestId && message.card.routineRequest,
@@ -871,7 +936,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         return json(res, 200, { ok: true });
       }
       const instance = registry.get((botForThread(bot.id, expectedThreadId ?? bot.threadId) ?? bot).modelSelection.instanceId);
-      const busyGroup = activeGroupTurnForBot(bot.id);
+      const busyGroup = activeGroupTurnForBot(bot.id, expectedThreadId);
       if (busyGroup) {
         if (expectedThreadId !== undefined && busyGroup.threadId !== expectedThreadId) {
           return json(res, 409, userError("serverError.chat.busyInRoom", { room: busyGroup.group.name }));

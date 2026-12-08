@@ -139,7 +139,10 @@ it("on a self-hosted server: the owner and their devices get through; a chat-onl
 
   // With OpenAI chosen nothing here changes: the chat-only device hears the bare scope refusal it always did.
   expect((await s.call("PATCH", "/api/live/settings", { provider: "openai" }, admin)).status).toBe(200);
-  expect(await s.start(botId, chatOnly)).toEqual({ status: 403, body: { error: "forbidden: this session lacks the admin scope" } });
+  expect(await s.start(botId, chatOnly)).toEqual({
+    status: 403,
+    body: { error: "forbidden: this session lacks the admin scope", errorKey: "serverError.auth.lacksScope", errorParams: { scope: "admin" } },
+  });
 }, 90_000);
 
 it("on a self-hosted server with a sign-in list: an admin's session gets through, a local request does not", async () => {

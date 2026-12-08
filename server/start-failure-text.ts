@@ -9,6 +9,8 @@ const START_FAILURE = {
   "serverError.computer.systemUnsupported": "chat.notice.computerSystemUnsupported",
   "serverError.computer.aiUnsupported": "chat.notice.computerAiUnsupported",
   "serverError.engine.signedOut": "chat.notice.engineSignedOut",
+  "serverError.engine.ownSignIn": "chat.notice.engineOwnSignIn",
+  "serverError.engine.ownSignInShared": "chat.notice.engineOwnSignInShared",
 } as const;
 
 export function startFailureText(error: unknown): ServerText | undefined {

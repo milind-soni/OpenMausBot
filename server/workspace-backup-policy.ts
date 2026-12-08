@@ -1,5 +1,5 @@
-import { lstatSync, readlinkSync, type Stats } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, readdirSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseStoredConfig } from "./config.ts";
 import { inSecretFolder } from "./secret-folder.ts";
 
@@ -12,7 +12,10 @@ const PORTABLE_CONFIG_KEYS = [
 export function portableWorkspaceConfig(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid workspace configuration in backup.");
   const config = parseStoredConfig(value as Parameters<typeof parseStoredConfig>[0]);
-  return Object.fromEntries(PORTABLE_CONFIG_KEYS.filter((key) => config[key] !== undefined).map((key) => [key, config[key]]));
+  return {
+    ...Object.fromEntries(PORTABLE_CONFIG_KEYS.filter((key) => config[key] !== undefined).map((key) => [key, config[key]])),
+    ...(config.threadTitles?.followUp === undefined ? {} : { threadTitles: { followUp: config.threadTitles.followUp } }),
+  };
 }
 
 // Computer sharing opens routes and a desktop connector here: a restore never turns it on or off.
@@ -22,7 +25,10 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
   if (!destination || typeof destination !== "object" || Array.isArray(destination)) throw new Error("Invalid destination workspace configuration; connections were not changed.");
   const merged = { ...destination } as Record<string, unknown>;
   for (const key of PORTABLE_CONFIG_KEYS) delete merged[key];
+  delete merged.threadTitles;
   const restored = { ...merged, ...portableWorkspaceConfig(portable) };
+  const model = (destination as { threadTitles?: { model?: unknown } }).threadTitles?.model;
+  if (model !== undefined) restored.threadTitles = { ...(restored.threadTitles as object | undefined), model };
   const own = (destination as { features?: Record<string, unknown> }).features ?? {};
   const features: Record<string, unknown> = { ...(restored.features as Record<string, unknown> | undefined) };
   for (const key of DESTINATION_FEATURES) {
@@ -34,14 +40,39 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
   return restored;
 }
 
+/** A mailbox store or key as a backup made before their exclusion can carry them: read, never installed. */
+export function legacyMailboxCredentialPath(path: string): boolean {
+  return /^(?:email\.json\.enc|email-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path.toLowerCase());
+}
+
+/** The thread rows (docs/design/threads-in-sqlite.md): registry.db, its WAL, shared memory and journal, the evidence file
+ * registry.generation, and the copies kept of the registry (bots.before-rows.json, groups.before-rows.json,
+ * registry-backups/, and what setAsideRegistryCopy names), named by the top folder entry of a path. A backup never carries
+ * them (EXCLUDED): bots.json and groups.json hold every thread, and the team-private filter rewrites only those. One that
+ * does (made by 0.1.195 or 0.1.196 on a folder a later release used) is restored without them, never refused for them,
+ * and a restore moves the destination's own into its safety copy instead of keeping them beside the restored threads. */
+export const threadRowsFile = (path: string): boolean => {
+  const top = path.split("/")[0]!;
+  return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|registry-history\.json|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
+};
+
+/** A copy the server sets aside of a registry file it would not use (a later stage's unaccepted file or damaged
+ * database), by name prefix. */
+export const setAsideRegistryCopy = (name: string): boolean => /^(?:bots\.json\.unaccepted-|groups\.json\.unaccepted-|registry\.db\.damaged-)/i.test(name);
+
 export function excludedWorkspaceAuthPath(path: string): boolean {
   if (inSecretFolder(path)) return true;
   if (/^command-allowlist\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   if (/^mcp-oauth\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // A "Sign in with Boat" connection kept by an app run from source: like the pasted key, it never leaves this computer.
+  if (/^boat-sign-in\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // Bot API keys saved for teammates on other servers stay on the server they were saved on, like any other credential.
   if (/^remote-teammates\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
-  // Saved website logins and their key never leave the computer they were saved on, nor does the key sealing webhook secrets.
-  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // Saved website logins and their key never leave the computer they were saved on, nor does the key sealing webhook secrets
+  // or the Grok Bot connector's key.
+  if (/^(?:logins\.json\.enc|member-secrets\.json\.enc|logins-key|webhook-key|grok-connector-key)(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
+  // A mailbox's sealed store and the key beside it: together they would restore its passwords in the clear.
+  if (legacyMailboxCredentialPath(path)) return true;
   // A Cloud home's connected-apps installation: its connected accounts belong to it, so a copy would share them.
   if (/^connected-apps-installation\.json(?:$|\.\d+\.[0-9a-f-]+\.tmp$)/.test(path)) return true;
   // A Team Cloud's kept rules: a restored Cloud asks the Admin for the ones in force now.
@@ -106,3 +137,51 @@ export const examplePaths = (paths: readonly string[]): string => `${paths.slice
 
 /** Python's bytecode cache, written again the next time the code runs. */
 export const bytecodeCache = (name: string, stat: Stats): boolean => name === "__pycache__" && (stat.isDirectory() || stat.isSymbolicLink());
+
+/** `path` relative to `folder`, or undefined when it is not inside it. */
+export function pathUnder(folder: string, path: string): string | undefined {
+  const rel = relative(folder, path);
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? undefined : rel;
+}
+
+/** A top-level item of the data folder that links to another place (a folder moved to another drive, a Windows
+ * junction): the backup follows it, and what is under its target counts as under its name. */
+export type FollowedTopLevelLink = { name: string; target: string };
+
+/** Where `target` is in the data folder `root`, also through a followed top-level link; undefined when outside both. */
+export function dataRelativePath(root: string, followed: readonly FollowedTopLevelLink[], target: string): string | undefined {
+  return dataRelativePaths(root, followed, target, false)[0];
+}
+
+/** Every path under which the data folder `root` carries `target`: its own path, its path under each followed top-level
+ * link that holds it, and, with `linksInside`, the name of each followed link that points inside it. */
+export function dataRelativePaths(root: string, followed: readonly FollowedTopLevelLink[], target: string, linksInside: boolean): string[] {
+  const own = pathUnder(root, target);
+  const paths = own === undefined ? [] : [own];
+  for (const link of followed) {
+    const inside = pathUnder(link.target, target);
+    if (inside !== undefined) paths.push(inside ? join(link.name, inside) : link.name);
+    else if (linksInside && pathUnder(target, link.target) !== undefined) paths.push(link.name);
+  }
+  return paths;
+}
+
+/** True when a new top-level link points at or above a place already followed, which would carry it twice. */
+export function carriedTwice(followed: readonly FollowedTopLevelLink[], target: string): boolean {
+  return followed.some((link) => pathUnder(target, link.target) !== undefined);
+}
+
+/** The top-level items of the data folder `root` (its real path) that link to a place outside it, as the backup follows
+ * them. Read before the walk, so a link into one of them is judged the same whatever the names sort like. A dangling
+ * link, or one to a folder holding `root`, is left out here; the backup itself refuses both. */
+export function topLevelLinksOut(root: string): FollowedTopLevelLink[] {
+  const links: FollowedTopLevelLink[] = [];
+  for (const name of readdirSync(root)) {
+    const source = join(root, name);
+    if (!lstatSync(source).isSymbolicLink()) continue;
+    let target: string;
+    try { target = realpathSync(source); } catch { continue; }
+    if (pathUnder(root, target) === undefined && pathUnder(target, root) === undefined) links.push({ name, target });
+  }
+  return links;
+}

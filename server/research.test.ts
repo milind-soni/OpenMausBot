@@ -57,6 +57,14 @@ describe("research with the person's own treg key", () => {
     expect(costLine(answer)).toBe("$0.0020");
   });
 
+  it("asks whether it may go on before each request, so a key replaced after the catalog read sends nothing more", async () => {
+    const { fetcher, calls } = fakeFetch({ body: { endpoint: PEOPLE } }, { body: { people: [] } });
+    let asked = 0;
+    const assertAllowed = () => { asked += 1; if (asked > 1) throw new Error("the research key changed"); };
+    await expect(createResearchClient(OWN, { fetcher, assertAllowed }).call({ id: "apollo.people.search", params: { q: "maus" } })).rejects.toThrow("the research key changed");
+    expect(calls).toHaveLength(1);
+  });
+
   it("sends a body endpoint's params as JSON and its query as the query string, arrays as the endpoint encodes them", async () => {
     const { fetcher, calls } = fakeFetch({ body: { endpoint: COMPANIES } }, { body: { tasks: [] } });
     await createResearchClient(OWN, { fetcher }).call({ id: "dataforseo.domains.bulk", params: [{ target: "openmausbot.com" }], query: { fields: ["rank", "traffic"] } });

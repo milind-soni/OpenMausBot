@@ -159,7 +159,9 @@ describe("reads", () => {
       expect(refused.status).toBe(403);
       expect(saved).toEqual([]);
       const error = String(refused.body.error);
-      expect(error).toMatch(/^Settings change only in the owner's own conversation\. Nothing changed; you may still read settings\. /);
+      const opening = options?.ownerRefusal === "shared" ? "Bots can't change settings on this server" : "Settings change only in the owner's own conversation";
+      const prefix = `${opening}. Nothing changed; you may still read settings. `;
+      expect(error.slice(0, prefix.length)).toBe(prefix);
       expect(error).toContain(`The person can change it themselves in ${where}.`);
       return error;
     };
@@ -174,6 +176,26 @@ describe("reads", () => {
     expect(await said({ owner: false, ownerRefusal: "unproven" })).toContain("can't be tied to a message the owner sent here");
     // No reason given: the plain words, still refused.
     expect(await said({ owner: false })).toContain("can't be tied to a message the owner sent here");
+  });
+
+  it("on a shared server, a refused bot setting says it is each bot's own and where to change it", async () => {
+    const { host, turn, set, botPatches } = fixture({ owner: false, ownerRefusal: "shared" });
+    const where = (JSON.parse(String((await host.handle({ action: "get", id: "bots.settings" }, turn)).body.text)) as { where: string }).where;
+    const refused = await set("bots.settings", JSON.stringify({ botIds: "all", replyStyle: "conversational" }));
+    expect(refused.status).toBe(403);
+    expect(botPatches).toEqual([]);
+    const error = String(refused.body.error);
+    // The block covers every chat on the server, the owner's own 1:1 chat too, so it must not send them to another chat.
+    expect(error).toMatch(/^Bots can't change settings on this server\. Nothing changed; you may still read settings\. /);
+    expect(error).not.toContain("owner's own conversation");
+    expect(error).toContain("Several people share this server, so bots never change settings in any chat on it, a room or a 1:1 chat, not even a bot's own. Asking again in another chat won't help.");
+    expect(error).toContain(`The person can change it themselves in ${where}.`);
+    expect(error).toContain("It is set for each bot on its own, so they change it on every bot they want it for.");
+    // A server-wide setting keeps the plain words.
+    const serverWide = String((await set("general.language", "de")).body.error);
+    expect(serverWide).toMatch(/^Bots can't change settings on this server\. /);
+    expect(serverWide).toContain("Several people share this server, so bots never change its settings in any chat on it. Asking again in another chat won't help.");
+    expect(serverWide).not.toContain("for each bot on its own");
   });
 
   it("refuses writes in a guest-driven conversation", async () => {
@@ -477,26 +499,55 @@ describe("Simple mode: a bot changes settings in the background and never switch
     expect(fx.windowValues.get("appearance.advanced")).toBe(true);
   });
 
-  it.each([
-    ["appearance.showThreads", "true"], ["appearance.toolsLayout", "toolbar"], ["appearance.pinnedCircles", "true"],
-    ["appearance.pinnedPages", JSON.stringify([{ name: "Docs", url: "https://example.com" }])],
-  ])("refuses %s, which Simple does not show, rather than claim a change nobody sees", async (id, value) => {
+  it("lists threads in Simple when asked, with no word of Advanced, and Undo puts Simple back as it was", async () => {
     const fx = simple();
-    const refused = await fx.set(id, value);
-    expect(refused.status).toBe(409);
-    expect(refused.body.error).toMatch(/shows only in Advanced mode and this app is on Simple, so nothing changed\. Don't switch modes for it.*the switch at the bottom of Settings, then ask again\.$/);
-    expect(fx.windowValues.has(id)).toBe(false);
+    fx.windowValues.set("appearance.showThreads", false);
+    const applied = await fx.set("appearance.showThreads", "true");
+    expect(applied).toMatchObject({ status: 200, body: { text: expect.stringMatching(/^Done: List each bot's threads in the sidebar\. /) } });
+    expect(fx.windowValues.get("appearance.showThreads")).toBe(true);
     expect(fx.windowValues.get("appearance.advanced")).toBe(false);
-    expect(fx.cards()).toEqual([]);
-    fx.windowValues.set("appearance.advanced", true);
-    expect((await fx.set(id, value)).status).toBe(200);
+    expect(fx.cards().at(-1)!.card.subtitle).toBe("List each bot's threads in the sidebar");
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.windowValues.get("appearance.showThreads")).toBe(false);
   });
 
-  it("pins pages in Simple while the window frame's bar shows them", async () => {
+  it.each([
+    ["appearance.usageIndicator", "ring", "ring"], ["appearance.composerOrder", JSON.stringify(["mic", "send"]), ["mic", "send"]],
+  ])("changes %s in Simple too, since both modes draw it, without switching modes", async (id, value, stored) => {
+    const fx = simple();
+    expect((await fx.set(id, value)).status).toBe(200);
+    expect(fx.windowValues.get(id)).toEqual(stored);
+    expect(fx.windowValues.get("appearance.advanced")).toBe(false);
+  });
+
+  it("refuses a composer order that names a button twice or one that is not there", async () => {
+    const fx = simple();
+    for (const value of [JSON.stringify(["send", "send"]), JSON.stringify(["keyboard"])]) expect((await fx.set("appearance.composerOrder", value)).status).toBe(400);
+    expect(fx.windowValues.has("appearance.composerOrder")).toBe(false);
+  });
+
+  it.each([
+    ["appearance.toolsLayout", "toolbar", "toolbar", "Show the sidebar's tools as a toolbar of icons"],
+    ["appearance.pinnedCircles", "true", true, "Show pinned bots as circles"],
+    ["appearance.pinnedPages", JSON.stringify([{ name: "Docs", url: "https://example.com" }]), [{ name: "Docs", url: "https://example.com" }], "Pin these pages beside the chat: Docs (https://example.com)"],
+  ])("saves %s in Simple, which keeps its own layout for it, and the card says it shows in Advanced mode", async (id, value, saved, line) => {
+    const fx = simple();
+    const applied = await fx.set(id, value);
+    expect(applied.status).toBe(200);
+    expect(applied.body.text).toContain(`Done: ${line} (shows in Advanced mode).`);
+    expect(fx.windowValues.get(id)).toEqual(saved);
+    expect(fx.windowValues.get("appearance.advanced")).toBe(false);
+    expect(fx.cards().map((card) => card.card.subtitle)).toEqual([`${line} (shows in Advanced mode)`]);
+    fx.windowValues.set("appearance.advanced", true);
+    expect((await fx.set(id, value)).body.text).toContain(`Done: ${line}.`);
+  });
+
+  it("pins pages in Simple with no word of Advanced while the window frame's bar shows them", async () => {
     const fx = simple();
     fx.windowValues.set("appearance.windowFrame", true);
     expect((await fx.set("appearance.pinnedPages", JSON.stringify([{ name: "Docs", url: "https://example.com" }]))).status).toBe(200);
     expect(fx.windowValues.get("appearance.advanced")).toBe(false);
+    expect(fx.cards().at(-1)!.card.subtitle).toBe("Pin these pages beside the chat: Docs (https://example.com)");
   });
 });
 
@@ -613,6 +664,17 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     expect(saved).toHaveLength(1);
   });
 
+  it("sends each decision timeout edit as its own config patch", async () => {
+    const { set, saved } = fixture();
+    expect((await set("ai.routing", JSON.stringify({ timeouts: { roomRoutingMs: 2_500 } }))).status).toBe(200);
+    expect((await set("ai.routing", JSON.stringify({ timeouts: { turnEffortMs: 1_000 } }))).status).toBe(200);
+    expect((await set("ai.routing", JSON.stringify({ timeouts: { turnEffortMs: 1_000.5 } }))).status).toBe(400);
+    expect(saved).toEqual([
+      { decider: { timeouts: { roomRoutingMs: 2_500 } } },
+      { decider: { timeouts: { turnEffortMs: 1_000 } } },
+    ]);
+  });
+
   it("a window preference is refused while no window is open, and nothing is posted", async () => {
     const fx = fixture({ window: false });
     expect((await fx.set("general.openAtLogin", true)).body.error).toContain("Open MausBot on this computer first");
@@ -678,6 +740,17 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     expect(JSON.stringify(fx.messages)).not.toContain("proxy.example");
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(fx.saved).toEqual([{ browserEngine: { egress: { proxy: "socks5://proxy.example:1080" } } }, { browserEngine: { egress: { proxy: "" } } }]);
+  });
+
+  it("the browser idle timeout accepts 0 (never) and 1-60 minutes, and rejects out-of-range values", async () => {
+    const fx = fixture();
+    expect((await fx.set("desktops.browserIdleTimeout", "-1")).status).toBe(400);
+    expect((await fx.set("desktops.browserIdleTimeout", "61")).status).toBe(400);
+    const never = await fx.set("desktops.browserIdleTimeout", "0");
+    expect(never.status).toBe(200);
+    expect(fx.saved.at(-1)).toEqual({ browserEngine: { idleTimeoutMinutes: 0 } });
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.saved.at(-1)).toEqual({ browserEngine: { idleTimeoutMinutes: null } });
   });
 
   it("a bot's library skills are set from the full list, and Undo gives back the earlier list", async () => {
@@ -762,6 +835,10 @@ describe("bulk bot settings (botIds)", () => {
       ["bots.color", { color: "teal" }],
       ["bots.color", { botIds: [], color: "teal" }],
       ["bots.settings", { botIds: ["kiwi", "clive"] }],
+      ["bots.settings", { botId: "kiwi", mascotBody: "not-a-body" }],
+      ["bots.settings", { botId: "kiwi", mascotFaceColor: "green" }],
+      ["bots.settings", { botId: "kiwi", mascotBodyColor: "red" }],
+      ["bots.settings", { botId: "kiwi", mascotMaterial: "plastic" }],
       ["bots.name", { botIds: ["kiwi", "clive"], name: "Twin" }],
     ] as const) {
       expect((await fx.set(id, JSON.stringify(payload))).status, `${id}:${JSON.stringify(payload)}`).toBe(400);
@@ -882,6 +959,27 @@ describe("bulk bot settings (botIds)", () => {
     expect(fx.bots[1]!.title).toBe("Old B");
   });
 
+  it("styles a group of bots' mascots through bots.settings, and Undo restores each look", async () => {
+    const fx = fixture();
+    const set = await fx.set("bots.settings", JSON.stringify({ botIds: ["kiwi", "clive"], mascotBody: "obj-bull",
+      mascotFaceColor: "white", mascotBodyColor: "#123abc", mascotMaterial: "matte" }));
+    expect(set.status).toBe(200);
+    expect(fx.cards()[0]!.card.subtitle)
+      .toBe("Mascot body obj-bull; mascot face colour white; mascot body colour #123abc; mascot material matte for 2 bots (Kiwi, Clive)");
+    const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "bots.settings" }, fx.turn)).body.text)) as { allowed: string };
+    expect(got.allowed).toContain("obj-bull");
+    expect(got.allowed).toContain("metallic");
+    expect(fx.botPatches).toEqual([
+      { botId: "kiwi", body: { mascotBody: "obj-bull", mascotFaceColor: "white", mascotBodyColor: "#123abc", mascotMaterial: "matte" } },
+      { botId: "clive", body: { mascotBody: "obj-bull", mascotFaceColor: "white", mascotBodyColor: "#123abc", mascotMaterial: "matte" } },
+    ]);
+    expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
+    expect(fx.botPatches.slice(2)).toEqual([
+      { botId: "kiwi", body: { mascotBody: "cursor", mascotFaceColor: null, mascotBodyColor: null, mascotMaterial: null } },
+      { botId: "clive", body: { mascotBody: "cursor", mascotFaceColor: null, mascotBodyColor: null, mascotMaterial: null } },
+    ]);
+  });
+
   it("keeps partially completed Undo retryable while still detecting independent edits before retry", async () => {
     let cliveBusy = false;
     const fx = fixture({ patchRefusalFor: (botId) => (cliveBusy && botId === "clive" ? "Clive is busy" : null) });
@@ -923,5 +1021,49 @@ describe("bulk bot settings (botIds)", () => {
     expect(await colorFx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(colorFx.bots.map((bot) => bot.color)).toEqual(["green", "blue"]);
     expect(colorFx.botPatches.filter((patch) => patch.body.color === "green")).toHaveLength(1);
+  });
+});
+
+describe("the server's teammateSkills and maxTurnToolCalls", () => {
+  it("the owner sets either at once with Undo, from Simple or Advanced alike", async () => {
+    const { host, set, saved, cards, turn, cfg } = fixture();
+    const got = JSON.parse(String((await host.handle({ action: "get", id: "bots.teammateSkills" }, turn)).body.text));
+    expect(got).toMatchObject({ value: "apply", allowed: "apply, ask or off", where: expect.stringContaining("Settings → You and your bots → Limits → Lead bot can change teammates' skills"), inSimple: "set it as usual; never switch modes for it" });
+    const found = JSON.parse(String((await host.handle({ action: "find", query: "lead bot teammates' skills" }, turn)).body.text)) as Array<{ id: string }>;
+    expect(found[0]!.id).toBe("bots.teammateSkills");
+
+    expect((await set("bots.teammateSkills", "ask")).status).toBe(200);
+    expect(saved).toEqual([{ teammateSkills: "ask" }]);
+    expect(cards()[0]!.card).toMatchObject({ autoApplied: true, appSettingRequest: { settingId: "bots.teammateSkills" } });
+    expect(await host.undo({ threadId: turn.threadId, requestId: String(cards()[0]!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(saved.at(-1)).toEqual({ teammateSkills: "apply" });
+
+    expect(JSON.parse(String((await host.handle({ action: "get", id: "bots.maxTurnToolCalls" }, turn)).body.text))).toMatchObject({ value: "200" });
+    expect((await set("bots.maxTurnToolCalls", 60)).status).toBe(200);
+    expect(saved.at(-1)).toEqual({ maxTurnToolCalls: 60 });
+    expect(cfg.maxTurnToolCalls).toBe(60);
+    expect(await host.undo({ threadId: turn.threadId, requestId: String(cards().at(-1)!.card.requestId) })).toEqual({ claimed: true, state: "undone" });
+    expect(saved.at(-1)).toEqual({ maxTurnToolCalls: null });
+  });
+
+  it("refuses a turn that is not the owner's, and changes nothing", async () => {
+    const { set, saved } = fixture({ owner: false, ownerRefusal: "not-owner" });
+    for (const [id, value] of [["bots.teammateSkills", "off"], ["bots.maxTurnToolCalls", 60]] as const) {
+      const refused = await set(id, value);
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toContain("owner's own conversation");
+    }
+    expect(saved).toEqual([]);
+  });
+
+  it("takes only apply, ask or off, and 10 to 1000 tool calls", async () => {
+    const { set, saved } = fixture();
+    for (const value of ["sometimes", "", true]) expect((await set("bots.teammateSkills", value)).status).toBe(400);
+    for (const value of [5, 1001, 60.5, "lots"]) {
+      const bad = await set("bots.maxTurnToolCalls", value);
+      expect(bad.status).toBe(400);
+      expect(bad.body.error).toContain("10 to 1000");
+    }
+    expect(saved).toEqual([]);
   });
 });

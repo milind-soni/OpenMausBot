@@ -20,5 +20,7 @@ export function botApiCurl(endpoint: string, key: string = BOT_API_KEY_PLACEHOLD
 
 /** A Bot API answer: `reply` once the bot answered; otherwise what the caller should do next. */
 export type BotApiReply =
-  | { reply: string; thread: string }
+  | { reply: string; thread: string; attachments?: BotApiAttachment[] }
   | { thread: string; status: "working" | "needs_approval" };
+
+export type BotApiAttachment = { message: string; index: number; kind: "image" | "file"; mime: string; name?: string };

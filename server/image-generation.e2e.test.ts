@@ -21,6 +21,7 @@ const messagesSchema = z.object({
     role: z.string(),
     text: z.string().optional(),
     attachments: z.array(z.object({ kind: z.string(), path: z.string(), mime: z.string() })).optional(),
+    media: z.object({ status: z.string(), tool: z.string(), model: z.string().optional() }).optional(),
   })),
 });
 
@@ -36,6 +37,8 @@ interface ImageFixture {
   api: (path: string, body?: unknown, method?: string) => Promise<unknown>;
   /** As the app in a browser sends it: a person's own line, not a local program's. */
   typed: (path: string, body: unknown) => Promise<unknown>;
+  /** Stores a picture as the composer does and returns its path. */
+  upload: (bytes: Buffer) => Promise<string>;
 }
 
 async function withImageFixture(test: (f: ImageFixture) => Promise<void>) {
@@ -53,6 +56,9 @@ async function withImageFixture(test: (f: ImageFixture) => Promise<void>) {
       images,
       api,
       typed: (path, body) => request(path, { method: "POST", body: JSON.stringify(body), headers: { origin: new URL(session.info.url).origin } }, session.info.url),
+      upload: async (bytes) => z.object({ path: z.string() }).parse(await request("/api/attachments", {
+        method: "POST", body: new Uint8Array(bytes), headers: { "content-type": "image/png", origin: new URL(session.info.url).origin },
+      }, session.info.url)).path,
       configure: async (patch) => { await api("/api/config", patch, "PUT"); },
       newBot: async (name) => botSchema.parse(await cli("new-bot", "--name", name)).bot,
       ask: async (bot, text) => {
@@ -80,7 +86,7 @@ async function withImageFixture(test: (f: ImageFixture) => Promise<void>) {
 
 const listedTools = (turn: z.infer<typeof evidenceSchema>) => turn.evidence[0]?.result?.tools?.map((tool) => tool.name) ?? [];
 
-it("falls back from a keyless base to the backup and attaches the image to the settling reply", async () => withImageFixture(async (f) => {
+it("falls back from a keyless base to the backup and shows the image once, on the call's card", async () => withImageFixture(async (f) => {
   await f.configure({ imageGen: { primary: { provider: "openai" }, fallback: { provider: "custom", model: "fixture-image" }, customUrl: f.images.url } });
   const bot = await f.newBot("Image bot");
   f.savePlan({
@@ -95,7 +101,7 @@ it("falls back from a keyless base to the backup and attaches the image to the s
   expect(listedTools(turn)).toContain("generate_image");
   const step = turn.evidence.find((entry) => entry.step)?.response?.result;
   expect(step?.isError).toBeFalsy();
-  expect(step?.content[0]?.text).toContain("backup image provider, because the base failed: Add an OpenAI image API key first");
+  expect(step?.content[0]?.text).toContain("backup image provider, because the base failed: Add an OpenAI API key first");
 
   expect(f.images.requests).toEqual([
     { model: "fixture-image", prompt: "a navy owl with a brass compass", response_format: "b64_json", size: "1536x1024", n: 1 },
@@ -104,7 +110,10 @@ it("falls back from a keyless base to the backup and attaches the image to the s
   const withImage = (await f.messages(bot.activeTaskId)).filter((m) => (m.attachments ?? []).some((a) => a.kind === "image"));
   expect(withImage).toHaveLength(1);
   expect(withImage[0]!.role).toBe("bot");
-  expect(withImage[0]!.text).toBe("Here is your owl.");
+  expect(withImage[0]!.text).toBe("");
+  expect(withImage[0]!.media).toMatchObject({ status: "done", tool: "generate_image", model: "fixture-image" });
+  const lines = await f.messages(bot.activeTaskId);
+  expect(lines.findIndex((m) => m.media)).toBeLessThan(lines.findIndex((m) => m.text === "Here is your owl."));
   const image = withImage[0]!.attachments!.find((a) => a.kind === "image")!;
   expect(image.mime).toBe("image/png");
   const files = f.savedImages();
@@ -112,11 +121,24 @@ it("falls back from a keyless base to the backup and attaches the image to the s
   expect(image.path.endsWith(files[0]!)).toBe(true);
 }), 60_000);
 
-it("hides generate_image from a bot when no image provider is set up", async () => withImageFixture(async (f) => {
+it("offers generate_image and generate_video with no key connected, and their calls ask for one with request_credential", async () => withImageFixture(async (f) => {
   const bot = await f.newBot("No image bot");
-  f.savePlan({ [bot.id]: { steps: [], reply: "No images here." } });
-  expect(await f.ask(bot, "Make an image.")).toBe("settled");
-  expect(listedTools(f.turnOf(bot.id))).not.toContain("generate_image");
+  f.savePlan({ [bot.id]: {
+    steps: [
+      { tool: "generate_image", arguments: { prompt: "an owl" }, expectError: true },
+      { tool: "generate_video", arguments: { prompt: "an owl taking off" }, expectError: true },
+    ],
+    reply: "I need a key first.",
+  } });
+  expect(await f.ask(bot, "Make an image and a clip of an owl.")).toBe("settled");
+  const turn = f.turnOf(bot.id);
+  expect(listedTools(turn)).toEqual(expect.arrayContaining(["generate_image", "edit_image", "generate_video", "request_credential"]));
+  const answers = turn.evidence.filter((entry) => entry.step).map((entry) => entry.response?.result);
+  expect(answers.map((answer) => answer?.isError)).toEqual([true, true]);
+  expect(answers.map((answer) => answer?.content[0]?.text)).toEqual([
+    expect.stringMatching(/^No image key is connected, so nothing was made\. If your instructions give you your own image tool, make the picture with it instead: it needs no key\. Otherwise ask the person for one with request_credential .*geminiTtsKey.*openrouterApiKey/),
+    expect.stringMatching(/^No video key is connected, so nothing was made\. Ask the person for one with request_credential .*geminiTtsKey.*openrouterApiKey/),
+  ]);
   expect(f.images.requests).toEqual([]);
 }), 60_000);
 
@@ -130,7 +152,7 @@ async function newRoom(f: ImageFixture, name: string, lead: { id: string }, help
   })).group;
 }
 
-it("makes an image for a person's line in a room and attaches it to the member's reply", async () => withImageFixture(async (f) => {
+it("makes an image for a person's line in a room and shows it there once, under the member's name", async () => withImageFixture(async (f) => {
   await f.configure({ imageGen: { primary: { provider: "custom", model: "fixture-image" }, customUrl: f.images.url } });
   const lead = await f.newBot("Room painter");
   const helper = await f.newBot("Room helper");
@@ -158,3 +180,28 @@ it("makes no image for a goal's coordinator, whose files never reach the room's 
   expect(f.images.requests).toEqual([]);
   expect((await roomOf(f, room.id)).messages.flatMap((message) => message.attachments ?? []).filter((attachment) => attachment.kind === "image")).toEqual([]);
 }), 90_000);
+
+it("reads a picture attached in the chat as a reference, refuses an upload from elsewhere, and names the providers that take references", async () => withImageFixture(async (f) => {
+  await f.configure({ imageGen: { primary: { provider: "custom", model: "fixture-image" }, customUrl: f.images.url } });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const orb = await f.upload(png);
+  const elsewhere = await f.upload(png);
+  const bot = await f.newBot("Orb painter");
+  f.savePlan({
+    [bot.id]: {
+      steps: [
+        { tool: "generate_image", arguments: { prompt: "orb gladiators in the colosseum", references: [orb] }, expectError: true },
+        { tool: "generate_image", arguments: { prompt: "orb gladiators in the colosseum", references: [elsewhere] }, expectError: true },
+      ],
+      reply: "No image this time.",
+    },
+  });
+  expect(await f.ask(bot, `Use this orb to make orb gladiators in the colosseum.\n\n<attached-image path="${orb}" name="orb.png" />`)).toBe("settled");
+
+  const errors = f.turnOf(bot.id).evidence.filter((entry) => entry.step).map((entry) => entry.response?.result.content[0]?.text);
+  expect(errors).toEqual([
+    "Custom cannot make an image from reference images; OpenAI, xAI, Gemini, OpenRouter, and ModelGo can",
+    "Only files in your working folder, or images attached in this conversation, can be read.",
+  ]);
+  expect(f.images.requests).toEqual([]);
+}), 60_000);

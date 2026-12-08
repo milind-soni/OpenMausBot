@@ -13,6 +13,7 @@ import type { ModelSelection } from "../contracts.ts";
 import { createDataEngine } from "../data/engine.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createLocalApps, type LocalApps } from "../local-apps/service.ts";
+import type { StarterSource } from "../local-apps/starters.ts";
 import { withLocalAppDocs } from "../local-apps/store.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { Store } from "../store.ts";
@@ -33,11 +34,11 @@ afterEach(async () => {
 });
 afterAll(async () => { await engine.closeAll(); });
 
-async function fixture() {
+async function fixture(starters?: StarterSource) {
   const store = new Store(() => sonnet);
   const bot = store.createBot({ name: "Scout" });
   const chatApps: ChatApps = createChatApps({ store, dataDir: DATA_DIR, sweeps: false, references: withLocalAppDocs(DATA_DIR) });
-  const localApps: LocalApps = createLocalApps({ chat: store, docs: chatApps.docs, dataDir: DATA_DIR });
+  const localApps: LocalApps = createLocalApps({ chat: store, docs: chatApps.docs, dataDir: DATA_DIR, ...(starters ? { starters } : {}) });
   closers.push(chatApps, localApps);
   const everything = { everything: true, thread: () => true };
   const routes = [
@@ -117,6 +118,17 @@ describe("a saved app that reads its bot's data and keeps state", () => {
     expect((await call("GET", `/api/local-apps/${app.id}/app`)).status).toBe(200);
     expect((await rpc(app, messageId, "mausbot/data/query", { sql: "SELECT 1 AS one" })).status).toBe(404);
     expect((await rpc(app, messageId, "mausbot/state/keys")).status).toBe(404);
+  });
+
+  it("a sample app reaches no conversation's data or state, from its own bridge or a real bot's", async () => {
+    const starters: StarterSource = { apps: [{ id: "la_starter_sample__", name: "Sample", file: "sample.html" }], html: () => "<p>Sample</p>" };
+    const { call, rpc, bot, thread } = await fixture(starters);
+    const sample = (await call("GET", "/api/local-apps/la_starter_sample__")).body.app as { botId: string; threadId: string; messageId: string };
+    expect(sample).toMatchObject({ botId: "", threadId: "", chat: false });
+    expect((await call("GET", "/api/local-apps/la_starter_sample__/app")).body.can.data ?? false).toBe(false);
+    expect((await rpc(sample, sample.messageId, "mausbot/data/query", { sql: "SELECT 1 AS one" })).status).toBe(404);
+    expect((await rpc({ botId: bot.id, threadId: thread }, sample.messageId, "mausbot/data/query", { sql: "SELECT 1 AS one" })).status).toBe(404);
+    expect((await rpc({ botId: bot.id, threadId: thread }, sample.messageId, "mausbot/state/keys")).status).toBe(404);
   });
 
   it("carries the connector tools a page declared into its document and manifest", async () => {
