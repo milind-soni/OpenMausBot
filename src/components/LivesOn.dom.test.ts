@@ -7,10 +7,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { NewBotChoice, PlacesTogetherState } from "@/lib/places-together";
 import type { ServerStatus } from "../../electron/server-status.mjs";
 
-const store = vi.hoisted(() => ({ instances: [] as Array<{ displayName: string; driverKind: string; snapshot: { state: string; freeFallback?: boolean } }> }));
-vi.mock("@/state/store-select", () => ({ useStoreSelector: (select: (state: unknown) => unknown) => select(store) }));
+const store = vi.hoisted(() => ({ instances: [] as Array<{ displayName: string; driverKind: string; snapshot: { state: string; freeFallback?: boolean } }>, dispatch: (() => {}) as (action: unknown) => void }));
+vi.mock("@/state/store-select", () => ({ useStoreSelector: (select: (state: unknown) => unknown) => select(store), useStoreDispatch: () => store.dispatch }));
 
 import { resetPlacesTogetherForTest } from "@/lib/places-together";
+import { resetPlaceChatForTest } from "@/lib/place-chat";
 import type { Bot } from "@/state/store";
 import { LivesOnLine, NewBotItems } from "./LivesOn";
 
@@ -97,6 +98,43 @@ it("makes the bot where it was asked: here, in My Cloud through the two places t
   await choose();
   await act(async () => q("[data-new-bot-place=computer]")!.click());
   expect(onNewBot).toHaveBeenCalledTimes(1);
+});
+
+it("a server of the one list makes the bot there with its own defaults and opens it here, the window staying put", async () => {
+  const KEY = "s2813ad03", made: Array<[string, RequestInit | undefined]> = [];
+  const dispatched: unknown[] = [];
+  store.dispatch = (action) => { dispatched.push(action); };
+  const openInPlace = vi.fn(async () => ({ ok: true }));
+  (window.ogb as { placesTogether: unknown }).placesTogether = { ...together, openInPlace };
+  vi.stubGlobal("EventSource", class { onopen = null; onerror = null; onmessage = null; close() {} });
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    made.push([String(url), init]);
+    const nova = { id: `${KEY}:nova`, name: "Nova", threadId: `${KEY}:t`, messages: [], tasks: [] };
+    return new Response(JSON.stringify({ bot: nova }), { status: 201, headers: { "content-type": "application/json" } });
+  });
+  environments.newBotThere.mockResolvedValueOnce({ place: KEY } as never);
+  await renderMenu();
+  await choose();
+  await act(async () => q("[data-new-bot-place=mini]")!.click());
+  await settle();
+  expect(environments.newBotThere).toHaveBeenCalledWith("mini");
+  expect(made[0]?.[0]).toBe(`/api/places/${KEY}/bots`);
+  expect([made[0]?.[1]?.method, made[0]?.[1]?.body]).toEqual(["POST", "{}"]);
+  expect(openInPlace).toHaveBeenCalledWith("nova", false, KEY);
+  expect(dispatched).toContainEqual({ type: "select", id: `${KEY}:nova` });
+  expect(together.open).not.toHaveBeenCalled();
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  // The server refuses: the list stays open and says what it answered.
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "Mac mini can't be reached right now.", code: "place_offline" }), { status: 502, headers: { "content-type": "application/json" } }));
+  environments.newBotThere.mockResolvedValueOnce({ place: KEY } as never);
+  await renderMenu();
+  await choose();
+  await act(async () => q("[data-new-bot-place=mini]")!.click());
+  await settle();
+  expect(q("[role=alert]")!.textContent).toBe("Mac mini can't be reached right now.");
+  expect(onClose).toHaveBeenCalledTimes(1);
+  resetPlaceChatForTest();
 });
 
 it("opens My Cloud to make the bot while the two places aren't listed together", async () => {

@@ -17,7 +17,7 @@ import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
 import type { ModelSelection, RequestOutcome, SteerOutcome } from "../contracts.ts";
 import { parseDataContext, type DataContext } from "../data-context.ts";
 import { OPEN_PAGE_BAD, openPageBlock } from "../open-page.ts";
-import { preparePointed } from "../pointed.ts";
+import { carriesFileComment, preparePointed } from "../pointed.ts";
 import type { Handoffs } from "../delta-context.ts";
 import type { OneOnOneGoals } from "../host/one-on-one-goals.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -52,7 +52,7 @@ type RunningInstance = ReturnType<ProviderRegistry["get"]>;
 type SkillResolution =
   | { claimed: false }
   | { claimed: true; status: number; error: string }
-  | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true };
+  | { claimed: true; outcome: "allowed-once" | "rejected"; alreadySettled?: true; settlementPending?: true; message?: string };
 
 type CardAnswer = { botId: string; botName?: string; threadId: string; requestId: string; behavior: string };
 
@@ -114,8 +114,8 @@ export interface BotMessageRouteDeps {
   resolveAndSendRoutine(res: ServerResponse, args: CardAnswer): boolean;
   resolveAndSendProfile(res: ServerResponse, args: CardAnswer): boolean;
   resolveAndSendModel(res: ServerResponse, args: CardAnswer): boolean;
-  resolveSkillRequest(args: CardAnswer & { behavior: Behavior; reviewedSha256?: string }): SkillResolution;
-  sendSkillResolution(res: ServerResponse, result: SkillResolution): boolean;
+  resolveSkillRequest(args: CardAnswer & { behavior: Behavior; reviewedSha256?: string; decisions?: Record<string, "allow" | "deny">; reviewedSha256ByStage?: Record<string, string> }): SkillResolution;
+  sendSkillResolution(res: ServerResponse, result: SkillResolution, threadId: string, requestId: string): boolean;
   answerRequest(
     threadId: string, instanceId: string, requestId: string, behavior: Behavior, message?: string,
     decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean,
@@ -265,7 +265,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const textRefused = pressed || fromAnApp ? null : messageTextRefusal(body.text);
       if (textRefused) return json(res, 400, { error: textRefused });
       const typed = pressed || fromAnApp ? "" : relayed ?? String(body.text ?? "").trim();
-      if (!pressed && !fromAnApp && !typed) return json(res, 400, { error: "text required" });
+      if (!pressed && !fromAnApp && !typed && !carriesFileComment(body.pointed)) return json(res, 400, { error: "text required" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
       requirePinnedClientThread(bot.id, body.threadId);
@@ -423,7 +423,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       try {
         const receipt = await acceptDirectSend({
           botId: bot.id, threadId, text, sendId, replyTo, sender, trigger, dataContext, ...(app ? { app } : {}),
-          personPresent, admin: owners.admin(auth), ...(followUp ? { followUp } : {}),
+          personPresent, admin: owners.admin(auth), ...(press ? { followUp: "queue" as const } : followUp ? { followUp } : {}),
           ...(mentions?.length && !press && !appSent ? { mentions } : {}),
         }, guardedStart);
         ownWindowSettled?.(true);
@@ -517,6 +517,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           sender: item.sender,
           ...spokenLineFields(item.via, item.callId),
           ...(item.fromApp ? { fromApp: item.fromApp } : {}),
+          ...(item.pointedRefs ? { pointed: item.pointedRefs } : {}),
         }));
         const asked = messages.filter((_, index) => !held.items[index]?.unattended && !held.items[index]?.peerAsk).at(-1);
         if (asked) store.setTaskAskedAt(bot.id, bot.threadId, asked.at);
@@ -737,7 +738,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           requestId: String(body.requestId),
           behavior,
           reviewedSha256,
-        }))) return;
+          decisions: body.skillDecisions,
+          reviewedSha256ByStage: body.reviewedSha256ByStage,
+        }), bot.threadId, String(body.requestId))) return;
         const requestId = String(body.requestId);
         const own = await harnessCardOutcome(bot.threadId, requestId, behavior, body.message);
         if (own) return json(res, 200, { ok: true, outcome: own });
@@ -778,9 +781,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         if (access) return json(res, access.status, access.body);
         if (resolveAndSendTrust(res, threadId, requestId, behavior)) return;
         const skillCard = store.messagesFor(threadId).find(
-          (message) => message.card?.requestId === requestId && message.card.skillRequest,
+          (message) => message.card?.requestId === requestId && (message.card.skillRequest || message.card.skillBatch),
         );
-        if (skillCard?.card?.skillRequest) {
+        if (skillCard?.card) {
           const skillBotId = skillCard.from?.botId ?? store.botByThread(threadId)?.id;
           if (!skillBotId) return json(res, 400, { error: "this skill request has no valid owner" });
           const skillOwner = store.bot(skillBotId);
@@ -791,7 +794,9 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
             requestId,
             behavior,
             reviewedSha256,
-          }))) return;
+            decisions: body.skillDecisions,
+            reviewedSha256ByStage: body.reviewedSha256ByStage,
+          }), threadId, requestId)) return;
         }
         const routineCard = store.messagesFor(threadId).find(
           (message) => message.card?.requestId === requestId && message.card.routineRequest,

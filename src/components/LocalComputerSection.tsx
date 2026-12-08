@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { waitForLocalVmReady } from "@/lib/local-vm-readiness";
+import { openLocalVmViewer, withoutViewerUrl } from "@/lib/local-vm-workspace";
 import type { LocaleKey } from "@/locales";
 import {
   AlertTriangle,
@@ -19,7 +20,7 @@ import { Select } from "./Select";
 import { cn } from "@/lib/cn";
 import { localizeComputerProblem } from "@/lib/computer-messages";
 import { computerInventoryRequest, jsonPostRequest, type ComputerApiRequest } from "@/lib/computer-requests";
-import { useStore } from "@/state/store";
+import { useStoreSelector } from "@/state/store-select";
 import { VpsComputersCard } from "./VpsComputersCard"; import { KeysLink } from "./keys/KeysLink"; import { serverFetch } from "@/lib/relay-server";
 
 type Action = "pull" | "run" | "start" | "stop" | "remove" | "recreate";
@@ -45,7 +46,6 @@ interface Status {
   container_name: string;
   workspace_path: string;
   workspace_guest_path: string;
-  viewer_url: string;
   idle_timeout_ms: number;
   stop_reason?: "idle" | null;
   mode: "shared" | "per-bot" | "pool";
@@ -58,7 +58,6 @@ interface Status {
     start: string | null;
     stop: string | null;
     remove: string | null;
-    view: string;
   };
 }
 
@@ -762,7 +761,7 @@ function SafetyLine({ perBot, path }: { perBot: boolean; path: string }) {
 }
 
 export function LocalComputerSection({ privateOnly = false }: { privateOnly?: boolean }) {
-  const cloudHome = useStore().state.config?.cloudHome === true;
+  const cloudHome = useStoreSelector((s) => s.config?.cloudHome === true);
   const [status, setStatus] = useState<Status | null>(null);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<Action | null>(null);
@@ -802,9 +801,10 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
     const body = await response.json().catch(() => ({}));
     if (signal?.aborted) return;
     if (!response.ok) throw new Error(body.error ?? t("vm.err.status", { code: response.status }));
-    setStatus(body as Status);
+    const next = withoutViewerUrl<Status>(body);
+    setStatus(next);
     setError(null);
-    return body as Status;
+    return next;
   }, []);
 
   const refreshInventory = useCallback(async (signal?: AbortSignal) => {
@@ -956,8 +956,9 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
     };
     if (!response.ok) throw new Error(body.error ?? t(errorKeys[action]));
     signal.throwIfAborted();
-    setStatus(body as Status);
-    return body as Status;
+    const next = withoutViewerUrl<Status>(body);
+    setStatus(next);
+    return next;
   };
 
   const confirmAction = (message: string) => window.ogb?.confirm ? window.ogb.confirm(message) : window.confirm(message);
@@ -1249,14 +1250,9 @@ export function LocalComputerSection({ privateOnly = false }: { privateOnly?: bo
             {t("vm.main.recheck")}
           </button>
           {ready && !perBot && (
-            <a
-              href={status?.viewer_url ?? c?.view}
-              target="_blank"
-              rel="noreferrer"
-              className="settings-quiet cursor-pointer"
-            >
+            <button type="button" onClick={() => void openLocalVmViewer(t("vm.main.watch"))} className="settings-quiet cursor-pointer">
               {t("vm.main.watch")}
-            </a>
+            </button>
           )}
         </div>
         {error && <div role="alert" className="mt-2 text-[12px] leading-4 text-danger">{error}</div>}
