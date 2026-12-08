@@ -415,6 +415,8 @@
   "server.teammates.repliedInRoom": "{bot} hat geantwortet · {room}",
   "server.teammates.failed": "{bot}: fehlgeschlagen: {detail}",
   "server.teammates.cancelled": "{bot}: abgebrochen: {detail}",
+  "server.teammates.stopped": "{bot} — gestoppt",
+  "activity.tool.team.handoff": "Übergabe",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "Teammitglied",
   "server.teammates.room": "Raum",

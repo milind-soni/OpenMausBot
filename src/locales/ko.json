@@ -370,6 +370,8 @@
   "server.teammates.repliedInRoom": "{bot}이(가) 답했어요 · {room}",
   "server.teammates.failed": "{bot}: 실패: {detail}",
   "server.teammates.cancelled": "{bot}: 취소됨: {detail}",
+  "server.teammates.stopped": "{bot} — 중지됨",
+  "activity.tool.team.handoff": "인계",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "팀원",
   "server.teammates.room": "대화방",

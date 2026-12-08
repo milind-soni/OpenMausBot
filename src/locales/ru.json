@@ -327,6 +327,8 @@
   "server.teammates.repliedInRoom": "{bot} ответил · {room}",
   "server.teammates.failed": "{bot}: ошибка: {detail}",
   "server.teammates.cancelled": "{bot}: отменено: {detail}",
+  "server.teammates.stopped": "{bot} — остановлено",
+  "activity.tool.team.handoff": "Передача",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "Участник команды",
   "server.teammates.room": "Группа",

@@ -285,6 +285,8 @@
   "server.teammates.repliedInRoom": "{bot} a répondu · {room}",
   "server.teammates.failed": "{bot} : échec : {detail}",
   "server.teammates.cancelled": "{bot} : annulé : {detail}",
+  "server.teammates.stopped": "{bot} — arrêté",
+  "activity.tool.team.handoff": "Passation",
   "server.teammates.other": "{bot} : {status} : {detail}",
   "server.teammates.teammate": "Coéquipier",
   "server.teammates.room": "Salon",

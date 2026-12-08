@@ -604,6 +604,8 @@
   "server.teammates.repliedInRoom": "{bot} respondeu · {room}",
   "server.teammates.failed": "{bot} — o trabalho falhou: {detail}",
   "server.teammates.cancelled": "{bot} — trabalho cancelado: {detail}",
+  "server.teammates.stopped": "{bot} — interrompido",
+  "activity.tool.team.handoff": "Repasse",
   "server.teammates.other": "{bot} — {status}; detalhes: {detail}",
   "server.teammates.teammate": "Colega",
   "server.teammates.room": "Grupo",

@@ -327,6 +327,8 @@
   "server.teammates.repliedInRoom": "{bot} odpowiedział · {room}",
   "server.teammates.failed": "{bot}: nie powiodło się: {detail}",
   "server.teammates.cancelled": "{bot}: anulowano: {detail}",
+  "server.teammates.stopped": "{bot} — zatrzymano",
+  "activity.tool.team.handoff": "Przekazanie",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "Członek zespołu",
   "server.teammates.room": "Pokój",

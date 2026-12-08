@@ -104,20 +104,20 @@ const BUDGET_BASELINE: Record<string, number> = {
   "voice": 65016,
   "shared": 66294,
   "shared+voice": 67281,
-  "skills": 67544,
+  "skills": 69230,
   "skills+voice": 69954,
-  "skills+shared": 69809,
+  "skills+shared": 71495,
   "skills+shared+voice": 72219,
   "non-chief": 55481,
   "voice+non-chief": 56482,
   "shared+non-chief": 57746,
   "shared+voice+non-chief": 58747,
   "skills+non-chief": 59558,
-  "skills+voice+non-chief": 60234,
+  "skills+voice+non-chief": 61536,
   "skills+shared+non-chief": 62055,
-  "skills+shared+voice+non-chief": 62499,
+  "skills+shared+voice+non-chief": 63801,
   "skills+shared+voice+cloud-home": 71975,
-  "skills+shared+voice+non-chief+cloud-home": 62255,
+  "skills+shared+voice+non-chief+cloud-home": 63557,
   "default+legacy-switches": 64029,
   "default+mausbot": 64680,
   "skills+shared+voice+mausbot": 72870,
@@ -133,7 +133,7 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+tools-off": 59400,
   "skills+shared+voice+x+team+board": 77585,
   "default+room+board": 59254,
-  "skills+teammates-off": 67156,
+  "skills+teammates-off": 68842,
   "skills+shared+voice+x+team+images+hosting+video": 81979,
   "default+video": 65713,
 };
@@ -422,7 +422,7 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "burst", "rename_thread", "set_main_thread", "chat_folders"].includes(tool)));
+      expect(names(`${name}+room`), name).toEqual(names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "check_back", "burst", "rename_thread", "set_main_thread", "chat_folders", "handoff"].includes(tool)));
     }
     for (const [name, profile] of Object.entries(PROFILES)) {
       expect(names(name).includes("select_computer"), name).toBe(profile.env.OMB_COMPUTER_SELECTION === "1");

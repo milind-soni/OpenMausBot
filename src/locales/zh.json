@@ -554,6 +554,8 @@
   "server.teammates.repliedInRoom": "{bot} 已回复 · {room}",
   "server.teammates.failed": "{bot}：失败：{detail}",
   "server.teammates.cancelled": "{bot}：已取消：{detail}",
+  "server.teammates.stopped": "{bot} — 已停止",
+  "activity.tool.team.handoff": "交接",
   "server.teammates.other": "{bot}：{status}：{detail}",
   "server.teammates.teammate": "队友",
   "server.teammates.room": "群组聊天",

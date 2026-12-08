@@ -527,6 +527,8 @@
   "server.teammates.repliedInRoom": "{bot} پاسخ داد · {room}",
   "server.teammates.failed": "{bot} — شکست خورد: {detail}",
   "server.teammates.cancelled": "{bot} — لغو شد: {detail}",
+  "server.teammates.stopped": "{bot} — متوقف شد",
+  "activity.tool.team.handoff": "واگذاری",
   "server.teammates.other": "{bot} — {status}: {detail}",
   "server.teammates.teammate": "هم‌تیمی",
   "server.teammates.room": "اتاق",

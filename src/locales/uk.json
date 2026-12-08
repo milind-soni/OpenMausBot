@@ -283,6 +283,8 @@
   "server.teammates.repliedInRoom": "{bot} відповів · {room}",
   "server.teammates.failed": "{bot}: помилка: {detail}",
   "server.teammates.cancelled": "{bot}: скасовано: {detail}",
+  "server.teammates.stopped": "{bot} — зупинено",
+  "activity.tool.team.handoff": "Передача",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "Учасник команди",
   "server.teammates.room": "Кімната",

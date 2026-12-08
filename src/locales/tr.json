@@ -316,6 +316,8 @@
   "server.teammates.repliedInRoom": "{bot} yanıtladı · {room}",
   "server.teammates.failed": "{bot}: başarısız: {detail}",
   "server.teammates.cancelled": "{bot}: iptal edildi: {detail}",
+  "server.teammates.stopped": "{bot} — durduruldu",
+  "activity.tool.team.handoff": "Devir",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "Ekip arkadaşı",
   "server.teammates.room": "Oda",

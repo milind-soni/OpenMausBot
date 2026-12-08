@@ -522,6 +522,8 @@
   "server.teammates.repliedInRoom": "{bot} ตอบแล้ว · {room}",
   "server.teammates.failed": "{bot} — ล้มเหลว: {detail}",
   "server.teammates.cancelled": "{bot} — ยกเลิกแล้ว: {detail}",
+  "server.teammates.stopped": "{bot} — หยุดแล้ว",
+  "activity.tool.team.handoff": "ส่งต่องาน",
   "server.teammates.other": "{bot} — {status}: {detail}",
   "server.teammates.teammate": "เพื่อนร่วมทีม",
   "server.teammates.room": "ห้อง",

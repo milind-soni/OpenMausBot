@@ -283,6 +283,8 @@
   "server.teammates.repliedInRoom": "{bot} ने जवाब दिया · {room}",
   "server.teammates.failed": "{bot}: विफल: {detail}",
   "server.teammates.cancelled": "{bot}: रद्द: {detail}",
+  "server.teammates.stopped": "{bot} — रोका गया",
+  "activity.tool.team.handoff": "हैंडऑफ़",
   "server.teammates.other": "{bot}: {status}: {detail}",
   "server.teammates.teammate": "टीम का साथी",
   "server.teammates.room": "रूम",
