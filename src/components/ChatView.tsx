@@ -903,7 +903,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     )}
     title={t("chat.computer")} aria-label={busy && place === "browser" ? `${t("chat.computer")}, ${t("place.live")}` : t("chat.computer")}
   >
-    <Monitor size={16} />{busy && place === "browser" && <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 animate-pulse rounded-full bg-success" data-testid="computer-button-live" />}
+    <Monitor size={16} />{busy && place === "browser" && <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 animate-pulse motion-reduce:animate-none rounded-full bg-success" data-testid="computer-button-live" />}
   </button>;
   return (
     <ThreadLinkContext value={threadLink}>

@@ -63,10 +63,11 @@ describe("NewMessagesDivider", () => {
     expect(html).toContain('aria-label="New messages"');
     expect(html).toContain('aria-hidden="true"');
     expect(html).toContain(">New<");
-    expect(html).toContain("text-[11px]");
+    expect(html).toContain("text-[12px]");
+    expect(html, "sentence case, as every label").not.toContain("uppercase");
     expect(html).toContain("text-accent-text");
     expect(html.match(/h-px flex-1/g)).toHaveLength(2);
-    expect(html).toContain("rtl:bg-linear-to-l");
+    expect(html, "solid lines: no gradient").not.toContain("bg-linear");
     expect(html).toContain("motion-reduce:transition-none");
     expect(html).toContain("grid-rows-[1fr]");
   });

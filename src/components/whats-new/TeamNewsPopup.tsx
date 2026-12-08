@@ -77,7 +77,7 @@ export function TeamNewsPopup({ slides, onDone }: { slides: readonly TeamNewsSli
       <div className="min-h-0 overflow-y-auto">
         <Picture slide={slide} />
         <div className="flex flex-col px-6 pt-5">
-          <p className="text-[12px] font-medium uppercase leading-4 tracking-[0.06em] text-ink-tertiary">{t("teamNews.eyebrow")}</p>
+          <p className="text-[12px] font-medium leading-4 text-ink-tertiary">{t("teamNews.eyebrow")}</p>
           <h2 id={titleId(slide)} tabIndex={-1} className="mt-1 text-[19px] font-semibold leading-6 tracking-[-0.012em] text-ink outline-none! [text-wrap:balance]">{t(words.title)}</h2>
           <p className="mt-2 text-[14px] leading-5 text-ink-secondary [text-wrap:pretty]">{t(words.body)}</p>
         </div>

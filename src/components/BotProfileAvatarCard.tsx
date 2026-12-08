@@ -98,7 +98,7 @@ export function BotProfileAvatarCard({
         {/* Circle, Rounded and Square only crop a custom photo. Keep the row for a bot already on one, so it can switch back. */}
         {(bot.avatarUrl || crop !== "mascot") && (
           <>
-            <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">
+            <div className="mb-2 mt-4 text-[12px] font-medium text-ink-secondary">
               {t("botIdentity.shape")}
             </div>
             <div className="grid grid-cols-4 overflow-hidden rounded-lg border border-hairline/40">
@@ -126,7 +126,7 @@ export function BotProfileAvatarCard({
           <>
             <MascotFaceColorPicker bot={bot} disabled={busy} onPatch={onPatch} />
             <MascotMaterialPicker bot={bot} disabled={busy} onPatch={onPatch} />
-            <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">
+            <div className="mb-2 mt-4 text-[12px] font-medium text-ink-secondary">
               {t("botIdentity.expression")}
             </div>
             <div className="grid grid-cols-5 gap-2">
@@ -155,7 +155,7 @@ export function BotProfileAvatarCard({
           </>
         )}
 
-        <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">
+        <div className="mb-2 mt-4 text-[12px] font-medium text-ink-secondary">
           {t("botIdentity.color")}
         </div>
         <div className="flex flex-wrap gap-2.5">
@@ -187,7 +187,7 @@ export function BotProfileAvatarCard({
 
         {crop === "mascot" && (
           <>
-            <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">
+            <div className="mb-2 mt-4 text-[12px] font-medium text-ink-secondary">
               {t("botIdentity.body")}
             </div>
             <div className="grid grid-cols-5 gap-1.5">
@@ -197,7 +197,7 @@ export function BotProfileAvatarCard({
             </div>
             {FESTIVAL_IDS.map((festival) => (
               <div key={festival}>
-                <div className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.08em] text-ink-secondary">
+                <div className="mb-2 mt-4 text-[12px] font-medium text-ink-secondary">
                   {festivalName(festival)}
                 </div>
                 <div className="grid grid-cols-5 gap-1.5" data-festival-bodies={festival}>

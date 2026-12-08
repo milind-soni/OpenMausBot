@@ -582,7 +582,7 @@ export function SkillsSection({ bot }: { bot: Bot }) {
                     <div className="truncate font-mono text-[13px] text-ink">{skill.name}</div>
                     {(libraryOn || onAllBots(skill) || skill.origin === "imported" || inFolder(skill)) && (
                       <span
-                        className="ml-1.5 rounded bg-control px-1 py-px font-mono text-[10px] uppercase tracking-wide text-ink-secondary"
+                        className="ml-1.5 rounded bg-control px-1 py-px font-mono text-[10px] text-ink-secondary"
                         title={onAllBots(skill) ? t("skills.allBots.tagHint") : fromDepartment(skill) ? t("skills.origin.departmentHint", { department: bot.section ?? "" }) : skill.origin === "imported" ? t("skills.origin.importedHint") : skill.origin === "native" ? t("skills.origin.nativeHint") : skill.origin === "project" ? t("skills.origin.projectHint") : undefined}
                       >
                         {onAllBots(skill) ? t("skills.allBots.tag") : fromDepartment(skill) ? t("skills.origin.department") : skill.origin === "imported" ? t("skills.origin.imported") : skill.origin === "native" ? t("skills.origin.native") : skill.origin === "project" ? t("skills.origin.project") : skill.origin === "library" ? t("skills.origin.library") : t("skills.origin.private")}

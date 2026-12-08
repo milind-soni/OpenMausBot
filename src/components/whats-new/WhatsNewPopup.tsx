@@ -191,7 +191,7 @@ export function WhatsNewPopup({ view, report, onBuy, onSetUpServer, onAddKey, on
               here ? "visible translate-x-0 opacity-100" : cn("invisible opacity-0", index < at ? "-translate-x-6 rtl:translate-x-6" : "translate-x-6 rtl:-translate-x-6"))}>
             <Picture slide={of} active={here} />
             <div className="flex flex-col px-6 pt-5">
-              <p className="text-[12px] font-medium uppercase leading-4 tracking-[0.06em] text-ink-tertiary">{t("whatsNew.eyebrow")}</p>
+              <p className="text-[12px] font-medium leading-4 text-ink-tertiary">{t("whatsNew.eyebrow")}</p>
               <h2 id={titleId(of)} tabIndex={-1} className="mt-1 text-[19px] font-semibold leading-6 tracking-[-0.012em] text-ink outline-none! [text-wrap:balance]">{t(TITLES[of])}</h2>
               <p className="mt-2 text-[14px] leading-5 text-ink-secondary [text-wrap:pretty]">{body(of)}</p>
               {of === "modelgo" && <p data-modelgo-sponsor className="mt-1 text-[12px] leading-4 text-ink-tertiary">{t("modelgoOffer.sponsor")}</p>}

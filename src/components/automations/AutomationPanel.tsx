@@ -129,7 +129,7 @@ export function AutomationPanel({ automation, sentence, onClose, onEdit, onDelet
         {automation.appTrigger && <AppEventsSection trigger={automation.appTrigger} />}
 
         <section>
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-ink-tertiary">{t("automations.panel.recent")}</h3>
+          <h3 className="mb-2 text-[12px] font-medium text-ink-tertiary">{t("automations.panel.recent")}</h3>
           {automation.runs.length === 0
             ? <p className="text-[13px] text-ink-secondary">{t("automations.panel.noRuns")}</p>
             : <ul className="space-y-1">{visibleRuns.map((run) => {

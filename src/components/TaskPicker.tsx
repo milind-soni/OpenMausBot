@@ -244,7 +244,7 @@ function ConversationTaskPicker({
             data-working-elsewhere={workingElsewhere}
             aria-label={t("task.workingElsewhere", { count: workingElsewhere })}
             title={t("task.workingElsewhere", { count: workingElsewhere })}
-            className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent"
+            className="size-1.5 shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-accent"
           />
         )}
         <ChevronDown size={12} className="shrink-0 @max-4xl/chathead:hidden" />

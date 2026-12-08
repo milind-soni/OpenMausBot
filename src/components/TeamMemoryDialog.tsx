@@ -182,7 +182,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
 
           {proposed.length > 0 && (
             <section className="mb-5 rounded-xl border border-accent/30 bg-accent/5 p-3">
-              <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-accent">{t("teamMemory.waiting")}</h3>
+              <h3 className="text-[12px] font-medium text-accent">{t("teamMemory.waiting")}</h3>
               <ul className="mt-2 space-y-2">
                 {proposed.map((entry) => (
                   <li key={entry.id} className="flex items-start gap-3 text-[13px]">
@@ -224,7 +224,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
             if (rows.length === 0) return null;
             return (
               <section key={kind} className="mb-5">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-secondary" title={t(hintKey)}>
+                <h3 className="text-[12px] font-medium text-ink-secondary" title={t(hintKey)}>
                   {t(titleKey)}
                 </h3>
                 <ul className="mt-2 divide-y divide-hairline/20 rounded-xl bg-inset">
