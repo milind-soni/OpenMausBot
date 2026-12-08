@@ -7,7 +7,7 @@ import type { Group, GroupTask } from "@/state/store";
 import type { FeedThread } from "./use-room-threads";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const fixture = vi.hoisted(() => ({ threads: [] as FeedThread[], state: { bots: [], config: { profile: { name: "Sam" } } } }));
+const fixture = vi.hoisted(() => ({ threads: [] as FeedThread[], state: { bots: [], groups: [], forkPanel: null, error: null, notice: null, config: { profile: { name: "Sam" } } } }));
 vi.mock("@/state/api", async (original) => ({ ...(await original<typeof import("@/state/api")>()), api: vi.fn(() => new Promise(() => {})) }));
 vi.mock("@/state/store-select", () => ({ useStoreDispatch: () => vi.fn(), useStoreSelector: (select: (s: typeof fixture.state) => unknown) => select(fixture.state) }));
 vi.mock("./use-room-threads", () => ({ useRoomThreads: () => ({ threads: fixture.threads, failed: false, retry: vi.fn() }) }));

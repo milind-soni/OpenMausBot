@@ -95,6 +95,11 @@ it("closes when another thread opens over it, from the feed or the Inbox", () =>
   store.state = { ...store.state, forkPanel: panel("b") };
   render();
   expect(drawer()).toBeNull();
+  // Back on the first thread, the drawer stays closed until asked for again.
+  store.state = { ...store.state, forkPanel: panel("a") };
+  render();
+  expect(drawer()).toBeNull();
+  expect(topics()?.getAttribute("aria-expanded")).toBe("false");
 });
 
 it("offers no Topics for a bot's fork or a direct message", () => {

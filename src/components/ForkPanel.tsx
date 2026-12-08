@@ -79,6 +79,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     setTopicsOver(null);
     if (refocus) topicsRef.current?.focus();
   }, []);
+  useEffect(() => { setTopicsOver(null); }, [threadId]);
   if (!panel) return null;
   const botTask = bot?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
   const groupTask = group?.tasks?.find((candidate) => candidate.threadId === panel.threadId);
