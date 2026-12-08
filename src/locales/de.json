@@ -3050,16 +3050,12 @@
   "settings.windowFrame.subtitle": "Eine schmale Leiste oben, die zeigt, wo du bist, und der Chat in einer abgerundeten Karte. Aus sieht das Fenster aus wie zuvor.",
   "settings.windowFrame.restart": "Gilt, sobald {app} neu startet.",
   "settings.windowFrame.restartNow": "Jetzt neu starten",
-  "placeLook.title": "Farbe",
-  "placeLook.sub": "{name} erscheint in dieser Farbe oben in der Seitenleiste und auf dem Symbol links in der App.",
   "placeLook.aria": "Farbe von {name}",
   "placeLook.member": "Nur die Admins können die Farbe ändern.",
   "placeLook.signedOut": "Melde dich bei MausBot Cloud an, um die Farbe zu ändern.",
   "placeLook.unsupported": "Die Farbe dieser Cloud lässt sich in der App noch nicht ändern.",
   "placeLook.failed": "Die Farbe wurde nicht gespeichert. Versuche es noch einmal.",
   "placeLook.none": "Keine",
-  "placeLook.sidebarColor": "Farbe der Seitenleiste",
-  "placeLook.sidebarColorSub": "Färbt die Seitenleiste oben dezent ein.",
   "placeLook.sidebarPicture": "Bild der Seitenleiste",
   "placeLook.sidebarPictureSub": "Dein eigenes Bild, sanft oben in die Seitenleiste eingeblendet.",
   "placeLook.pictureSub": "Dein eigenes Bild, sanft oben in die Seitenleiste eingeblendet. Alle hier sehen es.",
@@ -4157,7 +4153,6 @@
   "cloudAccount.manage": "Abo verwalten",
   "settings.plan.cloudReadyLine": "Immer an. Melde dich dort mit deinem KI-Konto oder einem Schlüssel an.",
   "phone.pair.alwaysOn": "{place} ist immer an.",
-  "placeLook.colorLine": "Färbt den oberen Teil der Seitenleiste und den Kreis von {place}.",
   "placeLook.pictureLine": "Ein Bild, das oben in der Seitenleiste ausgeblendet wird.",
   "settings.glance.appsConnected": "{count} verbunden",
   "settings.glance.appsNone": "Noch keine",
@@ -5190,5 +5185,7 @@
   "routines.accounts.unavailable": "{account} (nicht verfügbar)",
   "routines.accounts.help": "Das verbundene Konto, das diese Routine liest und in dem sie Entwürfe schreibt. Automatisch bleibt bei dem Konto, das sie zuerst gelesen hat.",
   "rail.thisComputer": "Lokale Cloud",
-  "together.switch.title": "Lokale Cloud und Meine Cloud zusammen"
+  "together.switch.title": "Lokale Cloud und Meine Cloud zusammen",
+  "placeLook.sidebarColor": "Symbolfarbe",
+  "placeLook.colorLine": "Die Farbe des Symbols von {place}."
 }

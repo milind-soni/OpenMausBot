@@ -908,16 +908,12 @@
   "rail.localRemoveAsk": "Hapus “{name}”? Bot, percakapan, dan file-nya di komputer ini akan dihapus. Foldernya dipindahkan ke Tong Sampah terlebih dahulu.",
   "rail.localRemoveAskWin": "Hapus “{name}”? Bot, percakapan, dan file-nya di komputer ini akan dihapus. Foldernya dipindahkan ke Recycle Bin terlebih dahulu.",
   "rail.localRemoveFailed": "Tidak berhasil dihapus. Coba lagi sebentar lagi.",
-  "placeLook.title": "Warna",
-  "placeLook.sub": "{name} ditampilkan dengan warna ini di bagian atas bilah samping dan pada ikonnya di sisi kiri aplikasi.",
   "placeLook.aria": "Warna {name}",
   "placeLook.member": "Hanya adminnya yang dapat mengubah warnanya.",
   "placeLook.signedOut": "Masuk ke MausBot Cloud untuk mengubah warnanya.",
   "placeLook.unsupported": "Warna Cloud ini belum dapat diubah dari aplikasi.",
   "placeLook.failed": "Warna tidak tersimpan. Coba lagi.",
   "placeLook.none": "Tidak ada",
-  "placeLook.sidebarColor": "Warna bilah samping",
-  "placeLook.sidebarColorSub": "Mewarnai bagian atas bilah samping.",
   "placeLook.sidebarPicture": "Gambar bilah samping",
   "placeLook.sidebarPictureSub": "Gambar Anda sendiri, dipudarkan ke bagian atas bilah samping.",
   "placeLook.pictureSub": "Gambar Anda sendiri, dipudarkan ke bagian atas bilah samping. Semua orang di sini dapat melihatnya.",
@@ -11847,7 +11843,6 @@
   "settings.newBotEffort.short": "Seberapa keras bot baru berpikir sejak pesan pertamanya. Bot dapat mengubah tingkatnya sendiri.",
   "settings.plan.cloudReadyLine": "Selalu aktif. Masuk di sana dengan akun AI Anda atau kunci.",
   "phone.pair.alwaysOn": "{place} selalu aktif.",
-  "placeLook.colorLine": "Mewarnai bagian atas bilah samping dan lingkaran {place}.",
   "placeLook.pictureLine": "Gambar yang membaur di bagian atas bilah samping.",
   "settings.glance.appsConnected": "{count} terhubung",
   "settings.glance.appsNone": "Belum ada",
@@ -13131,5 +13126,7 @@
   "places.health.signedOut": "Sudah keluar. Buka {name} untuk masuk lagi.",
   "places.health.outdated": "Perlu pembaruan agar bot-botnya tampil di sini. Buka Perangkat untuk memperbarui {name}.",
   "rail.thisComputer": "Cloud lokal",
-  "together.switch.title": "Cloud lokal dan My Cloud bersama-sama"
+  "together.switch.title": "Cloud lokal dan My Cloud bersama-sama",
+  "placeLook.sidebarColor": "Warna ikon",
+  "placeLook.colorLine": "Warna ikon {place}."
 }

@@ -39,28 +39,18 @@ async function page(start: PlaceLook | null, { answer = saved(start ?? COMPUTER)
 }
 const swatch = (name: string) => host.querySelector(`[data-swatch="${name}"]`) as HTMLButtonElement;
 const checked = () => [...host.querySelectorAll("[data-swatch]")].filter((button) => button.getAttribute("aria-checked") === "true").map((button) => button.getAttribute("data-swatch"));
-const tint = () => host.querySelector("[data-place-tint]")?.getAttribute("style") ?? null;
 const button = (words: string) => [...host.querySelectorAll("button")].find((candidate) => candidate.textContent === words) as HTMLButtonElement | undefined;
 const click = async (target: HTMLElement) => { await act(async () => { target.click(); await Promise.resolve(); }); await act(async () => { await Promise.resolve(); }); };
-
-it("the tint: a place's colour in the skin's own tone; no colour, or one this app doesn't draw, leaves the sidebar as it was", async () => {
-  const { placeTint } = await import("@/lib/place-look");
-  expect(placeTint("teal")).toEqual({ "--place-tint": "var(--identity-teal)" });
-  expect(placeTint("orange")).toEqual({ "--place-tint": "var(--identity-orange)" });
-  for (const none of [null, undefined, "", "slate", "url(x)", "teal;background:red"]) expect(placeTint(none)).toBeNull();
-  await page(look({ color: null, swatch: "slate" }));
-  expect(host.querySelector("[data-place-tint]")).toBeNull();
-});
 
 it("this computer, by default: plain, nothing chosen, in plain words with no picture yet", async () => {
   await page(COMPUTER, { own: true });
   // With no colour, None is the choice: the first swatch, ringed.
-  expect([checked(), tint(), host.querySelector("[data-place-banner]")], "no colour, no tint, no picture: the sidebar as it always was").toEqual([["slate"], null, null]);
+  expect([checked(), host.querySelector("[data-place-tint]"), host.querySelector("[data-place-banner]")], "no colour and no picture; the sidebar is never tinted").toEqual([["slate"], null, null]);
   expect(host.querySelector("[data-place-picture]")?.getAttribute("data-place-picture")).toBe("none");
   const words = host.querySelector("[data-sidebar-look]")!.textContent!;
-  for (const said of ["Sidebar color", "Tints the top of the sidebar and", "Sidebar picture", "An image faded into the top of the sidebar."]) expect(words).toContain(said);
+  for (const said of ["Icon color", "The color of", "Sidebar picture", "An image faded into the top of the sidebar."]) expect(words).toContain(said);
   expect(words, "no Cloud's words on this computer").not.toMatch(/workspace|Everyone here|admins/i);
-  expect(host.querySelector("[role='radiogroup']")?.getAttribute("aria-label")).toBe("Sidebar color");
+  expect(host.querySelector("[role='radiogroup']")?.getAttribute("aria-label")).toBe("Icon color");
   expect([swatch("slate").getAttribute("aria-label"), swatch("slate").disabled, button("Use an image")?.disabled], "None, and both changeable here").toEqual(["None", false, false]);
   expect(host.querySelector("[data-sidebar-look]")?.getAttribute("data-settings-look"), "in the Simple look in Advanced too").toBe("simple");
 });
@@ -70,10 +60,9 @@ it("this computer takes a colour and a picture, both shown at once; None and Rem
   await click(swatch("green"));
   expect(workspaces.color).toHaveBeenLastCalledWith("green");
   expect(checked()).toEqual(["green"]);
-  expect(tint(), "the sidebar takes it at once").toContain("var(--identity-teal)");
   await click(swatch("slate"));
   expect(workspaces.color).toHaveBeenLastCalledWith("slate");
-  expect([checked(), tint()], "None: no tint, and None chosen, as at first").toEqual([["slate"], null]);
+  expect(checked(), "None chosen, as at first").toEqual(["slate"]);
 
   const input = host.querySelector("[data-place-picture-input]") as HTMLInputElement;
   const file = new File(["png"], "beach.png", { type: "image/png" });
@@ -85,7 +74,6 @@ it("this computer takes a colour and a picture, both shown at once; None and Rem
   await act(async () => root?.unmount());
   const kept = await page({ ...COMPUTER, color: "teal", swatch: "green" }, { own: true, banner: SET });
   expect(host.querySelector("[data-place-banner] img")?.getAttribute("src"), "the server's word on the picture: the sidebar shows it").toBe("/api/workspace/banner?v=v1");
-  expect(host.querySelector("[data-place-tint]")?.hasAttribute("data-under-banner"), "the colour waits under it").toBe(true);
   expect(host.querySelector("[data-place-picture] img")?.getAttribute("alt"), "and Settings shows it").toBe("Current picture");
   await click(button("Remove")!);
   expect(kept.pictures.remove, "Remove asks this computer's server to forget it").toHaveBeenCalled();
@@ -94,24 +82,21 @@ it("this computer takes a colour and a picture, both shown at once; None and Rem
 it("a solo Cloud's owner changes both its colour (on the Admin) and its picture", async () => {
   const { workspaces } = await page(look({ name: "My Cloud", color: null, swatch: null }));
   // One line per row on every place (the same words as Local cloud's).
-  expect(host.textContent).toContain("Tints the top of the sidebar and My Cloud's circle.");
+  expect(host.textContent).toContain("The color of My Cloud's icon.");
   expect(host.textContent).toContain("An image faded into the top of the sidebar.");
   expect([swatch("rose").disabled, button("Use an image")?.disabled]).toEqual([false, false]);
   await click(swatch("rose"));
   expect(workspaces.color).toHaveBeenCalledWith("rose");
   expect(checked()).toEqual(["rose"]);
-  expect(tint()).toContain("var(--identity-red)");
 });
 
-it("choosing a swatch saves it through main, and the tint follows at once", async () => {
+it("choosing a swatch saves it through main, and the swatch follows at once", async () => {
   const { workspaces } = await page(look());
-  expect(tint()).toContain("var(--identity-teal)");
   expect(swatch("green").getAttribute("aria-checked")).toBe("true");
-  expect(host.textContent).toContain("Tints the top of the sidebar and Client A's circle.");
+  expect(host.textContent).toContain("The color of Client A's icon.");
   await click(swatch("rose"));
   expect(workspaces.color).toHaveBeenCalledWith("rose");
   expect(swatch("rose").getAttribute("aria-checked")).toBe("true");
-  expect(tint()).toContain("var(--identity-red)");
   await act(async () => { swatch("rose").click(); await Promise.resolve(); });
   expect(workspaces.color).toHaveBeenCalledTimes(1);
 });
@@ -122,7 +107,6 @@ it("a team member sees the team's colour and picture and who may change them, an
   expect(host.querySelector('[data-place-look="locked"]')?.textContent).toContain("Only its admins can change its color.");
   await click(swatch("rose"));
   expect(workspaces.color).not.toHaveBeenCalled();
-  expect(tint(), "they still see it").toContain("var(--identity-teal)");
   expect([button("Change image")?.disabled, button("Remove")?.disabled]).toEqual([true, true]);
   expect(host.querySelector("[data-place-picture]")?.textContent).toContain("Only its admins can change its picture.");
   await click(button("Remove")!);
@@ -163,18 +147,17 @@ it("a browser or an older app: no colour and no tint, only the place's picture",
   expect(host.querySelector("[data-swatch]")).toBeNull();
 });
 
-it("main's word that the place changed (another window, the Admin, the rail): the card and tint read it again", async () => {
+it("main's word that the place changed (another window, the Admin, the rail): the card reads it again", async () => {
   const { workspaces, changed } = await page(look());
   workspaces.look.mockResolvedValueOnce(look({ color: "purple", swatch: "violet" }));
   await act(async () => { changed(); await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
   expect(swatch("violet").getAttribute("aria-checked")).toBe("true");
-  expect(tint()).toContain("var(--identity-purple)");
 });
 
 it("names this computer by the one place-name source: a rail entry still called This Mac reads Local cloud", async () => {
   await page({ ...COMPUTER, name: "This Mac" }, { own: true });
   const words = host.querySelector("[data-sidebar-look]")!.textContent!;
-  expect(words).toContain("Tints the top of the sidebar and Local cloud's circle.");
+  expect(words).toContain("The color of Local cloud's icon.");
   expect(words).not.toContain("This Mac");
 });

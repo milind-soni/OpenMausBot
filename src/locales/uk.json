@@ -3291,16 +3291,12 @@
   "settings.windowFrame.subtitle": "Тонка смуга вгорі показує, де ви, а чат — у картці із заокругленими кутами. Якщо вимкнути, вікно виглядатиме, як раніше.",
   "settings.windowFrame.restart": "Зміна набуде чинності після перезапуску {app}.",
   "settings.windowFrame.restartNow": "Перезапустити зараз",
-  "placeLook.title": "Колір",
-  "placeLook.sub": "{name} показується цим кольором угорі бічної панелі та на своєму значку ліворуч у застосунку.",
   "placeLook.aria": "Колір: {name}",
   "placeLook.member": "Колір можуть змінювати лише адміністратори.",
   "placeLook.signedOut": "Увійдіть у MausBot Cloud, щоб змінити колір.",
   "placeLook.unsupported": "Колір цього Cloud поки не можна змінити в застосунку.",
   "placeLook.failed": "Колір не збережено. Спробуйте ще раз.",
   "placeLook.none": "Немає",
-  "placeLook.sidebarColor": "Колір бічної панелі",
-  "placeLook.sidebarColorSub": "Злегка забарвлює верх бічної панелі.",
   "placeLook.sidebarPicture": "Зображення бічної панелі",
   "placeLook.sidebarPictureSub": "Ваше зображення, м'яко розчинене вгорі бічної панелі.",
   "placeLook.pictureSub": "Ваше зображення, м'яко розчинене вгорі бічної панелі. Його бачать усі тут.",
@@ -4111,7 +4107,6 @@
   "cloudAccount.manage": "Керувати підпискою",
   "settings.plan.cloudReadyLine": "Завжди увімкнено. Увійдіть там з акаунтом ШІ або ключем.",
   "phone.pair.alwaysOn": "{place} завжди увімкнено.",
-  "placeLook.colorLine": "Фарбує верх бічної панелі та кружечок місця {place}.",
   "placeLook.pictureLine": "Зображення, що розчиняється вгорі бічної панелі.",
   "settings.glance.appsConnected": "Підключено: {count}",
   "settings.glance.appsNone": "Поки немає",
@@ -5021,5 +5016,7 @@
   "routines.accounts.unavailable": "{account} (недоступний)",
   "routines.accounts.help": "Підключений обліковий запис, який читає ця рутина і в якому пише чернетки. Автоматично — і далі читати той, що був прочитаний першим.",
   "rail.thisComputer": "Локальна хмара",
-  "together.switch.title": "Локальна хмара і Моя хмара разом"
+  "together.switch.title": "Локальна хмара і Моя хмара разом",
+  "placeLook.sidebarColor": "Колір значка",
+  "placeLook.colorLine": "Колір значка {place}."
 }

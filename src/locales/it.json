@@ -944,16 +944,12 @@
   "rail.localRemoveAsk": "Rimuovere “{name}”? I suoi bot, chat e file su questo computer vengono eliminati. Prima la cartella viene spostata nel Cestino.",
   "rail.localRemoveAskWin": "Rimuovere “{name}”? I suoi bot, chat e file su questo computer vengono eliminati. Prima la cartella viene spostata nel Cestino.",
   "rail.localRemoveFailed": "Non è stato rimosso. Riprova tra un momento.",
-  "placeLook.title": "Colore",
-  "placeLook.sub": "{name} appare in questo colore in cima alla barra laterale e nella sua icona a sinistra nell'app.",
   "placeLook.aria": "Colore di {name}",
   "placeLook.member": "Solo i suoi amministratori possono cambiarne il colore.",
   "placeLook.signedOut": "Accedi a MausBot Cloud per cambiarne il colore.",
   "placeLook.unsupported": "Il colore di questo Cloud non si può ancora cambiare dall'app.",
   "placeLook.failed": "Il colore non è stato salvato. Riprova.",
   "placeLook.none": "Nessuno",
-  "placeLook.sidebarColor": "Colore della barra laterale",
-  "placeLook.sidebarColorSub": "Colora leggermente la parte alta della barra laterale.",
   "placeLook.sidebarPicture": "Immagine della barra laterale",
   "placeLook.sidebarPictureSub": "La tua immagine, sfumata in cima alla barra laterale.",
   "placeLook.pictureSub": "La tua immagine, sfumata in cima alla barra laterale. La vedono tutti qui.",
@@ -11667,7 +11663,6 @@
   "settings.newBotEffort.short": "Quanto ragiona un nuovo bot dal primo messaggio. Un bot può cambiare il proprio livello.",
   "settings.plan.cloudReadyLine": "Sempre acceso. Accedi lì con il tuo account AI o una chiave.",
   "phone.pair.alwaysOn": "{place} è sempre acceso.",
-  "placeLook.colorLine": "Colora la parte alta della barra laterale e il cerchio di {place}.",
   "placeLook.pictureLine": "Un'immagine sfumata nella parte alta della barra laterale.",
   "settings.glance.appsConnected": "{count} collegate",
   "settings.glance.appsNone": "Nessuna per ora",
@@ -13479,5 +13474,7 @@
   "together.inPlace.filesAt": "Per inviare file a un bot su {place}, aprilo nella pagina di {place}: il menu ⋯ nell'elenco.",
   "together.inPlace.panelAt": "Impostazioni, file, computer e tutto il resto di {name}, oltre a questa conversazione, sono nella pagina dedicata di {place}.",
   "rail.thisComputer": "Cloud locale",
-  "together.switch.title": "Cloud locale e My Cloud insieme"
+  "together.switch.title": "Cloud locale e My Cloud insieme",
+  "placeLook.sidebarColor": "Colore dell'icona",
+  "placeLook.colorLine": "Il colore dell'icona di {place}."
 }

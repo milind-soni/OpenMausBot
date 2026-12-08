@@ -2291,23 +2291,7 @@ body {
 [data-chathead-float] :is([data-chathead-identity], [data-chathead-controls]) > * {
   pointer-events: auto;
 }
-/* The colour of the place on screen (PlaceTint), faint, from the very top of the sidebar to just below its head, under
-   everything there: the head's words and controls stay on what is still almost the plain panel. Dark skins take a
-   little more of it to show at all. Reduced transparency: a thin solid line at the top instead; forced colours: none. */
-.place-tint {
-  height: calc(var(--glass-top, 48px) + 16px);
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--place-tint) var(--place-tint-strength, 16%), transparent), transparent);
-}
-@container style(--code-color-scheme: dark) {
-  .place-tint { --place-tint-strength: 26%; }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .place-tint { height: 3px; background: var(--place-tint); }
-}
-@media (forced-colors: active) {
-  .place-tint { display: none; }
-}
-/* The workspace's banner picture (PlaceTint), in place of its colour's tint: faded into the panel from the top of the
+/* The workspace's banner picture (PlaceTint): faded into the panel from the top of the
    sidebar, dimmed and lightly blurred, so the head's words and controls stay readable over any picture. Without a
    picture (or before it loads) the colour's tint shows; with reduced transparency or forced colours the picture never
    does, and the tint's own rules apply. */
@@ -2329,10 +2313,8 @@ body {
 @container style(--code-color-scheme: dark) {
   .place-banner img { --place-banner-strength: 0.26; filter: blur(1.5px) saturate(0.85) brightness(0.8); }
 }
-.place-tint[data-under-banner] { display: none; }
 @media (prefers-reduced-transparency: reduce) {
   .place-banner { display: none; }
-  .place-tint[data-under-banner] { display: block; }
 }
 @media (forced-colors: active) {
   .place-banner { display: none; }

@@ -922,16 +922,12 @@
   "rail.localRemoveAsk": "«{name}» حذف شود؟ ربات‌ها، چت‌ها و فایل‌هایش روی این کامپیوتر حذف می‌شوند. پوشه‌اش اول به سطل زباله می‌رود.",
   "rail.localRemoveAskWin": "«{name}» حذف شود؟ ربات‌ها، چت‌ها و فایل‌هایش روی این کامپیوتر حذف می‌شوند. پوشه‌اش اول به سطل بازیافت می‌رود.",
   "rail.localRemoveFailed": "حذف نشد. لحظه‌ای دیگر دوباره تلاش کنید.",
-  "placeLook.title": "رنگ",
-  "placeLook.sub": "{name} با این رنگ در بالای نوار کناری و روی آیکونش در سمت چپ برنامه نمایش داده می‌شود.",
   "placeLook.aria": "رنگ {name}",
   "placeLook.member": "فقط مدیرانش می‌توانند رنگش را تغییر دهند.",
   "placeLook.signedOut": "برای تغییر رنگش وارد MausBot Cloud شوید.",
   "placeLook.unsupported": "رنگ این Cloud هنوز از برنامه قابل تغییر نیست.",
   "placeLook.failed": "رنگ ذخیره نشد. دوباره تلاش کنید.",
   "placeLook.none": "هیچ",
-  "placeLook.sidebarColor": "رنگ نوار کناری",
-  "placeLook.sidebarColorSub": "بالای نوار کناری را رنگ می‌کند.",
   "placeLook.sidebarPicture": "تصویر نوار کناری",
   "placeLook.sidebarPictureSub": "تصویر خودتان، محو شده در بالای نوار کناری.",
   "placeLook.pictureSub": "تصویر خودتان، محو شده در بالای نوار کناری. همه اینجا آن را می‌بینند.",
@@ -1965,7 +1961,6 @@
   "settings.plan.renews": "تمدید در {date}",
   "settings.plan.trialEnds": "دوره آزمایشی در {date} تمام می‌شود",
   "settings.newBotEffort.short": "یک ربات جدید از اولین پیامش چقدر عمیق فکر می‌کند. هر ربات می‌تواند سطح خودش را تغییر دهد.",
-  "placeLook.colorLine": "بالای نوار کناری و دایره {place} را رنگ می‌کند.",
   "placeLook.pictureLine": "تصویری محو شده در بالای نوار کناری.",
   "settings.glance.appsConnected": "{count} متصل",
   "settings.glance.appsNone": "هنوز هیچ‌کدام",
@@ -2458,5 +2453,7 @@
   "serverError.place.offlineAt": "در حال حاضر نمی‌توان به {place} دسترسی پیدا کرد. چند لحظهٔ دیگر دوباره امتحان کنید.",
   "serverError.place.signInAt": "این رایانه به {place} وارد نشده است. یک بار صفحهٔ {place} را باز کنید، سپس دوباره امتحان کنید.",
   "rail.thisComputer": "ابر محلی",
-  "together.switch.title": "ابر محلی و My Cloud با هم"
+  "together.switch.title": "ابر محلی و My Cloud با هم",
+  "placeLook.sidebarColor": "رنگ نماد",
+  "placeLook.colorLine": "رنگ نماد {place}."
 }

@@ -624,16 +624,12 @@
   "settings.windowFrame.subtitle": "Cienki pasek u góry, który pokazuje, gdzie jesteś, i czat w zaokrąglonej karcie. Po wyłączeniu okno wygląda jak wcześniej.",
   "settings.windowFrame.restart": "Zmiana zadziała po ponownym uruchomieniu {app}.",
   "settings.windowFrame.restartNow": "Uruchom ponownie teraz",
-  "placeLook.title": "Kolor",
-  "placeLook.sub": "{name} ma ten kolor na górze paska bocznego i na swojej ikonie po lewej stronie aplikacji.",
   "placeLook.aria": "Kolor: {name}",
   "placeLook.member": "Kolor mogą zmienić tylko administratorzy.",
   "placeLook.signedOut": "Zaloguj się do MausBot Cloud, aby zmienić kolor.",
   "placeLook.unsupported": "Koloru tej Chmury nie można jeszcze zmienić w aplikacji.",
   "placeLook.failed": "Nie zapisano koloru. Spróbuj ponownie.",
   "placeLook.none": "Brak",
-  "placeLook.sidebarColor": "Kolor paska bocznego",
-  "placeLook.sidebarColorSub": "Delikatnie barwi górę paska bocznego.",
   "placeLook.sidebarPicture": "Obraz paska bocznego",
   "placeLook.sidebarPictureSub": "Twój własny obraz, wtopiony w górę paska bocznego.",
   "placeLook.pictureSub": "Twój własny obraz, wtopiony w górę paska bocznego. Widzą go wszyscy tutaj.",
@@ -7161,7 +7157,6 @@
   "settings.newBotEffort.short": "Jak mocno nowy bot myśli od pierwszej wiadomości. Bot może sam zmienić swój poziom.",
   "settings.plan.cloudReadyLine": "Zawsze włączone. Zaloguj się tam kontem AI lub kluczem.",
   "phone.pair.alwaysOn": "{place} działa zawsze.",
-  "placeLook.colorLine": "Barwi górę paska bocznego i kółko miejsca {place}.",
   "placeLook.pictureLine": "Obraz wtopiony w górę paska bocznego.",
   "settings.glance.appsConnected": "Połączone: {count}",
   "settings.glance.appsNone": "Jeszcze brak",
@@ -8017,5 +8012,7 @@
   "places.health.signedOut": "Wylogowano. Otwórz {name}, aby zalogować się ponownie.",
   "places.health.outdated": "Wymaga aktualizacji, aby pokazać tutaj swoje boty. Otwórz Urządzenia, aby zaktualizować {name}.",
   "rail.thisComputer": "Chmura lokalna",
-  "together.switch.title": "Chmura lokalna i My Cloud razem"
+  "together.switch.title": "Chmura lokalna i My Cloud razem",
+  "placeLook.sidebarColor": "Kolor ikony",
+  "placeLook.colorLine": "Kolor ikony miejsca {place}."
 }

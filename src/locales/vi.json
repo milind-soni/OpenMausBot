@@ -5147,16 +5147,12 @@
   "settings.windowFrame.subtitle": "Một thanh mảnh ở trên cùng cho biết bạn đang ở đâu, với cuộc trò chuyện trong một thẻ bo góc. Khi tắt, cửa sổ trông như trước đây.",
   "settings.windowFrame.restart": "Có hiệu lực khi {app} khởi động lại.",
   "settings.windowFrame.restartNow": "Khởi động lại ngay",
-  "placeLook.title": "Màu",
-  "placeLook.sub": "{name} hiện màu này ở đầu thanh bên và trên biểu tượng của nó ở bên trái ứng dụng.",
   "placeLook.aria": "Màu của {name}",
   "placeLook.member": "Chỉ quản trị viên mới đổi được màu này.",
   "placeLook.signedOut": "Đăng nhập MausBot Cloud để đổi màu này.",
   "placeLook.unsupported": "Chưa thể đổi màu của Cloud này từ ứng dụng.",
   "placeLook.failed": "Chưa lưu được màu. Hãy thử lại.",
   "placeLook.none": "Không có",
-  "placeLook.sidebarColor": "Màu thanh bên",
-  "placeLook.sidebarColorSub": "Phủ một lớp màu nhẹ lên đầu thanh bên.",
   "placeLook.sidebarPicture": "Hình ảnh thanh bên",
   "placeLook.sidebarPictureSub": "Hình ảnh của riêng bạn, mờ dần ở đầu thanh bên.",
   "placeLook.pictureSub": "Hình ảnh của riêng bạn, mờ dần ở đầu thanh bên. Mọi người ở đây đều thấy.",
@@ -5958,7 +5954,6 @@
   "settings.newBotEffort.short": "Bot mới suy nghĩ kỹ đến đâu từ tin nhắn đầu tiên. Bot có thể tự đổi mức của mình.",
   "settings.plan.cloudReadyLine": "Luôn bật. Đăng nhập ở đó bằng tài khoản AI hoặc khóa.",
   "phone.pair.alwaysOn": "{place} luôn bật.",
-  "placeLook.colorLine": "Tô màu phần trên thanh bên và vòng tròn của {place}.",
   "placeLook.pictureLine": "Một ảnh mờ dần ở phần trên thanh bên.",
   "settings.glance.appsConnected": "{count} đã kết nối",
   "settings.glance.appsNone": "Chưa có",
@@ -7000,5 +6995,7 @@
   "places.health.signedOut": "Đã đăng xuất. Mở {name} để đăng nhập lại.",
   "places.health.outdated": "Cần cập nhật để hiển thị các bot của nó ở đây. Mở Thiết bị để cập nhật {name}.",
   "rail.thisComputer": "Đám mây cục bộ",
-  "together.switch.title": "Đám mây cục bộ và My Cloud cùng nhau"
+  "together.switch.title": "Đám mây cục bộ và My Cloud cùng nhau",
+  "placeLook.sidebarColor": "Màu biểu tượng",
+  "placeLook.colorLine": "Màu biểu tượng của {place}."
 }

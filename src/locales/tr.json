@@ -5155,16 +5155,12 @@
   "settings.windowFrame.subtitle": "Üstte nerede olduğunuzu gösteren ince bir çubuk ve sohbet yuvarlatılmış bir kartta. Kapalıyken pencere eskisi gibi görünür.",
   "settings.windowFrame.restart": "{app} yeniden başladığında geçerli olur.",
   "settings.windowFrame.restartNow": "Şimdi yeniden başlat",
-  "placeLook.title": "Renk",
-  "placeLook.sub": "{name}, kenar çubuğunun üstünde ve uygulamanın solundaki simgesinde bu renkte görünür.",
   "placeLook.aria": "{name} rengi",
   "placeLook.member": "Rengi yalnızca yöneticileri değiştirebilir.",
   "placeLook.signedOut": "Rengini değiştirmek için MausBot Cloud'da oturum açın.",
   "placeLook.unsupported": "Bu Cloud'un rengi henüz uygulamadan değiştirilemez.",
   "placeLook.failed": "Renk kaydedilmedi. Yeniden deneyin.",
   "placeLook.none": "Yok",
-  "placeLook.sidebarColor": "Kenar çubuğu rengi",
-  "placeLook.sidebarColorSub": "Kenar çubuğunun üstünü hafifçe renklendirir.",
   "placeLook.sidebarPicture": "Kenar çubuğu görseli",
   "placeLook.sidebarPictureSub": "Kendi görseliniz, kenar çubuğunun üstünde silikleşerek görünür.",
   "placeLook.pictureSub": "Kendi görseliniz, kenar çubuğunun üstünde silikleşerek görünür. Buradaki herkes görür.",
@@ -5966,7 +5962,6 @@
   "settings.newBotEffort.short": "Yeni bir bot ilk mesajından itibaren ne kadar düşünür. Bot kendi seviyesini değiştirebilir.",
   "settings.plan.cloudReadyLine": "Her zaman açık. Orada yapay zekâ hesabınla veya bir anahtarla giriş yap.",
   "phone.pair.alwaysOn": "{place} her zaman açık.",
-  "placeLook.colorLine": "Kenar çubuğunun üstünü ve {place} dairesini renklendirir.",
   "placeLook.pictureLine": "Kenar çubuğunun üstüne solarak yerleşen bir resim.",
   "settings.glance.appsConnected": "{count} bağlı",
   "settings.glance.appsNone": "Henüz yok",
@@ -6820,5 +6815,7 @@
   "places.health.signedOut": "Oturum kapandı. Yeniden oturum açmak için {name} yerini açın.",
   "places.health.outdated": "Botlarını burada göstermek için güncelleme gerekiyor. {name} yerini güncellemek için Cihazlar'ı açın.",
   "rail.thisComputer": "Yerel bulut",
-  "together.switch.title": "Yerel bulut ve Cloud'um birlikte"
+  "together.switch.title": "Yerel bulut ve Cloud'um birlikte",
+  "placeLook.sidebarColor": "Simge rengi",
+  "placeLook.colorLine": "{place} simgesinin rengi."
 }

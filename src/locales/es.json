@@ -612,16 +612,12 @@
   "settings.windowFrame.subtitle": "Una barra fina arriba que dice dónde estás, con el chat en una tarjeta redondeada. Desactivado, la ventana se ve como antes.",
   "settings.windowFrame.restart": "Se aplica cuando {app} se reinicie.",
   "settings.windowFrame.restartNow": "Reiniciar ahora",
-  "placeLook.title": "Color",
-  "placeLook.sub": "{name} se muestra en este color en la parte superior de la barra lateral y en su icono a la izquierda de la aplicación.",
   "placeLook.aria": "Color de {name}",
   "placeLook.member": "Solo sus administradores pueden cambiar su color.",
   "placeLook.signedOut": "Inicia sesión en MausBot Cloud para cambiar su color.",
   "placeLook.unsupported": "El color de esta Cloud aún no se puede cambiar desde la app.",
   "placeLook.failed": "No se guardó el color. Inténtalo de nuevo.",
   "placeLook.none": "Ninguno",
-  "placeLook.sidebarColor": "Color de la barra lateral",
-  "placeLook.sidebarColorSub": "Tiñe suavemente la parte superior de la barra lateral.",
   "placeLook.sidebarPicture": "Imagen de la barra lateral",
   "placeLook.sidebarPictureSub": "Tu propia imagen, difuminada en la parte superior de la barra lateral.",
   "placeLook.pictureSub": "Tu propia imagen, difuminada en la parte superior de la barra lateral. Todos aquí la ven.",
@@ -6472,7 +6468,6 @@
   "settings.newBotEffort.short": "Cuánto piensa un bot nuevo desde su primer mensaje. Un bot puede cambiar su propio nivel.",
   "settings.plan.cloudReadyLine": "Siempre encendido. Inicia sesión allí con tu cuenta de IA o una clave.",
   "phone.pair.alwaysOn": "{place} siempre está encendido.",
-  "placeLook.colorLine": "Tiñe la parte superior de la barra lateral y el círculo de {place}.",
   "placeLook.pictureLine": "Una imagen difuminada en la parte superior de la barra lateral.",
   "settings.glance.appsConnected": "{count} conectadas",
   "settings.glance.appsNone": "Ninguna todavía",
@@ -7326,5 +7321,7 @@
   "places.health.signedOut": "Sesión cerrada. Abre {name} para volver a iniciar sesión.",
   "places.health.outdated": "Necesita una actualización para mostrar sus bots aquí. Abre Dispositivos para actualizar {name}.",
   "rail.thisComputer": "Nube local",
-  "together.switch.title": "Nube local y My Cloud juntos"
+  "together.switch.title": "Nube local y My Cloud juntos",
+  "placeLook.sidebarColor": "Color del icono",
+  "placeLook.colorLine": "El color del icono de {place}."
 }

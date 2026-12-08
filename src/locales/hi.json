@@ -2862,16 +2862,12 @@
   "settings.windowFrame.subtitle": "ऊपर एक पतली पट्टी जो बताती है कि आप कहाँ हैं, और चैट गोल कोनों वाले कार्ड में। बंद करने पर विंडो पहले जैसी दिखती है।",
   "settings.windowFrame.restart": "{app} के फिर से शुरू होने पर लागू होगा।",
   "settings.windowFrame.restartNow": "अभी फिर से शुरू करें",
-  "placeLook.title": "रंग",
-  "placeLook.sub": "{name} साइडबार के ऊपर और ऐप के बाईं ओर अपने आइकन पर इसी रंग में दिखता है।",
   "placeLook.aria": "{name} का रंग",
   "placeLook.member": "इसका रंग सिर्फ़ इसके एडमिन बदल सकते हैं।",
   "placeLook.signedOut": "इसका रंग बदलने के लिए MausBot Cloud में साइन इन करें।",
   "placeLook.unsupported": "इस Cloud का रंग अभी ऐप से नहीं बदला जा सकता।",
   "placeLook.failed": "रंग सेव नहीं हुआ। फिर कोशिश करें।",
   "placeLook.none": "कोई नहीं",
-  "placeLook.sidebarColor": "साइडबार का रंग",
-  "placeLook.sidebarColorSub": "साइडबार के ऊपरी हिस्से को हल्का-सा रंग देता है।",
   "placeLook.sidebarPicture": "साइडबार की तस्वीर",
   "placeLook.sidebarPictureSub": "आपकी अपनी तस्वीर, साइडबार के ऊपर हल्की-सी घुली हुई।",
   "placeLook.pictureSub": "आपकी अपनी तस्वीर, साइडबार के ऊपर हल्की-सी घुली हुई। यहाँ सब इसे देखते हैं।",
@@ -3683,7 +3679,6 @@
   "cloudAccount.manage": "सदस्यता प्रबंधित करें",
   "settings.plan.cloudReadyLine": "हमेशा चालू। वहाँ अपने AI खाते या कुंजी से साइन इन करें।",
   "phone.pair.alwaysOn": "{place} हमेशा चालू रहता है।",
-  "placeLook.colorLine": "साइडबार के ऊपरी हिस्से और {place} के गोले को रंग देता है।",
   "placeLook.pictureLine": "साइडबार के ऊपर धुंधली होती एक तस्वीर।",
   "settings.glance.appsConnected": "{count} जुड़े हैं",
   "settings.glance.appsNone": "अभी कोई नहीं",
@@ -4607,5 +4602,7 @@
   "routines.accounts.unavailable": "{account} (उपलब्ध नहीं)",
   "routines.accounts.help": "वह जुड़ा हुआ खाता जिसे यह रूटीन पढ़ता है और जिसमें ड्राफ़्ट लिखता है। स्वचालित पहले पढ़े गए खाते को ही पढ़ता रहता है।",
   "rail.thisComputer": "लोकल क्लाउड",
-  "together.switch.title": "लोकल क्लाउड और मेरा क्लाउड एक साथ"
+  "together.switch.title": "लोकल क्लाउड और मेरा क्लाउड एक साथ",
+  "placeLook.sidebarColor": "आइकन का रंग",
+  "placeLook.colorLine": "{place} के आइकन का रंग।"
 }

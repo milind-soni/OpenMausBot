@@ -2864,16 +2864,12 @@
   "settings.windowFrame.subtitle": "Une fine barre en haut qui indique où vous êtes, avec la discussion dans une carte arrondie. Désactivé, la fenêtre redevient comme avant.",
   "settings.windowFrame.restart": "Prend effet au redémarrage de {app}.",
   "settings.windowFrame.restartNow": "Redémarrer maintenant",
-  "placeLook.title": "Couleur",
-  "placeLook.sub": "{name} s'affiche dans cette couleur en haut de la barre latérale et sur son icône, à gauche de l'application.",
   "placeLook.aria": "Couleur de {name}",
   "placeLook.member": "Seuls ses administrateurs peuvent changer sa couleur.",
   "placeLook.signedOut": "Connectez-vous à MausBot Cloud pour changer sa couleur.",
   "placeLook.unsupported": "La couleur de ce Cloud ne peut pas encore être changée depuis l'app.",
   "placeLook.failed": "La couleur n'a pas été enregistrée. Réessayez.",
   "placeLook.none": "Aucune",
-  "placeLook.sidebarColor": "Couleur de la barre latérale",
-  "placeLook.sidebarColorSub": "Teinte légèrement le haut de la barre latérale.",
   "placeLook.sidebarPicture": "Image de la barre latérale",
   "placeLook.sidebarPictureSub": "Votre propre image, fondue en haut de la barre latérale.",
   "placeLook.pictureSub": "Votre propre image, fondue en haut de la barre latérale. Tout le monde ici la voit.",
@@ -3826,7 +3822,6 @@
   "cloudAccount.manage": "Gérer l'abonnement",
   "settings.plan.cloudReadyLine": "Toujours allumé. Connectez-vous-y avec votre compte IA ou une clé.",
   "phone.pair.alwaysOn": "{place} est toujours allumé.",
-  "placeLook.colorLine": "Teinte le haut de la barre latérale et le cercle de {place}.",
   "placeLook.pictureLine": "Une image fondue en haut de la barre latérale.",
   "settings.glance.appsConnected": "{count} connectées",
   "settings.glance.appsNone": "Aucune pour l'instant",
@@ -4749,5 +4744,7 @@
   "routines.accounts.unavailable": "{account} (indisponible)",
   "routines.accounts.help": "Le compte connecté que cette routine lit et dans lequel elle rédige des brouillons. Automatique continue de lire le premier compte lu.",
   "rail.thisComputer": "Cloud local",
-  "together.switch.title": "Cloud local et Mon Cloud ensemble"
+  "together.switch.title": "Cloud local et Mon Cloud ensemble",
+  "placeLook.sidebarColor": "Couleur de l'icône",
+  "placeLook.colorLine": "La couleur de l'icône de {place}."
 }

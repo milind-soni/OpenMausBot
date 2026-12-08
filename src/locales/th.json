@@ -914,16 +914,12 @@
   "rail.localRemoveAsk": "นำ “{name}” ออกหรือไม่? บอท แชต และไฟล์บนคอมพิวเตอร์เครื่องนี้จะถูกลบ โฟลเดอร์จะถูกย้ายไปถังขยะก่อน",
   "rail.localRemoveAskWin": "นำ “{name}” ออกหรือไม่? บอท แชต และไฟล์บนคอมพิวเตอร์เครื่องนี้จะถูกลบ โฟลเดอร์จะถูกย้ายไปถังรีไซเคิลก่อน",
   "rail.localRemoveFailed": "นำออกไม่สำเร็จ ลองอีกครั้งในอีกสักครู่",
-  "placeLook.title": "สี",
-  "placeLook.sub": "{name} จะแสดงสีนี้ที่ด้านบนของแถบด้านข้างและบนไอคอนทางซ้ายของแอป",
   "placeLook.aria": "สีของ {name}",
   "placeLook.member": "เปลี่ยนสีได้เฉพาะผู้ดูแลระบบ",
   "placeLook.signedOut": "ลงชื่อเข้าใช้ MausBot Cloud เพื่อเปลี่ยนสี",
   "placeLook.unsupported": "ยังเปลี่ยนสี Cloud นี้จากแอปไม่ได้",
   "placeLook.failed": "บันทึกสีไม่สำเร็จ ลองอีกครั้ง",
   "placeLook.none": "ไม่มี",
-  "placeLook.sidebarColor": "สีแถบด้านข้าง",
-  "placeLook.sidebarColorSub": "แต้มสีที่ด้านบนของแถบด้านข้าง",
   "placeLook.sidebarPicture": "รูปภาพแถบด้านข้าง",
   "placeLook.sidebarPictureSub": "ภาพของคุณที่แสดงแบบจางตรงด้านบนของแถบด้านข้าง",
   "placeLook.pictureSub": "ภาพของคุณที่แสดงแบบจางตรงด้านบนของแถบด้านข้าง ทุกคนที่นี่จะเห็น",
@@ -11675,7 +11671,6 @@
   "settings.newBotEffort.short": "ระดับความพยายามในการคิดของบอทใหม่ตั้งแต่ข้อความแรก บอทเปลี่ยนระดับของตัวเองได้",
   "settings.plan.cloudReadyLine": "เปิดตลอดเวลา ลงชื่อเข้าใช้ด้วยบัญชี AI หรือคีย์ของคุณ",
   "phone.pair.alwaysOn": "{place} เปิดใช้งานตลอดเวลา",
-  "placeLook.colorLine": "แต้มสีที่ด้านบนของแถบด้านข้างและวงกลมของ {place}",
   "placeLook.pictureLine": "ภาพที่แสดงแบบจางตรงด้านบนของแถบด้านข้าง",
   "settings.glance.appsConnected": "เชื่อมต่อแล้ว {count} รายการ",
   "settings.glance.appsNone": "ยังไม่มี",
@@ -12838,5 +12833,7 @@
   "places.health.signedOut": "ออกจากระบบแล้ว เปิด {name} เพื่อลงชื่อเข้าใช้อีกครั้ง",
   "places.health.outdated": "ต้องอัปเดตก่อนจึงจะแสดงบอทที่นี่ได้ เปิดอุปกรณ์เพื่ออัปเดต {name}",
   "rail.thisComputer": "คลาวด์ในเครื่อง",
-  "together.switch.title": "ใช้คลาวด์ในเครื่องและ My Cloud ร่วมกัน"
+  "together.switch.title": "ใช้คลาวด์ในเครื่องและ My Cloud ร่วมกัน",
+  "placeLook.sidebarColor": "สีไอคอน",
+  "placeLook.colorLine": "สีไอคอนของ {place}"
 }

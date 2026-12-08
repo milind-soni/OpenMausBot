@@ -861,16 +861,12 @@
   "rail.localRemoveAsk": "要移除「{name}」嗎？它在這台電腦上的機器人、對話和檔案都會被刪除。它的資料夾會先移到垃圾桶。",
   "rail.localRemoveAskWin": "要移除「{name}」嗎？它在這台電腦上的機器人、對話和檔案都會被刪除。它的資料夾會先移到資源回收筒。",
   "rail.localRemoveFailed": "沒有移除，請稍後再試。",
-  "placeLook.title": "顏色",
-  "placeLook.sub": "{name} 會以這個顏色顯示在側邊欄頂端，以及應用程式左側它的圖示上。",
   "placeLook.aria": "{name} 的顏色",
   "placeLook.member": "只有管理員可以更改顏色。",
   "placeLook.signedOut": "登入 MausBot Cloud 才能更改顏色。",
   "placeLook.unsupported": "目前還無法在 App 中更改這個 Cloud 的顏色。",
   "placeLook.failed": "顏色沒有儲存。請再試一次。",
   "placeLook.none": "無",
-  "placeLook.sidebarColor": "側邊欄顏色",
-  "placeLook.sidebarColorSub": "為側邊欄頂端淡淡上色。",
   "placeLook.sidebarPicture": "側邊欄圖片",
   "placeLook.sidebarPictureSub": "你自己的圖片，淡淡融入側邊欄頂端。",
   "placeLook.pictureSub": "你自己的圖片，淡淡融入側邊欄頂端。這裡的每個人都看得到。",
@@ -10412,7 +10408,6 @@
   "settings.newBotEffort.short": "新機器人從第一則訊息起思考的深度。機器人可以自行調整等級。",
   "settings.plan.cloudReadyLine": "一直開著。在那裡用你的 AI 帳號或金鑰登入。",
   "phone.pair.alwaysOn": "{place} 一直開著。",
-  "placeLook.colorLine": "為側邊欄頂部和 {place} 的圓圈上色。",
   "placeLook.pictureLine": "淡入側邊欄頂部的一張圖片。",
   "settings.glance.appsConnected": "已連接 {count} 個",
   "settings.glance.appsNone": "尚無",
@@ -13540,5 +13535,7 @@
   "automations.departmentEmpty": "{department} 還沒有自動化。",
   "automations.filterEmpty": "沒有符合這個篩選條件的自動化。",
   "rail.thisComputer": "本機雲端",
-  "together.switch.title": "本機雲端和 My Cloud 合在一起"
+  "together.switch.title": "本機雲端和 My Cloud 合在一起",
+  "placeLook.sidebarColor": "圖示顏色",
+  "placeLook.colorLine": "{place} 圖示的顏色。"
 }

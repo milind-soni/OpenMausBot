@@ -917,16 +917,12 @@
   "rail.localRemoveAsk": "「{name}」を削除しますか？このコンピューター上のボット、チャット、ファイルが削除されます。フォルダはまずゴミ箱に移動します。",
   "rail.localRemoveAskWin": "「{name}」を削除しますか？このコンピューター上のボット、チャット、ファイルが削除されます。フォルダはまずごみ箱に移動します。",
   "rail.localRemoveFailed": "削除できませんでした。少ししてからもう一度お試しください。",
-  "placeLook.title": "色",
-  "placeLook.sub": "{name} は、サイドバーの上部とアプリ左側のアイコンにこの色で表示されます。",
   "placeLook.aria": "{name} の色",
   "placeLook.member": "色を変更できるのは管理者だけです。",
   "placeLook.signedOut": "色を変更するには MausBot Cloud にサインインしてください。",
   "placeLook.unsupported": "この Cloud の色は、まだアプリから変更できません。",
   "placeLook.failed": "色を保存できませんでした。もう一度お試しください。",
   "placeLook.none": "なし",
-  "placeLook.sidebarColor": "サイドバーの色",
-  "placeLook.sidebarColorSub": "サイドバーの上部をほんのり色付けします。",
   "placeLook.sidebarPicture": "サイドバーの画像",
   "placeLook.sidebarPictureSub": "あなたの画像を、サイドバーの上部に薄く溶け込ませて表示します。",
   "placeLook.pictureSub": "あなたの画像を、サイドバーの上部に薄く溶け込ませて表示します。ここにいる全員に表示されます。",
@@ -11972,7 +11968,6 @@
   "settings.newBotEffort.short": "新しいボットが最初のメッセージからどれだけ深く考えるか。ボットは自分でレベルを変えられます。",
   "settings.plan.cloudReadyLine": "常にオン。そこで AI アカウントまたはキーでサインインしてください。",
   "phone.pair.alwaysOn": "{place} は常にオンです。",
-  "placeLook.colorLine": "サイドバーの上部と {place} の円に色を付けます。",
   "placeLook.pictureLine": "サイドバーの上部にフェードする画像。",
   "settings.glance.appsConnected": "{count} 件接続済み",
   "settings.glance.appsNone": "まだありません",
@@ -13301,5 +13296,7 @@
   "places.health.signedOut": "サインアウトしています。{name} を開いてもう一度サインインしてください。",
   "places.health.outdated": "ここにボットを表示するにはアップデートが必要です。デバイスを開いて {name} をアップデートしてください。",
   "rail.thisComputer": "ローカルクラウド",
-  "together.switch.title": "ローカルクラウドと My Cloud をまとめる"
+  "together.switch.title": "ローカルクラウドと My Cloud をまとめる",
+  "placeLook.sidebarColor": "アイコンの色",
+  "placeLook.colorLine": "{place}のアイコンの色です。"
 }

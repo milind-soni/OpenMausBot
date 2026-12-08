@@ -946,16 +946,12 @@
   "rail.localRemoveAsk": "要移除「{name}」吗？它在这台电脑上的机器人、对话和文件都会被删除。它的文件夹会先移到废纸篓。",
   "rail.localRemoveAskWin": "要移除「{name}」吗？它在这台电脑上的机器人、对话和文件都会被删除。它的文件夹会先移到回收站。",
   "rail.localRemoveFailed": "没有移除，请稍后再试。",
-  "placeLook.title": "颜色",
-  "placeLook.sub": "{name} 会以这个颜色显示在侧栏顶部，以及应用左侧它的图标上。",
   "placeLook.aria": "{name} 的颜色",
   "placeLook.member": "只有管理员可以更改颜色。",
   "placeLook.signedOut": "登录 MausBot Cloud 才能更改颜色。",
   "placeLook.unsupported": "暂时还无法在应用中更改这个 Cloud 的颜色。",
   "placeLook.failed": "颜色没有保存。请重试。",
   "placeLook.none": "无",
-  "placeLook.sidebarColor": "侧栏颜色",
-  "placeLook.sidebarColorSub": "为侧栏顶部淡淡着色。",
   "placeLook.sidebarPicture": "侧栏图片",
   "placeLook.sidebarPictureSub": "你自己的图片，淡淡融入侧栏顶部。",
   "placeLook.pictureSub": "你自己的图片，淡淡融入侧栏顶部。这里的每个人都能看到。",
@@ -11643,7 +11639,6 @@
   "settings.newBotEffort.short": "新机器人从第一条消息起思考的深度。机器人可以自己更改级别。",
   "settings.plan.cloudReadyLine": "始终开启。在那里用你的 AI 账号或密钥登录。",
   "phone.pair.alwaysOn": "{place} 始终开启。",
-  "placeLook.colorLine": "为侧边栏顶部和 {place} 的圆圈着色。",
   "placeLook.pictureLine": "淡入侧边栏顶部的一张图片。",
   "settings.glance.appsConnected": "已连接 {count} 个",
   "settings.glance.appsNone": "暂无",
@@ -12819,5 +12814,7 @@
   "places.health.signedOut": "已退出登录。打开 {name} 以重新登录。",
   "places.health.outdated": "需要更新才能在这里显示它的机器人。打开“设备”以更新 {name}。",
   "rail.thisComputer": "本地云",
-  "together.switch.title": "本地云和 My Cloud 合在一起"
+  "together.switch.title": "本地云和 My Cloud 合在一起",
+  "placeLook.sidebarColor": "图标颜色",
+  "placeLook.colorLine": "{place} 图标的颜色。"
 }
