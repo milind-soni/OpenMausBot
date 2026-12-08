@@ -17,10 +17,12 @@ export const SELECTABLE_JOBS = [
 // the packaged server inside Electron, so a server change and a desktop change
 // can affect the same checks.
 const SERVER_CHECKS = [
-  "build", "linux-tests", "host-tests", "behavior-evals", "packaged-server", "foss", "electron-smokes",
-  "ui-smoke", "browser-identity", "browser-driver", "package-linux",
+  "build", "linux-tests", "host-tests", "behavior-evals", "packaged-server", "foss", "electron-smokes", "browser-identity", "browser-driver",
 ];
-const EVERY_CHECK = [...SERVER_CHECKS, "windows-cua", "cloudflared-linux-arm64", "control-plane", "relay"];
+// The packaged Linux app and the renderer smoke start the desktop app's pages and packaging: a pull request runs them for
+// those, a server change on main and in the full lane.
+const DESKTOP_CHECKS = [...SERVER_CHECKS, "package-linux", "ui-smoke"];
+const EVERY_CHECK = [...DESKTOP_CHECKS, "windows-cua", "cloudflared-linux-arm64", "control-plane", "relay"];
 
 /** What a pull request's change in each area can affect. */
 export const AREA_CHECKS = {
@@ -33,9 +35,9 @@ export const AREA_CHECKS = {
   // A test runs in the shards and in any job that names it (JOB_TESTS), nowhere else: no other code loads a test file.
   "script-tests": ["linux-tests", "host-tests"],
   server: SERVER_CHECKS,
-  desktop: SERVER_CHECKS,
+  desktop: DESKTOP_CHECKS,
   // The Windows CUA job starts these the way the installed app does, then lends the PC's screen through them.
-  "windows-computer-control": [...SERVER_CHECKS, "windows-cua"],
+  "windows-computer-control": [...DESKTOP_CHECKS, "windows-cua"],
   "control-plane": ["control-plane"],
   // The announcements file and its pictures: static validates them (scripts/check-announcements.mjs), and nothing else
   // reads them but the server's bundled copy, which that check covers.
@@ -43,6 +45,11 @@ export const AREA_CHECKS = {
   // The relay is its own package with its own lockfile; nothing outside relay/ reaches it except the shared vectors,
   // which it keeps a pinned copy of.
   relay: ["relay"],
+  // The scripts that pick this run's jobs: static runs their tests, and the Linux shards run on what they select. A
+  // change to how they pick the Windows jobs runs those too (windowsReason).
+  "ci-selection": ["linux-tests", "host-tests"],
+  // The other workflows run on their own paths, and static checks the ones its tests read; none changes a CI job.
+  github: [],
   "e2e-vectors": [...SERVER_CHECKS, "relay"],
   everything: EVERY_CHECK,
 };
@@ -295,6 +302,8 @@ const AREAS = [
   [DOCS, "docs"],
   [/^(?:apps\/)?docs\//, "docs"],
   [/^scripts\/.+\.test\.[cm]?[jt]sx?$/, "script-tests"],
+  [/^scripts\/ci-(?:scope|import-graph|linux-lanes)\.mjs$/, "ci-selection"],
+  [/^\.github\/(?:workflows\/(?!ci\.yml$)[^/]+\.ya?ml|ISSUE_TEMPLATE\/[^/]+|CODEOWNERS|pull_request_template\.md|release\.yml)$/, "github"],
   [/^src\/locales\/(?:(?!en\.json$)[^/]+\.json|[^/]+\.test\.ts)$/, "locales"],
   [/^(?:src|public)\/|^[^/]+-preview\.html$/, "web"],
   [/^companion\/src\/e2e\/vectors\//, "e2e-vectors"],
@@ -331,6 +340,23 @@ export const MAIN_SCOPE = {
 /** A push whose commit already passed the CI gate in the merge queue: only the control-plane checks the broker deploy needs. */
 export const QUEUED_SCOPE = { areas: ["tested in the merge queue"], checks: ["control-plane"] };
 
+/** Paths the control-plane checks and the broker deploy build from besides cloudflare/'s own imports (deployReach): the
+ * workspace's dependencies. */
+export const DEPLOY_INPUTS = ["cloudflare/", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"];
+
+/** Whether a changed file can change what the control-plane checks test or the broker deploy ships: a file under
+ * cloudflare/ or one it loads, typecheck included, anything but code beside one, or a DEPLOY_INPUTS path. */
+export function deployReach(root, trackedFiles) {
+  const loaded = new Set(importGraph(root, { types: true }).closure(trackedFiles.filter((file) => file.startsWith("cloudflare/"))));
+  const folders = new Set([...loaded].map((file) => dirname(file)));
+  return (file) => loaded.has(file) || (!CODE.test(file) && folders.has(dirname(file)))
+    || DEPLOY_INPUTS.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path));
+}
+
+/** Main's checks for a push whose own commits change nothing the control-plane checks or the broker deploy read: the
+ * nightly run checks and deploys the broker whatever changed. */
+export const MAIN_SCOPE_NO_DEPLOY = { areas: ["main"], checks: MAIN_SCOPE.checks.filter((check) => check !== "control-plane") };
+
 /** The test files each of these jobs runs, as its vitest filters in ci.yml (ci-scope.test.ts holds them equal). A change
  * to one of them selects its job whatever its area. */
 export const JOB_TESTS = {
@@ -350,14 +376,15 @@ export const JOB_TESTS = {
 };
 
 /** Jobs a change selects only when it touches a file the job's tests load (`reach`, from the import graph), not for any
- * server change. The browser driver loads about a fifth of the server. Browser identity and the evals start the server
- * (scripts/control-omb.ts, evals/live/live-server.ts), so the graph reaches nearly all of it; they skip only the rest.
- * The other jobs that run on a server change (the packaged app, the macOS smokes, the open-source edition, the
- * renderer smoke) start the whole server. */
+ * server change. The browser jobs (`stop`) count what their tests load themselves, not the whole server a fixture
+ * starts: the browser driver about a fifth of the server, browser identity the launcher and what its harness loads. The
+ * evals start the server (evals/live/live-server.ts), so the graph reaches nearly all of it; they skip only the rest.
+ * The other jobs that run on a server change (the macOS smokes, the packaged server, the open-source edition) start the
+ * whole server. */
 export const IMPORT_SCOPED_JOBS = {
   // `docker build --target runtime`: the runtime stage copies nothing from the repository but these.
-  "browser-driver": { paths: ["Dockerfile", ".dockerignore"] },
-  "browser-identity": { paths: [] },
+  "browser-driver": { paths: ["Dockerfile", ".dockerignore"], stop: true },
+  "browser-identity": { paths: [], stop: true },
   // `pnpm eval` and the evals' own config and tsconfig live under evals/. The job typechecks evals/ (tsc -p
   // evals/tsconfig.json, which nothing else runs), so it follows type-only imports too; the bundled skills are read from
   // skills/ when the server starts (server/skill-library.ts).
@@ -367,15 +394,19 @@ export const IMPORT_SCOPED_JOBS = {
 /** Every test's setup (vite.config.ts, evals/vitest.config.ts). */
 const TEST_SETUP = ["server/testing/setup.ts", "src/testing/all-locales.ts"];
 
+/** The server's entry, which loads nearly all of it: a closure that stops there counts what a test loads itself, not the
+ * server its fixture starts. */
+const SERVER_ENTRY = new Set(["server/index.ts"]);
+
 /** Whether a changed file can affect each import-scoped job, from the repository at `root` and its file list. A job
  * whose test files cannot be found (a partial checkout) is reached by every file. */
 export function jobReach(root, trackedFiles) {
   const graphs = { loads: importGraph(root), types: importGraph(root, { types: true }) };
   const tests = trackedFiles.filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file));
-  return Object.fromEntries(Object.entries(IMPORT_SCOPED_JOBS).map(([job, { paths, types = false }]) => {
+  return Object.fromEntries(Object.entries(IMPORT_SCOPED_JOBS).map(([job, { paths, types = false, stop = false }]) => {
     const entries = JOB_TESTS[job].flatMap((filter) => (filter.endsWith("/") ? trackedFiles : tests).filter((file) => file.includes(filter)));
     if (entries.length === 0) return [job, () => true];
-    const loaded = new Set(graphs[types ? "types" : "loads"].closure([...entries, ...TEST_SETUP]));
+    const loaded = new Set(graphs[types ? "types" : "loads"].closure([...entries, ...TEST_SETUP], { stop: stop ? SERVER_ENTRY : new Set() }));
     // A file the code reads by its path rather than imports: anything but code beside a file the job loads.
     const folders = new Set([...loaded].map((file) => dirname(file)));
     return [job, (file) => loaded.has(file) || (!CODE.test(file) && folders.has(dirname(file)))
@@ -415,13 +446,14 @@ export const WINDOWS_LABEL = "windows";
  * jobs never run), the installer and its native parts, the dependencies, the scripts that build or package the app and
  * the packaged server smoke the Windows jobs run, and what decides how the Windows shards run. The rest of the desktop
  * app (electron/), the macOS-only smokes and package.json without a lockfile change run Windows on main; a changed line
- * of Windows code in them still runs it here (WINDOWS_TEXT). */
+ * of Windows code in them still runs it here (WINDOWS_TEXT). scripts/ci-scope.mjs runs Windows for a changed line of
+ * its code, not for one that only adds or removes a file in one of its lists (SELECTION_LOGIC). */
 export const WINDOWS_PATH = new RegExp([
   String.raw`^(?!\.github/)(?:.*[/._-])?(?:win|win32|win64|windows|nsis|powershell|pwsh)(?:[/._-]|$)`,
   String.raw`\.(?:ps1|psm1|psd1|cmd|bat|exe|msi|nsh|nsi)$`,
   String.raw`^(?:build|third_party)/`,
   String.raw`^(?:electron-builder\.yml|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|\.gitattributes|vite\.config\.ts)$`,
-  String.raw`^\.github/workflows/ci\.yml$|^scripts/ci-scope\.mjs$`,
+  String.raw`^\.github/workflows/ci\.yml$`,
   String.raw`^scripts/testing/(?:host-e2e\.ts|duration-sequencer\.ts|vitest-shard-weights\.json|ci-retry-[^/]+)$|^server/testing/host-timeout\.ts$`,
   String.raw`^scripts/(?:build|bundle|package|after-pack|stage)[^/]*$|^scripts/smoke-packaged-server\.mjs$`,
 ].join("|"), "i");
@@ -434,6 +466,11 @@ export const WINDOWS_TEXT = new RegExp([
   String.raw`\bwin32\b|\bwindows-latest\b|\bpowershell\b|\bpwsh\b|\bcmd\.exe\b|\.exe\b|\bpath\.win32\b`,
   String.raw`\b(?:USERPROFILE|LOCALAPPDATA|APPDATA|PATHEXT|ComSpec)\b|\bwindows(?:Hide|VerbatimArguments)\b`,
 ].join("|"));
+
+/** The file that decides how the Windows shards run, where a changed line runs them unless it is only quoted names in
+ * one of its lists (a test file added to the locale tests, say). */
+const SELECTION_LOGIC = "scripts/ci-scope.mjs";
+const LIST_ENTRY = /^\s*(?:"[^"\\]*"\s*,?\s*)+$/;
 
 const SLASH_COMMENTS = /\.(?:[cm]?[jt]sx?|css|rs|go|swift|kt)$/i;
 const HASH_COMMENTS = /(?:\.(?:ya?ml|sh|bash|py|toml|rb)|(?:^|\/)(?:Dockerfile|\.gitattributes|\.npmrc|\.dockerignore))$/i;
@@ -450,7 +487,8 @@ export function codeOfLine(text, file = "") {
 }
 
 /** Why a pull request runs the Windows jobs, or null when nothing in it is Windows-sensitive: its label, a path above,
- * an e2e file the Windows shards also run (`hostE2e`), or a changed line in `lines` (`git diff -U0` of its code). */
+ * an e2e file the Windows shards also run (`hostE2e`), or a changed line in `lines` (`git diff -U0` of its code) that is
+ * Windows code or SELECTION_LOGIC's code. */
 export function windowsReason({ files, labels = [], hostE2e = [], lines = () => [] }) {
   if (labels.includes(WINDOWS_LABEL)) return `the "${WINDOWS_LABEL}" label`;
   // The Electron modules that start computer control run on Windows in the Windows CUA smoke, which needs the Windows jobs.
@@ -467,7 +505,9 @@ export function windowsReason({ files, labels = [], hostE2e = [], lines = () => 
   const line = changed.find((text) => {
     const header = /^diff --git a\/.* b\/(.+)$/.exec(text) ?? /^\+\+\+ b\/(.+)$/.exec(text);
     if (header) inFile = header[1];
-    return /^[+-](?![+-]{2} )/.test(text) && WINDOWS_TEXT.test(codeOfLine(text.slice(1), inFile));
+    if (!/^[+-](?![+-]{2} )/.test(text)) return false;
+    const code = codeOfLine(text.slice(1), inFile);
+    return WINDOWS_TEXT.test(code) || (inFile === SELECTION_LOGIC && code.trim() !== "" && !LIST_ENTRY.test(code));
   });
   return line ? `the changed line ${JSON.stringify(line.slice(0, 80))}` : null;
 }
@@ -534,12 +574,24 @@ export const VITEST_SHARDS = { "macos-latest": 5, "ubuntu-latest": 8, "windows-l
 // Windows shard one file at a time took 9 to 14 minutes (Nov 10 2026) and set the length of every run that has one;
 // its runner has 4 vCPU too, so it runs two files at once.
 export const VITEST_WORKERS = { "macos-latest": 1, "ubuntu-latest": 4, "windows-latest": 2 };
+const VITEST_WORKERS_LINUX = VITEST_WORKERS["ubuntu-latest"];
 
 // A pull request that runs Windows runs it on half the shards, four files at once like a Linux shard on the same
 // 4 vCPU: eight shards of two cost about 122 runner-minutes (a main push on Dec 6 2026), 15 of them setting up. Main,
 // merge groups and the full lane keep eight shards of two.
 export const PR_VITEST_SHARDS = { "windows-latest": 4 };
 export const PR_VITEST_WORKERS = { "windows-latest": 4 };
+
+/** The tests that only read the source, as vitest filters: static runs them on every run, before any runner is asked
+ * for, so the vitest shards leave them out (ci.yml's "Source guards" step names exactly these). */
+export const SOURCE_GUARDS = [
+  "src/locales/", "scripts/testing/file-size-ratchet.test.ts", "scripts/testing/index-route-ratchet.test.ts", "scripts/testing/store-read-ratchet.test.ts",
+  "scripts/testing/tighten-ratchets.test.ts", "scripts/testing/comment-history.test.ts", "scripts/testing/lazy-server-modules.test.ts",
+  "scripts/testing/duration-sequencer.test.ts", "scripts/testing/host-e2e.test.ts", "scripts/testing/ci-retry-list.test.ts", "src/lib/copy-text.guard.test.ts",
+  "src/components/Select.guard.test.ts",
+];
+/** SOURCE_GUARDS as vite.config.ts's exclude reads them (OMB_VITEST_SKIP): a folder as a glob. */
+export const SOURCE_GUARD_SKIP = SOURCE_GUARDS.map((filter) => (filter.endsWith("/") ? `${filter}**` : filter));
 
 /** ci.yml's vitest matrix: every shard of every selected platform, and which e2e files that platform runs. A pull
  * request's (`lane` "pr") has fewer Windows shards, and leaves out the test files in `skip` (prDeferredE2e). */
@@ -549,7 +601,7 @@ export function vitestMatrix(oses, { lane = "main", skip = [] } = {}) {
     include: oses.flatMap((os) => {
       const shards = (pr && PR_VITEST_SHARDS[os]) || VITEST_SHARDS[os];
       return Array.from({ length: shards }, (_, i) => ({
-        os, part: `shard ${i + 1}/${shards}`, shard: i + 1, shards, files: "", skip: skip.join(" "),
+        os, part: `shard ${i + 1}/${shards}`, shard: i + 1, shards, files: "", skip: [...SOURCE_GUARD_SKIP, ...skip].join(" "),
         e2e: os === "ubuntu-latest" ? "all" : "host", node_tests: i === 0, workers: (pr && PR_VITEST_WORKERS[os]) || VITEST_WORKERS[os],
       }));
     }),
@@ -584,7 +636,7 @@ const E2E_HARNESS = ["scripts/control-omb.ts", "scripts/testing/cloud-send-fixtu
  * (`graph`, ci-import-graph.mjs), the server it starts not followed (server/index.ts loads nearly all of the server),
  * less what the shared harness loads, with anything but code beside that. */
 export function prDeferredE2e(files, graph, deferred = PR_DEFERRED_E2E) {
-  const stop = new Set(["server/index.ts"]);
+  const stop = SERVER_ENTRY;
   const harness = new Set(graph.closure(E2E_HARNESS, { stop }));
   const name = (file) => file.split("/").pop();
   return Object.entries(deferred).filter(([test, paths]) => {
@@ -596,19 +648,98 @@ export function prDeferredE2e(files, graph, deferred = PR_DEFERRED_E2E) {
   }).map(([test]) => test);
 }
 
+/** The test files vite.config.ts's include names (ci-scope.test.ts holds them equal). */
+export const VITEST_INCLUDE = /^(?:(?:evals|server|src|shared|packages|companion|enterprise|connector)\/.+\.test\.ts|electron\/.+\.test\.mjs|scripts\/.+\.test\.(?:mjs|ts))$/;
+
+/** The tests a pull request that runs only the tests its change reaches (prAffectedTests) runs whatever it changes: fast
+ * e2e files over a turn, a thread, a failed turn, Cloud send and a Team, and the slow files that caught a real break on
+ * a pull request in December 2026 (docs/ci.md). */
+export const PR_CORE_TESTS = [
+  "server/main-thread.e2e.test.ts", "server/cancelled-turn.e2e.test.ts", "server/turn-clock.e2e.test.ts", "server/claude-turn-failures.e2e.test.ts",
+  "server/body-thread-guards.e2e.test.ts", "server/cloud-send.e2e.test.ts", "server/cloud-team.e2e.test.ts", "server/context-compaction.e2e.test.ts",
+  "server/delta-context.e2e.test.ts", "server/direct-coordination.e2e.test.ts",
+];
+
+/** A language pack, which every test's setup loads (src/testing/all-locales.ts): on a pull request that runs its own test
+ * list, the tests that read it run as the locale tests, and for English the renderer's tests too (prAffectedChecks). */
+export const LOCALE_PACK = /^src\/locales\/[^/]+\.json$/;
+
+/** The test subsets a pull request that runs its own test list (prAffectedTests) adds for the language packs it changes. */
+export function prAffectedChecks(files) {
+  const packs = files.filter((file) => LOCALE_PACK.test(file));
+  return packs.length === 0 ? [] : ["locale-tests", ...(packs.includes("src/locales/en.json") ? ["web-tests"] : [])];
+}
+
+/** Past this many files a pull request runs every Linux file: its own list would save little and fill the command line. */
+export const PR_AFFECTED_MAX_FILES = 400;
+
+/** A test's own name without its test suffix and extension: `server/limit-reset.e2e.test.ts` is `limit-reset`. */
+const testStem = (test) => test.split("/").pop().replace(/(?:\.e2e)?\.test\.[cm]?[jt]sx?$/, "");
+const baseName = (file) => file.split("/").pop().replace(/\..*$/, "");
+
+/** The Linux test files a pull request runs when it runs only what its change reaches, or null for every file. A test
+ * runs when the change touches its own code: the test file; what it loads (`graph`, ci-import-graph.mjs), the server
+ * its fixture starts not followed (server/index.ts loads nearly all of it); anything but code beside those; or a file
+ * named for it (`limit-reset` for limit-reset.e2e.test.ts and limit-resets.ts, the name eight letters or more unless
+ * it is the whole name). PR_CORE_TESTS run always. Every file runs when the change touches what every e2e fixture and
+ * every test's setup load (E2E_HARNESS) other than a language pack, or when more than PR_AFFECTED_MAX_FILES would run. */
+export function prAffectedTests(files, graph, trackedFiles) {
+  const harness = new Set(graph.closure(E2E_HARNESS, { stop: SERVER_ENTRY }));
+  const harnessFolders = new Set([...harness].map((file) => dirname(file)));
+  const shared = (file) => !LOCALE_PACK.test(file) && (harness.has(file) || (!CODE.test(file) && harnessFolders.has(dirname(file))));
+  if (files.some(shared)) return null;
+  const tests = trackedFiles.filter((file) => VITEST_INCLUDE.test(file));
+  const selected = tests.filter((test) => {
+    if (PR_CORE_TESTS.includes(test)) return true;
+    const stem = testStem(test);
+    const own = new Set(graph.closure([test], { stop: SERVER_ENTRY }));
+    const folders = new Set([...own].map((file) => dirname(file)));
+    return files.some((file) => own.has(file) || (!CODE.test(file) && folders.has(dirname(file)))
+      || baseName(file) === stem || (stem.length >= 8 && baseName(file).startsWith(stem)));
+  });
+  return selected.length > PR_AFFECTED_MAX_FILES ? null : selected;
+}
+
+/** A Linux shard's share of a pull request's own test list, in recorded seconds of four files at once: about six
+ * minutes, the length of a full-run shard. */
+const AFFECTED_SHARD_SECONDS = 6 * 60 * VITEST_WORKERS_LINUX;
+
+/** How many Linux shards a list of test files takes, from their recorded seconds (vitest-shard-weights.json). */
+export function affectedShards(tests, weights = linuxWeights()) {
+  const known = Object.entries(weights).filter(([file]) => /\.e2e\.test\./.test(file)).map(([, seconds]) => seconds).sort((a, b) => a - b);
+  const e2eDefault = known[known.length >> 1] ?? 1;
+  const seconds = tests.reduce((sum, test) => sum + (weights[test] ?? (/\.e2e\.test\./.test(test) ? e2eDefault : 1)), 0);
+  return Math.min(VITEST_SHARDS["ubuntu-latest"], Math.max(1, Math.ceil(seconds / AFFECTED_SHARD_SECONDS)));
+}
+
+function linuxWeights() {
+  try {
+    return JSON.parse(readFileSync(new URL("./testing/vitest-shard-weights.json", import.meta.url), "utf8")).linux ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /** What ci.yml runs for a scope on an event whose suite covers `oses`: the
- * selected job ids and the vitest matrix. */
-export function ciOutputs({ checks }, oses, { lane = "main", skip = [] } = {}) {
+ * selected job ids and the vitest matrix. With `only` (prAffectedTests), Linux runs those files instead of every one,
+ * and each test subset its scope selects beside them. */
+export function ciOutputs({ checks }, oses, { lane = "main", skip = [], only = null } = {}) {
   const platforms = oses.filter((os) => checks.includes(os === "ubuntu-latest" ? "linux-tests" : "host-tests"));
-  const { include } = vitestMatrix(platforms, { lane, skip });
-  for (const [check, { part, files, shards, nodeTests }] of Object.entries(VITEST_SUBSETS)) {
-    if (platforms.includes("ubuntu-latest") || !checks.includes(check)) continue;
+  const linuxOnly = only && platforms.includes("ubuntu-latest");
+  const { include } = vitestMatrix(linuxOnly ? platforms.filter((os) => os !== "ubuntu-latest") : platforms, { lane, skip });
+  const linux = (part, files, shards, nodeTests) => {
     for (let shard = 1; shard <= shards; shard++) {
       include.push({
         os: "ubuntu-latest", part: shards > 1 ? `${part} ${shard}/${shards}` : part, shard, shards,
-        files: files.join(" "), skip: "", e2e: "all", node_tests: nodeTests && shard === 1, workers: VITEST_WORKERS["ubuntu-latest"],
+        files: files.join(" "), skip: SOURCE_GUARD_SKIP.join(" "), e2e: "all", node_tests: nodeTests && shard === 1, workers: VITEST_WORKERS["ubuntu-latest"],
       });
     }
+  };
+  // An empty list runs no Linux file: vitest given no file runs them all.
+  if (linuxOnly && only.length > 0) linux("affected tests", only, affectedShards(only), true);
+  for (const [check, { part, files, shards, nodeTests }] of Object.entries(VITEST_SUBSETS)) {
+    if ((platforms.includes("ubuntu-latest") && !linuxOnly) || !checks.includes(check)) continue;
+    linux(part, files, shards, nodeTests && !linuxOnly);
   }
   const jobs = SELECTABLE_JOBS.filter((job) => (job === "vitest" ? include.length > 0
     : job === "windows-cua" ? checks.includes(job) && oses.includes("windows-latest") : checks.includes(job)));
@@ -720,6 +851,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // A pull request's slow e2e files that its change does not reach (prDeferredE2e), and its fewer Windows shards: not
   // for the full-ci label.
   let deferred = [];
+  // A pull request's own Linux test list (prAffectedTests), or null for every file.
+  let only = null;
   let fewerShards = lane === "pr";
   if (lane === "pr") {
     try {
@@ -765,11 +898,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       if (graph && !scope.areas.includes("everything") && !state.draft) {
         // A file renamed or removed since the list was made is not left out of anything.
         deferred = prDeferredE2e(files, graph).filter((file) => tracked.includes(file));
-        if (deferred.length > 0) console.log(`CI scope: ${deferred.length} slow e2e file(s) this change does not reach run on main, not here (label the PR "${FULL_CI_LABEL}" to run them): ${deferred.join(" ")}`);
+        if (scope.checks.includes("linux-tests")) {
+          only = prAffectedTests(files, graph, tracked);
+          if (only) scope = { ...scope, checks: [...new Set([...scope.checks, ...prAffectedChecks(files)])].sort() };
+          if (only) console.log(`CI scope: Linux runs the ${only.length} test file(s) this change reaches and the core e2e files; main runs every file (label the PR "${FULL_CI_LABEL}" to run them all here)`);
+          else console.log("CI scope: Linux runs every test file, because this change reaches what every e2e fixture or test setup loads");
+        }
+        if (!only && deferred.length > 0) console.log(`CI scope: ${deferred.length} slow e2e file(s) this change does not reach run on main, not here (label the PR "${FULL_CI_LABEL}" to run them): ${deferred.join(" ")}`);
       }
     } catch (error) {
       fewerShards = false;
       deferred = [];
+      only = null;
       console.warn(`CI scope: using all checks because the pull request diff is unavailable: ${error.message}`);
     }
   } else if (process.env.GITHUB_EVENT_NAME === "push") {
@@ -781,7 +921,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         throw new Error("Missing or invalid push commit SHAs");
       }
       const revs = { before, after };
-      const selected = selectPushScope(changedFiles(`${before}..${after}`), (rev, path) => git(["show", `${revs[rev]}:${path}`]));
+      const files = changedFiles(`${before}..${after}`);
+      const selected = selectPushScope(files, (rev, path) => git(["show", `${revs[rev]}:${path}`]));
       if (await passedMergeQueue(after)) {
         scope = QUEUED_SCOPE;
       } else if (!selected.runtime && !(await previousCommitGreen(before))) {
@@ -789,12 +930,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       } else if (!selected.runtime) {
         scope = { areas: ["docs or version only"], checks: ["build"] };
       }
+      if (scope === MAIN_SCOPE) {
+        try {
+          const reach = deployReach(process.cwd(), trackedFiles());
+          if (!files.some(reach)) {
+            scope = MAIN_SCOPE_NO_DEPLOY;
+            console.log("CI scope: nothing here changes the control plane or the broker, so their checks and the broker deploy wait for the nightly run");
+          }
+        } catch (error) {
+          console.warn(`CI scope: running the control-plane checks and the broker deploy, because the import graph is unavailable: ${error.message}`);
+        }
+      }
     } catch (error) {
       console.warn(`CI scope: using main's checks because the push diff or its CI is unavailable: ${error.message}`);
     }
   }
   const linuxInStatic = process.env.OMB_CI_LINUX_IN_STATIC === "true";
-  const options = fewerShards ? { lane, skip: deferred } : {};
+  const options = fewerShards ? { lane, skip: deferred, only } : {};
   const outputs = linuxInStatic ? moveLinuxIntoStatic(ciOutputs(scope, vitestOs, options)) : ciOutputs(scope, vitestOs, options);
   console.log(`CI scope: ${scope.areas.join(", ")} -> ${outputs.jobs.join(", ") || "static checks only"}`);
   if (linuxInStatic) {

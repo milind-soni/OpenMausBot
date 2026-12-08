@@ -35,6 +35,13 @@ on:
 permissions:
   contents: read
 
+# A new pull request push supersedes that pull request's older run. Main's pushes keep one run going and one waiting, so
+# a burst of merges builds and publishes the newest commit instead of each in turn; the running one always finishes,
+# since cancelling it could stop a publish halfway. Each tag and each manual run has a group of its own.
+concurrency:
+  group: docker-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || format('{0}-{1}', github.event_name, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-smoke:
     name: build image + boot smoke
