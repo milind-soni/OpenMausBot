@@ -13,7 +13,8 @@ export type ActivityTranscriptItem =
 
 export type TranscriptItem =
   | ActivityTranscriptItem
-  | { kind: "turn"; id: string; turnId: string; label: string; messages: Message[] };
+  | { kind: "turn"; id: string; turnId: string; label: string; messages: Message[] }
+  | { kind: "files"; id: string; messages: Message[] };
 
 export function statusActivity(message: Message): { kind: "recovery" | "notice" | "stopped"; text: string } | null {
   const tool = message.kind === "activity" ? message.tool : undefined;
@@ -41,6 +42,13 @@ export function isToolStep(message: Message): message is Message & { tool: NonNu
 
 function foldable(message: Message): boolean {
   return isToolStep(message) && message.tool.ok === true;
+}
+
+/** A bot line that is files and nothing else, as attach_file stores each one. */
+function isFilesOnly(message: Message): boolean {
+  return message.role === "bot" && message.kind === "text" && !message.text?.trim() && Boolean(message.attachments?.length)
+    && message.attachments!.every((attachment) => attachment.kind !== "audio")
+    && !message.reactions?.length && !message.media && !message.publishedPage && !message.template && !message.automation && !message.relay && !message.inbox;
 }
 
 type TurnFold = Extract<TranscriptItem, { kind: "turn" }>;
@@ -153,10 +161,13 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
   // A turn's plan steps are one card at the first of them: true for that one, false for the ones it stands for.
   const planAnchors = new Map(foldAssistantTurns ? taskPlans(messages).flatMap((plan) => plan.ids.map((id) => [id, id === plan.anchorId] as const)) : []);
   let run: Message[] = [];
+  let files: Message[] = [];
   const flush = () => {
     if (run.length > 1) items.push({ kind: "run", id: `run:${run[0].id}`, messages: run });
-    else for (const message of run) items.push({ kind: "message", message });
+    else if (files.length > 1) items.push({ kind: "files", id: `files:${files[0].id}`, messages: files });
+    else for (const message of [...run, ...files]) items.push({ kind: "message", message });
     run = [];
+    files = [];
   };
   for (const message of messages) {
     const turn = folds.byAnchorId.get(message.id);
@@ -169,6 +180,7 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
     if (foldable(message) && !planAnchors.has(message.id)) {
       const first = run[0];
       if (
+        files.length ||
         first &&
         (first.role !== message.role ||
           first.from?.botId !== message.from?.botId ||
@@ -177,6 +189,12 @@ function group(messages: Message[], foldAssistantTurns: boolean): TranscriptItem
         flush();
       }
       run.push(message);
+      continue;
+    }
+    if (foldAssistantTurns && isFilesOnly(message)) {
+      const first = files[0];
+      if (!first || first.turnId !== message.turnId || first.from?.botId !== message.from?.botId || localDay(first.at) !== localDay(message.at)) flush();
+      files.push(message);
       continue;
     }
     flush();

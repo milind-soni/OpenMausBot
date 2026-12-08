@@ -333,3 +333,37 @@ describe("groupTranscript", () => {
     ]);
   });
 });
+
+describe("files a bot attached one by one", () => {
+  const file = (name: string, turnId?: string): Message =>
+    ({ id: `f${++seq}`, at: seq, role: "bot", kind: "text", text: "", turnId, attachments: [{ kind: "file", path: `/store/${name}`, mime: "text/markdown", name }] });
+  const shape = (messages: Message[]) => groupTranscript(messages).map((item) => item.kind === "message" ? item.message.id : `${item.kind}:${item.messages.length}`);
+
+  it("draws three in a row as one group", () => {
+    expect(shape([file("notes.md", "a"), file("chart.png", "a"), file("decisions.md", "a")])).toEqual(["files:3"]);
+    expect(shape([file("notes.md"), file("decisions.md")])).toEqual(["files:2"]);
+  });
+
+  it("splits where the bot said something between them", () => {
+    const said = text("And the chart:");
+    expect(shape([file("a.md", "a"), file("b.md", "a"), said, file("c.md", "a")])).toEqual(["files:2", said.id, expect.stringMatching(/^f/)]);
+  });
+
+  it("leaves a single file as its own message", () => {
+    const one = file("notes.md", "a");
+    expect(shape([text("Here:"), one])).toEqual([expect.any(String), one.id]);
+  });
+
+  it("never merges files of different turns", () => {
+    const first = file("a.md", "a"), second = file("b.md", "b");
+    expect(shape([first, second])).toEqual([first.id, second.id]);
+  });
+
+  it("groups across the finished tool steps that sit between them, and not in a room", () => {
+    const step = (): Message => ({ ...tool("attach_file"), turnId: "a" });
+    const answer: Message = { ...text("Done."), turnId: "a", turnTerminal: true };
+    const turn = [step(), file("a.md", "a"), step(), file("b.md", "a"), answer];
+    expect(shape(turn)).toEqual(["turn:2", "files:2", answer.id]);
+    expect(groupActivityRuns(turn).some((item) => (item.kind as string) === "files")).toBe(false);
+  });
+});
