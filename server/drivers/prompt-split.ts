@@ -42,6 +42,7 @@ export function withContextNote(note: string, text: string): string {
 export interface PromptSplitReceipt {
   stable: string;
   volatile: string;
+  roster?: string;
   turnsSinceFull?: number;
   lastUsed?: number;
   peakUsed?: number;
@@ -62,11 +63,12 @@ export function readPromptSplitReceipt(scope: string, key: string): PromptSplitR
   try {
     const raw = JSON.parse(readFileSync(receiptPath(scope, key), "utf8")) as unknown;
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      const record = raw as { stable?: unknown; volatile?: unknown; turnsSinceFull?: unknown; lastUsed?: unknown; peakUsed?: unknown };
+      const record = raw as { stable?: unknown; volatile?: unknown; roster?: unknown; turnsSinceFull?: unknown; lastUsed?: unknown; peakUsed?: unknown };
       if (typeof record.stable === "string" && typeof record.volatile === "string") {
         return {
           stable: record.stable,
           volatile: record.volatile,
+          ...(typeof record.roster === "string" ? { roster: record.roster } : {}),
           ...(typeof record.turnsSinceFull === "number" ? { turnsSinceFull: record.turnsSinceFull } : {}),
           ...(typeof record.lastUsed === "number" && record.lastUsed > 0 ? { lastUsed: record.lastUsed } : {}),
           ...(typeof record.peakUsed === "number" && record.peakUsed > 0 ? { peakUsed: record.peakUsed } : {}),
@@ -147,17 +149,23 @@ export function splitSessionPrompt(
   return { text: fullSystem ? fullSystem + "\n\n" + text : text, receipt: turn.receipt };
 }
 
-/** splitSessionPrompt for an agent that holds the stable half as its session's system prompt: what the turn carries is
- * the volatile half's note alone, the whole volatile half wherever splitSessionPrompt would send the full prompt. */
 export function splitSessionNote(
   stable: string,
   volatile: string,
   previous: PromptSplitReceipt | null,
   perTurnVolatile = false,
   reAnchorAfterTurns = 0,
+  roster?: string,
 ): { note: string; receipt: PromptSplitReceipt } {
-  const { note, receipt } = splitTurn(stable, volatile, previous, perTurnVolatile, reAnchorAfterTurns);
-  return { note, receipt };
+  const turn = splitTurn(stable, volatile, previous, perTurnVolatile, reAnchorAfterTurns);
+  if (roster === undefined) return { note: turn.note, receipt: { ...turn.receipt, ...(previous?.roster === undefined ? {} : { roster: previous.roster }) } };
+  const rosterDigest = digest(roster);
+  const hadRoster = previous?.roster !== undefined && previous.roster !== EMPTY_FINGERPRINT;
+  const rosterNote = turn.full || previous?.roster !== rosterDigest
+    ? rosterContextNote(roster, hadRoster)
+    : "";
+  const note = [turn.note, rosterNote].filter(Boolean).join("\n\n");
+  return { note, receipt: { ...turn.receipt, roster: rosterDigest } };
 }
 
 /** The stable half a per-thread process is keyed on: without the team roster (`systemRoster`), which a warm process takes
